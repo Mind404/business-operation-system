@@ -94,7 +94,7 @@ console.log('[polyfill] toSorted supported:', typeof Array.prototype.toSorted);
 window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0, head: '', manifestLoaded: false, fallback: '' };
 </script>
 <!-- v12668 内网防净化方案：所有 JS 打包进 manifest.json（EDR 只扫 .js 不扫 .json），前端解码为 Blob URL 动态加载 -->
-<script src="/univer/static/univer/static-probe.js?v=12668"></script>
+<script src="/univer/static/univer/static-probe.js?v=127101"></script>
 <script>
 /* v12.7.6 双通道加载：
    主通道 = Blob URL（manifest base64 → import map → 动态 import），绕 EDR 净化；
@@ -112,7 +112,7 @@ window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0,
     if (st) st.innerHTML = '<span class="warn">Blob 模式不可用，切换静态加载…</span>';
     var s = document.createElement('script');
     s.type = 'module';
-    s.src = '/univer/static/univer/engine.js?v=12670';
+    s.src = '/univer/static/univer/engine.js?v=127101';
     s.onerror = function () {
       window.__uvStaticLoaded = false;
       var msg = '表格引擎加载失败：' + reason + '；静态直发也被安全软件/网络拦截。'
@@ -122,13 +122,16 @@ window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0,
     document.head.appendChild(s);
   }
   window.__uvLoadStaticFallback = loadStaticFallback;
-  /* 看门狗：Blob 通道 8 秒内无进展（浏览器不支持 dynamic import 时该段脚本整体不执行/报错），
-     自动切静态直发，避免一直转圈。 */
+  /* 看门狗：仅当「动态加载脚本整体没跑起来」（浏览器不支持 dynamic import / fetch）
+     才切静态直发，避免一直转圈。
+     v127101：manifest 已开始下载时不再触发——否则多人并发下 8 秒还没下完 15MB 会误判，
+     造成「manifest + 19 个 chunk」双重下载，反而更慢甚至超时。下载超时由 30 秒 Abort 兜底。 */
   setTimeout(function () {
-    if (!window.__uvDiag.manifestLoaded && !window.__uvStaticInjected && !window.__uvFatalShown) {
-      loadStaticFallback('浏览器不支持动态加载（8 秒看门狗触发）');
+    if (!window.__uvDiag.manifestLoaded && !window.__uvDiag.manifestLoading
+        && !window.__uvStaticInjected && !window.__uvFatalShown) {
+      loadStaticFallback('浏览器不支持动态加载（20 秒看门狗触发）');
     }
-  }, 8000);
+  }, 20000);
 })();
 </script>
 <script>
@@ -156,7 +159,7 @@ window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0,
   if (st) st.innerHTML = '<span class="warn">引擎清单下载中（约 15MB，首次稍慢）…</span>';
   var ctrl = new AbortController();
   var timer = setTimeout(function () { ctrl.abort(); }, 30000);  // 30 秒超时，防内网慢速/卡死
-  fetch('/univer/static/univer/engine-manifest.json?v=12668&t=' + Date.now(), { signal: ctrl.signal })
+  fetch('/univer/static/univer/engine-manifest.json?v=127101', { signal: ctrl.signal })
     .then(function (r) { if (!r.ok) throw new Error('manifest HTTP ' + r.status); return r.json(); })
     .then(function (manifest) {
       clearTimeout(timer);
@@ -413,11 +416,19 @@ window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0,
 
   /* 等待 Univer 引擎（module 脚本异步加载）就绪后启动 */
   var _t0 = Date.now();
+  var _slowWarned = false;
   (function waitEngine() {
     if (window.UniverSheetApp) { start(); return; }
-    if (Date.now() - _t0 > 20000) {
+    var elapsed = Date.now() - _t0;
+    /* v127101：引擎包约 15MB，多人并发首次打开会明显变慢，
+       15 秒只提示「稍候」，45 秒才判定超时（原 20 秒会误报超时）。 */
+    if (!_slowWarned && elapsed > 15000) {
+      _slowWarned = true;
+      setStatus('引擎包较大，首次加载稍慢，请稍候（加载过一次后会自动缓存，下次秒开）…', 'warn');
+    }
+    if (elapsed > 45000) {
       setStatus('表格引擎加载超时，请刷新', 'warn');
-      if (window.__uvFatal) window.__uvFatal('Univer 引擎脚本加载超时（20 秒未就绪）。通常是浏览器缓存了旧版文件——请按 Ctrl+F5 强制刷新，或清缓存后重开本页。');
+      if (window.__uvFatal) window.__uvFatal('Univer 引擎脚本加载超时（45 秒未就绪）。首次打开需下载约 15MB 引擎包，多人同时打开时会较慢——请稍候重试；若反复超时请按 Ctrl+F5 强制刷新并联系管理员。');
       return;
     }
     setTimeout(waitEngine, 200);

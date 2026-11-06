@@ -1,3 +1,23 @@
+## v12.7.10.1（2026-11-06）
+云文档表格插件两处现场故障修复（严格基于 v12.7.10 基线，不动 v12.7.11 / v12.7.12）：
+- 故障 1：白屏红框「表格引擎未能启动：TypeError: Intl.Segmenter is not a constructor」。
+  - 根因：引擎 chunk `univer-engine-render-DcFPvWWp.js` 顶层直接 `new Intl.Segmenter(...)`，老内核（Chrome/Edge <87、国产浏览器兼容模式）无此 API，import 即抛错。
+  - 修复：`static-probe.js` 重写为 v127101 版，补全 `Intl.Segmenter`（grapheme/word/sentence，含 index / isWordLike / resolvedOptions），
+    同时补齐 `String.prototype.replaceAll`、`structuredClone`；原有 toSorted / findLast / findLastIndex / at / hasOwn 保留。
+    覆盖引擎内全部 6 处 Segmenter 调用（render 1、core 2、docs 3），无需改官方 chunk 源码。
+- 故障 2：多人内网同时打开表格页，引擎加载超时。
+  - 根因一：模板用 `?v=12668&t=Date.now()` 强制绕过缓存 → 每开一次都重新下载 15MB 引擎包（gzip 后 4.2MB），多人并发把 waitress 线程占满。
+  - 根因二：服务端每次请求都实时 gzip 压缩 15MB manifest（单次约 0.96s，20 并发 CPU 全耗在重复压缩）。
+  - 根因三：8 秒看门狗在 manifest 仍下载中时误判，触发「Blob 通道 + 静态通道」双路下载，带宽翻倍。
+  - 修复：① 去掉时间戳参数，版本统一 `?v=127101`，配合 `Cache-Control: immutable` + ETag/304，二次打开不再下载（实测仅 600 字节）；
+    ② `GzipMiddleware` 增加压缩结果缓存（≥256KB 按「路径+长度」缓存，单键互斥只压一次，上限 80MB），单请求 0.96s → 0.029s；
+    ③ 看门狗增加 `manifestLoading` 判断、阈值 8s → 20s，不再误触发双通道；
+    ④ 前端慢加载提示 15s、致命超时 45s（原 20s），避免首次慢被误判失败；
+    ⑤ waitress 线程 16 → 32、connection_limit 100 → 200。
+- 验证：Node polyfill 单测 10/10；真实 Chromium 双场景（正常内核 / 模拟无 Segmenter 老内核）引擎均启动成功、chunk 19 个；
+  新建表端到端渲染 canvas=3、状态「已同步」、刷新二次打开正常；20 并发 manifest 总 0.557s、40 并发页面 0.11s；
+  v12.7.10 基线全量回归 59/59（平台 16 / WBS 10 / 云文档表格 15 / 引擎专项 12 / 权限 6）。
+
 ## v12.7.10（2026-11-05）
 跨版本数据恢复功能补齐（升级/换新版本后快速恢复旧数据）：
 - 缺口评估：原备份中心只能从「当前版本 backups/ 目录」恢复；新包是纯净数据版（无 .db），

@@ -11,6 +11,7 @@ import sqlite3
 import random
 import io
 import gzip
+import threading
 from datetime import datetime, date, timedelta
 import time
 from flask import Flask, render_template, request, redirect, url_for, jsonify, g, session, flash, send_file, send_from_directory, current_app, Response
@@ -20,6 +21,27 @@ from werkzeug.security import generate_password_hash, check_password_hash
 app = Flask(__name__)
 
 # v12.7.2 性能优化：WSGI 层 gzip 压缩中间件（静态文件也能压缩，15MB manifest→~4MB）
+# v127101：压缩结果按「路径+原始长度」缓存。
+# 背景：引擎包 manifest 15MB，多人同时打开表格页时每个请求都实时压缩一遍，
+# 20 并发下单请求要 10 秒以上（CPU 全耗在重复压缩），前端直接判定"加载超时"。
+# 现在同一个文件只压缩一次，后续请求（含并发中的其它请求）直接复用压缩结果。
+_GZIP_CACHE = {}
+_GZIP_CACHE_USED = [0]
+_GZIP_CACHE_MAX = 80 * 1024 * 1024     # 缓存上限 80MB（manifest 4.2MB + 全部 chunk 约 3MB）
+_GZIP_CACHE_MIN = 256 * 1024           # 只缓存 ≥256KB 的响应，避免小接口占内存
+_GZIP_LOCK = threading.Lock()
+_GZIP_KEY_LOCKS = {}
+
+
+def _gzip_key_lock(key):
+    with _GZIP_LOCK:
+        lk = _GZIP_KEY_LOCKS.get(key)
+        if lk is None:
+            lk = threading.Lock()
+            _GZIP_KEY_LOCKS[key] = lk
+        return lk
+
+
 class GzipMiddleware:
     """轻量 gzip 中间件：对文本类型响应自动压缩，减少局域网传输时间。"""
     def __init__(self, wsgi_app):
@@ -36,7 +58,7 @@ class GzipMiddleware:
         # 但响应头未更新（Content-Length 未移除、无 Content-Encoding），
         # 导致 waitress 报 "application-written content exceeded ... Content-Length header" 并截断响应体，
         # 前端解析保存结果失败 → 数据看似丢失。改为 __call__ 内局部容器，每请求独立。
-        state = {'do_gzip': False}
+        state = {'do_gzip': False, 'key': None, 'size': 0}
         def custom_start_response(status, headers, exc_info=None):
             headers_list = list(headers)
             headers_dict = dict(headers_list)
@@ -48,6 +70,8 @@ class GzipMiddleware:
                             'application/xml' in content_type)
             if compressible and content_length > 1024:
                 state['do_gzip'] = True
+                state['key'] = (environ.get('PATH_INFO', ''), content_length)
+                state['size'] = content_length
                 # 移除 Content-Length（压缩后大小变了），加 gzip 头
                 headers_list = [(k, v) for k, v in headers_list if k.lower() != 'content-length']
                 headers_list.append(('Content-Encoding', 'gzip'))
@@ -57,8 +81,19 @@ class GzipMiddleware:
         result = self.wsgi_app(environ, custom_start_response)
         if state['do_gzip']:
             data = b''.join(result)
-            compressed = gzip.compress(data, compresslevel=6)
-            return [compressed]
+            key = state['key']
+            if state['size'] >= _GZIP_CACHE_MIN:
+                # 大文件：同一 key 只压缩一次，并发请求排队复用结果
+                with _gzip_key_lock(key):
+                    cached = _GZIP_CACHE.get(key)
+                    if cached is not None:
+                        return [cached]
+                    compressed = gzip.compress(data, compresslevel=6)
+                    if _GZIP_CACHE_USED[0] + len(compressed) <= _GZIP_CACHE_MAX:
+                        _GZIP_CACHE[key] = compressed
+                        _GZIP_CACHE_USED[0] += len(compressed)
+                return [compressed]
+            return [gzip.compress(data, compresslevel=6)]
         return result
 
 app.wsgi_app = GzipMiddleware(app.wsgi_app)
@@ -1570,8 +1605,10 @@ if __name__ == '__main__':
         app.run(host=host, port=port, debug=True)
     else:
         from waitress import serve
-        # v12.2.0 扩容：支持 50-80 人规模（线程16/连接上限100，单机内网足够）
-        print(f'  waitress生产服务器启动中... 线程数: 16')
+        # v12.2.0 扩容：支持 50-80 人规模
+        # v127101 再扩容：多人同时打开云文档表格时，首屏会并发拉取引擎包（manifest + 19 个 chunk），
+        # 16 线程容易被大文件传输占满导致排队超时；提到 32 线程 / 200 连接上限。
+        print(f'  waitress生产服务器启动中... 线程数: 32')
         print('  按 Ctrl+C 停止服务')
         print('='*60)
-        serve(app, host=host, port=port, threads=16, connection_limit=100)
+        serve(app, host=host, port=port, threads=32, connection_limit=200)
