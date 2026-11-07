@@ -92,7 +92,27 @@ ul, ol { list-style: none; }
     border-left-color: #fbbf24;
     font-weight: 600;
 }
-.nav-icon { font-size: 16px; }
+.nav-icon { font-size: 16px; flex: 0 0 auto; }
+/* v12.7.10.2：外部插件名过长时省略，避免撑破侧边栏 */
+.nav-name { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ===== v12.7.10.2 导航拖拽排序（仅平台管理员） ===== */
+.nav-item[draggable="true"] { cursor: grab; }
+.nav-item[draggable="true"]:active { cursor: grabbing; }
+.nav-item.dragging { opacity: 0.35; }
+.nav-item.drag-over { border-top: 2px solid #38bdf8; }
+.nav-drag-hint {
+    font-size: 10px; color: rgba(255,255,255,0.35);
+    margin-left: auto; letter-spacing: -1px; user-select: none;
+}
+.nav-order-toast {
+    position: fixed; right: 20px; bottom: 24px; z-index: 9999;
+    background: #0f172a; color: #fff; padding: 10px 16px;
+    border-radius: 8px; font-size: 13px; box-shadow: 0 6px 20px rgba(0,0,0,.25);
+    opacity: 0; transform: translateY(8px); transition: all .25s;
+}
+.nav-order-toast.show { opacity: 1; transform: translateY(0); }
+.nav-order-toast.err { background: #b91c1c; }
 
 /* ===== 模块内子页切换 Tab（v8.7.0 归口收敛） ===== */
 .module-tabs {

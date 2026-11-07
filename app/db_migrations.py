@@ -57,6 +57,22 @@ def init_core_tables():
     db.execute('''CREATE TABLE IF NOT EXISTS user_plugins (
         user_id INTEGER, plugin_id TEXT, subscribed_at TEXT,
         PRIMARY KEY (user_id, plugin_id))''')
+    # v12.7.10.2 单点登录：每个账号同时只保留一个有效登录令牌（新登录踢掉旧终端）
+    db.execute('''CREATE TABLE IF NOT EXISTS user_sessions (
+        token TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL,
+        username TEXT,
+        ip TEXT,
+        user_agent TEXT,
+        created_at TEXT,
+        last_seen TEXT,
+        revoked_at TEXT,
+        revoke_reason TEXT)''')
+    db.execute('CREATE INDEX IF NOT EXISTS idx_user_sessions_uid ON user_sessions(user_id)')
+    # v12.7.10.2 导航排序：平台管理员可拖动调整插件显示顺序
+    rcols = [r[1] for r in db.execute('PRAGMA table_info(plugin_registry)').fetchall()]
+    if 'sort_order' not in rcols:
+        db.execute('ALTER TABLE plugin_registry ADD COLUMN sort_order INTEGER DEFAULT 0')
     db.execute('''CREATE TABLE IF NOT EXISTS schema_version (
         version INTEGER PRIMARY KEY, note TEXT, applied_at TEXT)''')
     db.commit()

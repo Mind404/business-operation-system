@@ -11,6 +11,19 @@
         按《插件开发规范》开发的插件，可「放进 <code style="background:#e0e7ff;padding:1px 6px;border-radius:4px;">plugins/</code> 目录自动注册」或「上传压缩包安装」两种方式接入，受平台统一管理（登录/权限/导航/启停/表登记）。
     </div>
 
+    <!-- v12.7.10.2 插件加载失败提示：包内有语法错误/缺少 manifest 时，导航不会出现，这里直接给出原因 -->
+    {% if load_errors %}
+    <div style="background:#fef2f2;border:1px solid #fca5a5;border-radius:10px;padding:12px 16px;font-size:13px;color:#991b1b;margin-bottom:18px;">
+        <b>❌ 以下插件包加载失败，不会出现在导航中：</b>
+        <div style="margin-top:6px;line-height:1.9;">
+            {% for name, err in load_errors.items() %}
+            <div><code style="background:#fee2e2;padding:1px 6px;border-radius:4px;">{{ name }}</code> — {{ err }}</div>
+            {% endfor %}
+        </div>
+        <div style="margin-top:8px;color:#7f1d1d;">常见原因：manifest 里有 Python 语法错误、缺少 <code>manifest</code> 或 <code>blueprint</code>、依赖库未安装。修正后重启系统即可。</div>
+    </div>
+    {% endif %}
+
     <!-- v12.1.2 待重启生效横幅：上传安装的插件需重启后导航/入口才出现（Flask 框架限制） -->
     {% if pending_restart %}
     <div style="background:#fef3c7;border:1px solid #f59e0b;border-radius:10px;padding:12px 16px;font-size:13px;color:#92400e;margin-bottom:18px;">

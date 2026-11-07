@@ -24,8 +24,9 @@
                     {% for p in nav_core %}
                     {% set np = p.nav_path %}
                     {% set is_active = (np == '/' and request.path == '/') or (np != '/' and request.path.startswith(np)) %}
-                    <a href="{{ url_for(p.endpoint) }}" class="nav-item {% if is_active %}active{% endif %}">
-                        <span class="nav-icon">{{ p.icon }}</span> {{ p.name }}
+                    <a href="{{ url_for(p.endpoint) }}" class="nav-item {% if is_active %}active{% endif %}" data-pid="{{ p.id }}" {% if current_role == 'platform_admin' %}draggable="true" title="按住拖动可调整顺序"{% endif %}>
+                        <span class="nav-icon">{{ p.icon }}</span> <span class="nav-name" title="{{ p.name }}">{{ p.name }}</span>
+                        {% if current_role == 'platform_admin' %}<span class="nav-drag-hint">⋮⋮</span>{% endif %}
                     </a>
                     {% endfor %}
                 </div>
@@ -37,8 +38,9 @@
                     {% for p in nav_biz %}
                     {% set np = p.nav_path %}
                     {% set is_active = (np == '/' and request.path == '/') or (np != '/' and request.path.startswith(np)) %}
-                    <a href="{{ url_for(p.endpoint) }}" class="nav-item {% if is_active %}active{% endif %}">
-                        <span class="nav-icon">{{ p.icon }}</span> {{ p.name }}
+                    <a href="{{ url_for(p.endpoint) }}" class="nav-item {% if is_active %}active{% endif %}" data-pid="{{ p.id }}" {% if current_role == 'platform_admin' %}draggable="true" title="按住拖动可调整顺序"{% endif %}>
+                        <span class="nav-icon">{{ p.icon }}</span> <span class="nav-name" title="{{ p.name }}">{{ p.name }}</span>
+                        {% if current_role == 'platform_admin' %}<span class="nav-drag-hint">⋮⋮</span>{% endif %}
                     </a>
                     {% endfor %}
                 </div>
@@ -526,6 +528,71 @@
         } else {
             autoHide();
         }
+    })();
+    </script>
+    <script>
+    // v12.7.10.2 导航拖拽排序（仅平台管理员：nav-item 带 draggable="true"）
+    (function () {
+        var items = document.querySelectorAll('.nav-item[data-pid]');
+        if (!items.length) return;
+        var dragEl = null, toastTimer = null;
+
+        function toast(msg, isErr) {
+            var el = document.getElementById('navOrderToast');
+            if (!el) {
+                el = document.createElement('div');
+                el.id = 'navOrderToast';
+                el.className = 'nav-order-toast';
+                document.body.appendChild(el);
+            }
+            el.textContent = msg;
+            el.classList.add('show');
+            if (isErr) el.classList.add('err'); else el.classList.remove('err');
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2200);
+        }
+
+        function saveOrder() {
+            var order = Array.prototype.map.call(
+                document.querySelectorAll('.nav-item[data-pid]'),
+                function (n) { return n.getAttribute('data-pid'); }
+            );
+            fetch('/admin/plugins/reorder', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ order: order })
+            }).then(function (r) { return r.json(); }).then(function (d) {
+                if (d && d.ok) toast('导航顺序已保存');
+                else toast('保存失败：' + ((d && d.msg) || '未知错误'), true);
+            }).catch(function () { toast('保存失败，请刷新后重试', true); });
+        }
+
+        Array.prototype.forEach.call(items, function (el) {
+            el.addEventListener('dragstart', function (e) {
+                dragEl = el;
+                el.classList.add('dragging');
+                try {
+                    e.dataTransfer.setData('text/plain', el.getAttribute('data-pid'));
+                    e.dataTransfer.effectAllowed = 'move';
+                } catch (_) {}
+            });
+            el.addEventListener('dragenter', function (e) {
+                if (!dragEl || dragEl === el) return;
+                if (dragEl.parentElement !== el.parentElement) return; // 仅同组内排序
+                var rect = el.getBoundingClientRect();
+                var before = (e.clientY - rect.top) < rect.height / 2;
+                if (before) el.parentElement.insertBefore(dragEl, el);
+                else el.parentElement.insertBefore(dragEl, el.nextSibling);
+                el.classList.add('drag-over');
+                setTimeout(function () { el.classList.remove('drag-over'); }, 120);
+            });
+            el.addEventListener('dragover', function (e) { e.preventDefault(); });
+            el.addEventListener('drop', function (e) { e.preventDefault(); });
+            el.addEventListener('dragend', function () {
+                el.classList.remove('dragging');
+                if (dragEl) { dragEl = null; saveOrder(); }
+            });
+        });
     })();
     </script>
 </body>

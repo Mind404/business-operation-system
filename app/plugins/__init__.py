@@ -13,6 +13,9 @@
 import importlib
 import pkgutil
 
+# v12.7.10.2：记录加载失败的插件，供插件管理页提示（原来只 print 到控制台，管理员看不到）
+LOAD_ERRORS = {}
+
 
 def discover_plugins():
     """扫描 plugins/ 目录，返回 [(plugin_id, module), ...]"""
@@ -26,7 +29,12 @@ def discover_plugins():
             mod = importlib.import_module(f'plugins.{name}')
             if hasattr(mod, 'blueprint') and hasattr(mod, 'manifest'):
                 results.append((name, mod))
+                LOAD_ERRORS.pop(name, None)
+            else:
+                LOAD_ERRORS[name] = '插件包缺少 manifest 或 blueprint'
+                print(f'[插件加载] 跳过 {name}: 缺少 manifest 或 blueprint')
         except Exception as e:
+            LOAD_ERRORS[name] = str(e)
             print(f'[插件加载] 跳过 {name}: {e}')
     return results
 

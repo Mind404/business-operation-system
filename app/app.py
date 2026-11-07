@@ -8,6 +8,7 @@ import sys
 # 便携版兼容：确保脚本所在目录（app\）在模块搜索路径中。
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sqlite3
+import uuid
 import random
 import io
 import gzip
@@ -115,8 +116,10 @@ def _load_or_create_secret(path):
         return 'business-system-2024'
 app.config['SECRET_KEY'] = _load_or_create_secret(_SECRET_PATH)
 app.config['DATABASE'] = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'business.db')
-# v12.2.0 会话安全：登录会话 12 小时过期
-app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(hours=12)
+# v12.2.0 会话安全｜v12.7.10.2 收紧：空闲 60 分钟自动退出，最长 4 小时强制重登
+SESSION_IDLE_MINUTES = 60
+SESSION_ABSOLUTE_HOURS = 4
+app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(minutes=SESSION_IDLE_MINUTES)
 # v12.5.28 安全加固：
 # ① 请求体大小上限 64MB（覆盖 WBS 单附件 50MB 上限 + 余量；插件包/Excel/JSON 均远低于此），
 #    防止超大请求耗尽内存（此前无全局上限，100MB 请求会被完整读入）
@@ -217,6 +220,110 @@ plugin_system.register_plugin_guard(app)
 # ============================================================
 # 用户认证
 # ============================================================
+# ============================================================
+# v12.7.10.2 单点登录：同一账号只保留最新一次登录，旧终端自动下线
+# ============================================================
+_TOKEN_CACHE = {}          # token -> (user_id | None, revoked, ts)
+_TOKEN_LOCK = threading.Lock()
+_TOKEN_TTL = 60            # 缓存最多 60 秒，保证跨进程场景下被踢也能及时生效
+
+
+def _now_str():
+    return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+
+
+def _token_user(token):
+    """返回 token 对应的 user_id；无效/已撤销返回 None"""
+    if not token:
+        return None
+    now = time.time()
+    with _TOKEN_LOCK:
+        item = _TOKEN_CACHE.get(token)
+        if item and (now - item[2]) < _TOKEN_TTL:
+            return None if item[1] else item[0]
+    try:
+        db = get_db()
+        row = db.execute('SELECT user_id, revoked_at FROM user_sessions WHERE token=?', (token,)).fetchone()
+        if not row or row['revoked_at']:
+            with _TOKEN_LOCK:
+                _TOKEN_CACHE[token] = (None, True, now)
+            return None
+        uid = int(row['user_id'])
+        with _TOKEN_LOCK:
+            _TOKEN_CACHE[token] = (uid, False, now)
+        return uid
+    except Exception:
+        return None
+
+
+def _revoke_user_tokens(db, user_id, keep_token=None, reason='已被新登录顶下线'):
+    """撤销该账号其它登录令牌（同账号多电脑互踢核心）"""
+    rows = db.execute('SELECT token FROM user_sessions WHERE user_id=? AND revoked_at IS NULL',
+                      (user_id,)).fetchall()
+    revoked = 0
+    now = _now_str()
+    for r in rows:
+        tk = r['token']
+        if keep_token and tk == keep_token:
+            continue
+        db.execute('UPDATE user_sessions SET revoked_at=?, revoke_reason=? WHERE token=?',
+                   (now, reason, tk))
+        with _TOKEN_LOCK:
+            _TOKEN_CACHE[tk] = (None, True, time.time())
+        revoked += 1
+    return revoked
+
+
+def _new_login_token(db, user):
+    """登录成功：先踢掉该账号旧终端，再发放新令牌"""
+    _revoke_user_tokens(db, user['id'])
+    # 顺带清理 30 天前已失效的记录，避免表无限增长
+    try:
+        db.execute("DELETE FROM user_sessions WHERE revoked_at IS NOT NULL "
+                   "AND revoked_at < datetime('now','localtime','-30 day')")
+    except Exception:
+        pass
+    token = uuid.uuid4().hex
+    now = _now_str()
+    db.execute('''INSERT INTO user_sessions
+                  (token, user_id, username, ip, user_agent, created_at, last_seen)
+                  VALUES (?,?,?,?,?,?,?)''',
+               (token, user['id'], user['username'],
+                (request.remote_addr or '')[:64], (request.user_agent.string or '')[:200], now, now))
+    db.commit()
+    with _TOKEN_LOCK:
+        _TOKEN_CACHE[token] = (int(user['id']), False, time.time())
+    return token
+
+
+def _drop_login_token(token):
+    """登出：撤销当前令牌"""
+    if not token:
+        return
+    try:
+        db = get_db()
+        row = db.execute('SELECT user_id FROM user_sessions WHERE token=?', (token,)).fetchone()
+        db.execute('UPDATE user_sessions SET revoked_at=?, revoke_reason=? WHERE token=?',
+                   (_now_str(), '用户主动退出', token))
+        db.commit()
+        with _TOKEN_LOCK:
+            _TOKEN_CACHE[token] = (None, True, time.time())
+        return row['user_id'] if row else None
+    except Exception:
+        return None
+
+
+def _online_sessions():
+    """当前在线会话（平台管理员可见）"""
+    try:
+        db = get_db()
+        return db.execute('''SELECT s.*, u.display_name FROM user_sessions s
+                             LEFT JOIN users u ON u.id=s.user_id
+                             WHERE s.revoked_at IS NULL ORDER BY s.last_seen DESC''').fetchall()
+    except Exception:
+        return []
+
+
 @app.before_request
 def _limit_body_size():
     """v12.5.28 安全修复：请求体大小上限（Flask 的 MAX_CONTENT_LENGTH 仅对 form/multipart 生效，
@@ -228,12 +335,61 @@ def _limit_body_size():
 
 @app.before_request
 def require_login():
-    """所有页面需要登录，除了登录页和静态资源（含插件静态资源）"""
+    """所有页面需要登录，除了登录页和静态资源（含插件静态资源）
+
+    v12.7.10.2：登录态三重校验
+      ① 绝对上限 4 小时（到点必须重登）
+      ② 空闲 60 分钟（完全无操作自动退出）
+      ③ 单点登录（同账号新登录后，旧终端立即失效）
+    """
     ep = request.endpoint or ''
     if ep in ('login', 'static') or ep.endswith('.static'):
         return None
     if 'user_id' not in session:
         return redirect(url_for('login', next=request.path))
+
+    now = datetime.now()
+    stamp = '%Y-%m-%d %H:%M:%S'
+
+    # 兼容升级：旧版本登录态没有令牌，一次性要求重登
+    if not session.get('login_token'):
+        session.clear()
+        return redirect(url_for('login', expired='upgrade'))
+
+    # ① 登录绝对上限
+    login_at = session.get('login_at')
+    if login_at:
+        try:
+            if (now - datetime.strptime(login_at, stamp)).total_seconds() > SESSION_ABSOLUTE_HOURS * 3600:
+                session.clear()
+                return redirect(url_for('login', expired='absolute'))
+        except Exception:
+            pass
+
+    # ② 空闲超时（只看页面/静态资源不算动作，静态资源在上面已放行）
+    last = session.get('last_seen')
+    if last:
+        try:
+            if (now - datetime.strptime(last, stamp)).total_seconds() > SESSION_IDLE_MINUTES * 60:
+                session.clear()
+                return redirect(url_for('login', expired='idle'))
+        except Exception:
+            pass
+
+    # ③ 单点登录：令牌必须仍属于当前用户
+    token = session.get('login_token')
+    if _token_user(token) != session.get('user_id'):
+        uname = session.get('username', '')
+        try:
+            log_operation('系统', '强制下线', f'{uname} 的账号在其他电脑登录，本机会话已失效', uname)
+        except Exception:
+            pass
+        session.clear()
+        return redirect(url_for('login', kicked=1))
+
+    # 本次请求算作“有动作”，刷新空闲计时
+    session['last_seen'] = now.strftime(stamp)
+
     # 权限校验：检查当前角色是否有权限访问该模块
     endpoint = request.endpoint or ''
     # 工作台和登录相关页面所有角色都可以访问
@@ -299,23 +455,40 @@ def login():
                          (username,)).fetchone()
         # v12.2.0 密码哈希校验（兼容存量明文迁移后的哈希）
         if user and (check_password_hash(user['password'], password) if _is_hashed(user['password']) else user['password'] == password):
-            session.permanent = True  # 12 小时后过期
+            # v12.7.10.2：先踢掉该账号在其它电脑上的登录，再发放本次令牌
+            token = _new_login_token(db, user)
+            session.permanent = True   # 空闲 60 分钟过期（有操作会顺延）
             session['user_id'] = user['id']
             session['user_name'] = user['display_name'] or user['username']
             session['user_role'] = user['role']
             session['username'] = user['username']
+            session['login_token'] = token
+            session['login_at'] = _now_str()
+            session['last_seen'] = _now_str()
             _record_login_success(username)
-            log_operation('系统', '登录', f'{user["username"]} 登录系统', user['username'])
+            log_operation('系统', '登录', f'{user["username"]} 登录系统（其它设备已下线）', user['username'])
             return redirect(next_url if next_url else '/')
         else:
             _record_login_fail(username)
             error = '用户名或密码错误'
             return render_template('login.html', error=error, next=next_url)
-    return render_template('login.html', next=request.args.get('next', '/'))
+
+    # GET：说明为什么被要求重新登录
+    notice = ''
+    if request.args.get('kicked'):
+        notice = '该账号已在另一台电脑登录，本机已自动下线。同一账号同一时间只允许一台设备在线。'
+    elif request.args.get('expired') == 'idle':
+        notice = f'超过 {SESSION_IDLE_MINUTES} 分钟没有任何操作，已自动退出登录。'
+    elif request.args.get('expired') == 'absolute':
+        notice = f'本次登录已达 {SESSION_ABSOLUTE_HOURS} 小时上限，请重新登录。'
+    elif request.args.get('expired') == 'upgrade':
+        notice = '系统安全策略已升级，请重新登录。'
+    return render_template('login.html', next=request.args.get('next', '/'), notice=notice)
 
 @app.route('/logout')
 def logout():
     username = session.get('username', 'unknown')
+    _drop_login_token(session.get('login_token'))
     log_operation('系统', '登出', f'{username} 退出系统', username)
     session.clear()
     return redirect(url_for('login'))
@@ -570,7 +743,9 @@ def admin_user_reset_pwd(uid):
         return redirect(url_for('admin_users'))
     db.execute('UPDATE users SET password=? WHERE id=?', (generate_password_hash(new_pwd), uid))
     db.commit()
-    log_operation('用户管理', '重置密码', f'重置账号 {user["username"]} 的密码', session.get('username'))
+    # v12.7.10.2：密码被重置后，该账号所有已登录设备立即失效
+    _revoke_user_tokens(db, uid, reason='密码已被管理员重置')
+    log_operation('用户管理', '重置密码', f'重置账号 {user["username"]} 的密码（该账号所有设备已下线）', session.get('username'))
     flash(f'账号 {user["username"]} 密码已重置', 'success')
     return redirect(url_for('admin_users'))
 
@@ -658,6 +833,8 @@ def admin_user_delete(uid):
             return redirect(url_for('admin_users'))
     db.execute('UPDATE users SET deleted=1, is_active=0 WHERE id=?', (uid,))
     db.commit()
+    # v12.7.10.2：账号被删除后，该账号任何已登录设备立即失效
+    _revoke_user_tokens(db, uid, reason='账号已被删除')
     log_operation('用户管理', '删除用户', f'删除账号 {user["username"]}（{user["display_name"] or "-"}，角色：{user["role"]}）', session.get('username'))
     flash(f'用户 {user["username"]} 已删除（列表不再显示，历史数据归属保留）', 'success')
     return redirect(url_for('admin_users'))
@@ -679,7 +856,21 @@ def admin_plugins():
                and p.get('endpoint') not in registered]
     return render_template('admin_plugins.html', plugins=plugins,
                            role_permissions=ROLE_PERMISSIONS, pending_restart=pending,
+                           load_errors=plugin_system.get_plugin_load_errors(),
                            integrity_warnings=integrity_warnings, integrity_infos=integrity_infos)
+
+@app.route('/admin/plugins/reorder', methods=['POST'])
+def admin_plugins_reorder():
+    """v12.7.10.2 导航排序：平台管理员拖动左侧导航后保存顺序"""
+    if not _require_admin():
+        return jsonify({'ok': False, 'msg': '无权限'}), 403
+    data = request.get_json(silent=True) or {}
+    order = data.get('order') or []
+    if not isinstance(order, list) or not order:
+        return jsonify({'ok': False, 'msg': '参数错误'}), 400
+    count = plugin_system.reorder_plugins([str(x) for x in order[:200]])
+    log_operation('系统', '导航排序', f'调整导航显示顺序（{count} 项）', session.get('username', ''))
+    return jsonify({'ok': True, 'count': count})
 
 @app.route('/admin/db-cleanup')
 def admin_db_cleanup():
@@ -1073,7 +1264,9 @@ def profile_change_password():
         return redirect(url_for('profile'))
     db.execute('UPDATE users SET password=? WHERE id=?', (generate_password_hash(new_pwd), user_id))
     db.commit()
-    log_operation('个人中心', '修改密码', f'账号 {user["username"]} 修改了登录密码', user['username'])
+    # v12.7.10.2：改密后其它设备立即下线，当前设备保持登录
+    _revoke_user_tokens(db, user_id, keep_token=session.get('login_token'), reason='账号密码已修改')
+    log_operation('个人中心', '修改密码', f'账号 {user["username"]} 修改了登录密码（其它设备已下线）', user['username'])
     flash('密码修改成功，请牢记新密码', 'success')
     return redirect(url_for('profile'))
 

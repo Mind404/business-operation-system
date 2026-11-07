@@ -166,7 +166,70 @@ def init_plugin_tables():
     db.execute(f'DELETE FROM plugin_registry WHERE id NOT IN ({placeholders})', valid_ids)
     db.execute(f'DELETE FROM user_plugins WHERE plugin_id NOT IN ({placeholders})', valid_ids)
     db.commit()
+    # v12.7.10.2 导航排序初始化：首次升级按原有顺序落库，之后保证新插件追加到末尾
+    _init_sort_orders(db)
     _invalidate_upload_cache()  # v12.7.0：registry 可能已变化，失效 upload ids 缓存
+
+
+def _init_sort_orders(db):
+    """为 plugin_registry 补默认 sort_order（幂等）。
+
+    - 升级首次：按静态清单顺序 + 目录发现顺序，依次 10/20/30...
+    - 之后新装插件：追加到当前最大值 +10，避免插队到最前面
+    """
+    try:
+        rows = db.execute('SELECT id, sort_order FROM plugin_registry').fetchall()
+        orders = {r['id']: (r['sort_order'] or 0) for r in rows}
+        max_o = max(orders.values()) if orders else 0
+        zero_ids = [pid for pid, o in orders.items() if o == 0]
+        if not zero_ids:
+            return
+        if max_o == 0:
+            # 首次升级：还原“升级前”的显示顺序
+            seq = 0
+            static_ids = set()
+            for p in PLUGINS:
+                static_ids.add(p['id'])
+                if p['id'] in orders:
+                    seq += 10
+                    db.execute('UPDATE plugin_registry SET sort_order=? WHERE id=?', (seq, p['id']))
+            for pid in _manifest_map().keys():
+                if pid in orders and pid not in static_ids and orders[pid] == 0:
+                    seq += 10
+                    db.execute('UPDATE plugin_registry SET sort_order=? WHERE id=?', (seq, pid))
+        else:
+            for pid in zero_ids:
+                max_o += 10
+                db.execute('UPDATE plugin_registry SET sort_order=? WHERE id=?', (max_o, pid))
+        db.commit()
+    except Exception as e:
+        print(f'[导航排序] 初始化失败（不影响使用）: {e}')
+
+
+def _sort_orders():
+    """当前各插件排序值"""
+    try:
+        db = get_db()
+        return {r['id']: (r['sort_order'] or 0)
+                for r in db.execute('SELECT id, sort_order FROM plugin_registry').fetchall()}
+    except Exception:
+        return {}
+
+
+def reorder_plugins(order_ids):
+    """保存导航顺序（平台管理员拖拽后调用）。按传入顺序写 10/20/30..."""
+    db = get_db()
+    changed = 0
+    for idx, pid in enumerate(order_ids):
+        if not pid:
+            continue
+        cur = db.execute('SELECT id FROM plugin_registry WHERE id=?', (pid,)).fetchone()
+        if not cur:
+            continue
+        db.execute('UPDATE plugin_registry SET sort_order=? WHERE id=?', ((idx + 1) * 10, pid))
+        changed += 1
+    db.commit()
+    return changed
 
 
 def get_user_plugin_ids(user_id):
@@ -182,26 +245,61 @@ def inject_nav_context():
     if not user_id:
         return {'nav_core': [], 'nav_biz': [], 'nav_all_plugins': PLUGINS, 'user_subscribed': set()}
     registered = set(current_app.view_functions.keys())
-    enabled_ids = _enabled_ids()
+    # v12.7.10.2：一次查询同时拿到“启用状态 + 排序值”，导航渲染每请求只查 1 次库
+    try:
+        db = get_db()
+        rows = db.execute('SELECT id, enabled, sort_order FROM plugin_registry').fetchall()
+        enabled_ids = {r['id'] for r in rows if r['enabled']}
+        orders = {r['id']: (r['sort_order'] or 0) for r in rows}
+    except Exception:
+        enabled_ids, orders = _enabled_ids(), _sort_orders()
     available = [p for p in PLUGINS if p['endpoint'] in registered and p['id'] in enabled_ids]
     core_plugins = [p for p in available if p['core'] and p['id'] != 'profile']  # v12.4.4 合并：个人中心并入工作台，导航只留工作台
     # 业务插件：静态表（wbs）+ 目录自动发现的新插件（启用的）
     biz_plugins = [p for p in available if not p['core']]
     for pid, man in _manifest_map().items():
-        if pid not in enabled_ids or pid in [p['id'] for p in biz_plugins]:
+        if pid not in enabled_ids:
             continue
-        if man.get('core'):
+        if pid in [p['id'] for p in core_plugins] or pid in [p['id'] for p in biz_plugins]:
             continue
-        ep = man.get('endpoint', '')
+        ep = (man.get('endpoint') or '').strip()
+        if not ep:
+            # 兼容只声明 menu 的插件：取第一条菜单的 endpoint
+            menu = man.get('menu') or []
+            if isinstance(menu, list) and menu and isinstance(menu[0], dict):
+                ep = (menu[0].get('endpoint') or '').strip()
         if ep not in registered:
             continue
-        biz_plugins.append({
-            'id': pid, 'name': man.get('name', pid), 'icon': man.get('icon', '🧩'),
-            'group': man.get('group', '业务'), 'core': 0, 'desc': man.get('description', ''),
-            'endpoint': ep, 'nav_path': man.get('url_prefix', man.get('nav_path', '/' + pid)),
-        })
+        # v12.7.10.2：外部插件字段缺失/异常时的兜底，避免导航出现空白项或异常
+        name = (man.get('name') or '').strip() or pid
+        icon = (man.get('icon') or '').strip() or '🧩'
+        group = (man.get('group') or '').strip() or '业务'
+        nav_path = man.get('url_prefix') or man.get('nav_path') or ('/' + pid)
+        if isinstance(nav_path, (list, tuple)):
+            nav_path = nav_path[0] if nav_path else ('/' + pid)
+        nav_path = str(nav_path).strip() or ('/' + pid)
+        item = {
+            'id': pid, 'name': name, 'icon': icon,
+            'group': group, 'core': 1 if man.get('core') else 0, 'desc': man.get('description', ''),
+            'endpoint': ep, 'nav_path': nav_path,
+        }
+        # 外部插件声明 core=True 时进核心常驻区，否则进业务区
+        (core_plugins if man.get('core') else biz_plugins).append(item)
+    # v12.7.10.2：按平台管理员设定的顺序排序（未设置则排在末尾，保持稳定）
+    core_plugins.sort(key=lambda p: (orders.get(p['id'], 10 ** 9), p['id']))
+    biz_plugins.sort(key=lambda p: (orders.get(p['id'], 10 ** 9), p['id']))
     return {'nav_core': core_plugins, 'nav_biz': biz_plugins,
             'nav_all_plugins': available, 'user_subscribed': set()}
+
+
+def get_plugin_load_errors():
+    """返回启动时加载失败的外部插件 {目录名: 错误原因}，供插件管理页提示"""
+    try:
+        _manifest_map()  # 触发一次扫描，确保错误表是最新的
+        from plugins import LOAD_ERRORS
+        return dict(LOAD_ERRORS)
+    except Exception:
+        return {}
 
 
 def _plugin_enabled(pid):
