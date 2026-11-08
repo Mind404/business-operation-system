@@ -661,6 +661,64 @@ def _allocate_table_name(db, desired_name):
         candidate = f'{desired_name}_{n}'
 
 
+def _split_sql(script):
+    """把多语句脚本切成单条语句（按 sqlite3.complete_statement 判断，
+    避免按分号硬切破坏字符串字面量或触发器 BEGIN...END 体）。"""
+    out, buf = [], ''
+    for line in (script or '').splitlines(True):
+        buf += line
+        if sqlite3.complete_statement(buf):
+            if buf.strip():
+                out.append(buf.strip())
+            buf = ''
+    if buf.strip():
+        out.append(buf.strip())
+    return out
+
+
+def _ddl_columns(ddl):
+    """在内存库执行 DDL，取出各表的完整列定义（供「升级加列」对比用）。
+    用一次性内存库解析，避免手写 SQL 解析器漏掉 DECIMAL(10,2)、CHECK 等写法。"""
+    mem = sqlite3.connect(':memory:')
+    try:
+        mem.executescript(ddl)
+        out = {}
+        for (tname,) in mem.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall():
+            out[tname] = mem.execute(f'PRAGMA table_info("{tname}")').fetchall()
+        return out
+    finally:
+        mem.close()
+
+
+def _ensure_table_columns(conn, table, cols):
+    """v12.7.10.9 升级加列自动迁移：CREATE TABLE IF NOT EXISTS 对已存在的表不会补列，
+    插件新版本加字段后老用户一保存就报 no column named xxx。
+    这里只做保守的「补缺失列」：不改类型、不删列、不动主键。"""
+    try:
+        existing = {r[1] for r in conn.execute(f'PRAGMA table_info("{table}")').fetchall()}
+    except Exception:
+        return []
+    if not existing:
+        return []
+    added = []
+    for _cid, name, ctype, notnull, dflt, pk in cols:
+        if name in existing or pk:
+            continue
+        ctype = (ctype or 'TEXT')
+        clause = f'"{name}" {ctype}'
+        if dflt is not None:
+            clause += f' DEFAULT {dflt}'
+        elif notnull:
+            up = ctype.upper()
+            clause += " DEFAULT ''" if ('CHAR' in up or 'TEXT' in up or 'CLOB' in up) else ' DEFAULT 0'
+        conn.execute(f'ALTER TABLE "{table}" ADD COLUMN {clause}')
+        added.append(name)
+    if added:
+        conn.commit()
+    return added
+
+
 def create_plugin_table(plugin_id, desired_name, ddl, register_only=False):
     """统一建表入口（v12.4.5，插件必须通过本入口建表）：
     - 前缀校验：表名必须带业务前缀（形如 xxx_items），禁止裸表名；建议使用「插件id_」前缀（天然隔离）
@@ -696,8 +754,28 @@ def create_plugin_table(plugin_id, desired_name, ddl, register_only=False):
     # v12.7.0：DDL 目标库按插件路由（upload → 独立库），登记仍在主库
     inserted = False
     if ddl and not register_only:
+        ddl_full = ddl.replace(desired_name, actual)
         try:
-            target.executescript(ddl.replace(desired_name, actual))
+            # v12.7.10.9：分三步执行——①建表 ②给老表补列 ③建索引/触发器。
+            # 不能直接 executescript：老表缺新列时，CREATE INDEX 会先报 no such column，
+            # 导致整段 DDL 失败（页面 500）。
+            stmts = _split_sql(ddl_full)
+            for s in stmts:
+                if s.lstrip().upper().startswith('CREATE TABLE'):
+                    target.execute(s)
+            target.commit()
+            try:
+                for tname, cols in _ddl_columns(ddl_full).items():
+                    if tname == actual:
+                        added = _ensure_table_columns(target, actual, cols)
+                        if added:
+                            print(f'[插件表升级] {plugin_id}.{actual} 自动补列: {", ".join(added)}')
+            except Exception as _e:
+                print(f'[插件表升级] {plugin_id}.{actual} 补列检查失败（不影响启动）: {_e}')
+            for s in stmts:
+                if not s.lstrip().upper().startswith('CREATE TABLE'):
+                    target.execute(s)
+            target.commit()
         except Exception:
             if row is None:  # 本次新插入的登记行（非重装沿用），建表失败即回滚
                 main.execute('DELETE FROM plugin_tables WHERE plugin_id=? AND actual_name=?',

@@ -58,6 +58,13 @@
                         <input type="hidden" name="backup_file" value="{{ f.name }}">
                         <button type="submit" style="background:none;border:none;color:#dc2626;font-size:13px;cursor:pointer;text-decoration:underline;">↺ 恢复</button>
                     </form>
+                    {% if f.name.startswith('business_') %}
+                    <form method="post" action="{{ url_for('admin_backup_restore') }}" style="display:inline;margin:0 0 0 10px;" onsubmit="return confirm('确定【整套恢复】到「{{ f.mtime }}」这一批吗？\\n\\n⚠ 会同时覆盖主库和同批次的所有插件库（恢复前自动保存保护备份），需重启系统后生效。')">
+                        <input type="hidden" name="backup_file" value="{{ f.name }}">
+                        <input type="hidden" name="restore_set" value="1">
+                        <button type="submit" style="background:none;border:none;color:#7c3aed;font-size:13px;cursor:pointer;text-decoration:underline;">⇄ 整套恢复</button>
+                    </form>
+                    {% endif %}
                 </td>
             </tr>
             {% endfor %}

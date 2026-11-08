@@ -1104,6 +1104,31 @@ def admin_backup_download(fname):
     return send_from_directory(bdir, fname, as_attachment=True)
 
 
+def _restore_db_file(src, target, kind):
+    """v12.7.10.9 单库恢复核心：checkpoint → 先删 -wal/-shm → 覆盖 → integrity_check。
+    整套恢复复用本函数。"""
+    try:
+        c = sqlite3.connect(target, timeout=5.0)
+        c.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+        c.close()
+    except Exception:
+        pass
+    import shutil
+    for suffix in ('-wal', '-shm'):
+        try:
+            os.remove(target + suffix)
+        except Exception:
+            pass
+    shutil.copy2(src, target)
+    chk = sqlite3.connect(target, timeout=5.0)
+    try:
+        res = chk.execute('PRAGMA integrity_check').fetchone()[0]
+    finally:
+        chk.close()
+    if res != 'ok':
+        raise RuntimeError(f'{kind}恢复后数据库校验未通过（{res}）')
+
+
 @app.route('/admin/backup/restore', methods=['POST'])
 def admin_backup_restore():
     """从备份列表恢复：先把当前库另存为保护备份 → checkpoint → 覆盖目标库 → 清 wal/shm。
@@ -1132,7 +1157,7 @@ def admin_backup_restore():
         os.makedirs(data_dir, exist_ok=True)   # v12.7.10.4：首次恢复插件库时目录可能不存在
         target = os.path.join(data_dir, f'{pre}.db')
         kind = f'插件库({pre})'
-    # 恢复前自动保护现场（生成新的保护备份）
+    # 恢复前自动保护现场（生成新的保护备份；整套恢复只做一次）
     try:
         ok, msg, _ = perform_backup('恢复前保护')
     except Exception:
@@ -1140,33 +1165,37 @@ def admin_backup_restore():
     if not ok:
         flash(f'恢复中止：现场保护备份失败（{msg}）。请先停止系统，手动用备份文件替换 business.db 后重启。', 'error')
         return redirect(url_for('admin_backup'))
+    restore_set = (request.form.get('restore_set') or '') == '1'
     try:
-        # v12.7.10.4 恢复顺序修正：先合并→**先删旧 -wal/-shm**→再覆盖→最后校验。
-        # 原顺序是"覆盖后再删 wal"，若旧 wal 里有恢复前的数据，SQLite 下次打开会把它
-        # 重新应用到新主库上，出现「提示恢复成功、数据却是旧的」。
-        try:
-            c = sqlite3.connect(target, timeout=5.0)
-            c.execute('PRAGMA wal_checkpoint(TRUNCATE)')
-            c.close()
-        except Exception:
-            pass
-        import shutil
-        for suffix in ('-wal', '-shm'):
-            try:
-                os.remove(target + suffix)
-            except Exception:
-                pass
-        shutil.copy2(src, target)
-        # 恢复后立即校验：备份文件本身的完整性与可读性
-        chk = sqlite3.connect(target, timeout=5.0)
-        try:
-            res = chk.execute('PRAGMA integrity_check').fetchone()[0]
-        finally:
-            chk.close()
-        if res != 'ok':
-            raise RuntimeError(f'恢复后数据库校验未通过（{res}），已保留保护备份，请联系技术支持')
-        flash(f'✅ 已从备份恢复{kind}：{fname}（完整性校验通过）。恢复前当前数据已另存保护备份。'
-              f'请重启系统（停止.bat → 启动.bat）后完全生效。', 'success')
+        if restore_set:
+            # v12.7.10.9 整套恢复：同一批次（时间戳相同）的主库 + 全部插件库一起回滚
+            ts = fname.split('_备份_')[1][:-3]
+            batch = sorted([f for f in os.listdir(bdir) if f.endswith(f'_备份_{ts}.db')],
+                           key=lambda x: (0 if x.startswith('business_') else 1, x))
+            done, failed = [], []
+            for f in batch:
+                pre2 = f.split('_备份_')[0]
+                if pre2 == 'business':
+                    t2, k2 = app.config['DATABASE'], '主库'
+                else:
+                    data_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+                    os.makedirs(data_dir, exist_ok=True)
+                    t2, k2 = os.path.join(data_dir, f'{pre2}.db'), f'插件库({pre2})'
+                try:
+                    _restore_db_file(os.path.join(bdir, f), t2, k2)
+                    done.append(f)
+                except Exception as e:
+                    failed.append(f'{f}（{e}）')
+            if failed:
+                flash(f'⚠ 整套恢复部分成功：{len(done)} 个已恢复，{len(failed)} 个失败：'
+                      + '；'.join(failed) + '（保护备份已生成，可重试或手动替换）', 'error')
+            else:
+                flash(f'✅ 已整套恢复 {len(done)} 个库（批次 {ts}，完整性校验通过）：'
+                      + '、'.join(done) + '。请重启系统（停止.bat → 启动.bat）后完全生效。', 'success')
+        else:
+            _restore_db_file(src, target, kind)
+            flash(f'✅ 已从备份恢复{kind}：{fname}（完整性校验通过）。恢复前当前数据已另存保护备份。'
+                  f'请重启系统（停止.bat → 启动.bat）后完全生效。', 'success')
     except OSError as e:
         flash(f'恢复{kind}失败（{e}）：可能系统正在占用数据库文件。'
               f'请先停止系统，再点恢复；或手动把 backups/{fname} 复制替换 business.db（插件库对应 data/{pre}.db）后重启。', 'error')
@@ -1721,6 +1750,42 @@ def _backup_sqlite(src, dst):
         sconn.close()
 
 
+LOG_RETAIN_DAYS = 90     # v12.7.10.9：操作日志 / AI 对话默认保留 90 天，可按需调大
+
+
+def purge_old_data(days=None):
+    """v12.7.10.9 数据保留期：清理 N 天前的操作日志、AI 消息与空会话，避免库无限增长。"""
+    days = LOG_RETAIN_DAYS if days is None else days
+    cut = (datetime.now() - timedelta(days=days)).strftime('%Y-%m-%d %H:%M:%S')
+    db = sqlite3.connect(app.config['DATABASE'], timeout=5.0)
+    removed = {'log': 0, 'msg': 0, 'conv': 0}
+    try:
+        try:
+            removed['log'] = db.execute(
+                'DELETE FROM operation_logs WHERE created_at < ?', (cut,)).rowcount or 0
+        except Exception:
+            pass
+        try:
+            removed['msg'] = db.execute(
+                'DELETE FROM ai_messages WHERE created_at < ?', (cut,)).rowcount or 0
+        except Exception:
+            pass
+        try:
+            removed['conv'] = db.execute(
+                'DELETE FROM ai_conversations WHERE created_at < ? '
+                'AND id NOT IN (SELECT DISTINCT conv_id FROM ai_messages)', (cut,)).rowcount or 0
+        except Exception:
+            pass
+        db.commit()
+    finally:
+        db.close()
+    total = sum(removed.values())
+    if total:
+        print(f'[数据保留期] 已清理 {days} 天前数据：操作日志 {removed["log"]} 条、'
+              f'AI 消息 {removed["msg"]} 条、空会话 {removed["conv"]} 个')
+    return removed
+
+
 def perform_backup(label='启动'):
     """数据备份核心（v12.1.2 启动自动备份 / v12.7.1 管理页手动备份共用）：
     主库 + 全部插件独立库（v12.7.0 方案B）→ backups/，各前缀保留最近 7 份。
@@ -1798,6 +1863,11 @@ if __name__ == '__main__':
                 print('[插件表校验] 全部插件表与登记一致')
         except Exception as e:
             print(f'[插件表校验] 执行异常（不影响启动）: {e}')
+        # v12.7.10.9：数据保留期清理（默认 90 天）
+        try:
+            purge_old_data()
+        except Exception as e:
+            print(f'[数据保留期] 清理失败（不影响启动）: {e}')
     host, port, debug, https_mode = get_config()
     print('='*60)
     print('  业务高效运转系统')
