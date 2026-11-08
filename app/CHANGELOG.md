@@ -10,6 +10,8 @@
 ### 2. 备份脚本只备主库（app/backup-db.bat）
 - 现象：脚本只 `copy2 business.db`，`app/data/*.db` 插件库完全不在备份内；路径写成 `..\business.db`（真实位置是 `app\business.db`）；文件名 `backup_时间.db` 也不被备份中心识别。
 - 修复：改为调用 `perform_backup()`，一次备份主库 + 全部插件独立库，命名符合 `business_备份_*` / `<插件id>_备份_*`，可直接在「数据备份中心」一键恢复。
+- 同目录另一个人工入口 `备份数据库.bat`（以及 `setup-daily-backup.bat` 生成的每日定时任务，它调用的是 `backup-db.bat`）同样只备主库，已一并统一。
+- 两个 bat 均改为无 BOM 的 UTF-8 + CRLF，避免 Windows cmd 把 BOM 当命令字符。
 
 ### 3. 备份失败不再静默
 - 插件库备份异常原为 `except: pass`，用户会误以为备份成功。现收集失败清单，在备份结果中明确提示「⚠ 有 N 个插件库备份失败：xxx」。
