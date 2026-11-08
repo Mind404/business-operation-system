@@ -863,20 +863,24 @@ def admin_user_rename(uid):
         return redirect(url_for('admin_users'))
     db.execute('UPDATE users SET username=? WHERE id=?', (new_name, uid))
     # 同步业务引用：WBS 项目负责人/参与人员（逗号分隔 username）
-    for p in db.execute('SELECT id, owner, participants FROM wbs_projects').fetchall():
-        no = _swap_name_in_list(p['owner'], old, new_name)
-        np_ = _swap_name_in_list(p['participants'], old, new_name)
-        if no != p['owner'] or np_ != p['participants']:
-            db.execute('UPDATE wbs_projects SET owner=?, participants=? WHERE id=?',
-                       (no, np_, p['id']))
-    # 同步需求收集子表：创建人/更新人/参与人员
-    for b in db.execute('SELECT id, created_by, updated_by, editors FROM reqcollect_books').fetchall():
-        nc = _swap_name_in_list(b['created_by'], old, new_name)
-        nu = _swap_name_in_list(b['updated_by'], old, new_name)
-        ne = _swap_name_in_list(b['editors'], old, new_name)
-        if nc != b['created_by'] or nu != b['updated_by'] or ne != b['editors']:
-            db.execute('UPDATE reqcollect_books SET created_by=?, updated_by=?, editors=? WHERE id=?',
-                       (nc, nu, ne, b['id']))
+    # v12.8.0：插件未安装/已卸载时对应表不存在，逐表判断后再同步，避免整请求 500
+    _tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    if 'wbs_projects' in _tables:
+        for p in db.execute('SELECT id, owner, participants FROM wbs_projects').fetchall():
+            no = _swap_name_in_list(p['owner'], old, new_name)
+            np_ = _swap_name_in_list(p['participants'], old, new_name)
+            if no != p['owner'] or np_ != p['participants']:
+                db.execute('UPDATE wbs_projects SET owner=?, participants=? WHERE id=?',
+                           (no, np_, p['id']))
+    # 同步需求收集子表：创建人/更新人/参与人员（表不存在则跳过）
+    if 'reqcollect_books' in _tables:
+        for b in db.execute('SELECT id, created_by, updated_by, editors FROM reqcollect_books').fetchall():
+            nc = _swap_name_in_list(b['created_by'], old, new_name)
+            nu = _swap_name_in_list(b['updated_by'], old, new_name)
+            ne = _swap_name_in_list(b['editors'], old, new_name)
+            if nc != b['created_by'] or nu != b['updated_by'] or ne != b['editors']:
+                db.execute('UPDATE reqcollect_books SET created_by=?, updated_by=?, editors=? WHERE id=?',
+                           (nc, nu, ne, b['id']))
     db.commit()
     # 若改的是当前登录账号，同步会话登录名（user_name 一并刷新）
     if old == session.get('username'):
@@ -1055,13 +1059,17 @@ def admin_plugin_upload():
         if n.startswith('/') or '..' in n.split('/'):
             flash('压缩包包含非法路径', 'error')
             return redirect(url_for('admin_plugins'))
-    import os, shutil
+    import os, shutil, time as _time
     plugins_root = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'plugins')
     target = os.path.join(plugins_root, top)
-    if os.path.exists(target):
-        flash(f'插件目录 {top} 已存在，请先卸载或使用其他插件id', 'error')
-        return redirect(url_for('admin_plugins'))
-    os.makedirs(target, exist_ok=True)
+    # v12.8.0：同 id 已安装时走「安全升级覆盖」——先解压到 staging，manifest 校验通过后
+    # 再原子替换目录，任何一步失败自动回滚到旧版本，不留下半个插件。
+    _is_upgrade = os.path.exists(target)
+    _ts = _time.strftime('%Y%m%d%H%M%S')
+    _stage = target + '.new_' + _ts
+    _bak = target + '.old_' + _ts
+    _dest_root = _stage if _is_upgrade else target
+    os.makedirs(_dest_root, exist_ok=True)
     # v12.5.28 安全修复：zip 炸弹防护——解压后总大小 ≤200MB、文件数 ≤2000，
     # 防止 20MB 压缩包解压出数 GB 数据耗尽磁盘/内存
     _MAX_UNZIP_BYTES = 200 * 1024 * 1024
@@ -1076,11 +1084,11 @@ def admin_plugin_upload():
             total_bytes += zf.getinfo(norm[n]).file_size
         except KeyError:
             flash('压缩包包含非法条目', 'error')
-            shutil.rmtree(target, ignore_errors=True)
+            shutil.rmtree(_dest_root, ignore_errors=True)
             return redirect(url_for('admin_plugins'))
         if file_count > _MAX_UNZIP_FILES or total_bytes > _MAX_UNZIP_BYTES:
             flash('插件包解压后过大（上限 200MB / 2000 个文件），已拒绝', 'error')
-            shutil.rmtree(target, ignore_errors=True)
+            shutil.rmtree(_dest_root, ignore_errors=True)
             return redirect(url_for('admin_plugins'))
     for n in names:
         if n.endswith('/'):
@@ -1088,15 +1096,39 @@ def admin_plugin_upload():
         rel = n[len(top) + 1:] if n.startswith(top + '/') else ''
         if not rel:
             continue
-        dest = os.path.join(target, rel)
+        dest = os.path.join(_dest_root, rel)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         with zf.open(norm[n]) as src, open(dest, 'wb') as dst:
             dst.write(src.read())
-    # 校验 manifest 并即时注册
+    # 校验 manifest 并即时注册（升级时先原子替换目录，失败则恢复旧版本）
+    if _is_upgrade:
+        try:
+            shutil.move(target, _bak)
+            shutil.move(_stage, target)
+        except Exception as e:
+            shutil.rmtree(_stage, ignore_errors=True)
+            if os.path.exists(_bak) and not os.path.exists(target):
+                shutil.move(_bak, target)
+            flash(f'插件升级替换失败，已回滚：{e}', 'error')
+            return redirect(url_for('admin_plugins'))
     ok, msg = _load_uploaded_plugin(top, target)
     if not ok:
-        shutil.rmtree(target, ignore_errors=True)
+        if _is_upgrade:
+            # 新版校验失败：删掉新目录、放回旧目录并重新注册旧插件
+            shutil.rmtree(target, ignore_errors=True)
+            if os.path.exists(_bak):
+                shutil.move(_bak, target)
+                try:
+                    _load_uploaded_plugin(top, target)
+                except Exception:
+                    pass
+        else:
+            shutil.rmtree(target, ignore_errors=True)
         flash(f'插件校验失败，已回滚：{msg}', 'error')
+        return redirect(url_for('admin_plugins'))
+    if _is_upgrade:
+        shutil.rmtree(_bak, ignore_errors=True)
+        flash(f'插件 {top} 升级成功（{msg}）。重启系统后新版本完全生效（数据表会自动补列、补索引，老数据保留）。', 'success')
         return redirect(url_for('admin_plugins'))
     flash(f'插件 {top} 安装成功（{msg}）。因 Flask 框架限制，上传的插件需重启系统后完全生效：先点「停止系统.bat」，再点「启动系统.bat」。', 'success')
     return redirect(url_for('admin_plugins'))
