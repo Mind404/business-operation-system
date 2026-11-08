@@ -1,3 +1,23 @@
+## v12.7.10.8（2026-11-08）
+AI 上下文安全加固：平台系统表不再进入 AI 上下文。
+
+### 问题（实测复现）
+`_collect_db_context` 按"所有有数据的表"注入，只排除了 3 张表。登录会话表 `user_sessions`
+一旦有数据，**token 明文**就被当作样例数据注入上下文，随用户问题一起发往 LLM provider
+（provider 地址可填公网）。实测造一条会话后，上下文里出现 `SECRET-TOKEN-abc123`。
+同理 `operation_logs`（完整操作审计）、`plugin_registry`（插件安装清单）也会被注入。
+
+### 修复
+- `_EXCLUDE_TABLES` 扩到 11 张：新增 `user_sessions`、`operation_logs`、`plugin_registry`、
+  `plugin_tables`、`user_plugins`、`approval_requests`、`ai_conversations`、`ai_messages`；
+- `_SENSITIVE_COL` 扩到 6 个：`password`、`passwd`、`token`、`api_key`、`apikey`、`secret`；
+- `users` 表保留注入（人员/职责分析需要），`password` 列继续过滤。
+
+### 验证
+- 同场景复测：token 不再出现、`user_sessions`/`plugin_registry` 不再注入；
+- 业务数据不受影响：插件独立库 `qt_case_items` 与 `TC-9500` 仍能读到；
+- 上下文体积由 1032 字降至 486 字，系统表噪声消除。
+
 ## v12.7.10.7（2026-11-08）
 插件形态统一：新增《插件开发规范》§12「插件形态契约」，并交付 quality_testing 1.2.0 原生版。
 

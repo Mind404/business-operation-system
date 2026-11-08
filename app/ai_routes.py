@@ -226,7 +226,11 @@ def delete_conversation(cid):
 # 数据库上下文采集（含插件表）：只读、白名单表名、按问题相关性、仅注入有数据表
 # ============================================================
 _SAFE_TABLE = re.compile(r'^[A-Za-z0-9_]+$')
-_EXCLUDE_TABLES = ('schema_version', 'ai_chat_logs', 'ai_providers')
+# v12.7.10.8：AI 上下文只允许业务表。平台系统表（会话令牌/日志/插件登记）一律不注入，
+# 否则登录 token、操作审计、插件安装清单会随用户问题外发给 LLM provider。
+_EXCLUDE_TABLES = ('schema_version', 'ai_chat_logs', 'ai_providers', 'ai_conversations', 'ai_messages',
+                   'user_sessions', 'operation_logs', 'plugin_registry', 'plugin_tables',
+                   'user_plugins', 'approval_requests')
 
 
 def _table_words(question):
@@ -254,7 +258,7 @@ def _table_words(question):
 
 
 # 注入 AI 上下文时排除的敏感列（如密码哈希）
-_SENSITIVE_COL = ('password',)
+_SENSITIVE_COL = ('password', 'passwd', 'token', 'api_key', 'apikey', 'secret')
 
 
 def _safe_sample_cols(cols):
