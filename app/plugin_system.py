@@ -637,7 +637,10 @@ _LEGACY_TABLE_PREFIXES = ('wbs_', 'reqcollect_', 'test_', 'ai_', 'production_', 
 # 平台系统表（非插件业务表）
 _PLATFORM_SYSTEM_TABLES = {'schema_version', 'plugin_registry', 'plugin_tables',
                            'user_plugins', 'operation_logs', 'ai_providers',
-                           'ai_chat_logs', 'approval_requests'}
+                           'ai_chat_logs', 'approval_requests',
+                           # v12.7.10.6：单点登录/双超时引入的会话表，平台自建（db_migrations.py），
+                           # 之前漏登记 → 启动一致性校验把它误判成“插件裸建表”，在插件管理页红框报错
+                           'user_sessions'}
 # 平台早期无前缀遗留业务表（白名单豁免；v12.4.8 已删除 42 张 8 模块时代业务表，
 # 仅剩 users/tasks 两张核心在用：登录与工作台待办）
 _PLATFORM_LEGACY_TABLES = {'users', 'tasks'}
