@@ -343,7 +343,7 @@ def require_login():
       ③ 单点登录（同账号新登录后，旧终端立即失效）
     """
     ep = request.endpoint or ''
-    if ep in ('login', 'static') or ep.endswith('.static'):
+    if ep in ('login', 'static', 'healthz') or ep.endswith('.static'):
         return None
     if 'user_id' not in session:
         return redirect(url_for('login', next=request.path))
@@ -435,6 +435,36 @@ def inject_user():
         traceback.print_exc()
         ctx.update({'nav_core': [], 'nav_biz': [], 'nav_all_plugins': [], 'user_subscribed': set()})
     return ctx
+
+@app.route('/healthz')
+def healthz():
+    """v12.7.10.9 健康检查：返回服务/数据库/插件状态，供看门狗或运维脚本探测。
+    无需登录，但只暴露状态摘要，不含任何业务数据。"""
+    import os
+    db_ok = True
+    try:
+        _c = sqlite3.connect(app.config['DATABASE'], timeout=3.0)
+        _c.execute('SELECT 1').fetchone()
+        _c.close()
+    except Exception:
+        db_ok = False
+    try:
+        ndb = len([f for f in os.listdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data'))
+                   if f.endswith('.db')]) if os.path.isdir(
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')) else 0
+    except Exception:
+        ndb = 0
+    plugins = []
+    try:
+        plugins = [p['id'] for p in plugin_system.get_plugins_admin() if p.get('enabled')]
+    except Exception:
+        pass
+    payload = {'status': 'ok' if db_ok else 'degraded', 'db': db_ok,
+               'plugins': len(plugins), 'plugin_dbs': ndb,
+               'time': datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
+    return Response(json.dumps(payload, ensure_ascii=False), status=200 if db_ok else 503,
+                    mimetype='application/json')
+
 
 @app.before_request
 def _csrf_origin_guard():
@@ -886,6 +916,25 @@ def admin_user_delete(uid):
 # ============================================================
 # v12.1.0 插件管理（仅平台管理员）：列表/启停/上传安装/卸载
 # ============================================================
+@app.route('/admin/plugins/clean_orphans', methods=['POST'])
+def admin_plugins_clean_orphans():
+    """v12.7.10.9：清理“登记了但表不存在”的孤儿登记（不改动任何已存在的表）"""
+    if not _require_admin():
+        flash('无权限', 'error')
+        return redirect(url_for('index'))
+    try:
+        removed = plugin_system.clean_orphan_registrations()
+    except Exception as e:
+        flash(f'清理失败：{e}', 'error')
+        return redirect(url_for('admin_plugins'))
+    if removed:
+        log_operation('插件管理', '清理孤儿表登记', '；'.join(removed), session.get('username'))
+        flash(f'已清理 {len(removed)} 条孤儿登记：' + '；'.join(removed), 'success')
+    else:
+        flash('没有发现孤儿登记（所有登记的表都真实存在）', 'success')
+    return redirect(url_for('admin_plugins'))
+
+
 @app.route('/admin/plugins')
 def admin_plugins():
     if not _require_admin():
@@ -1916,6 +1965,35 @@ if __name__ == '__main__':
         except Exception as e:
             print(f'[数据保留期] 清理失败（不影响启动）: {e}')
     host, port, debug, https_mode = get_config()
+
+    # v12.7.10.9 重复启动自检：端口上已有本系统在跑时直接提示退出，
+    # 避免两个进程同时读写同一个 SQLite 库（写锁互争、备份/恢复互踩）
+    def _is_self_running(_host, _port):
+        import socket
+        target = '127.0.0.1' if _host in ('0.0.0.0', '', None) else _host
+        try:
+            _s = socket.create_connection((target, _port), timeout=1.5)
+        except Exception:
+            return False
+        try:
+            _s.settimeout(2)
+            _s.sendall(('GET /healthz HTTP/1.0\r\nHost: %s\r\n\r\n' % target).encode())
+            _d = _s.recv(4096).decode('utf-8', 'ignore')
+            return '"plugin_dbs"' in _d
+        except Exception:
+            return False
+        finally:
+            try:
+                _s.close()
+            except Exception:
+                pass
+
+    if _is_self_running(host, port):
+        print('=' * 60)
+        print(f'  ⚠ 端口 {port} 上已经有一个本系统在运行，请不要重复启动。')
+        print('    如果确实需要同时开第二份，请指定其它端口，例如：python app.py --port 8090')
+        print('=' * 60)
+        sys.exit(1)
     print('='*60)
     print('  业务高效运转系统')
     if https_mode:

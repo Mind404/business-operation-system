@@ -47,7 +47,7 @@ def _plugin_id_for_path(path):
                 return pid
     return None
 # 免守卫路径（登录、静态、插件中心本身、个人中心、总览）
-_WHITELIST_PREFIX = ('/login', '/static', '/plugins', '/profile', '/logout')
+_WHITELIST_PREFIX = ('/login', '/static', '/plugins', '/profile', '/logout', '/healthz')
 
 
 # ============================================================
@@ -884,6 +884,28 @@ def drop_orphan_table(table_name):
     except Exception as e:
         db.rollback()
         return False, f'删除失败：{e}'
+
+
+def clean_orphan_registrations():
+    """v12.7.10.9：清理孤儿登记——plugin_tables 里有登记，但对应物理表在目标库中不存在。
+    只删“确定不存在”的登记行，已存在的表一律不动。返回被清理的条目描述列表。"""
+    main = _main_db()
+    removed = []
+    try:
+        rows = main.execute('SELECT plugin_id, logical_name, actual_name FROM plugin_tables').fetchall()
+        for r in rows:
+            db = _db_for_plugin_id(r['plugin_id'])
+            exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                                (r['actual_name'],)).fetchone()
+            if not exists:
+                main.execute('DELETE FROM plugin_tables WHERE plugin_id=? AND actual_name=?',
+                             (r['plugin_id'], r['actual_name']))
+                removed.append(f'{r["plugin_id"]}.{r["logical_name"]}→{r["actual_name"]}')
+        if removed:
+            main.commit()
+    except Exception as e:
+        removed.append(f'清理异常：{e}')
+    return removed
 
 
 def check_plugin_tables_integrity():

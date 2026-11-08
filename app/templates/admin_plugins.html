@@ -52,6 +52,11 @@
         </div>
         {% endif %}
         <div style="margin-top:6px;color:#6b7280;">详情见系统启动日志（启动系统.bat 窗口）。存量平台表/存量插件表白名单豁免。</div>
+        {% if integrity_warnings %}
+        <form method="post" action="{{ url_for('admin_plugins_clean_orphans') }}" style="margin-top:10px;" onsubmit="return confirm('将删除「登记了但物理表不存在」的孤儿登记，不会删除任何真实存在的表。继续？')">
+            <button type="submit" style="background:#fff;border:1px solid #fca5a5;color:#b91c1c;padding:6px 12px;border-radius:6px;font-size:13px;cursor:pointer;">🧹 清理孤儿登记</button>
+        </form>
+        {% endif %}
     </div>
     {% endif %}
 
