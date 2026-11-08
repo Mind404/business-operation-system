@@ -1,0 +1,256 @@
+{% extends "base.html" %}
+{% block page_title %}质量测试系统{% endblock %}
+{% block content %}
+<style>
+  .qt-stats{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px;}
+  .qt-card{flex:1 1 150px;background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:14px 16px;
+           box-shadow:0 1px 3px rgba(0,0,0,.04);}
+  .qt-card .k{font-size:12px;color:#64748b;margin-bottom:6px;}
+  .qt-card .v{font-size:24px;font-weight:700;color:#0f172a;line-height:1.2;}
+  .qt-card .v small{font-size:12px;font-weight:500;color:#64748b;margin-left:4px;}
+  .qt-card.hl .v{color:#2563eb;}
+
+  .qt-tabs{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;}
+  .qt-tab{border:1px solid #e2e8f0;background:#fff;border-radius:9px;padding:8px 16px;font-size:13px;
+          cursor:pointer;color:#334155;}
+  .qt-tab.active{background:#2563eb;border-color:#2563eb;color:#fff;font-weight:600;}
+
+  .qt-panel{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:16px;
+            box-shadow:0 1px 3px rgba(0,0,0,.04);}
+  .qt-form{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px;
+           padding-bottom:14px;border-bottom:1px dashed #e5e7eb;}
+  .qt-form .fi{display:flex;flex-direction:column;gap:4px;}
+  .qt-form .fi label{font-size:11px;color:#64748b;}
+  .qt-form input,.qt-form select{border:1px solid #cbd5e1;border-radius:7px;padding:6px 9px;font-size:13px;
+                                 min-width:120px;background:#fff;}
+  .qt-form input[type=number]{min-width:80px;}
+  .qt-btn{border:1px solid #cbd5e1;background:#fff;color:#1e293b;border-radius:8px;
+          padding:7px 13px;font-size:13px;cursor:pointer;line-height:1.4;}
+  .qt-btn:hover{background:#f1f5f9;}
+  .qt-btn-primary{background:#2563eb;border-color:#2563eb;color:#fff;}
+  .qt-btn-primary:hover{background:#1d4ed8;}
+  .qt-btn-danger{color:#b91c1c;border-color:#fecaca;background:#fff;}
+  .qt-btn-danger:hover{background:#fef2f2;}
+  .qt-btn-sm{padding:4px 9px;font-size:12px;}
+
+  .qt-table{width:100%;border-collapse:collapse;font-size:13px;}
+  .qt-table th{text-align:left;padding:9px 10px;color:#64748b;font-weight:600;font-size:12px;
+               border-bottom:1px solid #e5e7eb;background:#f8fafc;white-space:nowrap;}
+  .qt-table td{padding:9px 10px;border-bottom:1px solid #f1f5f9;color:#1e293b;vertical-align:top;}
+  .qt-table tr:hover td{background:#fafcff;}
+  .qt-empty{text-align:center;color:#94a3b8;padding:34px 0;font-size:13px;}
+  .qt-pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11.5px;line-height:1.6;}
+  .qt-pill.pass{background:#ecfdf5;color:#047857;}
+  .qt-pill.fail{background:#fef2f2;color:#b91c1c;}
+  .qt-pill.wait{background:#f8fafc;color:#64748b;}
+  .qt-pill.warn{background:#fffbeb;color:#b45309;}
+  .qt-pill.info{background:#eff6ff;color:#1d4ed8;}
+
+  .qt-import{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:16px;
+             padding-top:14px;border-top:1px dashed #e5e7eb;font-size:12px;color:#64748b;}
+  .qt-import input[type=file]{font-size:12px;}
+  .qt-tip{font-size:12px;color:#94a3b8;margin:10px 0 0;line-height:1.8;}
+</style>
+
+<div class="qt-stats">
+  <div class="qt-card"><div class="k">用例总数</div><div class="v">{{ stats.cases }}</div></div>
+  <div class="qt-card hl"><div class="k">通过率</div><div class="v">{{ stats.rate }}<small>{{ stats.passed }} 通过 / {{ stats.failed }} 失败</small></div></div>
+  <div class="qt-card"><div class="k">缺陷（未关闭）</div><div class="v">{{ stats.bugs }}<small>待处理/处理中 {{ stats.open_bugs }}</small></div></div>
+  <div class="qt-card"><div class="k">执行批次</div><div class="v">{{ stats.runs }}<small>{% if stats.last_run %}最近 {{ stats.last_run }}{% endif %}</small></div></div>
+</div>
+
+<div class="qt-tabs">
+  <button class="qt-tab {% if active_tab=='cases' %}active{% endif %}" onclick="qtTab('cases')">用例（{{ stats.cases }}）</button>
+  <button class="qt-tab {% if active_tab=='bugs' %}active{% endif %}" onclick="qtTab('bugs')">缺陷（{{ stats.bugs }}）</button>
+  <button class="qt-tab {% if active_tab=='runs' %}active{% endif %}" onclick="qtTab('runs')">执行记录（{{ stats.runs }}）</button>
+</div>
+
+{# ===================== 用例 ===================== #}
+<div class="qt-panel" id="tab-cases" style="{% if active_tab!='cases' %}display:none;{% endif %}">
+  {% set ed = edit_rows['cases'] %}
+  <form class="qt-form" method="post" action="{{ url_for('quality_testing.save', kind='cases') }}">
+    {% if ed %}<input type="hidden" name="id" value="{{ ed.id }}">{% endif %}
+    {% for f in fields['cases'] %}
+    <div class="fi">
+      <label>{{ f[1] }}{% if f[0] in ('case_no','title') %} *{% endif %}</label>
+      {% if f[2]=='select' %}
+      <select name="{{ f[0] }}">
+        {% for opt in case_status %}<option value="{{ opt }}" {% if ed and ed[f[0]]==opt %}selected{% endif %}>{{ opt }}</option>{% endfor %}
+      </select>
+      {% else %}
+      <input name="{{ f[0] }}" value="{{ ed[f[0]] if ed else '' }}" {% if f[0]=='title' %}style="min-width:200px;"{% endif %}>
+      {% endif %}
+    </div>
+    {% endfor %}
+    <button class="qt-btn qt-btn-primary" type="submit">{{ '保存修改' if ed else '＋ 新增用例' }}</button>
+    {% if ed %}<a class="qt-btn" href="{{ url_for('quality_testing.index', tab='cases') }}">取消</a>{% endif %}
+  </form>
+
+  <table class="qt-table">
+    <thead><tr><th>用例编号</th><th>标题</th><th>模块</th><th>优先级</th><th>执行状态</th><th>负责人</th><th>备注</th><th style="width:110px;">操作</th></tr></thead>
+    <tbody>
+    {% for r in cases %}
+      <tr>
+        <td>{{ r.case_no }}</td>
+        <td>{{ r.title }}</td>
+        <td>{{ r.module or '—' }}</td>
+        <td>{{ r.priority or '—' }}</td>
+        <td>
+          {% if r.exec_status=='通过' %}<span class="qt-pill pass">通过</span>
+          {% elif r.exec_status=='失败' %}<span class="qt-pill fail">失败</span>
+          {% elif r.exec_status=='阻塞' %}<span class="qt-pill warn">阻塞</span>
+          {% else %}<span class="qt-pill wait">未执行</span>{% endif %}
+        </td>
+        <td>{{ r.owner or '—' }}</td>
+        <td style="max-width:220px;color:#64748b;">{{ r.remark or '' }}</td>
+        <td>
+          <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.index', tab='cases', edit_case=r.id) }}">编辑</a>
+          {% if is_admin %}
+          <form method="post" action="{{ url_for('quality_testing.delete', kind='cases', rid=r.id) }}" style="display:inline;" onsubmit="return confirm('确认删除用例 {{ r.case_no }}？');">
+            <button class="qt-btn qt-btn-sm qt-btn-danger" type="submit">删除</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="8" class="qt-empty">还没有用例。用上面的表单新增一条，或导入 JSON/CSV。</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{# ===================== 缺陷 ===================== #}
+<div class="qt-panel" id="tab-bugs" style="{% if active_tab!='bugs' %}display:none;{% endif %}">
+  {% set eb = edit_rows['bugs'] %}
+  <form class="qt-form" method="post" action="{{ url_for('quality_testing.save', kind='bugs') }}">
+    {% if eb %}<input type="hidden" name="id" value="{{ eb.id }}">{% endif %}
+    {% for f in fields['bugs'] %}
+    <div class="fi">
+      <label>{{ f[1] }}{% if f[0] in ('bug_no','title') %} *{% endif %}</label>
+      {% if f[2]=='select' %}
+      <select name="{{ f[0] }}">
+        {% if f[0]=='severity' %}
+          {% for opt in severities %}<option value="{{ opt }}" {% if eb and eb[f[0]]==opt %}selected{% endif %}>{{ opt }}</option>{% endfor %}
+        {% else %}
+          {% for opt in bug_status %}<option value="{{ opt }}" {% if eb and eb[f[0]]==opt %}selected{% endif %}>{{ opt }}</option>{% endfor %}
+        {% endif %}
+      </select>
+      {% else %}
+      <input name="{{ f[0] }}" value="{{ eb[f[0]] if eb else '' }}" {% if f[0]=='title' %}style="min-width:200px;"{% endif %}>
+      {% endif %}
+    </div>
+    {% endfor %}
+    <button class="qt-btn qt-btn-primary" type="submit">{{ '保存修改' if eb else '＋ 新增缺陷' }}</button>
+    {% if eb %}<a class="qt-btn" href="{{ url_for('quality_testing.index', tab='bugs') }}">取消</a>{% endif %}
+  </form>
+
+  <table class="qt-table">
+    <thead><tr><th>缺陷编号</th><th>标题</th><th>严重级别</th><th>状态</th><th>负责人</th><th>关联用例</th><th>备注</th><th style="width:110px;">操作</th></tr></thead>
+    <tbody>
+    {% for r in bugs %}
+      <tr>
+        <td>{{ r.bug_no }}</td>
+        <td>{{ r.title }}</td>
+        <td>
+          {% if r.severity=='致命' %}<span class="qt-pill fail">致命</span>
+          {% elif r.severity=='严重' %}<span class="qt-pill warn">严重</span>
+          {% elif r.severity=='轻微' %}<span class="qt-pill wait">轻微</span>
+          {% else %}<span class="qt-pill info">一般</span>{% endif %}
+        </td>
+        <td>
+          {% if r.bug_status in ('已修复','已关闭') %}<span class="qt-pill pass">{{ r.bug_status }}</span>
+          {% else %}<span class="qt-pill warn">{{ r.bug_status }}</span>{% endif %}
+        </td>
+        <td>{{ r.owner or '—' }}</td>
+        <td>{{ r.case_no or '—' }}</td>
+        <td style="max-width:200px;color:#64748b;">{{ r.remark or '' }}</td>
+        <td>
+          <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.index', tab='bugs', edit_bug=r.id) }}">编辑</a>
+          {% if is_admin %}
+          <form method="post" action="{{ url_for('quality_testing.delete', kind='bugs', rid=r.id) }}" style="display:inline;" onsubmit="return confirm('确认删除缺陷 {{ r.bug_no }}？');">
+            <button class="qt-btn qt-btn-sm qt-btn-danger" type="submit">删除</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="8" class="qt-empty">还没有缺陷记录。用上面的表单新增一条，或导入 JSON/CSV。</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{# ===================== 执行记录 ===================== #}
+<div class="qt-panel" id="tab-runs" style="{% if active_tab!='runs' %}display:none;{% endif %}">
+  {% set er = edit_rows['runs'] %}
+  <form class="qt-form" method="post" action="{{ url_for('quality_testing.save', kind='runs') }}">
+    {% if er %}<input type="hidden" name="id" value="{{ er.id }}">{% endif %}
+    {% for f in fields['runs'] %}
+    <div class="fi">
+      <label>{{ f[1] }}{% if f[0]=='run_no' %} *{% endif %}</label>
+      <input name="{{ f[0] }}" {% if f[2]=='number' %}type="number"{% endif %} value="{{ er[f[0]] if er else '' }}">
+    </div>
+    {% endfor %}
+    <button class="qt-btn qt-btn-primary" type="submit">{{ '保存修改' if er else '＋ 新增批次' }}</button>
+    {% if er %}<a class="qt-btn" href="{{ url_for('quality_testing.index', tab='runs') }}">取消</a>{% endif %}
+  </form>
+
+  <table class="qt-table">
+    <thead><tr><th>批次号</th><th>批次名称</th><th>总数</th><th>通过</th><th>失败</th><th>通过率</th><th>执行时间</th><th>备注</th><th style="width:110px;">操作</th></tr></thead>
+    <tbody>
+    {% for r in runs %}
+      {% set tot = (r.total or 0) %}
+      <tr>
+        <td>{{ r.run_no }}</td>
+        <td>{{ r.name }}</td>
+        <td>{{ tot }}</td>
+        <td style="color:#047857;">{{ r.passed or 0 }}</td>
+        <td style="color:#b91c1c;">{{ r.failed or 0 }}</td>
+        <td>{% if tot %}{{ ((r.passed or 0) * 100 // tot) }}%{% else %}—{% endif %}</td>
+        <td>{{ r.run_at or '—' }}</td>
+        <td style="max-width:180px;color:#64748b;">{{ r.remark or '' }}</td>
+        <td>
+          <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.index', tab='runs', edit_run=r.id) }}">编辑</a>
+          {% if is_admin %}
+          <form method="post" action="{{ url_for('quality_testing.delete', kind='runs', rid=r.id) }}" style="display:inline;" onsubmit="return confirm('确认删除批次 {{ r.run_no }}？');">
+            <button class="qt-btn qt-btn-sm qt-btn-danger" type="submit">删除</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="9" class="qt-empty">还没有执行记录。用上面的表单新增一条，或导入 JSON/CSV。</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  <div class="qt-import">
+    <form method="post" action="{{ url_for('quality_testing.import_data') }}" enctype="multipart/form-data" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+      <input type="file" name="file" accept=".json,.csv">
+      <button class="qt-btn" type="submit">导入数据</button>
+      <span>支持 .json / .csv（可含 cases / bugs / runs 三类；CSV 首行为表头，中文列名自动识别）</span>
+    </form>
+    {% if is_admin %}
+    <form method="post" action="{{ url_for('quality_testing.clear', kind='cases') }}" onsubmit="return confirm('确认清空全部用例？此操作不可撤销。');" style="margin-left:auto;">
+      <button class="qt-btn qt-btn-sm qt-btn-danger" type="submit">清空用例</button>
+    </form>
+    {% endif %}
+  </div>
+  <p class="qt-tip">数据直接存放在平台插件库，AI 助手可读取；删除为平台管理员专用。外部系统如需对接，导出 JSON/CSV 后在此导入即可，平台不再依赖任何外部地址。</p>
+</div>
+
+<script>
+function qtTab(name){
+  ['cases','bugs','runs'].forEach(function(k){
+    var p=document.getElementById('tab-'+k);
+    if(p){p.style.display = (k===name?'block':'none');}
+  });
+  var btns=document.querySelectorAll('.qt-tab');
+  btns.forEach(function(b,idx){
+    var key=['cases','bugs','runs'][idx];
+    if(key===name){b.classList.add('active');}else{b.classList.remove('active');}
+  });
+  try{history.replaceState(null,'','?tab='+name);}catch(e){}
+}
+</script>
+{% endblock %}
