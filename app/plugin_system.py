@@ -153,7 +153,10 @@ def init_plugin_tables():
         db.execute('''INSERT INTO plugin_registry
             (id, name, icon, grp, core, description, endpoint, tables, enabled, install_type)
             VALUES (?,?,?,?,?,?,?,?,1,'builtin')
-            ON CONFLICT(id) DO NOTHING''',
+            ON CONFLICT(id) DO UPDATE SET
+                name=excluded.name, icon=excluded.icon, grp=excluded.grp, core=excluded.core,
+                description=excluded.description, endpoint=excluded.endpoint,
+                tables=excluded.tables''',
             (man.get('id', pid), man.get('name', pid), man.get('icon', '🧩'),
              man.get('group', '业务'), 1 if man.get('core') else 0,
              man.get('description', ''), man.get('endpoint', ''),
@@ -209,7 +212,7 @@ def _init_sort_orders(db):
 def _sort_orders():
     """当前各插件排序值"""
     try:
-        db = get_db()
+        db = _main_db()  # v12.7.10.3：系统表只在主库
         return {r['id']: (r['sort_order'] or 0)
                 for r in db.execute('SELECT id, sort_order FROM plugin_registry').fetchall()}
     except Exception:
@@ -234,7 +237,7 @@ def reorder_plugins(order_ids):
 
 def get_user_plugin_ids(user_id):
     """返回用户订阅的业务插件id集合；首次使用只给核心，不自动订阅任何业务插件。"""
-    db = get_db()
+    db = _main_db()  # v12.7.10.3：系统表只在主库
     rows = db.execute('SELECT plugin_id FROM user_plugins WHERE user_id=?', (user_id,)).fetchall()
     return {r['plugin_id'] for r in rows}
 
@@ -247,7 +250,7 @@ def inject_nav_context():
     registered = set(current_app.view_functions.keys())
     # v12.7.10.2：一次查询同时拿到“启用状态 + 排序值”，导航渲染每请求只查 1 次库
     try:
-        db = get_db()
+        db = _main_db()  # v12.7.10.3：系统表只在主库，否则上传插件页导航注入必失败
         rows = db.execute('SELECT id, enabled, sort_order FROM plugin_registry').fetchall()
         enabled_ids = {r['id'] for r in rows if r['enabled']}
         orders = {r['id']: (r['sort_order'] or 0) for r in rows}
@@ -303,13 +306,21 @@ def get_plugin_load_errors():
 
 
 def _plugin_enabled(pid):
-    """读取插件启用状态（缺省视为启用）"""
+    """读取插件启用状态（缺省视为启用）
+
+    v12.7.10.3：改用主库独立短连接。
+    上传插件的请求内 get_db() 会路由到 app/data/<插件id>.db（该库没有
+    plugin_registry 表），原实现异常后兜底 True，导致「停用上传插件后仍能
+    直连访问」。此处与 _upload_plugin_ids() 一致，直接读主库。
+    """
     try:
-        db = get_db()
-        row = db.execute('SELECT enabled FROM plugin_registry WHERE id=?', (pid,)).fetchone()
-        if row is None:
-            return True
-        return bool(row['enabled'])
+        con = sqlite3.connect(current_app.config['DATABASE'], timeout=3.0)
+        con.row_factory = sqlite3.Row
+        try:
+            row = con.execute('SELECT enabled FROM plugin_registry WHERE id=?', (pid,)).fetchone()
+        finally:
+            con.close()
+        return True if row is None else bool(row['enabled'])
     except Exception:
         return True
 
@@ -442,7 +453,7 @@ def review_approval(req_id, reviewer_id, approve, comment=''):
 
 def toggle_plugin(user_id, plugin_id):
     """订阅/取消订阅切换。核心插件不可取消。"""
-    db = get_db()
+    db = _main_db()  # v12.7.10.3：系统表只在主库
     p = db.execute('SELECT * FROM plugin_registry WHERE id=?', (plugin_id,)).fetchone()
     if not p:
         return False, '插件不存在'
@@ -467,7 +478,7 @@ def toggle_plugin(user_id, plugin_id):
 # v12.1.0 插件管理（平台管理员）：目录发现 / 启停 / 上传安装 / 卸载
 # ============================================================
 def _registry_rows():
-    db = get_db()
+    db = _main_db()  # v12.7.10.3：系统表只在主库
     return {r['id']: r for r in db.execute('SELECT * FROM plugin_registry').fetchall()}
 
 
@@ -498,7 +509,7 @@ def _invalidate_manifest_cache():
 
 
 def _enabled_ids():
-    db = get_db()
+    db = _main_db()  # v12.7.10.3：系统表只在主库
     rows = db.execute('SELECT id, enabled FROM plugin_registry').fetchall()
     return {r['id'] for r in rows if r['enabled']}
 

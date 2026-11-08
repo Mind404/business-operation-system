@@ -1,3 +1,34 @@
+## v12.7.10.3（2026-11-08）
+外部插件（质量测试系统）接入修复 + 上传安装与插件页面健壮性（严格基于 v12.7.10.2，不动 v12.7.11 / v12.7.12）：
+
+### 1. 上传安装：兼容 Windows 打包工具的反斜杠 zip
+- 现象：用户在自己电脑上打的插件包，上传报「插件校验失败，已回滚：加载失败：No module named 'plugins.quality_testing\\routes'」。
+- 原因：`zipfile.namelist()` 返回的条目名带 `\`，上传逻辑按 `/` 推顶层目录，把 `quality_testing\routes.py` 当成了目录名，解压出单层文件，manifest.id 与目录名不一致。
+- 修复：上传安装先把条目名归一化为 `/`（同时去掉 `./` 前缀），再用"归一化名 → 原名"映射读取与解压；扁平 zip（文件直接落在根）不再把文件散落到 plugins/。
+
+### 2. 停用上传插件后仍能直连（权限漏洞）
+- 现象：在插件管理页停用 quality_testing 后，直接访问 `/quality_testing`、`/quality_testing/entry` 仍返回 200。
+- 原因：`_plugin_enabled()` 用请求内的 `get_db()` 查 `plugin_registry`；上传插件的请求会被路由到 `app/data/<插件id>.db`（其中没有这张系统表），异常后兜底 `True`（视为启用）。
+- 修复：改用主库独立短连接读取，与 `_upload_plugin_ids()` 一致。停用后插件页与子路由都 302 回首页，导航同步隐藏。
+
+### 3. 上传插件页面：左侧导航消失 / 每个请求一条 Traceback
+- 现象：打开 quality_testing 页面时侧边导航为空，日志里每次请求都有 `sqlite3.OperationalError: no such table: plugin_registry`。
+- 原因：`inject_nav_context()`、`_enabled_ids()`、`_sort_orders()`、`_registry_rows()`、`get_user_plugin_ids()`、`toggle_plugin()` 都用 `get_db()` 读系统表，在插件请求内被路由到独立库。
+- 修复：这些系统表查询统一改走 `_main_db()`。插件页导航项与首页一致（实测 12 项），日志零 Traceback。
+
+### 4. 升级重装读旧 manifest（分组/表登记不更新）
+- 现象：覆盖安装同名插件后，插件管理页仍显示旧分组与旧表清单，新配置不生效。
+- 原因一：`_load_uploaded_plugin()` 直接用 `importlib.import_module`，命中 `sys.modules` 里的旧模块。
+- 原因二：启动时目录自动发现分支用 `ON CONFLICT(id) DO NOTHING`，重启也不会刷新 name/grp/tables。
+- 修复：导入前清空 `plugins.<id>` 及其子模块缓存；目录发现改为 `DO UPDATE` 刷新 manifest 字段（仍保留管理员手动设置的 enabled / install_type）。
+
+### 5. 插件 quality_testing 升级到 1.1.0（随包内置）
+- 错误页独立渲染，不再在 iframe 里套一层平台框架；连不上外部系统时明确提示 + 一键重试。
+- 连接失败 3 秒内快速失败，连续 3 次失败自动熔断 60 秒（期间毫秒级返回，不拖住服务器线程）。
+- 业务数据同步：管理员点「同步数据（供 AI 读取）」把用例/缺陷/执行记录写入 `app/data/quality_testing.db`，AI 助手即可读取；也支持导入 JSON 兜底。
+- 页面顶部状态条（未同步 / 快照表行数 / 最近一次同步失败），iframe 高度自适应窗口。
+- 修正模板 `{% block page_title %}`（原 `title` 块在 base.html 不生效，导致页面标题为空）。
+
 ## v12.7.10.2（2026-11-07）
 会话安全收紧 + 导航栏可拖拽排序 + 外部插件导航健壮性（严格基于 v12.7.10.1，不动 v12.7.11 / v12.7.12）：
 

@@ -936,7 +936,18 @@ def admin_plugin_upload():
         flash('压缩包损坏，无法解析', 'error')
         return redirect(url_for('admin_plugins'))
     # 顶层目录推断
-    names = zf.namelist()
+    # v12.7.10.3：兼容 Windows 打包工具产生的反斜杠路径（zip 条目名可能是
+    # "quality_testing\routes.py"）。统一归一化为正斜杠后再推断/解压，
+    # 否则顶层目录会被误判成 "quality_testing\routes.py"，安装必然失败。
+    raw_names = zf.namelist()
+    norm = {}
+    for n in raw_names:
+        nn = n.replace('\\', '/')
+        while nn.startswith('./'):
+            nn = nn[2:]
+        if nn:
+            norm[nn] = n          # 归一化名 → zip 内原名（读取时要用原名）
+    names = list(norm.keys())
     top = None
     for n in names:
         parts = [p for p in n.split('/') if p]
@@ -969,7 +980,7 @@ def admin_plugin_upload():
             continue
         file_count += 1
         try:
-            total_bytes += zf.getinfo(n).file_size
+            total_bytes += zf.getinfo(norm[n]).file_size
         except KeyError:
             flash('压缩包包含非法条目', 'error')
             shutil.rmtree(target, ignore_errors=True)
@@ -981,9 +992,12 @@ def admin_plugin_upload():
     for n in names:
         if n.endswith('/'):
             continue
-        dest = os.path.join(target, n[len(top) + 1:] if n.startswith(top + '/') else n)
+        rel = n[len(top) + 1:] if n.startswith(top + '/') else ''
+        if not rel:
+            continue
+        dest = os.path.join(target, rel)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
-        with zf.open(n) as src, open(dest, 'wb') as dst:
+        with zf.open(norm[n]) as src, open(dest, 'wb') as dst:
             dst.write(src.read())
     # 校验 manifest 并即时注册
     ok, msg = _load_uploaded_plugin(top, target)
@@ -1000,6 +1014,11 @@ def _load_uploaded_plugin(plugin_id, target):
     import importlib, sys
     try:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        # v12.7.10.3：清掉同名模块缓存，否则「升级重装」会读到上一次安装的
+        # manifest（分组、表登记都不更新），表现为插件更新后配置不生效。
+        for mod_name in [m for m in list(sys.modules) if m == f'plugins.{plugin_id}'
+                         or m.startswith(f'plugins.{plugin_id}.')]:
+            sys.modules.pop(mod_name, None)
         mod = importlib.import_module(f'plugins.{plugin_id}')
         if not hasattr(mod, 'manifest') or not hasattr(mod, 'blueprint'):
             return False, '插件包缺少 manifest 或 blueprint（见《插件开发规范》）'
