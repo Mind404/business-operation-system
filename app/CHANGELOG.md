@@ -1,3 +1,34 @@
+## v12.7.10.9（2026-11-09）
+稳定性与安全加固（12 项，分 4 批实施，每批实测后单独提交）。
+
+### 第一批 · 数据可靠性（commit f1f3156）
+- **插件加列自动迁移**（`plugin_system.py`）：新增 `_split_sql()` / `_ddl_columns()` / `_ensure_table_columns()`。
+  `create_plugin_table()` 改为「建表 → 补缺失列 → 建索引/触发器」三段执行。
+  修复场景：插件升级 DDL 加了列和索引，老库直接 `executescript(全量DDL)` 会因 `CREATE INDEX`
+  引用新列而整段失败（页面 500）。实测 3 列老表 + 10 列新结构：自动补列、老数据保留、5 个索引建成。
+- **整套恢复**（`app.py`）：抽出 `_restore_db_file()`（checkpoint → 删 `-wal/-shm` → 覆盖 → `integrity_check`）；
+  `admin_backup_restore` 新增 `restore_set=1` 分支，按时间戳把主库与所有插件库一起回滚。
+- **数据保留期**：`LOG_RETAIN_DAYS=90` + `purge_old_data()`，启动时清理超期 `operation_logs` / `ai_messages`。
+- **插件表索引**：质量测试 1.2.1 三张表补 5 个索引（created_at / 状态列）。
+
+### 第二批 · 安全（commit 2d3c52f）
+- **首登强制改密**：`users` 新增 `must_change_password`；出厂种子、管理员新建账号、被重置密码的账号均置 1；
+  登录后 `before_request` 只放行 账号设置/改密/注销/静态/healthz，改密成功置 0。
+- **跨站请求防护**：`_csrf_origin_guard` 对所有 POST/PUT/DELETE/PATCH 校验 Origin/Referer 主机名，
+  跨站 `abort(403)`；无 Origin/Referer（本地脚本）放行，避免误伤自动化。
+- **备份下载二次确认 + 审计**：模板 `confirm()` 提示整库落盘；服务端 `log_operation` 留痕。
+- **插件信任边界**：`插件开发规范.md` 新增 §12.5 —— 上传插件等于安装可执行代码，只装可信来源。
+
+### 第三批 · 运维（commit 15c0833）
+- **HTTPS 证书补全**：`cert/` 之前只有 `server.crt` 没有 `server.key`，`--https` 必然 `sys.exit(1)`。
+  重新生成 2048 位 RSA 自签证书对（CN=business.local，SAN 含 business.local/localhost/127.0.0.1，10 年）。
+- **健康检查** `/healthz`：无需登录，返回 db / plugins / plugin_dbs / 时间；db 异常时 503。
+- **重复启动自检**：端口已被本系统占用（`/healthz` 特征匹配）时提示并退出，避免双进程争 SQLite 写锁。
+- **孤儿登记清理**：`clean_orphan_registrations()` + `/admin/plugins/clean_orphans`（只删「登记了但表不存在」的行）。
+
+### 第四批 · 版本与交付
+- 版本号三处同步；质量测试插件升 1.2.1；重打便携包。
+
 ## v12.7.10.8（2026-11-08）
 AI 上下文安全加固：平台系统表不再进入 AI 上下文。
 
