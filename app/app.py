@@ -1129,6 +1129,7 @@ def admin_backup_restore():
         kind = '主库'
     else:
         data_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+        os.makedirs(data_dir, exist_ok=True)   # v12.7.10.4：首次恢复插件库时目录可能不存在
         target = os.path.join(data_dir, f'{pre}.db')
         kind = f'插件库({pre})'
     # 恢复前自动保护现场（生成新的保护备份）
@@ -1140,21 +1141,31 @@ def admin_backup_restore():
         flash(f'恢复中止：现场保护备份失败（{msg}）。请先停止系统，手动用备份文件替换 business.db 后重启。', 'error')
         return redirect(url_for('admin_backup'))
     try:
-        # 先 checkpoint 当前目标库，把 wal 数据合并，避免覆盖后丢最近未落盘数据
+        # v12.7.10.4 恢复顺序修正：先合并→**先删旧 -wal/-shm**→再覆盖→最后校验。
+        # 原顺序是"覆盖后再删 wal"，若旧 wal 里有恢复前的数据，SQLite 下次打开会把它
+        # 重新应用到新主库上，出现「提示恢复成功、数据却是旧的」。
         try:
-            c = sqlite3.connect(target)
+            c = sqlite3.connect(target, timeout=5.0)
             c.execute('PRAGMA wal_checkpoint(TRUNCATE)')
             c.close()
         except Exception:
             pass
         import shutil
-        shutil.copy2(src, target)
         for suffix in ('-wal', '-shm'):
             try:
                 os.remove(target + suffix)
             except Exception:
                 pass
-        flash(f'✅ 已从备份恢复{kind}：{fname}。恢复前当前数据已另存保护备份。'
+        shutil.copy2(src, target)
+        # 恢复后立即校验：备份文件本身的完整性与可读性
+        chk = sqlite3.connect(target, timeout=5.0)
+        try:
+            res = chk.execute('PRAGMA integrity_check').fetchone()[0]
+        finally:
+            chk.close()
+        if res != 'ok':
+            raise RuntimeError(f'恢复后数据库校验未通过（{res}），已保留保护备份，请联系技术支持')
+        flash(f'✅ 已从备份恢复{kind}：{fname}（完整性校验通过）。恢复前当前数据已另存保护备份。'
               f'请重启系统（停止.bat → 启动.bat）后完全生效。', 'success')
     except OSError as e:
         flash(f'恢复{kind}失败（{e}）：可能系统正在占用数据库文件。'
@@ -1687,39 +1698,55 @@ def api_global_search():
 # 反向规划模块1：软件版本规划（根据用户需求反向规划版本升级）
 # ============================================================
 
+def _backup_sqlite(src, dst):
+    """SQLite 在线备份（v12.7.10.4）：用 backup API 做一致性快照。
+
+    直接 shutil.copy2 只复制主库文件，**不会带上 -wal**：服务运行中（插件库有活跃
+    连接、WAL 尚未合并）备份出来的副本会丢掉最近的写入（实测整张新表都会缺失）。
+    这里改用 SQLite 官方在线备份：先尽力 checkpoint，再逐页复制，读写并发下也是一致快照。
+    """
+    sconn = sqlite3.connect(src, timeout=5.0)
+    try:
+        try:
+            sconn.execute('PRAGMA wal_checkpoint(PASSIVE)')
+        except Exception:
+            pass
+        dconn = sqlite3.connect(dst, timeout=5.0)
+        try:
+            sconn.backup(dconn)
+            dconn.commit()
+        finally:
+            dconn.close()
+    finally:
+        sconn.close()
+
+
 def perform_backup(label='启动'):
     """数据备份核心（v12.1.2 启动自动备份 / v12.7.1 管理页手动备份共用）：
     主库 + 全部插件独立库（v12.7.0 方案B）→ backups/，各前缀保留最近 7 份。
     返回 (ok, msg, [本次生成的备份文件名])"""
-    import shutil
     src = app.config['DATABASE']
     if not os.path.exists(src):
         return False, f'数据库不存在（{src}），无需备份', []
-    # v12.2.0 WAL 模式：先 checkpoint 把 -wal 未落盘数据合并进主库，避免备份缺最新记录
-    try:
-        c = sqlite3.connect(src)
-        c.execute('PRAGMA wal_checkpoint(TRUNCATE)')
-        c.close()
-    except Exception:
-        pass
     bdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'backups')
     os.makedirs(bdir, exist_ok=True)
     ts = time.strftime('%Y%m%d_%H%M%S')
     made = []
     dst = os.path.join(bdir, f'business_备份_{ts}.db')
-    shutil.copy2(src, dst)
+    _backup_sqlite(src, dst)          # v12.7.10.4：在线备份，WAL 数据不丢
     made.append(os.path.basename(dst))
     # v12.7.0 数据隔离（方案B）：上传插件的独立库一并备份
     data_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+    failed = []
     if os.path.isdir(data_dir):
         for f in sorted(os.listdir(data_dir)):
             if f.endswith('.db'):
                 pdst = os.path.join(bdir, f.replace('.db', f'_备份_{ts}.db'))
                 try:
-                    shutil.copy2(os.path.join(data_dir, f), pdst)
+                    _backup_sqlite(os.path.join(data_dir, f), pdst)   # v12.7.10.4
                     made.append(os.path.basename(pdst))
-                except Exception:
-                    pass
+                except Exception as e:
+                    failed.append(f'{f}（{e}）')
     # 只保留最近 7 份（business_ 与各 <插件id>_ 前缀各自保留 7 份），自动清理更旧的
     groups = {}
     for f in os.listdir(bdir):
@@ -1736,6 +1763,8 @@ def perform_backup(label='启动'):
     msg = f'已备份主库 → backups/{os.path.basename(dst)}'
     if len(made) > 1:
         msg += f'，另含 {len(made) - 1} 份插件库备份'
+    if failed:
+        msg += f'；⚠ 有 {len(failed)} 个插件库备份失败：' + '、'.join(failed)
     msg += f'（各前缀保留最近 7 份）'
     return True, msg, made
 
