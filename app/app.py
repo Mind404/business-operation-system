@@ -436,6 +436,44 @@ def inject_user():
         ctx.update({'nav_core': [], 'nav_biz': [], 'nav_all_plugins': [], 'user_subscribed': set()})
     return ctx
 
+@app.before_request
+def _csrf_origin_guard():
+    """v12.7.10.9：跨站请求伪造防护。
+    对所有写操作校验 Origin/Referer 是否同源；浏览器跨站表单会带 Origin，直接拒绝。
+    无 Origin/Referer 的请求（本地脚本、旧客户端）放行，避免误伤自动化。"""
+    if request.method not in ('POST', 'PUT', 'DELETE', 'PATCH'):
+        return None
+    from urllib.parse import urlparse
+    me = (request.host or '').split(':')[0].lower()
+    aliases = {me, '127.0.0.1', 'localhost'}
+    for hdr in ('Origin', 'Referer'):
+        u = request.headers.get(hdr) or ''
+        if not u:
+            continue
+        try:
+            h = (urlparse(u).hostname or '').lower()
+        except Exception:
+            h = ''
+        if h and h not in aliases:
+            from flask import abort
+            abort(403, description='跨站请求已被拒绝（CSRF 防护）')
+    return None
+
+
+@app.before_request
+def _force_password_change():
+    """v12.7.10.9：出厂默认密码或被管理员重置的账号，登录后必须先改密再使用系统。"""
+    if not session.get('must_change_pwd'):
+        return None
+    allowed = {'static', 'login', 'logout', 'profile', 'profile_change_password'}
+    if request.endpoint in allowed:
+        return None
+    if request.path.startswith('/static/') or request.path.startswith('/healthz'):
+        return None
+    flash('请先修改初始密码，修改成功后才能使用其他功能', 'error')
+    return redirect(url_for('profile'))
+
+
 @app.route('/login', methods=['GET', 'POST'])
 def login():
     if request.method == 'POST':
@@ -465,6 +503,11 @@ def login():
             session['login_token'] = token
             session['login_at'] = _now_str()
             session['last_seen'] = _now_str()
+            try:
+                if bool(user['must_change_password']):
+                    session['must_change_pwd'] = 1
+            except Exception:
+                pass
             _record_login_success(username)
             log_operation('系统', '登录', f'{user["username"]} 登录系统（其它设备已下线）', user['username'])
             return redirect(next_url if next_url else '/')
@@ -560,8 +603,8 @@ def admin_user_create():
         log_operation('用户管理', '创建用户', f'复用已删除账号 {username}（{display_name}，角色：{role}）并恢复启用', session.get('username'))
         flash(f'账号 {username} 原已被删除，现已重新启用并更新为「{display_name}」', 'success')
         return redirect(url_for('admin_users'))
-    db.execute('INSERT INTO users (username, password, display_name, role, is_active, created_at, department) '
-               'VALUES (?,?,?,?,1,?,?)',
+    db.execute('INSERT INTO users (username, password, display_name, role, is_active, created_at, department, must_change_password) '
+               'VALUES (?,?,?,?,1,?,?,1)',
                (username, generate_password_hash(password), display_name, role,
                 now, department))
     db.commit()
@@ -658,8 +701,8 @@ def admin_users_import():
                        (generate_password_hash(password), display_name, role, department, exists['id']))
             ok += 1
             continue
-        db.execute('INSERT INTO users (username, password, display_name, role, is_active, created_at, department) '
-                   'VALUES (?,?,?,?,1,?,?)',
+        db.execute('INSERT INTO users (username, password, display_name, role, is_active, created_at, department, must_change_password) '
+                   'VALUES (?,?,?,?,1,?,?,1)',
                    (username, generate_password_hash(password), display_name, role, now, department))
         ok += 1
     db.commit()
@@ -741,7 +784,8 @@ def admin_user_reset_pwd(uid):
     if not user:
         flash('用户不存在', 'error')
         return redirect(url_for('admin_users'))
-    db.execute('UPDATE users SET password=? WHERE id=?', (generate_password_hash(new_pwd), uid))
+    db.execute('UPDATE users SET password=?, must_change_password=1 WHERE id=?',
+               (generate_password_hash(new_pwd), uid))
     db.commit()
     # v12.7.10.2：密码被重置后，该账号所有已登录设备立即失效
     _revoke_user_tokens(db, uid, reason='密码已被管理员重置')
@@ -1101,6 +1145,7 @@ def admin_backup_download(fname):
     if not os.path.exists(os.path.join(bdir, fname)):
         flash('备份文件不存在', 'error')
         return redirect(url_for('admin_backup'))
+    log_operation('数据备份', '下载备份', f'下载备份文件 {fname}', session.get('username'))
     return send_from_directory(bdir, fname, as_attachment=True)
 
 
@@ -1321,8 +1366,10 @@ def profile_change_password():
     if new_pwd == old_pwd:
         flash('新密码不能与原密码相同', 'error')
         return redirect(url_for('profile'))
-    db.execute('UPDATE users SET password=? WHERE id=?', (generate_password_hash(new_pwd), user_id))
+    db.execute('UPDATE users SET password=?, must_change_password=0 WHERE id=?',
+               (generate_password_hash(new_pwd), user_id))
     db.commit()
+    session.pop('must_change_pwd', None)
     # v12.7.10.2：改密后其它设备立即下线，当前设备保持登录
     _revoke_user_tokens(db, user_id, keep_token=session.get('login_token'), reason='账号密码已修改')
     log_operation('个人中心', '修改密码', f'账号 {user["username"]} 修改了登录密码（其它设备已下线）', user['username'])
@@ -1486,10 +1533,10 @@ def init_db():
     # 管理员 admin/admin123，普通用户 product/product123
     if db.execute('SELECT COUNT(*) FROM users').fetchone()[0] == 0:
         db.executescript("""
-            INSERT INTO users (username, password, display_name, role, is_active)
-            VALUES ('admin','admin123','系统管理员','admin',1);
-            INSERT INTO users (username, password, display_name, role, is_active)
-            VALUES ('product','product123','产品经理','user',1);
+            INSERT INTO users (username, password, display_name, role, is_active, must_change_password)
+            VALUES ('admin','admin123','系统管理员','admin',1,1);
+            INSERT INTO users (username, password, display_name, role, is_active, must_change_password)
+            VALUES ('product','product123','产品经理','user',1,1);
         """)
     db.commit()
 

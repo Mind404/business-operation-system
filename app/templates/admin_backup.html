@@ -53,7 +53,7 @@
                 <td style="padding:10px 14px;color:#6b7280;">{{ '%.1f'|format(f.size / 1024) }} KB</td>
                 <td style="padding:10px 14px;color:#6b7280;">{{ f.mtime }}</td>
                 <td style="padding:10px 14px;">
-                    <a href="{{ url_for('admin_backup_download', fname=f.name) }}" style="color:#2563eb;text-decoration:none;margin-right:12px;">⬇ 下载</a>
+                    <a href="{{ url_for('admin_backup_download', fname=f.name) }}" onclick="return confirm('下载会把整个数据库文件保存到本机，包含全部业务数据。\n\n请确认这是你自己的电脑，且不要转发给无关人员。继续下载？')" style="color:#2563eb;text-decoration:none;margin-right:12px;">⬇ 下载</a>
                     <form method="post" action="{{ url_for('admin_backup_restore') }}" style="display:inline;margin:0;" onsubmit="return confirm('确定用「{{ f.name }}」恢复{{ f.kind }}吗？\\n\\n⚠ 将覆盖当前{{ f.kind }}数据（恢复前会自动保存保护备份），且需重启系统后生效。')">
                         <input type="hidden" name="backup_file" value="{{ f.name }}">
                         <button type="submit" style="background:none;border:none;color:#dc2626;font-size:13px;cursor:pointer;text-decoration:underline;">↺ 恢复</button>

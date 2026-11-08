@@ -43,13 +43,21 @@ def init_core_tables():
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         username TEXT NOT NULL UNIQUE, password TEXT NOT NULL,
         display_name TEXT, role TEXT DEFAULT 'user', is_active INTEGER DEFAULT 1,
-        created_at TEXT DEFAULT (datetime('now','localtime')))''')
+        created_at TEXT DEFAULT (datetime('now','localtime')),
+        must_change_password INTEGER DEFAULT 0)''')
     # 兼容历史库（旧结构为 name/department）：补齐 display_name/is_active
     cols = [r[1] for r in db.execute('PRAGMA table_info(users)').fetchall()]
     if 'display_name' not in cols:
         db.execute("ALTER TABLE users ADD COLUMN display_name TEXT")
     if 'is_active' not in cols:
         db.execute("ALTER TABLE users ADD COLUMN is_active INTEGER DEFAULT 1")
+    if 'must_change_password' not in cols:
+        db.execute("ALTER TABLE users ADD COLUMN must_change_password INTEGER DEFAULT 0")
+        # 老库升级：出厂管理员账号先强制改密一次（普通用户不打扰）
+        try:
+            db.execute("UPDATE users SET must_change_password=1 WHERE username='admin'")
+        except Exception:
+            pass
     db.execute('''CREATE TABLE IF NOT EXISTS plugin_registry (
         id TEXT PRIMARY KEY, name TEXT, icon TEXT, grp TEXT, core INTEGER DEFAULT 0,
         description TEXT, endpoint TEXT, tables TEXT, enabled INTEGER DEFAULT 1,

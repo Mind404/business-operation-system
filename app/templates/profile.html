@@ -6,6 +6,12 @@
     <p class="page-desc">我的账号信息、我的待办、我的可用功能、修改密码（已并入工作台）</p>
 </div>
 
+{% if session.get('must_change_pwd') %}
+<div style="background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;padding:14px 18px;border-radius:8px;margin-bottom:16px;font-size:14px;">
+    ⚠ <b>请先修改初始密码</b>：当前使用的仍是出厂/初始密码。修改成功前，系统其他页面暂时无法进入（这是防止默认口令被猜到的安全措施）。
+</div>
+{% endif %}
+
 <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;margin-bottom:20px;">
     <div style="background:#fff;padding:20px;border-radius:8px;border:1px solid #e0e4ea;">
         <div style="font-size:12px;color:#999;margin-bottom:6px;">当前账号</div>

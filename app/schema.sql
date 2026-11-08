@@ -50,7 +50,8 @@ CREATE TABLE IF NOT EXISTS users (
     role TEXT DEFAULT 'user',
     is_active INTEGER DEFAULT 1,
     created_at TEXT DEFAULT (datetime('now','localtime')),
-    deleted INTEGER DEFAULT 0
+    deleted INTEGER DEFAULT 0,
+    must_change_password INTEGER DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS plugin_registry (
     id TEXT PRIMARY KEY, name TEXT, icon TEXT, grp TEXT, core INTEGER DEFAULT 0,
