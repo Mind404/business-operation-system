@@ -16,6 +16,9 @@
     .prog-range:disabled{opacity:.4;cursor:default;}
     .prog-range.locked{opacity:.4;cursor:default;}
     .status-select.locked{opacity:.5;cursor:default;}
+    .fold-btn{display:inline-block;width:14px;cursor:pointer;color:#2563eb;user-select:none;
+              font-size:11px;line-height:1;margin-right:3px;vertical-align:middle;opacity:.85;}
+    .fold-btn:hover{opacity:1;color:#0b3fbf;}
 </style>
 <div style="margin-bottom:14px;">
     <a href="{{ url_for('wbs.wbs_projects') }}" style="color:#2563eb;text-decoration:none;font-size:13px;">← 返回项目列表</a>
@@ -54,6 +57,13 @@
             <button onclick="setZoom(1.5)" id="zoom150" style="padding:7px 10px;background:#eef2f7;color:#333;border:none;border-left:1px solid #ccd;cursor:pointer;font-size:12px;">150%</button>
             <button onclick="setZoom(2)" id="zoom200" style="padding:7px 10px;background:#eef2f7;color:#333;border:none;border-left:1px solid #ccd;cursor:pointer;font-size:12px;">200%</button>
         </div>
+        <div style="display:flex;gap:0;border:1px solid #ccd;border-radius:6px;overflow:hidden;">
+            <button id="wbsDoneBtn" onclick="wbsToggleDone()" title="隐藏状态为「已完成」的任务行"
+                    style="padding:7px 12px;background:#eef2f7;color:#333;border:none;cursor:pointer;font-size:12px;">⊟ 收起已完成</button>
+            <button onclick="wbsExpandAll()" title="展开全部并恢复显示已完成任务"
+                    style="padding:7px 12px;background:#eef2f7;color:#333;border:none;border-left:1px solid #ccd;cursor:pointer;font-size:12px;">⊞ 全部展开</button>
+        </div>
+        <span id="wbsFoldStat" style="font-size:12px;color:#888;"></span>
     </div>
 </div>
 
@@ -114,7 +124,8 @@
         {% set is_phase = '.' not in (t.wbs_code or '') %}
         {% set depth = (t.wbs_code or '').split('.')|length - 1 %}
         {% set pad = depth * 18 %}
-        <tr data-tid="{{ t.id }}" class="{% if is_phase %}phase-row{% else %}task-row{% endif %}"
+        <tr data-tid="{{ t.id }}" data-code="{{ t.wbs_code or '' }}" data-status="{{ t.status or '' }}"
+            class="{% if is_phase %}phase-row{% else %}task-row{% endif %}"
             style="{% if is_phase %}background:#d6e4f5;font-weight:600;{% else %}background:#fff;{% endif %}">
             <td style="padding:7px 6px;border:1px solid #d0d7e5;text-align:center;">
                 {% if current_role in ('admin','platform_admin') %}
@@ -720,5 +731,94 @@ function setZoom(z) {
     try { localStorage.setItem('wbsZoom', z); } catch(e){}
 }
 (function(){ try { var z = parseFloat(localStorage.getItem('wbsZoom')||'1'); setZoom(z); } catch(e){} })();
+
+/* ===== v12.10.2 WBS 折叠：父阶段可收起 + 已完成任务可隐藏 ===== */
+(function(){
+    const tbl = document.getElementById('wbsTable');
+    if (!tbl || !tbl.tBodies[0]) return;
+    const rows = Array.from(tbl.tBodies[0].rows);
+    if (!rows.length) return;
+    const KEY = 'wbsFold_' + PID;
+    let state = {folded:{}, hideDone:false};
+    try { state = Object.assign(state, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch(e){}
+    if (!state.folded) state.folded = {};
+
+    const byCode = {}, parents = {};
+    rows.forEach(function(r){
+        const c = (r.dataset.code || '').trim();
+        if (!c) return;
+        byCode[c] = r;
+        const parts = c.split('.');
+        for (let i = 1; i < parts.length; i++) parents[parts.slice(0, i).join('.')] = 1;
+    });
+
+    // 父行首列插折叠箭头
+    rows.forEach(function(r){
+        const c = (r.dataset.code || '').trim();
+        if (!parents[c]) return;
+        const td = r.cells[0];
+        if (!td || td.querySelector('.fold-btn')) return;
+        const b = document.createElement('span');
+        b.className = 'fold-btn';
+        b.dataset.code = c;
+        b.title = '收起 / 展开该阶段子任务';
+        b.onclick = function(ev){ ev.stopPropagation(); toggle(c); };
+        td.insertBefore(b, td.firstChild);
+    });
+
+    function save(){ try { localStorage.setItem(KEY, JSON.stringify(state)); } catch(e){} }
+
+    function hiddenByFold(c){
+        return Object.keys(state.folded).some(function(pc){
+            // 只隐藏后代；父行自身必须保留，否则箭头也被藏起来、无法再展开
+            return state.folded[pc] && c && c.indexOf(pc + '.') === 0;
+        });
+    }
+    // 父阶段被"已完成"隐藏时，子任务一并隐藏，避免出现没有父的孤儿行
+    function ancestorDone(c){
+        if (!state.hideDone) return false;
+        const parts = c.split('.');
+        for (let i = 1; i < parts.length; i++){
+            const row = byCode[parts.slice(0, i).join('.')];
+            if (row && (row.dataset.status || '') === '已完成') return true;
+        }
+        return false;
+    }
+
+    function apply(){
+        let hidden = 0, folded = 0;
+        rows.forEach(function(r){
+            const c = (r.dataset.code || '').trim();
+            const done = (r.dataset.status || '') === '已完成';
+            const hide = hiddenByFold(c) || (state.hideDone && (done || ancestorDone(c)));
+            r.style.display = hide ? 'none' : '';
+            if (hide) hidden++;
+            const b = r.cells[0] && r.cells[0].querySelector('.fold-btn');
+            if (b){
+                const isFolded = !!state.folded[c];
+                b.textContent = isFolded ? '▶' : '▼';
+                if (isFolded) folded++;
+            }
+        });
+        const st = document.getElementById('wbsFoldStat');
+        if (st) st.textContent = hidden ? ('已隐藏 ' + hidden + ' 行' + (folded ? ' · 收起 ' + folded + ' 个阶段' : '')) : '';
+        const btn = document.getElementById('wbsDoneBtn');
+        if (btn){
+            btn.style.background = state.hideDone ? '#2563eb' : '#eef2f7';
+            btn.style.color = state.hideDone ? '#fff' : '#333';
+            btn.textContent = state.hideDone ? '⊟ 已收起完成项' : '⊟ 收起已完成';
+        }
+    }
+
+    function toggle(c){
+        if (state.folded[c]) delete state.folded[c]; else state.folded[c] = 1;
+        save(); apply();
+    }
+
+    window.wbsToggleDone = function(){ state.hideDone = !state.hideDone; save(); apply(); };
+    window.wbsExpandAll = function(){ state.folded = {}; state.hideDone = false; save(); apply(); };
+
+    apply();
+})();
 </script>
 {% endblock %}
