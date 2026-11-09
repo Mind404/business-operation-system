@@ -550,22 +550,66 @@ def _chunk_part(db, t, cid, budget, key=None):
     return txt, len(rows), done, str(first_id), str(last_id), new_read
 
 
-def _collect_sql_context(question, prov, model, n_ctx=None):
+def _scope_paths(scope):
+    """v12.10.1 数据范围：把「只分析某个插件/功能的数据」翻译成 (库列表, 主库表白名单)。
+
+    scope: '' 或 'all' → 全平台；'main' → 仅主库；其他 → 插件 id
+    """
+    import os as _os
+    import sqlite3 as _sq
+    db_path = current_app.config['DATABASE']
+    data_dir = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'data')
+    plugin_dbs = {}
+    if _os.path.isdir(data_dir):
+        for fn in sorted(_os.listdir(data_dir)):
+            if fn.endswith('.db'):
+                plugin_dbs[fn[:-3]] = _os.path.join(data_dir, fn)
+    scope = (scope or 'all').strip()
+    if scope in ('', 'all'):
+        return [('主库', db_path)] + [(k, v) for k, v in plugin_dbs.items()], None
+    if scope == 'main':
+        return [('主库', db_path)], None
+    # 指定插件：主库仅保留 plugin_tables 里登记给它的表，独立库整库纳入
+    allowed = set()
+    try:
+        con = _sq.connect(db_path, timeout=3.0)
+        # ① 外置/上传插件：表登记在 plugin_tables（逻辑名→实际名）
+        for r in con.execute('SELECT actual_name FROM plugin_tables WHERE plugin_id=?', (scope,)).fetchall():
+            allowed.add(r[0])
+        # ② 内置插件：表清单存在 plugin_registry.tables（JSON），未走 plugin_tables 登记
+        row = con.execute('SELECT tables FROM plugin_registry WHERE id=?', (scope,)).fetchone()
+        if row and row[0]:
+            try:
+                allowed.update(json.loads(row[0]) or [])
+            except Exception:
+                pass
+        con.close()
+    except Exception:
+        pass
+    # 两张登记都没有的插件，仍按"表名前缀"兜底，避免限定后一张表都给不出
+    if not allowed:
+        try:
+            con = _sq.connect(db_path, timeout=3.0)
+            for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall():
+                if r[0].startswith(scope + '_') or r[0].startswith(scope):
+                    allowed.add(r[0])
+            con.close()
+        except Exception:
+            pass
+    paths = [('主库', db_path)]
+    if scope in plugin_dbs:
+        paths.append((scope, plugin_dbs[scope]))
+    return paths, allowed
+
+
+def _collect_sql_context(question, prov, model, n_ctx=None, scope='all'):
     """v12.10.0 SQL-First：局部 schema → 模型生成只读 SQL → 库侧聚合 → 小结果集。
 
     这是 Vanna / DB-GPT / WrenAI 共同收敛的范式（不把原始行灌进上下文）。
     失败（模型不可用/输出不合规/执行报错）返回 None，由调用方回落到统计兜底。
     """
     import ai_sql
-    import os as _os
-    db_path = current_app.config['DATABASE']
-    paths = [('主库', db_path)]
-    # 插件独立库一起进目录，但每条 SQL 只落单库（跨库 join 不支持，由表名归属决定）
-    data_dir = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'data')
-    if _os.path.isdir(data_dir):
-        for fn in sorted(_os.listdir(data_dir)):
-            if fn.endswith('.db'):
-                paths.append((fn[:-3], _os.path.join(data_dir, fn)))
+    paths, only_main_tables = _scope_paths(scope)
 
     def _chat_fn(prompt, max_tokens):
         return _chat_request(prov['api_url'], prov['api_key'], model,
@@ -573,7 +617,8 @@ def _collect_sql_context(question, prov, model, n_ctx=None):
                              timeout=45, max_tokens=max_tokens)
 
     cap = int((n_ctx or 32768) * 0.18)  # 结果集只占窗口一小块，剩下留给对话历史
-    return ai_sql.sql_context(question, paths, _chat_fn, max_chars=max(2000, min(cap, 6000)))
+    return ai_sql.sql_context(question, paths, _chat_fn, max_chars=max(2000, min(cap, 6000)),
+                              only_main_tables=only_main_tables)
 
 
 def _ai_engine():
@@ -1007,6 +1052,7 @@ def chat():
     pid = d.get('provider_id')
     model = (d.get('model') or '').strip()
     question = (d.get('question') or '').strip()
+    scope = (d.get('scope') or 'all').strip()   # v12.10.1 数据范围：all / main / 插件id
     cid = d.get('conv_id')
     if not pid:
         return jsonify({'ok': False, 'msg': '请先选择 AI 服务商'})
@@ -1067,16 +1113,26 @@ def chat():
         """
         with app_obj.app_context():
             if engine == 'sql':
-                ctx = _collect_sql_context(question, prov, model, n_ctx)
-                context = ctx or _collect_db_context(question, cid=cid, n_ctx=n_ctx)
+                ctx = _collect_sql_context(question, prov, model, n_ctx, scope=scope)
+                if ctx:
+                    context = ctx
+                elif scope and scope not in ('', 'all', 'main'):
+                    # v12.10.1 越权保护：用户指定了插件范围时，SQL 失败也不能回落到全库扫描
+                    context = '【数据范围】用户已指定只分析「%s」的数据，该范围内暂无可分析的表或 SQL 未能生成。请据此如实说明，不要使用其他插件的数据。' % scope
+                else:
+                    context = _collect_db_context(question, cid=cid, n_ctx=n_ctx)
+            elif scope and scope not in ('', 'all'):
+                context = '【数据范围】当前是分块续读模式（AI_ENGINE=rows），该模式按全库读取、不支持限定单个插件。请提示用户切换为 SQL 模式（去掉 AI_ENGINE=rows）后再按插件限定。'
             else:
                 context = _collect_db_context(question, cid=cid, n_ctx=n_ctx)
             adb = _db()
             # 预置统计模板（mini Text-to-SQL）：命中高频问题则注入系统精确计算结果
-            _tpl = _template_sql(question, adb)
+            # v12.10.1：限定插件范围时跳过 WBS 预置模板与逾期报告，避免把范围外数据带进上下文
+            _scope_ok = scope in ('', 'all', 'main', 'wbs')
+            _tpl = _template_sql(question, adb) if _scope_ok else None
             if _tpl:
                 context += '\n\n【预置统计查询结果（系统SQL精确计算）】\n标题：%s\n%s' % (_tpl[0], _tpl[1])
-            overdue = _overdue_report()
+            overdue = _overdue_report() if _scope_ok else '' 
             extra = '\n\n%s' % overdue if overdue else ''
             # v12.5.19/20：注入会话历史（分层记忆）。
             conv_row = adb.execute('SELECT summary, summary_up_to_id FROM ai_conversations WHERE id=?', (cid,)).fetchone()

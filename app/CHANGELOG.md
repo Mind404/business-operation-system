@@ -1,3 +1,33 @@
+## v12.10.1（2026-11-09）· 验收反馈修补（返回路径 / 数据范围 / 调研口径）
+
+针对 v12.10.0 试用反馈的三条，逐条落地。
+
+### 1. 插件 iframe 里的返回路径（此前缺失）
+v12.10.0 的 `embed` 模式把插件装进 iframe 并去掉了平台侧边栏，等于"进去之后没有出口"。
+- iframe 内新增顶部返回条：`← 返回平台首页`（`target="_top"` 跳出 iframe）+ 当前页面标题
+  + "当前为插件独立界面"标注；
+- iframe 内的链接点击自动补 `?embed=1`（分页、详情等二次跳转不会再恢复平台外壳，消除"框里套框"）；
+- 宿主页页头新增 `← 返回平台`，与原「独立窗口打开」并列。
+
+### 2. AI 对话可指定数据范围（新能力）
+此前 `_collect_sql_context` 固定把主库 + 全部插件库纳入候选，用户无法要求"只分析某个插件的数据"。
+- `/admin/ai/api/chat` 新增 `scope`：`all`（默认）/ `main`（仅主库）/ `<插件id>`；
+- `_scope_paths()`：插件范围下，主库只保留 `plugin_tables` 登记表 + `plugin_registry.tables` 清单，
+  插件独立库整库纳入；两者都空时按表名前缀兜底；再空则不给表（宁可回落也不越权）；
+- AI 页顶部新增「数据范围」下拉（全平台 / 平台主库 / 各插件），随问题一起提交；
+- **越权保护**：指定了插件范围时，SQL 生成失败不回落全库扫描；WBS 预置统计模板与逾期报告
+  也只在 `all/main/wbs` 范围注入；`AI_ENGINE=rows` 模式不支持范围限定，会明确告知而不是静默全库读。
+- 实测：`quality_testing` 范围下 prompt 仅 741 字符、只含 3 张 qt 表；
+  `scope` 解析结果 `wbs → wbs_projects/wbs_tasks`、`quality_testing → qt_* + 独立库`、
+  `univer_sheet → univer_rooms`、`all → 全部库不过滤`。
+
+### 3. 验收
+- `tests/test_ai_sql.py` 扩到 15 项：新增「主库表白名单过滤」「空白名单返回 None 不越权」。
+- 端到端（30 万行库 + mock）：`all / quality_testing / wbs / univer_sheet` 四种范围全部
+  `ok=true`，首包 0.02–0.24s，首个增量 0.42–0.70s。
+- 页面：`/quality_testing/?embed=1` 含返回条；`/plugin-host/quality_testing` 含「← 返回平台」；
+  `/admin/ai` 含数据范围下拉。
+
 ## v12.10.0（2026-11-09）· SQL-First 分析引擎 + 插件 UI 自治
 
 **定位**：v12.9.0 的两条验收批评落地 —— ① AI 延迟不可接受、中断感明显；② 插件接入后被平台

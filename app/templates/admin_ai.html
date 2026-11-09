@@ -143,6 +143,15 @@
             <div class="chat-top">
                 <select id="chatProvider" onchange="chatProviderChanged()"></select>
                 <select id="chatModel"></select>
+                <select id="chatScope" title="数据范围：只分析某个插件/功能的数据">
+                    <option value="all">数据范围：全平台</option>
+                    <option value="main">数据范围：平台主库</option>
+                    {% for p in (nav_biz or []) + (nav_core or []) %}
+                    {% if p.id in ['wbs', 'quality_testing', 'req_collect', 'requirement_collect'] or not p.core %}
+                    <option value="{{ p.id }}">数据范围：{{ p.name }}</option>
+                    {% endif %}
+                    {% endfor %}
+                </select>
                 <span class="ai-hint">（AI 仅读取有数据的业务表）</span>
                 <span class="ctx-usage" id="ctxUsage" title="当前会话上下文占用：消息字符总数（约 1 汉字≈1 字符）">上下文 ≈ 0 字符</span>
                 <span class="spacer"></span>
@@ -736,7 +745,7 @@ async function startStream(question, convId, reuseMsgId) {
         const res = await fetch('/admin/ai/api/chat', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ provider_id: parseInt(pid), model: model, question: question, conv_id: convId || currentConvId, user_msg_id: reuseMsgId || null }),
+            body: JSON.stringify({ provider_id: parseInt(pid), model: model, question: question, scope: (document.getElementById('chatScope') || {}).value || 'all', conv_id: convId || currentConvId, user_msg_id: reuseMsgId || null }),
             signal: chatController.signal,
         });
         if (!res.ok || !res.body) {

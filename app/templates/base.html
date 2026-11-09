@@ -13,10 +13,37 @@
       .embed-shell .main-content{margin-left:0 !important;width:100% !important;max-width:100% !important;}
       .embed-shell .page-header{display:none !important;}
       .embed-shell .content-body{padding:12px !important;}
+      .embed-topbar{display:flex;align-items:center;gap:12px;padding:7px 14px;background:#f8fafc;
+                    border-bottom:1px solid #e5e7eb;font-size:13px;position:sticky;top:0;z-index:30;}
+      .embed-topbar a{color:#2563eb;text-decoration:none;font-weight:600;}
+      .embed-topbar-title{color:#0f172a;font-weight:600;}
+      .embed-topbar-tip{color:#9ca3af;font-size:12px;}
     </style>
     {% endif %}
 </head>
 <body{% if request.args.get('embed') == '1' %} class="embed-shell"{% endif %}>
+    {% if request.args.get('embed') == '1' %}
+    <div class="embed-topbar">
+        <a href="{{ url_for('index') }}" target="_top">← 返回平台首页</a>
+        <span class="embed-topbar-title">{{ self.page_title() }}</span>
+        <span class="embed-topbar-tip">当前为插件独立界面</span>
+    </div>
+    <script>
+    // v12.10.1：插件在 iframe 内跳转（分页/详情）时自动带上 embed=1，
+    // 否则新页面会恢复平台外壳，出现"框里套框"的双层导航。
+    (function () {
+        document.addEventListener('click', function (e) {
+            var a = e.target && e.target.closest ? e.target.closest('a') : null;
+            if (!a) return;
+            var href = a.getAttribute('href') || '';
+            if (!href || href.charAt(0) === '#' || href.indexOf('javascript:') === 0) return;
+            if (a.target === '_blank' || a.target === '_top') return;
+            if (href.indexOf('embed=1') >= 0) return;
+            a.setAttribute('href', href + (href.indexOf('?') >= 0 ? '&' : '?') + 'embed=1');
+        }, true);
+    })();
+    </script>
+    {% endif %}
     <div class="app-layout">
         <!-- 侧边导航 -->
         <aside class="sidebar">

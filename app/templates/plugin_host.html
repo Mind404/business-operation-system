@@ -1,6 +1,10 @@
 {% extends "base.html" %}
 {% block page_title %}{{ plugin.icon }} {{ plugin.name }}{% endblock %}
 {% block header_actions %}
+<a class="qt-btn" href="{{ url_for('index') }}"
+   style="border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:6px 12px;font-size:13px;color:#1e293b;text-decoration:none;margin-right:8px;">
+   ← 返回平台
+</a>
 <a class="qt-btn" href="{{ raw_src }}" target="_blank" rel="noopener"
    style="border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:6px 12px;font-size:13px;color:#1e293b;text-decoration:none;">
    独立窗口打开

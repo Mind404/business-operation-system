@@ -326,11 +326,13 @@ def render_result(cols, rows, total, truncated):
     return '%s\n%s\n%s\n\n（%s）' % (head, sep, body, note)
 
 
-def sql_context(question, db_paths, chat_fn, max_chars=4000):
+def sql_context(question, db_paths, chat_fn, max_chars=4000, only_main_tables=None):
     """SQL-First 主路径。
 
     db_paths: [(label, path)]，第一个为主库，其余为插件独立库。
     chat_fn(prompt, max_tokens) -> str：由调用方注入（复用平台的服务商配置）。
+    only_main_tables: 仅对主库生效的表名白名单（用于「只分析某个插件的数据」）。
+                      插件独立库整库属于该插件，不做过滤。
     返回可直接拼进上下文的文本；失败返回 None，由调用方回落到统计兜底。
     """
     t0 = time.time()
@@ -338,6 +340,9 @@ def sql_context(question, db_paths, chat_fn, max_chars=4000):
     # 1) 轻量目录（只读 sqlite_master + PRAGMA，不 COUNT）
     for label, path in db_paths:
         for c in list_tables(path):
+            # v12.10.1：用户指定插件时，主库里只保留该插件登记过的表
+            if only_main_tables is not None and label == '主库' and c['table'] not in only_main_tables:
+                continue
             c['db'] = path
             c['label'] = label
             labels[c['table']] = label

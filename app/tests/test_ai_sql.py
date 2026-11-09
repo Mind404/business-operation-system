@@ -124,6 +124,35 @@ class TestRunAndRender(unittest.TestCase):
         self.assertIsNotNone(err)
 
 
+class TestScopeFilter(unittest.TestCase):
+    """v12.10.1 指定插件/功能的数据范围：主库只保留该插件登记的表。"""
+
+    def test_only_main_tables_filters_schema(self):
+        tmp = tempfile.mkdtemp()
+        db = os.path.join(tmp, 't.db')
+        _make_db(db)                       # 有 perf / tiny 两张表
+        cats = ai_sql.list_tables(db)
+        self.assertGreaterEqual(len(cats), 2)
+        called = {'prompt': ''}
+
+        def model(prompt, n):
+            called['prompt'] = prompt
+            return 'SELECT COUNT(*) c FROM perf'
+
+        out = ai_sql.sql_context('多少条', [('主库', db)], model, only_main_tables={'perf'})
+        self.assertIsNotNone(out)
+        self.assertIn('perf', called['prompt'])
+        self.assertNotIn('tiny', called['prompt'], '未被授权的表不能出现在 prompt 里')
+
+    def test_empty_whitelist_returns_none(self):
+        tmp = tempfile.mkdtemp()
+        db = os.path.join(tmp, 't.db')
+        _make_db(db)
+        out = ai_sql.sql_context('多少条', [('主库', db)], lambda p, n: 'SELECT 1',
+                                 only_main_tables=set())
+        self.assertIsNone(out, '限定范围内没有表时应回落，而不是越权扫全库')
+
+
 class TestFallback(unittest.TestCase):
     def test_model_failure_returns_none(self):
         tmp = tempfile.mkdtemp()
