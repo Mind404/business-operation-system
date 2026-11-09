@@ -336,6 +336,8 @@ def inject_nav_context():
             'id': pid, 'name': name, 'icon': icon,
             'group': group, 'core': 1 if man.get('core') else 0, 'desc': man.get('description', ''),
             'endpoint': ep, 'nav_path': nav_path,
+            # v12.10.0：shell=继承平台 base（只交内容）；embed=iframe 自治（插件自带导航/分页）
+            'ui_mode': str(man.get('ui_mode') or 'shell').lower(),
         }
         # 外部插件声明 core=True 时进核心常驻区，否则进业务区
         (core_plugins if man.get('core') else biz_plugins).append(item)

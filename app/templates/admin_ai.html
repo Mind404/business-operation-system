@@ -618,7 +618,7 @@ function addStreamBubble() {
             '<div class="meta"><span class="name">AI 分析助手</span>' +
             '<span>' + nowTime() + '</span>' +
             '<span class="stream-cursor"></span></div>' +
-            '<div class="content"></div>' +
+            '<div class="content"><div class="typing"><i></i><i></i><i></i></div></div>' +
             '<div class="msg-ops"><button class="op abort" id="btnAbort" onclick="stopStream()" title="停止生成，保留已生成部分">⏹ 中止生成</button></div>' +
         '</div>';
     body.appendChild(wrap);
@@ -668,6 +668,12 @@ function handleSSEEvent(evt) {
     if (obj.conv_id !== undefined) {
         currentConvId = obj.conv_id;
         if (obj.user_msg_id && lastUserWrap) bindMsgActions(lastUserWrap, obj.user_msg_id);
+        return;
+    }
+    if (obj.stage) {
+        // v12.10.0：服务端已返回 200，正在生成 SQL / 读取统计；先给用户一个明确状态
+        updateStreamContent('<div class="typing"><i></i><i></i><i></i></div>' +
+                            '<div style="font-size:12px;color:#6b7280;margin-top:6px;">' + obj.stage + '</div>');
         return;
     }
     if (obj.delta) {

@@ -15,6 +15,9 @@ manifest = {
     # 三张业务表走平台统一建表入口，插件管理页可见，备份一并覆盖
     'tables': ['qt_case_items', 'qt_bug_items', 'qt_run_items'],
     'min_role': 'user',
+    # v12.10.0：插件 UI 自治模式。embed=平台只做宿主，插件在自己的 iframe 里运行，
+    # 插件自带的页签/分页/脚本不再被平台 shell 压扁；shell=沿用旧的"只交 content"模式。
+    'ui_mode': 'embed',
     'menu': [
         {'name': '质量测试', 'endpoint': 'quality_testing.index', 'icon': '🧪'},
     ],

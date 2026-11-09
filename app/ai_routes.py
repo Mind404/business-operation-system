@@ -550,6 +550,39 @@ def _chunk_part(db, t, cid, budget, key=None):
     return txt, len(rows), done, str(first_id), str(last_id), new_read
 
 
+def _collect_sql_context(question, prov, model, n_ctx=None):
+    """v12.10.0 SQL-First：局部 schema → 模型生成只读 SQL → 库侧聚合 → 小结果集。
+
+    这是 Vanna / DB-GPT / WrenAI 共同收敛的范式（不把原始行灌进上下文）。
+    失败（模型不可用/输出不合规/执行报错）返回 None，由调用方回落到统计兜底。
+    """
+    import ai_sql
+    import os as _os
+    db_path = current_app.config['DATABASE']
+    paths = [('主库', db_path)]
+    # 插件独立库一起进目录，但每条 SQL 只落单库（跨库 join 不支持，由表名归属决定）
+    data_dir = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'data')
+    if _os.path.isdir(data_dir):
+        for fn in sorted(_os.listdir(data_dir)):
+            if fn.endswith('.db'):
+                paths.append((fn[:-3], _os.path.join(data_dir, fn)))
+
+    def _chat_fn(prompt, max_tokens):
+        return _chat_request(prov['api_url'], prov['api_key'], model,
+                             [{'role': 'user', 'content': prompt}],
+                             timeout=45, max_tokens=max_tokens)
+
+    cap = int((n_ctx or 32768) * 0.18)  # 结果集只占窗口一小块，剩下留给对话历史
+    return ai_sql.sql_context(question, paths, _chat_fn, max_chars=max(2000, min(cap, 6000)))
+
+
+def _ai_engine():
+    """分析引擎开关：sql（默认，社区范式）| rows（v12.9.0 分块续读，保留兼容）。"""
+    import os as _os
+    v = (_os.environ.get('AI_ENGINE') or '').strip().lower()
+    return v if v in ('sql', 'rows') else 'sql'
+
+
 def _collect_db_context(question, max_chars=None, cid=None, n_ctx=None):
     """v12.9.0 超容量读取：确定性统计优先 + 按时间分块样本 + 显式续读提示。
 
@@ -1018,44 +1051,59 @@ def chat():
         _refresh_conv_stats(db, cid)
         db.commit()
 
-    # —— 以下闭包变量全部在请求上下文内准备；generator 运行时上下文已弹出，只能读闭包 ——
+    # —— 请求上下文内只取轻量变量；重活（SQL 生成 / 上下文组装）推迟到首包之后 ——
     db_path = current_app.config['DATABASE']
-    context = _collect_db_context(question, cid=cid, n_ctx=_prov_ctx(prov))
-    # 预置统计模板（mini Text-to-SQL）：命中高频问题（逾期/分布/负载等）则注入系统精确计算结果
-    _tpl = _template_sql(question, db)
-    if _tpl:
-        context += '\n\n【预置统计查询结果（系统SQL精确计算）】\n标题：%s\n%s' % (_tpl[0], _tpl[1])
-    overdue = _overdue_report()
-    extra = '\n\n%s' % overdue if overdue else ''
-    # v12.5.19/20：注入会话历史（分层记忆）。
-    # 分层 = 系统提示 + 【会话长期摘要】+ 压缩点之后的最近原文 + 当前问题。
-    # 超过预算的旧对话已由后台异步压缩为滚动摘要（见 _compact_conversation），
-    # 这里只取 summary_up_to_id 之后的原文，再按最近优先截断到 _RECENT_RAW_CHARS。
-    conv_row = db.execute('SELECT summary, summary_up_to_id FROM ai_conversations WHERE id=?', (cid,)).fetchone()
-    long_summary = (conv_row['summary'] or '') if conv_row else ''
-    upto_id = (conv_row['summary_up_to_id'] or 0) if conv_row else 0
-    hist_msgs, used = [], 0
-    hist_rows = db.execute(
-        "SELECT role, content FROM ai_messages WHERE conv_id=? AND role IN ('user','assistant') AND id>? ORDER BY id DESC",
-        (cid, upto_id)).fetchall()
-    for hr in hist_rows:
-        hc = (hr['content'] or '').strip()
-        if not hc:
-            continue
-        if used + len(hc) > _RECENT_RAW_CHARS:
-            break
-        hist_msgs.append({'role': hr['role'], 'content': hc})
-        used += len(hc) + 1
-    hist_msgs.reverse()
-    from ai_analysis import evidence_prompt
-    req_messages = [{'role': 'system', 'content': _SYSTEM_PROMPT + '\n\n' + evidence_prompt()}]
-    if long_summary:
-        req_messages.append({'role': 'system',
-                             'content': '【本会话长期要点摘要（早期对话已压缩为以下摘要，可据此理解上下文）】\n' + long_summary})
-    req_messages += hist_msgs + [
-        {'role': 'user', 'content': '以下是数据库当前（有数据的）结构、行数与样例数据：\n%s%s\n\n请回答/分析：%s' % (context, extra, question)},
-    ]
+    app_obj = current_app._get_current_object()
     api_url, api_key = prov['api_url'], prov['api_key']
+    n_ctx = _prov_ctx(prov)
+    engine = _ai_engine()
+
+    def _build_messages():
+        """v12.10.0：把上下文组装从请求主路径移进生成器。
+
+        之前是「先扫全表做统计（30 万行实测 2.09s）→ 再返回 Response」，
+        浏览器在这几秒里什么都收不到，表现为点发送后长时间假死、随即突然刷新。
+        现在先 200 + meta 事件出去，前端立刻能显示"正在生成分析 SQL"，再慢慢算。
+        """
+        with app_obj.app_context():
+            if engine == 'sql':
+                ctx = _collect_sql_context(question, prov, model, n_ctx)
+                context = ctx or _collect_db_context(question, cid=cid, n_ctx=n_ctx)
+            else:
+                context = _collect_db_context(question, cid=cid, n_ctx=n_ctx)
+            adb = _db()
+            # 预置统计模板（mini Text-to-SQL）：命中高频问题则注入系统精确计算结果
+            _tpl = _template_sql(question, adb)
+            if _tpl:
+                context += '\n\n【预置统计查询结果（系统SQL精确计算）】\n标题：%s\n%s' % (_tpl[0], _tpl[1])
+            overdue = _overdue_report()
+            extra = '\n\n%s' % overdue if overdue else ''
+            # v12.5.19/20：注入会话历史（分层记忆）。
+            conv_row = adb.execute('SELECT summary, summary_up_to_id FROM ai_conversations WHERE id=?', (cid,)).fetchone()
+            long_summary = (conv_row['summary'] or '') if conv_row else ''
+            upto_id = (conv_row['summary_up_to_id'] or 0) if conv_row else 0
+            hist_msgs, used = [], 0
+            hist_rows = adb.execute(
+                "SELECT role, content FROM ai_messages WHERE conv_id=? AND role IN ('user','assistant') AND id>? ORDER BY id DESC",
+                (cid, upto_id)).fetchall()
+            for hr in hist_rows:
+                hc = (hr['content'] or '').strip()
+                if not hc:
+                    continue
+                if used + len(hc) > _RECENT_RAW_CHARS:
+                    break
+                hist_msgs.append({'role': hr['role'], 'content': hc})
+                used += len(hc) + 1
+            hist_msgs.reverse()
+            from ai_analysis import evidence_prompt
+            req_messages = [{'role': 'system', 'content': _SYSTEM_PROMPT + '\n\n' + evidence_prompt()}]
+            if long_summary:
+                req_messages.append({'role': 'system',
+                                     'content': '【本会话长期要点摘要（早期对话已压缩为以下摘要，可据此理解上下文）】\n' + long_summary})
+            req_messages += hist_msgs + [
+                {'role': 'user', 'content': '以下是数据库当前结构与本次分析结果：\n%s%s\n\n请回答/分析：%s' % (context, extra, question)},
+            ]
+            return req_messages
 
     def gen():
         collected = ''
@@ -1064,6 +1112,18 @@ def chat():
         err_msg = ''
         try:
             yield 'event: meta\ndata: %s\n\n' % json.dumps({'conv_id': cid, 'user_msg_id': user_msg_id})
+            # v12.10.0：首包即给阶段提示，避免"点发送后几秒毫无反应"的假死感
+            yield 'data: %s\n\n' % json.dumps(
+                {'stage': '正在生成分析 SQL…' if engine == 'sql' else '正在读取数据统计…'})
+            try:
+                req_messages = _build_messages()
+            except Exception as _e:
+                # 组装失败不能让整个回答挂掉：退回"无数据上下文"的最小提示
+                req_messages = [
+                    {'role': 'system', 'content': _SYSTEM_PROMPT},
+                    {'role': 'user', 'content': '（数据上下文组装失败：%s）\n请基于常识谨慎回答，并说明未能读取数据。问题：%s'
+                     % (str(_e)[:120], question)},
+                ]
             for chunk in _stream_chat(api_url, api_key, model, req_messages):
                 collected += chunk
                 yield 'data: %s\n\n' % json.dumps({'delta': chunk})
@@ -1186,14 +1246,18 @@ def edit_message(mid):
     return jsonify({'ok': True, 'conv_id': row['conv_id']})
 
 
-def _chat_request(api_url, api_key, model, messages, timeout=120):
+def _chat_request(api_url, api_key, model, messages, timeout=120, max_tokens=None):
     url = api_url.rstrip('/') + '/chat/completions'
-    body = json.dumps({
+    payload = {
         'model': model,
         'messages': messages,
         'temperature': 0.2,
         'stream': False,
-    }).encode('utf-8')
+    }
+    # v12.10.0：SQL 生成只要一条语句，限制输出长度可显著降低首包时间
+    if max_tokens:
+        payload['max_tokens'] = int(max_tokens)
+    body = json.dumps(payload).encode('utf-8')
     headers = {'Content-Type': 'application/json'}
     if api_key:
         headers['Authorization'] = 'Bearer ' + api_key

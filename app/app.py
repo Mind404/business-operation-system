@@ -423,10 +423,54 @@ def _force_static_mime(resp):
     return resp
 
 
+def _plugin_href(p):
+    """v12.10.0 插件 UI 模式分流。
+
+    shell（默认） = 插件模板 extends base.html，平台壳统一导航；
+    embed         = 平台只做宿主，插件在自己的 iframe 里完整生活（自带导航/分页/脚本都在）。
+    """
+    try:
+        if str(p.get('ui_mode') or '').lower() == 'embed':
+            return url_for('plugin_host', pid=p['id'])
+    except Exception:
+        pass
+    try:
+        return url_for(p['endpoint'])
+    except Exception:
+        return '#'
+
+
+@app.route('/plugin-host/<pid>')
+def plugin_host(pid):
+    """插件宿主页：平台壳 + iframe。
+
+    为什么需要它：平台规范原先强制插件模板 `extends "base.html"`，插件只能交
+    page_title/content 两个 block，插件自带的顶部导航、分页控件、独立布局与脚本
+    没有地方放，接进平台就等于被削掉。iframe 宿主把「平台导航」和「插件界面」
+    分成两层，插件内部保持自己的完整 UI。
+    """
+    if not session.get('user_name'):
+        return redirect(url_for('login', next=request.path))
+    try:
+        import plugin_system
+        info = next((x for x in plugin_system.get_plugins_admin() if x['id'] == pid), None)
+    except Exception:
+        info = None
+    if not info or not info.get('enabled'):
+        return render_template('error.html', message='插件不存在或已停用'), 404
+    try:
+        raw = url_for(info['endpoint'])
+    except Exception:
+        return render_template('error.html', message='插件首页路由未注册'), 404
+    sep = '&' if '?' in raw else '?'
+    return render_template('plugin_host.html', plugin=info, src=raw + sep + 'embed=1', raw_src=raw)
+
+
 @app.context_processor
 def inject_user():
     """所有模板可访问当前用户 + 插件导航上下文"""
-    ctx = {'current_user': session.get('user_name'), 'current_role': session.get('user_role')}
+    ctx = {'current_user': session.get('user_name'), 'current_role': session.get('user_role'),
+           'plugin_href': _plugin_href}
     try:
         ctx.update(plugin_system.inject_nav_context())
     except Exception as e:

@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block page_title %}{{ plugin.icon }} {{ plugin.name }}{% endblock %}
+{% block header_actions %}
+<a class="qt-btn" href="{{ raw_src }}" target="_blank" rel="noopener"
+   style="border:1px solid #cbd5e1;background:#fff;border-radius:8px;padding:6px 12px;font-size:13px;color:#1e293b;text-decoration:none;">
+   独立窗口打开
+</a>
+{% endblock %}
+{% block content %}
+<style>
+  .ph-wrap{background:#fff;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden;
+           box-shadow:0 1px 3px rgba(0,0,0,.04);}
+  .ph-frame{display:block;width:100%;height:calc(100vh - 168px);min-height:560px;border:0;background:#fff;}
+  .ph-tip{font-size:12px;color:#6b7280;padding:8px 14px;border-bottom:1px solid #f1f5f9;background:#fbfdff;}
+</style>
+<div class="ph-wrap">
+  <div class="ph-tip">该插件运行在自己的界面里（独立导航、分页与脚本完整保留）。平台只提供导航与权限。</div>
+  <iframe class="ph-frame" src="{{ src }}" title="{{ plugin.name }}" allow="clipboard-read; clipboard-write"></iframe>
+</div>
+{% endblock %}
