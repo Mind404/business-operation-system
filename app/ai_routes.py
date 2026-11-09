@@ -102,6 +102,11 @@ def save_provider():
     models = (d.get('models') or '').strip()
     default_model = (d.get('default_model') or '').strip()
     enabled = 1 if d.get('enabled') else 0
+    # v12.9.0：上下文窗口（tokens），0/空 = 使用 32k 兜底；单轮数据预算按它的 50% 计算
+    try:
+        n_ctx = max(0, int(d.get('n_ctx') or 0))
+    except Exception:
+        n_ctx = 0
     if not name:
         return jsonify({'ok': False, 'msg': '请填写服务商名称'})
     if not api_url:
@@ -109,11 +114,11 @@ def save_provider():
     db = _db()
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     if pid:
-        db.execute('UPDATE ai_providers SET name=?, api_url=?, api_key=?, models=?, default_model=?, enabled=?, updated_at=? WHERE id=?',
-                   (name, api_url, api_key, models, default_model, enabled, now, pid))
+        db.execute('UPDATE ai_providers SET name=?, api_url=?, api_key=?, models=?, default_model=?, enabled=?, n_ctx=?, updated_at=? WHERE id=?',
+                   (name, api_url, api_key, models, default_model, enabled, n_ctx, now, pid))
     else:
-        cur = db.execute('INSERT INTO ai_providers (name, api_url, api_key, models, default_model, enabled, updated_at) VALUES (?,?,?,?,?,?,?)',
-                         (name, api_url, api_key, models, default_model, enabled, now))
+        cur = db.execute('INSERT INTO ai_providers (name, api_url, api_key, models, default_model, enabled, n_ctx, updated_at) VALUES (?,?,?,?,?,?,?,?)',
+                         (name, api_url, api_key, models, default_model, enabled, n_ctx, now))
         pid = cur.lastrowid
     db.commit()
     return jsonify({'ok': True, 'id': pid})
@@ -232,7 +237,9 @@ _EXCLUDE_TABLES = ('schema_version', 'ai_chat_logs', 'ai_providers', 'ai_convers
                    'user_sessions', 'operation_logs', 'plugin_registry', 'plugin_tables',
                    'user_plugins', 'approval_requests',
                    # v12.9.0 排除清单制：平台系统表一律不进 AI 上下文（账号/会话/审计/登记/位置档案）
-                   'users', 'plugin_db_archive')
+                   'users', 'plugin_db_archive',
+                   # v12.9.0 分块续读游标（内部状态，不是业务数据）
+                   'ai_analysis_cursor')
 
 _TABLE_OWNER_CACHE = {}
 
@@ -466,18 +473,99 @@ def _row_line(row, max_chars=320):
     return t[:max_chars]
 
 
-def _collect_db_context(question, max_chars=8000):
-    """只注入【有数据】的表；按问题关键词做相关性排序（相关表优先完整注入），
-    空表与无关表直接跳过 —— 让小模型聚焦真实业务数据，避免被无关空表干扰发散。
-    特殊表：univer_rooms（需求统计管理，每行=整本 Workbook 快照 JSON）走专用解析，全量转文本注入。
-    WBS 业务表（wbs_projects/wbs_tasks）：按问题关键词做【行数据】搜索注入（方案B），
-    命中具体项目/任务时其明细行进入上下文，未命中则回退样例。"""
+_CURSOR_TABLE = 'ai_analysis_cursor'
+
+
+def _ensure_cursor_table(db):
+    try:
+        db.execute('''CREATE TABLE IF NOT EXISTS ai_analysis_cursor (
+            conv_id INTEGER NOT NULL,
+            table_name TEXT NOT NULL,
+            last_ts TEXT DEFAULT '',
+            last_rid INTEGER DEFAULT 0,
+            read_rows INTEGER DEFAULT 0,
+            updated_at TEXT,
+            PRIMARY KEY (conv_id, table_name))''')
+        db.commit()
+    except Exception:
+        pass
+
+
+def _load_cursor(db, cid, key):
+    if not cid:
+        return None, 0, 0
+    try:
+        r = db.execute('SELECT last_ts, last_rid, read_rows FROM ai_analysis_cursor '
+                       'WHERE conv_id=? AND table_name=?', (cid, key)).fetchone()
+        return (r['last_ts'], r['last_rid'] or 0, r['read_rows'] or 0) if r else (None, 0, 0)
+    except Exception:
+        return None, 0, 0
+
+
+def _save_cursor(db, cid, key, ts, rid, read_rows):
+    if not cid:
+        return
+    try:
+        _ensure_cursor_table(db)
+        db.execute('INSERT INTO ai_analysis_cursor (conv_id,table_name,last_ts,last_rid,read_rows,updated_at) '
+                   'VALUES (?,?,?,?,?,?) ON CONFLICT(conv_id,table_name) DO UPDATE SET '
+                   'last_ts=excluded.last_ts, last_rid=excluded.last_rid, '
+                   'read_rows=excluded.read_rows, updated_at=excluded.updated_at',
+                   (cid, key, ts or '', rid or 0, read_rows, _now_str()))
+        db.commit()
+    except Exception:
+        pass
+
+
+def _chunk_part(db, t, cid, budget, key=None):
+    """按时间分块读一块（继续语义由游标承担）。
+    返回 (文本, 本次行数, 是否读完, 起始 id, 结束 id, 已读累计)。"""
+    from ai_analysis import fetch_chunk, render_rows, time_column
+    key = key or t
+    cur, read_rows = None, 0
+    if cid:
+        ts, rid, read_rows = _load_cursor(db, cid, key)
+        cur = (ts, rid) if ts is not None else None
+    rows_per = max(10, min(500, int(max(0, budget) / 120)))
+    rows, next_cur, done = fetch_chunk(db, t, cur, rows_per)
+    if not rows:
+        return '', 0, True, '', '', read_rows
+    txt = render_rows(rows)
+    truncated = False
+    if len(txt) > budget > 0:
+        cut = txt[:max(0, budget - 30)]
+        cut = cut[:cut.rfind('\n')] if '\n' in cut else cut
+        kept = max(1, cut.count('\n') + 1)
+        rows = rows[:kept]
+        txt = render_rows(rows) + '\n（本块内容过长，已按预算截断显示，未显示行不计入已读）'
+        truncated = True
+        done = False
+        tcol2 = time_column(db, t)
+        next_cur = ((rows[-1].get(tcol2) if tcol2 else '') or '', rows[-1].get('__rid') or 0)
+    first_id = rows[0].get('id', rows[0].get('__rid'))
+    last_id = rows[-1].get('id', rows[-1].get('__rid'))
+    new_read = read_rows + len(rows)
+    if cid:
+        _save_cursor(db, cid, key, next_cur[0] if next_cur else '', next_cur[1] if next_cur else 0, new_read)
+    return txt, len(rows), done, str(first_id), str(last_id), new_read
+
+
+def _collect_db_context(question, max_chars=None, cid=None, n_ctx=None):
+    """v12.9.0 超容量读取：确定性统计优先 + 按时间分块样本 + 显式续读提示。
+
+    - 预算 = 上下文窗口 50%（未配置窗口按 32k 兜底），不再固定 8000 字符。
+    - 每张有数据的表先给「四类自动统计」（行数/时间范围/枚举分布/数值极值，附可反查 SQL）。
+    - 样本按 created_at keyset 分块，游标落 ai_analysis_cursor；用户说「继续」则从上次位置接着读。
+    - 读不完时明确写「已读 X–Y / 共 N，回复继续」，禁止静默截断。"""
+    from ai_analysis import auto_stats, budget_chars, stats_block, time_column
     db = _db()
+    _ensure_cursor_table(db)
+    budget = int(max_chars or budget_chars(n_ctx))
     rows = db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").fetchall()
     tables = []
     for r in rows:
         t = r['name']
-        if t in _EXCLUDE_TABLES or not _SAFE_TABLE.match(t):
+        if t in _EXCLUDE_TABLES or t == _CURSOR_TABLE or not _SAFE_TABLE.match(t):
             continue
         try:
             cols = [c[1] for c in db.execute('PRAGMA table_info(%s)' % t).fetchall()]
@@ -485,7 +573,6 @@ def _collect_db_context(question, max_chars=8000):
             tables.append((t, cnt, cols))
         except Exception:
             pass
-    # 只保留有数据的表
     active = [x for x in tables if x[1] > 0]
     if not active:
         return '（当前数据库中暂无任何业务数据）'
@@ -496,60 +583,89 @@ def _collect_db_context(question, max_chars=8000):
         hay = (t + ' ' + ' '.join(cols)).lower()
         score = sum(1 for w in words if w in hay)
         scored.append((t, cnt, cols, score))
-    # 需求收集工作簿：问题常提及"需求/收集/子表"而表名/列名不含这些词，
-    # 但它是需求收集插件的数据本体 → 强制提升相关性，保证完整注入
     scored = [(t, cnt, cols, s + 100) if t in ('univer_rooms',) else (t, cnt, cols, s) for t, cnt, cols, s in scored]
-    # WBS 业务核心表同样提升优先级（保证有数据即进入上下文，避免被挤掉）
     scored = [(t, cnt, cols, s + 60) if t in ('wbs_projects', 'wbs_tasks') else (t, cnt, cols, s) for t, cnt, cols, s in scored]
-    # 相关表在前（score 降序），其余有数据表在后
-    scored.sort(key=lambda x: -x[3])
+    scored.sort(key=lambda x: (-x[3], -x[1]))  # 相关优先，其次大表优先（超容量分析的主要对象）
 
-    # 动态预算：问题指向需求收集时给足，否则给需求收集少一些、把空间让给 WBS 行数据
-    req_words = ('需求', '收集', '子表', '表', '采集', '清单')
-    req_budget = 7600 if any(w in question for w in req_words) else 4200
+    # 续读语义：用户说「继续」时不再重算统计，直接接着读样本
+    cont = any(w in question for w in ('继续', '接着', '下一段', '往下读', '继续读'))
 
-    # 预先做 WBS 行级搜索（在预算内优先于样例）
+    # ---------- 1) 确定性统计块（占预算 ≤45%，与样本分开记账） ----------
+    stats_parts, stats_used, stats_cap = [], 0, int(budget * 0.45)
+    if not cont:
+        for t, cnt, cols, score in scored:
+            st = auto_stats(db, t)
+            blk = stats_block(st)
+            if not blk:
+                continue
+            blk = '【来源：%s · 表 %s】\n%s' % (_table_owner(t), t, blk)
+            if stats_used + len(blk) > stats_cap:
+                stats_parts.append('…（其余表的统计块因预算省略，可指定表名再问）')
+                break
+            stats_parts.append(blk)
+            stats_used += len(blk)
+    stats_txt = '\n\n'.join(stats_parts)
+
+    # 预算三段记账：统计 ≤45% / 主库样本 / 插件自有库 ≤22%；再留 500 给头部与尾部提示
+    plug_cap = int(budget * 0.22)
+    sample_budget = max(1200, budget - stats_used - plug_cap - 500)
     proj_txt, task_txt = _search_wbs_rows(db, words)
-
-    parts = []
-    used = 0
+    parts, used, unfetched = [], 0, []
     total_active = len(active)
     related = sum(1 for x in scored if x[3] > 0)
+
+    remain_weight = sum(max(1, x[1]) for x in scored)
     for idx, (t, cnt, cols, score) in enumerate(scored):
+        w = max(1, cnt)
+        per = max(600, int((sample_budget - used) * w / max(1, remain_weight)))
+        remain_weight -= w
+        # 预留表头/来源标签余量，避免“读完才发现装不下”而丢数据
+        avail = max(300, min(per, sample_budget - used - 220))
         if t == 'univer_rooms':
-            part = _univer_summary(db)
-            tag = '相关'
-        elif t == 'wbs_projects':
-            if proj_txt:
-                part = proj_txt
-            else:
-                part = _sample_part(db, t, cnt, cols, score)
-            tag = '相关' if (proj_txt or score > 0) else ''
-        elif t == 'wbs_tasks':
-            if task_txt:
-                part = task_txt
-            else:
-                part = _sample_part(db, t, cnt, cols, score)
-            tag = '相关' if (task_txt or score > 0) else ''
+            part, tag = _univer_summary(db, max_chars=min(6000, max(1500, int(sample_budget * 0.3)))), '相关'
+        elif t == 'wbs_projects' and proj_txt:
+            part, tag = proj_txt, '相关'
+        elif t == 'wbs_tasks' and task_txt:
+            part, tag = task_txt, '相关'
         else:
-            part = _sample_part(db, t, cnt, cols, score)
+            txt, n_rows, done, first_id, last_id, read_total = _chunk_part(db, t, cid, avail)
+            if not txt:
+                unfetched.append((t, cnt, 0, '', ''))
+                continue
+            tcol = time_column(db, t)
+            head = '【表 %s】（共 %d 行' % (t, cnt)
+            if tcol:
+                head += '，时间列 %s' % tcol
+            head += '）'
+            if done:
+                head += ' 已全部读完（%d 行）' % read_total
+            else:
+                head += ' 本段读 %d 行（累计 %d / %d，id %s..%s）' % (n_rows, read_total, cnt, first_id, last_id)
+            part = head + '\n' + txt
+            if not done:
+                unfetched.append((t, cnt, read_total, first_id, last_id))
             tag = '相关' if score > 0 else ''
-        # v12.9.0 来源标识：每段数据标明归属插件，避免多插件同名表在上下文里混淆
         part = '【来源：%s · 表 %s】\n%s' % (_table_owner(t), t, part)
-        if used + len(part) > max_chars:
-            # 至少保证最相关块能装入
-            if not parts:
-                parts.append(part)
-                used += len(part)
-            break
+        if used + len(part) > sample_budget:
+            # 预算已满：截断保留已读内容，绝不丢弃刚读到的数据
+            room = max(120, sample_budget - used - 30)
+            if room > 200:
+                part = part[:room] + '\n（本段因总预算截断，未显示行不计入已读）'
+            else:
+                unfetched.append((t, cnt, 0, '', ''))
+                continue
         parts.append(part)
         used += len(part)
-    head = '数据库概要：共 %d 张业务表，其中 %d 张有数据（%d 张与你的问题相关）。只列出有数据的表，空表未读取。' % (
-        len(tables), total_active, related)
+
+    head = '数据库概要：共 %d 张业务表，其中 %d 张有数据（%d 张与你的问题相关）。本轮数据预算 %d 字符（上下文窗口 50%% 上限）。' % (
+        len(tables), total_active, related, budget)
+    if stats_parts:
+        head += '\n\n以下每张表先给「SQL 精确统计」，再给按时间分块的样本；数字以统计为准。'
+
     # v12.7.0 数据隔离（方案B）：上传插件的数据表在独立库 app/data/<插件id>.db，跨库只读注入
     import os as _os
     data_dir = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'data')
-    plug_parts, plug_files = [], []
+    plug_parts, plug_files, plug_used = [], [], 0
     if _os.path.isdir(data_dir):
         for fn in sorted(_os.listdir(data_dir)):
             if not fn.endswith('.db'):
@@ -561,33 +677,62 @@ def _collect_db_context(question, max_chars=8000):
                 tabs = [x[0] for x in cdb.execute(
                     "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' "
                     "ORDER BY name").fetchall()]
-                ptabs = []
+                lines = []
                 for t in tabs:
-                    if t in _EXCLUDE_TABLES or not _SAFE_TABLE.match(t):
+                    if t in _EXCLUDE_TABLES or t == _CURSOR_TABLE or not _SAFE_TABLE.match(t):
                         continue
                     try:
-                        cols = [c[1] for c in cdb.execute('PRAGMA table_info(%s)' % t).fetchall()]
                         cnt = cdb.execute('SELECT COUNT(*) AS c FROM %s' % t).fetchone()['c']
-                        if cnt > 0:
-                            ptabs.append((t, cnt, cols))
+                        if not cnt:
+                            continue
+                        if plug_used >= plug_cap:
+                            lines.append('…（插件 %s 其余表因总预算省略，可指定表名再问）' % pid)
+                            break
+                        st = auto_stats(cdb, t)
+                        blk = stats_block(st)
+                        if blk:
+                            lines.append('【来源：插件 %s · 自有库 · 表 %s】\n%s' % (pid, t, blk))
+                            plug_used += len(blk) + 40
+                        text, n_rows, done, first_id, last_id, read_total = _chunk_part(
+                            db, t, cid, max(400, min(2400, plug_cap - plug_used)),
+                            key='plugin:%s:%s' % (pid, t))
+                        if text:
+                            plug_used += len(text) + 40
+                            stat = '（共 %d 行，%s）' % (cnt, '已全部读完' if done else '本段 %d 行，累计 %d，id %s..%s' % (n_rows, read_total, first_id, last_id))
+                            lines.append('【来源：插件 %s · 自有库 · 表 %s】%s\n%s' % (pid, t, stat, text))
+                        if text and not done:
+                            unfetched.append(('插件 %s 表 %s' % (pid, t), cnt, read_total, first_id, last_id))
                     except Exception:
                         pass
-                if ptabs:
-                    lines = ['插件「%s」独立库数据（%d 张有数据表）：' % (pid, len(ptabs))]
-                    for t, cnt, cols in ptabs:
-                        # v12.9.0 来源标识：插件 id + 库类型 + 表名三者齐全，同名表不会串
-                        lines.append('【来源：插件 %s · 自有库 · 表 %s】\n%s'
-                                     % (pid, t, _sample_part(cdb, t, cnt, cols, 1)))
-                    plug_parts.append('\n'.join(lines))
-                    plug_files.append(pid)
                 cdb.close()
+                if lines:
+                    plug_parts.append('插件「%s」独立库数据：\n%s' % (pid, '\n'.join(lines)))
+                    plug_files.append(pid)
             except Exception as e:
                 plug_parts.append('插件「%s」独立库读取失败: %s' % (pid, e))
     extra = '\n\n'.join(plug_parts) if plug_parts else ''
     if plug_files:
-        head += '另有 %d 个上传插件的独立库数据已读取（%s）。' % (len(plug_files), '、'.join(plug_files))
+        head += '\n另有 %d 个插件的自有库数据已读取（%s）。' % (len(plug_files), '、'.join(plug_files))
+
     body = '\n\n'.join(parts) if parts else ''
-    return head + (('\n\n' + extra) if extra else '') + (('\n\n' + body) if body else '')
+    # 续读提示：一律显式，不允许静默丢数据
+    tail = ''
+    if unfetched:
+        lines = ['【数据未读完 · 必须告知用户覆盖度】']
+        _seen_unf = set()
+        for t, cnt, read_rows, first_id, last_id in unfetched[:12]:
+            if t in _seen_unf:
+                continue
+            _seen_unf.add(t)
+            if read_rows:
+                lines.append('- %s：共 %d 行，已读 %d 行（id %s..%s）' % (t, cnt, read_rows, first_id, last_id))
+            else:
+                lines.append('- %s：共 %d 行，本轮尚未读取' % (t, cnt))
+        lines.append('回复「继续」即从上次游标接着读下一段（每轮仍受 50% 窗口预算约束）。')
+        tail = '\n'.join(lines)
+
+    return head + (('\n\n' + stats_txt) if stats_txt else '') + (('\n\n' + extra) if extra else '') \
+        + (('\n\n' + body) if body else '') + (('\n\n' + tail) if tail else '')
 
 
 def _sample_part(db, t, cnt, cols, score):
@@ -875,7 +1020,7 @@ def chat():
 
     # —— 以下闭包变量全部在请求上下文内准备；generator 运行时上下文已弹出，只能读闭包 ——
     db_path = current_app.config['DATABASE']
-    context = _collect_db_context(question)
+    context = _collect_db_context(question, cid=cid, n_ctx=_prov_ctx(prov))
     # 预置统计模板（mini Text-to-SQL）：命中高频问题（逾期/分布/负载等）则注入系统精确计算结果
     _tpl = _template_sql(question, db)
     if _tpl:
@@ -902,7 +1047,8 @@ def chat():
         hist_msgs.append({'role': hr['role'], 'content': hc})
         used += len(hc) + 1
     hist_msgs.reverse()
-    req_messages = [{'role': 'system', 'content': _SYSTEM_PROMPT}]
+    from ai_analysis import evidence_prompt
+    req_messages = [{'role': 'system', 'content': _SYSTEM_PROMPT + '\n\n' + evidence_prompt()}]
     if long_summary:
         req_messages.append({'role': 'system',
                              'content': '【本会话长期要点摘要（早期对话已压缩为以下摘要，可据此理解上下文）】\n' + long_summary})
@@ -940,6 +1086,14 @@ def chat():
 
     return Response(gen(), mimetype='text/event-stream',
                     headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+
+
+def _prov_ctx(prov):
+    """取该服务商配置的上下文窗口（未配置返回 None，用 32k 兜底）"""
+    try:
+        return int(prov['n_ctx'] or 0) or None
+    except Exception:
+        return None
 
 
 def _last_user_msg_id(cid):

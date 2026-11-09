@@ -701,7 +701,9 @@ _PLATFORM_SYSTEM_TABLES = {'schema_version', 'plugin_registry', 'plugin_tables',
                            # 之前漏登记 → 启动一致性校验把它误判成“插件裸建表”，在插件管理页红框报错
                            'user_sessions',
                            # v12.9.0：插件数据位置档案（卸载后位置不漂移），平台自建
-                           'plugin_db_archive'}
+                           'plugin_db_archive',
+                           # v12.9.0 需求二：AI 分块续读游标（ai_routes 建表），平台内部状态表
+                           'ai_analysis_cursor'}
 # 平台早期无前缀遗留业务表（白名单豁免；v12.4.8 已删除 42 张 8 模块时代业务表，
 # 仅剩 users/tasks 两张核心在用：登录与工作台待办）
 _PLATFORM_LEGACY_TABLES = {'users', 'tasks'}

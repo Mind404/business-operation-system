@@ -205,6 +205,12 @@
                     <label>默认模型（问答时自动选用）</label>
                     <input id="fDefault" placeholder="留空时使用列表第一个">
                 </div>
+                <div class="ai-field full">
+                    <label>上下文窗口（tokens，0 或留空 = 按 32k 估算）
+                        <span style="color:#6b7280;font-weight:400;">用于控制单轮数据预算：最多读窗口的 50%，超出部分提示「继续」分轮读</span>
+                    </label>
+                    <input id="fCtx" type="number" min="0" step="1024" placeholder="例如 32768">
+                </div>
             </div>
             <div class="ai-actions">
                 <button class="btn" onclick="detect()">🔍 检测</button>
@@ -308,6 +314,7 @@ function selectProvider(id) {
     document.getElementById('fKey').value = p.api_key || '';
     document.getElementById('fModels').value = p.models || '';
     document.getElementById('fDefault').value = p.default_model || '';
+    document.getElementById('fCtx').value = p.n_ctx || '';
     document.getElementById('fEnabled').value = p.enabled ? '1' : '0';
     document.getElementById('cfgBadge').outerHTML = p.enabled
         ? '<span class="badge-on">已启用</span>' : '<span class="badge-off">已停用</span>';
@@ -323,6 +330,7 @@ function newProvider() {
     document.getElementById('fKey').value = '';
     document.getElementById('fModels').value = '';
     document.getElementById('fDefault').value = '';
+    document.getElementById('fCtx').value = '';
     document.getElementById('fEnabled').value = '1';
     document.getElementById('cfgBadge').outerHTML = '<span class="badge-off">新建</span>';
     document.getElementById('btnDel').style.display = 'none';
@@ -340,6 +348,7 @@ function saveProvider() {
         api_key: document.getElementById('fKey').value.trim(),
         models: document.getElementById('fModels').value.trim(),
         default_model: document.getElementById('fDefault').value.trim(),
+        n_ctx: parseInt(document.getElementById('fCtx').value || '0', 10) || 0,
         enabled: document.getElementById('fEnabled').value === '1',
     }).then(d => {
         if (d.ok) { alert('保存成功'); loadProviders(); }

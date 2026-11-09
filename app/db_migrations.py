@@ -141,6 +141,8 @@ MIGRATIONS = [
     (9, 'v12.5.17: users.deleted 软删标记', None),
     # v10: v12.9.0 插件数据位置锁定 —— plugin_registry.db_location（main/own）+ plugin_db_archive（卸载后位置不漂移）
     (10, 'v12.9.0: plugin_registry.db_location + plugin_db_archive 位置档案', None),
+    # v11: v12.9.0 需求二 —— ai_providers.n_ctx（模型上下文窗口，用于 50% 预算）
+    (11, 'v12.9.0: ai_providers.n_ctx 上下文窗口', None),
 ]
 
 
@@ -288,6 +290,14 @@ def run_migrations():
                            "WHERE db_location IS NULL OR db_location=''")
             except sqlite3.OperationalError as e:
                 print(f'[迁移] db_location 回填失败: {e}')
+        elif ver == 11:
+            # v12.9.0 需求二：记录模型上下文窗口（tokens），用于单轮数据预算 ≤50%
+            acols = [r[1] for r in db.execute('PRAGMA table_info(ai_providers)').fetchall()]
+            if 'n_ctx' not in acols:
+                try:
+                    db.execute('ALTER TABLE ai_providers ADD COLUMN n_ctx INTEGER DEFAULT 0')
+                except sqlite3.OperationalError:
+                    pass
         _set_version(db, ver, note)
     # v12.5.11：无条件清洗存量日期格式
     _clean_wbs_date_format(db)
