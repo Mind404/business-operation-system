@@ -21,7 +21,17 @@ v12.10.0 的 `embed` 模式把插件装进 iframe 并去掉了平台侧边栏，
   `scope` 解析结果 `wbs → wbs_projects/wbs_tasks`、`quality_testing → qt_* + 独立库`、
   `univer_sheet → univer_rooms`、`all → 全部库不过滤`。
 
-### 3. 验收
+### 3. 修复误伤：shell 型插件不再被套 iframe 宿主（v12.10.1 追加）
+反馈"插件本身的 UI 和导航栏看不见了"——根因是 `embed` 用错了对象：
+- 质量测试系统这类插件**页面里已经自己套了一层 iframe**（加载外部质量平台）。再进 `/plugin-host`
+  就成了「平台 → iframe 宿主 → 插件页 → 外部系统」三层嵌套，外部系统被压扁、只剩错误卡；
+- 处置：撤销 `quality_testing` 的 `ui_mode='embed'`（回到 `shell`）；
+  `/plugin-host/<id>` 只对 `ui_mode='embed'` 的插件开放，其余 302 回自己的首页；
+- 规范 §5.6 增加判断口诀：**插件页自己画整屏 → `embed`；插件页往里塞别人的页面 → `shell`**。
+- 实测：`/plugin-host/quality_testing` → 302 `/quality_testing`；插件页 1 层 iframe + 平台侧栏，
+  导航链接直连 `/quality_testing`。
+
+### 4. 验收
 - `tests/test_ai_sql.py` 扩到 15 项：新增「主库表白名单过滤」「空白名单返回 None 不越权」。
 - 端到端（30 万行库 + mock）：`all / quality_testing / wbs / univer_sheet` 四种范围全部
   `ok=true`，首包 0.02–0.24s，首个增量 0.42–0.70s。

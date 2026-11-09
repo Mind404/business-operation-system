@@ -458,6 +458,11 @@ def plugin_host(pid):
         info = None
     if not info or not info.get('enabled'):
         return render_template('error.html', message='插件不存在或已停用'), 404
+    # v12.10.1：只有声明 ui_mode='embed' 的插件才走 iframe 宿主。
+    # shell 型插件（含自己再嵌外部系统的，如质量测试系统）进宿主会变成三层嵌套，
+    # 表现为"插件界面被压扁/只看到错误卡"，必须按原路由直开。
+    if str(info.get('ui_mode') or 'shell').lower() != 'embed':
+        return redirect(url_for(info['endpoint']))
     try:
         raw = url_for(info['endpoint'])
     except Exception:
