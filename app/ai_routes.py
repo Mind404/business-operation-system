@@ -57,6 +57,11 @@ def _init_tables(db):
         db.execute('ALTER TABLE ai_conversations ADD COLUMN summary TEXT DEFAULT \'\'')
     if 'summary_up_to_id' not in ccols:
         db.execute('ALTER TABLE ai_conversations ADD COLUMN summary_up_to_id INTEGER DEFAULT 0')
+    # v12.10.3：AI 运行设置（引擎开关 / SQL 步骤超时），供 UI 切换，不用改环境变量
+    db.execute('''CREATE TABLE IF NOT EXISTS ai_settings (
+        k TEXT PRIMARY KEY,
+        v TEXT
+    )''')
     db.commit()
 
 
@@ -77,6 +82,40 @@ def index():
     if not _require_platform():
         return render_template('error.html', title='无权限访问', message='仅平台管理员可访问此功能'), 403
     return render_template('admin_ai.html')
+
+
+# ============================================================
+# 运行设置（v12.10.3：分析引擎 / SQL 超时 / 中断自动续写，均可在页面切换）
+# ============================================================
+@ai_bp.route('/api/settings', methods=['GET'])
+def get_settings():
+    if not _require_platform():
+        return _deny()
+    return jsonify({'ok': True, 'settings': {
+        'engine': _ai_engine(),
+        'sql_timeout': _setting('sql_timeout', '90'),
+        'auto_continue': _setting('ai_auto_continue', '1'),
+        'n_ctx': _setting('n_ctx', ''),
+        'env_engine': (__import__('os').environ.get('AI_ENGINE') or ''),
+    }})
+
+
+@ai_bp.route('/api/settings', methods=['POST'])
+def save_settings():
+    if not _require_platform():
+        return _deny()
+    d = request.get_json(silent=True) or {}
+    db = _db()
+    allow = {'ai_engine', 'sql_timeout', 'ai_auto_continue', 'n_ctx'}
+    for k, v in (d or {}).items():
+        if k not in allow:
+            continue
+        if k == 'ai_engine' and str(v).lower() not in ('sql', 'rows'):
+            continue
+        db.execute('INSERT INTO ai_settings (k,v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v',
+                   (k, str(v)))
+    db.commit()
+    return jsonify({'ok': True, 'engine': _ai_engine()})
 
 
 # ============================================================
@@ -612,23 +651,70 @@ def _collect_sql_context(question, prov, model, n_ctx=None, scope='all'):
     paths, only_main_tables = _scope_paths(scope)
 
     def _chat_fn(prompt, max_tokens):
+        try:
+            tmo = int(_setting('sql_timeout', '90') or 90)
+        except Exception:
+            tmo = 90
         return _chat_request(prov['api_url'], prov['api_key'], model,
                              [{'role': 'user', 'content': prompt}],
-                             timeout=45, max_tokens=max_tokens)
+                             timeout=max(30, tmo), max_tokens=max_tokens)
 
     cap = int((n_ctx or 32768) * 0.18)  # 结果集只占窗口一小块，剩下留给对话历史
     return ai_sql.sql_context(question, paths, _chat_fn, max_chars=max(2000, min(cap, 6000)),
                               only_main_tables=only_main_tables)
 
 
+def _setting(k, default=''):
+    try:
+        row = _db().execute('SELECT v FROM ai_settings WHERE k=?', (k,)).fetchone()
+        return (row['v'] if row else None) or default
+    except Exception:
+        return default
+
+
 def _ai_engine():
-    """分析引擎开关：sql（默认，社区范式）| rows（v12.9.0 分块续读，保留兼容）。"""
+    """分析引擎开关：sql（默认，社区范式）| rows（v12.9.0 分块续读，保留兼容）。
+
+    v12.10.3：优先读库内设置（AI 页可一键切换，用户无需改环境变量重启），
+    其次读环境变量，最后默认 sql。
+    """
     import os as _os
-    v = (_os.environ.get('AI_ENGINE') or '').strip().lower()
+    v = (_setting('ai_engine') or _os.environ.get('AI_ENGINE') or '').strip().lower()
     return v if v in ('sql', 'rows') else 'sql'
 
 
-def _collect_db_context(question, max_chars=None, cid=None, n_ctx=None):
+def _shrink_context_text(text, per_block=260, max_blocks=12):
+    """把"已读数据上下文"压成摘要：每个来源块只留头部（表名/统计/行数）+ 末尾提示。
+
+    用于分块续读：上一轮读完的内容不整段丢弃，而是压成"读到了哪些表、各多少行"的摘要，
+    让模型在摘要基础上继续分析下一段，最后再用「原始数据核对」块校验数字。
+    """
+    if not text:
+        return ''
+    blocks = text.split('\n\n【来源：')
+    out = [blocks[0][:400]]                      # 头部概要（数据库总数/预算说明）
+    for b in blocks[1:1 + max_blocks]:
+        body = b.split('\n', 1)
+        first = body[0]                          # 来源标签（含表名）
+        rest = body[1] if len(body) > 1 else ''
+        # 统计行与"共 N 行"这类行优先保留
+        keep = []
+        if '（共' in rest or '已全部读完' in rest or '累计' in rest:
+            head_line = rest.split('\n', 1)[0]
+            keep.append(head_line)
+        out.append('【来源：' + first + '\n' + ('\n'.join(keep) if keep else '')
+                   + '\n（明细已压缩为摘要，完整行数见下方核对）')
+    if len(blocks) > max_blocks + 1:
+        out.append('…（另有 %d 个来源块已压缩）' % (len(blocks) - max_blocks - 1))
+    res = '\n\n'.join(x for x in out if x.strip())
+    return res[:int(len(text) * 0.45) + 200]
+
+
+def _ctx_unfinished(text):
+    return '【数据未读完' in (text or '')
+
+
+def _collect_db_context(question, max_chars=None, cid=None, n_ctx=None, continuation=False):
     """v12.9.0 超容量读取：确定性统计优先 + 按时间分块样本 + 显式续读提示。
 
     - 预算 = 上下文窗口 50%（未配置窗口按 32k 兜底），不再固定 8000 字符。
@@ -666,7 +752,7 @@ def _collect_db_context(question, max_chars=None, cid=None, n_ctx=None):
     scored.sort(key=lambda x: (-x[3], -x[1]))  # 相关优先，其次大表优先（超容量分析的主要对象）
 
     # 续读语义：用户说「继续」时不再重算统计，直接接着读样本
-    cont = any(w in question for w in ('继续', '接着', '下一段', '往下读', '继续读'))
+    cont = continuation or any(w in question for w in ('继续', '接着', '下一段', '往下读', '继续读'))
 
     # ---------- 1) 确定性统计块（占预算 ≤45%，与样本分开记账） ----------
     stats_parts, stats_used, stats_cap = [], 0, int(budget * 0.45)
@@ -809,6 +895,9 @@ def _collect_db_context(question, max_chars=None, cid=None, n_ctx=None):
         lines.append('回复「继续」即从上次游标接着读下一段（每轮仍受 50% 窗口预算约束）。')
         tail = '\n'.join(lines)
 
+    if continuation:
+        # 续读轮只返回新读到的明细与未读提示，统计/表结构不重复占预算
+        return (('\n\n' + body) if body else '') + (('\n\n' + tail) if tail else '')
     return head + (('\n\n' + stats_txt) if stats_txt else '') + (('\n\n' + extra) if extra else '') \
         + (('\n\n' + body) if body else '') + (('\n\n' + tail) if tail else '')
 
@@ -1104,6 +1193,8 @@ def chat():
     n_ctx = _prov_ctx(prov)
     engine = _ai_engine()
 
+    ctx_note = {'text': ''}
+
     def _build_messages():
         """v12.10.0：把上下文组装从请求主路径移进生成器。
 
@@ -1120,11 +1211,28 @@ def chat():
                     # v12.10.1 越权保护：用户指定了插件范围时，SQL 失败也不能回落到全库扫描
                     context = '【数据范围】用户已指定只分析「%s」的数据，该范围内暂无可分析的表或 SQL 未能生成。请据此如实说明，不要使用其他插件的数据。' % scope
                 else:
+                    # v12.10.3：SQL 未生成时不再静默降级，把原因显式告诉用户
+                    ctx_note['text'] = 'SQL 未能生成（模型输出不合规、超时或数据源不可用），已回退到统计模式'
                     context = _collect_db_context(question, cid=cid, n_ctx=n_ctx)
             elif scope and scope not in ('', 'all'):
                 context = '【数据范围】当前是分块续读模式（AI_ENGINE=rows），该模式按全库读取、不支持限定单个插件。请提示用户切换为 SQL 模式（去掉 AI_ENGINE=rows）后再按插件限定。'
             else:
                 context = _collect_db_context(question, cid=cid, n_ctx=n_ctx)
+                # v12.10.3：数据没读完时自动续读（最多 2 轮）。每轮先把已读内容压成摘要，
+                # 保证总长不撑爆窗口；仍未读完的部分在上下文末尾显式列出，不静默丢数据。
+                _rounds = 0
+                while _rounds < 2 and _ctx_unfinished(context):
+                    _rounds += 1
+                    context = _shrink_context_text(context)
+                    try:
+                        _nxt = _collect_db_context('继续', cid=cid, n_ctx=n_ctx, continuation=True)
+                    except Exception:
+                        break
+                    if not _nxt or _nxt in context:
+                        break
+                    context = context + '\n\n' + _nxt
+                if _rounds:
+                    ctx_note['text'] = ('已自动续读 %d 轮（每轮把上一轮明细压缩为摘要）' % _rounds)
             adb = _db()
             # 预置统计模板（mini Text-to-SQL）：命中高频问题则注入系统精确计算结果
             # v12.10.1：限定插件范围时跳过 WBS 预置模板与逾期报告，避免把范围外数据带进上下文
@@ -1180,16 +1288,81 @@ def chat():
                     {'role': 'user', 'content': '（数据上下文组装失败：%s）\n请基于常识谨慎回答，并说明未能读取数据。问题：%s'
                      % (str(_e)[:120], question)},
                 ]
-            for chunk in _stream_chat(api_url, api_key, model, req_messages):
-                collected += chunk
-                yield 'data: %s\n\n' % json.dumps({'delta': chunk})
-            done = True
+            if ctx_note['text']:
+                yield 'data: %s\n\n' % json.dumps({'stage': ctx_note['text']})
+            # v12.10.3：两层保底 —— ① 一个字都没吐 → 非流式再要一次；② 中途断流 → 自动从断点续写一次
+            tries = 0
+            shrink_tries = 0
+            while True:
+                st = {'saw_done': True}
+                auto = (_setting('ai_auto_continue', '1') or '1') == '1'
+                try:
+                    for chunk in _stream_chat(api_url, api_key, model, req_messages, state=st):
+                        collected += chunk
+                        yield 'data: %s\n\n' % json.dumps({'delta': chunk})
+                    if not collected:
+                        yield 'data: %s\n\n' % json.dumps(
+                            {'stage': '模型未返回流式内容，改用一次性返回…'})
+                        text = _chat_request(api_url, api_key, model, req_messages, timeout=300)
+                        if text and not text.startswith('【调用失败】'):
+                            collected = text
+                            yield 'data: %s\n\n' % json.dumps({'delta': text})
+                        else:
+                            raise RuntimeError((text or '模型未返回任何内容')[:200])
+                    # ② 断流但没有抛异常（上游直接关连接、不发 [DONE]）：从断点续写一次
+                    if not st.get('saw_done', True) and collected.strip() and tries == 0 and auto:
+                        tries = 1
+                        yield 'data: %s\n\n' % json.dumps(
+                            {'stage': '上游未返回结束标记，正在从断点续写…'})
+                        req_messages = req_messages + [
+                            {'role': 'assistant', 'content': collected},
+                            {'role': 'user', 'content':
+                             '（上面这条回答被中断了。请紧接断点继续输出剩余内容，'
+                             '不要重复已经输出的部分，也不要重新开头。）'},
+                        ]
+                        continue
+                    if not st.get('saw_done', True):
+                        yield 'data: %s\n\n' % json.dumps(
+                            {'stage': '上游未返回结束标记，内容可能不完整（已保存已生成部分）'})
+                    done = True
+                    break
+                except _UpstreamError as e:
+                    # ③ 上下文超限：压缩数据上下文后重试一次（这是"窗口不够→自动摘要"的入口）
+                    if e.is_context_overflow() and shrink_tries == 0 and not collected.strip():
+                        shrink_tries = 1
+                        req_messages = _condense_messages(req_messages)
+                        yield 'data: %s\n\n' % json.dumps(
+                            {'stage': '模型上下文窗口不足，已压缩数据摘要后重试…'})
+                        continue
+                    err_msg = str(e)
+                    yield 'data: %s\n\n' % json.dumps(
+                        {'stage': 'AI 服务调用失败：%s' % err_msg[:120]})
+                    break
+                except Exception as e:
+                    err_msg = str(e) or e.__class__.__name__
+                    if auto and collected.strip() and tries == 0:
+                        reason = err_msg
+                        tries = 1
+                        err_msg = ''
+                        yield 'data: %s\n\n' % json.dumps(
+                            {'stage': '输出中断（%s），正在从断点续写…' % reason[:60]})
+                        req_messages = req_messages + [
+                            {'role': 'assistant', 'content': collected},
+                            {'role': 'user', 'content':
+                             '（上面这条回答在传输/模型侧被中断了。请紧接断点继续输出剩余内容，'
+                             '不要重复已经输出的部分，也不要重新开头。）'},
+                        ]
+                        continue
+                    break
         except GeneratorExit:
             # 客户端断开（点击中止）：保留已生成部分
             pass
         except Exception as e:
             err_msg = str(e) or e.__class__.__name__
         finally:
+            # 只要有内容就当成可用结果：避免"内容明明已经显示，界面却报中断"
+            if collected.strip():
+                done = True
             try:
                 assistant_id = _save_ai_message(db_path, cid, collected, pid, model, question,
                                                 aborted=not done, err=err_msg)
@@ -1198,7 +1371,9 @@ def chat():
                     _compact_conversation(db_path, cid, pid, model, api_url, api_key)
             except Exception:
                 pass
-        yield 'event: end\ndata: %s\n\n' % json.dumps({'ok': done, 'answer': collected, 'msg_id': assistant_id})
+        yield 'event: end\ndata: %s\n\n' % json.dumps(
+            {'ok': done, 'answer': collected, 'msg_id': assistant_id,
+             'err': ('' if done else (err_msg or '已中止'))})
 
     return Response(gen(), mimetype='text/event-stream',
                     headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
@@ -1331,11 +1506,51 @@ def _chat_request(api_url, api_key, model, messages, timeout=120, max_tokens=Non
         return '【调用失败】%s' % e
 
 
-def _stream_chat(api_url, api_key, model, messages, timeout=180):
+class _UpstreamError(RuntimeError):
+    """上游 HTTP 错误：区分"上下文超限"与其它失败，供上层决定压缩重试还是直接报错。"""
+
+    def __init__(self, status, body):
+        self.status = status
+        self.body = body or ''
+        super().__init__('HTTP %s：%s' % (status, self.body[:200]))
+
+    def is_context_overflow(self):
+        low = self.body.lower()
+        keys = ('context', 'token', 'length', 'too long', 'maximum', 'exceed',
+                'n_ctx', '超过', '过长', '超出', '上下文')
+        return self.status in (400, 413, 422, 500) and any(k in low for k in keys)
+
+
+def _condense_messages(req_messages, keep_ratio=0.5):
+    """上下文超限时的兜底：把数据库上下文段落压到原长度一半，保留首尾。
+
+    首部有表概要 / SQL / 统计块，尾部有"原始数据核对"块——这两段是回答质量的骨架，
+    中间的行级明细被压缩，仍然能在模型窗口内完成分析，且数字可核对。
+    """
+    out = []
+    for m in req_messages:
+        c = m.get('content') or ''
+        marker = '以下是数据库当前结构与本次分析结果：'
+        if marker in c and len(c) > 1500:
+            rest = c.split(marker, 1)[1]
+            budget = max(600, int(len(c) * keep_ratio))
+            head_keep = int(budget * 0.72)
+            tail_keep = max(200, budget - head_keep)
+            c = (marker + rest[:head_keep]
+                 + '\n…（中间明细已压缩以适配模型上下文窗口；统计数字与「原始数据核对」块保留在末尾）…\n'
+                 + rest[-tail_keep:])
+        out.append({'role': m.get('role'), 'content': c})
+    return out
+
+
+def _stream_chat(api_url, api_key, model, messages, timeout=300, state=None):
     """流式调用 OpenAI 兼容接口（stream=True），逐块 yield 增量内容。
-    - 正常：每块内容逐段返回
-    - HTTP 错误：yield 一条【调用失败】文本
-    - 连接中断（前端中止 / 网络断开）：向上抛异常，由调用方保存已生成部分
+
+    v12.10.3 兼容性修补：
+    - 有些本地/内网服务忽略 stream=true，直接返回整包 JSON，或返回 ndjson；
+      之前只认 `data:` 行，这类服务会一个字符都吐不出来，用户看到的就是"一直没反应/中断"。
+      现在按响应类型分派：event-stream → 逐行 SSE；JSON/ndjson → 整包解析后一次性吐出。
+    - 读超时从 180s 放宽到 300s（长 prompt 的本地模型首 token 可能很慢）。
     """
     url = api_url.rstrip('/') + '/chat/completions'
     body = json.dumps({
@@ -1348,27 +1563,98 @@ def _stream_chat(api_url, api_key, model, messages, timeout=180):
     if api_key:
         headers['Authorization'] = 'Bearer ' + api_key
     req = urllib.request.Request(url, data=body, headers=headers)
+
+    def _from_obj(obj):
+        """从一条 OpenAI 响应对象里取文本（chat 完整格式 / 流式 delta 格式都兼容）。"""
+        try:
+            ch = (obj.get('choices') or [])[0]
+        except Exception:
+            return ''
+        # 流式：choices[0].delta.content；非流式：choices[0].message.content
+        for key in ('delta', 'message'):
+            seg = ch.get(key) or {}
+            txt = seg.get('content')
+            if txt:
+                return txt
+        # 兼容部分服务返回 text 字段 / response
+        return ch.get('text') or ''
+
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
+            ctype = (resp.headers.get('Content-Type') or '').lower()
+            if 'event-stream' not in ctype:
+                # 非 SSE：整包读回来，尽力解析
+                raw = resp.read().decode('utf-8', errors='replace')
+                if raw.strip():
+                    # ① 单个 JSON 对象
+                    try:
+                        obj = json.loads(raw)
+                        txt = _from_obj(obj)
+                        if txt:
+                            yield txt
+                            return
+                        # 有 error 字段 → 当作调用失败抛出，便于上层记原因
+                        err = obj.get('error') if isinstance(obj, dict) else None
+                        if err:
+                            raise RuntimeError('上游返回错误：%s' % (str(err)[:300]))
+                    except json.JSONDecodeError:
+                        pass
+                    # ② ndjson / 带 data: 的混合文本：逐行解析
+                    got = False
+                    for line in raw.splitlines():
+                        line = line.strip().rstrip(',')
+                        if not line:
+                            continue
+                        if line.startswith('data:'):
+                            line = line[5:].strip()
+                        if line in ('[DONE]', ''):
+                            continue
+                        try:
+                            obj = json.loads(line)
+                        except Exception:
+                            continue
+                        txt = _from_obj(obj)
+                        if txt:
+                            got = True
+                            yield txt
+                    if got:
+                        return
+                    # ③ 什么都没解析出来：把原文前一段作为诊断信息抛给上层
+                    raise RuntimeError('上游未返回可解析内容（Content-Type=%s）：%s'
+                                       % (ctype or '未知', raw[:200]))
+                return
+            # 标准 SSE
+            saw_done = False
+            got_any = False
             for raw in resp:
                 line = raw.decode('utf-8', errors='replace').strip()
                 if not line or not line.startswith('data:'):
                     continue
                 payload = line[len('data:'):].strip()
-                if not payload or payload == '[DONE]':
+                if payload == '[DONE]':
+                    saw_done = True
+                    continue
+                if not payload:
                     continue
                 try:
                     obj = json.loads(payload)
-                    choices = obj.get('choices') or []
-                    if not choices:
-                        continue
-                    delta = choices[0].get('delta') or {}
-                    content = delta.get('content')
-                    if content:
-                        yield content
                 except Exception:
                     continue
+                txt = _from_obj(obj)
+                if txt:
+                    got_any = True
+                    yield txt
+            # v12.10.3：有内容但没收到 [DONE] 只作为软提示（部分服务本来就不发结束标记），
+            # 真正的断连（IncompleteRead/超时）会抛异常，由上层触发续写
+            if state is not None:
+                state['saw_done'] = saw_done
     except urllib.error.HTTPError as e:
-        yield '【调用失败】HTTP %d：%s' % (e.code, e.read().decode('utf-8', errors='replace')[:400])
+        # v12.10.3：不再把错误文本当"答案"吐给用户；抛给上层决定压缩重试或明确报错
+        body = ''
+        try:
+            body = e.read().decode('utf-8', errors='replace')[:800]
+        except Exception:
+            pass
+        raise _UpstreamError(e.code, body)
     except Exception:
         raise

@@ -1981,8 +1981,13 @@ def perform_backup(label='启动'):
     data_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
     failed = []
     if os.path.isdir(data_dir):
+        retired = getattr(plugin_system, 'RETIRED_PLUGINS', set())
         for f in sorted(os.listdir(data_dir)):
-            if f.endswith('.db'):
+            if not f.endswith('.db'):
+                continue
+            if f[:-3] in retired:      # 已下线插件：库已归档，不再进备份
+                continue
+            if True:
                 pdst = os.path.join(bdir, f.replace('.db', f'_备份_{ts}.db'))
                 try:
                     _backup_sqlite(os.path.join(data_dir, f), pdst)   # v12.7.10.4
@@ -2029,6 +2034,17 @@ if __name__ == '__main__':
     # 插件建表 + 增量迁移（必须在 init_db() 之后：全新库先有 users 表与种子，再执行 v6 角色升级等迁移）
     with app.app_context():
         plugin_system.init_plugin_tables()
+        # v12.10.3：AI 会话/设置表在启动时就建好（原来只有首次打开 AI 页并触发接口时才建），
+        # 避免老库升级后、用户还没进 AI 页时，任何读取 ai_settings 的逻辑拿到"no such table"。
+        try:
+            from ai_routes import _init_tables as _ai_init_tables
+            _c = sqlite3.connect(app.config['DATABASE'])
+            try:
+                _ai_init_tables(_c)
+            finally:
+                _c.close()
+        except Exception as _e:
+            print(f'[AI表初始化] 跳过（不影响启动）: {_e}')
         # v12.4.5 插件表一致性校验：登记 vs 实际建表（冲突/未登记告警打印到启动日志）
         try:
             _warns, _infos = plugin_system.check_plugin_tables_integrity()

@@ -5,7 +5,9 @@ v10.5.0 只保留 WBS：核心常驻（个人中心/工作台）+ 唯一业务�
 """
 import json
 import os
+import shutil
 import sqlite3
+import time
 from datetime import datetime
 from flask import g, session, current_app, redirect, url_for, request, flash, has_request_context
 
@@ -29,6 +31,60 @@ PLUGINS = [
 
 # 业务插件 endpoint → plugin_id 映射（用于路由守卫）
 _BIZ_ENDPOINTS = {p['endpoint']: p['id'] for p in PLUGINS if not p['core']}
+
+# v12.10.3：已移除插件的遗留表（表名 → 原插件 id）。
+# 插件从代码库删除后，其 data/<id>.db 会被归档、plugin_tables 登记会被清掉，
+# 但主库里可能还留着它的业务表；这里记住它们，避免启动校验把它们当成"裸建表"报红。
+_RETIRED_TABLE_OWNERS = {}
+
+# v12.10.3：已从代码库移除的插件。升级包只覆盖不删除，旧目录会残留在 plugins/ 下被
+# 目录自动发现"复活"，所以启动时主动把目录挪到 backups/retired_plugins/ 归档。
+RETIRED_PLUGINS = {'quality_testing'}
+
+# 已知的下线插件表名（老版本建过、登记可能已被上一轮清理掉，这里预置留档，
+# 让主库里的遗留表能被识别归属，而不是反复提示"未走统一建表入口"）
+RETIRED_PLUGIN_TABLES = {'quality_testing': ['qt_case_items', 'qt_bug_items', 'qt_run_items']}
+
+
+def _retire_removed_plugin_dirs():
+    """把已下线插件的残留目录移出 plugins/（不删数据，归档留档）。"""
+    pdir = os.path.join(_app_dir(), 'plugins')
+    moved = []
+    for pid in RETIRED_PLUGINS:
+        d = os.path.join(pdir, pid)
+        if not os.path.isdir(d):
+            continue
+        try:
+            dst_root = os.path.join(_app_dir(), 'backups', 'retired_plugins')
+            os.makedirs(dst_root, exist_ok=True)
+            dst = os.path.join(dst_root, '%s_%s' % (pid, time.strftime('%Y%m%d_%H%M%S')))
+            shutil.move(d, dst)
+            moved.append(pid)
+        except Exception as e:
+            print('[插件下线] 归档目录 %s 失败（请手动移除）: %s' % (pid, e))
+    # 独立库同样要移走：备份与 AI 都按 data/*.db 目录扫描，留着会被继续备份/继续读
+    dst_root = os.path.join(_app_dir(), 'backups', 'retired_plugins')
+    ts = time.strftime('%Y%m%d_%H%M%S')
+    for pid in RETIRED_PLUGINS:
+        for suffix in ('', '-wal', '-shm'):
+            f = os.path.join(_app_dir(), 'data', pid + '.db' + suffix)
+            if not os.path.exists(f):
+                continue
+            try:
+                os.makedirs(dst_root, exist_ok=True)
+                shutil.move(f, os.path.join(dst_root, '%s_%s.db%s' % (pid, ts, suffix)))
+                if pid not in moved:
+                    moved.append(pid)
+            except Exception as e:
+                print('[插件下线] 归档独立库 %s 失败: %s' % (f, e))
+    if moved:
+        # v12.10.3：插件清单是进程内缓存的，目录移走后必须失效，
+        # 否则同一次启动里 valid_ids 仍包含已下线插件，plugin_registry 里那条记录删不掉，
+        # 导航会残留一个点进去 404 的"质量测试系统"入口。
+        _invalidate_manifest_cache()
+    if moved:
+        print('[插件下线] 已归档残留插件目录/独立库：%s → backups/retired_plugins/' % '、'.join(moved))
+    return moved
 
 # v10.3.2 前缀守卫：插件子路由也纳入校验（防 URL 直连绕过）
 _PLUGIN_PATH_PREFIXES = {
@@ -176,6 +232,7 @@ def get_db():
 
 def init_plugin_tables():
     """建表并注册插件（幂等）。每个插件自己管自己的表。"""
+    _retire_removed_plugin_dirs()
     from db_migrations import init_core_tables, init_wbs_tables, run_migrations
     db = get_db()
     # 核心表（用户、插件注册、订阅、版本记录）
@@ -215,10 +272,57 @@ def init_plugin_tables():
     # v10.5.0：清理已下线的注册与订阅记录（静态表+目录中都不存在的插件，如已卸载/删除的插件包）
     static_ids = [p['id'] for p in PLUGINS]
     manifest_ids = list(_manifest_map().keys())
-    valid_ids = list(dict.fromkeys(static_ids + manifest_ids))
+    valid_ids = [i for i in dict.fromkeys(static_ids + manifest_ids) if i not in RETIRED_PLUGINS]
     placeholders = ','.join('?' * len(valid_ids))
     db.execute(f'DELETE FROM plugin_registry WHERE id NOT IN ({placeholders})', valid_ids)
     db.execute(f'DELETE FROM user_plugins WHERE plugin_id NOT IN ({placeholders})', valid_ids)
+
+    # v12.10.3：插件从代码库移除后，清掉它的表登记并把独立库归档，避免启动时反复报"表没建"
+    _RETIRED_TABLE_OWNERS.clear()
+    try:
+        db.execute('''CREATE TABLE IF NOT EXISTS plugin_retired_tables (
+            plugin_id TEXT, table_name TEXT, retired_at TEXT,
+            PRIMARY KEY (plugin_id, table_name)
+        )''')
+        # 先把历史已下线表读回来（跨重启保留，避免遗留表被当成"裸建表"反复提示）
+        for r in db.execute('SELECT plugin_id, table_name FROM plugin_retired_tables').fetchall():
+            _RETIRED_TABLE_OWNERS[r['table_name']] = r['plugin_id']
+        for pid, tabs in RETIRED_PLUGIN_TABLES.items():
+            for t in tabs:
+                db.execute('INSERT OR IGNORE INTO plugin_retired_tables '
+                           '(plugin_id, table_name, retired_at) VALUES (?,?,?)',
+                           (pid, t, datetime.now().strftime('%Y-%m-%d %H:%M:%S')))
+                _RETIRED_TABLE_OWNERS[t] = pid
+        retired_rows = db.execute('SELECT plugin_id, actual_name FROM plugin_tables').fetchall()
+        retired_ids = sorted({r['plugin_id'] for r in retired_rows if r['plugin_id'] not in valid_ids})
+        for r in retired_rows:
+            if r['plugin_id'] in retired_ids:
+                _RETIRED_TABLE_OWNERS[r['actual_name']] = r['plugin_id']
+        if retired_ids:
+            for pid in retired_ids:
+                # 先把表名留档，再删登记：主库里的遗留表仍能被识别为"已移除插件"
+                for r in retired_rows:
+                    if r['plugin_id'] == pid:
+                        db.execute('INSERT OR IGNORE INTO plugin_retired_tables '
+                                   '(plugin_id, table_name, retired_at) VALUES (?,?,?)',
+                                   (pid, r['actual_name'], datetime.now().strftime('%Y-%m-%d %H:%M:%S')))
+                        _RETIRED_TABLE_OWNERS[r['actual_name']] = pid
+                db.execute('DELETE FROM plugin_tables WHERE plugin_id=?', (pid,))
+                db.execute('DELETE FROM user_plugins WHERE plugin_id=?', (pid,))
+                # 独立库不删数据，移到 backups/retired_plugins/ 留档（需要时可直接拷回）
+                own = os.path.join(_app_dir(), 'data', pid + '.db')
+                if os.path.exists(own):
+                    try:
+                        dst_dir = os.path.join(_app_dir(), 'backups', 'retired_plugins')
+                        os.makedirs(dst_dir, exist_ok=True)
+                        dst = os.path.join(dst_dir, '%s_%s.db' % (pid, time.strftime('%Y%m%d_%H%M%S')))
+                        shutil.copy2(own, dst)
+                    except Exception as e:
+                        print('[插件清理] 归档 %s 数据失败（不影响启动）: %s' % (pid, e))
+            print('[插件清理] 已移除插件：%s（表登记已清理，独立库已归档到 backups/retired_plugins）'
+                  % '、'.join(retired_ids))
+    except Exception as e:
+        print('[插件清理] 清理已移除插件失败（不影响启动）: %s' % e)
     db.commit()
     # v12.7.10.2 导航排序初始化：首次升级按原有顺序落库，之后保证新插件追加到末尾
     _init_sort_orders(db)
@@ -705,7 +809,9 @@ _PLATFORM_SYSTEM_TABLES = {'schema_version', 'plugin_registry', 'plugin_tables',
                            # v12.9.0：插件数据位置档案（卸载后位置不漂移），平台自建
                            'plugin_db_archive',
                            # v12.9.0 需求二：AI 分块续读游标（ai_routes 建表），平台内部状态表
-                           'ai_analysis_cursor'}
+                           'ai_analysis_cursor',
+                           # v12.10.3：已移除插件的表留档（平台自建），用于识别遗留表归属
+                           'plugin_retired_tables'}
 # 平台早期无前缀遗留业务表（白名单豁免；v12.4.8 已删除 42 张 8 模块时代业务表，
 # 仅剩 users/tasks 两张核心在用：登录与工作台待办）
 _PLATFORM_LEGACY_TABLES = {'users', 'tasks'}
@@ -1014,12 +1120,23 @@ def check_plugin_tables_integrity():
         reg_actuals = {r['actual_name'] for r in rows}
         all_tabs = [x[0] for x in main.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall()]
+        legacy_retired = []
         for t in all_tabs:
             if t in reg_actuals or t in _PLATFORM_SYSTEM_TABLES or t in _PLATFORM_LEGACY_TABLES:
                 continue
             if t.startswith(_LEGACY_TABLE_PREFIXES):
                 continue
+            # v12.10.3：插件已从代码库移除，它的遗留表不算"裸建表"，单独汇总提示
+            owner = _RETIRED_TABLE_OWNERS.get(t)
+            if owner:
+                if owner not in legacy_retired:
+                    legacy_retired.append(owner)
+                continue
             infos.append(f'表「{t}」未走平台统一建表入口（建议插件改用 create_plugin_table() 登记）')
+        if legacy_retired:
+            infos.append('已移除插件（%s）的遗留表仍留在主库，未纳入任何插件；'
+                         '如确认不再需要，可在「插件管理 → 数据库维护」中按孤儿表清理'
+                         % '、'.join(legacy_retired))
     except Exception as e:
         warnings.append(f'表一致性校验执行异常：{e}')
     return warnings, infos

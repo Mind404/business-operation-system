@@ -152,6 +152,10 @@
                     {% endif %}
                     {% endfor %}
                 </select>
+                <select id="chatEngine" title="分析引擎：SQL 优先（快，推荐）/ 分块续读（兼容老模型）" onchange="saveEngine()">
+                    <option value="sql">引擎：SQL 优先</option>
+                    <option value="rows">引擎：分块续读（兼容）</option>
+                </select>
                 <span class="ai-hint">（AI 仅读取有数据的业务表）</span>
                 <span class="ctx-usage" id="ctxUsage" title="当前会话上下文占用：消息字符总数（约 1 汉字≈1 字符）">上下文 ≈ 0 字符</span>
                 <span class="spacer"></span>
@@ -417,6 +421,23 @@ function refreshChatSelects() {
         sm.innerHTML = '<option value="">-- 选择模型 --</option>';
     }
 }
+function loadEngine() {
+    return fetch('/admin/ai/api/settings').then(r => r.json()).then(d => {
+        if (!d || !d.ok) return;
+        const el = document.getElementById('chatEngine');
+        if (el && d.settings) el.value = d.settings.engine || 'sql';
+    }).catch(() => {});
+}
+function saveEngine() {
+    const v = document.getElementById('chatEngine').value;
+    fetch('/admin/ai/api/settings', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ai_engine: v })
+    }).then(r => r.json()).then(d => {
+        if (d && d.ok) addMsg('ai', '<span style="font-size:12px;color:#6b7280;">已切换分析引擎：' +
+            (d.engine === 'rows' ? '分块续读（兼容模式）' : 'SQL 优先') + '，下一条问题生效。</span>');
+    }).catch(() => {});
+}
 function chatProviderChanged() {
     const id = parseInt(document.getElementById('chatProvider').value);
     const p = providers.find(x => x.id === id);
@@ -647,13 +668,16 @@ function stopStream() {
         chatController.abort();
     }
 }
-function markAborted() {
+function markAborted(reason) {
     if (!streamAiWrap) return;
     const ops = streamAiWrap.querySelector('.msg-ops');
     if (ops) ops.remove();
     const c = streamAiWrap.querySelector('.content');
-    c.innerHTML = mdRender(streamCollect || '【已中止】');
-    c.insertAdjacentHTML('beforeend', '<div class="msg-aborted">⏹ 已中止生成（已自动保存已生成部分）</div>');
+    const hasText = (streamCollect || '').trim().length > 0;
+    c.innerHTML = mdRender(streamCollect || '【没有收到模型返回内容】');
+    const why = reason ? ('⚠ 生成中断：' + reason) : '⏹ 已中止生成';
+    c.insertAdjacentHTML('beforeend',
+        '<div class="msg-aborted">' + esc(why) + '（已自动保存已生成部分）</div>');
 }
 function parseSSE(buf) {
     // 按 \n\n 切事件，返回 {events, rest}
@@ -701,7 +725,7 @@ function handleSSEEvent(evt) {
             updateStreamContent(mdRender(streamCollect));
             if (obj.msg_id) bindMsgActions(streamAiWrap, obj.msg_id);
         } else {
-            markAborted();
+            markAborted(obj.err || '');
         }
     }
 }
@@ -856,6 +880,7 @@ qInput.addEventListener('keydown', function(e) {
     }
 });
 
+loadEngine();
 // 初始化：加载服务商与会话；已有启用服务商 → 默认对话页并恢复最近会话；无服务商 → 提示先配置
 loadProviders().then(function() {
     const hasEnabled = providers.some(p => p.enabled);

@@ -313,17 +313,119 @@ def run_sql(db_path, sql, max_rows=MAX_RESULT_ROWS):
         return [], [], None, str(e)
 
 
-def render_result(cols, rows, total, truncated):
-    """结果集文本：最多 200 行，明确写总数，避免模型把样本当全集。"""
+def _num(v):
+    """数值格式化：整数不带小数点，浮点保留 2 位。"""
+    try:
+        f = float(v)
+        return ('%d' % f) if f == int(f) else ('%.2f' % f)
+    except Exception:
+        return str(v)
+
+
+def _numeric_summary(cols, rows):
+    """对数值列做确定性统计——超长结果集的压缩依据，也是"核对原始数据"的来源。"""
+    out = []
+    for i, c in enumerate(cols):
+        vals = []
+        for r in rows:
+            v = r[i] if i < len(r) else None
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                vals.append(float(v))
+        if not vals:
+            continue
+        # 只对"大部分都是数字"的列出统计，避免 ID 列凑数
+        if len(vals) < max(3, int(len(rows) * 0.5)):
+            continue
+        total = sum(vals)
+        out.append('%s：计数=%d 最小=%s 最大=%s 合计=%s 平均=%.2f'
+                   % (c, len(vals), _num(min(vals)), _num(max(vals)), _num(total), total / len(vals)))
+    return out
+
+
+def _category_summary(cols, rows, top_k=8):
+    """文本/枚举列的取值分布（只在基数较低时输出，压缩后仍能表达"哪类最多"）。"""
+    out = []
+    for i, c in enumerate(cols):
+        counter = {}
+        for r in rows:
+            v = r[i] if i < len(r) else None
+            if v is None:
+                continue
+            counter[str(v)] = counter.get(str(v), 0) + 1
+        if not counter or len(counter) > 50:
+            continue
+        items = sorted(counter.items(), key=lambda kv: -kv[1])[:top_k]
+        out.append('%s：%s' % (c, '、'.join('%s(%d)' % (k, v) for k, v in items)))
+    return out
+
+
+def render_result(cols, rows, total, truncated, budget=None, table_counts=None):
+    """结果集文本。
+
+    v12.10.3：超预算时不再 `txt[:max_chars]` 硬截断（会把一行切成半个、模型据此答错），
+    改为「明细降级 → 统计摘要」，并附原始数据核对值。
+    budget: 本段允许的字符数；None 表示不压缩。
+    table_counts: {表名: 行数}，用于"核对原始数据"。
+    """
     if not cols:
         return '（SQL 未返回结果列）'
     head = ' | '.join(str(c) for c in cols)
     sep = ' | '.join(['---'] * len(cols))
-    body = '\n'.join(' | '.join('' if v is None else str(v) for v in r) for r in rows)
     note = '共 %s 行' % (total if total is not None else len(rows))
     if truncated:
-        note += '（仅列前 %d 行；如需更多请让用户收窄条件）' % len(rows)
-    return '%s\n%s\n%s\n\n（%s）' % (head, sep, body, note)
+        note += '（数据库侧只取了前 %d 行，总数见上）' % len(rows)
+
+    def _block(n_keep):
+        body = '\n'.join(' | '.join('' if v is None else str(v) for v in r)
+                          for r in rows[:n_keep]) if n_keep else ''
+        if n_keep and n_keep < len(rows):
+            suffix = '\n（明细仅示前 %d 行，其余见下方统计摘要）' % n_keep
+        else:
+            suffix = ''
+        return '%s\n%s\n%s%s\n\n（%s）' % (head, sep, body, suffix, note)
+
+    full = _block(len(rows))
+    if budget is None or len(full) <= budget:
+        return full + _check_block(rows, total, table_counts)
+
+    # 超预算：逐级压缩，任何一级都保证是"可解释的完整结构"，不做半行截断
+    nums = _numeric_summary(cols, rows)
+    cats = _category_summary(cols, rows)
+    summ = []
+    if nums:
+        summ.append('【数值列统计（系统对本次取回的 %d 行明细做确定性计算，非全表）】' % len(rows))
+        summ.extend('· ' + x for x in nums)
+    if cats:
+        summ.append('【取值分布】')
+        summ.extend('· ' + x for x in cats)
+
+    for keep in (15, 8, 3, 0):
+        txt = _block(keep)
+        if summ:
+            txt += '\n\n' + '\n'.join(summ)
+        txt += _check_block(rows, total, table_counts)
+        if len(txt) <= budget:
+            return txt
+        # 摘要本身也超预算 → 只留数值统计（不含分布），继续降级
+        if keep == 0:
+            txt2 = '【数值列统计（对取回的 %d 行明细确定性计算）】\n' % len(rows) + '\n'.join('· ' + x for x in nums[:6]) \
+                   + _check_block(rows, total, table_counts)
+            if len(txt2) <= budget:
+                return txt2
+            return txt2[:budget]   # 最后兜底：仅此一处允许截断，且内容已是纯统计行
+    return full[:budget]
+
+
+def _check_block(rows, total, table_counts):
+    """原始数据核对块：给模型一组确定的数字，用于校验 SQL 结果与明细是否自洽。"""
+    lines = ['【原始数据核对（系统确定性计算，回答时请据此校验上面的数字）】',
+             '· SQL 返回行数：%s' % (total if total is not None else len(rows)),
+             '· 本次读取到的明细行数：%d' % len(rows)]
+    if table_counts:
+        feats = ['%s=%s 行' % (t, n) for t, n in list(table_counts.items())[:6]]
+        lines.append('· 来源表总行数：' + '、'.join(feats))
+    lines.append('· 若明细合计/平均与上面「数值列统计」不一致，以上面统计为准，并在回答中说明。')
+    return '\n\n' + '\n'.join(lines)
 
 
 def sql_context(question, db_paths, chat_fn, max_chars=4000, only_main_tables=None):
@@ -393,18 +495,15 @@ def sql_context(question, db_paths, chat_fn, max_chars=4000, only_main_tables=No
     if err:
         return None
 
-    txt = (
+    head_txt = (
         '【分析方式：SQL-First（模型生成只读 SQL，数据库侧聚合，不读原始行）】\n'
-        '数据源：%s\nSQL：%s\n执行结果：\n%s'
-        % (owner, sql2, render_result(cols, rows, total, (total or 0) > len(rows)))
+        '数据源：%s\nSQL：%s\n执行结果：\n' % (owner, sql2)
     )
-    # 结果与真实行数交叉校验：防止"SQL 能跑但答错"
-    try:
-        if total is not None and len(rows) and len(rows) < 3:
-            pass
-    except Exception:
-        pass
-    return txt[:max_chars]
+    # 本段预算 = 总预算 - 固定前缀，确保压缩后的文本整段不超限（不再整段硬截断）
+    res_budget = max(1200, int(max_chars) - len(head_txt))
+    res_txt = render_result(cols, rows, total, (total or 0) > len(rows),
+                            budget=res_budget, table_counts=counts)
+    return head_txt + res_txt
 
 
 def _path_of(table, db_paths):
