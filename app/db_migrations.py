@@ -139,6 +139,8 @@ MIGRATIONS = [
     (8, 'v12.4.5: plugin_tables 表名登记（统一建表入口 + 撞名自动分配）', None),
     # v9: v12.5.17 用户管理 —— users 加 deleted 列（删除用户=软删标记，列表隐藏/禁登录，历史归属保留）
     (9, 'v12.5.17: users.deleted 软删标记', None),
+    # v10: v12.9.0 插件数据位置锁定 —— plugin_registry.db_location（main/own）+ plugin_db_archive（卸载后位置不漂移）
+    (10, 'v12.9.0: plugin_registry.db_location + plugin_db_archive 位置档案', None),
 ]
 
 
@@ -265,6 +267,27 @@ def run_migrations():
                     db.execute('ALTER TABLE users ADD COLUMN deleted INTEGER DEFAULT 0')
                 except sqlite3.OperationalError:
                     pass
+        elif ver == 10:
+            # v12.9.0 插件数据位置锁定：位置由本字段决定，与安装方式解耦，一旦确定不再漂移
+            pcols = [r[1] for r in db.execute('PRAGMA table_info(plugin_registry)').fetchall()]
+            if 'db_location' not in pcols:
+                try:
+                    db.execute("ALTER TABLE plugin_registry ADD COLUMN db_location TEXT DEFAULT ''")
+                except sqlite3.OperationalError:
+                    pass
+            # 卸载后位置档案：删登记行时把位置留档，重装/内置化不会把插件换到另一个库
+            db.execute('''CREATE TABLE IF NOT EXISTS plugin_db_archive (
+                plugin_id TEXT PRIMARY KEY,
+                db_location TEXT NOT NULL,
+                noted_at TEXT DEFAULT (datetime('now','localtime')))''')
+            # 回填（只填空白行，幂等）：历史上传安装 → 自有库；其余 → 主库
+            try:
+                db.execute("UPDATE plugin_registry SET db_location='own' "
+                           "WHERE (db_location IS NULL OR db_location='') AND install_type='upload'")
+                db.execute("UPDATE plugin_registry SET db_location='main' "
+                           "WHERE db_location IS NULL OR db_location=''")
+            except sqlite3.OperationalError as e:
+                print(f'[迁移] db_location 回填失败: {e}')
         _set_version(db, ver, note)
     # v12.5.11：无条件清洗存量日期格式
     _clean_wbs_date_format(db)

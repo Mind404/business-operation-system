@@ -64,13 +64,20 @@ def _app_dir():
 _upload_ids_cache = None
 
 def _upload_plugin_ids():
-    """当前 install_type='upload' 的插件 id 集合（独立短连接查主库，避免递归 get_db）"""
+    """数据位置=独立库（db_location='own'）的插件 id 集合（独立短连接查主库，避免递归 get_db）
+    v12.9.0：改按 db_location 判定，不再按 install_type —— 安装方式变化不影响数据位置。
+    函数名保留以兼容历史调用点。"""
     global _upload_ids_cache
     if _upload_ids_cache is None:
         try:
             con = sqlite3.connect(current_app.config['DATABASE'], timeout=3.0)
-            _upload_ids_cache = {r[0] for r in con.execute(
-                "SELECT id FROM plugin_registry WHERE install_type='upload'").fetchall()}
+            try:
+                _upload_ids_cache = {r[0] for r in con.execute(
+                    "SELECT id FROM plugin_registry WHERE db_location='own'").fetchall()}
+            except sqlite3.OperationalError:
+                # 迁移尚未执行（老库首启中途）：退回历史判定，保证可用
+                _upload_ids_cache = {r[0] for r in con.execute(
+                    "SELECT id FROM plugin_registry WHERE install_type='upload'").fetchall()}
             con.close()
         except Exception:
             _upload_ids_cache = set()
@@ -81,10 +88,51 @@ def _invalidate_upload_cache():
     _upload_ids_cache = None
 
 def _plugin_db_path(plugin_id):
-    """upload 插件 → app/data/<id>.db；内置/核心/未登记 → None（主库）"""
+    """数据位置=自有库（own）→ app/data/<id>.db；主库（main）/未登记 → None（主库）
+    v12.9.0：位置由 plugin_registry.db_location 决定，与安装方式解耦。"""
     if not plugin_id or plugin_id not in _upload_plugin_ids():
         return None
     return os.path.join(_app_dir(), 'data', plugin_id + '.db')
+
+
+def plugin_db_location(plugin_id):
+    """插件数据位置：'main' / 'own' / 'none'（未登记）。用于管理页展示与告警，禁用时不抛异常。"""
+    try:
+        db = _main_db()
+        row = db.execute('SELECT db_location FROM plugin_registry WHERE id=?', (plugin_id,)).fetchone()
+        if not row:
+            return 'none'
+        loc = (row['db_location'] or '').strip()
+        if loc in ('main', 'own'):
+            return loc
+        row2 = db.execute('SELECT install_type FROM plugin_registry WHERE id=?', (plugin_id,)).fetchone()
+        return 'own' if (row2 and row2['install_type'] == 'upload') else 'main'
+    except Exception:
+        return 'none'
+
+
+def _archive_location(plugin_id):
+    """读取卸载时留下的位置档案（没有则返回 None）"""
+    try:
+        row = _main_db().execute('SELECT db_location FROM plugin_db_archive WHERE plugin_id=?',
+                                 (plugin_id,)).fetchone()
+        return row['db_location'] if row else None
+    except Exception:
+        return None
+
+
+def _archive_plugin_location(plugin_id, location):
+    """卸载前留档：保证重装或内置化后数据位置不漂移"""
+    if not plugin_id or location not in ('main', 'own'):
+        return
+    try:
+        db = _main_db()
+        db.execute("INSERT INTO plugin_db_archive (plugin_id, db_location) VALUES (?,?) "
+                   "ON CONFLICT(plugin_id) DO UPDATE SET db_location=excluded.db_location, "
+                   "noted_at=datetime('now','localtime')", (plugin_id, location))
+        db.commit()
+    except Exception as e:
+        print(f'[插件] 位置档案写入失败 {plugin_id}: {e}')
 
 def _endpoint_plugin_id():
     """当前请求所属插件 id（endpoint 前缀 = blueprint 名 = 插件 id）；非请求上下文返回 None"""
@@ -139,20 +187,23 @@ def init_plugin_tables():
     # 注册插件清单（UPSERT：新库插入，旧库已有行刷新 desc/tables，保证表清单登记生效）
     # 注意：不更新 enabled/install_type，避免覆盖平台管理员的手动启停状态
     for p in PLUGINS:
+        # v12.9.0 位置锁定：有卸载档案按档案，否则内置插件=主库（ON CONFLICT 不覆盖已锁定位置）
+        loc = _archive_location(p['id']) or 'main'
         db.execute('''INSERT INTO plugin_registry
-            (id, name, icon, grp, core, description, endpoint, tables) VALUES (?,?,?,?,?,?,?,?)
+            (id, name, icon, grp, core, description, endpoint, tables, db_location) VALUES (?,?,?,?,?,?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET
                 name=excluded.name, icon=excluded.icon, grp=excluded.grp, core=excluded.core,
                 description=excluded.description, endpoint=excluded.endpoint, tables=excluded.tables''',
             (p['id'], p['name'], p['icon'], p['group'], p['core'], p['desc'], p['endpoint'],
-             json.dumps(p.get('tables', []), ensure_ascii=False)))
+             json.dumps(p.get('tables', []), ensure_ascii=False), loc))
     # v12.1.0 目录自动发现：扫描 plugins/ 下带 manifest+blueprint 的插件，未登记则登记（放目录即注册）
     for pid, man in _manifest_map().items():
         if pid in [p['id'] for p in PLUGINS]:
             continue
+        loc = _archive_location(pid) or 'main'
         db.execute('''INSERT INTO plugin_registry
-            (id, name, icon, grp, core, description, endpoint, tables, enabled, install_type)
-            VALUES (?,?,?,?,?,?,?,?,1,'builtin')
+            (id, name, icon, grp, core, description, endpoint, tables, enabled, install_type, db_location)
+            VALUES (?,?,?,?,?,?,?,?,1,'builtin',?)
             ON CONFLICT(id) DO UPDATE SET
                 name=excluded.name, icon=excluded.icon, grp=excluded.grp, core=excluded.core,
                 description=excluded.description, endpoint=excluded.endpoint,
@@ -160,7 +211,7 @@ def init_plugin_tables():
             (man.get('id', pid), man.get('name', pid), man.get('icon', '🧩'),
              man.get('group', '业务'), 1 if man.get('core') else 0,
              man.get('description', ''), man.get('endpoint', ''),
-             json.dumps(man.get('tables', []), ensure_ascii=False)))
+             json.dumps(man.get('tables', []), ensure_ascii=False), loc))
     # v10.5.0：清理已下线的注册与订阅记录（静态表+目录中都不存在的插件，如已卸载/删除的插件包）
     static_ids = [p['id'] for p in PLUGINS]
     manifest_ids = list(_manifest_map().keys())
@@ -539,6 +590,10 @@ def get_plugins_admin():
         item['registered'] = bool(row)
         item['install_type'] = row['install_type'] if row and row['install_type'] else 'builtin'
         item['enabled'] = bool(row['enabled']) if row else True
+        # v12.9.0 数据位置（main / own / none）：管理页展示，避免运维靠记忆判断“表在哪”
+        item['db_location'] = plugin_db_location(pid)
+        # v12.9.0 托管标记：未声明 db_version 的插件允许安装，但标“未托管”，便于后续迁移排查
+        item['db_version'] = str(item.get('db_version') or item.get('version') or '')
         # v12.4.5 表登记：该插件在 plugin_tables 中的 逻辑名→实际名 映射
         item['table_map'] = []
         try:
@@ -574,6 +629,8 @@ def uninstall_plugin(plugin_id):
     if row['install_type'] != 'upload':
         return False, '内置插件不可卸载（仅管理页上传安装的插件可卸载）'
     db = get_db()
+    # v12.9.0 卸载前留档位置：重装或改为内置后，数据仍落在原来的库，不会“看起来数据没了”
+    _archive_plugin_location(plugin_id, plugin_db_location(plugin_id))
     db.execute('UPDATE plugin_registry SET enabled=0 WHERE id=?', (plugin_id,))
     db.execute('DELETE FROM user_plugins WHERE plugin_id=?', (plugin_id,))
     db.execute('DELETE FROM plugin_registry WHERE id=?', (plugin_id,))
@@ -594,9 +651,11 @@ def uninstall_plugin(plugin_id):
 def register_uploaded_plugin(plugin_id, manifest, blueprint=None):
     """上传安装后登记：写入 registry（install_type=upload）+ 即时注册蓝图 + 更新守卫缓存"""
     db = get_db()
+    # v12.9.0 位置锁定：有卸载档案按档案，否则上传安装=自有库；ON CONFLICT 不覆盖已锁定位置
+    loc = _archive_location(plugin_id) or 'own'
     db.execute('''INSERT INTO plugin_registry
-        (id, name, icon, grp, core, description, endpoint, tables, enabled, install_type)
-        VALUES (?,?,?,?,?,?,?,?,1,'upload')
+        (id, name, icon, grp, core, description, endpoint, tables, enabled, install_type, db_location)
+        VALUES (?,?,?,?,?,?,?,?,1,'upload',?)
         ON CONFLICT(id) DO UPDATE SET
             name=excluded.name, icon=excluded.icon, grp=excluded.grp, core=excluded.core,
             description=excluded.description, endpoint=excluded.endpoint, tables=excluded.tables,
@@ -604,7 +663,7 @@ def register_uploaded_plugin(plugin_id, manifest, blueprint=None):
         (plugin_id, manifest.get('name', plugin_id), manifest.get('icon', '🧩'),
          manifest.get('group', '业务'), 1 if manifest.get('core') else 0,
          manifest.get('description', ''), manifest.get('endpoint', ''),
-         json.dumps(manifest.get('tables', []), ensure_ascii=False)))
+         json.dumps(manifest.get('tables', []), ensure_ascii=False), loc))
     db.commit()
     # 即时注册蓝图（若当前 app 已有）
     try:
@@ -640,7 +699,9 @@ _PLATFORM_SYSTEM_TABLES = {'schema_version', 'plugin_registry', 'plugin_tables',
                            'ai_chat_logs', 'approval_requests',
                            # v12.7.10.6：单点登录/双超时引入的会话表，平台自建（db_migrations.py），
                            # 之前漏登记 → 启动一致性校验把它误判成“插件裸建表”，在插件管理页红框报错
-                           'user_sessions'}
+                           'user_sessions',
+                           # v12.9.0：插件数据位置档案（卸载后位置不漂移），平台自建
+                           'plugin_db_archive'}
 # 平台早期无前缀遗留业务表（白名单豁免；v12.4.8 已删除 42 张 8 模块时代业务表，
 # 仅剩 users/tasks 两张核心在用：登录与工作台待办）
 _PLATFORM_LEGACY_TABLES = {'users', 'tasks'}
@@ -928,6 +989,24 @@ def check_plugin_tables_integrity():
             if not exists:
                 warnings.append(f'插件「{r["plugin_id"]}」登记表 {r["logical_name"]} → '
                                 f'实际 {r["actual_name"]} 尚未建表，请检查是否调用 create_plugin_table()')
+        # v12.9.0 双库同名表检测：同一插件的表在主库与自有库各有一份 → 只告警，平台不自动合并
+        for r in rows:
+            pid, actual = r['plugin_id'], r['actual_name']
+            main_has = main.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                                    (actual,)).fetchone() is not None
+            own_has = False
+            own_path = os.path.join(_app_dir(), 'data', pid + '.db')
+            if os.path.exists(own_path):
+                try:
+                    oc = sqlite3.connect(own_path, timeout=3.0)
+                    own_has = oc.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                                         (actual,)).fetchone() is not None
+                    oc.close()
+                except Exception:
+                    own_has = False
+            if main_has and own_has:
+                warnings.append(f'表「{actual}」在主库与插件「{pid}」自有库各有一份：AI 与备份会读到两份数据，'
+                                f'请确认归属（平台不会自动合并，也不会搬动任何数据）')
         reg_actuals = {r['actual_name'] for r in rows}
         all_tabs = [x[0] for x in main.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall()]

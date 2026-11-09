@@ -230,7 +230,28 @@ _SAFE_TABLE = re.compile(r'^[A-Za-z0-9_]+$')
 # 否则登录 token、操作审计、插件安装清单会随用户问题外发给 LLM provider。
 _EXCLUDE_TABLES = ('schema_version', 'ai_chat_logs', 'ai_providers', 'ai_conversations', 'ai_messages',
                    'user_sessions', 'operation_logs', 'plugin_registry', 'plugin_tables',
-                   'user_plugins', 'approval_requests')
+                   'user_plugins', 'approval_requests',
+                   # v12.9.0 排除清单制：平台系统表一律不进 AI 上下文（账号/会话/审计/登记/位置档案）
+                   'users', 'plugin_db_archive')
+
+_TABLE_OWNER_CACHE = {}
+
+
+def _table_owner(table):
+    """v12.9.0 来源标识：这张业务表属于哪个插件（未登记 → 平台）。
+    多个插件可能有同名表，注入前统一标来源，AI 才不会把两家的数据混在一起说。"""
+    if table in _TABLE_OWNER_CACHE:
+        return _TABLE_OWNER_CACHE[table]
+    owner = '平台'
+    try:
+        row = get_db().execute('SELECT plugin_id FROM plugin_tables WHERE actual_name=?',
+                               (table,)).fetchone()
+        if row and row[0]:
+            owner = '插件 %s' % row[0]
+    except Exception:
+        pass
+    _TABLE_OWNER_CACHE[table] = owner
+    return owner
 
 
 def _table_words(question):
@@ -513,6 +534,8 @@ def _collect_db_context(question, max_chars=8000):
         else:
             part = _sample_part(db, t, cnt, cols, score)
             tag = '相关' if score > 0 else ''
+        # v12.9.0 来源标识：每段数据标明归属插件，避免多插件同名表在上下文里混淆
+        part = '【来源：%s · 表 %s】\n%s' % (_table_owner(t), t, part)
         if used + len(part) > max_chars:
             # 至少保证最相关块能装入
             if not parts:
@@ -552,7 +575,9 @@ def _collect_db_context(question, max_chars=8000):
                 if ptabs:
                     lines = ['插件「%s」独立库数据（%d 张有数据表）：' % (pid, len(ptabs))]
                     for t, cnt, cols in ptabs:
-                        lines.append(_sample_part(cdb, t, cnt, cols, 1))
+                        # v12.9.0 来源标识：插件 id + 库类型 + 表名三者齐全，同名表不会串
+                        lines.append('【来源：插件 %s · 自有库 · 表 %s】\n%s'
+                                     % (pid, t, _sample_part(cdb, t, cnt, cols, 1)))
                     plug_parts.append('\n'.join(lines))
                     plug_files.append(pid)
                 cdb.close()

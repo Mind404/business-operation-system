@@ -78,6 +78,7 @@
                 <tr style="background:#f9fafb;text-align:left;">
                     <th style="padding:8px 10px;border-bottom:1px solid #e5e7eb;">插件</th>
                     <th style="padding:8px 10px;border-bottom:1px solid #e5e7eb;">类型</th>
+                    <th style="padding:8px 10px;border-bottom:1px solid #e5e7eb;">数据位置</th>
                     <th style="padding:8px 10px;border-bottom:1px solid #e5e7eb;">状态</th>
                     <th style="padding:8px 10px;border-bottom:1px solid #e5e7eb;">数据表（登记于平台注册表）</th>
                     <th style="padding:8px 10px;border-bottom:1px solid #e5e7eb;">操作</th>
@@ -98,6 +99,18 @@
                         <span style="background:#dcfce7;color:#166534;padding:2px 8px;border-radius:4px;font-size:12px;">上传安装</span>
                         {% else %}
                         <span style="background:#f3f4f6;color:#374151;padding:2px 8px;border-radius:4px;font-size:12px;">平台内置</span>
+                        {% endif %}
+                        {% if p.install_type == 'upload' and not p.db_version %}
+                        <div style="color:#92400e;font-size:11px;margin-top:3px;">未托管（未声明 db_version）</div>
+                        {% endif %}
+                    </td>
+                    <td style="padding:10px;border-bottom:1px solid #f3f4f6;font-size:12px;">
+                        {% if p.db_location == 'own' %}
+                        <span style="background:#e0f2fe;color:#075985;padding:2px 8px;border-radius:4px;">自有库 data\{{ p.id }}.db</span>
+                        {% elif p.db_location == 'main' %}
+                        <span style="background:#f3f4f6;color:#374151;padding:2px 8px;border-radius:4px;">主库 business.db</span>
+                        {% else %}
+                        <span style="color:#9ca3af;">未登记</span>
                         {% endif %}
                     </td>
                     <td style="padding:10px;border-bottom:1px solid #f3f4f6;">
