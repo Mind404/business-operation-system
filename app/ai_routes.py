@@ -209,9 +209,59 @@ def detect():
             return jsonify({'ok': True, 'msg': '服务可达，但未能解析出模型列表（页面中手工填写模型名即可）', 'models': []})
         return jsonify({'ok': True, 'msg': '连接成功，发现 %d 个模型' % len(models), 'models': models})
     except urllib.error.HTTPError as e:
-        return jsonify({'ok': False, 'msg': 'HTTP %d：%s' % (e.code, e.read().decode('utf-8', errors='replace')[:300])})
+        return jsonify({'ok': False, 'msg': _explain_error(
+            'HTTP %d %s' % (e.code, e.read().decode('utf-8', errors='replace')[:300]), api_url)})
     except Exception as e:
-        return jsonify({'ok': False, 'msg': '连接失败：%s' % e})
+        return jsonify({'ok': False, 'msg': _explain_error(str(e), api_url)})
+
+
+@ai_bp.route('/api/test_connection', methods=['POST'])
+def test_connection():
+    """v12.10.4：真实发一次最小对话请求，验证「地址 + 密钥 + 模型名」三样都对。
+
+    只测 /models 不能证明能生成回答（模型名写错、显存不足、服务只是半启动都会漏）。
+    """
+    if not _require_platform():
+        return _deny()
+    d = request.get_json(silent=True) or {}
+    pid = d.get('provider_id')
+    api_url = (d.get('api_url') or '').strip().rstrip('/')
+    api_key = (d.get('api_key') or '').strip()
+    model = (d.get('model') or '').strip()
+    if pid:
+        try:
+            row = _db().execute('SELECT * FROM ai_providers WHERE id=?', (pid,)).fetchone()
+        except Exception:
+            row = None
+        if not row:
+            return jsonify({'ok': False, 'msg': '服务商不存在'})
+        api_url = (row['api_url'] or '').rstrip('/')
+        api_key = row['api_key'] or ''
+        model = model or (row['default_model'] or '')
+        if not model:
+            models = [m.strip() for m in (row['models'] or '').split(',') if m.strip()]
+            model = models[0] if models else ''
+    if not api_url:
+        return jsonify({'ok': False, 'msg': '请先填写 API 地址'})
+    if not model:
+        return jsonify({'ok': False, 'msg': '请先填写模型名（可先点“检测”拉取列表）'})
+    import time as _time
+    t0 = _time.time()
+    try:
+        text = _chat_request(api_url, api_key, model,
+                             [{'role': 'user', 'content': '只回复两个字：正常'}],
+                             timeout=30, max_tokens=16)
+    except Exception as e:
+        return jsonify({'ok': False, 'msg': _explain_error(str(e), api_url)})
+    cost = int((_time.time() - t0) * 1000)
+    if text.startswith('【调用失败】'):
+        return jsonify({'ok': False, 'msg': text.replace('【调用失败】', ''), 'elapsed_ms': cost})
+    if text.startswith('【返回格式异常】'):
+        return jsonify({'ok': False, 'msg': '服务能连通，但返回格式不是 OpenAI 兼容格式：' + text[:200],
+                        'elapsed_ms': cost})
+    return jsonify({'ok': True, 'elapsed_ms': cost,
+                    'msg': '连接成功：模型 %s 已响应（%d ms）' % (model, cost),
+                    'sample': (text or '')[:120]})
 
 
 # ============================================================
@@ -272,13 +322,15 @@ def delete_conversation(cid):
 _SAFE_TABLE = re.compile(r'^[A-Za-z0-9_]+$')
 # v12.7.10.8：AI 上下文只允许业务表。平台系统表（会话令牌/日志/插件登记）一律不注入，
 # 否则登录 token、操作审计、插件安装清单会随用户问题外发给 LLM provider。
-_EXCLUDE_TABLES = ('schema_version', 'ai_chat_logs', 'ai_providers', 'ai_conversations', 'ai_messages',
-                   'user_sessions', 'operation_logs', 'plugin_registry', 'plugin_tables',
-                   'user_plugins', 'approval_requests',
-                   # v12.9.0 排除清单制：平台系统表一律不进 AI 上下文（账号/会话/审计/登记/位置档案）
-                   'users', 'plugin_db_archive',
-                   # v12.9.0 分块续读游标（内部状态，不是业务数据）
-                   'ai_analysis_cursor')
+# v12.10.4：改为「只排除真正的凭据/内部表」。用户要求 AI 能读到完整数据、全字段可见，
+# 所以账号表(users)、审计(operation_logs)、插件登记(plugin_registry/plugin_tables)、
+# 审批(approval_requests) 都放开了；字段级的密码/密钥仍由 _SENSITIVE_COL 屏蔽。
+_EXCLUDE_TABLES = (
+    'schema_version', 'ai_chat_logs', 'ai_providers', 'ai_conversations', 'ai_messages',
+    # 会话表存登录令牌（token 字符串），外发等于泄密，必须排除
+    'user_sessions', 'plugin_db_archive',
+    # 分块续读游标（内部状态，不是业务数据）
+    'ai_analysis_cursor')
 
 _TABLE_OWNER_CACHE = {}
 
@@ -324,8 +376,10 @@ def _table_words(question):
     return ordered[:12]
 
 
-# 注入 AI 上下文时排除的敏感列（如密码哈希）
-_SENSITIVE_COL = ('password', 'passwd', 'token', 'api_key', 'apikey', 'secret')
+# v12.10.4：只屏蔽认证凭据类列；手机号/邮箱/身份证等业务字段全部可见（与 ai_analysis 口径一致）
+_SENSITIVE_COL = ('password', 'passwd', 'pwd', 'password_hash', 'passwd_hash', 'hash', 'salt',
+                  'token', 'access_token', 'refresh_token', 'secret', 'api_key', 'apikey',
+                  'private_key')
 
 
 def _safe_sample_cols(cols):
@@ -680,7 +734,9 @@ def _ai_engine():
     """
     import os as _os
     v = (_setting('ai_engine') or _os.environ.get('AI_ENGINE') or '').strip().lower()
-    return v if v in ('sql', 'rows') else 'sql'
+    # v12.10.4：默认改为 rows（全量读取）。SQL 模式是"让模型自己写 SQL 算"，用户明确要求
+    # 不要把 SQL 的分析掺进 AI 的数据读取；SQL 仍保留为可选高级模式。
+    return v if v in ('sql', 'rows') else 'rows'
 
 
 def _shrink_context_text(text, per_block=260, max_blocks=12):
@@ -710,11 +766,75 @@ def _shrink_context_text(text, per_block=260, max_blocks=12):
     return res[:int(len(text) * 0.45) + 200]
 
 
+def _compress_context_text(text, level=1):
+    """v12.10.4：按级别压缩「数据上下文」，压缩后仍保留表名/行数/已读进度。
+
+    L1 保留每块前 4 行（表头+统计+少量明细）；L2 只留表名与行数；L3 只留表清单。
+    压缩只作用于明细，不影响「确定性统计」数字与「原始数据核对」块——模型仍能给出准确结论。
+    """
+    if not text:
+        return ''
+    blocks = text.split('\n\n【来源：')
+    out = [blocks[0]]
+    for b in blocks[1:]:
+        tag, _, rest = b.partition('\n')
+        lines = [l for l in rest.split('\n') if l.strip()]
+        if level <= 1:
+            keep, note = lines[:4], '该块其余明细已压缩'
+        elif level == 2:
+            keep, note = lines[:2], '明细已压缩为摘要（行数以统计块为准）'
+        else:
+            keep, note = lines[:1], '明细已压缩（仅保留来源与行数）'
+        hidden = max(0, len(lines) - len(keep))
+        out.append('【来源：%s\n%s\n…〔%s，隐藏 %d 行明细〕' % (tag, '\n'.join(keep), note, hidden))
+    return '\n\n'.join(out)
+
+
+def _prompt_chars(messages):
+    return sum(len(m.get('content') or '') for m in messages)
+
+
+def _compress_prompt_if_needed(messages, n_ctx=None, ratio=0.60):
+    """v12.10.4：发送前的预防式压缩——先算总量，超了就压，而不是等上游报 400。
+
+    预算 = 上下文窗口 × 60%（留 40% 给模型输出和波动）。返回 (messages, 压缩级别)。
+    """
+    try:
+        ctx = int(n_ctx or 0)
+    except Exception:
+        ctx = 0
+    if not ctx:
+        from ai_analysis import DEFAULT_CTX_TOKENS
+        ctx = DEFAULT_CTX_TOKENS
+    budget = max(2000, int(ctx * min(float(ratio or 0.6), 0.75)))
+    total = _prompt_chars(messages)
+    if total <= budget:
+        return messages, 0
+    marker = '以下是数据库当前结构与本次分析结果：'
+    for lvl in (1, 2, 3):
+        new = []
+        for m in messages:
+            c = m.get('content') or ''
+            if marker in c:
+                head, _, rest = c.partition(marker)
+                # 尾部有"原始数据核对"块，必须保留
+                tail = ''
+                if '原始数据核对' in rest:
+                    tail = '\n\n' + rest[rest.index('原始数据核对') - 40:][:1200]
+                c = head + marker + '\n' + _compress_context_text(rest, lvl) + tail
+            new.append({'role': m.get('role'), 'content': c})
+        messages = new
+        if _prompt_chars(messages) <= budget:
+            return messages, lvl
+    return messages, 3
+
+
 def _ctx_unfinished(text):
     return '【数据未读完' in (text or '')
 
 
-def _collect_db_context(question, max_chars=None, cid=None, n_ctx=None, continuation=False):
+def _collect_db_context(question, max_chars=None, cid=None, n_ctx=None, continuation=False,
+                        only_scope=None):
     """v12.9.0 超容量读取：确定性统计优先 + 按时间分块样本 + 显式续读提示。
 
     - 预算 = 上下文窗口 50%（未配置窗口按 32k 兜底），不再固定 8000 字符。
@@ -725,11 +845,20 @@ def _collect_db_context(question, max_chars=None, cid=None, n_ctx=None, continua
     db = _db()
     _ensure_cursor_table(db)
     budget = int(max_chars or budget_chars(n_ctx))
+    # v12.10.4：全量读取模式支持「数据范围」——按插件表登记过滤主库表
+    _scope_allowed = None
+    if only_scope and str(only_scope).strip() not in ('', 'all', 'main'):
+        try:
+            _scope_allowed = _scope_paths(only_scope)[1] or set()
+        except Exception:
+            _scope_allowed = None
     rows = db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").fetchall()
     tables = []
     for r in rows:
         t = r['name']
         if t in _EXCLUDE_TABLES or t == _CURSOR_TABLE or not _SAFE_TABLE.match(t):
+            continue
+        if _scope_allowed is not None and t not in _scope_allowed:
             continue
         try:
             cols = [c[1] for c in db.execute('PRAGMA table_info(%s)' % t).fetchall()]
@@ -835,6 +964,9 @@ def _collect_db_context(question, max_chars=None, cid=None, n_ctx=None, continua
             if not fn.endswith('.db'):
                 continue
             pid = fn[:-3]
+            if only_scope and str(only_scope).strip() not in ('', 'all', 'main') \
+                    and pid != str(only_scope).strip():
+                continue
             try:
                 cdb = sqlite3.connect(_os.path.join(data_dir, fn), timeout=3.0)
                 cdb.row_factory = sqlite3.Row
@@ -892,7 +1024,7 @@ def _collect_db_context(question, max_chars=None, cid=None, n_ctx=None, continua
                 lines.append('- %s：共 %d 行，已读 %d 行（id %s..%s）' % (t, cnt, read_rows, first_id, last_id))
             else:
                 lines.append('- %s：共 %d 行，本轮尚未读取' % (t, cnt))
-        lines.append('回复「继续」即从上次游标接着读下一段（每轮仍受 50% 窗口预算约束）。')
+        lines.append('系统会自动从上次位置续读下一段，并把前面已读明细压缩成摘要（每轮仍受窗口预算约束）。')
         tail = '\n'.join(lines)
 
     if continuation:
@@ -1215,15 +1347,16 @@ def chat():
                     ctx_note['text'] = 'SQL 未能生成（模型输出不合规、超时或数据源不可用），已回退到统计模式'
                     context = _collect_db_context(question, cid=cid, n_ctx=n_ctx)
             elif scope and scope not in ('', 'all'):
-                context = '【数据范围】当前是分块续读模式（AI_ENGINE=rows），该模式按全库读取、不支持限定单个插件。请提示用户切换为 SQL 模式（去掉 AI_ENGINE=rows）后再按插件限定。'
+                # v12.10.4：全量读取模式下按“数据范围”过滤表（不再要求用户切到 SQL 模式）
+                context = _collect_db_context(question, cid=cid, n_ctx=n_ctx, only_scope=scope)
             else:
                 context = _collect_db_context(question, cid=cid, n_ctx=n_ctx)
                 # v12.10.3：数据没读完时自动续读（最多 2 轮）。每轮先把已读内容压成摘要，
                 # 保证总长不撑爆窗口；仍未读完的部分在上下文末尾显式列出，不静默丢数据。
                 _rounds = 0
-                while _rounds < 2 and _ctx_unfinished(context):
+                while _rounds < 4 and _ctx_unfinished(context):
                     _rounds += 1
-                    context = _shrink_context_text(context)
+                    context = _compress_context_text(context, 1)
                     try:
                         _nxt = _collect_db_context('继续', cid=cid, n_ctx=n_ctx, continuation=True)
                     except Exception:
@@ -1234,13 +1367,17 @@ def chat():
                 if _rounds:
                     ctx_note['text'] = ('已自动续读 %d 轮（每轮把上一轮明细压缩为摘要）' % _rounds)
             adb = _db()
-            # 预置统计模板（mini Text-to-SQL）：命中高频问题则注入系统精确计算结果
-            # v12.10.1：限定插件范围时跳过 WBS 预置模板与逾期报告，避免把范围外数据带进上下文
+            # v12.10.4：全量读取模式不再注入「预置 SQL 统计模板」和「WBS 逾期报告」。
+            # 这两块都是系统先用 SQL 算好的结论，塞进上下文会让 AI 变成"复述 SQL 结果"，
+            # 与用户要求的"AI 自己读原始数据、自己下结论"冲突。只保留原始行数据与行数/枚举统计。
+            # SQL 模式（高级）仍保留原能力。
             _scope_ok = scope in ('', 'all', 'main', 'wbs')
-            _tpl = _template_sql(question, adb) if _scope_ok else None
+            _tpl, overdue = None, ''
+            if engine == 'sql':
+                _tpl = _template_sql(question, adb) if _scope_ok else None
+                overdue = _overdue_report() if _scope_ok else ''
             if _tpl:
                 context += '\n\n【预置统计查询结果（系统SQL精确计算）】\n标题：%s\n%s' % (_tpl[0], _tpl[1])
-            overdue = _overdue_report() if _scope_ok else '' 
             extra = '\n\n%s' % overdue if overdue else ''
             # v12.5.19/20：注入会话历史（分层记忆）。
             conv_row = adb.execute('SELECT summary, summary_up_to_id FROM ai_conversations WHERE id=?', (cid,)).fetchone()
@@ -1267,6 +1404,11 @@ def chat():
             req_messages += hist_msgs + [
                 {'role': 'user', 'content': '以下是数据库当前结构与本次分析结果：\n%s%s\n\n请回答/分析：%s' % (context, extra, question)},
             ]
+            # v12.10.4：发送前先按窗口预算压缩（不等上游报 400）
+            req_messages, _lvl = _compress_prompt_if_needed(req_messages, n_ctx)
+            if _lvl:
+                _note = '上下文超出窗口预算，已自动压缩 %d 级：明细压成摘要，统计与核对块保留' % _lvl
+                ctx_note['text'] = (_note + '；' + ctx_note['text']) if ctx_note['text'] else _note
             return req_messages
 
     def gen():
@@ -1278,7 +1420,13 @@ def chat():
             yield 'event: meta\ndata: %s\n\n' % json.dumps({'conv_id': cid, 'user_msg_id': user_msg_id})
             # v12.10.0：首包即给阶段提示，避免"点发送后几秒毫无反应"的假死感
             yield 'data: %s\n\n' % json.dumps(
-                {'stage': '正在生成分析 SQL…' if engine == 'sql' else '正在读取数据统计…'})
+                {'stage': '正在生成分析 SQL…' if engine == 'sql' else '正在读取全量数据（全字段）…'})
+            # v12.10.4：先探端口——服务没开就立刻给出诊断，不白等读库
+            _ok, _probe_err = _probe_api(api_url)
+            if not _ok:
+                err_msg = _probe_err
+                yield 'data: %s\n\n' % json.dumps({'stage': err_msg[:200]})
+                raise _AbortUpstream()
             try:
                 req_messages = _build_messages()
             except Exception as _e:
@@ -1334,12 +1482,12 @@ def chat():
                         yield 'data: %s\n\n' % json.dumps(
                             {'stage': '模型上下文窗口不足，已压缩数据摘要后重试…'})
                         continue
-                    err_msg = str(e)
+                    err_msg = _explain_error('HTTP %d %s' % (e.status, e.body[:300]), api_url)
                     yield 'data: %s\n\n' % json.dumps(
                         {'stage': 'AI 服务调用失败：%s' % err_msg[:120]})
                     break
                 except Exception as e:
-                    err_msg = str(e) or e.__class__.__name__
+                    err_msg = _explain_error(str(e) or e.__class__.__name__, api_url)
                     if auto and collected.strip() and tries == 0:
                         reason = err_msg
                         tries = 1
@@ -1356,6 +1504,9 @@ def chat():
                     break
         except GeneratorExit:
             # 客户端断开（点击中止）：保留已生成部分
+            pass
+        except _AbortUpstream:
+            # 已给出诊断，走 finally 保存并发出 event: end
             pass
         except Exception as e:
             err_msg = str(e) or e.__class__.__name__
@@ -1501,9 +1652,74 @@ def _chat_request(api_url, api_key, model, messages, timeout=120, max_tokens=Non
         except Exception:
             return '【返回格式异常】服务端返回：%s' % json.dumps(data, ensure_ascii=False)[:500]
     except urllib.error.HTTPError as e:
-        return '【调用失败】HTTP %d：%s' % (e.code, e.read().decode('utf-8', errors='replace')[:400])
+        return '【调用失败】%s' % _explain_error('HTTP %d %s' % (
+            e.code, e.read().decode('utf-8', errors='replace')[:300]), api_url)
     except Exception as e:
-        return '【调用失败】%s' % e
+        return '【调用失败】%s' % _explain_error(str(e), api_url)
+
+
+def _probe_api(api_url, timeout=1.0):
+    """v12.10.4：调用前先做 TCP 连通性探测（<1s）。
+
+    服务没启动时，读库+拼上下文再失败会让用户白等好几秒；先探端口能立刻给出可操作的诊断。
+    返回 (ok, 错误文本)。
+    """
+    import socket
+    from urllib.parse import urlparse
+    try:
+        u = urlparse(api_url if '://' in (api_url or '') else 'http://' + (api_url or ''))
+        host = u.hostname or '127.0.0.1'
+        port = u.port or (443 if u.scheme == 'https' else 80)
+        sock = socket.create_connection((host, port), timeout=timeout)
+        sock.close()
+        return True, ''
+    except Exception as e:
+        return False, _explain_error(str(e), api_url)
+
+
+def _explain_error(raw, api_url=''):
+    """v12.10.4：把底层网络错误翻译成用户能照着操作的诊断。
+
+    原来直接把 `<urllib error [WinError 10061] ...>` 原样甩在聊天框里，
+    用户看到只知道"坏了"，不知道是服务没开还是端口写错。
+    """
+    raw = raw or ''
+    # 已经是本函数产出过的中文诊断，不要再套一层"AI 服务调用失败："
+    if raw.startswith('AI 服务') or '请依次检查' in raw or '请检查服务商配置' in raw \
+            or '请确认地址' in raw:
+        return raw
+    low = raw.lower()
+    base = ('（服务地址：%s）' % api_url) if api_url else ''
+    if ('10061' in low or 'actively refused' in low or 'connection refused' in low
+            or '拒绝' in low or 'econnrefused' in low or '积极拒绝' in low):
+        return ('无法连接 AI 服务%s：目标计算机主动拒绝连接。'
+                '请依次检查：① 本地模型服务（LM Studio / Ollama）是否已启动；'
+                '② 地址是否为 http://127.0.0.1:1234/v1（Ollama 为 :11434/v1，端口和 /v1 都要对）；'
+                '③ LM Studio 需在 Developer 页开启 "Start server" 与 "OpenAI 兼容"；'
+                '④ 防火墙是否拦截本地端口。' % base)
+    if ('10060' in low or 'timed out' in low or 'timeout' in low or '超时' in low):
+        return ('连接 AI 服务超时%s。服务可能没响应或模型加载中：'
+                '请确认服务可用、先用小模型/testing 页测一下，或调大服务商配置里的超时。' % base)
+    if '10054' in low or 'reset by peer' in low or '连接被重置' in low:
+        return ('与 AI 服务的连接被重置%s。常见于模型进程崩溃或显存不足被系统杀掉：'
+                '请在服务端查看日志后重启模型。' % base)
+    if '401' in low or 'unauthorized' in low or 'invalid api key' in low:
+        return ('AI 服务拒绝认证%s：API Key 错误或未填写。请检查服务商配置里的密钥。' % base)
+    if '404' in low or 'not found' in low:
+        return ('AI 服务地址不存在%s：请确认地址以 /v1 结尾（如 http://127.0.0.1:1234/v1），'
+                '且模型名在服务端存在。' % base)
+    if 'getaddrinfo' in low or 'name or service not known' in low or 'failed to establish' in low:
+        return ('AI 服务地址无法解析%s：请检查 IP/域名是否写错。' % base)
+    if 'certificate' in low or 'ssl' in low:
+        return ('AI 服务 TLS 握手失败%s：如为自签证书的内网服务，请改用 http 或先导入证书。' % base)
+    return ('AI 服务调用失败%s：%s' % (base, (raw or '未知错误')[:200]))
+
+
+class _AbortUpstream(Exception):
+    """v12.10.4：调用前就被判定失败（如端口不通），跳过生成、直接收尾。
+
+    不能直接 return——那样末尾的 event: end 不会发出，前端会又显示一次"中断"。
+    """
 
 
 class _UpstreamError(RuntimeError):

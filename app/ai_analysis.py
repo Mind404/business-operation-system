@@ -14,8 +14,11 @@ import re
 
 SAFE_TABLE = re.compile(r'^[A-Za-z0-9_]+$')
 # 敏感列不参与统计与样例（与 ai_routes 口径一致，避免统计结果把敏感值带进模型）
-SENSITIVE_COL = ('password', 'passwd', 'pwd', 'token', 'secret', 'api_key', 'apikey',
-                 'phone', 'mobile', 'id_card', 'idcard', 'email', 'credit')
+# v12.10.4：只屏蔽「认证凭据」类字段（密码/密钥/令牌），业务字段全部可见。
+# 用户要求"全字段让 AI 看到、不做屏蔽"；手机号/邮箱/身份证等业务属性属于可分析数据，不再过滤。
+SENSITIVE_COL = ('password', 'passwd', 'pwd', 'password_hash', 'passwd_hash', 'hash', 'salt',
+                 'token', 'access_token', 'refresh_token', 'secret', 'api_key', 'apikey',
+                 'private_key')
 TIME_COLS = ('created_at', 'created', 'create_time', 'ctime', 'date', 'day',
              'updated_at', 'update_time', 'created_date')
 NUM_TYPES = ('INTEGER', 'REAL', 'NUMERIC', 'FLOAT', 'DOUBLE', 'DECIMAL', 'INT', 'BIGINT', 'SMALLINT')
@@ -23,7 +26,8 @@ TEXT_TYPES = ('TEXT', 'VARCHAR', 'CHAR', 'NVARCHAR', 'STRING', '')
 
 DEFAULT_CTX_TOKENS = 32768     # 未配置时的兜底窗口（本地模型常见 32k）
 BUDGET_RATIO = 0.5             # 单轮数据预算占窗口比例，硬约束 ≤50%
-ROW_CHARS = 240                # 单行渲染上限，超出截断并标注，避免一条长文本吃满预算
+ROW_CHARS = 6000               # v12.10.4：单行上限（原 240），只防单条超长文本撑爆预算，
+                               # 不再按字段截断——字段值原样给模型，想看清全貌
 ENUM_MAX_DISTINCT = 40         # 枚举字段判定：去重值不超过这个数
 ENUM_MAX_RATIO = 0.25          #          且去重值不超过行数的 25%
 
@@ -174,21 +178,26 @@ def fetch_chunk(db, table, cursor=None, limit=200):
     return rows, next_cursor, done
 
 
-def render_rows(rows, max_row_chars=ROW_CHARS):
-    """紧凑渲染：id=1 | 字段=值 | …（去掉 rowid，敏感列跳过）"""
+def render_rows(rows, max_row_chars=ROW_CHARS, max_value_chars=2000):
+    """全字段渲染：id=1 | 字段=值 | …
+
+    v12.10.4：不再按「每字段 60 字符」截断（旧逻辑会把长备注、JSON 快照、地址等砍成半句，
+    模型据此下的结论是错的）。字段值原样输出，只有单值超过 max_value_chars 才标注截断；
+    整行的上限只作为极端保护，正常行不会触发。
+    """
     lines = []
     for r in rows:
         parts = []
         for k, v in r.items():
-            if k in ('__rid', 'id') or k.lower() in SENSITIVE_COL:
+            if k in ('__rid', 'id') or str(k).lower() in SENSITIVE_COL:
                 continue
-            s = '' if v is None else str(v).replace('\n', ' ').replace('|', '/')
-            if len(s) > 60:
-                s = s[:57] + '...'
+            s = '' if v is None else str(v).replace('\n', '\\n').replace('|', '/')
+            if len(s) > max_value_chars:
+                s = s[:max_value_chars] + '…〔该字段原文 %d 字符，已截断〕' % len(s)
             parts.append('%s=%s' % (k, s))
         line = 'id=%s | ' % r.get('id', r.get('__rid')) + ' | '.join(parts)
         if len(line) > max_row_chars:
-            line = line[:max_row_chars - 3] + '...'
+            line = line[:max_row_chars] + '…〔本行过长已截断〕'
         lines.append(line)
     return '\n'.join(lines)
 

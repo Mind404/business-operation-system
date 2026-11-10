@@ -152,11 +152,12 @@
                     {% endif %}
                     {% endfor %}
                 </select>
-                <select id="chatEngine" title="分析引擎：SQL 优先（快，推荐）/ 分块续读（兼容老模型）" onchange="saveEngine()">
-                    <option value="sql">引擎：SQL 优先</option>
-                    <option value="rows">引擎：分块续读（兼容）</option>
+                <select id="chatEngine" title="分析方式：全量读取（推荐，AI 直接读全部字段）/ 让模型自己写 SQL（高级）" onchange="saveEngine()">
+                    <option value="rows">读取方式：全量读取（推荐）</option>
+                    <option value="sql">读取方式：模型写 SQL（高级）</option>
                 </select>
-                <span class="ai-hint">（AI 仅读取有数据的业务表）</span>
+                <button class="btn" style="padding:4px 10px; font-size:12px;" onclick="testConn()" title="真实发一次最小对话，验证地址/密钥/模型名">🔌 测试连接</button>
+                <span class="ai-hint">（全字段读取；仅屏蔽密码/密钥类字段）</span>
                 <span class="ctx-usage" id="ctxUsage" title="当前会话上下文占用：消息字符总数（约 1 汉字≈1 字符）">上下文 ≈ 0 字符</span>
                 <span class="spacer"></span>
                 <button class="btn btn-clear" onclick="clearChat()">🗑 清空对话</button>
@@ -425,7 +426,7 @@ function loadEngine() {
     return fetch('/admin/ai/api/settings').then(r => r.json()).then(d => {
         if (!d || !d.ok) return;
         const el = document.getElementById('chatEngine');
-        if (el && d.settings) el.value = d.settings.engine || 'sql';
+        if (el && d.settings) el.value = d.settings.engine || 'rows';
     }).catch(() => {});
 }
 function saveEngine() {
@@ -434,9 +435,27 @@ function saveEngine() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ai_engine: v })
     }).then(r => r.json()).then(d => {
-        if (d && d.ok) addMsg('ai', '<span style="font-size:12px;color:#6b7280;">已切换分析引擎：' +
-            (d.engine === 'rows' ? '分块续读（兼容模式）' : 'SQL 优先') + '，下一条问题生效。</span>');
+        if (d && d.ok) addMsg('ai', '<span style="font-size:12px;color:#6b7280;">已切换读取方式：' +
+            (d.engine === 'rows' ? '全量读取（AI 直接读全部字段，超窗口自动压缩）' : '模型写 SQL（高级）') +
+            '，下一条问题生效。</span>');
     }).catch(() => {});
+}
+function testConn() {
+    const pid = document.getElementById('chatProvider').value;
+    const model = document.getElementById('chatModel').value;
+    if (!pid) { addMsg('ai', '<span class="err">请先选择 AI 服务商。</span>'); return; }
+    addMsg('ai', '<span style="font-size:12px;color:#6b7280;">正在测试连接（真实发一次最小对话）…</span>');
+    fetch('/admin/ai/api/test_connection', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider_id: parseInt(pid), model: model })
+    }).then(r => r.json()).then(d => {
+        if (d && d.ok) {
+            addMsg('ai', '<span style="font-size:12px;color:#15803d;">✅ ' + esc(d.msg || '连接成功') +
+                (d.sample ? '<br>模型回复：' + esc(d.sample) : '') + '</span>');
+        } else {
+            addMsg('ai', '<span class="err">❌ ' + esc((d && d.msg) || '连接失败') + '</span>');
+        }
+    }).catch(e => addMsg('ai', '<span class="err">测试请求失败：' + esc(e) + '</span>'));
 }
 function chatProviderChanged() {
     const id = parseInt(document.getElementById('chatProvider').value);
