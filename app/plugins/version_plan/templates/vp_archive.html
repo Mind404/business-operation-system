@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}历史归档 · 版本规划管理{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('version_plan.vp_css') }}">
+<div class="vp-page-head">
+  <div><h1>🗄️ 历史需求归档</h1><p>v13 旧版「需求与过滤」里的记录，只读保留，不再参与流程。新需求请到「需求工单」登记。</p></div>
+</div>
+{% set active = 'archive' %}
+{% include 'vp_nav.html' with context %}
+
+<div class="vp-card">
+  {% if not available %}
+    <div class="vp-empty">本实例没有旧版需求表（干净安装），无需迁移。</div>
+  {% elif rows %}
+  <div class="vp-table-wrap" style="max-height:64vh">
+    <table class="vp-table">
+      <thead><tr><th>编号</th><th>描述</th><th>客户</th><th>当年过滤结论</th><th>旧状态</th><th>旧版本号</th><th>登记时间</th></tr></thead>
+      <tbody>
+      {% for r in rows %}
+        <tr>
+          <td>{{ r['code'] }}</td>
+          <td>{{ r['description'] }}</td>
+          <td>{{ r['customer_name'] or '-' }}</td>
+          <td>{{ r['filter_result'] or '-' }}</td>
+          <td>{{ r['status'] }}</td>
+          <td>{{ r['version_no'] or '-' }}</td>
+          <td>{{ r['created_at'] or '-' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<div class="vp-empty">旧版需求表为空。</div>{% endif %}
+</div>
+{% endblock %}

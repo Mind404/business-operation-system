@@ -254,3 +254,9 @@
 /* 需求表列宽收敛，保证描述列可读 */
 .vp-table-demands { table-layout: fixed; }
 .vp-table-demands td { overflow-wrap: anywhere; }
+
+/* ---------- v16.0.7.0 精简版补充 ---------- */
+.vp-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.vp-card > summary { list-style: none; }
+.vp-card > summary::-webkit-details-marker { display: none; }
+.vp-tag.t-plan, .vp-tag.t-hold, .vp-tag.t-pool, .vp-tag.t-wait, .vp-tag.t-done, .vp-tag.t-no { font-weight: 600; }

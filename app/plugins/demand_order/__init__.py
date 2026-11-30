@@ -19,7 +19,7 @@ manifest = {
     'icon': '🧾',
     'group': '业务插件',
     'core': False,
-    'version': '16.0.6.0',
+    'version': '16.0.7.0',
     'min_role': 'user',
     'description': '模组开发流程主干：登记→评审初筛出正式单→优先级最终确认→方案+测试计划锁定→任务分解并落 WBS→开发自测→上库审查→构建冒烟→转测→需求方验收确认→入库；详情页内部分页、字段可编辑',
     'endpoint': 'demand_order.index',

@@ -767,11 +767,14 @@ def review(order_id):
     owner = _form('owner', row['owner'])
     db = get_db()
     if result == 'reject':
+        if not note:
+            flash('判「不做」必须填写评审结论（不做的原因），已拦截', 'error')
+            return redirect(url_for('demand_order.detail', order_id=order_id))
         db.execute('UPDATE %s SET status=?, review_result=?, review_note=?, review_mode=?, reviewed_by=?, '
                    'reviewed_at=?, updated_at=? WHERE id=?' % _t(L_ORDERS),
                    (STATUS_CLOSED, 'rejected', note, mode, _my_name(), _now(), _now(), order_id))
         db.commit()
-        _tl(order_id, '评审驳回', note or '评审未通过，需求关闭')
+        _tl(order_id, '评审结论：不做', note)
         log_operation('demand_order', 'review', '需求 #%s 评审驳回' % order_id, operator=_my_name())
         flash('已驳回并关闭该需求', 'success')
         return redirect(url_for('demand_order.detail', order_id=order_id))
@@ -783,7 +786,7 @@ def review(order_id):
                'owner=?, reviewed_by=?, reviewed_at=?, updated_at=? WHERE id=?' % _t(L_ORDERS),
                (no, '待优先级确认', 'passed', note, mode, level, owner, _my_name(), _now(), _now(), order_id))
     db.commit()
-    _tl(order_id, '评审通过', '评审方式：%s；生成工单号 %s；牵头人 %s%s'
+    _tl(order_id, '评审结论：要做', '评审方式：%s；生成工单号 %s；牵头人 %s%s'
         % (mode, no, _display_name(owner), ('；初判方案等级 %s' % level) if level else ''))
     log_operation('demand_order', 'review', '需求 #%s 评审通过，工单 %s' % (order_id, no), operator=_my_name())
     _wf('demand_order.review.passed', business_key=no, title=row['title'], record_id=order_id,
