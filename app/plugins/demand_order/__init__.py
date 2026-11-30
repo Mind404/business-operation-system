@@ -19,7 +19,7 @@ manifest = {
     'icon': '🧾',
     'group': '业务插件',
     'core': False,
-    'version': '16.0.3.0',
+    'version': '16.0.4.0',
     'min_role': 'user',
     'description': '模组开发流程主干：需求登记→评审分流→自动编号工单→方案锁定 L1/L2/L3→任务分解→开发自测→上库审查→构建冒烟→发起转测；详情页内部分页、字段可编辑',
     'endpoint': 'demand_order.index',
@@ -29,6 +29,7 @@ manifest = {
         'demand_order_orders',
         'demand_order_schemes',
         'demand_order_timeline',
+        'demand_order_transfers',
     ],
     'menu': [
         {'name': '需求工单', 'endpoint': 'demand_order.index', 'icon': '🧾'},
@@ -43,6 +44,10 @@ manifest = {
              'context_fields': ['no', 'level', 'locked_by'], 'default_policy': 'notify'},
             {'key': 'demand_order.dev.ready_test', 'label': '开发自测完成，发起转测',
              'context_fields': ['no', 'version_no', 'build_no', 'dev_owner'], 'default_policy': 'notify'},
+            {'key': 'demand_order.test.submitted', 'label': '已发起转测（外部质量系统建单）',
+             'context_fields': ['no', 'version_no', 'campaign_id', 'round_id'], 'default_policy': 'notify'},
+            {'key': 'demand_order.test.passed', 'label': '转测通过，可进入入库',
+             'context_fields': ['no', 'version_no', 'campaign_id'], 'default_policy': 'notify'},
         ],
     },
 }

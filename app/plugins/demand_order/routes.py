@@ -11,6 +11,7 @@
 """
 import csv
 import io
+import os
 import json
 import re
 import sqlite3
@@ -29,6 +30,7 @@ PID = 'demand_order'
 L_ORDERS = 'demand_order_orders'
 L_SCHEMES = 'demand_order_schemes'
 L_TIMELINE = 'demand_order_timeline'
+L_TRANSFERS = 'demand_order_transfers'
 
 SOURCES = ['系统建设需求', '应用投需求', '市场客户需求', '内部改进', '其他']
 PRIORITIES = ['紧急', '高', '中', '低']
@@ -131,6 +133,22 @@ DDL = [
         is_current INTEGER DEFAULT 1,
         locked_by TEXT DEFAULT '',
         locked_at TEXT)'''),
+    (L_TRANSFERS, '''CREATE TABLE IF NOT EXISTS demand_order_transfers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_id INTEGER NOT NULL UNIQUE,
+        campaign_id INTEGER DEFAULT 0,
+        round_id INTEGER DEFAULT 0,
+        campaign_name TEXT DEFAULT '',
+        req_item_id INTEGER DEFAULT 0,
+        point_count INTEGER DEFAULT 0,
+        last_stage INTEGER DEFAULT 0,
+        last_status TEXT DEFAULT '',
+        last_pass_rate TEXT DEFAULT '',
+        last_exec TEXT DEFAULT '',
+        last_conclusion TEXT DEFAULT '',
+        last_sync_at TEXT DEFAULT '',
+        pushed_by TEXT DEFAULT '',
+        created_at TEXT)'''),
     (L_TIMELINE, '''CREATE TABLE IF NOT EXISTS demand_order_timeline (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         order_id INTEGER NOT NULL,
@@ -418,6 +436,7 @@ def detail(order_id):
                            SOURCES=SOURCES, DEMAND_TYPES=DEMAND_TYPES, REVIEW_MODES=REVIEW_MODES,
                            REVIEW_MODE_MAP=REVIEW_MODE_MAP, users=_users(), is_admin=_is_admin(),
                            STATUS_CLOSED=STATUS_CLOSED, today=_today(),
+                           transfer=_transfer_of(order_id), qt_base=QT_BASE_URL,
                            can_close=(_is_admin() or _same_user(_me(), row['owner'])))
 
 
@@ -656,6 +675,225 @@ def close(order_id):
     log_operation('demand_order', 'close', '工单 %s 关闭：%s' % (row['no'] or order_id, reason), operator=_my_name())
     flash('工单已关闭', 'success')
     return redirect(url_for('demand_order.detail', order_id=order_id))
+
+
+# ---------------------------------------------------------------- 外部质量系统对接（v16.0.4.0）
+# 契约来源：质量系统后端源码（routers/auth.py / campaigns.py / quality.py / rounds.py）
+#   POST /api/auth/platform-sso   头 X-Platform-Key，体 {username,display_name,role} → token
+#   POST /api/campaigns           {name,description,target_version,plan_release_date} → {id}
+#   POST /api/campaigns/{id}/iterations  {version_no,name,...} → {id}
+#   POST /api/campaigns/{id}/requirements 必填 priority(高/中/低) req_type(功能/性能)
+#                                   source(新增设计/回归缺陷/基线功能) system_type(移动通信/物联网)
+#                                  module(协议栈/物理层/平台)；编号由系统生成，不能指定
+#   POST /api/campaigns/{id}/test-points  {requirement_id,title,design_method,expected}
+#   GET  /api/rounds/{round_id}    返回 status/stage/pass_rate/exec_total/report_form.conclusion
+# 结论判定：质量系统没有 pass/fail 枚举，只有报告里的自由文本 conclusion，
+#           所以这里不自动判定，拉回状态后由牵头人确认「通过 / 退回」。
+QT_BASE_URL = os.environ.get('QT_BASE_URL', 'http://127.0.0.1:8010').rstrip('/')
+QT_SSO_KEY = os.environ.get('QT_SSO_KEY', 'qt-platform-sso-2026')
+QT_TIMEOUT = float(os.environ.get('QT_TIMEOUT', '10'))
+
+# 下面三组枚举必须与质量系统源码保持一致（改对面就要改这里）
+QT_PRIORITIES = ['高', '中', '低']
+QT_REQ_TYPES = ['功能', '性能']
+QT_SOURCES = ['新增设计', '回归缺陷', '基线功能']
+QT_SYSTEM_TYPES = ['移动通信', '物联网']
+QT_MODULES = ['协议栈', '物理层', '平台']
+QT_PRIORITY_MAP = {'紧急': '高', '高': '高', '中': '中', '低': '低'}
+
+
+def _qt_token():
+    """用平台账号换质量系统 token；失败抛 RuntimeError（调用方负责提示）。"""
+    import requests
+    me = _me()
+    if not me:
+        raise RuntimeError('未登录，无法对接质量系统')
+    role = 'admin' if _is_admin() else 'user'
+    try:
+        r = requests.post(QT_BASE_URL + '/api/auth/platform-sso',
+                          json={'username': me, 'display_name': _my_name(), 'role': role},
+                          headers={'X-Platform-Key': QT_SSO_KEY}, timeout=QT_TIMEOUT)
+    except Exception as e:
+        raise RuntimeError('质量系统不可达（%s）：%s' % (QT_BASE_URL, e.__class__.__name__))
+    if r.status_code != 200:
+        raise RuntimeError('质量系统拒绝免登（%s）：%s' % (r.status_code, (r.text or '')[:120]))
+    return (r.json() or {}).get('token', '')
+
+
+def _qt_call(method, path, token, **kw):
+    import requests
+    kw.setdefault('timeout', QT_TIMEOUT)
+    r = requests.request(method, QT_BASE_URL + path, headers={'Authorization': 'Bearer ' + token}, **kw)
+    if r.status_code >= 400:
+        raise RuntimeError('%s %s → %s %s' % (method, path, r.status_code, (r.text or '')[:160]))
+    try:
+        return r.json()
+    except Exception:
+        return {}
+
+
+def _transfer_of(order_id):
+    _ensure_tables()
+    return get_db().execute('SELECT * FROM %s WHERE order_id=?' % _t(L_TRANSFERS), (order_id,)).fetchone()
+
+
+@blueprint.route('/<int:order_id>/transfer', methods=['GET', 'POST'])
+def transfer(order_id):
+    """发起转测：平台建任务+迭代+需求+测试点，结果记录在 demand_order_transfers。"""
+    _ensure_tables()
+    row = _get(order_id)
+    if row['status'] != '待转测':
+        flash('只有「待转测」的工单才能发起转测（当前：%s）' % row['status'], 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id))
+    if not _can_edit(row):
+        flash('你没有发起转测的权限', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id))
+    if request.method == 'GET':
+        scheme = _current_scheme(order_id)
+        pts = [x.strip() for x in ((scheme['qa_test_points'] if scheme else '') or '').splitlines() if x.strip()]
+        return render_template('do_transfer.html', row=row, scheme=scheme, points=pts,
+                               qt_base=QT_BASE_URL,
+                               qt_priorities=QT_PRIORITIES, qt_req_types=QT_REQ_TYPES,
+                               qt_sources=QT_SOURCES, qt_system_types=QT_SYSTEM_TYPES,
+                               qt_modules=QT_MODULES,
+                               default_priority=QT_PRIORITY_MAP.get(row['priority'], '中'),
+                               default_req_type='性能' if row['demand_type'] == '性能优化' else '功能',
+                               default_source='回归缺陷' if row['demand_type'] == '缺陷修复' else '新增设计')
+
+    version_no = _form('version_no') or (row['version_no'] or '')
+    if not version_no:
+        flash('请填写版本号', 'error')
+        return redirect(url_for('demand_order.transfer', order_id=order_id))
+    priority = _form('qt_priority')
+    req_type = _form('qt_req_type')
+    source = _form('qt_source')
+    system_type = _form('qt_system_type')
+    module = _form('qt_module')
+    for label, val, allowed in (('优先级', priority, QT_PRIORITIES),
+                                ('需求类型', req_type, QT_REQ_TYPES),
+                                ('需求类别', source, QT_SOURCES),
+                                ('体制类型', system_type, QT_SYSTEM_TYPES),
+                                ('所属模块', module, QT_MODULES)):
+        if val not in allowed:
+            flash('%s 必须从下拉选项中选择（不替你猜）' % label, 'error')
+            return redirect(url_for('demand_order.transfer', order_id=order_id))
+
+    scheme = _current_scheme(order_id)
+    points = [x.strip() for x in ((scheme['qa_test_points'] if scheme else '') or '').splitlines() if x.strip()]
+    try:
+        token = _qt_token()
+        campaign = _qt_call('POST', '/api/campaigns', token, json={
+            'name': '%s %s' % (row['no'] or ('D%d' % order_id), row['title']),
+            'description': (row['description'] or '')[:2000],
+            'target_version': version_no,
+            'plan_release_date': (scheme['test_date'] if scheme else '') or '',
+        })
+        cid = campaign.get('id')
+        it = _qt_call('POST', '/api/campaigns/%s/iterations' % cid, token,
+                      json={'version_no': version_no,
+                            'name': '%s %s' % (row['no'] or '', version_no)})
+        rid = it.get('id')
+        req = _qt_call('POST', '/api/campaigns/%s/requirements' % cid, token, json={
+            'title': row['title'], 'description': row['description'] or '',
+            'priority': priority, 'req_type': req_type, 'source': source,
+            'system_type': system_type, 'module': module,
+            'developer': _display_name(row['dev_owner']),
+            'tester': '', 'acceptance': row['acceptance'] or '',
+        })
+        req_id = req.get('id')
+        pc = 0
+        for title in points[:50]:
+            try:
+                _qt_call('POST', '/api/campaigns/%s/test-points' % cid, token,
+                         json={'requirement_id': req_id, 'title': title,
+                               'design_method': '', 'expected': ''})
+                pc += 1
+            except Exception:
+                continue  # 单个测试点失败不阻断整体转测
+    except RuntimeError as e:
+        flash('发起转测失败：%s（平台侧未做任何变更）' % e, 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id))
+
+    db = get_db()
+    now = _now()
+    db.execute('INSERT OR REPLACE INTO %s (order_id,campaign_id,round_id,campaign_name,req_item_id,'
+               'point_count,pushed_by,created_at) VALUES (?,?,?,?,?,?,?,?)' % _t(L_TRANSFERS),
+               (order_id, cid, rid, campaign.get('name') or '', req_id, pc, _my_name(), now))
+    db.execute('UPDATE %s SET status=?, version_no=?, updated_at=? WHERE id=?' % _t(L_ORDERS),
+               ('转测中', version_no, now, order_id))
+    db.commit()
+    _tl(order_id, '发起转测', '质量系统任务 #%s / 迭代 #%s，版本 %s，推送测试点 %d 条'
+        % (cid, rid, version_no, pc))
+    log_operation('demand_order', 'transfer', '工单 %s 发起转测' % (row['no'] or order_id), operator=_my_name())
+    _wf('demand_order.test.submitted', business_key=row['no'] or 'D%d' % order_id, title=row['title'],
+        record_id=order_id, context={'no': row['no'], 'version_no': version_no,
+                                     'campaign_id': cid, 'round_id': rid})
+    flash('已发起转测：质量系统任务 #%s，版本 %s，测试点 %d 条' % (cid, version_no, pc), 'success')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+
+
+@blueprint.route('/<int:order_id>/transfer/sync', methods=['POST'])
+def transfer_sync(order_id):
+    """拉取质量系统当前状态与报告结论（只读，不改平台状态）。"""
+    _ensure_tables()
+    row = _get(order_id)
+    tr = _transfer_of(order_id)
+    if not tr or not tr['round_id']:
+        flash('这张工单还没有发起过转测', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+    try:
+        token = _qt_token()
+        d = _qt_call('GET', '/api/rounds/%s' % tr['round_id'], token)
+    except RuntimeError as e:
+        flash('拉取失败：%s' % e, 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+    report = (d.get('report_form') or {})
+    db = get_db()
+    db.execute('UPDATE %s SET last_stage=?, last_status=?, last_pass_rate=?, last_exec=?, '
+               'last_conclusion=?, last_sync_at=? WHERE order_id=?' % _t(L_TRANSFERS),
+               (int(d.get('stage') or 0), d.get('status') or '',
+                str(d.get('pass_rate') or ''), str(d.get('execution_count') or ''),
+                (report.get('conclusion') or '')[:2000], _now(), order_id))
+    db.commit()
+    _tl(order_id, '同步转测状态', '质量系统：%s / 阶段 %s / 通过率 %s'
+        % (d.get('status') or '—', d.get('stage'), d.get('pass_rate')))
+    flash('已同步：%s，阶段 %s' % (d.get('status') or '—', d.get('stage')), 'success')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+
+
+@blueprint.route('/<int:order_id>/transfer/confirm', methods=['POST'])
+def transfer_confirm(order_id):
+    """人工确认转测结论。质量系统只给自由文本结论，无法机器判定，故必须人确认。"""
+    _ensure_tables()
+    row = _get(order_id)
+    tr = _transfer_of(order_id)
+    if row['status'] != '转测中' or not tr:
+        flash('只有「转测中」的工单才能确认结论', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+    if not _can_edit(row):
+        flash('你没有确认转测结论的权限', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+    result = _form('result')
+    note = _form('confirm_note')
+    if result not in ('pass', 'reject'):
+        flash('请选择通过或退回', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+    target = '转测通过' if result == 'pass' else '开发中'
+    db = get_db()
+    db.execute('UPDATE %s SET status=?, updated_at=? WHERE id=?' % _t(L_ORDERS),
+               (target, _now(), order_id))
+    db.commit()
+    _tl(order_id, '转测通过' if result == 'pass' else '转测退回',
+        note or ('质量系统状态：%s' % (tr['last_status'] or '—')))
+    log_operation('demand_order', 'transfer_confirm',
+                  '工单 %s 转测%s' % (row['no'] or order_id, '通过' if result == 'pass' else '退回'),
+                  operator=_my_name())
+    if result == 'pass':
+        _wf('demand_order.test.passed', business_key=row['no'] or 'D%d' % order_id, title=row['title'],
+            record_id=order_id, context={'no': row['no'], 'version_no': row['version_no'],
+                                         'campaign_id': tr['campaign_id']})
+    flash('已标记转测%s' % ('通过' if result == 'pass' else '退回开发'), 'success')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
 
 
 # ---------------------------------------------------------------- 我的 / 导出

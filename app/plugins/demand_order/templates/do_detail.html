@@ -283,9 +283,40 @@
     </div>
     {% elif row['status'] in ('待转测', '转测中', '转测通过') %}
     <div class="do-card" style="border-color:#bae6fd;background:#f8fdff">
-      <h2>已交外部质量系统</h2>
-      <p class="do-muted" style="margin:-4px 0 8px">平台侧到此为止：{{ row['version_no'] or '版本待填' }} 的转测由质量系统接收、执行、判定，结论回写后再推进入库。</p>
-      <a class="do-btn" href="/quality_testing/standalone" target="_blank" rel="noopener">打开质量测试系统（新窗口）</a>
+      <h2>外部质量系统</h2>
+      {% if transfer %}
+      <p class="do-muted" style="margin:-4px 0 10px">质量系统任务 #{{ transfer['campaign_id'] }} / 迭代 #{{ transfer['round_id'] }}
+        {% if transfer['point_count'] %}· 已推送测试点 {{ transfer['point_count'] }} 条{% endif %}
+        {% if transfer['last_sync_at'] %}· 最近同步 {{ transfer['last_sync_at'] }}{% endif %}</p>
+      <div class="do-grid">
+        <div class="do-field"><label class="do-label">质量系统状态</label><div class="do-readonly">{{ transfer['last_status'] or '未同步' }}{% if transfer['last_stage'] %}（阶段 {{ transfer['last_stage'] }}/5）{% endif %}</div></div>
+        <div class="do-field"><label class="do-label">执行 / 通过率</label><div class="do-readonly">{{ transfer['last_exec'] or '—' }} 条 / {{ transfer['last_pass_rate'] or '—' }}%</div></div>
+        <div class="do-field do-span2"><label class="do-label">报告结论（自由文本）</label><div class="do-readonly">{{ transfer['last_conclusion'] or '未同步' }}</div></div>
+      </div>
+      <div class="do-actions" style="display:flex;gap:8px;flex-wrap:wrap">
+        <a class="do-btn" href="/quality_testing/standalone" target="_blank" rel="noopener">打开质量测试系统</a>
+        <form method="post" action="{{ url_for('demand_order.transfer_sync', order_id=row['id']) }}" style="margin:0">
+          <button class="do-btn" type="submit">同步状态</button>
+        </form>
+      </div>
+      {% if row['status'] == '转测中' and can_edit %}
+      <form method="post" action="{{ url_for('demand_order.transfer_confirm', order_id=row['id']) }}" style="margin-top:14px;border-top:1px dashed #bae6fd;padding-top:12px">
+        <label class="do-label">人工确认结论（质量系统只给自由文本，平台不替你判定）</label>
+        <textarea class="do-textarea" name="confirm_note" style="min-height:56px" placeholder="如：测试报告结论「通过」，遗留 2 个低优先级缺陷"></textarea>
+        <div class="do-actions" style="display:flex;gap:8px">
+          <button class="do-btn primary" type="submit" name="result" value="pass">转测通过</button>
+          <button class="do-btn" type="submit" name="result" value="reject">退回开发</button>
+        </div>
+      </form>
+      {% endif %}
+      {% if row['status'] == '待转测' %}
+      <p class="do-muted" style="margin:-4px 0 10px">版本 {{ row['version_no'] or '待填' }} 已具备转测条件。发起后平台会在质量系统建任务+迭代+需求，并推送方案里的质量测试点。</p>
+      {% if can_edit %}
+      <a class="do-btn primary" href="{{ url_for('demand_order.transfer', order_id=row['id']) }}">发起转测</a>
+      {% else %}
+      <p class="do-muted">当前状态需由牵头人或管理员发起转测。</p>
+      {% endif %}
+      {% endif %}
     </div>
     {% endif %}
 
@@ -321,6 +352,7 @@
       </div>
       {% if can_edit %}<div class="do-actions"><button class="do-btn primary" type="submit">保存开发记录</button></div>{% endif %}
     </form>
+    {% endif %}
 
   {% elif tab == 'timeline' %}
     <div class="do-card">

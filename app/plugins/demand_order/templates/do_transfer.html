@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}发起转测 · 需求工单{% endblock %}
+{% block content %}
+{% include 'do_css.html' %}
+<div class="do-wrap">
+  <div class="do-head">
+    <div>
+      <h1>发起转测</h1>
+      <p>{{ row['no'] or '未编号' }} · {{ row['title'] }} · 版本 {{ row['version_no'] or '—' }}</p>
+    </div>
+    <a class="do-btn" href="{{ url_for('demand_order.detail', order_id=row['id'], tab='dev') }}">返回工单</a>
+  </div>
+
+  <form method="post" class="do-card">
+    <h2>1. 基本信息</h2>
+    <p class="do-muted" style="margin:-6px 0 12px">质量系统在 {{ qt_base }}。提交后会建一个测试任务、一个迭代版本、一条需求，并把方案里的质量测试点逐条建成测试点。</p>
+    <div class="do-grid">
+      <div class="do-field">
+        <label class="do-label">版本号 *</label>
+        <input class="do-input" name="version_no" required value="{{ row['version_no'] }}" placeholder="如 V3.2.1">
+      </div>
+      <div class="do-field">
+        <label class="do-label">测试任务名</label>
+        <input class="do-input" readonly value="{{ row['no'] }} {{ row['title'] }}">
+      </div>
+      <div class="do-field">
+        <label class="do-label">计划发布日期</label>
+        <input class="do-input" readonly value="{{ (scheme['test_date'] if scheme else '') or '未填' }}">
+      </div>
+    </div>
+
+    <h2 style="margin-top:18px">2. 需求字段映射</h2>
+    <p class="do-muted" style="margin:-6px 0 12px">质量系统的需求接口只接受固定枚举。优先级、需求类型、需求类别按流程习惯给了默认值，可改；<b>体制类型和所属模块没有可靠依据，必须由你选</b>。</p>
+    <div class="do-grid">
+      <div class="do-field">
+        <label class="do-label">需求优先级 *</label>
+        <select class="do-select" name="qt_priority" required>
+          {% for p in qt_priorities %}<option value="{{ p }}" {{ 'selected' if p==default_priority }}>{{ p }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="do-field">
+        <label class="do-label">需求类型 *</label>
+        <select class="do-select" name="qt_req_type" required>
+          {% for p in qt_req_types %}<option value="{{ p }}" {{ 'selected' if p==default_req_type }}>{{ p }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="do-field">
+        <label class="do-label">需求类别 *</label>
+        <select class="do-select" name="qt_source" required>
+          {% for p in qt_sources %}<option value="{{ p }}" {{ 'selected' if p==default_source }}>{{ p }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="do-field">
+        <label class="do-label">体制类型 *（无默认，需手选）</label>
+        <select class="do-select" name="qt_system_type" required>
+          <option value="">请选择</option>
+          {% for p in qt_system_types %}<option value="{{ p }}">{{ p }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="do-field">
+        <label class="do-label">所属模块 *（无默认，需手选）</label>
+        <select class="do-select" name="qt_module" required>
+          <option value="">请选择</option>
+          {% for p in qt_modules %}<option value="{{ p }}">{{ p }}</option>{% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <h2 style="margin-top:18px">3. 将要推送的质量测试点（{{ points|length }} 条）</h2>
+    {% if points %}
+    <pre style="margin:0;padding:12px;background:#f8fafc;border:1px solid #e5e7eb;border-radius:8px;font-size:13px;white-space:pre-wrap">{{ points|join('\n') }}</pre>
+    {% else %}
+    <p class="do-muted">方案里没有填质量测试点，本次只建任务和需求；测试点可到质量系统里再补。</p>
+    {% endif %}
+
+    <div class="do-actions"><button class="do-btn primary" type="submit">确认发起转测</button></div>
+  </form>
+</div>
+{% endblock %}
