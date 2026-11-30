@@ -317,6 +317,13 @@
       <p class="do-muted">当前状态需由牵头人或管理员发起转测。</p>
       {% endif %}
       {% endif %}
+      {% if row['status'] == '转测通过' and can_edit %}
+      <form method="post" action="{{ url_for('demand_order.stock_in', order_id=row['id']) }}" style="margin-top:14px;border-top:1px dashed #bae6fd;padding-top:12px">
+        <label class="do-label">入库说明</label>
+        <textarea class="do-textarea" name="stock_note" style="min-height:56px" placeholder="如：V3.2.1 已归档，发布包与测试报告见质量系统"></textarea>
+        <div class="do-actions"><button class="do-btn primary" type="submit">申请入库</button></div>
+      </form>
+      {% endif %}
     </div>
     {% endif %}
 

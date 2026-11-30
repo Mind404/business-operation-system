@@ -293,6 +293,74 @@ def _wf(event_key, **kw):
             pass
 
 
+def _wf_gate(action_key, row, event_key):
+    """发起受控动作前的审批门禁检查（与插件内的评审并行，不强制先后）。
+
+    语义（按用户口径）：
+      - 已配规则且审批实例还没走完 → 拦住，提示卡在哪个节点；
+      - 审批实例已完成 → 放行，并拿到一次性放行条；
+      - 没配规则、也没有审批实例 → 放行：流程节点本身走通即视为评审无意见；
+      - 驳回/退回/撤回 → 拦住，要求改后重新发起。
+    返回 (allowed: bool, reason: str, token: str)
+    """
+    con = None
+    try:
+        import sqlite3
+        import workflow_engine as wf
+        from flask import current_app
+        con = sqlite3.connect(current_app.config['DATABASE'], timeout=5.0)
+        con.row_factory = sqlite3.Row
+        wf.init_tables(con)
+        res = wf.gate_check(con, PID, action_key,
+                            event_key=event_key, record_type='demand_order',
+                            record_id=str(row['id']), business_key=str(row['no'] or ''),
+                            ttl_minutes=30, issued_by_name=_my_name())
+        code = str(res.get('code') or '')
+        if code == 'allowed':
+            return True, str(res.get('reason') or '审批已通过'), str(res.get('token') or '')
+        if code == 'no_instance':
+            # 没配审批规则：评审与流程并行，节点走通即视为无意见
+            return True, '未配置审批，按流程节点放行', ''
+        return False, str(res.get('reason') or ('审批状态：%s' % code)), ''
+    except Exception as e:
+        # 引擎不可用时不能把业务锁死；记录后放行
+        try:
+            from flask import current_app
+            current_app.logger.warning('demand_order 门禁检查失败，按放行处理：%s', e)
+        except Exception:
+            pass
+        return True, '门禁不可用，按放行处理', ''
+    finally:
+        try:
+            if con is not None:
+                con.close()
+        except Exception:
+            pass
+
+
+def _wf_gate_consume(token, ok, detail=''):
+    if not token:
+        return
+    con = None
+    try:
+        import sqlite3
+        import workflow_engine as wf
+        from flask import current_app
+        con = sqlite3.connect(current_app.config['DATABASE'], timeout=5.0)
+        con.row_factory = sqlite3.Row
+        wf.init_tables(con)
+        wf.gate_consume(con, token, result='succeeded' if ok else 'failed',
+                        detail=detail, operator_name=_my_name())
+    except Exception:
+        pass
+    finally:
+        try:
+            if con is not None:
+                con.close()
+        except Exception:
+            pass
+
+
 def _next_no():
     """DO-YYYYMMDD-NNN，同日流水。"""
     prefix = 'DO-%s-' % datetime.now().strftime('%Y%m%d')
@@ -748,6 +816,9 @@ def transfer(order_id):
     if not _can_edit(row):
         flash('你没有发起转测的权限', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id))
+    if _transfer_of(order_id):
+        flash('这张工单已经发起过转测，如需重测请先退回开发再重新发起', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
     if request.method == 'GET':
         scheme = _current_scheme(order_id)
         pts = [x.strip() for x in ((scheme['qa_test_points'] if scheme else '') or '').splitlines() if x.strip()]
@@ -771,12 +842,19 @@ def transfer(order_id):
     module = _form('qt_module')
     for label, val, allowed in (('优先级', priority, QT_PRIORITIES),
                                 ('需求类型', req_type, QT_REQ_TYPES),
-                                ('需求类别', source, QT_SOURCES),
-                                ('体制类型', system_type, QT_SYSTEM_TYPES),
-                                ('所属模块', module, QT_MODULES)):
+                                ('需求类别', source, QT_SOURCES)):
         if val not in allowed:
-            flash('%s 必须从下拉选项中选择（不替你猜）' % label, 'error')
+            flash('%s 必须从下拉选项中选择' % label, 'error')
             return redirect(url_for('demand_order.transfer', order_id=order_id))
+    # 体制类型 / 所属模块 按业务要求改为自由文本（必填），不再限定枚举
+    if not system_type or not module:
+        flash('体制类型、所属模块必须填写', 'error')
+        return redirect(url_for('demand_order.transfer', order_id=order_id))
+
+    allowed, reason, gate_token = _wf_gate('demand_order.test.submit', row, 'demand_order.dev.ready_test')
+    if not allowed:
+        flash('发起转测被审批拦住：%s' % reason, 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
 
     scheme = _current_scheme(order_id)
     points = [x.strip() for x in ((scheme['qa_test_points'] if scheme else '') or '').splitlines() if x.strip()]
@@ -811,6 +889,7 @@ def transfer(order_id):
             except Exception:
                 continue  # 单个测试点失败不阻断整体转测
     except RuntimeError as e:
+        _wf_gate_consume(gate_token, False, str(e))
         flash('发起转测失败：%s（平台侧未做任何变更）' % e, 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id))
 
@@ -822,6 +901,7 @@ def transfer(order_id):
     db.execute('UPDATE %s SET status=?, version_no=?, updated_at=? WHERE id=?' % _t(L_ORDERS),
                ('转测中', version_no, now, order_id))
     db.commit()
+    _wf_gate_consume(gate_token, True, '质量系统任务 #%s' % cid)
     _tl(order_id, '发起转测', '质量系统任务 #%s / 迭代 #%s，版本 %s，推送测试点 %d 条'
         % (cid, rid, version_no, pc))
     log_operation('demand_order', 'transfer', '工单 %s 发起转测' % (row['no'] or order_id), operator=_my_name())
@@ -829,6 +909,40 @@ def transfer(order_id):
         record_id=order_id, context={'no': row['no'], 'version_no': version_no,
                                      'campaign_id': cid, 'round_id': rid})
     flash('已发起转测：质量系统任务 #%s，版本 %s，测试点 %d 条' % (cid, version_no, pc), 'success')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+
+
+@blueprint.route('/<int:order_id>/stock_in', methods=['POST'])
+def stock_in(order_id):
+    """转测通过 → 申请入库。先过审批门禁（与评审并行），再落状态。
+
+    字段刻意只用已有的：版本号、构建号、一句入库说明；
+    没有库位/接收人/包路径这类业务字段，避免替业务方瞎定。
+    """
+    _ensure_tables()
+    row = _get(order_id)
+    if row['status'] != '转测通过':
+        flash('只有「转测通过」的工单才能申请入库（当前：%s）' % row['status'], 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+    if not _can_edit(row):
+        flash('你没有申请入库的权限', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+    note = _form('stock_note')
+    allowed, reason, gate_token = _wf_gate('demand_order.stock.in', row, 'demand_order.test.passed')
+    if not allowed:
+        flash('入库被审批拦住：%s' % reason, 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+    db = get_db()
+    db.execute('UPDATE %s SET status=?, updated_at=? WHERE id=?' % _t(L_ORDERS),
+               ('已入库', _now(), order_id))
+    db.commit()
+    _wf_gate_consume(gate_token, True, '工单 %s 入库' % (row['no'] or order_id))
+    _tl(order_id, '入库', note or ('版本 %s / 构建 %s' % (row['version_no'] or '—', row['build_no'] or '—')))
+    log_operation('demand_order', 'stock_in', '工单 %s 入库' % (row['no'] or order_id), operator=_my_name())
+    _wf('demand_order.stock.in', business_key=row['no'] or 'D%d' % order_id, title=row['title'],
+        record_id=order_id, context={'no': row['no'], 'version_no': row['version_no'],
+                                     'build_no': row['build_no']})
+    flash('已入库', 'success')
     return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
 
 

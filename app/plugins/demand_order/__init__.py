@@ -48,6 +48,8 @@ manifest = {
              'context_fields': ['no', 'version_no', 'campaign_id', 'round_id'], 'default_policy': 'notify'},
             {'key': 'demand_order.test.passed', 'label': '转测通过，可进入入库',
              'context_fields': ['no', 'version_no', 'campaign_id'], 'default_policy': 'notify'},
+            {'key': 'demand_order.stock.in', 'label': '版本入库',
+             'context_fields': ['no', 'version_no', 'build_no'], 'default_policy': 'notify'},
         ],
     },
 }

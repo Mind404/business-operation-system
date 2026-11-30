@@ -30,7 +30,7 @@
     </div>
 
     <h2 style="margin-top:18px">2. 需求字段映射</h2>
-    <p class="do-muted" style="margin:-6px 0 12px">质量系统的需求接口只接受固定枚举。优先级、需求类型、需求类别按流程习惯给了默认值，可改；<b>体制类型和所属模块没有可靠依据，必须由你选</b>。</p>
+    <p class="do-muted" style="margin:-6px 0 12px">优先级、需求类型、需求类别是质量系统的固定枚举，给了默认值可改；体制类型和所属模块已按你的要求改成自由文本，必填。</p>
     <div class="do-grid">
       <div class="do-field">
         <label class="do-label">需求优先级 *</label>
@@ -51,18 +51,12 @@
         </select>
       </div>
       <div class="do-field">
-        <label class="do-label">体制类型 *（无默认，需手选）</label>
-        <select class="do-select" name="qt_system_type" required>
-          <option value="">请选择</option>
-          {% for p in qt_system_types %}<option value="{{ p }}">{{ p }}</option>{% endfor %}
-        </select>
+        <label class="do-label">体制类型 *（自由填写）</label>
+        <input class="do-input" name="qt_system_type" required maxlength="50" placeholder="如 移动通信 / 物联网 / NB-IoT">
       </div>
       <div class="do-field">
-        <label class="do-label">所属模块 *（无默认，需手选）</label>
-        <select class="do-select" name="qt_module" required>
-          <option value="">请选择</option>
-          {% for p in qt_modules %}<option value="{{ p }}">{{ p }}</option>{% endfor %}
-        </select>
+        <label class="do-label">所属模块 *（自由填写）</label>
+        <input class="do-input" name="qt_module" required maxlength="50" placeholder="如 协议栈 / 物理层 / 平台 / 驱动">
       </div>
     </div>
 
