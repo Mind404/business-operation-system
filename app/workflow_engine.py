@@ -475,8 +475,14 @@ def init_tables(db=None, force=False):
                 if name not in cols:
                     con.execute('ALTER TABLE wf_tasks ADD COLUMN %s %s' % (name, ddl))
             inst_cols = {r[1] for r in con.execute('PRAGMA table_info(wf_instances)').fetchall()}
-            if 'event_key' not in inst_cols:
-                con.execute("ALTER TABLE wf_instances ADD COLUMN event_key TEXT DEFAULT ''")
+            for name, ddl in (
+                ('event_key', "TEXT DEFAULT ''"),
+                ('rule_id', 'INTEGER DEFAULT 0'),
+                ('rule_name', "TEXT DEFAULT ''"),
+                ('rule_conditions', "TEXT DEFAULT ''"),
+            ):
+                if name not in inst_cols:
+                    con.execute('ALTER TABLE wf_instances ADD COLUMN %s %s' % (name, ddl))
             con.commit()
         except Exception as e:
             print('[workflow] v13.9 字段补齐失败：%s' % e)

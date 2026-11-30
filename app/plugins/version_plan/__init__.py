@@ -27,7 +27,7 @@ manifest = {
     'icon': '🗺️',
     'group': '业务插件',
     'core': False,
-    'version': '16.0.7.0',
+    'version': '16.0.8.0',
     'min_role': 'user',
     'description': '版本层：建版本→从需求工单里挑已过评审的需求排期→冻结→开发/测试→发布说明→客户矩阵；需求登记与「做不做」评审在需求工单',
     'endpoint': 'version_plan.index',

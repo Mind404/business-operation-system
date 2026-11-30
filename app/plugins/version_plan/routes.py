@@ -150,7 +150,9 @@ def _my_name():
 
 
 def _is_admin():
-    return (session.get('role') or '') in ('admin', 'platform_admin')
+    # 平台登录写的是 session['user_role']；老代码读 session['role'] 导致永远判成非管理员，
+    # 已发布版本改不了元数据、已冻结版本也解不了冻。两个都认，兼容外来登录态。
+    return (session.get('user_role') or session.get('role') or '') in ('admin', 'platform_admin')
 
 
 def _form(key, default=''):
@@ -191,9 +193,12 @@ def _orders(where='', params=()):
 
 
 def _orders_of_version(version_no, product_code=''):
-    # 版本号是排期的唯一归属键：不再用产品编号二次过滤，
-    # 否则工单里的产品写法（如 NB-01）与版本上的产品编号（如 NB）不一致时，
-    # 会出现「已排期但页面看不到」的静默丢单。
+    # 排期归属 = 产品 + 版本号（v16.0.7.1 按确认后的口径改）。
+    # 工单上的 version_product 为空时按旧数据兼容：只按版本号匹配。
+    if product_code:
+        return _orders("WHERE COALESCE(version_no,'')=? AND "
+                       "(COALESCE(version_product,'')='' OR version_product=?) ORDER BY id",
+                       (version_no or '', product_code))
     return _orders("WHERE COALESCE(version_no,'')=? ORDER BY id", (version_no or '',))
 
 
@@ -203,13 +208,13 @@ def _unplanned(limit=0):
     return rows[:limit] if limit else rows
 
 
-def _set_order_version(order_id, version_no):
+def _set_order_version(order_id, version_no, product_code=''):
     con = _orders_db()
     if con is None:
         return False
     try:
-        con.execute('UPDATE demand_order_orders SET version_no=?, updated_at=? WHERE id=?',
-                    (version_no, datetime.now().strftime('%Y-%m-%d %H:%M:%S'), order_id))
+        con.execute('UPDATE demand_order_orders SET version_no=?, version_product=?, updated_at=? WHERE id=?',
+                    (version_no, product_code or '', datetime.now().strftime('%Y-%m-%d %H:%M:%S'), order_id))
         con.commit()
         return True
     except Exception:
@@ -234,10 +239,21 @@ def _customers():
     return [dict(r) for r in get_db().execute('SELECT * FROM %s ORDER BY name' % _t(L_CUSTOMERS)).fetchall()]
 
 
-def _get_version(no):
-    row = get_db().execute('SELECT * FROM %s WHERE version_no=? ORDER BY id DESC LIMIT 1'
-                           % _t(L_VERSIONS), (no,)).fetchone()
+def _get_version(no, product=None):
+    # 版本号不再全局唯一：同一版本号可以出现在不同产品下（如 NB 的 3.2.1 与 NB2 的 3.2.1），
+    # 所以必须带产品编号定位；没带时优先取产品为空/最早建的那条，避免被后建的同名版本顶掉。
+    db = get_db()
+    if product:
+        row = db.execute('SELECT * FROM %s WHERE version_no=? AND COALESCE(product_code,"")=? '
+                         'ORDER BY id LIMIT 1' % _t(L_VERSIONS), (no, product)).fetchone()
+    else:
+        row = db.execute('SELECT * FROM %s WHERE version_no=? ORDER BY (COALESCE(product_code,"")<>"") , id '
+                         'LIMIT 1' % _t(L_VERSIONS), (no,)).fetchone()
     return dict(row) if row else None
+
+
+def _ver_product():
+    return (request.values.get('product') or '').strip()
 
 
 def _release_of(version_no, product_code=''):
@@ -323,7 +339,7 @@ def version_new():
 def version_detail(no):
     _ensure()
     db = get_db()
-    v = _get_version(no)
+    v = _get_version(no, _ver_product() or None)
     if not v:
         flash('版本不存在：%s' % no, 'error')
         return redirect(url_for('version_plan.versions'))
@@ -359,7 +375,7 @@ def version_detail(no):
 @blueprint.route('/version_plan/versions/<no>/demand/add', methods=['POST'])
 def version_add_demand(no):
     _ensure()
-    v = _get_version(no)
+    v = _get_version(no, _ver_product() or None)
     if not v:
         flash('版本不存在', 'error')
         return redirect(url_for('version_plan.versions'))
@@ -370,10 +386,10 @@ def version_add_demand(no):
     if not oid:
         flash('请选择要纳入的需求', 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
-    if not _set_order_version(oid, no):
+    if not _set_order_version(oid, no, v['product_code'] or ''):
         flash('排期失败：写需求工单库失败，请稍后重试', 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
-    _log('version', no, '需求纳入版本', '工单 #%s' % oid)
+    _log('version', no, '需求纳入版本', '工单 #%s · 产品 %s' % (oid, v['product_code'] or '未填'))
     flash('已纳入本版本', 'success')
     return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
 
@@ -381,7 +397,7 @@ def version_add_demand(no):
 @blueprint.route('/version_plan/versions/<no>/demand/remove', methods=['POST'])
 def version_remove_demand(no):
     _ensure()
-    v = _get_version(no)
+    v = _get_version(no, _ver_product() or None)
     if not v:
         flash('版本不存在', 'error')
         return redirect(url_for('version_plan.versions'))
@@ -389,10 +405,10 @@ def version_remove_demand(no):
         flash('版本已%s，需求构成锁定，不能移出（需调整请先回退到规划中）' % v['status'], 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     oid = request.form.get('order_id', type=int)
-    if oid and not _set_order_version(oid, ''):
+    if oid and not _set_order_version(oid, '', ''):
         flash('移出失败：写需求工单库失败', 'error')
     else:
-        _log('version', no, '需求移出版本', '工单 #%s' % oid)
+        _log('version', no, '需求移出版本', '工单 #%s · 产品 %s' % (oid, v['product_code'] or '未填'))
         flash('已移出本版本', 'success')
     return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
 
@@ -400,7 +416,7 @@ def version_remove_demand(no):
 @blueprint.route('/version_plan/versions/<no>/status', methods=['POST'])
 def version_status(no):
     _ensure()
-    v = _get_version(no)
+    v = _get_version(no, _ver_product() or None)
     if not v:
         flash('版本不存在', 'error')
         return redirect(url_for('version_plan.versions'))
@@ -437,7 +453,7 @@ def version_status(no):
 @blueprint.route('/version_plan/versions/<no>/unfreeze', methods=['POST'])
 def version_unfreeze(no):
     _ensure()
-    v = _get_version(no)
+    v = _get_version(no, _ver_product() or None)
     if not v or not _is_admin():
         flash('只有管理员可以强制解冻', 'error')
         return redirect(url_for('version_plan.versions'))
@@ -459,7 +475,7 @@ def version_unfreeze(no):
 @blueprint.route('/version_plan/versions/<no>/release', methods=['POST'])
 def version_release(no):
     _ensure()
-    v = _get_version(no)
+    v = _get_version(no, _ver_product() or None)
     if not v:
         flash('版本不存在', 'error')
         return redirect(url_for('version_plan.versions'))
@@ -483,7 +499,7 @@ def version_release(no):
 @blueprint.route('/version_plan/versions/<no>/release.md')
 def version_release_md(no):
     _ensure()
-    v = _get_version(no)
+    v = _get_version(no, _ver_product() or None)
     if not v:
         return Response('版本不存在', mimetype='text/plain; charset=utf-8')
     rel = _release_of(no, v['product_code'] or '') or {}

@@ -77,7 +77,7 @@
           <td>{{ v['freeze_date'] or '-' }}</td>
           <td>{{ v['test_date'] or '-' }}</td>
           <td>{{ v['release_date'] or '-' }}</td>
-          <td><a class="vp-btn vp-btn-sm" href="{{ url_for('version_plan.version_detail', no=v['version_no']) }}">打开</a></td>
+          <td><a class="vp-btn vp-btn-sm" href="{{ url_for('version_plan.version_detail', no=v['version_no'], product=v['product_code']) }}">打开</a></td>
         </tr>
       {% endfor %}
       </tbody>

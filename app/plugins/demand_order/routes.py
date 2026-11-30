@@ -127,6 +127,11 @@ DDL = [
         stock_receiver TEXT DEFAULT '',
         package_path TEXT DEFAULT '',
         stock_at TEXT DEFAULT '',
+        out_receiver TEXT DEFAULT '',
+        out_destination TEXT DEFAULT '',
+        out_note TEXT DEFAULT '',
+        out_at TEXT DEFAULT '',
+        version_product TEXT DEFAULT '',
         close_reason TEXT DEFAULT '',
         created_by TEXT DEFAULT '',
         created_at TEXT,
@@ -208,7 +213,12 @@ _NEW_COLUMNS = {
                ('stock_location', "TEXT DEFAULT ''"),
                ('stock_receiver', "TEXT DEFAULT ''"),
                ('package_path', "TEXT DEFAULT ''"),
-               ('stock_at', "TEXT DEFAULT ''")],
+               ('stock_at', "TEXT DEFAULT ''"),
+               ('out_receiver', "TEXT DEFAULT ''"),
+               ('out_destination', "TEXT DEFAULT ''"),
+               ('out_note', "TEXT DEFAULT ''"),
+               ('out_at', "TEXT DEFAULT ''"),
+               ('version_product', "TEXT DEFAULT ''")],
     L_SCHEMES: [('test_scope', "TEXT DEFAULT ''"),
                 ('test_plan_note', "TEXT DEFAULT ''")],
     L_TRANSFERS: [('superseded', 'INTEGER DEFAULT 0')],
@@ -1282,6 +1292,48 @@ def stock_in(order_id):
                                      'build_no': row['build_no'], 'stock_location': location,
                                      'stock_receiver': receiver})
     flash('已入库', 'success')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+
+
+@blueprint.route('/<int:order_id>/stock_out', methods=['POST'])
+def stock_out(order_id):
+    """已入库 → 申请出库。出库本身也要审批：门禁走 demand_order.stock.out 事件。
+
+    口径与入库一致：配了规则且实例在跑就拦；没配规则按「节点走通即无意见」放行。
+    """
+    _ensure_tables()
+    row = _get(order_id)
+    if row['status'] != '已入库':
+        flash('只有「已入库」的工单才能申请出库（当前：%s）' % row['status'], 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+    if not _can_edit(row):
+        flash('你没有申请出库的权限', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+    receiver = _form('out_receiver')
+    destination = _form('out_destination')
+    note = _form('out_note')
+    if not receiver or not destination:
+        flash('领用人和出库去向都要填（要能追到谁领走、去了哪里）', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+    allowed, reason, gate_token = _wf_gate('demand_order.stock.out', row, 'demand_order.stock.out')
+    if not allowed:
+        flash('出库被审批拦住：%s' % reason, 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+    db = get_db()
+    db.execute('UPDATE %s SET status=?, out_receiver=?, out_destination=?, out_note=?, out_at=?, '
+               'updated_at=? WHERE id=?' % _t(L_ORDERS),
+               ('已出库', receiver, destination, note, _now(), _now(), order_id))
+    db.commit()
+    _wf_gate_consume(gate_token, True, '工单 %s 出库 → %s' % (row['no'] or order_id, destination))
+    _tl(order_id, '出库', '领用人 %s；去向 %s%s'
+        % (receiver, destination, ('；' + note) if note else ''))
+    log_operation('demand_order', 'stock_out', '工单 %s 出库 → %s' % (row['no'] or order_id, destination),
+                  operator=_my_name())
+    _wf('demand_order.stock.out', business_key=row['no'] or 'D%d' % order_id, title=row['title'],
+        record_id=order_id, context={'no': row['no'], 'version_no': row['version_no'],
+                                     'build_no': row['build_no'], 'out_receiver': receiver,
+                                     'out_destination': destination})
+    flash('已出库', 'success')
     return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
 
 

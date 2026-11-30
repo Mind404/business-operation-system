@@ -348,7 +348,7 @@
         <div class="do-actions"><button class="do-btn primary" type="submit">{{ ADVANCE[next_action][0] }}</button></div>
       </form>
     </div>
-    {% elif row['status'] in ('待转测', '转测中', '待验收确认', '验收通过', '已入库') %}
+    {% elif row['status'] in ('待转测', '转测中', '待验收确认', '验收通过', '已入库', '已出库') %}
     <div class="do-card" style="border-color:#bae6fd;background:#f8fdff">
       <h2>外部质量系统</h2>
       {% if transfer %}
@@ -366,6 +366,7 @@
           <button class="do-btn" type="submit">同步状态</button>
         </form>
       </div>
+      {% endif %}
       {% if row['status'] == '转测中' and can_edit %}
       <form method="post" action="{{ url_for('demand_order.transfer_confirm', order_id=row['id']) }}" style="margin-top:14px;border-top:1px dashed #bae6fd;padding-top:12px">
         <label class="do-label">人工确认结论（质量系统只给自由文本，平台不替你判定）</label>
@@ -417,15 +418,34 @@
         <div class="do-actions"><button class="do-btn primary" type="submit">申请入库</button></div>
       </form>
       {% endif %}
-      {% if row['status'] == '已入库' %}
+      {% if row['status'] in ('已入库', '已出库') %}
       <div class="do-grid" style="margin-top:14px;border-top:1px dashed #bae6fd;padding-top:12px">
         <div class="do-field"><label class="do-label">库位</label><div class="do-readonly">{{ row['stock_location'] or '—' }}</div></div>
         <div class="do-field"><label class="do-label">接收人</label><div class="do-readonly">{{ row['stock_receiver'] or '—' }}</div></div>
         <div class="do-field"><label class="do-label">包路径</label><div class="do-readonly">{{ row['package_path'] or '—' }}</div></div>
+        <div class="do-field"><label class="do-label">入库时间</label><div class="do-readonly">{{ row['stock_at'] or '—' }}</div></div>
+      </div>
+      {% endif %}
+      {% if row['status'] == '已入库' and can_edit %}
+      <form method="post" action="{{ url_for('demand_order.stock_out', order_id=row['id']) }}" style="margin-top:14px;border-top:1px dashed #fca5a5;padding-top:12px">
+        <p class="do-muted" style="margin:0 0 8px">出库要过审批：先在审批中心给「版本出库」节点配规则，审批走完才能出。</p>
+        <div class="do-grid">
+          <div class="do-field"><label class="do-label">领用人 *</label><input class="do-input" name="out_receiver" required list="userlist" placeholder="账号或姓名"></div>
+          <div class="do-field"><label class="do-label">出库去向 *</label><input class="do-input" name="out_destination" required placeholder="如 客户A现场 / 产线试产 / 研发实验室"></div>
+          <div class="do-field do-span2"><label class="do-label">出库说明</label><textarea class="do-textarea" name="out_note" style="min-height:52px" placeholder="如：随车发往客户A，含 2 套样品"></textarea></div>
+        </div>
+        <div class="do-actions"><button class="do-btn danger" type="submit">申请出库</button></div>
+      </form>
+      {% endif %}
+      {% if row['status'] == '已出库' %}
+      <div class="do-grid" style="margin-top:14px;border-top:1px dashed #fca5a5;padding-top:12px">
+        <div class="do-field"><label class="do-label">领用人</label><div class="do-readonly">{{ row['out_receiver'] or '—' }}</div></div>
+        <div class="do-field"><label class="do-label">出库去向</label><div class="do-readonly">{{ row['out_destination'] or '—' }}</div></div>
+        <div class="do-field"><label class="do-label">出库时间</label><div class="do-readonly">{{ row['out_at'] or '—' }}</div></div>
+        <div class="do-field do-span3"><label class="do-label">出库说明</label><div class="do-readonly">{{ row['out_note'] or '—' }}</div></div>
       </div>
       {% endif %}
     </div>
-    {% endif %}
 
     {% if wbs_tasks %}
     <div class="do-card">

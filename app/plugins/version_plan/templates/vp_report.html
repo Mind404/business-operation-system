@@ -19,7 +19,7 @@
       {% for v in rows %}
         <tr>
           <td>{{ v['product_code'] or '-' }}</td>
-          <td><a class="vp-code" href="{{ url_for('version_plan.version_detail', no=v['version_no']) }}">{{ v['version_no'] }}</a></td>
+          <td><a class="vp-code" href="{{ url_for('version_plan.version_detail', no=v['version_no'], product=v['product_code']) }}">{{ v['version_no'] }}</a></td>
           <td><span class="vp-tag {{ STATUS_TAG.get(v['status'], '') }}">{{ v['status'] }}</span></td>
           <td>{{ v['demand_total'] }}</td>
           <td>{{ v['demand_done'] }}</td>
