@@ -187,6 +187,7 @@
 .rl-empty.pass{border-color:#e2e8f0;background:#f8fafc;color:#64748b;}
 .rl-none{padding:34px 20px;text-align:center;color:#94a3b8;font-size:12.5px;background:#fff;border:1px dashed #e2e8f0;border-radius:10px;}
 .scope-tag{background:#eef2ff;color:#3730a3;border:1px solid #e0e7ff;border-radius:5px;padding:1px 7px;font-size:11px;white-space:nowrap;}
+.scope-tag.cond{background:#fff7ed;color:#c2410c;border-color:#fed7aa;font-weight:600;}
 .lg-cols{display:grid;grid-template-columns:1fr 1fr;gap:0;}
 .lg-cols.single{grid-template-columns:1fr;}
 .lg-col{padding:0 16px 10px;}
@@ -330,6 +331,7 @@
             <div class="rl-rule">
                 <div class="rl-rule-head">
                     <span class="scope-tag">{% if (r.scope_type or 'all') == 'all' %}全部业务{% elif r.scope_type == 'product' %}产品：{{ r.scope_value }}{% elif r.scope_type == 'project_type' %}项目类型：{{ r.scope_value }}{% else %}{{ r.scope_type }}{% endif %}</span>
+                    {% if r.condition_text %}<span class="scope-tag cond">{{ r.condition_text }}</span>{% endif %}
                     <b>{{ r.def_name or r.def_key }}</b>
                     <span>{{ modes.get(r.mode, r.mode) }} · {{ '启用' if r.enabled else '停用' }} · 只影响新提交</span>
                     <div class="rl-acts">

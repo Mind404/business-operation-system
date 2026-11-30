@@ -103,6 +103,10 @@ CREATE TABLE IF NOT EXISTS wf_instances (
     current_node TEXT DEFAULT '',
     decision TEXT DEFAULT '',
     context_json TEXT DEFAULT '{}',
+    -- v16.0.2.0：发起时命中的规则快照，规则改名/改条件后仍能说清"这一单当初按哪条规则走"
+    rule_id INTEGER DEFAULT 0,
+    rule_name TEXT DEFAULT '',
+    rule_conditions TEXT DEFAULT '',
     workflow_json TEXT DEFAULT '',
     last_error TEXT DEFAULT '',
     created_at TEXT DEFAULT (datetime('now','localtime')),
@@ -219,12 +223,30 @@ CREATE TABLE IF NOT EXISTS wf_triggers (
     enabled INTEGER DEFAULT 1,
     scope_type TEXT NOT NULL DEFAULT 'all',
     scope_value TEXT NOT NULL DEFAULT '',
+    -- v16.0.2.0 按事定条件：同一节点+同一范围可以有多条规则，靠条件区分
+    rule_name TEXT NOT NULL DEFAULT '',
+    conditions_json TEXT NOT NULL DEFAULT '',
+    condition_sig TEXT NOT NULL DEFAULT '',
+    priority INTEGER NOT NULL DEFAULT 0,
     created_by TEXT DEFAULT '系统',
     created_at TEXT DEFAULT (datetime('now','localtime')),
     updated_at TEXT DEFAULT (datetime('now','localtime')),
-    UNIQUE(plugin_id, event_key, scope_type, scope_value)
+    UNIQUE(plugin_id, event_key, scope_type, scope_value, condition_sig)
 );
 CREATE INDEX IF NOT EXISTS idx_wf_triggers_event ON wf_triggers(plugin_id, event_key, enabled, scope_type);
+-- v16.0.2.0：状态变更节点清单落库。v13 基线没有插件清单规范，事件只在进程内注册，
+-- 重启/多进程就丢；落库后审批中心才能稳定列出"有哪些节点可配规则"。
+CREATE TABLE IF NOT EXISTS wf_event_registry (
+    event_key TEXT PRIMARY KEY,
+    plugin_id TEXT NOT NULL,
+    label TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    icon TEXT NOT NULL DEFAULT '',
+    record_type TEXT NOT NULL DEFAULT '',
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT DEFAULT (datetime('now','localtime'))
+);
 CREATE TABLE IF NOT EXISTS wf_trigger_queue (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     trigger_id INTEGER,
@@ -304,6 +326,105 @@ def _db_identity(con):
     except Exception:
         return ''
 
+def event_meta_snapshot(key, meta):
+    """事件元数据存库格式：除 key/plugin/label 外的信息全部塞 meta_json。"""
+    payload = {k: v for k, v in (meta or {}).items() if k not in ('key', 'plugin', 'label')}
+    return payload
+
+
+def persist_events_to_db(db):
+    """把进程内注册的事件写进 wf_event_registry，重启后仍能列出。"""
+    if not _EVENT_META:
+        return 0
+    n = 0
+    for key, meta in list(_EVENT_META.items()):
+        db.execute(
+            'INSERT INTO wf_event_registry (event_key, plugin_id, label, description, icon, record_type, meta_json, enabled, updated_at) '
+            "VALUES (?,?,?,?,?,?,?,1,datetime('now','localtime')) "
+            'ON CONFLICT(event_key) DO UPDATE SET plugin_id=excluded.plugin_id, label=excluded.label, '
+            'description=excluded.description, icon=excluded.icon, record_type=excluded.record_type, '
+            "meta_json=excluded.meta_json, updated_at=datetime('now','localtime')",
+            (key, meta.get('plugin') or '', meta.get('label') or key, meta.get('description') or '',
+             meta.get('icon') or '', meta.get('record_type') or '',
+             json.dumps(event_meta_snapshot(key, meta), ensure_ascii=False)))
+        n += 1
+    db.commit()
+    return n
+
+
+def load_events_from_db(db):
+    """启动时把库里的节点清单装回进程内注册表，供目录/规则页直接使用。"""
+    try:
+        rows = db.execute('SELECT * FROM wf_event_registry WHERE enabled=1').fetchall()
+    except Exception:
+        return 0
+    n = 0
+    for row in rows:
+        key = row['event_key']
+        if key in _EVENT_META:
+            continue
+        try:
+            meta = json.loads(row['meta_json'] or '{}')
+        except Exception:
+            meta = {}
+        meta.update({'key': key, 'plugin': row['plugin_id'], 'label': row['label'],
+                     'description': row['description'] or '', 'icon': row['icon'] or '◆',
+                     'record_type': row['record_type'] or ''})
+        _EVENT_META[key] = meta
+        n += 1
+    return n
+
+
+_TRIGGERS_DDL_V2 = """
+CREATE TABLE wf_triggers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    def_key TEXT NOT NULL UNIQUE,
+    plugin_id TEXT NOT NULL,
+    event_key TEXT NOT NULL,
+    mode TEXT DEFAULT 'confirm',
+    enabled INTEGER DEFAULT 1,
+    scope_type TEXT NOT NULL DEFAULT 'all',
+    scope_value TEXT NOT NULL DEFAULT '',
+    rule_name TEXT NOT NULL DEFAULT '',
+    conditions_json TEXT NOT NULL DEFAULT '',
+    condition_sig TEXT NOT NULL DEFAULT '',
+    priority INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT DEFAULT '系统',
+    created_at TEXT DEFAULT (datetime('now','localtime')),
+    updated_at TEXT DEFAULT (datetime('now','localtime')),
+    UNIQUE(plugin_id, event_key, scope_type, scope_value, condition_sig)
+)
+"""
+
+
+def migrate_triggers_v2(db):
+    """把 v15 的"一个范围一条规则"扩成"同范围多条条件规则"。
+
+    SQLite 不能就地改 UNIQUE 约束，只能重建表；旧行原样搬过去，
+    condition_sig 留空，行为与升级前完全一致（等价于"无条件规则"）。
+    """
+    try:
+        row = db.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='wf_triggers'").fetchone()
+        ddl = (row[0] if row else '') or ''
+    except Exception:
+        return False
+    if not ddl or 'condition_sig' in ddl:
+        return False
+    cols = [r[1] for r in db.execute('PRAGMA table_info(wf_triggers)').fetchall()]
+    legacy = [c for c in ('def_key', 'plugin_id', 'event_key', 'mode', 'enabled', 'scope_type',
+                          'scope_value', 'created_by', 'created_at', 'updated_at') if c in cols]
+    db.execute('ALTER TABLE wf_triggers RENAME TO wf_triggers_v1')
+    db.executescript(_TRIGGERS_DDL_V2)
+    db.execute('INSERT INTO wf_triggers (%s, condition_sig) SELECT %s, \'\' FROM wf_triggers_v1'
+               % (', '.join(legacy), ', '.join(legacy)))
+    db.execute('DROP TABLE wf_triggers_v1')
+    db.execute('CREATE INDEX IF NOT EXISTS idx_wf_triggers_event '
+               'ON wf_triggers(plugin_id, event_key, enabled, scope_type)')
+    db.commit()
+    return True
+
+
 def init_tables(db=None, force=False):
     con = _connect(db)
     # v13.6.3：流程页 before_request 每次都会调用本函数。原实现每次执行
@@ -316,6 +437,22 @@ def init_tables(db=None, force=False):
         if not force and path and path in _INITIALIZED_PATHS:
             return con
         con.executescript(WORKFLOW_SCHEMA)
+        # v16.0.2.0：老库把 wf_triggers 重建成可承载条件规则的结构（幂等）
+        try:
+            load_events_from_db(con)
+            persist_events_to_db(con)
+        except Exception as _e2:
+            try:
+                current_app.logger.warning('事件清单落库/装载失败：%s', _e2)
+            except Exception:
+                pass
+        try:
+            migrate_triggers_v2(con)
+        except Exception as _e:
+            try:
+                current_app.logger.warning('wf_triggers 条件规则迁移失败：%s', _e)
+            except Exception:
+                pass
         # v13.9：老库补加签/超时字段。SQLite 的 ALTER TABLE 不支持 IF NOT EXISTS，
         # 这里按 PRAGMA 结果幂等补齐，失败只记日志，不阻断审批入口。
         try:
@@ -330,6 +467,9 @@ def init_tables(db=None, force=False):
                 ('require_attachment', 'INTEGER DEFAULT 0'),
                 ('checklist_json', "TEXT DEFAULT '[]'"),
                 ('required_count', 'INTEGER DEFAULT 0'),
+                ('rule_id', 'INTEGER DEFAULT 0'),
+                ('rule_name', "TEXT DEFAULT ''"),
+                ('rule_conditions', "TEXT DEFAULT ''"),
                 ('attachment_path', "TEXT DEFAULT ''"),
             ):
                 if name not in cols:
@@ -720,7 +860,15 @@ def event_catalog(db=None):
                     'SELECT t.*, d.name AS def_name, d.current_version AS def_version, '
                     'd.enabled AS def_enabled '
                     'FROM wf_triggers t LEFT JOIN wf_definitions d ON d.def_key=t.def_key').fetchall():
-                triggers.setdefault((row['plugin_id'], row['event_key']), []).append(dict(row))
+                _t = dict(row)
+                # v16.0.2.0：列表页要能一眼看出这条规则卡的是什么条件
+                try:
+                    _conds = parse_conditions(_t.get('conditions_json'))
+                except Exception:
+                    _conds = []
+                _t['conditions'] = _conds
+                _t['condition_text'] = conditions_text(_conds)
+                triggers.setdefault((row['plugin_id'], row['event_key']), []).append(_t)
         except Exception:
             triggers = {}
         try:
@@ -909,38 +1057,171 @@ def _scope_value_from_context(scope_type, context):
     return ''
 
 
-def resolve_trigger(db, plugin_id, event_key, context=None):
-    """按“适用范围优先具体、再默认全部”选择一条生效规则。
+CONDITION_OPS = ('eq', 'ne', 'in', 'gt', 'gte', 'lt', 'lte', 'contains', 'exists')
+CONDITION_OP_LABELS = {
+    'eq': '等于', 'ne': '不等于', 'in': '属于', 'gt': '大于', 'gte': '大于等于',
+    'lt': '小于', 'lte': '小于等于', 'contains': '包含', 'exists': '有值',
+}
+CONDITION_FIELD_HINTS = ('level', 'priority', 'order_type', 'amount', 'product', 'project_type', 'req_type')
 
-    - 指定产品 / 指定项目类型的规则优先于“全部”；
-    - 同一范围只允许一条规则（由唯一约束兜底）；
-    - 没有匹配规则返回 None，由调用方按“未配置直通”处理。
-    """
-    plugin_id = str(plugin_id or '').strip()
-    event_key = str(event_key or '').strip()
+
+def _dig(context, field):
+    """按 a.b 路径取值；取不到返回 None（不抛异常，条件规则不能拖垮业务上报）。"""
+    cur = context or {}
+    for part in str(field or '').split('.'):
+        if isinstance(cur, dict):
+            cur = cur.get(part)
+        else:
+            return None
+    return cur
+
+
+def _as_number(value):
+    try:
+        return float(str(value).strip())
+    except Exception:
+        return None
+
+
+def condition_match(conditions, context):
+    """条件列表全部命中才算命中（AND 语义）。空条件 = 恒真。"""
+    if not conditions:
+        return True
+    ctx = dict(context or {})
+    for cond in conditions:
+        field = str((cond or {}).get('field') or '').strip()
+        op = str((cond or {}).get('op') or 'eq').strip().lower()
+        expect = (cond or {}).get('value')
+        actual = _dig(ctx, field)
+        if op not in CONDITION_OPS:
+            return False
+        if op == 'exists':
+            ok = actual not in (None, '')
+        elif op == 'eq':
+            ok = str(actual if actual is not None else '') == str(expect if expect is not None else '')
+        elif op == 'ne':
+            ok = str(actual if actual is not None else '') != str(expect if expect is not None else '')
+        elif op == 'in':
+            options = expect if isinstance(expect, (list, tuple)) else \
+                [x.strip() for x in str(expect or '').split(',') if x.strip()]
+            ok = str(actual if actual is not None else '') in [str(x) for x in options]
+        elif op == 'contains':
+            ok = str(expect or '') in str(actual if actual is not None else '')
+        else:  # gt / gte / lt / lte
+            a, b = _as_number(actual), _as_number(expect)
+            if a is None or b is None:
+                ok = False
+            else:
+                ok = {'gt': a > b, 'gte': a >= b, 'lt': a < b, 'lte': a <= b}[op]
+        if not ok:
+            return False
+    return True
+
+
+def parse_conditions(raw):
+    """把库里存的 JSON / 表单传来的列表统一成条件列表，脏数据一律当空条件。"""
+    if raw in (None, '', '[]'):
+        return []
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except Exception:
+            return []
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for c in raw:
+        if not isinstance(c, dict):
+            continue
+        field = str(c.get('field') or '').strip()
+        if not field:
+            continue
+        op = str(c.get('op') or 'eq').strip().lower()
+        out.append({'field': field, 'op': op if op in CONDITION_OPS else 'eq',
+                    'value': c.get('value')})
+    return out
+
+
+def conditions_sig(conditions):
+    """条件指纹：同范围多条规则靠它区分，唯一约束也用它兜底。"""
+    if not conditions:
+        return ''
+    normalized = sorted(
+        [(str(c.get('field') or ''), str(c.get('op') or 'eq'), str(c.get('value') or ''))
+         for c in conditions])
+    return hashlib.sha1(json.dumps(normalized, ensure_ascii=False).encode('utf-8')).hexdigest()[:16]
+
+
+def conditions_text(conditions):
+    """给页面/日志用的一句话摘要。"""
+    if not conditions:
+        return '全部单据'
+    parts = []
+    for c in conditions:
+        parts.append('%s %s %s' % (c.get('field') or '',
+                                   CONDITION_OP_LABELS.get(c.get('op') or 'eq', c.get('op')),
+                                   c.get('value') if c.get('value') is not None else ''))
+    return ' 且 '.join(parts)
+
+
+def trigger_rows_for_event(db, plugin_id, event_key):
+    """取该节点所有启用规则（v16 起同一节点可有条件不同的多条规则）。"""
     try:
         rows = db.execute(
             'SELECT * FROM wf_triggers WHERE plugin_id=? AND event_key=? AND enabled=1',
             (plugin_id, event_key)).fetchall()
     except Exception:
-        return None
+        return []
+    return [dict(r) for r in rows]
+
+
+def resolve_trigger(db, plugin_id, event_key, context=None):
+    """按“范围优先、条件命中、优先级高先”选一条生效规则。
+
+    v16.0.2.0 起从"一个范围一条规则"扩成"按事定条件"：
+    - 条件全部命中才算候选（无条件规则视为恒真，作为兜底）；
+    - 限定到具体产品/项目类型的规则优先于"全部"；
+    - 同层级再按 priority 降序、更新时间降序取最新，保证多条规则时有确定答案；
+    - 没有匹配规则返回 None，由调用方按"未配置直通/拦截"处理。
+    """
+    plugin_id = str(plugin_id or '').strip()
+    event_key = str(event_key or '').strip()
+    rows = trigger_rows_for_event(db, plugin_id, event_key)
     if not rows:
         return None
-    rows = [dict(r) for r in rows]
     context = dict(context or {})
-    for scope_type in ('product', 'project_type'):
-        value = _scope_value_from_context(scope_type, context)
-        if not value:
+    candidates = []
+    for r in rows:
+        conds = parse_conditions(r.get('conditions_json'))
+        if not condition_match(conds, context):
             continue
-        matched = [r for r in rows
-                   if (r.get('scope_type') or 'all') == scope_type
-                   and str(r.get('scope_value') or '') == value]
-        if matched:
-            return sorted(matched, key=lambda r: (r.get('updated_at') or r.get('created_at') or '', r['id']), reverse=True)[0]
-    all_rows = [r for r in rows if (r.get('scope_type') or 'all') == 'all']
-    if all_rows:
-        return sorted(all_rows, key=lambda r: (r.get('updated_at') or r.get('created_at') or '', r['id']), reverse=True)[0]
-    return None
+        rank = 0
+        st = (r.get('scope_type') or 'all')
+        if st in ('product', 'project_type'):
+            value = _scope_value_from_context(st, context)
+            if value and str(r.get('scope_value') or '') == value:
+                rank = 2
+            else:
+                continue
+        elif st == 'all':
+            rank = 1
+        else:
+            continue
+        r['_scope_rank'] = rank
+        r['_conditions'] = conds
+        candidates.append(r)
+    if not candidates:
+        return None
+    best = sorted(candidates, key=lambda r: (
+        r.get('_scope_rank') or 0,
+        int(r.get('priority') or 0),
+        r.get('updated_at') or r.get('created_at') or '',
+        r['id']), reverse=True)[0]
+    best['conditions'] = best.pop('_conditions', [])
+    best['condition_text'] = conditions_text(best['conditions'])
+    best['rule_name'] = best.get('rule_name') or ''
+    best.pop('_scope_rank', None)
+    return best
 
 
 def event_managed(db, plugin_id, event_key, context=None):
@@ -1012,7 +1293,15 @@ def event_gate(db, plugin_id, event_key, context=None):
 # ---------- 节点 ↔ 流程绑定 ----------
 
 def bind_trigger(db, def_key, plugin_id, event_key, mode='confirm', actor='系统',
-                 scope_type='all', scope_value='', replace=True):
+                 scope_type='all', scope_value='', replace=True, conditions=None,
+                 rule_name='', priority=0):
+    """绑定「状态变更点 → 流程」。
+
+    v16.0.2.0：同一节点+同一范围可以配多条规则，靠 conditions 区分（按事定条件）。
+    - conditions 为空 = 兜底规则，同一范围仍然只保留一条（老行为）；
+    - conditions 非空 = 条件规则，不同条件可共存，同条件重复绑定则原地替换；
+    - priority 越大越优先，条件相同的多条按更新时间兜底。
+    """
     def_key = str(def_key or '').strip()
     plugin_id = str(plugin_id or '').strip()
     event_key = str(event_key or '').strip()
@@ -1031,34 +1320,35 @@ def bind_trigger(db, def_key, plugin_id, event_key, mode='confirm', actor='系�
     elif not scope_value:
         raise ValueError('请选择要限定到哪个产品/项目类型')
     mode = mode if mode in EVENT_MODES else 'confirm'
-    # 一个“状态变更点 + 适用范围”只保留一条规则；同一流程已绑定时原地改范围，避免 def_key 冲突
+    conds = parse_conditions(conditions)
+    sig = conditions_sig(conds)
+    cond_json = json.dumps(conds, ensure_ascii=False) if conds else ''
+    name = str(rule_name or '').strip()[:60]
+    prio = int(priority or 0)
     existing = db.execute('SELECT * FROM wf_triggers WHERE def_key=?', (def_key,)).fetchone()
-    if existing:
+    if not existing:
         dup = db.execute(
-            'SELECT id FROM wf_triggers WHERE plugin_id=? AND event_key=? AND scope_type=? AND scope_value=? AND id<>?',
-            (plugin_id, event_key, scope_type, scope_value, existing['id'])).fetchone()
+            'SELECT id FROM wf_triggers WHERE plugin_id=? AND event_key=? AND scope_type=? '
+            'AND scope_value=? AND condition_sig=?',
+            (plugin_id, event_key, scope_type, scope_value, sig)).fetchone()
         if dup:
             if not replace:
-                raise ValueError('该范围已经有生效规则，请直接编辑原规则')
+                raise ValueError('该范围+同条件已经有规则，请直接编辑原规则')
             db.execute('DELETE FROM wf_triggers WHERE id=?', (dup['id'],))
             db.commit()
         db.execute(
-            'UPDATE wf_triggers SET plugin_id=?, event_key=?, mode=?, enabled=1, '
-            "scope_type=?, scope_value=?, updated_at=datetime('now','localtime') WHERE id=?",
-            (plugin_id, event_key, mode, scope_type, scope_value, existing['id']))
+            'INSERT INTO wf_triggers (def_key, plugin_id, event_key, mode, enabled, scope_type, scope_value, '
+            'rule_name, conditions_json, condition_sig, priority, created_by, created_at, updated_at) '
+            "VALUES (?,?,?,?,1,?,?,?,?,?,?,?,datetime('now','localtime'),datetime('now','localtime'))",
+            (def_key, plugin_id, event_key, mode, scope_type, scope_value, name, cond_json, sig, prio,
+             actor or '系统'))
     else:
-        dup = db.execute(
-            'SELECT id FROM wf_triggers WHERE plugin_id=? AND event_key=? AND scope_type=? AND scope_value=?',
-            (plugin_id, event_key, scope_type, scope_value)).fetchone()
-        if dup:
-            if not replace:
-                raise ValueError('该范围已经有生效规则，请直接编辑原规则')
-            db.execute('DELETE FROM wf_triggers WHERE id=?', (dup['id'],))
-            db.commit()
         db.execute(
-            "INSERT INTO wf_triggers (def_key, plugin_id, event_key, mode, enabled, scope_type, scope_value, created_by, created_at, updated_at) "
-            "VALUES (?,?,?,?,1,?,?,?,datetime('now','localtime'),datetime('now','localtime'))",
-            (def_key, plugin_id, event_key, mode, scope_type, scope_value, actor or '系统'))
+            'UPDATE wf_triggers SET plugin_id=?, event_key=?, mode=?, enabled=1, scope_type=?, scope_value=?, '
+            'rule_name=?, conditions_json=?, condition_sig=?, priority=?, '
+            "updated_at=datetime('now','localtime') WHERE id=?",
+            (plugin_id, event_key, mode, scope_type, scope_value, name, cond_json, sig, prio,
+             existing['id']))
     db.commit()
     return get_trigger_for_def(db, def_key)
 
@@ -1186,7 +1476,7 @@ def emit_state_change(db, plugin_id, event_key, business_key='', title='', conte
                 db, run_def_key, plugin_id=plugin_id, record_type=record_type or event['record_type'],
                 record_id=str(record_id or ''), business_key=business_key, title=title or event['label'],
                 context=ctx, initiator_id=initiator_id, initiator_name=initiator_name,
-                event_key=event_key)
+                event_key=event_key, rule=trigger)
         except sqlite3.IntegrityError:
             # 并发窗口内另一请求已创建实例：按 duplicate 处理，不把业务报成失败
             open_inst = db.execute(
@@ -1257,12 +1547,17 @@ def start_from_queue(db, queue_id, user_id, user_name):
     if item['status'] != 'pending':
         raise ValueError('该记录已处理')
     ctx = json.loads(item['context_json'] or '{}')
+    _rule_row = db.execute('SELECT * FROM wf_triggers WHERE id=?', (item['trigger_id'],)).fetchone() \
+        if item['trigger_id'] else None
+    _rule = dict(_rule_row) if _rule_row else None
+    if _rule:
+        _rule['conditions'] = parse_conditions(_rule.get('conditions_json'))
     inst = start_instance(
         db, item['def_key'], plugin_id=item['plugin_id'], record_type=item['record_type'] or '',
         record_id=item['record_id'] or '', business_key=item['business_key'] or '',
         title=item['title'] or '', context=ctx,
         initiator_id=user_id, initiator_name=user_name,
-        event_key=(item['event_key'] if 'event_key' in item.keys() else ''))
+        event_key=(item['event_key'] if 'event_key' in item.keys() else ''), rule=_rule)
     db.execute("UPDATE wf_trigger_queue SET status='started', instance_id=?, handled_by=?, "
                "handled_at=datetime('now','localtime') WHERE id=?", (inst['id'], user_name or '', queue_id))
     db.commit()
@@ -2266,7 +2561,7 @@ def _queue_event(db, instance_id, event_type, payload):
 
 def start_instance(db, def_key, plugin_id='platform', record_type='', record_id='', business_key='',
                    title='', context=None, initiator_id=None, initiator_name='', version=None,
-                   event_key=''):
+                   event_key='', rule=None):
     if not SPIFF_AVAILABLE:
         raise RuntimeError('SpiffWorkflow 未安装：%s' % _SPIFF_ERROR)
     init_tables(db)
@@ -2286,15 +2581,31 @@ def start_instance(db, def_key, plugin_id='platform', record_type='', record_id=
     if initiator_id is None and has_request_context():
         initiator_id = session.get('user_id')
         initiator_name = initiator_name or session.get('user_name', '')
+    if not initiator_id and initiator_name:
+        # v16.0.2.0：服务间上报（无登录会话）只带用户名，按用户名/账号反查发起人，
+        # 否则外部插件上报会直接 500「缺少发起人」。
+        try:
+            _row = db.execute('SELECT id, display_name, username FROM users WHERE deleted=0 AND '
+                              '(username=? OR display_name=?) ORDER BY id LIMIT 1',
+                              (initiator_name, initiator_name)).fetchone()
+            if _row:
+                initiator_id = _row['id']
+                initiator_name = _row['display_name'] or _row['username'] or initiator_name
+        except Exception:
+            pass
     if not initiator_id:
         raise RuntimeError('缺少发起人')
     instance_id = uuid.uuid4().hex
+    _rule = rule or {}
     db.execute(
         'INSERT INTO wf_instances (id, def_key, def_version, plugin_id, event_key, record_type, record_id, business_key, title, '
-        'initiator_id, initiator_name, status, context_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'initiator_id, initiator_name, status, context_json, rule_id, rule_name, rule_conditions) '
+        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         (instance_id, def_key, ver['version'], plugin_id, str(event_key or ''), str(record_type or ''), str(record_id or ''),
          business_key or '', title or business_key or def_key, initiator_id, initiator_name, 'running',
-         json.dumps(context, ensure_ascii=False)))
+         json.dumps(context, ensure_ascii=False), int(_rule.get('id') or 0),
+         str(_rule.get('rule_name') or ''),
+         json.dumps(_rule.get('conditions') or [], ensure_ascii=False)))
     inst = db.execute('SELECT * FROM wf_instances WHERE id=?', (instance_id,)).fetchone()
     _event(db, instance_id, 'instance_started', initiator_id, initiator_name, {
         'def_key': def_key, 'version': ver['version'], 'business_key': business_key

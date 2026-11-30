@@ -227,22 +227,25 @@ def _workflow_before():
     # v13.8：外部插件事件接口走令牌校验，不要求登录会话
     # v14：门禁接口同样走插件令牌，供外部插件在服务端调用
     path = request.path.rstrip('/')
+    # v16.0.2.0：先建表并从库装载事件清单，再做鉴权分支。
+    # 否则进程重启后第一个请求若来自插件上报接口，事件清单还没装回内存，
+    # 会被误判为「事件未注册」。
+    try:
+        db = _db()
+        wf.init_tables(db)
+        wf.seed_defaults(db)
+    except Exception as e:
+        current_app.logger.warning('workflow init failed: %s', e)
     if path == '/workflow/api/plugin-events' or path.startswith('/workflow/api/gate/'):
         return None
     auth = _login_required()
     if auth:
         return auth
     try:
-        db = _db()
-        wf.init_tables(db)
-        wf.seed_defaults(db)
         # 每次进入流程页面顺手推进待投递事件；失败不影响页面
-        try:
-            wf.dispatch_outbox(db, limit=10)
-        except Exception:
-            pass
-    except Exception as e:
-        current_app.logger.warning('workflow init failed: %s', e)
+        wf.dispatch_outbox(_db(), limit=10)
+    except Exception:
+        pass
     return None
 
 
@@ -1279,6 +1282,23 @@ def admin_rule_edit(plugin_id, event_key):
                         'backup_assignee_type': (types[i] if i < len(types) and types[i] in ('user','role','record_field') else 'user') if (i < len(backups) and backups[i].strip()) else '',
                         'backup_assignee_value': backups[i].strip() if i < len(backups) else ''}
                 steps.append(step)
+            cond_fields = request.form.getlist('cond_field')
+            cond_ops = request.form.getlist('cond_op')
+            cond_values = request.form.getlist('cond_value')
+            conditions = []
+            for i, cf in enumerate(cond_fields):
+                cf = (cf or '').strip()
+                if not cf:
+                    continue
+                op = cond_ops[i] if i < len(cond_ops) else 'eq'
+                if op not in wf.CONDITION_OPS:
+                    raise ValueError('第 %d 条条件的判断方式不支持' % (i + 1))
+                conditions.append({'field': cf, 'op': op,
+                                   'value': (cond_values[i] if i < len(cond_values) else '').strip()})
+            try:
+                priority = int(request.form.get('priority') or 0)
+            except Exception:
+                priority = 0
             if not steps:
                 raise ValueError('至少添加一个审批节点')
             if not name:
@@ -1305,7 +1325,7 @@ def admin_rule_edit(plugin_id, event_key):
                 db.commit()
             wf.bind_trigger(db, new_key, plugin_id, event_key, mode=mode,
                             actor=_current_user()['name'], scope_type=scope_type, scope_value=scope_value,
-                            replace=False)
+                            replace=False, conditions=conditions, rule_name=name, priority=priority)
             flash('审批规则已保存：%s' % ('仅影响之后新提交的业务' if trigger else '已对新提交业务生效'), 'success')
             return redirect(url_for('workflow.admin_rules'))
         except Exception as e:
@@ -1321,11 +1341,14 @@ def admin_rule_edit(plugin_id, event_key):
                                'backup_assignee_type': '', 'backup_assignee_value': '', 'mode': 'any'}],
                     'action': {'key': (ev.get('write_back') or {}).get('key') or '',
                                'label': (ev.get('write_back') or {}).get('label') or ''}}
+    existing_conditions = wf.parse_conditions(trigger['conditions_json']) if trigger else []
     return render_template('workflow_rule_edit.html', ev=ev, plugin_id=plugin_id,
                            event_key=event_key, trigger=trigger, def_key=def_key,
                            trigger_name=trigger_name,
                            existing=existing, error=error, scopes=wf.SCOPE_TYPES,
                            modes=wf.EVENT_MODES, scope_options=_scope_options(),
+                           existing_conditions=existing_conditions, condition_ops=wf.CONDITION_OP_LABELS,
+                           cur_priority=(int(trigger['priority'] or 0) if trigger else 0),
                            action_options=wf.action_options(), user=_current_user())
 
 

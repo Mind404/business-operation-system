@@ -115,6 +115,21 @@
                 </div>
 
                 <div class="re-card">
+                    <div class="re-step"><span class="num">2.5</span><h3>哪些单据走这条规则</h3><span>可留空＝兜底</span></div>
+                    <p class="sub">同一节点、同一范围可以配多条规则：条件命中才用这条，都不命中时走留空条件的兜底规则。
+                        字段写单据上下文里的键，如 <b>level</b>、<b>order_type</b>、<b>amount</b>；支持 a.b 取嵌套值。</p>
+                    <div id="conds"></div>
+                    <div style="display:flex;align-items:center;gap:10px;margin-top:8px;">
+                        <button class="btn" type="button" onclick="addCond()">+ 添加条件</button>
+                        <span class="muted" style="font-size:12px;">多个条件之间是“且”的关系</span>
+                    </div>
+                    <div class="re-field" style="margin-top:12px;margin-bottom:0;">
+                        <label>优先级（数字越大越优先，同条件冲突时兜底）</label>
+                        <input type="number" name="priority" value="{{ cur_priority or 0 }}" style="width:120px;">
+                    </div>
+                </div>
+
+                <div class="re-card">
                     <div class="re-step"><span class="num">3</span><h3>排审批人</h3><span>按顺序逐个审批，每步可设备份人</span></div>
                     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
                         <span class="step-head">审批步骤</span>
@@ -198,6 +213,26 @@
     </div>
 </div>
 <script>
+  // v16.0.2.0 条件规则：字段/判断/值 三列，留空即兜底规则
+  var COND_OPTS = {{ condition_ops|tojson|safe }};
+  var EXIST_CONDS = {{ existing_conditions|tojson|safe }};
+  function addCondRow(field, op, value) {
+    var wrap = document.getElementById('conds');
+    var row = document.createElement('div');
+    row.className = 'step-line';
+    row.style.marginTop = '8px';
+    var opts = '';
+    Object.keys(COND_OPTS).forEach(function (k) {
+      opts += '<option value="' + k + '"' + (k === (op || 'eq') ? ' selected' : '') + '>' + COND_OPTS[k] + '</option>';
+    });
+    row.innerHTML = '<input type="text" name="cond_field" value="' + (field || '') + '" placeholder="字段，如 level" style="max-width:220px;">'
+      + '<select name="cond_op" style="max-width:150px;">' + opts + '</select>'
+      + '<input type="text" name="cond_value" value="' + (value || '') + '" placeholder="值，如 紧急 / L3" style="max-width:220px;">'
+      + '<button class="btn" type="button" onclick="this.closest(\'.step-line\').remove()">×</button>';
+    wrap.appendChild(row);
+  }
+  function addCond() { addCondRow('', 'eq', ''); }
+
 function scopeType(){
   var r=document.querySelector('input[name="scope_type"]:checked');
   return r?r.value:'all';
@@ -336,5 +371,6 @@ document.getElementById('steps').addEventListener('input',updatePreview);
 document.getElementById('steps').addEventListener('change',updatePreview);
 document.getElementById('scopeValue').addEventListener('change',updatePreview);
 switchScope();loadActors();
+  (EXIST_CONDS || []).forEach(function (c) { addCondRow(c.field, c.op, c.value); });
 </script>
 {% endblock %}
