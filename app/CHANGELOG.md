@@ -1,3 +1,12 @@
+## v16.0.1.0 审批入口进工作台 + 质量测试外链套壳（2026-11-30）
+- 待办：`plugin_system.collect_my_todos` 增加审批引擎分组。流程任务 pending 且 `assignee_id`=我或 `candidate_role`=我的角色时进工作台，跳转流程实例页；`wf_*` 表不存在时静默跳过，老库/首次启动不受影响。
+- 入口：`base.html` 恢复「流程与审批 / 审批中心」导航（仅平台管理员，指向 `/workflow/admin`）；普通用户的审批走工作台待办，不再需要记 URL。
+- 新插件 `plugins/quality_testing`：外链套壳，只做入口/免登/配置/健康探测，业务数据不进平台库。`/quality_testing` 内嵌预览、`/quality_testing/standalone` 独立窗口（无平台导航，新窗口打开）、`/quality_testing/entry` 服务端换 JWT 免登、`/quality_testing/settings` 配置系统地址与对接密钥（仅平台管理员，保存后立即探测连通性）、`/quality_testing/health` 状态灯。
+- 配置不再写死：地址/密钥/超时存插件库 `qt_settings`，优先级为库内配置 > 环境变量（QT_BASE_URL/QT_SSO_KEY/QT_TIMEOUT）> 代码默认。密钥只在服务端使用，不下发浏览器。
+- 修复外部质量系统缺陷（源码在前端 `main.js`）：`app.use(router)` 先于免登执行，路由守卫在 token 写入前就把 `#/overview` 改写成 `#/login`，导致每次免登都落在登录页。改为先换登录态再安装路由。已重建 `frontend/dist`。
+- 验证（端口 8021 + 质量系统 8010）：工作台同时显示 WBS 与「审批中心 · 待办」，点击跳实例页；插件首页 200、独立窗口 200、设置页 200、健康探测 `200 · 4ms`、`/entry` 302 到 `8010/?sso=...#/overview` 且质量系统内显示已登录（管理员）；iframe 最终 URL 为 `#/overview` 而非 `#/login`。
+
+
 ## v16.0.0.0 基线与审批引擎移植（2026-11-30）
 - 基线：从 `32192d7`（v13.0.0.35）新开分支 `feature/v16.0.0.0-arch`，不改动既有业务插件。
 - 移植 1：`workflow_engine.py`（约 3.3k 行）与 `workflow_routes.py`（约 1.5k 行）自 v15.1 迁入；引擎自建 14 张 `wf_*` 表，首次调用时幂等建表，不依赖 schema.sql。

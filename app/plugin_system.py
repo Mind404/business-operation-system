@@ -356,7 +356,79 @@ def collect_my_todos(db, username):
             'icon': p.get('icon') or '',
             'items': items,
         })
+    # v16.0.0.0：审批引擎不是插件，但它的待办必须进工作台。
+    # 口径与流程实例页一致：任务 pending，且指派给我（assignee_id）或我具备候选角色。
+    # 引擎尚未建表（新库首次启动）或查询出错时静默跳过，不能拖垮其它插件的待办。
+    try:
+        _wf_items = _workflow_todos(db, username)
+    except Exception:
+        _wf_items = []
+    if _wf_items:
+        groups.append({
+            'plugin_id': 'workflow',
+            'plugin_name': '审批中心',
+            'icon': '🧭',
+            'items': _wf_items,
+        })
     return groups
+
+
+def _workflow_todos(db, username):
+    """审批引擎待我处理的流程任务（v16.0.0.0 移植后接入工作台）。"""
+    from datetime import date, datetime
+    u = (username or '').strip()
+    if not u:
+        return []
+    try:
+        row = db.execute("SELECT id, role FROM users WHERE username=?", (u,)).fetchone()
+    except Exception:
+        return []
+    if not row:
+        return []
+    uid, role = row['id'], row['role']
+    try:
+        rows = db.execute(
+            "SELECT t.id, t.name, t.created_at, t.instance_id, i.title, i.def_key, i.current_node "
+            "FROM wf_tasks t LEFT JOIN wf_instances i ON i.id = t.instance_id "
+            "WHERE t.status = 'pending' "
+            "  AND (t.assignee_id = ? OR (COALESCE(t.candidate_role,'') <> '' AND t.candidate_role = ?)) "
+            "ORDER BY t.created_at ASC LIMIT 50", (uid, role)).fetchall()
+    except Exception:
+        return []
+    today = date.today()
+    items = []
+    for r in rows:
+        created = str(r['created_at'] or '')[:10]
+        days = None
+        if created:
+            try:
+                days = (datetime.strptime(created, '%Y-%m-%d').date() - today).days
+            except Exception:
+                days = None
+        # 审批没有截止日期，用"已等着我几天"表达紧急度：挂起越久越靠前，
+        # 复用工作台四格统计的 level 语义，避免模板另开一套口径。
+        if days is None:
+            level = 'none'
+        elif days <= -7:
+            level = 'overdue'
+        elif days <= -3:
+            level = 'soon'
+        elif days <= -1:
+            level = 'near'
+        else:
+            level = 'later'
+        items.append({
+            'id': r['id'],
+            'title': r['name'] or '审批任务',
+            'project': r['title'] or r['def_key'] or '',
+            'wbs_code': '流程',
+            'status': '待我审批',
+            'due': created,
+            'days_left': days,
+            'level': level,
+            'url': '/workflow/instance/%s' % (r['instance_id'] or ''),
+        })
+    return items
 
 
 _manifest_prefix_cache = {}

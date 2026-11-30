@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>质量测试 · 独立窗口</title>
+    <style>
+        html, body { margin: 0; height: 100%; background: #0f172a; overflow: hidden; }
+        .bar { height: 44px; display: flex; align-items: center; gap: 12px;
+            padding: 0 14px; background: #0f172a; color: #cbd5e1; font-size: 13px; }
+        .bar .name { color: #f8fafc; font-weight: 600; letter-spacing: .3px; }
+        .bar .url { color: #7c8aa5; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+        .bar .sp { flex: 1; }
+        .btn { border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.06);
+            color: #e2e8f0; padding: 5px 11px; border-radius: 6px; cursor: pointer; font-size: 12.5px; }
+        .btn:hover { background: rgba(255,255,255,.12); }
+        iframe { width: 100%; height: calc(100% - 44px); border: 0; display: block; background: #fff; }
+    </style>
+</head>
+<body>
+<div class="bar">
+    <span class="name">🧪 质量测试</span>
+    <span class="url">{{ cfg.base_url }}</span>
+    <span class="sp"></span>
+    <button class="btn" onclick="document.getElementById('qtFrame').contentWindow.location.reload()">刷新</button>
+    <button class="btn" onclick="window.close()">关闭窗口</button>
+</div>
+<iframe id="qtFrame" src="/quality_testing/entry" referrerpolicy="no-referrer"
+        allow="clipboard-read; clipboard-write"></iframe>
+</body>
+</html>

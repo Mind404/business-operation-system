@@ -112,7 +112,15 @@
                 </div>
                 {% endif %}
 
-                {# 审批中心（v10.3.6 暂下线：用户反馈未关联使用，代码保留便于日后恢复） #}
+                {# 审批中心（v16.0.0.0：移植审批引擎后重新上线，仅平台管理员可见，普通用户的审批进工作台待办） #}
+                {% if current_role == 'platform_admin' %}
+                <div class="nav-group">
+                    <div class="nav-group-title">流程与审批</div>
+                    <a href="/workflow/admin" data-nav-key="workflow" class="nav-item {% if request.path.startswith('/workflow') %}active{% endif %}">
+                        <span class="nav-icon">🧭</span> 审批中心
+                    </a>
+                </div>
+                {% endif %}
 
                 {# 插件中心（v10.5.0 软下线：系统仅保留 WBS，订阅机制无实际意义，代码保留可恢复） #}
                 {% if false %}
