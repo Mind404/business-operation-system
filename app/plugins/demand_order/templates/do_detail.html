@@ -47,6 +47,47 @@
   </div>
 
   {% if tab == 'overview' %}
+    {% if row['status'] == '待优先级确认' %}
+    <div class="do-card" style="border-color:#fecaca;background:#fff8f8">
+      <h2>优先级最终确认</h2>
+      <p class="do-muted" style="margin:-4px 0 12px">评审只做初筛与分流，正式单已固定（{{ row['no'] }}）。这里把优先级、期望/承诺完成时间、方案等级定死，再进方案锁定。本步可挂审批，评审与流程审批并行。</p>
+      {% if can_review %}
+      <form method="post" action="{{ url_for('demand_order.confirm_priority', order_id=row['id']) }}">
+        <div class="do-grid">
+          <div class="do-field">
+            <label class="do-label">最终优先级 *</label>
+            <select class="do-select" name="priority">
+              {% for p in PRIORITIES %}<option value="{{ p }}" {{ 'selected' if row['priority']==p }}>{{ p }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="do-field">
+            <label class="do-label">期望完成</label>
+            <input class="do-input" type="date" name="expected_date" value="{{ row['expected_date'] }}">
+          </div>
+          <div class="do-field">
+            <label class="do-label">承诺完成</label>
+            <input class="do-input" type="date" name="complete_date" value="{{ row['complete_date'] }}">
+          </div>
+          <div class="do-field">
+            <label class="do-label">方案等级</label>
+            <select class="do-select" name="level">
+              <option value="">未定</option>
+              {% for code,label,decider in LEVELS %}<option value="{{ code }}" {{ 'selected' if row['level']==code }}>{{ label }} · {{ decider }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="do-field do-span3">
+            <label class="do-label">确认说明（资源投入、交付节奏等）</label>
+            <textarea class="do-textarea" name="priority_note" style="min-height:56px"></textarea>
+          </div>
+        </div>
+        <div class="do-actions"><button class="do-btn primary" type="submit">确认优先级，进入方案锁定</button></div>
+      </form>
+      {% else %}
+      <p class="do-muted">只有牵头人、创建人或管理员可以确认优先级。</p>
+      {% endif %}
+    </div>
+    {% endif %}
+
     {% if row['status'] == '待评审' %}
     <div class="do-card" style="border-color:#fed7aa;background:#fffdf7">
       <h2>评审分流</h2>
@@ -230,6 +271,21 @@
             <label class="do-label">转测时间</label>
             <input class="do-input" type="date" name="test_date" value="{{ scheme['test_date'] if scheme else '' }}" {{ 'disabled' if not can_edit }}>
           </div>
+          {% set scopes = ((scheme['test_scope'] if scheme else '') or '').split(',') %}
+          <div class="do-field do-span3">
+            <label class="do-label">测试范围 *（锁定方案时至少选一项，决定转测时走哪条验证路径）</label>
+            <div style="display:flex;gap:18px;align-items:center;padding:8px 0">
+              {% for s in ['新增设计','基线功能','回归缺陷'] %}
+              <label style="display:flex;gap:6px;align-items:center;font-weight:400">
+                <input type="checkbox" name="test_scope" value="{{ s }}" {{ 'checked' if s in scopes }} {{ 'disabled' if not can_edit }}>{{ s }}
+              </label>
+              {% endfor %}
+            </div>
+          </div>
+          <div class="do-field do-span3">
+            <label class="do-label">测试计划说明（怎么测、需要什么环境/样机、谁来测）</label>
+            <textarea class="do-textarea" name="test_plan_note" style="min-height:56px" {{ 'disabled' if not can_edit }}>{{ scheme['test_plan_note'] if scheme else '' }}</textarea>
+          </div>
           <div class="do-field do-span2">
             <label class="do-label">备注</label>
             <input class="do-input" name="note" value="{{ scheme['note'] if scheme else '' }}" {{ 'disabled' if not can_edit }}>
@@ -258,10 +314,20 @@
         <input type="hidden" name="action" value="{{ next_action }}">
         {% if next_action == 'decompose' %}
         <div class="do-grid">
-          <div class="do-field"><label class="do-label">WBS 项目 ID</label><input class="do-input" name="wbs_project_id" value="{{ row['wbs_project_id'] or '' }}" placeholder="在 WBS 建好项目后填项目 id"></div>
-          <div class="do-field do-span2"><label class="do-label">WBS 项目名称</label><input class="do-input" name="wbs_project_name" value="{{ row['wbs_project_name'] }}"></div>
+          <div class="do-field do-span1">
+            <label class="do-label">转到 WBS 项目 *</label>
+            <select class="do-select" name="wbs_project_id" required>
+              <option value="">— 选一个已通过审核的项目 —</option>
+              {% for p in wbs_projects %}<option value="{{ p['id'] }}" {{ 'selected' if row['wbs_project_id']==p['id'] }}>#{{ p['id'] }} {{ p['name'] }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="do-field do-span2">
+            <label class="do-label">WBS 任务（一行一条：名称|负责人|计划开始|计划结束|交付物）</label>
+            <textarea class="do-textarea" name="wbs_tasks" style="min-height:120px"
+                      placeholder="驱动层低功耗改造|dev|2026-12-01|2026-12-08|代码分支+提交记录&#10;功耗回归验证|qa|2026-12-09|2026-12-12|功耗测试记录"></textarea>
+          </div>
         </div>
-        <p class="do-muted" style="margin:8px 0 0">也可以先 <a href="/wbs/add?demand_order_no={{ row['no'] }}">去 WBS 建项目</a>，建完回来填 ID。</p>
+        <p class="do-muted" style="margin:8px 0 0">生成的任务在 WBS 里是「待审批」状态，WBS 管理员确认后执行人才能在项目里看到并开工；没项目就 <a href="/wbs/add?demand_order_no={{ row['no'] }}">先去 WBS 建项目</a>。</p>
         {% elif next_action == 'self_test' %}
         <label class="do-label">自测结论（对照方案里的自测点逐条说明）</label>
         <textarea class="do-textarea" name="self_test_note">{{ row['self_test_note'] }}</textarea>
@@ -281,7 +347,7 @@
         <div class="do-actions"><button class="do-btn primary" type="submit">{{ ADVANCE[next_action][0] }}</button></div>
       </form>
     </div>
-    {% elif row['status'] in ('待转测', '转测中', '转测通过') %}
+    {% elif row['status'] in ('待转测', '转测中', '待验收确认', '验收通过', '已入库') %}
     <div class="do-card" style="border-color:#bae6fd;background:#f8fdff">
       <h2>外部质量系统</h2>
       {% if transfer %}
@@ -317,13 +383,67 @@
       <p class="do-muted">当前状态需由牵头人或管理员发起转测。</p>
       {% endif %}
       {% endif %}
-      {% if row['status'] == '转测通过' and can_edit %}
+      {% if row['status'] == '待验收确认' %}
+      <div style="margin-top:14px;border-top:1px dashed #bae6fd;padding-top:12px">
+        <h2 style="font-size:15px;margin:0 0 6px">需求完成确认（验收）</h2>
+        <p class="do-muted" style="margin:0 0 10px">转测结论只是「测试过了」，这条需求到底有没有被响应，要由需求方对照验收标准判定。</p>
+        <div class="do-grid">
+          <div class="do-field do-span3"><label class="do-label">验收标准（登记时填的）</label><div class="do-readonly">{{ row['acceptance'] or '未填验收标准' }}</div></div>
+          <div class="do-field do-span3"><label class="do-label">质量系统报告结论</label><div class="do-readonly">{{ transfer['last_conclusion'] or '未同步，可先点「同步状态」' }}</div></div>
+        </div>
+        {% if can_accept %}
+        <form method="post" action="{{ url_for('demand_order.accept', order_id=row['id']) }}" style="margin-top:10px">
+          <label class="do-label">验收结论 *（逐条对照验收标准）</label>
+          <textarea class="do-textarea" name="accept_note" style="min-height:64px" required placeholder="如：3 条验收标准全部达成；遗留低优先级缺陷 2 个，不影响交付"></textarea>
+          <div class="do-actions" style="display:flex;gap:8px">
+            <button class="do-btn primary" type="submit" name="result" value="pass">确认完成，进入入库</button>
+            <button class="do-btn" type="submit" name="result" value="rework">未达成，退回开发</button>
+          </div>
+        </form>
+        {% else %}
+        <p class="do-muted">只有需求提出人、牵头人或管理员可以做完成确认。</p>
+        {% endif %}
+      </div>
+      {% endif %}
+      {% if row['status'] == '验收通过' and can_edit %}
       <form method="post" action="{{ url_for('demand_order.stock_in', order_id=row['id']) }}" style="margin-top:14px;border-top:1px dashed #bae6fd;padding-top:12px">
-        <label class="do-label">入库说明</label>
-        <textarea class="do-textarea" name="stock_note" style="min-height:56px" placeholder="如：V3.2.1 已归档，发布包与测试报告见质量系统"></textarea>
+        <div class="do-grid">
+          <div class="do-field"><label class="do-label">库位 *</label><input class="do-input" name="stock_location" required placeholder="如 A区-3排-02柜"></div>
+          <div class="do-field"><label class="do-label">接收人 *</label><input class="do-input" name="stock_receiver" required list="userlist" placeholder="账号或姓名"></div>
+          <div class="do-field"><label class="do-label">包路径 *</label><input class="do-input" name="package_path" required placeholder="如 \\\\nas01\\release\\V3.2.1\\NB-01-build12.zip"></div>
+          <div class="do-field do-span3"><label class="do-label">入库说明</label><textarea class="do-textarea" name="stock_note" style="min-height:52px" placeholder="如：V3.2.1 已归档，发布包与测试报告见质量系统"></textarea></div>
+        </div>
         <div class="do-actions"><button class="do-btn primary" type="submit">申请入库</button></div>
       </form>
       {% endif %}
+      {% if row['status'] == '已入库' %}
+      <div class="do-grid" style="margin-top:14px;border-top:1px dashed #bae6fd;padding-top:12px">
+        <div class="do-field"><label class="do-label">库位</label><div class="do-readonly">{{ row['stock_location'] or '—' }}</div></div>
+        <div class="do-field"><label class="do-label">接收人</label><div class="do-readonly">{{ row['stock_receiver'] or '—' }}</div></div>
+        <div class="do-field"><label class="do-label">包路径</label><div class="do-readonly">{{ row['package_path'] or '—' }}</div></div>
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    {% if wbs_tasks %}
+    <div class="do-card">
+      <h2>WBS 任务 <span class="do-muted" style="font-weight:400">{{ row['wbs_project_name'] or '' }}（#{{ row['wbs_project_id'] }}）· {{ wbs_tasks|length }} 条</span></h2>
+      <table class="do-table">
+        <tr><th>WBS 编号</th><th>任务</th><th>负责人</th><th>计划</th><th>交付物</th><th>进度</th><th>审核</th></tr>
+        {% for t in wbs_tasks %}
+        <tr>
+          <td>{{ t['wbs_code'] }}</td>
+          <td>{{ t['name'] }}</td>
+          <td>{{ t['owner'] or '—' }}</td>
+          <td>{{ t['plan_start'] or '—' }} ~ {{ t['plan_end'] or '—' }}</td>
+          <td>{{ t['deliverable'] or '—' }}</td>
+          <td>{{ t['status'] }} {{ t['progress'] }}%</td>
+          <td>{{ t['approval_status'] }}</td>
+        </tr>
+        {% endfor %}
+      </table>
+      <p class="do-muted" style="margin:10px 0 0">这里是 WBS 的实时状态（只读）。「待审批」的任务需要 WBS 管理员在项目里确认，执行人才看得到。</p>
     </div>
     {% endif %}
 

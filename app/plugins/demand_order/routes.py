@@ -44,11 +44,13 @@ LEVEL_MAP = {k: (label, decider) for k, label, decider in LEVELS}
 
 # 状态机：流程图上的节点名，一步都不多
 STATUS_NEW = '待评审'
-STATUS_FLOW = ['待评审', '待方案锁定', '方案已锁定', '任务分解中', '开发中',
+# v16.0.6.0 顺序修订：评审出正式单 → 优先级最终确认 → 方案锁定 → 任务分解（落 WBS）
+#                → 研发 → 转测 → 转测结论 → 需求方验收确认 → 入库
+STATUS_FLOW = ['待评审', '待优先级确认', '待方案锁定', '方案已锁定', '任务分解中', '开发中',
                '自测完成', '上库审查', '已构建', '冒烟通过', '待转测',
-               '转测中', '转测通过', '已入库', '已出库']
+               '转测中', '待验收确认', '验收通过', '已入库', '已出库']
 STATUS_CLOSED = '已关闭'
-ACTIVE_STATUSES = STATUS_FLOW[:10]
+ACTIVE_STATUSES = STATUS_FLOW[:STATUS_FLOW.index('验收通过') + 1]
 
 # 每一步推进动作：key → (按钮名, 目标状态, 允许的角色/负责人约束)
 ADVANCE = {
@@ -113,6 +115,18 @@ DDL = [
         smoke_note TEXT DEFAULT '',
         smoke_at TEXT DEFAULT '',
         ready_test_at TEXT DEFAULT '',
+        priority_confirmed_by TEXT DEFAULT '',
+        priority_confirmed_at TEXT DEFAULT '',
+        priority_note TEXT DEFAULT '',
+        accept_result TEXT DEFAULT '',
+        accept_note TEXT DEFAULT '',
+        accept_by TEXT DEFAULT '',
+        accept_at TEXT DEFAULT '',
+        wbs_task_count INTEGER DEFAULT 0,
+        stock_location TEXT DEFAULT '',
+        stock_receiver TEXT DEFAULT '',
+        package_path TEXT DEFAULT '',
+        stock_at TEXT DEFAULT '',
         close_reason TEXT DEFAULT '',
         created_by TEXT DEFAULT '',
         created_at TEXT,
@@ -129,6 +143,8 @@ DDL = [
         scheme_output_date TEXT DEFAULT '',
         dev_done_date TEXT DEFAULT '',
         test_date TEXT DEFAULT '',
+        test_scope TEXT DEFAULT '',
+        test_plan_note TEXT DEFAULT '',
         note TEXT DEFAULT '',
         is_current INTEGER DEFAULT 1,
         locked_by TEXT DEFAULT '',
@@ -147,6 +163,7 @@ DDL = [
         last_exec TEXT DEFAULT '',
         last_conclusion TEXT DEFAULT '',
         last_sync_at TEXT DEFAULT '',
+        superseded INTEGER DEFAULT 0,
         pushed_by TEXT DEFAULT '',
         created_at TEXT)'''),
     (L_TIMELINE, '''CREATE TABLE IF NOT EXISTS demand_order_timeline (
@@ -175,6 +192,50 @@ def _ensure_tables():
         if logical in _T:
             continue
         _T[logical] = create_plugin_table(PID, logical, ddl)
+    _migrate_columns()
+
+
+# v16.0.6.0 新增列：老库（v16.0.3~16.0.5 建的库）不会自动长列，这里幂等补齐
+_NEW_COLUMNS = {
+    L_ORDERS: [('priority_confirmed_by', "TEXT DEFAULT ''"),
+               ('priority_confirmed_at', "TEXT DEFAULT ''"),
+               ('priority_note', "TEXT DEFAULT ''"),
+               ('accept_result', "TEXT DEFAULT ''"),
+               ('accept_note', "TEXT DEFAULT ''"),
+               ('accept_by', "TEXT DEFAULT ''"),
+               ('accept_at', "TEXT DEFAULT ''"),
+               ('wbs_task_count', 'INTEGER DEFAULT 0'),
+               ('stock_location', "TEXT DEFAULT ''"),
+               ('stock_receiver', "TEXT DEFAULT ''"),
+               ('package_path', "TEXT DEFAULT ''"),
+               ('stock_at', "TEXT DEFAULT ''")],
+    L_SCHEMES: [('test_scope', "TEXT DEFAULT ''"),
+                ('test_plan_note', "TEXT DEFAULT ''")],
+    L_TRANSFERS: [('superseded', 'INTEGER DEFAULT 0')],
+}
+
+
+def _migrate_columns():
+    try:
+        from plugin_system import get_plugin_db
+        con = get_plugin_db(PID)
+    except Exception:
+        return
+    try:
+        for logical, cols in _NEW_COLUMNS.items():
+            table = _T.get(logical) or logical
+            have = {r[1] for r in con.execute('PRAGMA table_info(%s)' % table).fetchall()}
+            for name, ddl in cols:
+                if name not in have:
+                    con.execute('ALTER TABLE %s ADD COLUMN %s %s' % (table, name, ddl))
+        con.commit()
+    except Exception:
+        pass
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
 
 
 def ensure_schema():
@@ -202,14 +263,22 @@ def _is_admin():
 
 
 def _users():
+    # users 表在主库；本插件是独立库，用 get_db() 会永远查空（v16.0.6.0 修正）
+    con = None
     try:
-        db = get_db()
-        rows = db.execute("SELECT username, display_name, role FROM users "
-                          "WHERE is_active=1 AND COALESCE(deleted,0)=0 ORDER BY username").fetchall()
+        con = _main_db()
+        rows = con.execute("SELECT username, display_name, role FROM users "
+                           "WHERE is_active=1 AND COALESCE(deleted,0)=0 ORDER BY username").fetchall()
         return [{'username': r['username'] or '', 'display_name': r['display_name'] or '',
                  'role': r['role'] or 'user'} for r in rows]
     except Exception:
         return []
+    finally:
+        try:
+            if con is not None:
+                con.close()
+        except Exception:
+            pass
 
 
 def _display_name(username):
@@ -403,6 +472,121 @@ def _int(name, default=0):
         return default
 
 
+# ---------------------------------------------------------------- WBS 联动（v16.0.6.0）
+# WBS 是平台内置插件，表在主库；本插件是独立库，所以这里必须单开主库连接。
+def _main_db():
+    import sqlite3
+    from flask import current_app
+    con = sqlite3.connect(current_app.config['DATABASE'], timeout=10.0)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def _parse_wbs_tasks(text):
+    """一行一条：任务名称 | 负责人 | 计划开始 | 计划结束 | 交付物。"""
+    out = []
+    for line in (text or '').splitlines():
+        if not line.strip():
+            continue
+        parts = [p.strip() for p in line.split('|')]
+        if not parts or not parts[0]:
+            continue
+        out.append({'name': parts[0][:120],
+                    'owner': parts[1] if len(parts) > 1 else '',
+                    'plan_start': parts[2] if len(parts) > 2 else '',
+                    'plan_end': parts[3] if len(parts) > 3 else '',
+                    'deliverable': parts[4] if len(parts) > 4 else ''})
+    return out
+
+
+def _create_wbs_tasks(row, pid, tasks):
+    """把分解结果写成 WBS 任务（待审批），返回 (条数, 项目名)。
+
+    失败一律抛 RuntimeError，由调用方提示并放行失败条，避免半截写入。
+    """
+    # 负责人允许填账号或姓名，统一转成账号（WBS 按 username 认人）
+    owner_map = {}
+    for u in _users():
+        if u['display_name']:
+            owner_map[u['display_name']] = u['username']
+    base = (row['no'] or ('D%d' % row['id']))
+    con = _main_db()
+    try:
+        proj = con.execute('SELECT id, name, approval_status FROM wbs_projects WHERE id=?', (pid,)).fetchone()
+        if not proj:
+            raise RuntimeError('WBS 项目 #%s 不存在' % pid)
+        if (proj['approval_status'] or '已通过') != '已通过':
+            raise RuntimeError('WBS 项目「%s」还没通过审核，先让管理员批项目' % proj['name'])
+        codes = [t['wbs_code'] for t in con.execute(
+            'SELECT wbs_code FROM wbs_tasks WHERE project_id=?', (pid,)).fetchall()]
+        existing = set(codes)
+        prepared = []
+        for i, t in enumerate(tasks, 1):
+            code = '%s-T%02d' % (base, i)
+            if code in existing:
+                raise RuntimeError('WBS 编号 %s 已存在，可能已分解过；如需追加请换编号' % code)
+            for f, v in (('计划开始', t['plan_start']), ('计划结束', t['plan_end'])):
+                if v:
+                    try:
+                        datetime.strptime(v, '%Y-%m-%d')
+                    except ValueError:
+                        raise RuntimeError('%s日期格式无效（%s），应为 YYYY-MM-DD' % (f, v))
+            if t['plan_start'] and t['plan_end'] and t['plan_end'] < t['plan_start']:
+                raise RuntimeError('「%s」计划结束早于开始' % t['name'])
+            owner = t['owner']
+            if owner and owner not in [u['username'] for u in _users()]:
+                owner = owner_map.get(owner, '')
+            prepared.append((proj['id'], code, t['name'],
+                             '来源需求工单 %s' % base,
+                             owner or '', t['plan_start'], t['plan_end'],
+                             t['deliverable'], 'P2中', '未开始', 0, '待审批'))
+        con.executemany('''INSERT INTO wbs_tasks
+            (project_id, wbs_code, name, work_content, owner, plan_start, plan_end,
+             deliverable, priority, status, progress, approval_status)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''', prepared)
+        con.commit()
+        return len(prepared), (proj['name'] or '')
+    except sqlite3.IntegrityError as e:
+        try:
+            con.rollback()
+        except Exception:
+            pass
+        raise RuntimeError('写入 WBS 失败：%s' % e)
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
+
+
+def _wbs_task_list(row):
+    """读回本工单分解出的 WBS 任务，供详情页展示进度。"""
+    if not row['wbs_project_id']:
+        return []
+    try:
+        con = _main_db()
+        try:
+            return con.execute('SELECT * FROM wbs_tasks WHERE project_id=? AND wbs_code LIKE ? '
+                               'ORDER BY wbs_code',
+                               (row['wbs_project_id'], '%s-T%%' % (row['no'] or ('D%d' % row['id'])))).fetchall()
+        finally:
+            con.close()
+    except Exception:
+        return []
+
+
+def _wbs_project_list():
+    try:
+        con = _main_db()
+        try:
+            return con.execute("SELECT id, name FROM wbs_projects WHERE COALESCE(NULLIF(approval_status,''),"
+                               "'已通过')='已通过' ORDER BY id DESC LIMIT 100").fetchall()
+        finally:
+            con.close()
+    except Exception:
+        return []
+
+
 # ---------------------------------------------------------------- 列表 / 登记
 @blueprint.route('/', strict_slashes=False)
 def index():
@@ -494,6 +678,9 @@ def detail(order_id):
     _ensure_tables()
     row = _get(order_id)
     tab = (request.args.get('tab') or 'overview').strip()
+    me = _me()
+    can_accept = bool(_is_admin() or _same_user(me, row['owner']) or _same_user(me, row['proposer'])
+                      or _same_user(me, row['created_by']))
     if tab not in ('overview', 'scheme', 'dev', 'timeline'):
         tab = 'overview'
     scheme = _current_scheme(order_id)
@@ -505,6 +692,8 @@ def detail(order_id):
                            REVIEW_MODE_MAP=REVIEW_MODE_MAP, users=_users(), is_admin=_is_admin(),
                            STATUS_CLOSED=STATUS_CLOSED, today=_today(),
                            transfer=_transfer_of(order_id), qt_base=QT_BASE_URL,
+                           wbs_tasks=_wbs_task_list(row), wbs_projects=_wbs_project_list(),
+                           can_accept=can_accept,
                            can_close=(_is_admin() or _same_user(_me(), row['owner'])))
 
 
@@ -592,7 +781,7 @@ def review(order_id):
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='overview'))
     db.execute('UPDATE %s SET no=?, status=?, review_result=?, review_note=?, review_mode=?, level=?, '
                'owner=?, reviewed_by=?, reviewed_at=?, updated_at=? WHERE id=?' % _t(L_ORDERS),
-               (no, '待方案锁定', 'passed', note, mode, level, owner, _my_name(), _now(), _now(), order_id))
+               (no, '待优先级确认', 'passed', note, mode, level, owner, _my_name(), _now(), _now(), order_id))
     db.commit()
     _tl(order_id, '评审通过', '评审方式：%s；生成工单号 %s；牵头人 %s%s'
         % (mode, no, _display_name(owner), ('；初判方案等级 %s' % level) if level else ''))
@@ -601,6 +790,53 @@ def review(order_id):
         context={'no': no, 'title': row['title'], 'priority': row['priority'], 'review_mode': mode,
                  'level': level, 'product_code': row['product_code']})
     flash('评审通过，已生成工单 %s' % no, 'success')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+
+
+# ---------------------------------------------------------------- 优先级最终确认
+# 顺序口径（v16.0.6.0）：评审只做初筛与分流，正式单出来后由牵头人做一次「优先级最终确认」，
+# 把优先级、期望/承诺完成时间、方案等级定死，再进方案锁定。此步可挂审批（与评审并行）。
+@blueprint.route('/<int:order_id>/confirm_priority', methods=['POST'])
+def confirm_priority(order_id):
+    _ensure_tables()
+    row = _get(order_id)
+    if row['status'] != '待优先级确认':
+        flash('只有「待优先级确认」的工单能做优先级确认（当前：%s）' % row['status'], 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id))
+    if not _can_review(row):
+        flash('只有牵头人、创建人或管理员可以确认优先级', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id))
+    priority = _form('priority', row['priority'])
+    if priority not in PRIORITIES:
+        flash('优先级只能是：%s' % ' / '.join(PRIORITIES), 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id))
+    allowed, reason, gate_token = _wf_gate('demand_order.priority.confirm', row, 'demand_order.review.passed')
+    if not allowed:
+        flash('优先级确认被审批拦住：%s' % reason, 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id))
+    level = _form('level', row['level'])
+    if level and level not in LEVEL_MAP:
+        flash('方案等级只能是 L1/L2/L3', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id))
+    note = _form('priority_note')
+    db = get_db()
+    db.execute('UPDATE %s SET status=?, priority=?, expected_date=?, complete_date=?, level=?, '
+               'priority_confirmed_by=?, priority_confirmed_at=?, priority_note=?, updated_at=? WHERE id=?'
+               % _t(L_ORDERS),
+               ('待方案锁定', priority, _form('expected_date', row['expected_date']),
+                _form('complete_date', row['complete_date']), level or row['level'],
+                _my_name(), _now(), note, _now(), order_id))
+    db.commit()
+    _wf_gate_consume(gate_token, True, '优先级确认 %s' % priority)
+    _tl(order_id, '优先级最终确认', '优先级 %s（原 %s）；期望完成 %s；承诺完成 %s%s'
+        % (priority, row['priority'], _form('expected_date', row['expected_date']) or '—',
+           _form('complete_date', row['complete_date']) or '—', ('；' + note) if note else ''))
+    log_operation('demand_order', 'confirm_priority',
+                  '工单 %s 优先级确认为 %s' % (row['no'] or order_id, priority), operator=_my_name())
+    _wf('demand_order.priority.confirmed', business_key=row['no'] or 'D%d' % order_id, title=row['title'],
+        record_id=order_id, context={'no': row['no'], 'priority': priority, 'level': level,
+                                     'confirmed_by': _my_name()})
+    flash('优先级已确认为「%s」，进入方案锁定' % priority, 'success')
     return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
 
 
@@ -625,20 +861,27 @@ def scheme(order_id):
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
 
     db = get_db()
+    scope_vals = request.form.getlist('test_scope') or []
+    scope = ','.join([s for s in scope_vals if s in ('新增设计', '基线功能', '回归缺陷')])
+    if lock and not scope:
+        flash('锁定方案前必须选测试范围（新增设计 / 基线功能 / 回归缺陷，至少一项）', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
     data = (level, LEVEL_MAP.get(level, ('', ''))[1],
             _form('dev_plan'), _form('change_scope'), _form('self_test_points'), _form('qa_test_points'),
-            _form('scheme_output_date'), _form('dev_done_date'), _form('test_date'), _form('note'))
+            _form('scheme_output_date'), _form('dev_done_date'), _form('test_date'),
+            scope, _form('test_plan_note'), _form('note'))
     old = _current_scheme(order_id)
     if old and not lock:
         db.execute('UPDATE %s SET level=?, decider=?, dev_plan=?, change_scope=?, self_test_points=?, '
-                   'qa_test_points=?, scheme_output_date=?, dev_done_date=?, test_date=?, note=? WHERE id=?'
+                   'qa_test_points=?, scheme_output_date=?, dev_done_date=?, test_date=?, test_scope=?, '
+                   'test_plan_note=?, note=? WHERE id=?'
                    % _t(L_SCHEMES), data + (old['id'],))
     else:
         if lock:
             db.execute('UPDATE %s SET is_current=0 WHERE order_id=?' % _t(L_SCHEMES), (order_id,))
         db.execute('INSERT INTO %s (order_id, level, decider, dev_plan, change_scope, self_test_points, '
-                   'qa_test_points, scheme_output_date, dev_done_date, test_date, note, is_current, '
-                   'locked_by, locked_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?,?)' % _t(L_SCHEMES),
+                   'qa_test_points, scheme_output_date, dev_done_date, test_date, test_scope, test_plan_note, '
+                   'note, is_current, locked_by, locked_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)' % _t(L_SCHEMES),
                    (order_id,) + data + ((_my_name(), _now()) if lock else ('', '')))
     if lock:
         db.execute('UPDATE %s SET status=?, level=?, level_source=?, updated_at=? WHERE id=?' % _t(L_ORDERS),
@@ -648,8 +891,8 @@ def scheme(order_id):
                    (level or row['level'], '方案锁定', _now(), order_id))
     db.commit()
     if lock:
-        _tl(order_id, '方案锁定', '%s（%s），决策体：%s；自测点 %d 条、质量测试点 %d 条'
-            % (LEVEL_MAP[level][0], level, LEVEL_MAP[level][1],
+        _tl(order_id, '方案锁定', '%s（%s），决策体：%s；测试范围：%s；自测点 %d 条、质量测试点 %d 条'
+            % (LEVEL_MAP[level][0], level, LEVEL_MAP[level][1], scope.replace(',', ' / '),
                len([x for x in _form('self_test_points').splitlines() if x.strip()]),
                len([x for x in _form('qa_test_points').splitlines() if x.strip()])))
         log_operation('demand_order', 'lock', '工单 %s 方案锁定 %s' % (row['no'] or order_id, level),
@@ -684,8 +927,32 @@ def advance(order_id):
     db = get_db()
     sets = {'status': target, 'updated_at': _now()}
     if action == 'decompose':
-        sets['wbs_project_id'] = _int('wbs_project_id')
-        sets['wbs_project_name'] = _form('wbs_project_name') or row['wbs_project_name']
+        # 任务分解要真的落 WBS：这里直接生成 WBS 任务（状态「待审批」），
+        # 由 WBS 侧管理员批量确认后任务才对执行人可见；平台只做发起与留痕。
+        pid = _int('wbs_project_id')
+        if not pid:
+            flash('任务分解必须选择 WBS 项目', 'error')
+            return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        tasks = _parse_wbs_tasks(_form('wbs_tasks'))
+        if not tasks:
+            flash('至少填一条 WBS 任务（名称|负责人|计划开始|计划结束|交付物）', 'error')
+            return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        allowed, reason, gate_token = _wf_gate('demand_order.task.decompose', row,
+                                               'demand_order.priority.confirmed')
+        if not allowed:
+            flash('任务分解被审批拦住：%s' % reason, 'error')
+            return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        try:
+            created, pname = _create_wbs_tasks(row, pid, tasks)
+        except RuntimeError as e:
+            _wf_gate_consume(gate_token, False, str(e))
+            flash('任务分解失败：%s' % e, 'error')
+            return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        _wf_gate_consume(gate_token, True, '生成 WBS 任务 %d 条' % created)
+        sets['wbs_project_id'] = pid
+        sets['wbs_project_name'] = pname
+        sets['wbs_task_count'] = created
+        detail_extra = '，WBS 项目「%s」（#%s）生成 %d 条任务（待 WBS 确认）' % (pname, pid, created)
     if action == 'self_test':
         sets['self_test_note'] = _form('self_test_note') or row['self_test_note']
         sets['self_test_at'] = _now()
@@ -708,10 +975,14 @@ def advance(order_id):
     detail = ADVANCE[action][0]
     if action == 'ready_test':
         detail += ('，版本 %s' % (sets.get('version_no') or '—'))
-    if action == 'decompose' and sets.get('wbs_project_id'):
-        detail += '，关联 WBS 项目 #%s' % sets['wbs_project_id']
+    if action == 'decompose':
+        detail += detail_extra
     _tl(order_id, ADVANCE[action][1], detail)
     log_operation('demand_order', 'advance', '工单 %s → %s' % (row['no'] or order_id, target), operator=_my_name())
+    if action == 'decompose':
+        _wf('demand_order.task.decomposed', business_key=row['no'] or 'D%d' % order_id, title=row['title'],
+            record_id=order_id, context={'no': row['no'], 'wbs_project_id': pid,
+                                         'task_count': created})
     if action == 'ready_test':
         _wf('demand_order.dev.ready_test', business_key=row['no'] or 'D%d' % order_id, title=row['title'],
             record_id=order_id, context={'no': row['no'], 'version_no': sets.get('version_no'),
@@ -816,12 +1087,17 @@ def transfer(order_id):
     if not _can_edit(row):
         flash('你没有发起转测的权限', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id))
-    if _transfer_of(order_id):
+    tr = _transfer_of(order_id)
+    if tr and not int(tr['superseded'] or 0):
         flash('这张工单已经发起过转测，如需重测请先退回开发再重新发起', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
     if request.method == 'GET':
         scheme = _current_scheme(order_id)
         pts = [x.strip() for x in ((scheme['qa_test_points'] if scheme else '') or '').splitlines() if x.strip()]
+        scope = (scheme['test_scope'] if scheme else '') or ''
+        dft_source = '回归缺陷' if scope == '回归缺陷' else '新增设计'
+        if row['demand_type'] == '缺陷修复' and not scope:
+            dft_source = '回归缺陷'
         return render_template('do_transfer.html', row=row, scheme=scheme, points=pts,
                                qt_base=QT_BASE_URL,
                                qt_priorities=QT_PRIORITIES, qt_req_types=QT_REQ_TYPES,
@@ -829,7 +1105,7 @@ def transfer(order_id):
                                qt_modules=QT_MODULES,
                                default_priority=QT_PRIORITY_MAP.get(row['priority'], '中'),
                                default_req_type='性能' if row['demand_type'] == '性能优化' else '功能',
-                               default_source='回归缺陷' if row['demand_type'] == '缺陷修复' else '新增设计')
+                               default_source=dft_source)
 
     version_no = _form('version_no') or (row['version_no'] or '')
     if not version_no:
@@ -872,7 +1148,9 @@ def transfer(order_id):
                             'name': '%s %s' % (row['no'] or '', version_no)})
         rid = it.get('id')
         req = _qt_call('POST', '/api/campaigns/%s/requirements' % cid, token, json={
-            'title': row['title'], 'description': row['description'] or '',
+            'title': row['title'],
+            'description': ((row['description'] or '') +
+                            ('\n\n【测试范围】' + (scheme['test_scope'] or '') if scheme and scheme['test_scope'] else ''))[:2000],
             'priority': priority, 'req_type': req_type, 'source': source,
             'system_type': system_type, 'module': module,
             'developer': _display_name(row['dev_owner']),
@@ -912,36 +1190,94 @@ def transfer(order_id):
     return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
 
 
+# ---------------------------------------------------------------- 需求完成确认（验收）
+# 转测结论出来后不能直接入库：由需求方（提出人/牵头人）确认「这条需求是否真的被响应了」，
+# 通过才进「验收通过」→ 入库；不通过退回开发重做。
+@blueprint.route('/<int:order_id>/accept', methods=['POST'])
+def accept(order_id):
+    _ensure_tables()
+    row = _get(order_id)
+    if row['status'] != '待验收确认':
+        flash('只有「待验收确认」的工单能做需求完成确认（当前：%s）' % row['status'], 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+    me = _me()
+    if not (_is_admin() or _same_user(me, row['owner']) or _same_user(me, row['proposer'])
+            or _same_user(me, row['created_by'])):
+        flash('只有需求提出人、牵头人或管理员可以确认需求是否完成', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+    result = _form('result')
+    note = _form('accept_note')
+    if result not in ('pass', 'rework'):
+        flash('请选择「确认完成」或「未达成需求」', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+    if not note:
+        flash('验收结论必须写清楚（对照验收标准逐条说是否达成）', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+    allowed, reason, gate_token = _wf_gate('demand_order.acceptance.confirm', row,
+                                           'demand_order.test.passed')
+    if not allowed:
+        flash('需求完成确认被审批拦住：%s' % reason, 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+    db = get_db()
+    target = '验收通过' if result == 'pass' else '开发中'
+    db.execute('UPDATE %s SET status=?, accept_result=?, accept_note=?, accept_by=?, accept_at=?, '
+               'updated_at=? WHERE id=?' % _t(L_ORDERS),
+               (target, '达成' if result == 'pass' else '未达成', note, _my_name(), _now(), _now(), order_id))
+    if result != 'pass':
+        db.execute('UPDATE %s SET superseded=1 WHERE order_id=?' % _t(L_TRANSFERS), (order_id,))
+    db.commit()
+    _wf_gate_consume(gate_token, True, '验收结论 %s' % ('达成' if result == 'pass' else '未达成'))
+    _tl(order_id, '需求完成确认' if result == 'pass' else '验收未通过，退回开发', note)
+    log_operation('demand_order', 'accept',
+                  '工单 %s 验收%s' % (row['no'] or order_id, '通过' if result == 'pass' else '退回'),
+                  operator=_my_name())
+    _wf('demand_order.acceptance.passed', business_key=row['no'] or 'D%d' % order_id, title=row['title'],
+        record_id=order_id, context={'no': row['no'], 'result': 'pass' if result == 'pass' else 'rework',
+                                     'version_no': row['version_no'], 'accept_by': _my_name()})
+    flash('已确认需求完成，可进入入库' if result == 'pass' else '已标记未达成，退回开发重做', 'success')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+
+
 @blueprint.route('/<int:order_id>/stock_in', methods=['POST'])
 def stock_in(order_id):
-    """转测通过 → 申请入库。先过审批门禁（与评审并行），再落状态。
+    """验收通过 → 申请入库。先过审批门禁（与评审并行），再落状态。
 
-    字段刻意只用已有的：版本号、构建号、一句入库说明；
-    没有库位/接收人/包路径这类业务字段，避免替业务方瞎定。
+    入库字段（v16.0.6.0 按业务要求补全）：库位、接收人、包路径、一句说明。
     """
     _ensure_tables()
     row = _get(order_id)
-    if row['status'] != '转测通过':
-        flash('只有「转测通过」的工单才能申请入库（当前：%s）' % row['status'], 'error')
+    if row['status'] != '验收通过':
+        flash('只有「验收通过」的工单才能申请入库（当前：%s）' % row['status'], 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
     if not _can_edit(row):
         flash('你没有申请入库的权限', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
     note = _form('stock_note')
+    location = _form('stock_location')
+    receiver = _form('stock_receiver')
+    package = _form('package_path')
+    if not location or not receiver or not package:
+        flash('库位、接收人、包路径都要填（入库要能追到实物/文件落在哪）', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
     allowed, reason, gate_token = _wf_gate('demand_order.stock.in', row, 'demand_order.test.passed')
     if not allowed:
         flash('入库被审批拦住：%s' % reason, 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
     db = get_db()
-    db.execute('UPDATE %s SET status=?, updated_at=? WHERE id=?' % _t(L_ORDERS),
-               ('已入库', _now(), order_id))
+    db.execute('UPDATE %s SET status=?, stock_location=?, stock_receiver=?, package_path=?, stock_at=?, '
+               'updated_at=? WHERE id=?' % _t(L_ORDERS),
+               ('已入库', location, receiver, package, _now(), _now(), order_id))
     db.commit()
-    _wf_gate_consume(gate_token, True, '工单 %s 入库' % (row['no'] or order_id))
-    _tl(order_id, '入库', note or ('版本 %s / 构建 %s' % (row['version_no'] or '—', row['build_no'] or '—')))
-    log_operation('demand_order', 'stock_in', '工单 %s 入库' % (row['no'] or order_id), operator=_my_name())
+    _wf_gate_consume(gate_token, True, '工单 %s 入库 %s' % (row['no'] or order_id, location))
+    _tl(order_id, '入库', '库位 %s；接收人 %s；包 %s；版本 %s / 构建 %s%s'
+        % (location, receiver, package, row['version_no'] or '—', row['build_no'] or '—',
+           ('；' + note) if note else ''))
+    log_operation('demand_order', 'stock_in', '工单 %s 入库 %s' % (row['no'] or order_id, location),
+                  operator=_my_name())
     _wf('demand_order.stock.in', business_key=row['no'] or 'D%d' % order_id, title=row['title'],
         record_id=order_id, context={'no': row['no'], 'version_no': row['version_no'],
-                                     'build_no': row['build_no']})
+                                     'build_no': row['build_no'], 'stock_location': location,
+                                     'stock_receiver': receiver})
     flash('已入库', 'success')
     return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
 
@@ -992,12 +1328,15 @@ def transfer_confirm(order_id):
     if result not in ('pass', 'reject'):
         flash('请选择通过或退回', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
-    target = '转测通过' if result == 'pass' else '开发中'
+    target = '待验收确认' if result == 'pass' else '开发中'
     db = get_db()
     db.execute('UPDATE %s SET status=?, updated_at=? WHERE id=?' % _t(L_ORDERS),
                (target, _now(), order_id))
+    if result != 'pass':
+        # 退回：这次转测作废，允许改完重新发起
+        db.execute('UPDATE %s SET superseded=1 WHERE order_id=?' % _t(L_TRANSFERS), (order_id,))
     db.commit()
-    _tl(order_id, '转测通过' if result == 'pass' else '转测退回',
+    _tl(order_id, '转测结论通过，待需求方验收' if result == 'pass' else '转测退回',
         note or ('质量系统状态：%s' % (tr['last_status'] or '—')))
     log_operation('demand_order', 'transfer_confirm',
                   '工单 %s 转测%s' % (row['no'] or order_id, '通过' if result == 'pass' else '退回'),
@@ -1059,10 +1398,22 @@ def my_todos(db, username):
             if not any(x in me_alias for x in (r['owner'], r['created_by'])):
                 continue
             who = '评审'
+        elif status == '待优先级确认':
+            if not any(x in me_alias for x in (r['owner'], r['created_by'])):
+                continue
+            who = '优先级最终确认'
         elif status in ('待方案锁定', '方案已锁定'):
             if not any(x in me_alias for x in (r['owner'], r['created_by'])):
                 continue
             who = '方案锁定' if status == '待方案锁定' else '任务分解'
+        elif status == '待验收确认':
+            if not any(x in me_alias for x in (r['owner'], r['proposer'], r['created_by'])):
+                continue
+            who = '需求完成确认'
+        elif status == '验收通过':
+            if not any(x in me_alias for x in (r['owner'], r['dev_owner'], r['created_by'])):
+                continue
+            who = '待入库'
         elif status in ('任务分解中', '开发中', '自测完成', '上库审查', '已构建', '冒烟通过', '待转测'):
             if not any(x in me_alias for x in (r['dev_owner'], r['owner'])):
                 continue
@@ -1088,7 +1439,10 @@ def my_todos(db, username):
             'due': due,
             'days_left': days,
             'level': level,
-            'url': '/demand_orders/%d?tab=%s' % (r['id'], 'scheme' if status in ('待方案锁定', '方案已锁定') else 'dev'),
+            'url': '/demand_orders/%d?tab=%s' % (
+                r['id'],
+                'overview' if status in ('待优先级确认', '待验收确认', '验收通过')
+                else ('scheme' if status in ('待方案锁定', '方案已锁定') else 'dev')),
         })
     order = {'overdue': 0, 'soon': 1, 'near': 2, 'later': 3, 'none': 4}
     todos.sort(key=lambda x: (order.get(x['level'], 9), x['days_left'] if x['days_left'] is not None else 9999))
