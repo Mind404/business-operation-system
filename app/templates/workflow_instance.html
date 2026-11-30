@@ -1,0 +1,329 @@
+{% extends 'base.html' %}
+{% block title %}流程详情 · {{ inst.title }}{% endblock %}
+{% block page_title %}流程详情{% endblock %}
+{% block header_actions %}
+<a class="btn btn-outline btn-sm" href="{{ url_for('workflow.my_tasks') }}">← 返回流程中心</a>
+<details class="wf-export">
+    <summary class="btn btn-outline btn-sm">导出</summary>
+    <div class="wf-export-menu">
+        <a href="{{ url_for('workflow.instance_export', instance_id=inst.id) }}?format=md">Markdown</a>
+        <a href="{{ url_for('workflow.instance_export', instance_id=inst.id) }}?format=csv">CSV</a>
+        <a href="{{ url_for('workflow.instance_export', instance_id=inst.id) }}?format=json">JSON</a>
+    </div>
+</details>
+{% if is_admin %}
+<a class="btn btn-outline btn-sm" href="{{ url_for('workflow.admin_home') }}">流程管理</a>
+{% endif %}
+{% endblock %}
+{% block content %}
+<style>
+/* v14.2.1 平静版：状态用描边而非大色块，操作区降饱和 */
+.wf-hero{border-color:#eef2f7;border-radius:12px;padding:22px 24px;}
+.wf-title{font-size:19px;font-weight:650;}
+.wf-chip{padding:3px 10px;font-weight:500;border:1px solid transparent;background:#fff;}
+.wf-chip-running{background:#f6f8fb;color:#5f7591;border-color:#e6ebf2;}
+.wf-chip-completed{background:#f5faf6;color:#5b7f68;border-color:#e2efe6;}
+.wf-chip-rejected{background:#fbf5f5;color:#8a6d6d;border-color:#f0e2e2;}
+.wf-chip-returned{background:#fbf7ee;color:#8a6d3b;border-color:#f0e4cc;}
+.wf-chip-error{background:#fbf7ee;color:#8a6d3b;border-color:#f0e4cc;}
+.wf-chip-cancelled,.wf-chip-withdrawn{background:#fafbfc;color:#8494a8;border-color:#eceff4;}
+.wf-meta div{background:#fcfdff;border-color:#f1f5f9;}
+.wf-action{border-color:#e6ebf2;background:#fcfdff;}
+.wf-action h3{color:#3f4c5f;}
+.wf-action[style*="fecaca"]{border-color:#f0e2e2 !important;background:#fdfbfb !important;}
+.wf-action[style*="fecaca"] h3{color:#8a6d6d !important;}
+.wf-log-item{border-bottom-color:#f1f5f9;}
+.wf-btn-danger{color:#8a6d6d;border-color:#f0e2e2;background:#fff;}
+.wf-btn-danger:hover{color:#b91c1c;border-color:#e8cccc;background:#fdfbfb;}
+
+.wf-hero { background:#fff; border:1px solid #e6ebf2; border-radius:10px; padding:20px 22px; margin-bottom:16px; }
+.wf-hero-top { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; }
+.wf-title { margin:0 0 6px; font-size:20px; color:#0f172a; }
+.wf-sub { font-size:13px; color:#64748b; }
+.wf-chip { display:inline-block; padding:4px 10px; border-radius:999px; font-size:12px; font-weight:600; }
+.wf-chip-running { background:#eff6ff; color:#1d4ed8; }
+.wf-chip-completed { background:#ecfdf5; color:#047857; }
+.wf-chip-rejected { background:#fef2f2; color:#b91c1c; }
+.wf-chip-returned { background:#fffbeb; color:#b45309; }
+.wf-chip-error { background:#fff7ed; color:#c2410c; }
+.wf-chip-cancelled { background:#f1f5f9; color:#475569; }
+.wf-chip-withdrawn { background:#eef2ff; color:#4338ca; }
+.wf-meta { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-top:18px; }
+.wf-meta div { background:#f8fafc; border:1px solid #edf1f6; border-radius:8px; padding:10px 12px; }
+.wf-meta label { display:block; font-size:11px; color:#94a3b8; margin-bottom:4px; }
+.wf-meta span { font-size:13px; color:#1e293b; }
+.wf-block { background:#fff; border:1px solid #e6ebf2; border-radius:10px; margin-bottom:16px; overflow:hidden; }
+.wf-block-head { padding:14px 18px; border-bottom:1px solid #edf1f6; display:flex; justify-content:space-between; align-items:center; }
+.wf-block-head h3 { margin:0; font-size:15px; color:#0f172a; }
+.wf-action { border:1px solid #dbeafe; background:#f8fbff; border-radius:10px; padding:16px 18px; margin-bottom:16px; }
+.wf-action h3 { margin:0 0 10px; font-size:15px; color:#1e3a8a; }
+.wf-action-grid { display:grid; grid-template-columns:1fr 220px; gap:14px; }
+.wf-action textarea { width:100%; min-height:72px; padding:10px; border:1px solid #cbd5e1; border-radius:8px; font-size:13px; resize:vertical; box-sizing:border-box; }
+.wf-btns { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+.wf-log { padding:4px 18px 16px; }
+.wf-log-item { display:flex; gap:12px; padding:10px 0; border-bottom:1px dashed #e2e8f0; font-size:13px; }
+.wf-log-item:last-child { border-bottom:0; }
+.wf-log-time { color:#94a3b8; width:150px; flex:0 0 150px; font-variant-numeric:tabular-nums; }
+.wf-log-body { color:#334155; }
+.wf-log-body b { color:#0f172a; font-weight:600; }
+.wf-code { margin:0; padding:14px 18px; background:#f8fafc; font-size:12px; color:#334155; white-space:pre-wrap; word-break:break-all; }
+
+/* v14.2.1 calm overrides (final) */
+.wf-chip{background:#fff !important;border:1px solid #eceff4 !important;font-weight:500 !important;}
+.wf-chip-running{color:#5f7591 !important;background:#f6f8fb !important;border-color:#e6ebf2 !important;}
+.wf-chip-completed{color:#5b7f68 !important;background:#f5faf6 !important;border-color:#e2efe6 !important;}
+.wf-chip-rejected{color:#8a6d6d !important;background:#fbf5f5 !important;border-color:#f0e2e2 !important;}
+.wf-chip-returned,.wf-chip-error{color:#8a6d3b !important;background:#fbf7ee !important;border-color:#f0e4cc !important;}
+.wf-chip-cancelled,.wf-chip-withdrawn{color:#8494a8 !important;background:#fafbfc !important;}
+.wf-action{background:#fcfdff !important;border-color:#e6ebf2 !important;}
+.wf-action h3{color:#3f4c5f !important;}
+.wf-btn-danger{color:#8a6d6d !important;border-color:#f0e2e2 !important;background:#fff !important;}
+.wf-withdraw{margin:0 0 16px;border:1px solid #eef2f7;border-radius:10px;background:#fff;padding:0 16px;}
+.wf-withdraw summary{list-style:none;cursor:pointer;padding:12px 0;font-size:12.5px;color:#6b7a90;}
+.wf-withdraw summary::-webkit-details-marker{display:none;}
+.wf-withdraw summary span{display:block;font-size:11.5px;color:#a3b0c2;margin-top:2px;}
+.wf-withdraw[open]{padding-bottom:14px;}
+.wf-withdraw form{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+.wf-export{position:relative;display:inline-block;margin:0;}
+.wf-export summary{list-style:none;cursor:pointer;}
+.wf-export summary::-webkit-details-marker{display:none;}
+.wf-export-menu{position:absolute;right:0;top:34px;background:#fff;border:1px solid #e6ebf2;border-radius:8px;box-shadow:0 8px 24px rgba(15,23,42,.08);padding:5px;z-index:20;min-width:120px;}
+.wf-export-menu a{display:block;padding:6px 10px;border-radius:6px;font-size:12.5px;color:#475569;text-decoration:none;}
+.wf-export-menu a:hover{background:#f5f8fc;color:#111827;}
+
+</style>
+
+<div class="wf-hero">
+    <div class="wf-hero-top">
+        <div>
+            <h2 class="wf-title">{{ inst.title or inst.business_key or inst.def_key }}</h2>
+            <div class="wf-sub">{{ inst.def_key }} · v{{ inst.def_version }} · 业务单号 {{ inst.business_key or '—' }}</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+            {% if inst.status in ('running','waiting') and (is_admin or inst.initiator_id == user.id) %}
+            <form method="post" action="{{ url_for('workflow.instance_urge', instance_id=inst.id) }}" style="margin:0;">
+                <button class="btn btn-outline btn-sm" type="submit" onclick="return confirm('给当前待办人发催办通知？');">催办</button>
+            </form>
+            {% endif %}
+            <span class="wf-chip wf-chip-{{ inst.status }}">{{ {'running':'审批中','waiting':'等待中','completed':'已完成','rejected':'已驳回','returned':'已退回','withdrawn':'已撤回','cancelled':'已取消','error':'异常'}.get(inst.status, inst.status) }}</span>
+        </div>
+    </div>
+    <div class="wf-meta">
+        <div><label>发起人</label><span>{{ inst.initiator_name or '—' }}</span></div>
+        <div><label>当前节点</label><span>{{ inst.current_node or '已结束' }}</span></div>
+        <div><label>发起时间</label><span>{{ inst.created_at or '—' }}</span></div>
+        <div><label>结束时间</label><span>{{ inst.ended_at or '—' }}</span></div>
+    </div>
+</div>
+
+{% if my_pending %}
+<div class="wf-action">
+    <h3>待你处理 · {{ my_pending[0].name }}</h3>
+    <div class="wf-action-grid">
+        <div>
+            <textarea id="wfComment" placeholder="审批意见{% if pending_req.comment %}（本步骤必填）{% else %}（可选）{% endif %}"></textarea>
+            {% if pending_req.attachment %}
+            <div style="margin:8px 0;font-size:12px;color:#334155;">
+                <label style="display:block;margin-bottom:4px;">本步骤必须上传附件</label>
+                <input type="file" id="wfAttachment" style="font-size:12px;">
+            </div>
+            {% endif %}
+            {% if pending_req.checklist %}
+            <div style="margin:8px 0;padding:8px 10px;border:1px solid #dbeafe;border-radius:8px;background:#f8fafc;font-size:12px;color:#334155;">
+                <div style="font-weight:600;margin-bottom:5px;">本步骤必须逐项确认</div>
+                {% for item in pending_req.checklist %}
+                <label style="display:block;margin:3px 0;cursor:pointer;"><input type="checkbox" class="wf-check" value="{{ item }}"> {{ item }}</label>
+                {% endfor %}
+            </div>
+            {% endif %}
+            <input type="hidden" name="checklist" class="wf-checklist-mirror">
+            <div class="wf-btns">
+                {% for t in my_pending %}
+                <form method="post" enctype="multipart/form-data" action="{{ url_for('workflow.task_action', task_id=t.id) }}" style="display:inline;">
+                    <input type="hidden" name="decision" value="approve">
+                    <input type="file" name="attachment" class="wf-file-mirror" style="display:none;">
+                    <input type="hidden" name="comment" class="wf-comment-mirror">
+                    <button class="btn btn-primary btn-sm" type="submit">同意</button>
+                </form>
+                <form method="post" enctype="multipart/form-data" action="{{ url_for('workflow.task_action', task_id=t.id) }}" style="display:inline;">
+                    <input type="hidden" name="decision" value="return">
+                    <input type="file" name="attachment" class="wf-file-mirror" style="display:none;">
+                    <input type="hidden" name="comment" class="wf-comment-mirror">
+                    <button class="btn btn-outline btn-sm" type="submit">退回</button>
+                </form>
+                <form method="post" enctype="multipart/form-data" action="{{ url_for('workflow.task_action', task_id=t.id) }}" style="display:inline;">
+                    <input type="hidden" name="decision" value="reject">
+                    <input type="file" name="attachment" class="wf-file-mirror" style="display:none;">
+                    <input type="hidden" name="comment" class="wf-comment-mirror">
+                    <button class="btn wf-btn-danger btn-sm" type="submit" onclick="return confirm('确认驳回？驳回后流程结束。');">驳回</button>
+                </form>
+                <details style="display:inline-block;margin-left:6px;">
+                    <summary style="cursor:pointer;font-size:12px;color:#2563eb;">转办</summary>
+                    <form method="post" action="{{ url_for('workflow.task_transfer', task_id=my_pending[0].id) }}"
+                          style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;padding:8px;border:1px dashed #cbd5e1;border-radius:8px;">
+                        <input name="target_user" required placeholder="转办给谁：账号/姓名" style="padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;">
+                        <button class="btn btn-outline btn-sm" type="submit" onclick="return confirm('确认转办？转办后你将不再处理这一步。');">确认转办</button>
+                    </form>
+                </details>
+                <details style="display:inline-block;margin-left:6px;">
+                    <summary style="cursor:pointer;font-size:12px;color:#2563eb;">加签</summary>
+                    <form method="post" action="{{ url_for('workflow.task_sign', task_id=t.id) }}"
+                          style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;padding:8px;border:1px dashed #cbd5e1;border-radius:8px;">
+                        <input name="target_user" required placeholder="被加签人账号/姓名" style="padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;">
+                        <select name="position" style="padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;">
+                            <option value="post">后加签（我先同意）</option>
+                            <option value="pre">前加签（他先审）</option>
+                        </select>
+                        <input name="note" placeholder="加签说明（可选）" style="padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;">
+                        <button class="btn btn-outline btn-sm" type="submit">确认加签</button>
+                        <div style="font-size:11px;color:#64748b;width:100%;line-height:1.6;">
+                            前加签：被加签人先审，审完回到你；后加签：你本次点击即视为同意当前节点，再由被加签人审。
+                            仅支持一级加签，加签任务不能再加签。
+                        </div>
+                    </form>
+                </details>
+                {% endfor %}
+            </div>
+        </div>
+        <div style="font-size:12px;color:#64748b;line-height:1.7;">
+            会签节点需全部审批人同意才推进；或签节点一人处理即推进。审批通过后，平台会回调业务插件动作，失败可在管理端重试。
+        </div>
+    </div>
+</div>
+{% endif %}
+
+{% if inst.status in ('running','waiting') and (is_admin or (user.id and inst.initiator_id == user.id)) %}
+<details class="wf-withdraw">
+    <summary>需要撤回这笔流程？<span>撤回会取消所有待办并退回业务单据，已有动作落地后不可撤回</span></summary>
+    <form method="post" action="{{ url_for('workflow.instance_withdraw', instance_id=inst.id) }}"
+          onsubmit="return confirm('撤回会取消所有待办并把业务单据退回可编辑状态；已有业务动作落地后不允许撤回。继续？')"
+          style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <input name="reason" required placeholder="撤回原因（必填，会通知所有审批人）"
+               style="flex:1;min-width:260px;padding:9px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;">
+        <button class="btn wf-btn-danger btn-sm" type="submit">撤回流程</button>
+    </form>
+</div>
+{% endif %}
+<div class="wf-block">
+    <div class="wf-block-head"><h3>审批进度时间线</h3><span style="font-size:12px;color:#64748b;">谁已批、每步耗时、当前卡在谁</span></div>
+    <div style="padding:14px 18px;">
+        {% for t in timeline %}
+        <div style="display:flex;gap:12px;padding:9px 0;border-bottom:1px dashed #e2e8f0;{% if not loop.last %}margin-bottom:2px;{% endif %}">
+            <div style="width:30px;height:30px;border-radius:50%;flex:0 0 30px;text-align:center;line-height:30px;font-size:12px;font-weight:700;
+                background:{% if t.status=='approved' %}#f5faf6{% elif t.status in ('rejected','returned') %}#fbf5f5{% elif t.status in ('pending','pending_sign') %}#f6f8fb{% else %}#fafbfc{% endif %};
+                color:{% if t.status=='approved' %}#5b7f68{% elif t.status in ('rejected','returned') %}#8a6d6d{% elif t.status in ('pending','pending_sign') %}#5f7591{% else %}#8494a8{% endif %};border:1px solid #eef2f7;">{{ t.no }}</div>
+            <div style="flex:1;">
+                <div style="font-size:13px;font-weight:600;">{{ t.name }}
+                    {% if t.is_sign %}<span style="font-size:11px;color:#7c3aed;">（{{ '前加签' if t.sign_position=='pre' else '后加签' }}）</span>{% endif %}
+                </div>
+                <div style="font-size:12px;color:#64748b;margin-top:2px;">
+                    审批人：{{ t.assignee or '—' }} ·
+                    {% if t.status=='approved' %}已同意{% elif t.status=='pending' %}等待处理{% elif t.status=='pending_sign' %}等待加签人{% elif t.status=='rejected' %}已驳回{% elif t.status=='returned' %}已退回{% elif t.status=='cancelled' %}已取消{% else %}{{ t.status }}{% endif %}
+                    {% if t.hours is not none %} · 耗时 {{ t.hours }} 小时{% endif %}
+                </div>
+                {% if t.comment %}<div style="font-size:12px;color:#334155;margin-top:4px;background:#f8fafc;border-radius:6px;padding:6px 8px;">{{ t.comment }}</div>{% endif %}
+                {% if t.attachment_path %}<div style="font-size:12px;margin-top:4px;"><a href="{{ url_for('workflow.attachment_download', filename=t.attachment_path) }}" style="color:#2563eb;">下载附件</a></div>{% endif %}
+            </div>
+            <div style="font-size:11px;color:#94a3b8;text-align:right;min-width:130px;">{{ t.created_at }}<br>{{ t.completed_at or '进行中' }}</div>
+        </div>
+        {% else %}
+        <div class="wf-sub">暂无审批任务。</div>
+        {% endfor %}
+    </div>
+</div>
+
+<div class="wf-block">
+    <div class="wf-block-head"><h3>审批任务</h3><span style="font-size:12px;color:#64748b;">共 {{ tasks|length }} 个</span></div>
+    <table class="data-table">
+        <thead><tr><th>节点</th><th>审批人</th><th>模式</th><th>状态</th><th>意见</th><th>到期</th><th>完成时间</th></tr></thead>
+        <tbody>
+        {% for t in tasks %}
+        <tr>
+            <td>{{ t.name }}</td>
+            <td>{{ t.assignee_name or '—' }}{% if t.candidate_role %}<span style="color:#94a3b8;">（角色 {{ t.candidate_role }}）</span>{% endif %}</td>
+            <td>{{ {'single':'单人','any':'或签','countersign':'会签'}.get(t.mode, t.mode) }}</td>
+            <td>
+                {% if t.status == 'pending' %}<span style="color:#5f7591;font-weight:600;">待审批</span>
+                {% elif t.status == 'pending_sign' %}<span style="color:#6f6087;font-weight:600;">等待加签人</span>
+                {% elif t.status == 'approved' %}<span style="color:#5b7f68;">已同意</span>
+                {% elif t.status == 'rejected' %}<span style="color:#8a6d6d;">已驳回</span>
+                {% elif t.status == 'returned' %}<span style="color:#8a6d3b;">已退回</span>
+                {% elif t.status == 'cancelled' %}<span style="color:#94a3b8;">已取消</span>
+                {% else %}{{ t.status }}{% endif %}
+            </td>
+            <td>{{ t.comment or '—' }}{% if t.attachment_path %} · <a href="{{ url_for('workflow.attachment_download', filename=t.attachment_path) }}" style="color:#2563eb;">附件</a>{% endif %}</td>
+            <td>{{ (t.due_at or '')[:10] or '—' }}</td>
+            <td>{{ t.completed_at or '—' }}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<div class="wf-block">
+    <div class="wf-block-head"><h3>流程轨迹</h3><span style="font-size:12px;color:#64748b;">哈希链存证，可导出 CSV</span></div>
+    <div class="wf-log">
+        {% for e in events %}
+        <div class="wf-log-item">
+            <div class="wf-log-time">{{ e.created_at }}</div>
+            <div class="wf-log-body">
+                <b>{{ {'instance_started':'流程发起','task_decided':'审批处理','action_executed':'业务动作','instance_completed':'流程完成','instance_error':'执行异常','instance_retry':'失败重试','instance_cancelled':'流程取消','instance_withdrawn':'发起人撤回','withdraw_writeback':'撤回写回业务','withdraw_writeback_error':'撤回写回失败','task_sign_added':'新增加签','task_sign_returned':'前加签通过·回到原审批人'}.get(e.event_type, e.event_type) }}</b>
+                {% if e.actor_name %} · {{ e.actor_name }}{% endif %}
+                <div style="color:#64748b;margin-top:3px;">{{ e.detail_json }}</div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+
+<div class="wf-block">
+    <div class="wf-block-head"><h3>业务上下文</h3><span style="font-size:12px;color:#64748b;">插件记录 {{ inst.plugin_id }} / {{ inst.record_type }} #{{ inst.record_id }}</span></div>
+    <pre class="wf-code">{{ context | tojson(indent=2) }}</pre>
+</div>
+
+{% if is_admin %}
+<div class="wf-block">
+    <div class="wf-block-head"><h3>管理员操作</h3></div>
+    <div style="padding:14px 18px;display:flex;gap:10px;flex-wrap:wrap;">
+        {% if inst.status == 'error' %}
+        <form method="post" action="{{ url_for('workflow.admin_retry', instance_id=inst.id) }}">
+            <button class="btn btn-primary btn-sm" type="submit">重试失败动作</button>
+        </form>
+        {% endif %}
+        {% if inst.status in ('running','waiting','error') %}
+        <form method="post" action="{{ url_for('workflow.admin_cancel', instance_id=inst.id) }}" onsubmit="return confirm('确认取消该流程？未处理任务将全部取消。');">
+            <button class="btn btn-danger btn-sm" type="submit">取消流程</button>
+        </form>
+        {% endif %}
+        <span style="font-size:12px;color:#64748b;align-self:center;">{% if inst.last_error %}最近错误：{{ inst.last_error }}{% else %}无异常{% endif %}</span>
+    </div>
+</div>
+{% endif %}
+
+<script>
+(function(){
+    var sharedFile = document.getElementById('wfAttachment');
+    if (sharedFile) sharedFile.addEventListener('change', function(){
+        document.querySelectorAll('.wf-file-mirror').forEach(function(inp){
+            if (!sharedFile.files.length) return;
+            var dt = new DataTransfer();
+            dt.items.add(sharedFile.files[0]);
+            inp.files = dt.files;
+        });
+    });
+    document.querySelectorAll('form[action*="/task/"]').forEach(function(f){
+        f.addEventListener('submit', function(){
+            var ta = document.getElementById('wfComment');
+            var m = f.querySelector('.wf-comment-mirror');
+            if (ta && m) m.value = ta.value;
+            var c = f.querySelector('.wf-checklist-mirror');
+            if (c) {
+                var checked = [];
+                document.querySelectorAll('.wf-check:checked').forEach(function(x){ checked.push(x.value); });
+                c.value = JSON.stringify(checked);
+            }
+        });
+    });
+})();
+</script>
+{% endblock %}

@@ -171,6 +171,32 @@ def get_db():
     return _db_for_plugin_id(_endpoint_plugin_id())
 
 
+# v16.0.0.0 移植补丁：审批引擎的流程动作写回需要"按插件 id 取库"，
+# 与当前请求所属插件无关。v13.0.0.35 原本没有这个函数，此处按 v15.1 同名实现补齐，
+# 语义保持一致：上传/目录插件取 data/<id>.db，内置插件取平台主库。调用方负责 close()。
+def get_plugin_db(plugin_id):
+    pdb = _plugin_db_path(plugin_id)
+    if pdb is None:
+        try:
+            db_path = current_app.config['DATABASE']
+        except Exception:
+            db_path = None
+        if not db_path:
+            raise RuntimeError('无法确定平台主库路径（缺少应用上下文）')
+        conn = sqlite3.connect(db_path, timeout=30.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute('PRAGMA foreign_keys = ON')
+        conn.execute('PRAGMA busy_timeout = 30000')
+        return conn
+    os.makedirs(os.path.dirname(pdb), exist_ok=True)
+    conn = sqlite3.connect(pdb, timeout=30.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute('PRAGMA foreign_keys = ON')
+    conn.execute('PRAGMA busy_timeout = 30000')
+    conn.execute('PRAGMA synchronous = NORMAL')
+    return conn
+
+
 def init_plugin_tables():
     """建表并注册插件（幂等）。每个插件自己管自己的表。"""
     from db_migrations import init_core_tables, init_wbs_tables, run_migrations

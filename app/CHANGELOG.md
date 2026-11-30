@@ -1,3 +1,13 @@
+## v16.0.0.0 基线与审批引擎移植（2026-11-30）
+- 基线：从 `32192d7`（v13.0.0.35）新开分支 `feature/v16.0.0.0-arch`，不改动既有业务插件。
+- 移植 1：`workflow_engine.py`（约 3.3k 行）与 `workflow_routes.py`（约 1.5k 行）自 v15.1 迁入；引擎自建 14 张 `wf_*` 表，首次调用时幂等建表，不依赖 schema.sql。
+- 移植 2：11 个 `workflow_*.html` 页面模板迁入；`base.html` 的 title/page_title/header_actions/content/scripts 区块已对齐，无需改基模板。
+- 补丁 1：`plugin_system.get_plugin_db(plugin_id)` 按插件取库函数补齐（v13.0.0.35 原缺失），供流程动作写回使用；语义与 v15.1 一致。
+- 补丁 2：`app.py` 注册 `workflow_bp`；`require_login` 放行 `workflow.plugin_events` 与 `/workflow/api/gate/*`，这两类接口改用插件令牌鉴权，不走浏览器会话。
+- 降级：v13.0.0.35 无插件清单规范，事件注册走进程内 `_EVENT_META`，`workflow_engine` 中清单读取逻辑保留但返回空，功能等价，事件清单自检需在后续里程碑补测。
+- 验证（端口 8021，独立库）：页面 `/workflow/admin`、`/workflow/guide`、`/workflow/start` 均 200；事件上报 200 并返回 instance_id，绑定模式 auto 直接起流程；任务列表生成、按角色审批通过后实例置 completed、任务置 approved；门禁接口无审批时返回 `no_instance` 拦截，缺失令牌返回 403。
+
+
 ## v13.0.0.35 全流程全内容回归与缺陷修复（2026-11-19）
 - 回归范围：平台登录/权限、用户全生命周期、WBS 项目与任务全生命周期、任务/项目审批链、导入导出、回收站、云表格乐观锁与并发、版本规划车次/装车/停发/转版本、备份恢复、输入安全、路径穿越、性能与浏览器渲染。
 - 修复 1（WBS 项目编辑）：项目名称必填；开始/结束日期必须为 `YYYY-MM-DD` 且结束不得早于开始。此前倒挂日期可直接落库，导致到期预警、统计与排期判断失真。

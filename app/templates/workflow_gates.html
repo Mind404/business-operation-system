@@ -1,0 +1,70 @@
+{% extends 'base.html' %}
+{% block title %}门禁审计 - 流程管理{% endblock %}
+{% block page_title %}门禁审计{% endblock %}
+{% block header_actions %}
+<a class="btn btn-outline btn-sm" href="{{ url_for('workflow.admin_rules') }}">返回审批中心</a>
+<a class="btn btn-outline btn-sm" href="{{ url_for('workflow.admin_gates_export') }}">导出 CSV</a>
+{% endblock %}
+{% block content %}
+<style>
+.gate-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-bottom:16px;}
+.gate-stat{background:#fff;border:1px solid #e6ebf2;border-radius:10px;padding:14px 16px;}
+.gate-stat b{display:block;font-size:22px;color:#0f172a;}
+.gate-stat span{font-size:12px;color:#64748b;}
+.gate-card{background:#fff;border:1px solid #e6ebf2;border-radius:10px;padding:16px 18px;}
+.gate-chip{display:inline-block;padding:2px 7px;border-radius:4px;font-size:11px;}
+.g-issued{background:#dbeafe;color:#1d4ed8;}
+.g-used{background:#dcfce7;color:#166534;}
+.g-revoked{background:#fee2e2;color:#991b1b;}
+.g-expired{background:#f1f5f9;color:#64748b;}
+.exec-failed{color:#b91c1c;font-weight:600;}
+</style>
+<div class="gate-stats">
+    <div class="gate-stat"><b>{{ stats.allowed }}</b><span>累计放行条</span></div>
+    <div class="gate-stat"><b>{{ stats.pending }}</b><span>未使用（有效期内）</span></div>
+    <div class="gate-stat"><b>{{ stats.used }}</b><span>已使用</span></div>
+    <div class="gate-stat"><b>{{ stats.failed }}</b><span>审批通过但执行失败</span></div>
+    <div class="gate-stat"><b>{{ stats.revoked }}</b><span>已作废</span></div>
+</div>
+<div class="gate-card">
+    <form method="get" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;">
+        <input name="plugin_id" value="{{ plugin_id }}" placeholder="插件 ID" style="padding:7px 9px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;">
+        <select name="status" style="padding:7px 9px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;">
+            <option value="">全部状态</option>
+            <option value="issued" {% if status=='issued' %}selected{% endif %}>已发放</option>
+            <option value="used" {% if status=='used' %}selected{% endif %}>已使用</option>
+            <option value="revoked" {% if status=='revoked' %}selected{% endif %}>已作废</option>
+            <option value="expired" {% if status=='expired' %}selected{% endif %}>已过期</option>
+        </select>
+        <button class="btn btn-primary btn-sm" type="submit">筛选</button>
+        <span style="font-size:12px;color:#64748b;">审批状态与执行状态分开：审批通过只发一次放行条，插件执行后回写结果。</span>
+    </form>
+    <table class="data-table">
+        <thead><tr><th>放行条</th><th>插件 / 动作</th><th>业务单据</th><th>审批实例</th><th>状态</th><th>执行</th><th>发放 / 过期</th><th>使用人</th><th>操作</th></tr></thead>
+        <tbody>
+        {% for g in gates %}
+        <tr>
+            <td><code style="font-size:11px;">{{ g.token[:12] }}…</code></td>
+            <td>{{ g.plugin_id }}<div style="font-size:11px;color:#64748b;">{{ g.action_key }}</div></td>
+            <td>{{ g.record_type or '—' }}<div style="font-size:11px;color:#64748b;">{{ g.record_id or '—' }}{% if g.business_key %} · {{ g.business_key }}{% endif %}</div></td>
+            <td>{% if g.instance_id %}<a href="{{ url_for('workflow.instance', instance_id=g.instance_id) }}" style="color:#2563eb;">{{ g.instance_id[:10] }}…</a>{% else %}—{% endif %}</td>
+            <td><span class="gate-chip g-{{ g.status }}">{{ {'issued':'已发放','used':'已使用','revoked':'已作废','expired':'已过期'}.get(g.status,g.status) }}</span></td>
+            <td class="{% if g.execution_status=='failed' %}exec-failed{% endif %}">{{ {'succeeded':'成功','failed':'失败','pending':'待执行'}.get(g.execution_status,g.execution_status or '—') }}</td>
+            <td style="font-size:11px;color:#475569;">{{ g.issued_at or '—' }}<div style="color:#94a3b8;">{{ g.expires_at or '—' }}</div></td>
+            <td>{{ g.used_by_name or '—' }}<div style="font-size:11px;color:#94a3b8;">{{ g.used_at or '' }}</div></td>
+            <td>
+                {% if g.status == 'issued' %}
+                <form method="post" action="{{ url_for('workflow.admin_gate_void', gate_id=g.id) }}" onsubmit="return confirm('确认作废这张放行条？');">
+                    <button class="btn btn-danger btn-sm" type="submit">作废</button>
+                </form>
+                {% else %}—{% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+        {% if not gates %}
+        <tr><td colspan="9" style="text-align:center;color:#94a3b8;padding:24px;">暂无放行条记录。审批通过后才会产生。</td></tr>
+        {% endif %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

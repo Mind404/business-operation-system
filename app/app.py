@@ -196,6 +196,11 @@ import plugin_system
 from plugin_system import log_operation
 plugin_system.register_plugin_guard(app)
 
+# v16.0.0.0：移植 v15.1 审批引擎（统一审批设计器 / 状态事件 / 门禁 / 站内待办）
+# 引擎与路由自包含（仅依赖 plugin_system 的取库函数），表由引擎首次调用时自建。
+from workflow_routes import workflow_bp
+app.register_blueprint(workflow_bp)
+
 # ============================================================
 # 用户认证
 # ============================================================
@@ -454,6 +459,9 @@ def _handle_404(e):
 def require_login():
     """所有页面需要登录，除了登录页和静态资源（含插件静态资源）"""
     ep = request.endpoint or ''
+    # v16.0.0.0：审批引擎的服务端接口用插件令牌鉴权，不依赖浏览器会话
+    if ep == 'workflow.plugin_events' or request.path.startswith('/workflow/api/gate/'):
+        return None
     if ep in ('login', 'static', 'healthz') or ep.endswith('.static'):
         return None
     if 'user_id' not in session:
