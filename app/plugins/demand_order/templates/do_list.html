@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}需求工单 · 业务运转系统{% endblock %}
+{% block content %}
+{% include 'do_css.html' %}
+<div class="do-wrap">
+  <div class="do-head">
+    <div>
+      <h1>🧾 需求工单</h1>
+      <p>需求登记 → 评审分流 → 自动编号 → 方案锁定 → 任务分解 → 开发自测 → 上库审查 → 构建冒烟 → 发起转测</p>
+    </div>
+    <div style="display:flex;gap:8px">
+      <a class="do-btn ghost" href="{{ url_for('demand_order.export_csv') }}">导出 CSV</a>
+      <a class="do-btn primary" href="{{ url_for('demand_order.new') }}">＋ 登记需求</a>
+    </div>
+  </div>
+
+  <div class="do-stats">
+    <div class="do-stat"><b>{{ stats.total }}</b><span>全部工单</span></div>
+    <div class="do-stat"><b>{{ stats.active }}</b><span>进行中</span></div>
+    <div class="do-stat hot"><b>{{ stats.pending_review }}</b><span>待评审</span></div>
+    <div class="do-stat"><b>{{ stats.waiting_test }}</b><span>待转测</span></div>
+    <div class="do-stat"><b>{{ stats.closed }}</b><span>已关闭</span></div>
+  </div>
+
+  <div class="do-tabs">
+    <a class="do-tab {{ 'on' if not status and not mine else '' }}" href="{{ url_for('demand_order.index') }}">全部</a>
+    <a class="do-tab {{ 'on' if status=='active' }}" href="{{ url_for('demand_order.index', status='active') }}">进行中</a>
+    {% for s in statuses %}
+    <a class="do-tab {{ 'on' if status==s }}" href="{{ url_for('demand_order.index', status=s) }}">{{ s }}</a>
+    {% endfor %}
+    <a class="do-tab {{ 'on' if status=='已关闭' }}" href="{{ url_for('demand_order.index', status='已关闭') }}">已关闭</a>
+  </div>
+
+  <form class="do-toolbar" method="get">
+    {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+    <input class="do-input" name="q" value="{{ q }}" placeholder="搜工单号 / 标题 / 客户 / 描述" style="max-width:320px">
+    <label class="do-muted" style="display:flex;align-items:center;gap:6px">
+      <input type="checkbox" name="mine" value="1" {{ 'checked' if mine }} onchange="this.form.submit()">只看与我有关
+    </label>
+    <button class="do-btn" type="submit">搜索</button>
+    <span class="do-muted" style="margin-left:auto">共 {{ total }} 条</span>
+  </form>
+
+  {% if rows %}
+  <div class="do-card" style="padding:6px 12px">
+    <table class="do-table">
+      <thead><tr><th>工单</th><th>需求</th><th>优先级</th><th>状态</th><th>牵头/开发</th><th>方案</th><th>期望</th></tr></thead>
+      <tbody>
+      {% for r in rows %}
+      <tr>
+        <td><span class="do-no">{{ r['no'] or '待编号' }}</span></td>
+        <td>
+          <a href="{{ url_for('demand_order.detail', order_id=r['id']) }}" style="color:#0f172a;text-decoration:none;font-weight:600">{{ r['title'] }}</a>
+          <div class="do-muted">{{ r['product_code'] or '未指定产品' }}{% if r['customer_name'] %} · {{ r['customer_name'] }}{% endif %}</div>
+        </td>
+        <td><span class="do-pill p-{{ r['priority'] }}">{{ r['priority'] }}</span></td>
+        <td><span class="do-pill s-{{ r['status'] }}">{{ r['status'] }}</span></td>
+        <td class="do-muted">{{ r['owner'] or '—' }}{% if r['dev_owner'] %}<br>{{ r['dev_owner'] }}{% endif %}</td>
+        <td class="do-muted">{{ r['level'] or '—' }}</td>
+        <td class="do-muted">{{ r['complete_date'] or r['expected_date'] or '—' }}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="do-pager">
+    <span>第 {{ page }} / {{ pages }} 页</span>
+    {% if page > 1 %}<a href="{{ url_for('demand_order.index', status=status, q=q, mine='1' if mine else '', page=page-1) }}">上一页</a>{% endif %}
+    {% if page < pages %}<a href="{{ url_for('demand_order.index', status=status, q=q, mine='1' if mine else '', page=page+1) }}">下一页</a>{% endif %}
+  </div>
+  {% else %}
+  <div class="do-empty">还没有需求工单。点右上角「登记需求」开始。</div>
+  {% endif %}
+</div>
+{% endblock %}

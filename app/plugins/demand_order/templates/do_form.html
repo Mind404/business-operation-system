@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}登记需求 · 需求工单{% endblock %}
+{% block content %}
+{% include 'do_css.html' %}
+<div class="do-wrap">
+  <div class="do-head">
+    <div>
+      <h1>登记需求</h1>
+      <p>登记后进入「待评审」，评审通过才生成工单号；登记信息会带进评审与方案环节。</p>
+    </div>
+    <a class="do-btn" href="{{ url_for('demand_order.index') }}">返回列表</a>
+  </div>
+
+  <form method="post" class="do-card">
+    <h2>需求信息</h2>
+    <div class="do-grid">
+      <div class="do-field do-span2">
+        <label class="do-label">需求标题 *</label>
+        <input class="do-input" name="title" required maxlength="120" value="{{ data.get('title','') }}">
+      </div>
+      <div class="do-field">
+        <label class="do-label">优先级（决定评审方式）</label>
+        <select class="do-select" name="priority">
+          {% for p in PRIORITIES %}<option value="{{ p }}" {{ 'selected' if data.get('priority')==p }}>{{ p }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="do-field">
+        <label class="do-label">来源</label>
+        <select class="do-select" name="source">
+          <option value="">—</option>
+          {% for s in SOURCES %}<option value="{{ s }}" {{ 'selected' if data.get('source')==s }}>{{ s }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="do-field">
+        <label class="do-label">需求类型</label>
+        <select class="do-select" name="demand_type">
+          <option value="">—</option>
+          {% for t in DEMAND_TYPES %}<option value="{{ t }}" {{ 'selected' if data.get('demand_type')==t }}>{{ t }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="do-field">
+        <label class="do-label">客户</label>
+        <input class="do-input" name="customer_name" value="{{ data.get('customer_name','') }}">
+      </div>
+      <div class="do-field">
+        <label class="do-label">产品 / 模组</label>
+        <input class="do-input" name="product_code" value="{{ data.get('product_code','') }}" placeholder="如 NB-01">
+      </div>
+      <div class="do-field">
+        <label class="do-label">来源单号 / 引用</label>
+        <input class="do-input" name="source_ref" value="{{ data.get('source_ref','') }}">
+      </div>
+      <div class="do-field do-span2">
+        <label class="do-label">需求描述</label>
+        <textarea class="do-textarea" name="description">{{ data.get('description','') }}</textarea>
+      </div>
+      <div class="do-field">
+        <label class="do-label">验收标准</label>
+        <textarea class="do-textarea" name="acceptance" style="min-height:64px">{{ data.get('acceptance','') }}</textarea>
+      </div>
+      <div class="do-field">
+        <label class="do-label">期望完成时间</label>
+        <input class="do-input" type="date" name="expected_date" value="{{ data.get('expected_date','') }}">
+      </div>
+      <div class="do-field">
+        <label class="do-label">版本响应</label>
+        <input class="do-input" name="version_no" value="{{ data.get('version_no','') }}">
+      </div>
+      <div class="do-field">
+        <label class="do-label">方案等级初判</label>
+        <select class="do-select" name="level">
+          <option value="">评审时再定</option>
+          {% for code,label,decider in LEVELS %}<option value="{{ code }}" {{ 'selected' if data.get('level')==code }}>{{ label }}（{{ decider }}）</option>{% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <h2 style="margin-top:18px">评审与负责人</h2>
+    <div class="do-grid">
+      <div class="do-field">
+        <label class="do-label">评审方式</label>
+        <select class="do-select" name="review_mode">
+          {% for val,label in REVIEW_MODES %}<option value="{{ val }}" {{ 'selected' if data.get('review_mode')==val }}>{{ val }}（{{ label }}）</option>{% endfor %}
+        </select>
+      </div>
+      <div class="do-field">
+        <label class="do-label">牵头人</label>
+        <input class="do-input" name="owner" value="{{ data.get('owner','') }}" placeholder="账号或姓名，评审时可改">
+      </div>
+      <div class="do-field">
+        <label class="do-label">完成时间（承诺）</label>
+        <input class="do-input" type="date" name="complete_date" value="{{ data.get('complete_date','') }}">
+      </div>
+      <div class="do-field">
+        <label class="do-label">牵头方向</label>
+        <input class="do-input" name="lead_group" value="{{ data.get('lead_group','') }}">
+      </div>
+      <div class="do-field">
+        <label class="do-label">开发方向</label>
+        <input class="do-input" name="dev_group" value="{{ data.get('dev_group','') }}">
+      </div>
+    </div>
+    <div class="do-actions">
+      <button class="do-btn primary" type="submit">提交登记</button>
+      <a class="do-btn" href="{{ url_for('demand_order.index') }}">取消</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

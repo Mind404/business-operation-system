@@ -329,9 +329,24 @@ def collect_my_todos(db, username):
         enabled = _enabled_ids()
     except Exception:
         enabled = set()
-    for p in PLUGINS:
-        if p.get('core'):
-            continue
+    # v16.0.3.0：PLUGINS 只是静态核心清单（profile/workbench/wbs），
+    # 目录型插件（需求工单/版本规划/质量测试…）只在 plugin_registry 里，
+    # 原来只遍历 PLUGINS 会让这些插件永远进不了工作台待办。这里合并登记表。
+    candidates = [{'id': p.get('id'), 'name': p.get('name'), 'icon': p.get('icon')}
+                  for p in PLUGINS if not p.get('core')]
+    try:
+        _con = sqlite3.connect(current_app.config['DATABASE'], timeout=3.0)
+        _con.row_factory = sqlite3.Row
+        _rows = _con.execute('SELECT id, name, icon FROM plugin_registry WHERE enabled=1').fetchall()
+        _con.close()
+        _static = {c['id'] for c in candidates}
+        for r in _rows:
+            if r['id'] in _static or r['id'] in ('profile', 'workbench'):
+                continue
+            candidates.append({'id': r['id'], 'name': r['name'], 'icon': r['icon']})
+    except Exception:
+        pass
+    for p in candidates:
         pid = p.get('id')
         if not pid:
             continue

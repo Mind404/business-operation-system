@@ -1,0 +1,339 @@
+{% extends "base.html" %}
+{% block title %}{{ row['no'] or '需求' }} · 需求工单{% endblock %}
+{% block content %}
+{% include 'do_css.html' %}
+<div class="do-wrap">
+  <div class="do-head">
+    <div>
+      <h1 style="font-size:17px;color:#64748b;margin-bottom:8px">
+        <a href="{{ url_for('demand_order.index') }}" style="color:#64748b;text-decoration:none">← 需求工单</a>
+      </h1>
+      <h1>{{ row['title'] }}</h1>
+      <p><span class="do-no">{{ row['no'] or '未编号（评审通过后生成）' }}</span>
+        <span class="do-pill s-{{ row['status'] }}" style="margin-left:8px">{{ row['status'] }}</span>
+      </p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      {% if row['status'] == '待评审' %}<span class="do-btn ghost" style="cursor:default">等评审</span>{% endif %}
+      {% if row['status'] != STATUS_CLOSED and can_close %}
+      <button class="do-btn danger" type="button" onclick="document.getElementById('closeBox').style.display='block'">关闭工单</button>
+      {% endif %}
+    </div>
+  </div>
+
+  <div id="closeBox" class="do-card" style="display:none;border-color:#fecaca">
+    <form method="post" action="{{ url_for('demand_order.close', order_id=row['id']) }}" style="display:flex;gap:8px;align-items:center">
+      <input class="do-input" name="close_reason" placeholder="填写关闭原因（必填）" required>
+      <button class="do-btn danger" type="submit">确认关闭</button>
+    </form>
+  </div>
+
+  <div class="do-kv" style="background:#fff;border:1px solid #e8edf5;border-radius:12px;padding:14px 20px;margin-bottom:14px">
+    <div>优先级<b><span class="do-pill p-{{ row['priority'] }}">{{ row['priority'] }}</span></b></div>
+    <div>牵头人<b>{{ row['owner'] or '—' }}</b></div>
+    <div>开发负责人<b>{{ row['dev_owner'] or '—' }}</b></div>
+    <div>方案等级<b>{{ level_map[row['level']][0] if row['level'] in level_map else (row['level'] or '—') }}</b></div>
+    <div>期望完成<b>{{ row['expected_date'] or '—' }}</b></div>
+    <div>承诺完成<b>{{ row['complete_date'] or '—' }}</b></div>
+    <div>版本<b>{{ row['version_no'] or '—' }}</b></div>
+    <div>创建<b>{{ row['created_by'] or '—' }} · {{ row['created_at'] or '' }}</b></div>
+  </div>
+
+  <div class="do-tabs">
+    <a class="do-tab {{ 'on' if tab=='overview' }}" href="?tab=overview">概览</a>
+    <a class="do-tab {{ 'on' if tab=='scheme' }}" href="?tab=scheme">方案</a>
+    <a class="do-tab {{ 'on' if tab=='dev' }}" href="?tab=dev">开发与自测</a>
+    <a class="do-tab {{ 'on' if tab=='timeline' }}" href="?tab=timeline">时间线</a>
+  </div>
+
+  {% if tab == 'overview' %}
+    {% if row['status'] == '待评审' %}
+    <div class="do-card" style="border-color:#fed7aa;background:#fffdf7">
+      <h2>评审分流</h2>
+      {% if can_review %}
+      <form method="post" action="{{ url_for('demand_order.review', order_id=row['id']) }}">
+        <div class="do-grid">
+          <div class="do-field">
+            <label class="do-label">评审方式</label>
+            <select class="do-select" name="review_mode">
+              {% for val,label in REVIEW_MODES %}<option value="{{ val }}" {{ 'selected' if row['review_mode']==val }}>{{ val }}（{{ label }}）</option>{% endfor %}
+            </select>
+          </div>
+          <div class="do-field">
+            <label class="do-label">牵头人（通过后必填）</label>
+            <datalist id="userlist">{% for u in users %}<option value="{{ u.username }}">{{ u.display_name }}</option>{% endfor %}</datalist>
+            <input class="do-input" name="owner" list="userlist" value="{{ row['owner'] }}">
+          </div>
+          <div class="do-field">
+            <label class="do-label">方案等级初判</label>
+            <select class="do-select" name="level">
+              <option value="">评审后定</option>
+              {% for code,label,decider in LEVELS %}<option value="{{ code }}" {{ 'selected' if row['level']==code }}>{{ label }}（{{ decider }}）</option>{% endfor %}
+            </select>
+          </div>
+          <div class="do-field do-span3">
+            <label class="do-label">评审意见</label>
+            <textarea class="do-textarea" name="review_note" style="min-height:64px" placeholder="普通需求按调度会结论填，紧急需求填临时组会结论">{{ row['review_note'] or '' }}</textarea>
+          </div>
+        </div>
+        <div class="do-actions">
+          <button class="do-btn primary" type="submit" name="result" value="pass">评审通过，生成工单</button>
+          <button class="do-btn danger" type="submit" name="result" value="reject"
+                  onclick="return confirm('驳回后需求直接关闭，确定？')">驳回并关闭</button>
+        </div>
+      </form>
+      {% else %}
+      <p class="do-muted">只有牵头人、创建人或管理员可以评审。当前待 {{ row['owner'] or '负责人' }} 评审。</p>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('demand_order.edit', order_id=row['id']) }}" class="do-card">
+      <input type="hidden" name="section" value="basic">
+      <h2>基本信息
+        <span class="do-muted" style="font-weight:400">{% if can_edit %}可直接修改，保存后留痕{% else %}只读（无编辑权）{% endif %}</span>
+      </h2>
+      <div class="do-grid">
+        <div class="do-field do-span2">
+          <label class="do-label">需求标题</label>
+          {% if can_edit %}<input class="do-input" name="title" value="{{ row['title'] }}" required>
+          {% else %}<div class="do-readonly">{{ row['title'] }}</div>{% endif %}
+        </div>
+        <div class="do-field">
+          <label class="do-label">优先级</label>
+          {% if can_edit %}<select class="do-select" name="priority">
+            {% for p in PRIORITIES %}<option value="{{ p }}" {{ 'selected' if row['priority']==p }}>{{ p }}</option>{% endfor %}
+          </select>{% else %}<div class="do-readonly">{{ row['priority'] }}</div>{% endif %}
+        </div>
+        <div class="do-field">
+          <label class="do-label">来源</label>
+          {% if can_edit %}<select class="do-select" name="source"><option value="">—</option>
+            {% for s in SOURCES %}<option value="{{ s }}" {{ 'selected' if row['source']==s }}>{{ s }}</option>{% endfor %}
+          </select>{% else %}<div class="do-readonly">{{ row['source'] or '—' }}</div>{% endif %}
+        </div>
+        <div class="do-field">
+          <label class="do-label">需求类型</label>
+          {% if can_edit %}<select class="do-select" name="demand_type"><option value="">—</option>
+            {% for t in DEMAND_TYPES %}<option value="{{ t }}" {{ 'selected' if row['demand_type']==t }}>{{ t }}</option>{% endfor %}
+          </select>{% else %}<div class="do-readonly">{{ row['demand_type'] or '—' }}</div>{% endif %}
+        </div>
+        <div class="do-field">
+          <label class="do-label">产品 / 模组</label>
+          {% if can_edit %}<input class="do-input" name="product_code" value="{{ row['product_code'] }}">
+          {% else %}<div class="do-readonly">{{ row['product_code'] or '—' }}</div>{% endif %}
+        </div>
+        <div class="do-field">
+          <label class="do-label">客户</label>
+          {% if can_edit %}<input class="do-input" name="customer_name" value="{{ row['customer_name'] }}">
+          {% else %}<div class="do-readonly">{{ row['customer_name'] or '—' }}</div>{% endif %}
+        </div>
+        <div class="do-field">
+          <label class="do-label">来源单号</label>
+          {% if can_edit %}<input class="do-input" name="source_ref" value="{{ row['source_ref'] }}">
+          {% else %}<div class="do-readonly">{{ row['source_ref'] or '—' }}</div>{% endif %}
+        </div>
+        <div class="do-field">
+          <label class="do-label">期望完成</label>
+          {% if can_edit %}<input class="do-input" type="date" name="expected_date" value="{{ row['expected_date'] }}">
+          {% else %}<div class="do-readonly">{{ row['expected_date'] or '—' }}</div>{% endif %}
+        </div>
+        <div class="do-field">
+          <label class="do-label">版本响应</label>
+          {% if can_edit %}<input class="do-input" name="version_no" value="{{ row['version_no'] }}">
+          {% else %}<div class="do-readonly">{{ row['version_no'] or '—' }}</div>{% endif %}
+        </div>
+        <div class="do-field do-span3">
+          <label class="do-label">需求描述</label>
+          {% if can_edit %}<textarea class="do-textarea" name="description">{{ row['description'] }}</textarea>
+          {% else %}<div class="do-readonly">{{ row['description'] or '—' }}</div>{% endif %}
+        </div>
+        <div class="do-field do-span3">
+          <label class="do-label">验收标准</label>
+          {% if can_edit %}<textarea class="do-textarea" name="acceptance" style="min-height:64px">{{ row['acceptance'] }}</textarea>
+          {% else %}<div class="do-readonly">{{ row['acceptance'] or '—' }}</div>{% endif %}
+        </div>
+      </div>
+      {% if can_edit %}<div class="do-actions"><button class="do-btn primary" type="submit">保存基本信息</button></div>{% endif %}
+    </form>
+
+    <form method="post" action="{{ url_for('demand_order.edit', order_id=row['id']) }}" class="do-card">
+      <input type="hidden" name="section" value="owner">
+      <h2>负责人与计划</h2>
+      <div class="do-grid">
+        <div class="do-field">
+          <label class="do-label">牵头人</label>
+          {% if can_edit %}<input class="do-input" name="owner" list="userlist" value="{{ row['owner'] }}">
+          {% else %}<div class="do-readonly">{{ row['owner'] or '—' }}</div>{% endif %}
+        </div>
+        <div class="do-field">
+          <label class="do-label">开发负责人</label>
+          {% if can_edit %}<input class="do-input" name="dev_owner" list="userlist" value="{{ row['dev_owner'] }}">
+          {% else %}<div class="do-readonly">{{ row['dev_owner'] or '—' }}</div>{% endif %}
+        </div>
+        <div class="do-field">
+          <label class="do-label">承诺完成</label>
+          {% if can_edit %}<input class="do-input" type="date" name="complete_date" value="{{ row['complete_date'] }}">
+          {% else %}<div class="do-readonly">{{ row['complete_date'] or '—' }}</div>{% endif %}
+        </div>
+        <div class="do-field">
+          <label class="do-label">牵头方向</label>
+          {% if can_edit %}<input class="do-input" name="lead_group" value="{{ row['lead_group'] }}">
+          {% else %}<div class="do-readonly">{{ row['lead_group'] or '—' }}</div>{% endif %}
+        </div>
+        <div class="do-field">
+          <label class="do-label">开发方向</label>
+          {% if can_edit %}<input class="do-input" name="dev_group" value="{{ row['dev_group'] }}">
+          {% else %}<div class="do-readonly">{{ row['dev_group'] or '—' }}</div>{% endif %}
+        </div>
+      </div>
+      {% if can_edit %}<div class="do-actions"><button class="do-btn primary" type="submit">保存负责人</button></div>{% endif %}
+    </form>
+
+  {% elif tab == 'scheme' %}
+    <div class="do-card">
+      <h2>方案（含自测点 / 质量测试点）</h2>
+      <p class="do-muted" style="margin:-4px 0 12px">方案等级决定谁来决策：L1 资源组、L2 项目组、L3 组织专项会议。锁定后方案成为在途版本，再改会生成新版本记录。</p>
+      <form method="post" action="{{ url_for('demand_order.scheme', order_id=row['id']) }}">
+        <div class="do-grid">
+          <div class="do-field">
+            <label class="do-label">方案等级</label>
+            <select class="do-select" name="level" {{ 'disabled' if not can_edit }}>
+              <option value="">未定</option>
+              {% for code,label,decider in LEVELS %}<option value="{{ code }}" {{ 'selected' if (scheme and scheme['level']==code) or (not scheme and row['level']==code) }}>{{ label }} · {{ decider }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="do-field">
+            <label class="do-label">方案输出时间</label>
+            <input class="do-input" type="date" name="scheme_output_date" value="{{ scheme['scheme_output_date'] if scheme else '' }}" {{ 'disabled' if not can_edit }}>
+          </div>
+          <div class="do-field">
+            <label class="do-label">开发完成时间</label>
+            <input class="do-input" type="date" name="dev_done_date" value="{{ scheme['dev_done_date'] if scheme else '' }}" {{ 'disabled' if not can_edit }}>
+          </div>
+          <div class="do-field do-span3">
+            <label class="do-label">开发方案</label>
+            <textarea class="do-textarea" name="dev_plan" {{ 'disabled' if not can_edit }}>{{ scheme['dev_plan'] if scheme else '' }}</textarea>
+          </div>
+          <div class="do-field do-span3">
+            <label class="do-label">变更范围</label>
+            <textarea class="do-textarea" name="change_scope" style="min-height:64px" {{ 'disabled' if not can_edit }}>{{ scheme['change_scope'] if scheme else '' }}</textarea>
+          </div>
+          <div class="do-field">
+            <label class="do-label">自测点（一行一条，开发自测用）</label>
+            <textarea class="do-textarea" name="self_test_points" style="min-height:140px" {{ 'disabled' if not can_edit }}>{{ scheme['self_test_points'] if scheme else '' }}</textarea>
+          </div>
+          <div class="do-field do-span2">
+            <label class="do-label">质量测试点（一行一条，发起转测时随单提交）</label>
+            <textarea class="do-textarea" name="qa_test_points" style="min-height:140px" {{ 'disabled' if not can_edit }}>{{ scheme['qa_test_points'] if scheme else '' }}</textarea>
+          </div>
+          <div class="do-field">
+            <label class="do-label">转测时间</label>
+            <input class="do-input" type="date" name="test_date" value="{{ scheme['test_date'] if scheme else '' }}" {{ 'disabled' if not can_edit }}>
+          </div>
+          <div class="do-field do-span2">
+            <label class="do-label">备注</label>
+            <input class="do-input" name="note" value="{{ scheme['note'] if scheme else '' }}" {{ 'disabled' if not can_edit }}>
+          </div>
+        </div>
+        {% if can_edit %}
+        <div class="do-actions">
+          <button class="do-btn" type="submit">保存方案</button>
+          {% if row['status'] in ('待方案锁定','方案已锁定') %}
+          <button class="do-btn primary" type="submit" name="lock" value="1"
+                  onclick="return confirm('锁定后方案生效并进入任务分解，确定？')">锁定方案</button>
+          {% endif %}
+        </div>
+        {% endif %}
+      </form>
+      {% if scheme %}
+      <p class="do-muted" style="margin-top:12px">当前方案：{{ scheme['level'] or '未定' }}{% if scheme['locked_at'] %} · 由 {{ scheme['locked_by'] }} 于 {{ scheme['locked_at'] }} 锁定{% else %} · 未锁定{% endif %}</p>
+      {% endif %}
+    </div>
+
+  {% elif tab == 'dev' %}
+    {% if next_action %}
+    <div class="do-card" style="border-color:#c7d2fe;background:#fbfcff">
+      <h2>下一步：{{ ADVANCE[next_action][0] }}</h2>
+      <form method="post" action="{{ url_for('demand_order.advance', order_id=row['id']) }}">
+        <input type="hidden" name="action" value="{{ next_action }}">
+        {% if next_action == 'decompose' %}
+        <div class="do-grid">
+          <div class="do-field"><label class="do-label">WBS 项目 ID</label><input class="do-input" name="wbs_project_id" value="{{ row['wbs_project_id'] or '' }}" placeholder="在 WBS 建好项目后填项目 id"></div>
+          <div class="do-field do-span2"><label class="do-label">WBS 项目名称</label><input class="do-input" name="wbs_project_name" value="{{ row['wbs_project_name'] }}"></div>
+        </div>
+        <p class="do-muted" style="margin:8px 0 0">也可以先 <a href="/wbs/add?demand_order_no={{ row['no'] }}">去 WBS 建项目</a>，建完回来填 ID。</p>
+        {% elif next_action == 'self_test' %}
+        <label class="do-label">自测结论（对照方案里的自测点逐条说明）</label>
+        <textarea class="do-textarea" name="self_test_note">{{ row['self_test_note'] }}</textarea>
+        {% elif next_action == 'code_review' %}
+        <label class="do-label">上库审查记录（分支/commit/审查人）</label>
+        <textarea class="do-textarea" name="code_review_note" style="min-height:64px">{{ row['code_review_note'] }}</textarea>
+        {% elif next_action == 'build' %}
+        <label class="do-label">构建号</label><input class="do-input" name="build_no" value="{{ row['build_no'] }}" placeholder="如 V1.2.3-build12">
+        {% elif next_action == 'smoke' %}
+        <label class="do-label">冒烟结论</label><textarea class="do-textarea" name="smoke_note" style="min-height:64px">{{ row['smoke_note'] }}</textarea>
+        {% elif next_action == 'ready_test' %}
+        <div class="do-grid">
+          <div class="do-field"><label class="do-label">版本号</label><input class="do-input" name="version_no" value="{{ row['version_no'] }}" placeholder="如 V3.2.1"></div>
+          <div class="do-field do-span2"><label class="do-label">说明</label><input class="do-input" readonly value="发起后生成转测意向，质量测试在外部系统执行；平台审批链按规则决定是否先审"></div>
+        </div>
+        {% endif %}
+        <div class="do-actions"><button class="do-btn primary" type="submit">{{ ADVANCE[next_action][0] }}</button></div>
+      </form>
+    </div>
+    {% elif row['status'] in ('待转测', '转测中', '转测通过') %}
+    <div class="do-card" style="border-color:#bae6fd;background:#f8fdff">
+      <h2>已交外部质量系统</h2>
+      <p class="do-muted" style="margin:-4px 0 8px">平台侧到此为止：{{ row['version_no'] or '版本待填' }} 的转测由质量系统接收、执行、判定，结论回写后再推进入库。</p>
+      <a class="do-btn" href="/quality_testing/standalone" target="_blank" rel="noopener">打开质量测试系统（新窗口）</a>
+    </div>
+    {% endif %}
+
+    <form method="post" action="{{ url_for('demand_order.edit', order_id=row['id']) }}" class="do-card">
+      <input type="hidden" name="section" value="dev">
+      <h2>开发与自测记录</h2>
+      <div class="do-grid">
+        <div class="do-field">
+          <label class="do-label">构建号</label>
+          {% if can_edit %}<input class="do-input" name="build_no" value="{{ row['build_no'] }}">
+          {% else %}<div class="do-readonly">{{ row['build_no'] or '—' }}</div>{% endif %}
+        </div>
+        <div class="do-field do-span2">
+          <label class="do-label">开发记录</label>
+          {% if can_edit %}<textarea class="do-textarea" name="dev_note" style="min-height:64px">{{ row['dev_note'] }}</textarea>
+          {% else %}<div class="do-readonly">{{ row['dev_note'] or '—' }}</div>{% endif %}
+        </div>
+        <div class="do-field do-span2">
+          <label class="do-label">自测结论 <span class="do-muted">{{ row['self_test_at'] }}</span></label>
+          {% if can_edit %}<textarea class="do-textarea" name="self_test_note" style="min-height:64px">{{ row['self_test_note'] }}</textarea>
+          {% else %}<div class="do-readonly">{{ row['self_test_note'] or '—' }}</div>{% endif %}
+        </div>
+        <div class="do-field">
+          <label class="do-label">上库审查 <span class="do-muted">{{ row['code_review_at'] }}</span></label>
+          {% if can_edit %}<textarea class="do-textarea" name="code_review_note" style="min-height:64px">{{ row['code_review_note'] }}</textarea>
+          {% else %}<div class="do-readonly">{{ row['code_review_note'] or '—' }}</div>{% endif %}
+        </div>
+        <div class="do-field do-span3">
+          <label class="do-label">冒烟结论 <span class="do-muted">{{ row['smoke_at'] }}</span></label>
+          {% if can_edit %}<textarea class="do-textarea" name="smoke_note" style="min-height:64px">{{ row['smoke_note'] }}</textarea>
+          {% else %}<div class="do-readonly">{{ row['smoke_note'] or '—' }}</div>{% endif %}
+        </div>
+      </div>
+      {% if can_edit %}<div class="do-actions"><button class="do-btn primary" type="submit">保存开发记录</button></div>{% endif %}
+    </form>
+
+  {% elif tab == 'timeline' %}
+    <div class="do-card">
+      <h2>时间线</h2>
+      <ul class="do-tl">
+        {% for t in timeline %}
+        <li><span class="dot"></span><b>{{ t['action'] }}</b><span>{{ t['created_at'] }} · {{ t['operator'] }}</span>
+          {% if t['detail'] %}<p>{{ t['detail'] }}</p>{% endif %}</li>
+        {% else %}
+        <li><span class="dot"></span><b>还没有记录</b></li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}
