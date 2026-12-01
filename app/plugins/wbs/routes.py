@@ -354,9 +354,10 @@ def _owner_aliases(db, u):
 def my_todos(db, username):
     """我负责的、尚未完成的 WBS 任务（跨项目）。
 
-    口径与「到期预警」一致：未完成/未取消、审批已通过、只取任务级行
-    （parent_id>0 或历史数据 NULL）。不同点是不限 7 天窗口 ——
-    待办要回答"我还有哪些事"，逾期永不消失、完成才消失。
+    v16.0.8.3：待办口径回到「负责人 + 未完成」，不再要求审批已通过。
+    待审批 / 已驳回的任务仍然挂在负责人名下，必须让他在工作台看到；
+    审批状态作为附加字段展示，避免把「待审批」误认为「未开始」。
+    只取任务级行（没有子任务），不限 7 天窗口 —— 逾期永不消失、完成才消失。
     """
     u = (username or '').strip()
     if not u:
@@ -366,13 +367,11 @@ def my_todos(db, username):
     today = date.today()
     rows = db.execute(
         "SELECT t.id, t.project_id, t.wbs_code, t.name, t.work_content, "
-        "       t.status, t.plan_end, t.progress, "
+        "       t.status, t.approval_status, t.plan_end, t.progress, "
         "       COALESCE(p.name,'') AS project_name "
         "FROM wbs_tasks t LEFT JOIN wbs_projects p ON p.id = t.project_id "
         "WHERE (%s) "
         "  AND t.status NOT IN ('已完成','已取消') "
-        # 老数据 approval_status 可能是 NULL 或空串（迁移前的行），按已通过对待
-        "  AND COALESCE(NULLIF(t.approval_status,''),'已通过') = '已通过' "
         # v13.0.0.14：用「没有子任务」判断任务行，取代 parent_id>0。
         # 导入时父编号不存在会留下 parent_id=0 的孤立行，旧口径会把这类任务
         # 当成阶段行过滤掉，导致导入了却永远进不了待办。
@@ -398,6 +397,7 @@ def my_todos(db, username):
             'project': r['project_name'],
             'wbs_code': r['wbs_code'] or '',
             'status': r['status'] or '',
+            'approval_status': r['approval_status'] or '',
             'progress': r['progress'],
             'due': str(r['plan_end'] or ''),
             'days_left': days,

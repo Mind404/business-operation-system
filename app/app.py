@@ -2682,8 +2682,13 @@ def index():
         # v12.7.3 口径统一：与 WBS 预警看板一致（叶子任务 + 审批已通过 + 截止<今天 + 非完成/取消 + 截止非空）
         'wbs_tasks_overdue': db.execute("SELECT COUNT(*) FROM wbs_tasks WHERE plan_end IS NOT NULL AND plan_end!='' AND plan_end < date('now','localtime') AND status NOT IN ('已完成','已取消') AND (parent_id>0 OR parent_id IS NULL) AND approval_status='已通过'").fetchone()[0],
     }
-    # v12.5.39：最近动态仅平台管理员可见（非 platform_admin 不取数）
-    recent_logs = db.execute('SELECT * FROM operation_logs ORDER BY created_at DESC LIMIT 10').fetchall() if session.get('user_role') == 'platform_admin' else []
+    # v16.0.8.3：最近动态改为面板内分页，首屏取第一页，其余页由 /admin/logs/page 提供
+    LOG_PAGE_SIZE = 10
+    is_admin = session.get('user_role') == 'platform_admin'
+    log_total = db.execute('SELECT COUNT(*) FROM operation_logs').fetchone()[0] if is_admin else 0
+    log_pages = max(1, (log_total + LOG_PAGE_SIZE - 1) // LOG_PAGE_SIZE)
+    recent_logs = (db.execute('SELECT * FROM operation_logs ORDER BY created_at DESC, id DESC LIMIT ?',
+                              (LOG_PAGE_SIZE,)).fetchall() if is_admin else [])
     # 我的待办任务
     current_user = session.get('username', '')
     my_tasks = db.execute("SELECT * FROM tasks WHERE assignee=? AND status IN ('待处理','进行中') ORDER BY priority DESC, due_date ASC LIMIT 8", (current_user,)).fetchall()
@@ -2727,7 +2732,8 @@ def index():
     except Exception:
         wbs_on = True
     return render_template('index.html', stats=stats,
-                           recent_logs=recent_logs,
+                           recent_logs=recent_logs, log_total=log_total,
+                           log_pages=log_pages, log_page_size=LOG_PAGE_SIZE,
                            my_tasks=my_tasks, my_tasks_count=my_tasks_count,
                            todo_groups=todo_groups, todo_total=todo_total, todo_overdue=todo_overdue,
                            todo_stats=todo_stats,
@@ -2807,6 +2813,29 @@ def logs():
     mods = [r['module'] for r in db.execute("SELECT DISTINCT module FROM operation_logs WHERE module IS NOT NULL AND module != '' ORDER BY module").fetchall()]
     return render_template('logs.html', logs=logs, users=users, mods=mods,
                            user_filter=user_filter, mod_filter=mod_filter)
+
+
+@app.route('/admin/logs/page')
+def logs_page():
+    """最近动态分页接口：仅平台管理员；按时间倒序返回指定页，支持翻到最早一条。"""
+    if session.get('user_role') != 'platform_admin':
+        return jsonify(ok=False, msg='无权限：仅平台管理员可查看操作日志'), 403
+    db = get_db()
+    try:
+        page = int(request.args.get('page', 1))
+        size = int(request.args.get('size', 10))
+    except (TypeError, ValueError):
+        page, size = 1, 10
+    size = min(max(size, 1), 50)
+    total = db.execute('SELECT COUNT(*) FROM operation_logs').fetchone()[0]
+    pages = max(1, (total + size - 1) // size)
+    page = min(max(page, 1), pages)
+    rows = db.execute(
+        'SELECT id, module, action, detail, operator, created_at '
+        'FROM operation_logs ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?',
+        (size, (page - 1) * size)).fetchall()
+    return jsonify(ok=True, page=page, size=size, pages=pages, total=total,
+                   rows=[dict(r) for r in rows])
 
 
 @app.route('/admin/logs/export')

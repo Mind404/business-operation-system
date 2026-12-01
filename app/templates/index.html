@@ -24,32 +24,6 @@
     </div>
     {% endif %}
 
-    {% if wbs_on %}
-    <!-- WBS 统计卡片（点击跳转 WBS 插件页） -->
-    <div class="kpi-row">
-        <a href="/wbs" class="kpi-card kpi-blue" style="text-decoration:none;color:inherit;cursor:pointer;">
-            <div class="kpi-icon">🗓️</div>
-            <div class="kpi-value">{{ stats.wbs_projects_total }}</div>
-            <div class="kpi-label">WBS 项目总数（{{ stats.wbs_projects_active }} 进行中）→</div>
-        </a>
-        <a href="/wbs" class="kpi-card kpi-green" style="text-decoration:none;color:inherit;cursor:pointer;">
-            <div class="kpi-icon">🚧</div>
-            <div class="kpi-value">{{ stats.wbs_tasks_active }}</div>
-            <div class="kpi-label">进行中任务 →</div>
-        </a>
-        <a href="/wbs" class="kpi-card kpi-orange" style="text-decoration:none;color:inherit;cursor:pointer;">
-            <div class="kpi-icon">🕐</div>
-            <div class="kpi-value">{{ stats.wbs_tasks_pending }}</div>
-            <div class="kpi-label">待审批任务 →</div>
-        </a>
-        <a href="/wbs" class="kpi-card kpi-purple" style="text-decoration:none;color:inherit;cursor:pointer;">
-            <div class="kpi-icon">✅</div>
-            <div class="kpi-value">{{ stats.wbs_tasks_done }}</div>
-            <div class="kpi-label">已完成任务（共 {{ stats.wbs_tasks_total }}）→</div>
-        </a>
-    </div>
-    {% endif %}
-
     <!-- 我的待办（v13.0.0.18：分组标题 + 可点击筛选统计 + 筛选式清单） -->
     <div class="dash-panel">
         <div class="panel-head">
@@ -105,7 +79,7 @@
                     <tr class="todo-tr todo-{{ t['level'] }}" data-level="{{ t['level'] }}" onclick='location.href={{ t["url"]|tojson|safe }}'>
                         <td class="todo-td-title"><span class="todo-code">{{ t['wbs_code'] }}</span>{{ t['title'] }}</td>
                         <td class="todo-td-dim td-proj">{{ t['project'] }}</td>
-                        <td class="todo-td-dim"><span class="todo-status-pill">{{ t['status'] }}</span></td>
+                        <td class="todo-td-dim"><span class="todo-status-pill">{{ t['status'] }}{% if t.get('approval_status') and t.get('approval_status') not in ('已通过','') %} · {{ t['approval_status'] }}{% endif %}</span></td>
                         <td class="todo-td-due">
                             {% if t['days_left'] is not none and t['days_left'] < 0 %}
                             <span class="due-red">逾期 {{ -t['days_left'] }} 天</span>
@@ -137,10 +111,6 @@
         </div>
         <div class="quick-grid">
             {% if wbs_on %}
-            <a href="{{ url_for('wbs.wbs_projects') }}" class="quick-item q-blue">
-                <span class="qi-icon">🗓️</span>
-                <span class="qi-text">WBS计划</span>
-            </a>
             <a href="{{ url_for('wbs.wbs_project_add') }}" class="quick-item q-green">
                 <span class="qi-icon">➕</span>
                 <span class="qi-text">新建项目</span>
@@ -159,16 +129,19 @@
         </div>
     </div>
 
-    <!-- 最近动态（精简版，仅平台管理员可见 + 完整导出，v12.5.39） -->
+    <!-- 最近动态（平台管理员可见；面板内分页，可翻到最早一条） -->
     {% if current_role == 'platform_admin' %}
     <div class="dash-panel">
         <div class="panel-head">
             <h3 class="panel-title">📝 最近动态</h3>
-            <a class="log-export-btn" href="{{ url_for('logs_export') }}" title="导出全部操作日志（Excel）">⬇ 导出全量</a>
-            <button class="log-export-btn log-clear-btn" onclick="clearAllLogs()" title="清空全部动态日志（建议先导出备份）">🗑 清空</button>
+            <div class="panel-actions">
+                <a class="log-export-btn" href="{{ url_for('logs_export') }}" title="导出全部操作日志（Excel）">⬇ 导出全量</a>
+                <button class="log-export-btn log-clear-btn" onclick="clearAllLogs()" title="清空全部动态日志（建议先导出备份）">🗑 清空</button>
+            </div>
         </div>
-        <div class="activity-compact">
-            {% for log in recent_logs[:6] %}
+        <div class="activity-compact" id="activityList"
+             data-total="{{ log_total }}" data-size="{{ log_page_size }}" data-pages="{{ log_pages }}">
+            {% for log in recent_logs %}
             <div class="activity-row">
                 <span class="activity-dot"></span>
                 <div class="activity-row-main">
@@ -181,6 +154,11 @@
             {% else %}
             <div class="empty-box"><div class="empty-text-lg">暂无操作记录</div></div>
             {% endfor %}
+        </div>
+        <div class="activity-pager" id="activityPager" {% if log_total <= log_page_size %}style="display:none"{% endif %}>
+            <button type="button" class="log-page-btn" id="logPrev" onclick="loadLogPage(-1)">← 上一页</button>
+            <span class="log-page-info" id="logPageInfo">第 1 / {{ log_pages }} 页 · 共 {{ log_total }} 条</span>
+            <button type="button" class="log-page-btn" id="logNext" onclick="loadLogPage(1)">下一页 →</button>
         </div>
     </div>
     {% endif %}
@@ -274,24 +252,24 @@
 .todo-sum { font-size: 12px; color: #6b7280; }
 .todo-sum em { font-style: normal; color: #dc2626; font-weight: 600; }
 
-.todo-block { border-top: 1px solid #eef1f5; padding-top: 12px; margin-top: 4px; }
+.todo-block { border-top: 1px solid #eef1f5; padding-top: 16px; margin-top: 6px; }
 .todo-block-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .todo-block-name {
-    font-size: 13.5px; font-weight: 700; color: #1f2937;
+    font-size: 14.5px; font-weight: 700; color: #1f2937;
     padding-left: 9px; border-left: 3px solid #1e3a8a; line-height: 1.2;
 }
 .todo-block-hint { font-size: 11.5px; color: #9ca3af; }
 
-.todo-filters { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.todo-filters { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
 .todo-filter {
-    display: flex; align-items: baseline; gap: 7px; text-align: left;
-    padding: 9px 12px; background: #fff; border: 1px solid #e5e7eb;
+    display: flex; align-items: baseline; gap: 10px; text-align: left;
+    padding: 16px 20px; min-height: 66px; background: #fff; border: 1px solid #e5e7eb;
     border-left: 3px solid #94a3b8; border-radius: 8px; cursor: pointer;
     font-family: inherit; transition: all .12s;
 }
 .todo-filter:hover { background: #f8fafc; border-color: #cbd5e1; }
-.tf-num { font-size: 19px; font-weight: 700; color: #111827; line-height: 1; }
-.tf-label { font-size: 12px; color: #6b7280; white-space: nowrap; }
+.tf-num { font-size: 27px; font-weight: 700; color: #111827; line-height: 1; }
+.tf-label { font-size: 13.5px; color: #6b7280; white-space: nowrap; }
 .todo-filter.f-overdue { border-left-color: #dc2626; }
 .todo-filter.f-overdue .tf-num { color: #dc2626; }
 .todo-filter.f-overdue.is-active { background: #fef2f2; border-color: #fca5a5; box-shadow: inset 0 0 0 1px #fca5a5; }
@@ -314,9 +292,9 @@
 .todo-empty { display: none; padding: 22px; text-align: center; font-size: 12.5px; color: #9ca3af; }
 
 .todo-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-.todo-table .th-title { width: 46%; }
-.todo-table .th-proj { width: 26%; }
-.todo-table .th-status { width: 14%; }
+.todo-table .th-title { width: 42%; }
+.todo-table .th-proj { width: 24%; }
+.todo-table .th-status { width: 20%; }
 .todo-table .th-due { width: 14%; }
 .todo-table th {
     font-size: 11.5px; color: #374151; font-weight: 600; text-align: left;
@@ -324,7 +302,7 @@
 }
 .todo-tr { cursor: pointer; border-bottom: 1px solid #dde3ea; }
 .todo-tr:hover { background: #eef4ff; }
-.todo-tr td { padding: 9px 10px; font-size: 12.5px; }
+.todo-tr td { padding: 11px 12px; font-size: 13px; }
 .todo-tr td + td { border-left: 1px solid #e9edf2; }
 .todo-td-title { color: #111827; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .todo-code { color: #9ca3af; font-size: 11px; margin-right: 6px; font-family: ui-monospace, SFMono-Regular, monospace; }
@@ -347,7 +325,7 @@
 .empty-text-lg { color: #6b7280; font-size: 13px; margin-bottom: 12px; }
 
 /* 常用功能网格 */
-.quick-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.quick-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
 .quick-item {
     display: flex; flex-direction: column; align-items: center; gap: 6px;
     padding: 14px 8px; border-radius: 10px; text-decoration: none;
@@ -378,15 +356,33 @@
 .activity-what { color: #4b5563; }
 .activity-time { font-size: 11px; color: #9ca3af; flex-shrink: 0; }
 
+.panel-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.panel-actions .panel-link { margin-right: 4px; }
+
+/* 最近动态分页 */
+.activity-pager {
+    display: flex; align-items: center; justify-content: flex-end; gap: 10px;
+    padding-top: 12px; margin-top: 6px; border-top: 1px solid #eef1f5;
+}
+.log-page-btn {
+    font-size: 12px; color: #1e3a8a; background: #f8fafc;
+    border: 1px solid #dbe3ef; border-radius: 6px; padding: 5px 12px;
+    cursor: pointer; font-family: inherit;
+}
+.log-page-btn:hover:not(:disabled) { background: #eff6ff; border-color: #bfdbfe; }
+.log-page-btn:disabled { color: #9ca3af; cursor: not-allowed; background: #f9fafb; }
+.log-page-info { font-size: 12px; color: #6b7280; min-width: 132px; text-align: center; }
+
 @media (max-width: 900px) {
     /* 窄屏：筛选项改两列，隐藏项目列，重排列宽 */
     .todo-filters { grid-template-columns: repeat(2, 1fr); gap: 8px; }
     .todo-block-hint { display: none; }
     .todo-table .th-proj, .td-proj { display: none; }
-    .todo-table .th-title { width: 54%; }
-    .todo-table .th-status { width: 22%; }
-    .todo-table .th-due { width: 24%; }
+    .todo-table .th-title { width: 48%; }
+    .todo-table .th-status { width: 26%; }
+    .todo-table .th-due { width: 26%; }
     .todo-table th, .todo-tr td { padding: 7px 7px; font-size: 12px; }
+    .todo-status-pill { font-size: 10.5px; padding: 1px 6px; }
     .todo-tr td + td { border-left: none; }
 
     .kpi-row { grid-template-columns: repeat(2, 1fr); }
@@ -437,6 +433,96 @@ function todoFilter(btn, f) {
     if (table) table.style.display = shown ? '' : 'none';
 
     list.classList.add('open');
+}
+
+
+// 最近动态分页：面板内直接翻页，能一直看到最早一条
+var logState = { page: 1, size: 10, total: 0, pages: 1 };
+
+document.addEventListener('DOMContentLoaded', function () {
+    var list = document.getElementById('activityList');
+    if (!list) return;
+    logState.total = parseInt(list.getAttribute('data-total') || '0', 10) || 0;
+    logState.size = parseInt(list.getAttribute('data-size') || '10', 10) || 10;
+    logState.pages = parseInt(list.getAttribute('data-pages') || '1', 10) || 1;
+    refreshLogPager();
+});
+
+function refreshLogPager() {
+    var info = document.getElementById('logPageInfo');
+    var prev = document.getElementById('logPrev');
+    var next = document.getElementById('logNext');
+    if (info) info.textContent = '第 ' + logState.page + ' / ' + logState.pages + ' 页 · 共 ' + logState.total + ' 条';
+    if (prev) prev.disabled = logState.page <= 1;
+    if (next) next.disabled = logState.page >= logState.pages;
+}
+
+function fmtLogTime(v) {
+    if (!v) return '';
+    var s = String(v);
+    return s.length >= 16 ? s.slice(5, 16) : s;
+}
+
+function renderLogRows(rows) {
+    var list = document.getElementById('activityList');
+    if (!list) return;
+    list.replaceChildren();
+    if (!rows || !rows.length) {
+        var box = document.createElement('div');
+        box.className = 'empty-box';
+        var txt = document.createElement('div');
+        txt.className = 'empty-text-lg';
+        txt.textContent = '暂无操作记录';
+        box.appendChild(txt);
+        list.appendChild(box);
+        return;
+    }
+    rows.forEach(function (r) {
+        var row = document.createElement('div');
+        row.className = 'activity-row';
+        var dot = document.createElement('span');
+        dot.className = 'activity-dot';
+        var main = document.createElement('div');
+        main.className = 'activity-row-main';
+        var who = document.createElement('span');
+        who.className = 'activity-who';
+        who.textContent = r.operator || '';
+        var mod = document.createElement('span');
+        mod.className = 'activity-mod';
+        mod.textContent = r.module || '';
+        var what = document.createElement('span');
+        what.className = 'activity-what';
+        what.textContent = (r.action || '') + '：' + (r.detail || '');
+        main.appendChild(who); main.appendChild(mod); main.appendChild(what);
+        var time = document.createElement('span');
+        time.className = 'activity-time';
+        time.textContent = fmtLogTime(r.created_at);
+        row.appendChild(dot); row.appendChild(main); row.appendChild(time);
+        list.appendChild(row);
+    });
+}
+
+function loadLogPage(delta) {
+    var target = logState.page + delta;
+    if (target < 1 || target > logState.pages) return;
+    var prev = document.getElementById('logPrev');
+    var next = document.getElementById('logNext');
+    if (prev) prev.disabled = true;
+    if (next) next.disabled = true;
+    fetch('/admin/logs/page?page=' + target + '&size=' + logState.size, { headers: { 'Accept': 'application/json' } })
+        .then(function (r) { return r.json().then(function (d) { return { status: r.status, data: d }; }); })
+        .then(function (res) {
+            if (!res.data || !res.data.ok) throw new Error((res.data && res.data.msg) || '加载失败');
+            logState.page = res.data.page;
+            logState.pages = res.data.pages;
+            logState.total = res.data.total;
+            renderLogRows(res.data.rows);
+            refreshLogPager();
+        })
+        .catch(function (err) {
+            alert(err.message || '动态翻页失败，请重试');
+            refreshLogPager();
+        });
 }
 
 function clearAllLogs() {
