@@ -20,7 +20,7 @@ from datetime import date, datetime
 from flask import (Response, abort, flash, redirect, render_template,
                    request, session, url_for)
 
-from plugin_system import create_plugin_table, get_db, log_operation
+from plugin_system import create_plugin_table, get_db, get_plugin_db, log_operation
 
 from plugins.base import make_blueprint
 
@@ -372,15 +372,17 @@ def _wf(event_key, **kw):
             pass
 
 
-def _wf_gate(action_key, row, event_key):
-    """发起受控动作前的审批门禁检查（与插件内的评审并行，不强制先后）。
+def _wf_gate(action_key, row, event_key, require=False):
+    """发起受控动作前的审批门禁检查。
 
-    语义（按用户口径）：
-      - 已配规则且审批实例还没走完 → 拦住，提示卡在哪个节点；
+    语义：
       - 审批实例已完成 → 放行，并拿到一次性放行条；
-      - 没配规则、也没有审批实例 → 放行：流程节点本身走通即视为评审无意见；
-      - 驳回/退回/撤回 → 拦住，要求改后重新发起。
-    返回 (allowed: bool, reason: str, token: str)
+      - 实例还在跑 → 拦住，提示卡在哪个节点；
+      - 驳回/退回/撤回 → 拦住；
+      - 没有实例：require=False 时按「节点走通即无意见」放行（评审类节点）；
+        require=True 时拦住并返回 no_instance（出入库这类必须先审后办的动作）；
+      - 引擎异常：require=True 时必须拦住（fail-closed，不能因为故障绕过审批）。
+    返回 (allowed, reason, token, code)
     """
     con = None
     try:
@@ -396,19 +398,21 @@ def _wf_gate(action_key, row, event_key):
                             ttl_minutes=30, issued_by_name=_my_name())
         code = str(res.get('code') or '')
         if code == 'allowed':
-            return True, str(res.get('reason') or '审批已通过'), str(res.get('token') or '')
+            return True, str(res.get('reason') or '审批已通过'), str(res.get('token') or ''), 'allowed'
         if code == 'no_instance':
-            # 没配审批规则：评审与流程并行，节点走通即视为无意见
-            return True, '未配置审批，按流程节点放行', ''
-        return False, str(res.get('reason') or ('审批状态：%s' % code)), ''
+            if require:
+                return False, '还没有该单据的审批记录', '', 'no_instance'
+            return True, '未配置审批，按流程节点放行', '', 'no_instance'
+        return False, str(res.get('reason') or ('审批状态：%s' % code)), '', code
     except Exception as e:
-        # 引擎不可用时不能把业务锁死；记录后放行
         try:
             from flask import current_app
-            current_app.logger.warning('demand_order 门禁检查失败，按放行处理：%s', e)
+            current_app.logger.warning('demand_order 门禁检查失败：%s', e)
         except Exception:
             pass
-        return True, '门禁不可用，按放行处理', ''
+        if require:
+            return False, '审批引擎不可用，已阻止本次操作（避免绕过审批）', '', 'error'
+        return True, '门禁不可用，按放行处理', '', 'error'
     finally:
         try:
             if con is not None:
@@ -598,6 +602,74 @@ def _wbs_project_list():
 
 
 # ---------------------------------------------------------------- 列表 / 登记
+def _wf_start_approval(event_key, row, context=None):
+    """业务提交时先建审批实例（start_now=True），实现「先审后办」。
+
+    只有已配规则才会建出实例；没配规则时报错让管理员先配置，不再静默放行。
+    """
+    con = None
+    try:
+        import workflow_engine as wf
+        from flask import current_app
+        con = sqlite3.connect(current_app.config['DATABASE'], timeout=5.0)
+        con.row_factory = sqlite3.Row
+        wf.init_tables(con)
+        res = wf.emit_state_change(
+            con, PID, event_key,
+            business_key=str(row['no'] or 'D%s' % row['id']),
+            title=str(row['title'] or ''),
+            context=dict(context or {}),
+            record_type='demand_order', record_id=str(row['id']),
+            initiator_name=_my_name(), start_now=True)
+        if res.get('instance_id'):
+            _tl(row['id'], '发起审批', '事件 %s，实例 %s' % (event_key, res['instance_id']))
+            return True, '已发起审批（实例 %s…），审批通过后再点一次提交' % str(res['instance_id'])[:8]
+        if res.get('mode') == 'blocked':
+            return False, '该节点未配置审批规则，按策略被拦截；请先在审批中心配置规则'
+        return False, '没有匹配到审批规则，审批未发起；请先在审批中心配置规则'
+    except Exception as e:
+        try:
+            from flask import current_app
+            current_app.logger.warning('发起审批失败 %s：%s', event_key, e)
+        except Exception:
+            pass
+        return False, '发起审批失败：%s' % e
+    finally:
+        try:
+            if con is not None:
+                con.close()
+        except Exception:
+            pass
+
+
+def _version_state(row):
+    """回读版本规划里这个版本的状态（按产品+版本号）。查不到就返回 (None, '')。"""
+    no = (row['version_no'] or '').strip()
+    if not no:
+        return None, ''
+    product = (row['version_product'] or '').strip()
+    try:
+        con = get_plugin_db('version_plan')
+        try:
+            if product:
+                r = con.execute(
+                    "SELECT status, product_code FROM version_plan_versions "
+                    "WHERE version_no=? AND COALESCE(product_code,'')=? ORDER BY id DESC LIMIT 1",
+                    (no, product)).fetchone()
+            else:
+                rows = con.execute(
+                    "SELECT status, product_code FROM version_plan_versions WHERE version_no=?",
+                    (no,)).fetchall()
+                r = rows[0] if len(rows) == 1 else None
+            if not r:
+                return None, ''
+            return r['status'], (r['product_code'] or '')
+        finally:
+            con.close()
+    except Exception:
+        return None, ''
+
+
 @blueprint.route('/', strict_slashes=False)
 def index():
     db = get_db()
@@ -634,8 +706,8 @@ def index():
 
     stats = {
         'total': db.execute('SELECT COUNT(*) c FROM %s' % _t(L_ORDERS)).fetchone()['c'],
-        'active': db.execute("SELECT COUNT(*) c FROM %s WHERE status NOT IN ('%s')"
-                             % (_t(L_ORDERS), STATUS_CLOSED)).fetchone()['c'],
+        'active': db.execute("SELECT COUNT(*) c FROM %s WHERE status IN (%s)"
+                             % (_t(L_ORDERS), ','.join("'%s'" % x for x in ACTIVE_STATUSES))).fetchone()['c'],
         'pending_review': db.execute("SELECT COUNT(*) c FROM %s WHERE status='待评审'"
                                      % _t(L_ORDERS)).fetchone()['c'],
         'waiting_test': db.execute("SELECT COUNT(*) c FROM %s WHERE status='待转测'"
@@ -745,6 +817,11 @@ def edit(order_id):
             changed.append('%s：%s → %s' % (f, old or '空', new or '空'))
     sets = ', '.join('%s=?' % f for f in fields if f in request.form)
     args = [_form(f) for f in fields if f in request.form]
+    version_changed = False
+    if 'version_no' in request.form and _form('version_no') != (row['version_no'] or ''):
+        sets += ', version_product=?'
+        args.append('')
+        version_changed = True
     if not sets:
         flash('没有需要保存的内容', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab=section if section != 'basic' else 'overview'))
@@ -752,6 +829,8 @@ def edit(order_id):
     get_db().commit()
     if changed:
         _tl(order_id, '修改', '；'.join(changed[:4]) + ('…' if len(changed) > 4 else ''))
+    if version_changed:
+        flash('版本号已手工修改，产品归属已清空；请到版本规划重新纳入后再出库', 'success')
     log_operation('demand_order', 'edit', '工单 #%s 修改 %s 区 %d 项' % (order_id, section, len(changed)),
                   operator=_my_name())
     flash('已保存', 'success')
@@ -823,7 +902,7 @@ def confirm_priority(order_id):
     if priority not in PRIORITIES:
         flash('优先级只能是：%s' % ' / '.join(PRIORITIES), 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id))
-    allowed, reason, gate_token = _wf_gate('demand_order.priority.confirm', row, 'demand_order.review.passed')
+    allowed, reason, gate_token, gate_code = _wf_gate('demand_order.priority.confirm', row, 'demand_order.review.passed')
     if not allowed:
         flash('优先级确认被审批拦住：%s' % reason, 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id))
@@ -950,7 +1029,7 @@ def advance(order_id):
         if not tasks:
             flash('至少填一条 WBS 任务（名称|负责人|计划开始|计划结束|交付物）', 'error')
             return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
-        allowed, reason, gate_token = _wf_gate('demand_order.task.decompose', row,
+        allowed, reason, gate_token, gate_code = _wf_gate('demand_order.task.decompose', row,
                                                'demand_order.priority.confirmed')
         if not allowed:
             flash('任务分解被审批拦住：%s' % reason, 'error')
@@ -980,7 +1059,10 @@ def advance(order_id):
         sets['smoke_at'] = _now()
     if action == 'ready_test':
         sets['ready_test_at'] = _now()
-        sets['version_no'] = _form('version_no') or row['version_no']
+        vno = _form('version_no') or row['version_no']
+        if vno != (row['version_no'] or ''):
+            sets['version_product'] = ''
+        sets['version_no'] = vno
     db.execute('UPDATE %s SET %s WHERE id=?' % (_t(L_ORDERS),
                ', '.join('%s=?' % k for k in sets)),
                tuple(sets.values()) + (order_id,))
@@ -1140,7 +1222,7 @@ def transfer(order_id):
         flash('体制类型、所属模块必须填写', 'error')
         return redirect(url_for('demand_order.transfer', order_id=order_id))
 
-    allowed, reason, gate_token = _wf_gate('demand_order.test.submit', row, 'demand_order.dev.ready_test')
+    allowed, reason, gate_token, gate_code = _wf_gate('demand_order.test.submit', row, 'demand_order.dev.ready_test')
     if not allowed:
         flash('发起转测被审批拦住：%s' % reason, 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
@@ -1226,7 +1308,7 @@ def accept(order_id):
     if not note:
         flash('验收结论必须写清楚（对照验收标准逐条说是否达成）', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
-    allowed, reason, gate_token = _wf_gate('demand_order.acceptance.confirm', row,
+    allowed, reason, gate_token, gate_code = _wf_gate('demand_order.acceptance.confirm', row,
                                            'demand_order.test.passed')
     if not allowed:
         flash('需求完成确认被审批拦住：%s' % reason, 'error')
@@ -1272,9 +1354,16 @@ def stock_in(order_id):
     if not location or not receiver or not package:
         flash('库位、接收人、包路径都要填（入库要能追到实物/文件落在哪）', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
-    allowed, reason, gate_token = _wf_gate('demand_order.stock.in', row, 'demand_order.test.passed')
+    allowed, reason, gate_token, gate_code = _wf_gate(
+        'demand_order.stock.in', row, 'demand_order.stock.in', require=True)
     if not allowed:
-        flash('入库被审批拦住：%s' % reason, 'error')
+        if gate_code == 'no_instance':
+            started, msg = _wf_start_approval('demand_order.stock.in', row, {
+                'no': row['no'], 'version_no': row['version_no'], 'build_no': row['build_no'],
+                'stock_location': location, 'stock_receiver': receiver, 'package_path': package})
+            flash(msg, 'success' if started else 'error')
+        else:
+            flash('入库被审批拦住：%s' % reason, 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
     db = get_db()
     db.execute('UPDATE %s SET status=?, stock_location=?, stock_receiver=?, package_path=?, stock_at=?, '
@@ -1287,10 +1376,7 @@ def stock_in(order_id):
            ('；' + note) if note else ''))
     log_operation('demand_order', 'stock_in', '工单 %s 入库 %s' % (row['no'] or order_id, location),
                   operator=_my_name())
-    _wf('demand_order.stock.in', business_key=row['no'] or 'D%d' % order_id, title=row['title'],
-        record_id=order_id, context={'no': row['no'], 'version_no': row['version_no'],
-                                     'build_no': row['build_no'], 'stock_location': location,
-                                     'stock_receiver': receiver})
+    # 入库事件已由提交前的审批实例承接，这里不再事后补发，避免造出第二个审批实例
     flash('已入库', 'success')
     return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
 
@@ -1315,9 +1401,21 @@ def stock_out(order_id):
     if not receiver or not destination:
         flash('领用人和出库去向都要填（要能追到谁领走、去了哪里）', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
-    allowed, reason, gate_token = _wf_gate('demand_order.stock.out', row, 'demand_order.stock.out')
+    vstatus, _vp = _version_state(row)
+    if vstatus and vstatus not in ('已发布', '已归档'):
+        flash('版本 %s 当前是「%s」，未发布不能出库' % (row['version_no'], vstatus), 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+    allowed, reason, gate_token, gate_code = _wf_gate(
+        'demand_order.stock.out', row, 'demand_order.stock.out', require=True)
     if not allowed:
-        flash('出库被审批拦住：%s' % reason, 'error')
+        if gate_code == 'no_instance':
+            started, msg = _wf_start_approval('demand_order.stock.out', row, {
+                'no': row['no'], 'version_no': row['version_no'], 'build_no': row['build_no'],
+                'stock_location': row['stock_location'], 'package_path': row['package_path'],
+                'out_receiver': receiver, 'out_destination': destination, 'out_note': note})
+            flash(msg, 'success' if started else 'error')
+        else:
+            flash('出库被审批拦住：%s' % reason, 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
     db = get_db()
     db.execute('UPDATE %s SET status=?, out_receiver=?, out_destination=?, out_note=?, out_at=?, '
@@ -1329,10 +1427,7 @@ def stock_out(order_id):
         % (receiver, destination, ('；' + note) if note else ''))
     log_operation('demand_order', 'stock_out', '工单 %s 出库 → %s' % (row['no'] or order_id, destination),
                   operator=_my_name())
-    _wf('demand_order.stock.out', business_key=row['no'] or 'D%d' % order_id, title=row['title'],
-        record_id=order_id, context={'no': row['no'], 'version_no': row['version_no'],
-                                     'build_no': row['build_no'], 'out_receiver': receiver,
-                                     'out_destination': destination})
+    # 出库事件已由提交前的审批实例承接，这里不再事后补发，避免造出第二个审批实例
     flash('已出库', 'success')
     return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
 

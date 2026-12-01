@@ -182,8 +182,8 @@ def _orders(where='', params=()):
     if con is None:
         return []
     try:
-        sql = ('SELECT id, no, title, status, priority, version_no, product_code, customer_name, '
-               'demand_type, owner, expected_date, complete_date, created_at, level '
+        sql = ('SELECT id, no, title, status, priority, version_no, version_product, product_code, '
+               'customer_name, demand_type, owner, expected_date, complete_date, created_at, level '
                'FROM demand_order_orders %s' % where)
         return [dict(r) for r in con.execute(sql, params).fetchall()]
     except Exception:
@@ -206,6 +206,14 @@ def _unplanned(limit=0):
     rows = _orders("WHERE COALESCE(version_no,'')='' AND status NOT IN ('待评审','已关闭') "
                    "ORDER BY CASE priority WHEN '紧急' THEN 1 WHEN '高' THEN 2 WHEN '中' THEN 3 ELSE 4 END, id DESC")
     return rows[:limit] if limit else rows
+
+
+def _same_no_count(version_no):
+    try:
+        return get_db().execute('SELECT COUNT(*) c FROM %s WHERE version_no=?'
+                                % _t(L_VERSIONS), (version_no,)).fetchone()['c']
+    except Exception:
+        return 0
 
 
 def _set_order_version(order_id, version_no, product_code=''):
@@ -247,8 +255,11 @@ def _get_version(no, product=None):
         row = db.execute('SELECT * FROM %s WHERE version_no=? AND COALESCE(product_code,"")=? '
                          'ORDER BY id LIMIT 1' % _t(L_VERSIONS), (no, product)).fetchone()
     else:
-        row = db.execute('SELECT * FROM %s WHERE version_no=? ORDER BY (COALESCE(product_code,"")<>"") , id '
-                         'LIMIT 1' % _t(L_VERSIONS), (no,)).fetchone()
+        rows = db.execute('SELECT * FROM %s WHERE version_no=? ORDER BY id' % _t(L_VERSIONS),
+                          (no,)).fetchall()
+        if len(rows) > 1:
+            return None   # 同名版本跨产品，没带产品就不猜，避免打开/导出错产品的数据
+        row = rows[0] if rows else None
     return dict(row) if row else None
 
 
@@ -330,7 +341,7 @@ def version_new():
                (version_no, product_code, _form('vtype', '迭代'), _form('base_version_no'),
                 _form('freeze_date'), _form('test_date'), _form('release_date'), '规划中', _now(), _now()))
     db.commit()
-    _log('version', version_no, '新建版本')
+    _log('version', version_no, '新建版本', '产品 %s' % (product_code or '未填'))
     flash('版本 %s 已创建，可以开始挂需求' % version_no, 'success')
     return redirect(url_for('version_plan.version_detail', no=version_no, product=product_code))
 
@@ -341,7 +352,10 @@ def version_detail(no):
     db = get_db()
     v = _get_version(no, _ver_product() or None)
     if not v:
-        flash('版本不存在：%s' % no, 'error')
+        dup = db.execute('SELECT COUNT(*) c FROM %s WHERE version_no=?' % _t(L_VERSIONS),
+                         (no,)).fetchone()['c']
+        flash(('版本 %s 有 %d 个产品同名，请从列表按产品打开' % (no, dup)) if dup > 1
+              else ('版本不存在：%s' % no), 'error')
         return redirect(url_for('version_plan.versions'))
     product = v['product_code'] or ''
     if request.method == 'POST':
@@ -360,7 +374,7 @@ def version_detail(no):
             db.execute('UPDATE %s SET %s, updated_at=? WHERE id=?' % (_t(L_VERSIONS), ', '.join(sets)),
                        tuple(args) + (_now(), v['id']))
             db.commit()
-            _log('version', no, '更新版本元数据')
+            _log('version', no, '更新版本元数据', '产品 %s' % (v['product_code'] or '未填'))
             flash('已保存', 'success')
         return redirect(url_for('version_plan.version_detail', no=no, product=product))
     demands = _orders_of_version(no, product)
@@ -386,6 +400,19 @@ def version_add_demand(no):
     if not oid:
         flash('请选择要纳入的需求', 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    cur = _orders("WHERE id=?", (oid,))
+    o = cur[0] if cur else None
+    if not o:
+        flash('需求工单不存在：%s' % oid, 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    if (o['version_no'] or '') and o['version_no'] != no:
+        flash('该需求已排在「%s / %s」，先移出原版本再纳入' % (o['version_product'] or '未记录产品',
+                                                        o['version_no']), 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    if (o['version_no'] or '') == no and (o['version_product'] or '') and \
+            (o['version_product'] or '') != (v['product_code'] or ''):
+        flash('该需求已排在本版本的另一个产品「%s」，请先到那个产品下移出' % o['version_product'], 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     if not _set_order_version(oid, no, v['product_code'] or ''):
         flash('排期失败：写需求工单库失败，请稍后重试', 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
@@ -405,6 +432,22 @@ def version_remove_demand(no):
         flash('版本已%s，需求构成锁定，不能移出（需调整请先回退到规划中）' % v['status'], 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     oid = request.form.get('order_id', type=int)
+    cur = _orders("WHERE id=?", (oid,)) if oid else []
+    o = cur[0] if cur else None
+    if not o:
+        flash('需求工单不存在：%s' % oid, 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    if (o['version_no'] or '') != no:
+        flash('这条需求不在本版本（它在「%s / %s」），未做任何修改' % (o['version_product'] or '未记录产品',
+                                                                o['version_no'] or '未排期'), 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    if (o['version_product'] or '') and (o['version_product'] or '') != (v['product_code'] or ''):
+        flash('这条需求属于产品 %s，不是本产品的同名版本，未做任何修改' % o['version_product'], 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    if not (o['version_product'] or '') and _same_no_count(no) > 1:
+        flash('历史数据没有记录产品，且存在多个同名版本，直接移出会误伤其他产品；'
+              '请先在本版本重新纳入一次完成绑定', 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     if oid and not _set_order_version(oid, '', ''):
         flash('移出失败：写需求工单库失败', 'error')
     else:
@@ -445,7 +488,7 @@ def version_status(no):
         db.execute('UPDATE %s SET status=?, updated_at=? WHERE id=?' % _t(L_VERSIONS),
                    (target, _now(), v['id']))
     db.commit()
-    _log('version', no, '状态流转', '%s → %s' % (v['status'], target))
+    _log('version', no, '状态流转', '%s → %s（产品 %s）' % (v['status'], target, v['product_code'] or '未填'))
     flash('版本状态：%s → %s' % (v['status'], target), 'success')
     return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
 
@@ -466,7 +509,7 @@ def version_unfreeze(no):
     db.execute('UPDATE %s SET status=?, unfreeze_log=COALESCE(unfreeze_log,"")||?, updated_at=? WHERE id=?'
                % _t(L_VERSIONS), ('规划中', logline, _now(), v['id']))
     db.commit()
-    _log('version', no, '强制解冻', reason)
+    _log('version', no, '强制解冻', '%s（产品 %s）' % (reason, v['product_code'] or '未填'))
     flash('已强制解冻，版本回到「规划中」', 'success')
     return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
 
@@ -491,7 +534,7 @@ def version_release(no):
                    'updated_at, finalized_by) VALUES (?,?,?,?,?,?,?,?)' % _t(L_RELEASES),
                    (no, v['product_code'] or '', content, '草稿', rollback, _now(), _now(), _my_name()))
     db.commit()
-    _log('version', no, '更新发布说明')
+    _log('version', no, '更新发布说明', '产品 %s' % (v['product_code'] or '未填'))
     flash('发布说明已保存', 'success')
     return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
 
@@ -516,8 +559,8 @@ def version_release_md(no):
     lines += ['', '## 发布内容', '', rel.get('content') or '（未填写）', '',
               '## 回滚方案', '', rel.get('rollback_plan') or v.get('rollback_plan') or '（未填写）']
     return Response('\n'.join(lines), mimetype='text/markdown; charset=utf-8',
-                    headers={'Content-Disposition': 'attachment; filename="release_%s.md"'
-                             % no.replace('/', '_')})
+                    headers={'Content-Disposition': 'attachment; filename="release_%s_%s.md"'
+                             % ((v['product_code'] or 'NA').replace('/', '_'), no.replace('/', '_'))})
 
 
 # ---------------------------------------------------------------- 产品

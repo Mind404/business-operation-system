@@ -52,6 +52,11 @@
                 <div><label>记录 ID（可选）</label><input name="record_id" placeholder="业务表主键"></div>
             </div>
             <div class="row">
+                <label>业务事件键（可选，插件门禁审批必须填）</label>
+                <input name="event_key" placeholder="如 demand_order.stock.out">
+                <div class="wf-hint">留空只适合平台内部审批；插件侧「先审后办」的门禁会按事件键找实例，填错等于没发起。</div>
+            </div>
+            <div class="row">
                 <label>业务上下文（高级，JSON）</label>
                 <textarea name="context_json" spellcheck="false" placeholder='{"owner":"zhangsan","participants":"lisi,wangwu"}'>{}</textarea>
                 <div class="wf-hint">审批人规则若是 record_field / project_participants，会从这里取对应字段；填入的用户名或姓名需在平台账号中存在。</div>

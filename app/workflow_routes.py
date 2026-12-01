@@ -546,6 +546,7 @@ def start():
                 business_key=(request.form.get('business_key') or '').strip(),
                 title=(request.form.get('title') or '').strip(),
                 context=context,
+                event_key=(request.form.get('event_key') or '').strip(),
                 initiator_id=user['id'], initiator_name=user['name'])
             flash('流程已发起', 'success')
             return redirect(url_for('workflow.instance', instance_id=inst['id']))
@@ -814,6 +815,7 @@ def api_start_instance():
             business_key=(data.get('business_key') or '').strip(),
             title=(data.get('title') or '').strip(),
             context=data.get('context') or {},
+            event_key=(data.get('event_key') or '').strip(),
             initiator_id=user['id'], initiator_name=user['name'])
         return jsonify({'ok': True, 'instance_id': inst['id'], 'status': inst['status']})
     except Exception as e:

@@ -35,7 +35,7 @@
     <div>方案等级<b>{{ level_map[row['level']][0] if row['level'] in level_map else (row['level'] or '—') }}</b></div>
     <div>期望完成<b>{{ row['expected_date'] or '—' }}</b></div>
     <div>承诺完成<b>{{ row['complete_date'] or '—' }}</b></div>
-    <div>版本<b>{{ row['version_no'] or '—' }}</b></div>
+    <div>版本<b>{% if row['version_product'] %}{{ row['version_product'] }} · {% endif %}{{ row['version_no'] or '—' }}</b></div>
     <div>评审结论<b>{% if row['review_result'] == 'passed' %}要做（通过）{% elif row['review_result'] == 'rejected' %}不做（关闭）{% else %}—{% endif %}</b></div>
     <div>创建<b>{{ row['created_by'] or '—' }} · {{ row['created_at'] or '' }}</b></div>
   </div>
@@ -415,6 +415,7 @@
           <div class="do-field"><label class="do-label">包路径 *</label><input class="do-input" name="package_path" required placeholder="如 \\\\nas01\\release\\V3.2.1\\NB-01-build12.zip"></div>
           <div class="do-field do-span3"><label class="do-label">入库说明</label><textarea class="do-textarea" name="stock_note" style="min-height:52px" placeholder="如：V3.2.1 已归档，发布包与测试报告见质量系统"></textarea></div>
         </div>
+        <p class="do-muted" style="margin:0 0 8px">入库必须先审后办：第一次提交会发起「版本入库」审批，审批通过后再点一次才真正入库。</p>
         <div class="do-actions"><button class="do-btn primary" type="submit">申请入库</button></div>
       </form>
       {% endif %}
@@ -428,7 +429,7 @@
       {% endif %}
       {% if row['status'] == '已入库' and can_edit %}
       <form method="post" action="{{ url_for('demand_order.stock_out', order_id=row['id']) }}" style="margin-top:14px;border-top:1px dashed #fca5a5;padding-top:12px">
-        <p class="do-muted" style="margin:0 0 8px">出库要过审批：先在审批中心给「版本出库」节点配规则，审批走完才能出。</p>
+        <p class="do-muted" style="margin:0 0 8px">出库必须先审后办：第一次提交会发起「版本出库」审批，审批通过后再点一次才真正出库；未配规则时会被拒绝。</p>
         <div class="do-grid">
           <div class="do-field"><label class="do-label">领用人 *</label><input class="do-input" name="out_receiver" required list="userlist" placeholder="账号或姓名"></div>
           <div class="do-field"><label class="do-label">出库去向 *</label><input class="do-input" name="out_destination" required placeholder="如 客户A现场 / 产线试产 / 研发实验室"></div>
