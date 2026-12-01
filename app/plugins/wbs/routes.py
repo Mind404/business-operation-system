@@ -697,6 +697,15 @@ def wbs_project_detail(pid):
     p = dict(p)
     p['owner_disp'] = _resolve_display(p.get('owner'))
     p['participants_disp'] = _resolve_display(p.get('participants'))
+    # v16.0.8.2：进详情页先把「编号 → 父任务」对账一次。
+    # 历史数据里改过编号但 parent_id 仍指向旧父任务，会形成看不见的父子关系；
+    # 编号才是 WBS 层级的唯一依据，这里按编号重新挂接，找不到父编号就落到根级。
+    _link_fixed = _reconcile_task_links(db, pid)
+    if _link_fixed:
+        db.commit()
+        log_operation('WBS', '父任务关系校正',
+                      f'P{pid} 按 WBS 编号校正 {_link_fixed} 条任务的父任务关系',
+                      session.get('username', ''))
     # v13.0.0.29：进详情页先把父任务的「状态/进度」按子任务对账一次，自愈历史不一致数据
     _reconcile_project_rollups(db, pid)
     tasks = db.execute('SELECT * FROM wbs_tasks WHERE project_id=?', (pid,)).fetchall()
@@ -762,6 +771,92 @@ def wbs_project_detail(pid):
 def _natural_key(code):
     """WBS 编号自然排序键：'1.10' → [1, '.', 10]，使 1.10 排在 1.2 之后（字典序会误排）"""
     return [int(p) if p.isdigit() else p for p in _re.split(r'(\d+)', str(code))]
+
+
+# ============ v16.0.8.2：WBS 编号与父任务一致性 ============
+def _wbs_parent_code(code):
+    """1.5 → 1；没有点号（阶段行）→ 空串。"""
+    code = (code or '').strip()
+    return code.rsplit('.', 1)[0] if '.' in code else ''
+
+
+def _wbs_is_descendant_code(child_code, parent_code):
+    """按编号段判断亲子关系：1.5 / 1.5.2 是 1 的后代；1.10 不是 1.1 的后代。
+    用「parent.」前缀而不是裸 startswith，避免 1.1 把 1.10 误认成子任务。"""
+    child_code = (child_code or '').strip()
+    parent_code = (parent_code or '').strip()
+    return bool(parent_code) and child_code.startswith(parent_code + '.') \
+        and len(child_code) > len(parent_code) + 1
+
+
+def _resolve_parent_by_code(db, project_id, code, exclude_id=0):
+    """按编号找直接父任务：1.5 的父编号是 1。父编号不存在时落到根级（0）。"""
+    parent_code = _wbs_parent_code(code)
+    if not parent_code:
+        return 0
+    row = db.execute('SELECT id FROM wbs_tasks WHERE project_id=? AND wbs_code=? AND id!=?',
+                     (project_id, parent_code, exclude_id)).fetchone()
+    return row['id'] if row else 0
+
+
+def _reconcile_task_links(db, project_id):
+    """按当前 WBS 编号校正全项目 parent_id。
+    返回实际改动的行数；不改数据时零写入。
+    典型场景：1.5 改成 2.6 后 parent_id 仍指向 1；或者先建 2.6、后建 2。"""
+    rows = db.execute('SELECT id, wbs_code, parent_id FROM wbs_tasks WHERE project_id=?',
+                      (project_id,)).fetchall()
+    if not rows:
+        return 0
+    by_code = {}
+    for r in rows:
+        code = (r['wbs_code'] or '').strip()
+        if code and code not in by_code:
+            by_code[code] = r['id']
+    changed = []
+    for r in rows:
+        code = (r['wbs_code'] or '').strip()
+        parent_code = _wbs_parent_code(code)
+        want = by_code.get(parent_code, 0) if parent_code else 0
+        if want == (r['parent_id'] or 0):
+            continue
+        # 防御脏数据：父编号指向自己或形成环时不挂，落根级
+        if want == r['id']:
+            want = 0
+        changed.append((want, r['id']))
+    if changed:
+        db.executemany('UPDATE wbs_tasks SET parent_id=? WHERE id=?', changed)
+    return len(changed)
+
+
+def _renumber_subtree(db, project_id, tid, old_code, new_code):
+    """改编号时把整棵子树一起迁移，保持“编号即层级”。
+    1.5 → 2.6，则 1.5.1 → 2.6.1、1.5.1.3 → 2.6.1.3。
+    返回 (updates, error)。updates 为 [(new_code, task_id), ...]，第一项是任务自身。
+    任何目标编号与项目里其它任务冲突时整体拒绝，不做半截修改。"""
+    all_rows = db.execute('SELECT id, wbs_code FROM wbs_tasks WHERE project_id=?',
+                          (project_id,)).fetchall()
+    subtree = [(r['id'], (r['wbs_code'] or '').strip()) for r in all_rows
+               if r['id'] == tid or _wbs_is_descendant_code(r['wbs_code'], old_code)]
+    subtree_ids = {x[0] for x in subtree}
+    # 只和「不参与本次迁移」的任务比重名；子树内部整体平移，旧编号会一起让出来
+    other_codes = {((r['wbs_code'] or '').strip()) for r in all_rows
+                   if r['id'] not in subtree_ids}
+    proposed = []
+    for row_id, code in subtree:
+        if row_id == tid:
+            proposed.append((new_code, row_id))
+        else:
+            proposed.append((new_code + code[len(old_code):], row_id))
+    seen = set()
+    for code, row_id in proposed:
+        if not code:
+            return [], 'WBS 编号不能为空'
+        if code in seen:
+            return [], f'调整后会出现重复编号「{code}」，请换一个编号'
+        seen.add(code)
+        if code in other_codes:
+            return [], f'编号「{code}」已被其它任务占用，整棵子树未做修改'
+    return proposed, ''
 
 
 def _save_upload(file_storage, subdir='wbs'):
@@ -834,6 +929,9 @@ def wbs_task_add(pid):
          request.form.get('deliverable',''), request.form.get('priority','P2中'),
          attach, request.form.get('status','未开始'), progress))
     db.commit()
+    # v16.0.8.2：新建父任务后，把此前因父编号不存在而落在根级的同编号子任务接回来
+    if _reconcile_task_links(db, pid):
+        db.commit()
     if parent_id:
         try:
             _rollup_by_parent(db, int(parent_id))
@@ -854,13 +952,21 @@ def wbs_task_delete(tid):
         flash('只有管理员和平台管理员可以删除任务', 'error')
         return redirect(request.referrer or url_for('wbs.wbs_projects'))
     if t:
-        # 递归收集所有子孙任务id一并删除，避免留下孤儿任务
-        def collect(pid):
+        # v16.0.8.2：递归只收「编号确实挂在当前父编号下」的后代。
+        # 历史脏数据里 1.5 改成 2.6 但 parent_id 仍指向 1，这类行只解除旧关联、不跟着删除。
+        stale_children = []
+
+        def collect(pid, parent_code):
             ids = [pid]
-            for row in db.execute('SELECT id FROM wbs_tasks WHERE parent_id=?', (pid,)).fetchall():
-                ids.extend(collect(row['id']))
+            for row in db.execute('SELECT id, wbs_code FROM wbs_tasks WHERE parent_id=?',
+                                  (pid,)).fetchall():
+                if _wbs_is_descendant_code(row['wbs_code'], parent_code):
+                    ids.extend(collect(row['id'], (row['wbs_code'] or '').strip()))
+                else:
+                    stale_children.append(row['id'])
             return ids
-        ids = collect(tid)
+
+        ids = collect(tid, (t['wbs_code'] or '').strip())
         _init_recycle_tables()
         child_rows = db.execute('SELECT * FROM wbs_tasks WHERE id IN (%s) AND id != ? ORDER BY id'
                                 % ','.join('?' * len(ids)), tuple(ids) + (tid,)).fetchall()
@@ -869,11 +975,16 @@ def wbs_task_delete(tid):
                               session.get('username', ''))
         moved = _move_attachments_to_recycle(db, ids, rid)
         db.execute('DELETE FROM wbs_tasks WHERE id IN (%s)' % ','.join('?' * len(ids)), tuple(ids))
+        if stale_children:
+            db.execute('UPDATE wbs_tasks SET parent_id=0 WHERE id IN (%s)'
+                       % ','.join('?' * len(stale_children)), tuple(stale_children))
         db.commit()
         # v13.0.0.22：删掉子任务后，父任务状态按剩下的子任务重新上卷
         if t['parent_id']:
             _rollup_by_parent(db, t['parent_id'])
-        log_operation('WBS', '删除任务', f'删除任务#{tid}「{t["name"]}」及{len(ids) - 1}个子任务→回收站(rid={rid}, 附件{moved}个)',
+        detach_note = f'，另有{len(stale_children)}条编号已改走的旧关联已解除' if stale_children else ''
+        log_operation('WBS', '删除任务',
+                      f'删除任务#{tid}「{t["name"]}」及{len(ids) - 1}个子任务→回收站(rid={rid}, 附件{moved}个){detach_note}',
                       session.get('username', ''))
         flash(f'任务「{t["name"]}」已移入回收站（保留7天，可恢复）', 'success')
     return redirect(url_for('wbs.wbs_project_detail', pid=t['project_id'] if t else 0))
@@ -1214,14 +1325,21 @@ def wbs_task_inline(tid):
     if field == 'owner':
         value = _to_username(value)
     # v12.7.10.22 修复：行内保存 WBS 编号必须做同项目唯一校验，否则会出现两行同编号、层级挂接歧义
+    code_updates = []
     if field == 'wbs_code':
         value = (value or '').strip()
-        if value:
+        if not value:
+            return jsonify({'ok': False, 'msg': 'WBS 编号不能为空'}), 400
+        old_code = (t['wbs_code'] or '').strip()
+        if value != old_code:
             dup = db.execute('SELECT id, name FROM wbs_tasks WHERE project_id=? AND wbs_code=? AND id!=?',
                              (t['project_id'], value, tid)).fetchone()
             if dup:
                 return jsonify({'ok': False,
                                 'msg': f'WBS编号「{value}」已被任务「{dup["name"]}」占用，请换一个编号'}), 400
+            code_updates, err = _renumber_subtree(db, t['project_id'], tid, old_code, value)
+            if err:
+                return jsonify({'ok': False, 'msg': err}), 400
     old_value = t[field]
     # v13.0.0.29：状态与进度双向联动，避免出现「未开始 30%」「已完成 60%」这类自相矛盾的行
     extra = {}
@@ -1239,7 +1357,26 @@ def wbs_task_inline(tid):
     sets = ', '.join(['%s=?' % k for k in extra.keys()] + ['%s=?' % field])
     db.execute('UPDATE wbs_tasks SET %s WHERE id=?' % sets,
                tuple(list(extra.values()) + [value, tid]))
+    old_parent = t['parent_id'] or 0
+    new_parent = old_parent
+    subtree_moved = 0
+    if field == 'wbs_code' and code_updates:
+        # 先迁移后代（从深到浅或顺序无关，ID 不变），最后落自身编号；
+        # 整个过程沿用同一连接，任一校验失败时已在上方整体拒绝。
+        for new_code, row_id in code_updates:
+            if row_id == tid:
+                continue
+            db.execute('UPDATE wbs_tasks SET wbs_code=? WHERE id=?', (new_code, row_id))
+        subtree_moved = len(code_updates) - 1
+        new_parent = _resolve_parent_by_code(db, t['project_id'], value, exclude_id=tid)
+        db.execute('UPDATE wbs_tasks SET parent_id=? WHERE id=?', (new_parent, tid))
     db.commit()
+    if field == 'wbs_code' and code_updates:
+        # 旧父任务掉了一个子任务、新父任务多了一个，两边都按剩余子任务重算
+        for pid in (old_parent, new_parent):
+            if pid:
+                _rollup_by_parent(db, pid)
+        _sync_parent_dates(db, tid)
     if field in ('plan_start', 'plan_end'):
         _sync_parent_dates(db, tid)
     if field in ('status', 'progress'):
@@ -1251,6 +1388,9 @@ def wbs_task_inline(tid):
     # v13.0.0.13：负责人回传显示名，页面即时切换为"余丽莎"而非账号
     resp = {'ok': True, 'value': value,
             'disp': (_resolve_display(value) if field in ('owner', 'collaborators') else value)}
+    if field == 'wbs_code' and code_updates:
+        resp['reload'] = True
+        resp['moved'] = subtree_moved
     # v13.0.0.29：状态/进度联动结果一并回给前端，行内控件即时对齐
     if extra:
         resp['linked'] = dict(extra)
@@ -1459,6 +1599,9 @@ def wbs_task_quickadd(pid):
          '未开始', 0, approval, request.form.get('remark','')))
     new_id = db.execute('SELECT last_insert_rowid()').fetchone()[0]
     db.commit()
+    # v16.0.8.2：先建 2.6、后建 2 时，自动把 2.6 挂到新建的 2 下面
+    if _reconcile_task_links(db, pid):
+        db.commit()
     _sync_parent_dates(db, new_id)
     db.commit()
     log_operation('WBS', '快速新建', f'P{pid} 快速新建任务 WBS#{code}「{name}」(tid={new_id})',

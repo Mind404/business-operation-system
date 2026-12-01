@@ -747,7 +747,7 @@ const pickEsc = (function(){
 })();
 
 function attachPicker(input, onPick) {
-    if (!input) return null;
+    if (!input || !input.parentNode) return null;
     const wrap = document.createElement('div');
     wrap.style.cssText = 'position:relative;width:100%;';
     input.parentNode.insertBefore(wrap, input);
@@ -886,11 +886,12 @@ document.querySelectorAll('.cell').forEach(el => {
         input.value = old;
         input.style.cssText = 'width:100%;padding:4px;border:1px solid #2563eb;border-radius:4px;font-size:13px;box-sizing:border-box;';
         let pickedDisplay = '';
+        // v16.0.8.2：先把 input 挂进单元格，再初始化选人控件。
+        // 之前 owner 分支先 attachPicker 再挂载，input.parentNode 为 null，
+        // 选人控件 insertBefore 直接抛错，整段脚本中断，管理员点负责人没有任何反应。
+        el.innerHTML = ''; el.appendChild(input);
         if (field === 'owner') {
             attachPicker(input, u => { pickedDisplay = u.display_name || u.username; });
-            el.innerHTML = ''; el.appendChild(input.parentNode);
-        } else {
-            el.innerHTML = ''; el.appendChild(input);
         }
         el.dataset.editing = '1'; input.focus();
         const save = () => {
@@ -899,7 +900,11 @@ document.querySelectorAll('.cell').forEach(el => {
                 method:'POST', headers:{'Content-Type':'application/json'},
                 body: JSON.stringify({field, value:v})
             }).then(r=>r.json()).then(res => {
-                if (res.ok) { el.textContent = res.disp || pickedDisplay || v; }
+                if (res.ok) {
+                    // 编号变更会改变层级、排序和缩进，必须刷新整页才能让行归位
+                    if (res.reload) { location.reload(); return; }
+                    el.textContent = res.disp || pickedDisplay || v;
+                }
                 else { alert(res.msg||'保存失败'); el.textContent = old; }
                 el.dataset.editing = '';
             }).catch(()=>{ el.textContent = old; el.dataset.editing=''; });
