@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""需求工单状态契约（v16.3.0.1）
+"""需求工单状态契约（v16.3.2.0）
 
 需求工单插件与版本规划插件都从这里取状态集合，避免版本规划再手抄一份。
 只定义状态语义，不引入 Flask / 插件依赖，两个插件可以安全共用。
@@ -43,4 +43,72 @@ CLOSE_SOURCE_LABELS = {
     CLOSE_SOURCE_REVIEW: '需求评审不做',
     CLOSE_SOURCE_VERSION: '版本规划不做',
     CLOSE_SOURCE_MANUAL: '人工关闭',
+}
+
+# ---------------------------------------------------------------- 列表页阶段导航
+# 主页面只暴露 5 个阶段，细分状态放到第二层，避免把 16 个内部状态铺成按钮墙。
+STAGE_GROUPS = [
+    {
+        'key': 'pending', 'no': '01', 'name': '待处理', 'short': '评审 / 优先级 / 方案',
+        'statuses': ['待评审', '待优先级确认', '待方案锁定'],
+        'desc': '需求刚进来，先完成评审、优先级确认和方案锁定。',
+        'next': '完成评审 · 确认优先级 · 补齐方案资料',
+    },
+    {
+        'key': 'schedule', 'no': '02', 'name': '待排期', 'short': '方案锁定 / 任务分解',
+        'statuses': ['方案已锁定', '任务分解中'],
+        'desc': '方案已锁定或正在拆任务，等待纳入版本。',
+        'next': '纳入版本 · 完成任务分解',
+    },
+    {
+        'key': 'dev', 'no': '03', 'name': '开发', 'short': '开发中 / 自测完成',
+        'statuses': ['开发中', '自测完成'],
+        'desc': '研发正在实现或已完成自测，准备上库。',
+        'next': '记录开发进展 · 完成自测 · 提交上库',
+    },
+    {
+        'key': 'test', 'no': '04', 'name': '测试', 'short': '构建 / 冒烟 / 转测',
+        'statuses': ['上库审查', '已构建', '冒烟通过', '待转测', '转测中'],
+        'desc': '代码已提交，正在构建、冒烟或转测；重点看转测遗留和临期项。',
+        'next': '完成上库审查 · 发起转测 · 跟进转测结论',
+    },
+    {
+        'key': 'delivery', 'no': '05', 'name': '验收交付', 'short': '验收 / 入库 / 出库',
+        'statuses': ['待验收确认', '验收通过', '已入库', '已出库'],
+        'desc': '测试已通过，进入客户验收、入库和出库。',
+        'next': '完成验收 · 办理入库 · 办理出库',
+    },
+]
+
+STAGE_CLOSED = {
+    'key': 'closed', 'no': '—', 'name': '已关闭', 'short': '异常出口',
+    'statuses': [STATUS_CLOSED],
+    'desc': '需求评审不做、版本规划不做或人工关闭；可从任意阶段关闭。',
+    'next': '查看关闭来源 · 必要时恢复',
+}
+
+STAGE_BY_STATUS = {}
+for _g in STAGE_GROUPS + [STAGE_CLOSED]:
+    for _s in _g['statuses']:
+        STAGE_BY_STATUS[_s] = _g
+
+# 表格“下一步”动作：只给一个主动作，详情页再展开。
+NEXT_STEP = {
+    '待评审': {'label': '去评审', 'tab': 'overview', 'kind': 'primary'},
+    '待优先级确认': {'label': '确认优先级', 'tab': 'overview', 'kind': 'primary'},
+    '待方案锁定': {'label': '锁方案', 'tab': 'scheme', 'kind': 'primary'},
+    '方案已锁定': {'label': '去排期', 'tab': 'scheme', 'kind': 'primary'},
+    '任务分解中': {'label': '继续分解', 'tab': 'dev', 'kind': 'primary'},
+    '开发中': {'label': '记开发', 'tab': 'dev', 'kind': 'normal'},
+    '自测完成': {'label': '去上库', 'tab': 'dev', 'kind': 'primary'},
+    '上库审查': {'label': '去构建', 'tab': 'dev', 'kind': 'primary'},
+    '已构建': {'label': '去冒烟', 'tab': 'dev', 'kind': 'normal'},
+    '冒烟通过': {'label': '发起转测', 'tab': 'dev', 'kind': 'primary'},
+    '待转测': {'label': '发起转测', 'tab': 'dev', 'kind': 'primary'},
+    '转测中': {'label': '跟进转测', 'tab': 'dev', 'kind': 'normal'},
+    '待验收确认': {'label': '去验收', 'tab': 'overview', 'kind': 'primary'},
+    '验收通过': {'label': '去入库', 'tab': 'overview', 'kind': 'primary'},
+    '已入库': {'label': '去出库', 'tab': 'overview', 'kind': 'primary'},
+    '已出库': {'label': '查看交付', 'tab': 'timeline', 'kind': 'normal'},
+    STATUS_CLOSED: {'label': '查看关闭', 'tab': 'overview', 'kind': 'normal'},
 }

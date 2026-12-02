@@ -15,14 +15,15 @@ import os
 import json
 import re
 import sqlite3
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from flask import (Response, abort, flash, redirect, render_template,
                    request, session, url_for)
 
 from plugin_system import create_plugin_table, get_db, get_plugin_db, log_operation
 from demand_status import (ACTIVE_STATUSES, CLOSE_SOURCE_LABELS, CLOSE_SOURCE_MANUAL,
-                           CLOSE_SOURCE_REVIEW, STATUS_CLOSED, STATUS_FLOW, STATUS_NEW)
+                           CLOSE_SOURCE_REVIEW, NEXT_STEP, STAGE_BY_STATUS,
+                           STAGE_CLOSED, STAGE_GROUPS, STATUS_CLOSED, STATUS_FLOW, STATUS_NEW)
 
 from plugins.base import make_blueprint
 
@@ -714,50 +715,178 @@ def _version_state(row):
 def index():
     db = get_db()
     _ensure_tables()
+
     status = (request.args.get('status') or '').strip()
+    stage_key = (request.args.get('stage') or '').strip()
     q = (request.args.get('q') or '').strip()
     mine = (request.args.get('mine') or '') == '1'
+    product = (request.args.get('product') or '').strip()
+    priority = (request.args.get('priority') or '').strip()
+    version = (request.args.get('version') or '').strip()
+    owner = (request.args.get('owner') or '').strip()
     page = max(1, request.args.get('page', type=int) or 1)
     size = 15
 
-    where, args = [], []
+    stage_keys = {g['key'] for g in STAGE_GROUPS} | {STAGE_CLOSED['key']}
+    requested_stage = (request.args.get('stage') or '').strip()
+    if requested_stage == 'all':
+        stage_key = ''
+    elif requested_stage in stage_keys:
+        stage_key = requested_stage
+    else:
+        stage_key = ''
+    # 第一次打开默认落在「待处理」，避免一上来看到全部 45 条；点「全部」用 stage=all 显式回到总览。
+    if not request.args and not status:
+        stage_key = 'pending'
+    if status and status != 'active':
+        inferred = STAGE_BY_STATUS.get(status)
+        stage_key = inferred['key'] if inferred else ''
+
+    # 基础筛选：搜索、只看我的、产品、优先级、版本、负责人。
+    # 阶段计数基于这一层，不把自己的阶段/状态筛选带进去，保证五个数互斥且能相加。
+    base_where, base_args = [], []
+    if q:
+        base_where.append('(title LIKE ? OR no LIKE ? OR customer_name LIKE ? OR description LIKE ?)')
+        base_args.extend(['%%%s%%' % q] * 4)
+    if mine:
+        aliases = [x for x in {_me(), _my_name(), _display_name(_me())} if x]
+        if aliases:
+            base_where.append('(owner IN (?%s) OR dev_owner IN (?%s) OR created_by IN (?%s))'
+                              % (',?' * (len(aliases) - 1), ',?' * (len(aliases) - 1),
+                                 ',?' * (len(aliases) - 1)))
+            base_args.extend(aliases * 3)
+    if product:
+        base_where.append('product_code=?')
+        base_args.append(product)
+    if priority:
+        base_where.append('priority=?')
+        base_args.append(priority)
+    if version:
+        base_where.append('version_no=?')
+        base_args.append(version)
+    if owner:
+        base_where.append('owner=?')
+        base_args.append(owner)
+
+    base_sql = 'SELECT status, COUNT(*) c FROM %s' % _t(L_ORDERS)
+    if base_where:
+        base_sql += ' WHERE ' + ' AND '.join(base_where)
+    base_sql += ' GROUP BY status'
+    status_counts = {r['status']: r['c'] for r in db.execute(base_sql, tuple(base_args)).fetchall()}
+    total = sum(status_counts.values())
+    today = date.today()
+
+    # 阶段角标：开发阶段缺版本、测试阶段有临期/逾期。基于同一套基础筛选，不叠加阶段筛选。
+    def _base_count(extra, extra_args=()):
+        w, a = list(base_where), list(base_args)
+        w.append(extra)
+        a.extend(extra_args)
+        return db.execute(
+            'SELECT COUNT(*) c FROM %s WHERE %s' % (_t(L_ORDERS), ' AND '.join(w)),
+            tuple(a)).fetchone()['c']
+
+    dev_no_version = _base_count(
+        "status IN ('开发中','自测完成') AND COALESCE(version_no,'')=''")
+    test_soon = _base_count(
+        "status IN ('上库审查','已构建','冒烟通过','待转测','转测中')"
+        " AND COALESCE(expected_date,'')<>'' AND expected_date<=?",
+        ((today + timedelta(days=3)).isoformat(),))
+
+    stages = []
+    for g in STAGE_GROUPS:
+        n = sum(status_counts.get(s, 0) for s in g['statuses'])
+        flag = ''
+        if g['key'] == 'dev' and dev_no_version:
+            flag = '%d 缺版本' % dev_no_version
+        if g['key'] == 'test' and test_soon:
+            flag = '%d 临期' % test_soon
+        stages.append({**g, 'count': n, 'flag': flag})
+    closed_stage = {**STAGE_CLOSED, 'count': sum(status_counts.get(s, 0) for s in STAGE_CLOSED['statuses'])}
+    selected_stage = None
+    if stage_key == STAGE_CLOSED['key']:
+        selected_stage = closed_stage
+    elif stage_key:
+        selected_stage = next((x for x in stages if x['key'] == stage_key), None)
+
+    sub_counts = []
+    if selected_stage:
+        sub_counts = [{'name': s, 'count': status_counts.get(s, 0)} for s in selected_stage['statuses']]
+
+    # 表格筛选：细分状态优先，其次阶段。
+    where, args = list(base_where), list(base_args)
     if status == 'active':
-        where.append('status IN (%s)' % ','.join("'%s'" % s for s in ACTIVE_STATUSES))
-    elif status == STATUS_CLOSED:
-        where.append('status=?')
-        args.append(STATUS_CLOSED)
+        where.append('status IN (%s)' % ','.join("'%s'" % x for x in ACTIVE_STATUSES))
     elif status:
         where.append('status=?')
         args.append(status)
-    if q:
-        where.append('(title LIKE ? OR no LIKE ? OR customer_name LIKE ? OR description LIKE ?)')
-        args.extend(['%%%s%%' % q] * 4)
-    if mine:
-        aliases = [x for x in {_me(), _my_name(), _display_name(_me())} if x]
-        where.append('(owner IN (?%s) OR dev_owner IN (?%s) OR created_by IN (?%s))'
-                     % (',?' * (len(aliases) - 1), ',?' * (len(aliases) - 1), ',?' * (len(aliases) - 1)))
-        args.extend(aliases * 3)
+    elif selected_stage:
+        where.append('status IN (%s)' % ','.join('?' * len(selected_stage['statuses'])))
+        args.extend(selected_stage['statuses'])
+
     sql = 'SELECT * FROM %s' % _t(L_ORDERS)
     if where:
         sql += ' WHERE ' + ' AND '.join(where)
-    total = db.execute(sql.replace('SELECT *', 'SELECT COUNT(*) c'), tuple(args)).fetchone()['c']
-    rows = db.execute(sql + ' ORDER BY CASE status WHEN ? THEN 0 ELSE 1 END, id DESC LIMIT ? OFFSET ?',
-                      tuple(args) + (STATUS_CLOSED, size, (page - 1) * size)).fetchall()
+    filtered_total = db.execute(sql.replace('SELECT *', 'SELECT COUNT(*) c'), tuple(args)).fetchone()['c']
+    rows = db.execute(
+        sql + (' ORDER BY CASE status WHEN ? THEN 2 ELSE 0 END,'
+               " CASE priority WHEN '紧急' THEN 0 WHEN '高' THEN 1 WHEN '中' THEN 2"
+               " WHEN '低' THEN 3 ELSE 4 END,"
+               " CASE WHEN COALESCE(expected_date,'')='' THEN 1 ELSE 0 END,"
+               ' expected_date ASC, id DESC LIMIT ? OFFSET ?'),
+        tuple(args) + (STATUS_CLOSED, size, (page - 1) * size)).fetchall()
+
+    result = []
+    for raw in rows:
+        r = dict(raw)
+        step = dict(NEXT_STEP.get(r['status'], {'label': '查看详情', 'tab': 'overview', 'kind': 'normal'}))
+        if r['status'] == '待方案锁定' and not (r['acceptance'] or '').strip():
+            step['label'] = '补资料'
+        due_text, due_state, days = '', 'none', None
+        expected = (r['expected_date'] or '').strip()
+        if expected:
+            try:
+                due = datetime.strptime(expected[:10], '%Y-%m-%d').date()
+                days = (due - today).days
+                if days < 0:
+                    due_text, due_state = '逾期 %d 天' % (-days), 'overdue'
+                elif days == 0:
+                    due_text, due_state = '今天到期', 'soon'
+                elif days <= 3:
+                    due_text, due_state = '剩余 %d 天' % days, 'soon'
+                else:
+                    due_text, due_state = '剩余 %d 天' % days, 'normal'
+            except ValueError:
+                pass
+        r.update({'next_label': step['label'], 'next_tab': step['tab'],
+                  'next_kind': step['kind'], 'due_text': due_text,
+                  'due_state': due_state, 'days_left': days,
+                  'stage_name': STAGE_BY_STATUS.get(r['status'], {}).get('name', '')})
+        result.append(r)
 
     stats = {
-        'total': db.execute('SELECT COUNT(*) c FROM %s' % _t(L_ORDERS)).fetchone()['c'],
-        'active': db.execute("SELECT COUNT(*) c FROM %s WHERE status IN (%s)"
-                             % (_t(L_ORDERS), ','.join("'%s'" % x for x in ACTIVE_STATUSES))).fetchone()['c'],
-        'pending_review': db.execute("SELECT COUNT(*) c FROM %s WHERE status='待评审'"
-                                     % _t(L_ORDERS)).fetchone()['c'],
-        'waiting_test': db.execute("SELECT COUNT(*) c FROM %s WHERE status='待转测'"
-                                   % _t(L_ORDERS)).fetchone()['c'],
-        'closed': db.execute("SELECT COUNT(*) c FROM %s WHERE status='%s'"
-                             % (_t(L_ORDERS), STATUS_CLOSED)).fetchone()['c'],
+        'total': total,
+        'active': sum(status_counts.get(s, 0) for s in ACTIVE_STATUSES),
+        'pending_review': status_counts.get('待评审', 0),
+        'waiting_test': status_counts.get('待转测', 0),
+        'closed': status_counts.get(STATUS_CLOSED, 0),
     }
-    return render_template('do_list.html', rows=rows, stats=stats, status=status, q=q, mine=mine,
-                           page=page, size=size, total=total, pages=max(1, (total + size - 1) // size),
-                           statuses=STATUS_FLOW, PRIORITIES=PRIORITIES, LEVEL_MAP=LEVEL_MAP)
+    products = _product_options()
+    versions = [r['version_no'] for r in db.execute(
+        "SELECT DISTINCT version_no FROM %s WHERE COALESCE(version_no,'')<>'' ORDER BY version_no" % _t(L_ORDERS)
+    ).fetchall()]
+    owners = [r['owner'] for r in db.execute(
+        "SELECT DISTINCT owner FROM %s WHERE COALESCE(owner,'')<>'' ORDER BY owner" % _t(L_ORDERS)
+    ).fetchall()]
+
+    return render_template('do_list.html', rows=result, stats=stats, status=status, q=q, mine=mine,
+                           page=page, size=size, total=filtered_total,
+                           pages=max(1, (filtered_total + size - 1) // size),
+                           statuses=STATUS_FLOW, stages=stages, closed_stage=closed_stage,
+                           stage_key=stage_key, selected_stage=selected_stage, sub_counts=sub_counts,
+                           products=products, versions=versions, owners=owners,
+                           filter_product=product, filter_priority=priority,
+                           filter_version=version, filter_owner=owner,
+                           PRIORITIES=PRIORITIES, LEVEL_MAP=LEVEL_MAP, NEXT_STEP=NEXT_STEP)
 
 
 @blueprint.route('/new', methods=['GET', 'POST'])
