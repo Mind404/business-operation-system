@@ -34,6 +34,7 @@ L_ORDERS = 'demand_order_orders'
 L_SCHEMES = 'demand_order_schemes'
 L_TIMELINE = 'demand_order_timeline'
 L_TRANSFERS = 'demand_order_transfers'
+L_STEPS = 'demand_order_steps'
 
 SOURCES = ['系统建设需求', '应用投需求', '市场客户需求', '内部改进', '其他']
 PRIORITIES = ['紧急', '高', '中', '低']
@@ -107,11 +108,13 @@ DDL = [
         dev_note TEXT DEFAULT '',
         self_test_note TEXT DEFAULT '',
         self_test_at TEXT DEFAULT '',
+        dev_start_note TEXT DEFAULT '',
         code_review_note TEXT DEFAULT '',
         code_review_at TEXT DEFAULT '',
         build_at TEXT DEFAULT '',
         smoke_note TEXT DEFAULT '',
         smoke_at TEXT DEFAULT '',
+        ready_test_note TEXT DEFAULT '',
         ready_test_at TEXT DEFAULT '',
         priority_confirmed_by TEXT DEFAULT '',
         priority_confirmed_at TEXT DEFAULT '',
@@ -170,6 +173,25 @@ DDL = [
         superseded INTEGER DEFAULT 0,
         pushed_by TEXT DEFAULT '',
         created_at TEXT)'''),
+    (L_STEPS, '''CREATE TABLE IF NOT EXISTS demand_order_steps (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_id INTEGER NOT NULL,
+        action TEXT DEFAULT '',
+        action_label TEXT DEFAULT '',
+        from_status TEXT DEFAULT '',
+        to_status TEXT DEFAULT '',
+        payload_json TEXT DEFAULT '',
+        submitter TEXT DEFAULT '',
+        submitted_at TEXT DEFAULT '',
+        approvers TEXT DEFAULT '',
+        approval_mode TEXT DEFAULT 'any',
+        instance_id TEXT DEFAULT '',
+        approval_status TEXT DEFAULT 'pending',
+        decided_by TEXT DEFAULT '',
+        decided_at TEXT DEFAULT '',
+        decision_note TEXT DEFAULT '',
+        created_at TEXT,
+        updated_at TEXT)'''),
     (L_TIMELINE, '''CREATE TABLE IF NOT EXISTS demand_order_timeline (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         order_id INTEGER NOT NULL,
@@ -218,7 +240,9 @@ _NEW_COLUMNS = {
                ('out_note', "TEXT DEFAULT ''"),
                ('out_at', "TEXT DEFAULT ''"),
                ('version_product', "TEXT DEFAULT ''"),
-               ('close_source', "TEXT DEFAULT ''")],
+               ('close_source', "TEXT DEFAULT ''"),
+               ('dev_start_note', "TEXT DEFAULT ''"),
+               ('ready_test_note', "TEXT DEFAULT ''")],
     L_SCHEMES: [('test_scope', "TEXT DEFAULT ''"),
                 ('test_plan_note', "TEXT DEFAULT ''")],
     L_TRANSFERS: [('superseded', 'INTEGER DEFAULT 0')],
@@ -366,8 +390,8 @@ def _can_review(row):
     return _is_admin() or _same_user(_me(), row['owner']) or _same_user(_me(), row['created_by'])
 
 
-def _tl(order_id, action, detail='', operator=None):
-    db = get_db()
+def _tl(order_id, action, detail='', operator=None, db=None):
+    db = db or get_db()
     db.execute('INSERT INTO %s (order_id, action, detail, operator, created_at) VALUES (?,?,?,?,?)'
                % _t(L_TIMELINE), (order_id, action, detail, operator or _my_name(), _now()))
     db.commit()
@@ -499,8 +523,18 @@ def _next_no():
     return '%s%03d' % (prefix, n)
 
 
-def _get(order_id):
-    row = get_db().execute('SELECT * FROM %s WHERE id=?' % _t(L_ORDERS), (order_id,)).fetchone()
+def _plugin_conn():
+    """审批回调没有请求上下文，get_db() 会落到主库；这里直接打开插件库。"""
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                        'data', PID + '.db')
+    con = sqlite3.connect(path, timeout=30.0)
+    con.row_factory = sqlite3.Row
+    con.execute('PRAGMA busy_timeout = 30000')
+    return con
+
+
+def _get(order_id, db=None):
+    row = (db or get_db()).execute('SELECT * FROM %s WHERE id=?' % _t(L_ORDERS), (order_id,)).fetchone()
     if not row:
         abort(404)
     return row
@@ -711,6 +745,451 @@ def _version_state(row):
         return None, ''
 
 
+
+# ---------------------------------------------------------------- 逐步审批与流程档案（v16.4.0.0）
+STEP_DEF_ANY = 'demand_order_step_any'
+STEP_DEF_ALL = 'demand_order_step_all'
+STEP_STATUS_LABELS = {
+    'pending': '审批中', 'approved': '已通过', 'rejected': '已驳回',
+    'returned': '已退回', 'error': '执行失败', 'legacy': '已办结',
+}
+STEP_PAYLOAD_LABELS = {
+    'review_note': '评审结论', 'review_mode': '评审方式', 'owner': '牵头人', 'level': '方案等级',
+    'priority': '优先级', 'expected_date': '期望完成', 'complete_date': '承诺完成',
+    'priority_note': '确认说明', 'dev_plan': '开发方案', 'change_scope': '变更范围',
+    'self_test_points': '自测点', 'qa_test_points': '质量测试点', 'test_scope': '测试范围',
+    'wbs_project_id': 'WBS 项目', 'wbs_tasks': 'WBS 任务明细', 'dev_start_note': '开发启动说明',
+    'self_test_note': '自测结论', 'code_review_note': '上库审查记录', 'build_no': '构建号',
+    'smoke_note': '冒烟结论', 'ready_test_note': '转测说明', 'accept_note': '验收结论',
+    'result': '验收结果', 'stock_location': '库位', 'stock_receiver': '接收人',
+    'package_path': '包路径', 'out_receiver': '领用人', 'out_destination': '出库去向',
+    'out_note': '出库说明',
+}
+STEP_ACTION_LABELS = {
+    'review': '评审分流', 'confirm_priority': '优先级确认', 'scheme_lock': '方案锁定',
+    'accept': '需求完成确认', 'stock_in': '入库', 'stock_out': '出库',
+    'decompose': '任务分解', 'start_dev': '开始开发', 'self_test': '开发完成，进入自测',
+    'code_review': '提交代码上库审查', 'build': '审查通过，开始构建',
+    'smoke': '冒烟通过', 'ready_test': '发起转测',
+}
+
+
+def _step_definitions(con):
+    """确保两步通用流程存在：或签、会签各一条，审批人由本次提交动态带入。"""
+    import workflow_engine as wf
+    defs = [
+        (STEP_DEF_ANY, '需求工单步骤审批（或签）', 'any',
+         '审批人由每一步提交时选择，任一人通过即可推进'),
+        (STEP_DEF_ALL, '需求工单步骤审批（会签）', 'countersign',
+         '审批人由每一步提交时选择，全部通过才推进'),
+    ]
+    for key, name, mode, desc in defs:
+        if con.execute('SELECT 1 FROM wf_definitions WHERE def_key=?', (key,)).fetchone():
+            continue
+        nodes = [
+            {'id': 'start', 'type': 'start', 'name': '开始', 'next': 'approve'},
+            {'id': 'approve', 'type': 'approval', 'name': '步骤审批',
+             'assignee': {'type': 'record_field', 'field': 'approvers'},
+             'mode': mode,
+             'next': {'approve': 'do_approve', 'reject': 'do_reject', 'return': 'do_return'}},
+            {'id': 'do_approve', 'type': 'action', 'name': '审批通过，推进工单',
+             'plugin': PID, 'action': 'demand_order.step.approve', 'next': 'end_approve'},
+            {'id': 'do_reject', 'type': 'action', 'name': '审批驳回，保留当前状态',
+             'plugin': PID, 'action': 'demand_order.step.reject', 'next': 'end_reject'},
+            {'id': 'do_return', 'type': 'action', 'name': '审批退回，保留当前状态',
+             'plugin': PID, 'action': 'demand_order.step.return', 'next': 'end_return'},
+            {'id': 'end_approve', 'type': 'end', 'name': '已通过'},
+            {'id': 'end_reject', 'type': 'end', 'name': '已驳回'},
+            {'id': 'end_return', 'type': 'end', 'name': '已退回'},
+        ]
+        wf.save_definition(con, key, name, {'key': key, 'name': name, 'nodes': nodes},
+                           actor='系统', category='业务审批', description=desc)
+
+
+def _step_records(order_id):
+    rows = get_db().execute('SELECT * FROM %s WHERE order_id=? ORDER BY id ASC' % _t(L_STEPS),
+                            (order_id,)).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        try:
+            d['payload'] = json.loads(r['payload_json'] or '{}')
+        except Exception:
+            d['payload'] = {}
+        d['approver_names'] = [(_display_name(x.strip()) if x.strip() else '')
+                               for x in (r['approvers'] or '').split(',') if x.strip()]
+        d['status_label'] = STEP_STATUS_LABELS.get(r['approval_status'], r['approval_status'])
+        d['mode_label'] = ('会签（全部通过）' if r['approval_mode'] == 'all' else '或签（任一人通过）') if r['approval_mode'] in ('any', 'all') else '经办留档'
+        d['approval_log'] = []
+        if r['instance_id']:
+            try:
+                con = _main_db()
+                for t in con.execute("SELECT assignee_name, decision, comment, completed_at FROM wf_tasks "
+                                     "WHERE instance_id=? AND status IN ('approved','rejected','returned') "
+                                     "ORDER BY completed_at, id", (r['instance_id'],)).fetchall():
+                    d['approval_log'].append({
+                        'assignee': t['assignee_name'] or '—',
+                        'decision': {'approve': '通过', 'approved': '通过', 'reject': '驳回', 'rejected': '驳回', 'return': '退回', 'returned': '退回', 'pending': '待处理'}.get(t['decision'], t['decision'] or '—'),
+                        'comment': t['comment'] or '',
+                        'at': t['completed_at'] or '',
+                    })
+                con.close()
+            except Exception:
+                pass
+        out.append(d)
+    return out
+
+
+def _pending_step(order_id):
+    r = get_db().execute("SELECT * FROM %s WHERE order_id=? AND approval_status IN ('pending','error') "
+                         'ORDER BY id DESC LIMIT 1' % _t(L_STEPS), (order_id,)).fetchone()
+    if not r:
+        return None
+    d = dict(r)
+    d['approver_names'] = [(_display_name(x.strip()) if x.strip() else '')
+                           for x in (r['approvers'] or '').split(',') if x.strip()]
+    d['status_label'] = STEP_STATUS_LABELS.get(r['approval_status'], r['approval_status'])
+    d['mode_label'] = ('会签（全部通过）' if r['approval_mode'] == 'all' else '或签（任一人通过）') if r['approval_mode'] in ('any', 'all') else '经办留档'
+    return d
+
+
+def _suggest_approver(row):
+    """默认审批人：优先牵头人，其次开发负责人，再取第一个非提交人。"""
+    me = _me()
+    for key in ('owner', 'dev_owner'):
+        raw = (row[key] or '').strip()
+        if not raw:
+            continue
+        for u in _users():
+            if _same_user(u['username'], raw) or _same_user(u['display_name'], raw):
+                if not _same_user(u['username'], me):
+                    return u['username']
+    for u in _users():
+        if not _same_user(u['username'], me):
+            return u['username']
+    return ''
+
+
+def _normalize_approvers(values):
+    valid = {u['username'] for u in _users()}
+    out = []
+    for v in values or []:
+        v = str(v or '').strip()
+        if v in valid and v not in out:
+            out.append(v)
+    return out
+
+
+def _step_payload(action):
+    if action == 'decompose':
+        return {'wbs_project_id': _int('wbs_project_id'), 'wbs_tasks': _form('wbs_tasks')}
+    if action == 'start_dev':
+        return {'dev_start_note': _form('dev_start_note')}
+    if action == 'self_test':
+        return {'self_test_note': _form('self_test_note')}
+    if action == 'code_review':
+        return {'code_review_note': _form('code_review_note')}
+    if action == 'build':
+        return {'build_no': _form('build_no')}
+    if action == 'smoke':
+        return {'smoke_note': _form('smoke_note')}
+    if action == 'ready_test':
+        return {'ready_test_note': _form('ready_test_note')}
+    return {}
+
+
+def _validate_step_payload(action, row, payload):
+    if action == 'decompose':
+        if not payload.get('wbs_project_id'):
+            return '任务分解必须选择 WBS 项目'
+        if not _parse_wbs_tasks(payload.get('wbs_tasks')):
+            return '至少填一条 WBS 任务（名称|负责人|计划开始|计划结束|交付物）'
+    required_note = {'self_test': 'self_test_note', 'code_review': 'code_review_note', 'smoke': 'smoke_note'}.get(action)
+    if required_note and not (payload.get(required_note) or '').strip():
+        return '本步骤结论必须填写'
+    if action == 'build' and not (payload.get('build_no') or '').strip():
+        return '构建号必须填写'
+    if action == 'ready_test':
+        if not (row['version_no'] or '').strip() or not (row['version_product'] or '').strip():
+            return '这张工单还没有正式排期，请先到版本规划纳入版本，再发起转测'
+    return ''
+
+
+def _start_step_approval(row, action, payload, approvers, approval_mode):
+    """提交一步审批：状态不变，先建流程；审批通过后由 workflow_action 自动推进。"""
+    pending = _pending_step(row['id'])
+    if pending:
+        return False, '这张工单还有「%s」在审批中或执行失败，请先处理完再提交下一步' % (
+            STEP_ACTION_LABELS.get(pending['action'], pending['action']))
+    db = get_db()
+    now = _now()
+    action_label = ADVANCE.get(action, ('', ''))[0]
+    target = ADVANCE.get(action, ('', ''))[1]
+    cur = db.execute(
+        'INSERT INTO %s (order_id, action, action_label, from_status, to_status, payload_json, '
+        'submitter, submitted_at, approvers, approval_mode, approval_status, created_at, updated_at) '
+        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)' % _t(L_STEPS),
+        (row['id'], action, action_label, row['status'], target,
+         json.dumps(payload, ensure_ascii=False), _my_name(), now,
+         ','.join(approvers), approval_mode, 'pending', now, now))
+    db.commit()
+    step_id = cur.lastrowid
+    con = None
+    try:
+        import workflow_engine as wf
+        con = _main_db()
+        wf.init_tables(con)
+        _step_definitions(con)
+        def_key = STEP_DEF_ALL if approval_mode == 'all' else STEP_DEF_ANY
+        inst = wf.start_instance(
+            con, def_key, plugin_id=PID, record_type='demand_order_step', record_id=str(step_id),
+            business_key=str(row['no'] or ('D%d' % row['id'])),
+            title='%s · %s' % (row['no'] or ('D%d' % row['id']), action_label),
+            context={'step_id': step_id, 'order_id': row['id'], 'action': action,
+                     'from_status': row['status'], 'to_status': target,
+                     'approvers': ','.join(approvers), 'no': row['no'], 'title': row['title']},
+            initiator_id=session.get('user_id'), initiator_name=_my_name(),
+            event_key='demand_order.step')
+        db.execute('UPDATE %s SET instance_id=?, updated_at=? WHERE id=?' % _t(L_STEPS),
+                   (inst['id'], now, step_id))
+        db.commit()
+    except Exception as e:
+        db.execute('UPDATE %s SET approval_status=?, decision_note=?, updated_at=? WHERE id=?' % _t(L_STEPS),
+                   ('error', '发起审批失败：%s' % e, now, step_id))
+        db.commit()
+        return False, '发起审批失败：%s' % e
+    finally:
+        try:
+            if con is not None:
+                con.close()
+        except Exception:
+            pass
+    _tl(row['id'], '提交审批', '%s；审批人：%s；方式：%s' % (
+        action_label, '、'.join(_display_name(x) for x in approvers),
+        '会签（全部通过）' if approval_mode == 'all' else '或签（任一人通过）'))
+    log_operation('demand_order', 'step_submit',
+                  '工单 %s 提交「%s」审批' % (row['no'] or row['id'], action_label), operator=_my_name())
+    return True, '已提交「%s」审批，等待 %s 处理；审批通过后系统自动推进到「%s」' % (
+        action_label, '、'.join(_display_name(x) for x in approvers), target)
+
+
+def _step_mark(step_id, status, actor='', note='', db=None):
+    db = db or get_db()
+    db.execute('UPDATE %s SET approval_status=?, decided_by=?, decided_at=?, decision_note=?, updated_at=? WHERE id=?'
+               % _t(L_STEPS), (status, actor or '', _now(), (note or '')[:2000], _now(), step_id))
+    db.commit()
+
+
+def _apply_advance_from_step(step, actor='', db=None):
+    """审批通过后执行真正的业务推进。只在这里写订单状态，避免审批中的单提前变状态。"""
+    payload = step.get('payload') or {}
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except Exception:
+            payload = {}
+    row = _get(int(step['order_id']), db=db)
+    action = step['action']
+    if row['status'] != step['from_status']:
+        if row['status'] == step['to_status']:
+            return {'ok': True, 'message': '状态已推进，跳过重复执行'}
+        raise RuntimeError('工单当前状态「%s」与提交时「%s」不一致，不能执行' % (row['status'], step['from_status']))
+    target = ADVANCE[action][1]
+    db = db or get_db()
+    sets = {'status': target, 'updated_at': _now()}
+    extra = ''
+    if action == 'decompose':
+        pid = int(payload.get('wbs_project_id') or 0)
+        tasks = _parse_wbs_tasks(payload.get('wbs_tasks') or '')
+        if not pid or not tasks:
+            raise RuntimeError('任务分解缺少 WBS 项目或任务明细')
+        created, pname = _create_wbs_tasks(row, pid, tasks)
+        sets.update({'wbs_project_id': pid, 'wbs_project_name': pname, 'wbs_task_count': created})
+        extra = 'WBS 项目「%s」（#%s）生成 %d 条任务（待 WBS 确认）' % (pname, pid, created)
+    elif action == 'start_dev':
+        sets['dev_start_note'] = payload.get('dev_start_note') or ''
+        extra = payload.get('dev_start_note') or ''
+    elif action == 'self_test':
+        sets['self_test_note'] = payload.get('self_test_note') or ''
+        sets['self_test_at'] = _now()
+        extra = payload.get('self_test_note') or ''
+    elif action == 'code_review':
+        sets['code_review_note'] = payload.get('code_review_note') or ''
+        sets['code_review_at'] = _now()
+        extra = payload.get('code_review_note') or ''
+    elif action == 'build':
+        sets['build_no'] = payload.get('build_no') or ''
+        sets['build_at'] = _now()
+        extra = '构建号 %s' % (payload.get('build_no') or '')
+    elif action == 'smoke':
+        sets['smoke_note'] = payload.get('smoke_note') or ''
+        sets['smoke_at'] = _now()
+        extra = payload.get('smoke_note') or ''
+    elif action == 'ready_test':
+        sets['ready_test_note'] = payload.get('ready_test_note') or ''
+        sets['ready_test_at'] = _now()
+        extra = '版本 %s / %s' % (row['version_no'] or '', row['version_product'] or '')
+    db.execute('UPDATE %s SET %s WHERE id=?' % (_t(L_ORDERS), ', '.join('%s=?' % k for k in sets)),
+               tuple(sets.values()) + (row['id'],))
+    db.commit()
+    detail = ADVANCE[action][0]
+    if extra:
+        detail += '；' + extra
+    _tl(row['id'], target, detail + ('；审批通过：%s' % (actor or '审批人')), db=db)
+    log_operation('demand_order', 'step_approved', '工单 %s → %s（审批通过）' % (
+        row['no'] or row['id'], target), operator=actor or _my_name())
+    if action == 'decompose':
+        _wf('demand_order.task.decomposed', business_key=row['no'] or 'D%d' % row['id'], title=row['title'],
+            record_id=row['id'], context={'no': row['no'], 'wbs_project_id': sets.get('wbs_project_id'),
+                                          'task_count': sets.get('wbs_task_count')})
+    if action == 'ready_test':
+        _wf('demand_order.dev.ready_test', business_key=row['no'] or 'D%d' % row['id'], title=row['title'],
+            record_id=row['id'], context={'no': row['no'], 'version_no': row['version_no'],
+                                          'version_product': row['version_product'],
+                                          'build_no': row['build_no'], 'dev_owner': row['dev_owner'],
+                                          'priority': row['priority']})
+    return {'ok': True, 'message': '已推进到「%s」' % target}
+
+
+def _step_result(ctx, decision='approve'):
+    """流程引擎回调：审批通过推进；驳回/退回只记录，不改订单状态。"""
+    context = ctx.get('context') or {}
+    step_id = int(context.get('step_id') or 0)
+    if not step_id:
+        raise RuntimeError('审批上下文缺少 step_id')
+    pdb = _plugin_conn()
+    try:
+        step = pdb.execute('SELECT * FROM %s WHERE id=?' % _t(L_STEPS), (step_id,)).fetchone()
+        if not step:
+            raise RuntimeError('步骤记录不存在：%s' % step_id)
+        step = dict(step)
+        try:
+            step['payload'] = json.loads(step['payload_json'] or '{}')
+        except Exception:
+            step['payload'] = {}
+        actor = ctx.get('actor_name') or ''
+        note = ''
+        task = ctx.get('task')
+        if task is not None and getattr(task, 'data', None):
+            note = (task.data.get('comment') or '') if hasattr(task.data, 'get') else ''
+        if not note:
+            try:
+                con = _main_db()
+                tr = con.execute('SELECT comment FROM wf_tasks WHERE instance_id=? '
+                                 "AND status IN ('approved','rejected','returned') AND comment<>'' ORDER BY completed_at DESC, id DESC LIMIT 1",
+                                 ((ctx.get('instance') or {}).get('id') or '',)).fetchone()
+                note = (tr['comment'] or '') if tr else ''
+                con.close()
+            except Exception:
+                pass
+        decision = decision or ctx.get('decision') or 'approve'
+        if decision == 'approve':
+            try:
+                result = _apply_advance_from_step(step, actor, db=pdb)
+            except Exception as e:
+                _step_mark(step_id, 'error', actor, '执行失败：%s' % e, db=pdb)
+                raise
+            _step_mark(step_id, 'approved', actor, note, db=pdb)
+            return result
+        status = 'returned' if decision == 'return' else 'rejected'
+        _step_mark(step_id, status, actor, note, db=pdb)
+        _tl(step['order_id'], '审批驳回' if status == 'rejected' else '审批退回',
+            '%s；审批人：%s%s' % (STEP_ACTION_LABELS.get(step['action'], step['action']), actor or '—',
+                                 ('；意见：' + note) if note else ''), db=pdb)
+        return {'ok': True, 'message': '审批%s，未推进状态' % ('驳回' if status == 'rejected' else '退回')}
+    finally:
+        try:
+            pdb.close()
+        except Exception:
+            pass
+
+
+def workflow_action(ctx):
+    """审批引擎按插件约定回调；本插件只处理需求工单步骤审批的三个动作。"""
+    action = (ctx.get('node') or {}).get('action') or ''
+    if action == 'demand_order.step.approve':
+        return _step_result(ctx, 'approve')
+    if action == 'demand_order.step.reject':
+        return _step_result(ctx, 'reject')
+    if action == 'demand_order.step.return':
+        return _step_result(ctx, 'return')
+    return {'ok': False, 'message': '未知审批动作：%s' % action}
+
+
+def _legacy_step_insert(order_id, action, from_status, to_status, payload, submitter, at, note=''):
+    if not at and not payload:
+        return
+    db = get_db()
+    db.execute(
+        'INSERT INTO %s (order_id, action, action_label, from_status, to_status, payload_json, submitter, '
+        'submitted_at, approvers, approval_mode, instance_id, approval_status, decided_by, decided_at, '
+        'decision_note, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % _t(L_STEPS),
+        (order_id, action, STEP_ACTION_LABELS.get(action, action), from_status, to_status,
+         json.dumps(payload, ensure_ascii=False), submitter or '旧版记录', at or _now(),
+         submitter or '旧版记录', 'none', '', 'legacy', submitter or '旧版记录', at or _now(),
+         note or '按已有字段补档，仅保留经办信息，不含逐步审批意见', at or _now(), _now()))
+    db.commit()
+
+
+def _ensure_legacy_steps(row):
+    """补齐历史/经办档案：已有步骤不重复，缺什么补什么。"""
+    seen = {s['action'] for s in _step_records(row['id'])}
+    if row['status'] == '待评审' and not seen:
+        return
+    if row['reviewed_at'] and 'review' not in seen:
+        _legacy_step_insert(row['id'], 'review', '待评审',
+                            '待优先级确认' if row['review_result'] == 'passed' else '已关闭',
+                            {'review_note': row['review_note'], 'review_mode': row['review_mode'],
+                             'owner': row['owner'], 'level': row['level']},
+                            row['reviewed_by'], row['reviewed_at'])
+    if row['priority_confirmed_at'] and 'confirm_priority' not in seen:
+        _legacy_step_insert(row['id'], 'confirm_priority', '待优先级确认', '待方案锁定',
+                            {'priority': row['priority'], 'expected_date': row['expected_date'],
+                             'complete_date': row['complete_date'], 'level': row['level'],
+                             'priority_note': row['priority_note']},
+                            row['priority_confirmed_by'], row['priority_confirmed_at'])
+    scheme = _current_scheme(row['id'])
+    if scheme and scheme['locked_at'] and 'scheme_lock' not in seen:
+        _legacy_step_insert(row['id'], 'scheme_lock', '待方案锁定', '方案已锁定',
+                            {'level': scheme['level'], 'dev_plan': scheme['dev_plan'],
+                             'change_scope': scheme['change_scope'], 'self_test_points': scheme['self_test_points'],
+                             'qa_test_points': scheme['qa_test_points'], 'test_scope': scheme['test_scope']},
+                            scheme['locked_by'], scheme['locked_at'])
+    if row['wbs_project_id'] and 'decompose' not in seen:
+        _legacy_step_insert(row['id'], 'decompose', '方案已锁定', '任务分解中',
+                            {'wbs_project_id': row['wbs_project_id'], 'wbs_tasks': '历史版 WBS 任务 %s 条' % (row['wbs_task_count'] or 0)},
+                            '旧版记录', row['updated_at'])
+    if row['dev_start_note'] and 'start_dev' not in seen:
+        _legacy_step_insert(row['id'], 'start_dev', '任务分解中', '开发中',
+                            {'dev_start_note': row['dev_start_note']}, '旧版记录', row['updated_at'])
+    for action, at, note_key, from_s, to_s in (
+        ('self_test', row['self_test_at'], 'self_test_note', '开发中', '自测完成'),
+        ('code_review', row['code_review_at'], 'code_review_note', '自测完成', '上库审查'),
+        ('build', row['build_at'], 'build_no', '上库审查', '已构建'),
+        ('smoke', row['smoke_at'], 'smoke_note', '已构建', '冒烟通过'),
+        ('ready_test', row['ready_test_at'], 'ready_test_note', '冒烟通过', '待转测'),
+    ):
+        if at and action not in seen:
+            _legacy_step_insert(row['id'], action, from_s, to_s,
+                                {note_key: row[note_key] if note_key in row.keys() else ''},
+                                '旧版记录', at)
+    if row['accept_at'] and 'accept' not in seen:
+        _legacy_step_insert(row['id'], 'accept', '待验收确认',
+                            '验收通过' if row['accept_result'] == '达成' else '开发中',
+                            {'accept_note': row['accept_note'], 'result': row['accept_result']},
+                            row['accept_by'], row['accept_at'])
+    if row['stock_at'] and 'stock_in' not in seen:
+        _legacy_step_insert(row['id'], 'stock_in', '验收通过', '已入库',
+                            {'stock_location': row['stock_location'], 'stock_receiver': row['stock_receiver'],
+                             'package_path': row['package_path']},
+                            '旧版记录', row['stock_at'])
+    if row['out_at'] and 'stock_out' not in seen:
+        _legacy_step_insert(row['id'], 'stock_out', '已入库', '已出库',
+                            {'out_receiver': row['out_receiver'], 'out_destination': row['out_destination'],
+                             'out_note': row['out_note']}, '旧版记录', row['out_at'])
+
+
+
 @blueprint.route('/', strict_slashes=False)
 def index():
     db = get_db()
@@ -841,6 +1320,10 @@ def index():
         step = dict(NEXT_STEP.get(r['status'], {'label': '查看详情', 'tab': 'overview', 'kind': 'normal'}))
         if r['status'] == '待方案锁定' and not (r['acceptance'] or '').strip():
             step['label'] = '补资料'
+        if r['status'] == '方案已锁定':
+            # 排期只是纳入版本，不等于拆任务；有版本的单下一步应直接去拆任务。
+            step['label'] = '去拆任务' if (r['version_no'] or '').strip() else '纳入版本'
+            step['tab'] = 'scheme'
         due_text, due_state, days = '', 'none', None
         expected = (r['expected_date'] or '').strip()
         if expected:
@@ -934,14 +1417,23 @@ def new():
 def detail(order_id):
     _ensure_tables()
     row = _get(order_id)
-    tab = (request.args.get('tab') or 'overview').strip()
+    _ensure_legacy_steps(row)
+    default_tab = {
+        '待评审': 'overview', '待优先级确认': 'overview', '待方案锁定': 'scheme',
+        '方案已锁定': 'scheme', '任务分解中': 'dev', '开发中': 'dev', '自测完成': 'dev',
+        '上库审查': 'build', '已构建': 'build', '冒烟通过': 'build', '待转测': 'build',
+        '转测中': 'build', '待验收确认': 'delivery', '验收通过': 'delivery',
+        '已入库': 'delivery', '已出库': 'delivery', STATUS_CLOSED: 'overview',
+    }.get(row['status'], 'overview')
+    tab = (request.args.get('tab') or default_tab).strip()
     me = _me()
     can_accept = bool(_is_admin() or _same_user(me, row['owner']) or _same_user(me, row['proposer'])
                       or _same_user(me, row['created_by']))
-    if tab not in ('overview', 'scheme', 'dev', 'timeline'):
-        tab = 'overview'
+    if tab not in ('overview', 'scheme', 'dev', 'build', 'delivery', 'records'):
+        tab = default_tab
     scheme = _current_scheme(order_id)
-    return render_template('do_detail.html', row=row, tab=tab, scheme=scheme,
+    pending = _pending_step(order_id)
+    return render_template('do_detail.html', row=row, tab=tab, default_tab=default_tab, scheme=scheme,
                            timeline=_timeline(order_id), can_edit=_can_edit(row), can_review=_can_review(row),
                            next_action=NEXT_ACTION.get(row['status']), ADVANCE=ADVANCE,
                            LEVELS=LEVELS, LEVEL_MAP=LEVEL_MAP, PRIORITIES=PRIORITIES,
@@ -950,7 +1442,11 @@ def detail(order_id):
                            STATUS_CLOSED=STATUS_CLOSED, today=_today(),
                            transfer=_transfer_of(order_id), qt_base=QT_BASE_URL,
                            wbs_tasks=_wbs_task_list(row), wbs_projects=_wbs_project_list(),
-                           can_accept=can_accept,
+                           can_accept=can_accept, steps=_step_records(order_id), pending_step=pending,
+                           step_status_labels=STEP_STATUS_LABELS, step_action_labels=STEP_ACTION_LABELS,
+                           step_payload_labels=STEP_PAYLOAD_LABELS,
+                           suggested_approver=_suggest_approver(row), me_username=_me(),
+                           approver_users=[u for u in _users() if not _same_user(u['username'], _me())],
                            products=_product_options(),
                            close_source_labels=CLOSE_SOURCE_LABELS,
                            can_close=(not (row['version_no'] or '').strip()
@@ -1179,6 +1675,7 @@ def scheme(order_id):
 # ---------------------------------------------------------------- 状态推进
 @blueprint.route('/<int:order_id>/advance', methods=['POST'])
 def advance(order_id):
+    """提交下一步审批：状态暂不变，审批通过后由 workflow_action 自动推进。"""
     _ensure_tables()
     row = _get(order_id)
     action = _form('action')
@@ -1192,76 +1689,30 @@ def advance(order_id):
         flash('你没有推进这张工单的权限', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id))
 
-    target = ADVANCE[action][1]
-    db = get_db()
-    sets = {'status': target, 'updated_at': _now()}
-    if action == 'decompose':
-        # 任务分解要真的落 WBS：这里直接生成 WBS 任务（状态「待审批」），
-        # 由 WBS 侧管理员批量确认后任务才对执行人可见；平台只做发起与留痕。
-        pid = _int('wbs_project_id')
-        if not pid:
-            flash('任务分解必须选择 WBS 项目', 'error')
-            return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
-        tasks = _parse_wbs_tasks(_form('wbs_tasks'))
-        if not tasks:
-            flash('至少填一条 WBS 任务（名称|负责人|计划开始|计划结束|交付物）', 'error')
-            return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
-        allowed, reason, gate_token, gate_code = _wf_gate('demand_order.task.decompose', row,
-                                               'demand_order.priority.confirmed')
-        if not allowed:
-            flash('任务分解被审批拦住：%s' % reason, 'error')
-            return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
-        try:
-            created, pname = _create_wbs_tasks(row, pid, tasks)
-        except RuntimeError as e:
-            _wf_gate_consume(gate_token, False, str(e))
-            flash('任务分解失败：%s' % e, 'error')
-            return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
-        _wf_gate_consume(gate_token, True, '生成 WBS 任务 %d 条' % created)
-        sets['wbs_project_id'] = pid
-        sets['wbs_project_name'] = pname
-        sets['wbs_task_count'] = created
-        detail_extra = '，WBS 项目「%s」（#%s）生成 %d 条任务（待 WBS 确认）' % (pname, pid, created)
-    if action == 'self_test':
-        sets['self_test_note'] = _form('self_test_note') or row['self_test_note']
-        sets['self_test_at'] = _now()
-    if action == 'code_review':
-        sets['code_review_note'] = _form('code_review_note') or row['code_review_note']
-        sets['code_review_at'] = _now()
-    if action == 'build':
-        sets['build_no'] = _form('build_no') or row['build_no']
-        sets['build_at'] = _now()
-    if action == 'smoke':
-        sets['smoke_note'] = _form('smoke_note') or row['smoke_note']
-        sets['smoke_at'] = _now()
-    if action == 'ready_test':
-        if not (row['version_no'] or '').strip() or not (row['version_product'] or '').strip():
-            flash('这张工单还没有正式排期。请先到版本规划纳入版本，再发起转测', 'error')
-            return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
-        sets['ready_test_at'] = _now()
-    db.execute('UPDATE %s SET %s WHERE id=?' % (_t(L_ORDERS),
-               ', '.join('%s=?' % k for k in sets)),
-               tuple(sets.values()) + (order_id,))
-    db.commit()
-    detail = ADVANCE[action][0]
-    if action == 'ready_test':
-        detail += ('，版本 %s' % ((row['version_no'] or '') + ' / ' + (row['version_product'] or '')))
-    if action == 'decompose':
-        detail += detail_extra
-    _tl(order_id, ADVANCE[action][1], detail)
-    log_operation('demand_order', 'advance', '工单 %s → %s' % (row['no'] or order_id, target), operator=_my_name())
-    if action == 'decompose':
-        _wf('demand_order.task.decomposed', business_key=row['no'] or 'D%d' % order_id, title=row['title'],
-            record_id=order_id, context={'no': row['no'], 'wbs_project_id': pid,
-                                         'task_count': created})
-    if action == 'ready_test':
-        _wf('demand_order.dev.ready_test', business_key=row['no'] or 'D%d' % order_id, title=row['title'],
-            record_id=order_id, context={'no': row['no'], 'version_no': row['version_no'],
-                                         'version_product': row['version_product'],
-                                         'build_no': row['build_no'], 'dev_owner': row['dev_owner'],
-                                         'priority': row['priority']})
-    flash('已推进到「%s」' % target, 'success')
-    return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+    payload = _step_payload(action)
+    err = _validate_step_payload(action, row, payload)
+    if err:
+        flash(err, 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab=_tab_for_action(action)))
+
+    approvers = _normalize_approvers(request.form.getlist('approvers'))
+    if not approvers:
+        flash('每一步都必须选择审批人（至少一人）', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab=_tab_for_action(action)))
+    if any(_same_user(x, _me()) for x in approvers):
+        flash('审批人不能包含提交人本人；请选择其他同事审批这一步', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab=_tab_for_action(action)))
+    approval_mode = 'all' if _form('approval_mode') == 'all' else 'any'
+    ok, msg = _start_step_approval(row, action, payload, approvers, approval_mode)
+    flash(msg, 'success' if ok else 'error')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab=_tab_for_action(action)))
+
+
+def _tab_for_action(action):
+    return {
+        'decompose': 'scheme', 'start_dev': 'dev', 'self_test': 'dev',
+        'code_review': 'build', 'build': 'build', 'smoke': 'build', 'ready_test': 'build',
+    }.get(action, 'overview')
 
 
 @blueprint.route('/<int:order_id>/close', methods=['POST'])
@@ -1368,7 +1819,7 @@ def transfer(order_id):
     tr = _transfer_of(order_id)
     if tr and not int(tr['superseded'] or 0):
         flash('这张工单已经发起过转测，如需重测请先退回开发再重新发起', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='build'))
     if request.method == 'GET':
         scheme = _current_scheme(order_id)
         pts = [x.strip() for x in ((scheme['qa_test_points'] if scheme else '') or '').splitlines() if x.strip()]
@@ -1388,7 +1839,7 @@ def transfer(order_id):
     version_no = (row['version_no'] or '').strip()
     if not version_no or not (row['version_product'] or '').strip():
         flash('这张工单还没有正式排期。请先到版本规划纳入版本，再发起转测', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='build'))
     priority = _form('qt_priority')
     req_type = _form('qt_req_type')
     source = _form('qt_source')
@@ -1408,7 +1859,7 @@ def transfer(order_id):
     allowed, reason, gate_token, gate_code = _wf_gate('demand_order.test.submit', row, 'demand_order.dev.ready_test')
     if not allowed:
         flash('发起转测被审批拦住：%s' % reason, 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='build'))
 
     scheme = _current_scheme(order_id)
     points = [x.strip() for x in ((scheme['qa_test_points'] if scheme else '') or '').splitlines() if x.strip()]
@@ -1465,7 +1916,7 @@ def transfer(order_id):
         record_id=order_id, context={'no': row['no'], 'version_no': version_no,
                                      'campaign_id': cid, 'round_id': rid})
     flash('已发起转测：质量系统任务 #%s，版本 %s，测试点 %d 条' % (cid, version_no, pc), 'success')
-    return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='build'))
 
 
 # ---------------------------------------------------------------- 需求完成确认（验收）
@@ -1477,25 +1928,25 @@ def accept(order_id):
     row = _get(order_id)
     if row['status'] != '待验收确认':
         flash('只有「待验收确认」的工单能做需求完成确认（当前：%s）' % row['status'], 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='delivery'))
     me = _me()
     if not (_is_admin() or _same_user(me, row['owner']) or _same_user(me, row['proposer'])
             or _same_user(me, row['created_by'])):
         flash('只有需求提出人、牵头人或管理员可以确认需求是否完成', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='delivery'))
     result = _form('result')
     note = _form('accept_note')
     if result not in ('pass', 'rework'):
         flash('请选择「确认完成」或「未达成需求」', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='delivery'))
     if not note:
         flash('验收结论必须写清楚（对照验收标准逐条说是否达成）', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='delivery'))
     allowed, reason, gate_token, gate_code = _wf_gate('demand_order.acceptance.confirm', row,
                                            'demand_order.test.passed')
     if not allowed:
         flash('需求完成确认被审批拦住：%s' % reason, 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='delivery'))
     db = get_db()
     target = '验收通过' if result == 'pass' else '开发中'
     db.execute('UPDATE %s SET status=?, accept_result=?, accept_note=?, accept_by=?, accept_at=?, '
@@ -1513,7 +1964,7 @@ def accept(order_id):
         record_id=order_id, context={'no': row['no'], 'result': 'pass' if result == 'pass' else 'rework',
                                      'version_no': row['version_no'], 'accept_by': _my_name()})
     flash('已确认需求完成，可进入入库' if result == 'pass' else '已标记未达成，退回开发重做', 'success')
-    return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='delivery'))
 
 
 @blueprint.route('/<int:order_id>/stock_in', methods=['POST'])
@@ -1526,17 +1977,17 @@ def stock_in(order_id):
     row = _get(order_id)
     if row['status'] != '验收通过':
         flash('只有「验收通过」的工单才能申请入库（当前：%s）' % row['status'], 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='delivery'))
     if not _can_edit(row):
         flash('你没有申请入库的权限', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='delivery'))
     note = _form('stock_note')
     location = _form('stock_location')
     receiver = _form('stock_receiver')
     package = _form('package_path')
     if not location or not receiver or not package:
         flash('库位、接收人、包路径都要填（入库要能追到实物/文件落在哪）', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='delivery'))
     allowed, reason, gate_token, gate_code = _wf_gate(
         'demand_order.stock.in', row, 'demand_order.stock.in', require=True)
     if not allowed:
@@ -1547,7 +1998,7 @@ def stock_in(order_id):
             flash(msg, 'success' if started else 'error')
         else:
             flash('入库被审批拦住：%s' % reason, 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='delivery'))
     db = get_db()
     db.execute('UPDATE %s SET status=?, stock_location=?, stock_receiver=?, package_path=?, stock_at=?, '
                'updated_at=? WHERE id=?' % _t(L_ORDERS),
@@ -1561,7 +2012,7 @@ def stock_in(order_id):
                   operator=_my_name())
     # 入库事件已由提交前的审批实例承接，这里不再事后补发，避免造出第二个审批实例
     flash('已入库', 'success')
-    return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='delivery'))
 
 
 @blueprint.route('/<int:order_id>/stock_out', methods=['POST'])
@@ -1574,20 +2025,20 @@ def stock_out(order_id):
     row = _get(order_id)
     if row['status'] != '已入库':
         flash('只有「已入库」的工单才能申请出库（当前：%s）' % row['status'], 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='delivery'))
     if not _can_edit(row):
         flash('你没有申请出库的权限', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='delivery'))
     receiver = _form('out_receiver')
     destination = _form('out_destination')
     note = _form('out_note')
     if not receiver or not destination:
         flash('领用人和出库去向都要填（要能追到谁领走、去了哪里）', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='delivery'))
     vstatus, _vp = _version_state(row)
     if vstatus and vstatus not in ('已发布', '已归档'):
         flash('版本 %s 当前是「%s」，未发布不能出库' % (row['version_no'], vstatus), 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='delivery'))
     allowed, reason, gate_token, gate_code = _wf_gate(
         'demand_order.stock.out', row, 'demand_order.stock.out', require=True)
     if not allowed:
@@ -1599,7 +2050,7 @@ def stock_out(order_id):
             flash(msg, 'success' if started else 'error')
         else:
             flash('出库被审批拦住：%s' % reason, 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='delivery'))
     db = get_db()
     db.execute('UPDATE %s SET status=?, out_receiver=?, out_destination=?, out_note=?, out_at=?, '
                'updated_at=? WHERE id=?' % _t(L_ORDERS),
@@ -1612,7 +2063,7 @@ def stock_out(order_id):
                   operator=_my_name())
     # 出库事件已由提交前的审批实例承接，这里不再事后补发，避免造出第二个审批实例
     flash('已出库', 'success')
-    return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='delivery'))
 
 
 @blueprint.route('/<int:order_id>/transfer/sync', methods=['POST'])
@@ -1623,13 +2074,13 @@ def transfer_sync(order_id):
     tr = _transfer_of(order_id)
     if not tr or not tr['round_id']:
         flash('这张工单还没有发起过转测', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='build'))
     try:
         token = _qt_token()
         d = _qt_call('GET', '/api/rounds/%s' % tr['round_id'], token)
     except RuntimeError as e:
         flash('拉取失败：%s' % e, 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='build'))
     report = (d.get('report_form') or {})
     db = get_db()
     db.execute('UPDATE %s SET last_stage=?, last_status=?, last_pass_rate=?, last_exec=?, '
@@ -1641,7 +2092,7 @@ def transfer_sync(order_id):
     _tl(order_id, '同步转测状态', '质量系统：%s / 阶段 %s / 通过率 %s'
         % (d.get('status') or '—', d.get('stage'), d.get('pass_rate')))
     flash('已同步：%s，阶段 %s' % (d.get('status') or '—', d.get('stage')), 'success')
-    return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='build'))
 
 
 @blueprint.route('/<int:order_id>/transfer/confirm', methods=['POST'])
@@ -1652,15 +2103,15 @@ def transfer_confirm(order_id):
     tr = _transfer_of(order_id)
     if row['status'] != '转测中' or not tr:
         flash('只有「转测中」的工单才能确认结论', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='build'))
     if not _can_edit(row):
         flash('你没有确认转测结论的权限', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='build'))
     result = _form('result')
     note = _form('confirm_note')
     if result not in ('pass', 'reject'):
         flash('请选择通过或退回', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='build'))
     target = '待验收确认' if result == 'pass' else '开发中'
     db = get_db()
     db.execute('UPDATE %s SET status=?, updated_at=? WHERE id=?' % _t(L_ORDERS),
@@ -1679,7 +2130,7 @@ def transfer_confirm(order_id):
             record_id=order_id, context={'no': row['no'], 'version_no': row['version_no'],
                                          'campaign_id': tr['campaign_id']})
     flash('已标记转测%s' % ('通过' if result == 'pass' else '退回开发'), 'success')
-    return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='build'))
 
 
 # ---------------------------------------------------------------- 我的 / 导出

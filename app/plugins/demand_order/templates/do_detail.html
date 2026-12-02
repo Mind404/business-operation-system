@@ -36,7 +36,7 @@
     <div>优先级<b><span class="do-pill p-{{ row['priority'] }}">{{ row['priority'] }}</span></b></div>
     <div>牵头人<b>{{ row['owner'] or '—' }}</b></div>
     <div>开发负责人<b>{{ row['dev_owner'] or '—' }}</b></div>
-    <div>方案等级<b>{{ level_map[row['level']][0] if row['level'] in level_map else (row['level'] or '—') }}</b></div>
+    <div>方案等级<b>{{ LEVEL_MAP[row['level']][0] if row['level'] in LEVEL_MAP else (row['level'] or '—') }}</b></div>
     <div>期望完成<b>{{ row['expected_date'] or '—' }}</b></div>
     <div>承诺完成<b>{{ row['complete_date'] or '—' }}</b></div>
     <div>版本<b>{% if row['version_product'] %}{{ row['version_product'] }} · {% endif %}{{ row['version_no'] or '—' }}</b></div>
@@ -47,18 +47,33 @@
     <div>创建<b>{{ row['created_by'] or '—' }} · {{ row['created_at'] or '' }}</b></div>
   </div>
 
+  {% if pending_step %}
+  <div class="do-attention">
+    <div>
+      <b>当前有一步审批未完成：{{ pending_step.action_label }}</b>
+      <p>提交人 {{ pending_step.submitter }} · 审批人 {{ pending_step.approver_names|join('、') }} · {{ pending_step.status_label }}</p>
+    {% if pending_step.approval_status == 'error' %}
+      <p style="color:#b91c1c">审批已通过但业务执行失败：{{ pending_step.decision_note or '请到审批实例查看错误' }}。请联系管理员处理后再继续。</p>
+    {% endif %}
+    </div>
+    {% if pending_step.instance_id %}<a class="do-btn" href="/workflow/instance/{{ pending_step.instance_id }}">打开审批单</a>{% endif %}
+  </div>
+  {% endif %}
+
   <div class="do-tabs">
     <a class="do-tab {{ 'on' if tab=='overview' }}" href="?tab=overview">概览</a>
-    <a class="do-tab {{ 'on' if tab=='scheme' }}" href="?tab=scheme">方案</a>
-    <a class="do-tab {{ 'on' if tab=='dev' }}" href="?tab=dev">开发与自测</a>
-    <a class="do-tab {{ 'on' if tab=='timeline' }}" href="?tab=timeline">时间线</a>
+    <a class="do-tab {{ 'on' if tab=='scheme' }}" href="?tab=scheme">方案与分解</a>
+    <a class="do-tab {{ 'on' if tab=='dev' }}" href="?tab=dev">开发</a>
+    <a class="do-tab {{ 'on' if tab=='build' }}" href="?tab=build">构建与转测</a>
+    <a class="do-tab {{ 'on' if tab=='delivery' }}" href="?tab=delivery">验收交付</a>
+    <a class="do-tab {{ 'on' if tab=='records' }}" href="?tab=records">流程档案</a>
   </div>
 
   {% if tab == 'overview' %}
     {% if row['status'] == '待优先级确认' %}
     <div class="do-card" style="border-color:#fecaca;background:#fff8f8">
       <h2>优先级最终确认</h2>
-      <p class="do-muted" style="margin:-4px 0 12px">评审只做初筛与分流，正式单已固定（{{ row['no'] }}）。这里把优先级、期望/承诺完成时间、方案等级定死，再进方案锁定。本步可挂审批，评审与流程审批并行。</p>
+      <p class="do-muted" style="margin:-4px 0 12px">评审只做初筛与分流，正式单已固定（{{ row['no'] }}）。这里把优先级、期望/承诺完成时间、方案等级定死，再进方案锁定。</p>
       {% if can_review %}
       <form method="post" action="{{ url_for('demand_order.confirm_priority', order_id=row['id']) }}">
         <div class="do-grid">
@@ -139,9 +154,7 @@
 
     <form method="post" action="{{ url_for('demand_order.edit', order_id=row['id']) }}" class="do-card">
       <input type="hidden" name="section" value="basic">
-      <h2>基本信息
-        <span class="do-muted" style="font-weight:400">{% if can_edit %}可直接修改，保存后留痕{% else %}只读（无编辑权）{% endif %}</span>
-      </h2>
+      <h2>基本信息 <span class="do-muted" style="font-weight:400">{% if can_edit %}可直接修改，保存后留痕{% else %}只读（无编辑权）{% endif %}</span></h2>
       <div class="do-grid">
         <div class="do-field do-span2">
           <label class="do-label">需求标题</label>
@@ -218,95 +231,52 @@
       <input type="hidden" name="section" value="owner">
       <h2>负责人与计划</h2>
       <div class="do-grid">
-        <div class="do-field">
-          <label class="do-label">牵头人</label>
+        <div class="do-field"><label class="do-label">牵头人</label>
           {% if can_edit %}<input class="do-input" name="owner" list="userlist" value="{{ row['owner'] }}">
-          {% else %}<div class="do-readonly">{{ row['owner'] or '—' }}</div>{% endif %}
-        </div>
-        <div class="do-field">
-          <label class="do-label">开发负责人</label>
+          {% else %}<div class="do-readonly">{{ row['owner'] or '—' }}</div>{% endif %}</div>
+        <div class="do-field"><label class="do-label">开发负责人</label>
           {% if can_edit %}<input class="do-input" name="dev_owner" list="userlist" value="{{ row['dev_owner'] }}">
-          {% else %}<div class="do-readonly">{{ row['dev_owner'] or '—' }}</div>{% endif %}
-        </div>
-        <div class="do-field">
-          <label class="do-label">承诺完成</label>
+          {% else %}<div class="do-readonly">{{ row['dev_owner'] or '—' }}</div>{% endif %}</div>
+        <div class="do-field"><label class="do-label">承诺完成</label>
           {% if can_edit %}<input class="do-input" type="date" name="complete_date" value="{{ row['complete_date'] }}">
-          {% else %}<div class="do-readonly">{{ row['complete_date'] or '—' }}</div>{% endif %}
-        </div>
-        <div class="do-field">
-          <label class="do-label">牵头方向</label>
+          {% else %}<div class="do-readonly">{{ row['complete_date'] or '—' }}</div>{% endif %}</div>
+        <div class="do-field"><label class="do-label">牵头方向</label>
           {% if can_edit %}<input class="do-input" name="lead_group" value="{{ row['lead_group'] }}">
-          {% else %}<div class="do-readonly">{{ row['lead_group'] or '—' }}</div>{% endif %}
-        </div>
-        <div class="do-field">
-          <label class="do-label">开发方向</label>
+          {% else %}<div class="do-readonly">{{ row['lead_group'] or '—' }}</div>{% endif %}</div>
+        <div class="do-field"><label class="do-label">开发方向</label>
           {% if can_edit %}<input class="do-input" name="dev_group" value="{{ row['dev_group'] }}">
-          {% else %}<div class="do-readonly">{{ row['dev_group'] or '—' }}</div>{% endif %}
-        </div>
+          {% else %}<div class="do-readonly">{{ row['dev_group'] or '—' }}</div>{% endif %}</div>
       </div>
       {% if can_edit %}<div class="do-actions"><button class="do-btn primary" type="submit">保存负责人</button></div>{% endif %}
     </form>
 
   {% elif tab == 'scheme' %}
     <div class="do-card">
-      <h2>方案（含自测点 / 质量测试点）</h2>
-      <p class="do-muted" style="margin:-4px 0 12px">方案等级决定谁来决策：L1 资源组、L2 项目组、L3 组织专项会议。锁定后方案成为在途版本，再改会生成新版本记录。</p>
+      <h2>方案与分解 <span class="do-muted" style="font-weight:400">方案锁定 → 纳入版本 → 拆任务</span></h2>
+      <p class="do-muted" style="margin:-4px 0 12px">方案等级决定谁来决策：L1 资源组、L2 项目组、L3 组织专项会议。方案锁定后，下一步按是否有版本号分流：无版本先纳入版本，有版本直接拆任务。</p>
       <form method="post" action="{{ url_for('demand_order.scheme', order_id=row['id']) }}">
         <div class="do-grid">
-          <div class="do-field">
-            <label class="do-label">方案等级</label>
+          <div class="do-field"><label class="do-label">方案等级</label>
             <select class="do-select" name="level" {{ 'disabled' if not can_edit }}>
               <option value="">未定</option>
               {% for code,label,decider in LEVELS %}<option value="{{ code }}" {{ 'selected' if (scheme and scheme['level']==code) or (not scheme and row['level']==code) }}>{{ label }} · {{ decider }}</option>{% endfor %}
-            </select>
-          </div>
-          <div class="do-field">
-            <label class="do-label">方案输出时间</label>
-            <input class="do-input" type="date" name="scheme_output_date" value="{{ scheme['scheme_output_date'] if scheme else '' }}" {{ 'disabled' if not can_edit }}>
-          </div>
-          <div class="do-field">
-            <label class="do-label">开发完成时间</label>
-            <input class="do-input" type="date" name="dev_done_date" value="{{ scheme['dev_done_date'] if scheme else '' }}" {{ 'disabled' if not can_edit }}>
-          </div>
-          <div class="do-field do-span3">
-            <label class="do-label">开发方案</label>
-            <textarea class="do-textarea" name="dev_plan" {{ 'disabled' if not can_edit }}>{{ scheme['dev_plan'] if scheme else '' }}</textarea>
-          </div>
-          <div class="do-field do-span3">
-            <label class="do-label">变更范围</label>
-            <textarea class="do-textarea" name="change_scope" style="min-height:64px" {{ 'disabled' if not can_edit }}>{{ scheme['change_scope'] if scheme else '' }}</textarea>
-          </div>
-          <div class="do-field">
-            <label class="do-label">自测点（一行一条，开发自测用）</label>
-            <textarea class="do-textarea" name="self_test_points" style="min-height:140px" {{ 'disabled' if not can_edit }}>{{ scheme['self_test_points'] if scheme else '' }}</textarea>
-          </div>
-          <div class="do-field do-span2">
-            <label class="do-label">质量测试点（一行一条，发起转测时随单提交）</label>
-            <textarea class="do-textarea" name="qa_test_points" style="min-height:140px" {{ 'disabled' if not can_edit }}>{{ scheme['qa_test_points'] if scheme else '' }}</textarea>
-          </div>
-          <div class="do-field">
-            <label class="do-label">转测时间</label>
-            <input class="do-input" type="date" name="test_date" value="{{ scheme['test_date'] if scheme else '' }}" {{ 'disabled' if not can_edit }}>
-          </div>
+            </select></div>
+          <div class="do-field"><label class="do-label">方案输出时间</label><input class="do-input" type="date" name="scheme_output_date" value="{{ scheme['scheme_output_date'] if scheme else '' }}" {{ 'disabled' if not can_edit }}></div>
+          <div class="do-field"><label class="do-label">开发完成时间</label><input class="do-input" type="date" name="dev_done_date" value="{{ scheme['dev_done_date'] if scheme else '' }}" {{ 'disabled' if not can_edit }}></div>
+          <div class="do-field do-span3"><label class="do-label">开发方案</label><textarea class="do-textarea" name="dev_plan" {{ 'disabled' if not can_edit }}>{{ scheme['dev_plan'] if scheme else '' }}</textarea></div>
+          <div class="do-field do-span3"><label class="do-label">变更范围</label><textarea class="do-textarea" name="change_scope" style="min-height:64px" {{ 'disabled' if not can_edit }}>{{ scheme['change_scope'] if scheme else '' }}</textarea></div>
+          <div class="do-field"><label class="do-label">自测点（一行一条，开发自测用）</label><textarea class="do-textarea" name="self_test_points" style="min-height:140px" {{ 'disabled' if not can_edit }}>{{ scheme['self_test_points'] if scheme else '' }}</textarea></div>
+          <div class="do-field do-span2"><label class="do-label">质量测试点（一行一条，发起转测时随单提交）</label><textarea class="do-textarea" name="qa_test_points" style="min-height:140px" {{ 'disabled' if not can_edit }}>{{ scheme['qa_test_points'] if scheme else '' }}</textarea></div>
+          <div class="do-field"><label class="do-label">转测时间</label><input class="do-input" type="date" name="test_date" value="{{ scheme['test_date'] if scheme else '' }}" {{ 'disabled' if not can_edit }}></div>
           {% set scopes = ((scheme['test_scope'] if scheme else '') or '').split(',') %}
-          <div class="do-field do-span3">
-            <label class="do-label">测试范围 *（锁定方案时至少选一项，决定转测时走哪条验证路径）</label>
+          <div class="do-field do-span3"><label class="do-label">测试范围 *（锁定方案时至少选一项）</label>
             <div style="display:flex;gap:18px;align-items:center;padding:8px 0">
               {% for s in ['新增设计','基线功能','回归缺陷'] %}
-              <label style="display:flex;gap:6px;align-items:center;font-weight:400">
-                <input type="checkbox" name="test_scope" value="{{ s }}" {{ 'checked' if s in scopes }} {{ 'disabled' if not can_edit }}>{{ s }}
-              </label>
+              <label style="display:flex;gap:6px;align-items:center;font-weight:400"><input type="checkbox" name="test_scope" value="{{ s }}" {{ 'checked' if s in scopes }} {{ 'disabled' if not can_edit }}>{{ s }}</label>
               {% endfor %}
-            </div>
-          </div>
-          <div class="do-field do-span3">
-            <label class="do-label">测试计划说明（怎么测、需要什么环境/样机、谁来测）</label>
-            <textarea class="do-textarea" name="test_plan_note" style="min-height:56px" {{ 'disabled' if not can_edit }}>{{ scheme['test_plan_note'] if scheme else '' }}</textarea>
-          </div>
-          <div class="do-field do-span2">
-            <label class="do-label">备注</label>
-            <input class="do-input" name="note" value="{{ scheme['note'] if scheme else '' }}" {{ 'disabled' if not can_edit }}>
-          </div>
+            </div></div>
+          <div class="do-field do-span3"><label class="do-label">测试计划说明</label><textarea class="do-textarea" name="test_plan_note" style="min-height:56px" {{ 'disabled' if not can_edit }}>{{ scheme['test_plan_note'] if scheme else '' }}</textarea></div>
+          <div class="do-field do-span2"><label class="do-label">备注</label><input class="do-input" name="note" value="{{ scheme['note'] if scheme else '' }}" {{ 'disabled' if not can_edit }}></div>
         </div>
         {% if can_edit %}
         <div class="do-actions">
@@ -318,53 +288,53 @@
         </div>
         {% endif %}
       </form>
-      {% if scheme %}
-      <p class="do-muted" style="margin-top:12px">当前方案：{{ scheme['level'] or '未定' }}{% if scheme['locked_at'] %} · 由 {{ scheme['locked_by'] }} 于 {{ scheme['locked_at'] }} 锁定{% else %} · 未锁定{% endif %}</p>
-      {% endif %}
+      {% if scheme %}<p class="do-muted" style="margin-top:12px">当前方案：{{ scheme['level'] or '未定' }}{% if scheme['locked_at'] %} · 由 {{ scheme['locked_by'] }} 于 {{ scheme['locked_at'] }} 锁定{% else %} · 未锁定{% endif %}</p>{% endif %}
     </div>
 
-  {% elif tab == 'dev' %}
-    {% if next_action %}
-    <div class="do-card" style="border-color:#c7d2fe;background:#fbfcff">
-      <h2>下一步：{{ ADVANCE[next_action][0] }}</h2>
-      <form method="post" action="{{ url_for('demand_order.advance', order_id=row['id']) }}">
-        <input type="hidden" name="action" value="{{ next_action }}">
-        {% if next_action == 'decompose' %}
-        <div class="do-grid">
-          <div class="do-field do-span1">
-            <label class="do-label">转到 WBS 项目 *</label>
-            <select class="do-select" name="wbs_project_id" required>
-              <option value="">— 选一个已通过审核的项目 —</option>
-              {% for p in wbs_projects %}<option value="{{ p['id'] }}" {{ 'selected' if row['wbs_project_id']==p['id'] }}>#{{ p['id'] }} {{ p['name'] }}</option>{% endfor %}
-            </select>
-          </div>
-          <div class="do-field do-span2">
-            <label class="do-label">WBS 任务（一行一条：名称|负责人|计划开始|计划结束|交付物）</label>
-            <textarea class="do-textarea" name="wbs_tasks" style="min-height:120px"
-                      placeholder="驱动层低功耗改造|dev|2026-12-01|2026-12-08|代码分支+提交记录&#10;功耗回归验证|qa|2026-12-09|2026-12-12|功耗测试记录"></textarea>
-          </div>
-        </div>
-        <p class="do-muted" style="margin:8px 0 0">生成的任务在 WBS 里是「待审批」状态，WBS 管理员确认后执行人才能在项目里看到并开工；没项目就 <a href="/wbs/add?demand_order_no={{ row['no'] }}">先去 WBS 建项目</a>。</p>
-        {% elif next_action == 'self_test' %}
-        <label class="do-label">自测结论（对照方案里的自测点逐条说明）</label>
-        <textarea class="do-textarea" name="self_test_note">{{ row['self_test_note'] }}</textarea>
-        {% elif next_action == 'code_review' %}
-        <label class="do-label">上库审查记录（分支/commit/审查人）</label>
-        <textarea class="do-textarea" name="code_review_note" style="min-height:64px">{{ row['code_review_note'] }}</textarea>
-        {% elif next_action == 'build' %}
-        <label class="do-label">构建号</label><input class="do-input" name="build_no" value="{{ row['build_no'] }}" placeholder="如 V1.2.3-build12">
-        {% elif next_action == 'smoke' %}
-        <label class="do-label">冒烟结论</label><textarea class="do-textarea" name="smoke_note" style="min-height:64px">{{ row['smoke_note'] }}</textarea>
-        {% elif next_action == 'ready_test' %}
-        <div class="do-grid">
-          <div class="do-field"><label class="do-label">已排版本</label><input class="do-input" readonly value="{{ (row['version_product'] or '') ~ (' · ' if row['version_product'] and row['version_no'] else '') ~ (row['version_no'] or '未排期') }}"></div>
-          <div class="do-field do-span2"><label class="do-label">说明</label><input class="do-input" readonly value="发起后生成转测意向，质量测试在外部系统执行；平台审批链按规则决定是否先审"></div>
-        </div>
-        {% endif %}
-        <div class="do-actions"><button class="do-btn primary" type="submit">{{ ADVANCE[next_action][0] }}</button></div>
-      </form>
+    {% set allowed_actions = ['decompose'] %}
+    {% include 'do_advance.html' %}
+
+    {% if wbs_tasks %}
+    <div class="do-card">
+      <h2>WBS 任务 <span class="do-muted" style="font-weight:400">{{ row['wbs_project_name'] or '' }}（#{{ row['wbs_project_id'] }}）· {{ wbs_tasks|length }} 条</span></h2>
+      <table class="do-table">
+        <tr><th>WBS 编号</th><th>任务</th><th>负责人</th><th>计划</th><th>交付物</th><th>进度</th><th>审核</th></tr>
+        {% for t in wbs_tasks %}
+        <tr><td>{{ t['wbs_code'] }}</td><td>{{ t['name'] }}</td><td>{{ t['owner'] or '—' }}</td>
+          <td>{{ t['plan_start'] or '—' }} ~ {{ t['plan_end'] or '—' }}</td><td>{{ t['deliverable'] or '—' }}</td>
+          <td>{{ t['status'] }} {{ t['progress'] }}%</td><td>{{ t['approval_status'] }}</td></tr>
+        {% endfor %}
+      </table>
+      <p class="do-muted" style="margin:10px 0 0">这里是 WBS 的实时状态（只读）。「待审批」的任务需要 WBS 管理员在项目里确认。</p>
     </div>
-    {% elif row['status'] in ('待转测', '转测中', '待验收确认', '验收通过', '已入库', '已出库') %}
+    {% endif %}
+
+  {% elif tab == 'dev' %}
+    {% set allowed_actions = ['start_dev', 'self_test'] %}
+    {% include 'do_advance.html' %}
+
+    <div class="do-card">
+      <h2>开发记录 <span class="do-muted" style="font-weight:400">每一步的提交和审批快照在「流程档案」里只读留存</span></h2>
+      <div class="do-grid">
+        <div class="do-field do-span3"><label class="do-label">开发启动说明</label><div class="do-readonly">{{ row['dev_start_note'] or '—' }}</div></div>
+        <div class="do-field do-span2"><label class="do-label">自测结论 <span class="do-muted">{{ row['self_test_at'] or '' }}</span></label><div class="do-readonly">{{ row['self_test_note'] or '—' }}</div></div>
+        <div class="do-field"><label class="do-label">开发负责人</label><div class="do-readonly">{{ row['dev_owner'] or '—' }}</div></div>
+      </div>
+    </div>
+
+    {% if row['status'] in ('方案已锁定','任务分解中') %}
+    <div class="do-card" style="border-color:#c7d2fe;background:#fbfcff">
+      <h2>下一步在「方案与分解」</h2>
+      <p class="do-muted" style="margin:-4px 0 8px">当前还处于方案锁定/任务分解阶段，先去方案与分解 tab 完成纳入版本或拆任务。</p>
+      <a class="do-btn primary" href="?tab=scheme">去方案与分解</a>
+    </div>
+    {% endif %}
+
+  {% elif tab == 'build' %}
+    {% set allowed_actions = ['code_review', 'build', 'smoke', 'ready_test'] %}
+    {% include 'do_advance.html' %}
+
+    {% if row['status'] in ('待转测', '转测中', '待验收确认', '验收通过', '已入库', '已出库') %}
     <div class="do-card" style="border-color:#bae6fd;background:#f8fdff">
       <h2>外部质量系统</h2>
       {% if transfer %}
@@ -376,11 +346,9 @@
         <div class="do-field"><label class="do-label">执行 / 通过率</label><div class="do-readonly">{{ transfer['last_exec'] or '—' }} 条 / {{ transfer['last_pass_rate'] or '—' }}%</div></div>
         <div class="do-field do-span2"><label class="do-label">报告结论（自由文本）</label><div class="do-readonly">{{ transfer['last_conclusion'] or '未同步' }}</div></div>
       </div>
-      <div class="do-actions" style="display:flex;gap:8px;flex-wrap:wrap">
+      <div class="do-actions">
         <a class="do-btn" href="/quality_testing/standalone" target="_blank" rel="noopener">打开质量测试系统</a>
-        <form method="post" action="{{ url_for('demand_order.transfer_sync', order_id=row['id']) }}" style="margin:0">
-          <button class="do-btn" type="submit">同步状态</button>
-        </form>
+        <form method="post" action="{{ url_for('demand_order.transfer_sync', order_id=row['id']) }}" style="margin:0"><button class="do-btn" type="submit">同步状态</button></form>
       </div>
       {% endif %}
       {% if row['status'] == '转测中' and can_edit %}
@@ -396,136 +364,150 @@
       {% if row['status'] == '待转测' %}
       {% if row['version_no'] and row['version_product'] %}
       <p class="do-muted" style="margin:-4px 0 10px">版本 {{ row['version_product'] }} · {{ row['version_no'] }} 已具备转测条件。发起后平台会在质量系统建任务+迭代+需求，并推送方案里的质量测试点。</p>
-      {% if can_edit %}
-      <a class="do-btn primary" href="{{ url_for('demand_order.transfer', order_id=row['id']) }}">发起转测</a>
-      {% else %}
-      <p class="do-muted">当前状态需由牵头人或管理员发起转测。</p>
-      {% endif %}
+      {% if can_edit %}<a class="do-btn primary" href="{{ url_for('demand_order.transfer', order_id=row['id']) }}">发起转测</a>{% else %}<p class="do-muted">当前状态需由牵头人或管理员发起转测。</p>{% endif %}
       {% else %}
       <p class="do-muted" style="margin:-4px 0 10px">这张工单还没正式排期，排期前不能发起转测。请先到版本规划把需求纳入某个版本。</p>
       {% endif %}
       {% endif %}
-      {% if row['status'] == '待验收确认' %}
-      <div style="margin-top:14px;border-top:1px dashed #bae6fd;padding-top:12px">
-        <h2 style="font-size:15px;margin:0 0 6px">需求完成确认（验收）</h2>
-        <p class="do-muted" style="margin:0 0 10px">转测结论只是「测试过了」，这条需求到底有没有被响应，要由需求方对照验收标准判定。</p>
-        <div class="do-grid">
-          <div class="do-field do-span3"><label class="do-label">验收标准（登记时填的）</label><div class="do-readonly">{{ row['acceptance'] or '未填验收标准' }}</div></div>
-          <div class="do-field do-span3"><label class="do-label">质量系统报告结论</label><div class="do-readonly">{{ transfer['last_conclusion'] or '未同步，可先点「同步状态」' }}</div></div>
-        </div>
-        {% if can_accept %}
-        <form method="post" action="{{ url_for('demand_order.accept', order_id=row['id']) }}" style="margin-top:10px">
-          <label class="do-label">验收结论 *（逐条对照验收标准）</label>
-          <textarea class="do-textarea" name="accept_note" style="min-height:64px" required placeholder="如：3 条验收标准全部达成；遗留低优先级缺陷 2 个，不影响交付"></textarea>
-          <div class="do-actions" style="display:flex;gap:8px">
-            <button class="do-btn primary" type="submit" name="result" value="pass">确认完成，进入入库</button>
-            <button class="do-btn" type="submit" name="result" value="rework">未达成，退回开发</button>
-          </div>
-        </form>
-        {% else %}
-        <p class="do-muted">只有需求提出人、牵头人或管理员可以做完成确认。</p>
-        {% endif %}
+    </div>
+    {% endif %}
+
+    <div class="do-card">
+      <h2>构建与冒烟记录</h2>
+      <div class="do-grid">
+        <div class="do-field"><label class="do-label">上库审查 <span class="do-muted">{{ row['code_review_at'] or '' }}</span></label><div class="do-readonly">{{ row['code_review_note'] or '—' }}</div></div>
+        <div class="do-field"><label class="do-label">构建号 <span class="do-muted">{{ row['build_at'] or '' }}</span></label><div class="do-readonly">{{ row['build_no'] or '—' }}</div></div>
+        <div class="do-field"><label class="do-label">冒烟结论 <span class="do-muted">{{ row['smoke_at'] or '' }}</span></label><div class="do-readonly">{{ row['smoke_note'] or '—' }}</div></div>
       </div>
-      {% endif %}
-      {% if row['status'] == '验收通过' and can_edit %}
-      <form method="post" action="{{ url_for('demand_order.stock_in', order_id=row['id']) }}" style="margin-top:14px;border-top:1px dashed #bae6fd;padding-top:12px">
-        <div class="do-grid">
-          <div class="do-field"><label class="do-label">库位 *</label><input class="do-input" name="stock_location" required placeholder="如 A区-3排-02柜"></div>
-          <div class="do-field"><label class="do-label">接收人 *</label><input class="do-input" name="stock_receiver" required list="userlist" placeholder="账号或姓名"></div>
-          <div class="do-field"><label class="do-label">包路径 *</label><input class="do-input" name="package_path" required placeholder="如 \\\\nas01\\release\\V3.2.1\\NB-01-build12.zip"></div>
-          <div class="do-field do-span3"><label class="do-label">入库说明</label><textarea class="do-textarea" name="stock_note" style="min-height:52px" placeholder="如：V3.2.1 已归档，发布包与测试报告见质量系统"></textarea></div>
+    </div>
+
+  {% elif tab == 'delivery' %}
+    {% if row['status'] == '待验收确认' %}
+    <div class="do-card" style="border-color:#bae6fd;background:#f8fdff">
+      <h2>需求完成确认（验收）</h2>
+      <p class="do-muted" style="margin:-4px 0 10px">转测结论只是「测试过了」，这条需求到底有没有被响应，要由需求方对照验收标准判定。</p>
+      <div class="do-grid">
+        <div class="do-field do-span3"><label class="do-label">验收标准（登记时填的）</label><div class="do-readonly">{{ row['acceptance'] or '未填验收标准' }}</div></div>
+        <div class="do-field do-span3"><label class="do-label">质量系统报告结论</label><div class="do-readonly">{{ transfer['last_conclusion'] or '未同步，可先到构建与转测 tab 点「同步状态」' }}</div></div>
+      </div>
+      {% if can_accept %}
+      <form method="post" action="{{ url_for('demand_order.accept', order_id=row['id']) }}" style="margin-top:10px">
+        <label class="do-label">验收结论 *（逐条对照验收标准）</label>
+        <textarea class="do-textarea" name="accept_note" style="min-height:64px" required placeholder="如：3 条验收标准全部达成；遗留低优先级缺陷 2 个，不影响交付"></textarea>
+        <div class="do-actions" style="display:flex;gap:8px">
+          <button class="do-btn primary" type="submit" name="result" value="pass">确认完成，进入入库</button>
+          <button class="do-btn" type="submit" name="result" value="rework">未达成，退回开发</button>
         </div>
-        <p class="do-muted" style="margin:0 0 8px">入库必须先审后办：第一次提交会发起「版本入库」审批，审批通过后再点一次才真正入库。</p>
-        <div class="do-actions"><button class="do-btn primary" type="submit">申请入库</button></div>
       </form>
-      {% endif %}
-      {% if row['status'] in ('已入库', '已出库') %}
-      <div class="do-grid" style="margin-top:14px;border-top:1px dashed #bae6fd;padding-top:12px">
+      {% else %}<p class="do-muted">只有需求提出人、牵头人或管理员可以做完成确认。</p>{% endif %}
+    </div>
+    {% endif %}
+
+    {% if row['status'] == '验收通过' and can_edit %}
+    <form method="post" action="{{ url_for('demand_order.stock_in', order_id=row['id']) }}" class="do-card">
+      <h2>申请入库</h2>
+      <div class="do-grid">
+        <div class="do-field"><label class="do-label">库位 *</label><input class="do-input" name="stock_location" required placeholder="如 A区-3排-02柜"></div>
+        <div class="do-field"><label class="do-label">接收人 *</label><input class="do-input" name="stock_receiver" required list="userlist" placeholder="账号或姓名"></div>
+        <div class="do-field"><label class="do-label">包路径 *</label><input class="do-input" name="package_path" required placeholder="如 \\nas01\release\V3.2.1\NB-01-build12.zip"></div>
+        <div class="do-field do-span3"><label class="do-label">入库说明</label><textarea class="do-textarea" name="stock_note" style="min-height:52px" placeholder="如：V3.2.1 已归档，发布包与测试报告见质量系统"></textarea></div>
+      </div>
+      <p class="do-muted" style="margin:0 0 8px">入库必须先审后办：第一次提交会发起「版本入库」审批，审批通过后再点一次才真正入库。</p>
+      <div class="do-actions"><button class="do-btn primary" type="submit">申请入库</button></div>
+    </form>
+    {% endif %}
+
+    {% if row['status'] in ('已入库', '已出库') %}
+    <div class="do-card">
+      <h2>入库信息</h2>
+      <div class="do-grid">
         <div class="do-field"><label class="do-label">库位</label><div class="do-readonly">{{ row['stock_location'] or '—' }}</div></div>
         <div class="do-field"><label class="do-label">接收人</label><div class="do-readonly">{{ row['stock_receiver'] or '—' }}</div></div>
         <div class="do-field"><label class="do-label">包路径</label><div class="do-readonly">{{ row['package_path'] or '—' }}</div></div>
         <div class="do-field"><label class="do-label">入库时间</label><div class="do-readonly">{{ row['stock_at'] or '—' }}</div></div>
       </div>
-      {% endif %}
-      {% if row['status'] == '已入库' and can_edit %}
-      <form method="post" action="{{ url_for('demand_order.stock_out', order_id=row['id']) }}" style="margin-top:14px;border-top:1px dashed #fca5a5;padding-top:12px">
-        <p class="do-muted" style="margin:0 0 8px">出库必须先审后办：第一次提交会发起「版本出库」审批，审批通过后再点一次才真正出库；未配规则时会被拒绝。</p>
-        <div class="do-grid">
-          <div class="do-field"><label class="do-label">领用人 *</label><input class="do-input" name="out_receiver" required list="userlist" placeholder="账号或姓名"></div>
-          <div class="do-field"><label class="do-label">出库去向 *</label><input class="do-input" name="out_destination" required placeholder="如 客户A现场 / 产线试产 / 研发实验室"></div>
-          <div class="do-field do-span2"><label class="do-label">出库说明</label><textarea class="do-textarea" name="out_note" style="min-height:52px" placeholder="如：随车发往客户A，含 2 套样品"></textarea></div>
-        </div>
-        <div class="do-actions"><button class="do-btn danger" type="submit">申请出库</button></div>
-      </form>
-      {% endif %}
-      {% if row['status'] == '已出库' %}
-      <div class="do-grid" style="margin-top:14px;border-top:1px dashed #fca5a5;padding-top:12px">
+    </div>
+    {% endif %}
+
+    {% if row['status'] == '已入库' and can_edit %}
+    <form method="post" action="{{ url_for('demand_order.stock_out', order_id=row['id']) }}" class="do-card" style="border-color:#fca5a5">
+      <h2>申请出库</h2>
+      <p class="do-muted" style="margin:0 0 8px">出库必须先审后办：第一次提交会发起「版本出库」审批，审批通过后再点一次才真正出库；未配规则时会被拒绝。</p>
+      <div class="do-grid">
+        <div class="do-field"><label class="do-label">领用人 *</label><input class="do-input" name="out_receiver" required list="userlist" placeholder="账号或姓名"></div>
+        <div class="do-field"><label class="do-label">出库去向 *</label><input class="do-input" name="out_destination" required placeholder="如 客户A现场 / 产线试产 / 研发实验室"></div>
+        <div class="do-field do-span2"><label class="do-label">出库说明</label><textarea class="do-textarea" name="out_note" style="min-height:52px" placeholder="如：随车发往客户A，含 2 套样品"></textarea></div>
+      </div>
+      <div class="do-actions"><button class="do-btn danger" type="submit">申请出库</button></div>
+    </form>
+    {% endif %}
+
+    {% if row['status'] == '已出库' %}
+    <div class="do-card">
+      <h2>出库信息</h2>
+      <div class="do-grid">
         <div class="do-field"><label class="do-label">领用人</label><div class="do-readonly">{{ row['out_receiver'] or '—' }}</div></div>
         <div class="do-field"><label class="do-label">出库去向</label><div class="do-readonly">{{ row['out_destination'] or '—' }}</div></div>
         <div class="do-field"><label class="do-label">出库时间</label><div class="do-readonly">{{ row['out_at'] or '—' }}</div></div>
         <div class="do-field do-span3"><label class="do-label">出库说明</label><div class="do-readonly">{{ row['out_note'] or '—' }}</div></div>
       </div>
-      {% endif %}
-    </div>
-
-    {% if wbs_tasks %}
-    <div class="do-card">
-      <h2>WBS 任务 <span class="do-muted" style="font-weight:400">{{ row['wbs_project_name'] or '' }}（#{{ row['wbs_project_id'] }}）· {{ wbs_tasks|length }} 条</span></h2>
-      <table class="do-table">
-        <tr><th>WBS 编号</th><th>任务</th><th>负责人</th><th>计划</th><th>交付物</th><th>进度</th><th>审核</th></tr>
-        {% for t in wbs_tasks %}
-        <tr>
-          <td>{{ t['wbs_code'] }}</td>
-          <td>{{ t['name'] }}</td>
-          <td>{{ t['owner'] or '—' }}</td>
-          <td>{{ t['plan_start'] or '—' }} ~ {{ t['plan_end'] or '—' }}</td>
-          <td>{{ t['deliverable'] or '—' }}</td>
-          <td>{{ t['status'] }} {{ t['progress'] }}%</td>
-          <td>{{ t['approval_status'] }}</td>
-        </tr>
-        {% endfor %}
-      </table>
-      <p class="do-muted" style="margin:10px 0 0">这里是 WBS 的实时状态（只读）。「待审批」的任务需要 WBS 管理员在项目里确认，执行人才看得到。</p>
     </div>
     {% endif %}
 
-    <form method="post" action="{{ url_for('demand_order.edit', order_id=row['id']) }}" class="do-card">
-      <input type="hidden" name="section" value="dev">
-      <h2>开发与自测记录</h2>
-      <div class="do-grid">
-        <div class="do-field">
-          <label class="do-label">构建号</label>
-          {% if can_edit %}<input class="do-input" name="build_no" value="{{ row['build_no'] }}">
-          {% else %}<div class="do-readonly">{{ row['build_no'] or '—' }}</div>{% endif %}
+    {% if row['status'] not in ('待验收确认','验收通过','已入库','已出库') %}
+    <div class="do-card"><p class="do-muted" style="margin:0">当前「{{ row['status'] }}」还未进入验收交付阶段。</p></div>
+    {% endif %}
+
+  {% elif tab == 'records' %}
+    <div class="do-card">
+      <h2>流程档案 <span class="do-muted" style="font-weight:400">只读 · 每一步谁提交、填了什么、谁审批、什么结论</span></h2>
+      <p class="do-muted" style="margin:-4px 0 12px">开发链每一步会记录审批快照；评审、方案、验收、出入库等经办动作按已有字段补档，标注为「已办结」。</p>
+      {% for s in steps %}
+      <div class="do-step-card">
+        <div class="do-step-head">
+          <div>
+            <b>{{ s.action_label or s.action }}</b>
+            <span class="do-step-flow">{{ s.from_status }} → {{ s.to_status }}</span>
+          </div>
+          <span class="do-step-status {{ s.approval_status }}">{{ s.status_label }}</span>
         </div>
-        <div class="do-field do-span2">
-          <label class="do-label">开发记录</label>
-          {% if can_edit %}<textarea class="do-textarea" name="dev_note" style="min-height:64px">{{ row['dev_note'] }}</textarea>
-          {% else %}<div class="do-readonly">{{ row['dev_note'] or '—' }}</div>{% endif %}
+        <div class="do-step-meta">
+          <span>提交人</span><b>{{ s.submitter or '—' }}</b>
+          <span>提交时间</span><b>{{ s.submitted_at or '—' }}</b>
+          <span>审批人</span><b>{{ s.approver_names|join('、') or '—' }}</b>
+          <span>审批方式</span><b>{{ s.mode_label }}</b>
+          <span>实际审批</span><b>{{ s.decided_by or '—' }}</b>
+          <span>审批时间</span><b>{{ s.decided_at or '—' }}</b>
         </div>
-        <div class="do-field do-span2">
-          <label class="do-label">自测结论 <span class="do-muted">{{ row['self_test_at'] }}</span></label>
-          {% if can_edit %}<textarea class="do-textarea" name="self_test_note" style="min-height:64px">{{ row['self_test_note'] }}</textarea>
-          {% else %}<div class="do-readonly">{{ row['self_test_note'] or '—' }}</div>{% endif %}
+        {% if s.payload %}
+        <table class="do-table do-step-payload">
+          <tr><th style="width:160px">填写项</th><th>内容</th></tr>
+          {% for k, v in s.payload.items() %}
+          <tr><td>{{ step_payload_labels.get(k, k) }}</td><td style="white-space:pre-wrap">{{ v if v not in (None, '') else '—' }}</td></tr>
+          {% endfor %}
+        </table>
+        {% endif %}
+        {% if s.approval_log %}
+        <div class="do-approval-log">
+          <div class="do-approval-log-title">审批记录</div>
+          {% for a in s.approval_log %}
+          <div class="do-approval-log-row">
+            <b>{{ a.assignee }}</b><span class="do-approval-log-decision">{{ a.decision }}</span>
+            <span class="do-muted">{{ a.at }}</span>
+            <p>{{ a.comment or '未填写意见' }}</p>
+          </div>
+          {% endfor %}
         </div>
-        <div class="do-field">
-          <label class="do-label">上库审查 <span class="do-muted">{{ row['code_review_at'] }}</span></label>
-          {% if can_edit %}<textarea class="do-textarea" name="code_review_note" style="min-height:64px">{{ row['code_review_note'] }}</textarea>
-          {% else %}<div class="do-readonly">{{ row['code_review_note'] or '—' }}</div>{% endif %}
-        </div>
-        <div class="do-field do-span3">
-          <label class="do-label">冒烟结论 <span class="do-muted">{{ row['smoke_at'] }}</span></label>
-          {% if can_edit %}<textarea class="do-textarea" name="smoke_note" style="min-height:64px">{{ row['smoke_note'] }}</textarea>
-          {% else %}<div class="do-readonly">{{ row['smoke_note'] or '—' }}</div>{% endif %}
-        </div>
+        {% endif %}
+        {% if s.decision_note and (not s.approval_log or s.approval_status == 'legacy') %}<p class="do-step-note">{{ '说明' if s.approval_status == 'legacy' else '审批意见' }}：{{ s.decision_note }}</p>{% endif %}
       </div>
-      {% if can_edit %}<div class="do-actions"><button class="do-btn primary" type="submit">保存开发记录</button></div>{% endif %}
-    </form>
-    {% endif %}
+      {% else %}
+      <div class="do-empty">还没有流程档案。提交第一步审批后，这里会出现完整记录。</div>
+      {% endfor %}
+    </div>
 
-  {% elif tab == 'timeline' %}
     <div class="do-card">
-      <h2>时间线</h2>
+      <h2>原始时间线</h2>
       <ul class="do-tl">
         {% for t in timeline %}
         <li><span class="dot"></span><b>{{ t['action'] }}</b><span>{{ t['created_at'] }} · {{ t['operator'] }}</span>

@@ -27,7 +27,7 @@ manifest = {
     'icon': '🗺️',
     'group': '业务插件',
     'core': False,
-    'version': '16.3.2.0',
+    'version': '16.4.0.0',
     'min_role': 'user',
     'description': '版本层：需求池（待过滤/只读规划池/已排期/历史挂起/历史不做）→建版本即选需求（方案已锁定或任务分解中；已开发未排期标补排期风险）→准入校验后排期→冻结→开发/测试→发布说明→客户矩阵；需求登记与评审在需求工单',
     'endpoint': 'version_plan.index',

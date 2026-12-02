@@ -78,7 +78,7 @@
 @media (max-width:900px){.do-stats{grid-template-columns:repeat(2,1fr);}.do-grid,.do-grid.two{grid-template-columns:1fr;}
   .do-kv{grid-template-columns:repeat(2,1fr);}.do-table{display:block;overflow-x:auto;}}
 
-/* ---------------------------------------------------------------- 需求工单两层流程导航 v16.3.2.0 */
+/* ---------------------------------------------------------------- 需求工单两层流程导航 v16.4.0.0 */
 .dq-wrap{max-width:1460px;margin:0 auto;}
 .dq-head{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin-bottom:12px;}
 .dq-head h1{font-size:24px;margin:0 0 5px;color:#0f172a;letter-spacing:-.02em;}
@@ -103,7 +103,7 @@
 .dq-flow-row{display:flex;align-items:stretch;gap:12px;}
 .dq-track{flex:1;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;min-width:0;}
 .dq-step{position:relative;min-width:0;}
-.dq-stage{display:block;padding:11px 13px 10px;border:1px solid #e6ebf3;border-radius:12px;background:linear-gradient(180deg,#fbfcff,#f7f9fd);text-decoration:none;color:inherit;transition:.16s;min-height:88px;box-sizing:border-box;}
+.dq-stage{position:relative;display:block;padding:11px 13px 26px;border:1px solid #e6ebf3;border-radius:12px;background:linear-gradient(180deg,#fbfcff,#f7f9fd);text-decoration:none;color:inherit;transition:.16s;min-height:112px;box-sizing:border-box;}
 .dq-stage:hover{border-color:#c7d2fe;background:#f8faff;transform:translateY(-1px);box-shadow:0 5px 14px rgba(79,70,229,.08);}
 .dq-stage.on{border-color:#4f46e5;background:linear-gradient(180deg,#eef2ff,#f5f3ff);box-shadow:0 6px 18px rgba(79,70,229,.13);}
 .dq-stage-top{display:flex;align-items:center;justify-content:space-between;gap:8px;}
@@ -114,7 +114,7 @@
 .dq-stage-name{margin-top:7px;font-size:13.5px;font-weight:650;color:#101828;}
 .dq-stage-short{margin-top:2px;color:#8a94a6;font-size:11px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .dq-stage.on .dq-stage-short{color:#5b5fc7;}
-.dq-flag{margin-top:5px;display:inline-block;padding:1px 6px;border-radius:999px;background:#fff7ed;color:#c2410c;font-size:10.5px;font-weight:600;}
+.dq-flag{position:absolute;left:13px;bottom:8px;display:inline-block;padding:1px 6px;border-radius:999px;background:#fff7ed;color:#c2410c;font-size:10.5px;font-weight:600;}
 .dq-arrow{position:absolute;right:-11px;top:50%;transform:translateY(-50%);color:#b6c0cf;font-size:16px;line-height:1;pointer-events:none;}
 .dq-step:last-child .dq-arrow{display:none;}
 .dq-closed{flex:0 0 116px;display:flex;flex-direction:column;justify-content:center;gap:3px;padding:11px 12px;border:1px dashed #dfe5ee;border-radius:12px;background:#fafbfc;text-decoration:none;color:#667085;transition:.16s;}
@@ -189,9 +189,14 @@
 .dq-action.primary:hover{background:#4338ca;border-color:#4338ca;color:#fff;}
 
 @media (max-width:1100px){
-  .dq-flow-row{overflow-x:auto;padding-bottom:5px;}
-  .dq-track{min-width:860px;}
-  .dq-closed{flex:0 0 112px;}
+  .dq-flow-row{overflow:visible;}
+  .dq-track{min-width:0;gap:7px;}
+  .dq-stage{padding:9px 8px 24px;}
+  .dq-stage-name{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .dq-stage-short{display:none;}
+  .dq-flag{left:8px;font-size:9.5px;}
+  .dq-arrow{right:-8px;font-size:13px;}
+  .dq-closed{flex:0 0 86px;padding:9px 8px;}
   .dq-detail{grid-template-columns:1fr;}
   .dq-detail-right{max-width:420px;}
 }
@@ -203,4 +208,60 @@
   .dq-count-label{width:100%;margin-left:0;text-align:right;}
   .dq-table-note{display:none;}
 }
+
+/* ---------------------------------------------------------------- 逐步审批与流程档案 v16.4.0.0 */
+.do-attention{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;background:#fff7ed;border:1px solid #fed7aa;border-radius:12px;padding:12px 16px;margin-bottom:14px}
+.do-attention b{font-size:13.5px;color:#9a3412}
+.do-attention p{margin:4px 0 0;color:#9a3412;font-size:12.5px;line-height:1.55}
+.do-attention .do-btn{flex-shrink:0;background:#fff;border-color:#fdba74;color:#9a3412}
+.do-need{display:inline-block;padding:1px 7px;border-radius:999px;background:#fff7ed;color:#c2410c;font-size:11px;font-weight:650;border:1px solid #fed7aa}
+.do-action-card{border-color:#c7d2fe;background:linear-gradient(180deg,#fdfdff,#fbfcff)}
+.do-wait-card{border-color:#fed7aa;background:#fffdf9}
+.do-approval{margin:14px 0 4px;border:1px solid #e0e7ff;border-radius:12px;padding:13px 14px;background:#fbfcff}
+.do-approval-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:9px}
+.do-approval-head b{font-size:13px;color:#1e1b4b}
+.do-approval-head span{font-size:12px;color:#64748b}
+.do-required{color:#dc2626}
+.do-approver-tools{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.do-approver-tools .do-input{max-width:260px}
+.do-approver-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;max-height:210px;overflow:auto;padding:8px;border:1px solid #e8edf5;border-radius:9px;background:#fff}
+.do-approver{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:7px;font-size:12.5px;color:#334155;cursor:pointer;min-width:0}
+.do-approver:hover{background:#f5f7ff}
+.do-approver input{accent-color:#4f46e5;flex-shrink:0}
+.do-approver span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.do-approver small{color:#94a3b8;font-size:10.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.do-approval-status{display:grid;grid-template-columns:70px 1fr 70px 1fr;gap:6px 10px;padding:10px 12px;border:1px solid #e8edf5;border-radius:9px;background:#fff;font-size:12px}
+.do-approval-status span{color:#94a3b8}
+.do-approval-status b{color:#0f172a;font-weight:600}
+.do-step-card{border:1px solid #e8edf5;border-radius:11px;padding:13px 14px;margin-bottom:10px;background:#fff}
+.do-step-card:last-child{margin-bottom:0}
+.do-step-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.do-step-head b{font-size:13.5px;color:#0f172a}
+.do-step-flow{margin-left:8px;color:#94a3b8;font-size:12px}
+.do-step-status{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:650;white-space:nowrap;background:#f1f5f9;color:#475569}
+.do-step-status.approved,.do-step-status.legacy{background:#ecfdf5;color:#047857}
+.do-step-status.pending{background:#fff7ed;color:#c2410c}
+.do-step-status.rejected{background:#fef2f2;color:#b91c1c}
+.do-step-status.returned{background:#fef9c3;color:#a16207}
+.do-step-status.error{background:#fef2f2;color:#991b1b}
+.do-step-meta{display:grid;grid-template-columns:64px 1fr 64px 1fr;gap:4px 8px;margin:9px 0;padding:8px 10px;background:#fafbfc;border-radius:8px;font-size:12px}
+.do-step-meta span{color:#94a3b8}
+.do-step-meta b{color:#334155;font-weight:600;min-width:0;overflow-wrap:anywhere}
+.do-step-payload{margin-top:8px;background:#fff;border:1px solid #eef2f7;border-radius:8px}
+.do-step-payload th{background:#f8fafc}
+.do-step-payload td{font-size:12.5px;color:#334155}
+.do-step-note{margin:8px 0 0;padding:8px 10px;background:#fff7ed;border:1px solid #ffedd5;border-radius:8px;color:#9a3412;font-size:12.5px;line-height:1.55}
+@media (max-width:900px){
+  .do-approver-list{grid-template-columns:1fr 1fr}
+  .do-approval-status,.do-step-meta{grid-template-columns:60px 1fr}
+}
+
+/* 流程档案：多人审批记录 */
+.do-approval-log{margin-top:8px;padding:10px 12px;background:#f8fafc;border:1px solid #eef2f7;border-radius:8px}
+.do-approval-log-title{font-size:12px;color:#64748b;font-weight:600;margin-bottom:6px}
+.do-approval-log-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 0;border-top:1px dashed #e2e8f0}
+.do-approval-log-row:first-of-type{border-top:0;padding-top:0}
+.do-approval-log-row b{font-size:12.5px;color:#0f172a}
+.do-approval-log-decision{font-size:12px;color:#15803d;background:#dcfce7;border-radius:999px;padding:1px 8px}
+.do-approval-log-row p{flex-basis:100%;margin:0;font-size:12.5px;color:#475569;line-height:1.55}
 </style>

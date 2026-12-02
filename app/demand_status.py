@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""需求工单状态契约（v16.3.2.0）
+"""需求工单状态契约（v16.4.0.0）
 
 需求工单插件与版本规划插件都从这里取状态集合，避免版本规划再手抄一份。
 只定义状态语义，不引入 Flask / 插件依赖，两个插件可以安全共用。
@@ -55,9 +55,9 @@ STAGE_GROUPS = [
         'next': '完成评审 · 确认优先级 · 补齐方案资料',
     },
     {
-        'key': 'schedule', 'no': '02', 'name': '待排期', 'short': '方案锁定 / 任务分解',
+        'key': 'schedule', 'no': '02', 'name': '方案与分解', 'short': '方案锁定 / 任务分解',
         'statuses': ['方案已锁定', '任务分解中'],
-        'desc': '方案已锁定或正在拆任务，等待纳入版本。',
+        'desc': '方案已锁定，正在纳入版本并拆任务；无版本也可先拆，但发起转测前必须补齐。',
         'next': '纳入版本 · 完成任务分解',
     },
     {
@@ -97,18 +97,18 @@ NEXT_STEP = {
     '待评审': {'label': '去评审', 'tab': 'overview', 'kind': 'primary'},
     '待优先级确认': {'label': '确认优先级', 'tab': 'overview', 'kind': 'primary'},
     '待方案锁定': {'label': '锁方案', 'tab': 'scheme', 'kind': 'primary'},
-    '方案已锁定': {'label': '去排期', 'tab': 'scheme', 'kind': 'primary'},
-    '任务分解中': {'label': '继续分解', 'tab': 'dev', 'kind': 'primary'},
-    '开发中': {'label': '记开发', 'tab': 'dev', 'kind': 'normal'},
-    '自测完成': {'label': '去上库', 'tab': 'dev', 'kind': 'primary'},
-    '上库审查': {'label': '去构建', 'tab': 'dev', 'kind': 'primary'},
-    '已构建': {'label': '去冒烟', 'tab': 'dev', 'kind': 'normal'},
-    '冒烟通过': {'label': '发起转测', 'tab': 'dev', 'kind': 'primary'},
-    '待转测': {'label': '发起转测', 'tab': 'dev', 'kind': 'primary'},
-    '转测中': {'label': '跟进转测', 'tab': 'dev', 'kind': 'normal'},
-    '待验收确认': {'label': '去验收', 'tab': 'overview', 'kind': 'primary'},
-    '验收通过': {'label': '去入库', 'tab': 'overview', 'kind': 'primary'},
-    '已入库': {'label': '去出库', 'tab': 'overview', 'kind': 'primary'},
-    '已出库': {'label': '查看交付', 'tab': 'timeline', 'kind': 'normal'},
+    '方案已锁定': {'label': '看下一步', 'tab': 'scheme', 'kind': 'primary'},
+    '任务分解中': {'label': '开始开发', 'tab': 'dev', 'kind': 'primary'},
+    '开发中': {'label': '去自测', 'tab': 'dev', 'kind': 'primary'},
+    '自测完成': {'label': '去上库', 'tab': 'build', 'kind': 'primary'},
+    '上库审查': {'label': '去构建', 'tab': 'build', 'kind': 'primary'},
+    '已构建': {'label': '去冒烟', 'tab': 'build', 'kind': 'normal'},
+    '冒烟通过': {'label': '发起转测', 'tab': 'build', 'kind': 'primary'},
+    '待转测': {'label': '查看转测', 'tab': 'build', 'kind': 'normal'},
+    '转测中': {'label': '跟进转测', 'tab': 'build', 'kind': 'normal'},
+    '待验收确认': {'label': '去验收', 'tab': 'delivery', 'kind': 'primary'},
+    '验收通过': {'label': '去入库', 'tab': 'delivery', 'kind': 'primary'},
+    '已入库': {'label': '去出库', 'tab': 'delivery', 'kind': 'primary'},
+    '已出库': {'label': '查看交付', 'tab': 'records', 'kind': 'normal'},
     STATUS_CLOSED: {'label': '查看关闭', 'tab': 'overview', 'kind': 'normal'},
 }

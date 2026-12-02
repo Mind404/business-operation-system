@@ -9,7 +9,8 @@
 与 v15 的差异（架构级）：
 1. 质量测试不再内嵌，本插件只负责「开发及转测前的状态」，转测之后交给外部系统；
 2. 状态变更点向审批引擎注册（register_event），平台可以在审批中心给这些节点配审批规则；
-3. 详情页内部分页（概览/方案/开发与自测/时间线），字段按角色与状态可编辑，不再只读。
+3. 详情页按 5 个流程阶段分页（概览/方案与分解/开发/构建与转测/验收交付）+ 只读流程档案，字段按角色与状态可编辑，不再只读；
+4. 开发链 7 个推进动作先提交审批、选择审批人，通过后自动推进，每一步填写与审批意见留档可回看。
 """
 from .routes import blueprint  # noqa: F401
 
@@ -19,7 +20,7 @@ manifest = {
     'icon': '🧾',
     'group': '业务插件',
     'core': False,
-    'version': '16.3.2.0',
+    'version': '16.4.0.0',
     'min_role': 'user',
     'description': '模组开发流程主干（关闭来源分三类：评审驳回/版本规划不做/人工关闭）：全员登记→评审结论（做/不做）→优先级最终确认→方案+测试计划锁定→任务分解并落 WBS→开发自测→上库审查→构建冒烟→转测→需求方验收确认→入库→出库（入库/出库均接审批门禁）',
     'endpoint': 'demand_order.index',
@@ -30,6 +31,7 @@ manifest = {
         'demand_order_schemes',
         'demand_order_timeline',
         'demand_order_transfers',
+        'demand_order_steps',
     ],
     'menu': [
         {'name': '需求工单', 'endpoint': 'demand_order.index', 'icon': '🧾'},

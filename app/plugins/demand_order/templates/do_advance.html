@@ -1,0 +1,64 @@
+{% if next_action in allowed_actions %}
+  {% if pending_step %}
+  <div class="do-card do-wait-card">
+    <h2>审批处理中：{{ ADVANCE[next_action][0] }}</h2>
+    <p class="do-muted" style="margin:-4px 0 10px">这一步已经提交，状态暂时不变。审批通过后系统自动推进；驳回或退回则回到当前状态，可以修改后重新提交。</p>
+    <div class="do-approval-status">
+      <span>提交人</span><b>{{ pending_step.submitter }}</b>
+      <span>审批人</span><b>{{ pending_step.approver_names|join('、') }}</b>
+      <span>方式</span><b>{{ pending_step.mode_label }}</b>
+      <span>状态</span><b>{{ pending_step.status_label }}</b>
+    </div>
+    {% if pending_step.instance_id %}
+    <div class="do-actions">
+      <a class="do-btn primary" href="/workflow/instance/{{ pending_step.instance_id }}">打开审批单</a>
+    </div>
+    {% endif %}
+  </div>
+  {% else %}
+  <div class="do-card do-action-card">
+    <h2>下一步：{{ ADVANCE[next_action][0] }} <span class="do-need">需审批</span></h2>
+    <p class="do-muted" style="margin:-4px 0 12px">提交后先进入审批，审批通过才推进到「{{ ADVANCE[next_action][1] }}」。请在下方选择这一步的审批人。</p>
+    <form method="post" action="{{ url_for('demand_order.advance', order_id=row['id']) }}">
+      <input type="hidden" name="action" value="{{ next_action }}">
+      {% if next_action == 'decompose' %}
+      <div class="do-grid">
+        <div class="do-field">
+          <label class="do-label">转到 WBS 项目 *</label>
+          <select class="do-select" name="wbs_project_id" required>
+            <option value="">— 选一个已通过审核的项目 —</option>
+            {% for p in wbs_projects %}<option value="{{ p['id'] }}" {{ 'selected' if row['wbs_project_id']==p['id'] }}>#{{ p['id'] }} {{ p['name'] }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="do-field do-span2">
+          <label class="do-label">WBS 任务（一行一条：名称|负责人|计划开始|计划结束|交付物）</label>
+          <textarea class="do-textarea" name="wbs_tasks" style="min-height:120px"
+                    placeholder="驱动层低功耗改造|dev|2026-12-01|2026-12-08|代码分支+提交记录&#10;功耗回归验证|qa|2026-12-09|2026-12-12|功耗测试记录"></textarea>
+        </div>
+      </div>
+      <p class="do-muted" style="margin:8px 0 0">审批通过后才真正生成 WBS 任务；生成的任务在 WBS 里是「待审批」，WBS 管理员确认后执行人可见。</p>
+      {% elif next_action == 'start_dev' %}
+      <label class="do-label">开发启动说明</label>
+      <textarea class="do-textarea" name="dev_start_note" placeholder="如：分支 feature/NB2-jig，参与人，计划节点">{{ row['dev_start_note'] }}</textarea>
+      {% elif next_action == 'self_test' %}
+      <label class="do-label">自测结论 *（对照方案里的自测点逐条说明）</label>
+      <textarea class="do-textarea" name="self_test_note" required>{{ row['self_test_note'] }}</textarea>
+      {% elif next_action == 'code_review' %}
+      <label class="do-label">上库审查记录 *（分支 / commit / 审查人）</label>
+      <textarea class="do-textarea" name="code_review_note" style="min-height:64px" required>{{ row['code_review_note'] }}</textarea>
+      {% elif next_action == 'build' %}
+      <label class="do-label">构建号 *</label><input class="do-input" name="build_no" value="{{ row['build_no'] }}" required placeholder="如 V1.2.3-build12">
+      {% elif next_action == 'smoke' %}
+      <label class="do-label">冒烟结论 *</label><textarea class="do-textarea" name="smoke_note" style="min-height:64px" required>{{ row['smoke_note'] }}</textarea>
+      {% elif next_action == 'ready_test' %}
+      <div class="do-grid">
+        <div class="do-field"><label class="do-label">已排版本</label><input class="do-input" readonly value="{{ (row['version_product'] or '') ~ (' · ' if row['version_product'] and row['version_no'] else '') ~ (row['version_no'] or '未排期') }}"></div>
+        <div class="do-field do-span2"><label class="do-label">转测说明</label><textarea class="do-textarea" name="ready_test_note" style="min-height:52px" placeholder="如：冒烟通过，准备发起转测；遗留低优先级问题 2 个">{{ row['ready_test_note'] }}</textarea></div>
+      </div>
+      {% endif %}
+      {% include 'do_approval_box.html' %}
+      <div class="do-actions"><button class="do-btn primary" type="submit">提交审批，推进到「{{ ADVANCE[next_action][1] }}」</button></div>
+    </form>
+  </div>
+  {% endif %}
+{% endif %}
