@@ -3345,12 +3345,10 @@ if __name__ == '__main__':
         # v12.4.5 插件表一致性校验：登记 vs 实际建表（冲突/未登记告警打印到启动日志）
         try:
             _warns, _infos = plugin_system.check_plugin_tables_integrity()
+            # 只在启动台打印真正会影响业务的告警；“未登记提示”留给 --selfcheck 诊断，
+            # 否则平台内核表会逐张刷屏，普通用户会误以为启动出错。
             for w in _warns:
                 print(f'[插件表校验·警告] {w}')
-            for i in _infos:
-                print(f'[插件表校验·提示] {i}')
-            if not _warns and not _infos:
-                print('[插件表校验] 全部插件表与登记一致')
         except Exception as e:
             print(f'[插件表校验] 执行异常（不影响启动）: {e}')
     host, port, debug, https_mode = get_config()

@@ -970,7 +970,7 @@ def register_uploaded_plugin(plugin_id, manifest, blueprint=None):
 # ============================================================
 
 # 存量（v12.4.5 之前已存在）平台业务表前缀——白名单豁免，不提示未登记
-_LEGACY_TABLE_PREFIXES = ('wbs_', 'reqcollect_', 'test_', 'ai_', 'production_', 'bug_',
+_LEGACY_TABLE_PREFIXES = ('wf_', 'wbs_', 'reqcollect_', 'test_', 'ai_', 'production_', 'bug_',
                           'delivery_', 'device_', 'gantt_', 'material_', 'ota_', 'tech_',
                           'version_', 'approval_', 'bom_', 'contract_', 'defect_', 'dev_',
                           'milestone_', 'quality_', 'requirement_', 'requisition_', 'revenue_',
@@ -1249,18 +1249,35 @@ def ensure_external_plugin_tables():
                 report.append(f'{pid}: 路由导入失败 {e}')
                 continue
             fn = getattr(target, 'ensure_schema', None)
+            pdb = os.path.join(_app_dir(), 'data', pid + '.db')
+            before = 0
+            if os.path.isfile(pdb):
+                try:
+                    con = sqlite3.connect(pdb, timeout=3.0)
+                    before = len(con.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'").fetchall())
+                    con.close()
+                except Exception:
+                    before = 0
             if not callable(fn):
-                report.append(f'{pid}: 缺 ensure_schema（跳过建表）')
+                # 内置/自带建表的插件没有 ensure_schema 是正常情况；
+                # 只有刚从种子库恢复却仍无建表入口时才值得提示。
+                if restored:
+                    report.append(f'{pid}: 已恢复种子库，但缺 ensure_schema，请打开插件页触发建表')
                 continue
             fn()
-            n = 0
-            pdb = os.path.join(_app_dir(), 'data', pid + '.db')
+            n = before
             if os.path.isfile(pdb):
-                con = sqlite3.connect(pdb, timeout=3.0)
-                n = len(con.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table'").fetchall())
-                con.close()
-            report.append(f'{pid}: 表就绪（{n} 张）' + (f'，{note}' if restored else ''))
+                try:
+                    con = sqlite3.connect(pdb, timeout=3.0)
+                    n = len(con.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'").fetchall())
+                    con.close()
+                except Exception:
+                    pass
+            # 只在真正发生恢复/补表时上报，正常启动不再逐插件刷“表就绪”。
+            if restored or before == 0:
+                report.append(f'{pid}: 表就绪（{n} 张）' + (f'，{note}' if restored else ''))
         except Exception as e:
             report.append(f'{pid}: 自愈失败 {e}')
     return report

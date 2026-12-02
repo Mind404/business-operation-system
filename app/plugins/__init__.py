@@ -34,8 +34,12 @@ def discover_plugins():
 def load_plugins(app):
     """加载所有插件：注册 blueprint + 返回 manifest 列表供 plugin_system 登记。"""
     loaded = []
+    names = []
     for name, mod in discover_plugins():
         app.register_blueprint(mod.blueprint)
         loaded.append(mod.manifest)
-        print(f'[插件加载] 已注册: {mod.manifest.get("name", name)} ({name})')
+        names.append(f'{mod.manifest.get("name", name)}({name})')
+    if names:
+        # 正常启动合并成一行；只有插件导入失败才单独报警。
+        print('[插件加载] 已注册 %d 个插件：%s' % (len(names), '、'.join(names)))
     return loaded

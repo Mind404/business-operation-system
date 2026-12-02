@@ -4,7 +4,7 @@
 用法（在仓库 app 目录）：
     python tools/build_portable.py \
       --base /path/业务系统v17.0.0.0 \
-      --version 17.1.1.0 \
+      --version 17.1.1.1 \
       --out /path/dist \
       --demo-src /path/演示库目录
 
@@ -83,11 +83,14 @@ powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $
 echo 已停止。
 timeout /t 2 /nobreak >nul
 """
+    # 注意：.bat 必须保存为“无 BOM 的 UTF-8 + CRLF”。
+    # 带 BOM 时 cmd 会把 BOM 当成命令的一部分，首行 @echo off 失效，
+    # 结果是双击启动后每条命令都被回显，控制台刷满 C:\...\> 前缀。
     for name in ('start.bat', '启动系统.bat'):
-        with open(os.path.join(root, name), 'w', encoding='utf-8-sig', newline='\r\n') as f:
+        with open(os.path.join(root, name), 'w', encoding='utf-8', newline='\r\n') as f:
             f.write(start)
     for name in ('stop.bat', '停止系统.bat'):
-        with open(os.path.join(root, name), 'w', encoding='utf-8-sig', newline='\r\n') as f:
+        with open(os.path.join(root, name), 'w', encoding='utf-8', newline='\r\n') as f:
             f.write(stop)
 
 
@@ -106,7 +109,8 @@ def readme(version, demo):
         '3. 需求详情不再手动「开始交付」「提交需求人确认」：版本进入开发/测试、部门测试完成批次、版本发布自动回写。',
         '4. 需求评审与方案锁定接入统一审批门禁；审批在后台，业务页面只保留提交与进度。',
         '5. 部门测试只从「已转测版本」开始，发布决策留在版本规划；WBS 承载构建、冒烟、转测准备。',
-        '6. 纯净包不含数据库与密钥，首次启动自动建库并生成实例独立随机密钥。',
+        '6. 启动台已收口：双击不再回显命令，不再逐张表提示；只保留访问地址、备份结果和停止方式。',
+        '7. 纯净包不含数据库与密钥，首次启动自动建库并生成实例独立随机密钥。',
         '',
         '【数据】%s' % ('含脱敏演示数据，可直接登录体验。' if demo else
                           '首次启动自动创建空库，不携带任何演示账号或业务数据。'),
