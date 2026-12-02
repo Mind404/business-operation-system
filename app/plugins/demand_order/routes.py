@@ -21,6 +21,8 @@ from flask import (Response, abort, flash, redirect, render_template,
                    request, session, url_for)
 
 from plugin_system import create_plugin_table, get_db, get_plugin_db, log_operation
+from demand_status import (ACTIVE_STATUSES, CLOSE_SOURCE_LABELS, CLOSE_SOURCE_MANUAL,
+                           CLOSE_SOURCE_REVIEW, STATUS_CLOSED, STATUS_FLOW, STATUS_NEW)
 
 from plugins.base import make_blueprint
 
@@ -42,15 +44,10 @@ LEVELS = [('L1', 'L1 模块内', '资源组自决议'),
           ('L3', 'L3 项目组', '组织专项会议')]
 LEVEL_MAP = {k: (label, decider) for k, label, decider in LEVELS}
 
-# 状态机：流程图上的节点名，一步都不多
-STATUS_NEW = '待评审'
+# 状态机：流程图上的节点名，一步都不多；共享契约见 app/demand_status.py
 # v16.0.6.0 顺序修订：评审出正式单 → 优先级最终确认 → 方案锁定 → 任务分解（落 WBS）
 #                → 研发 → 转测 → 转测结论 → 需求方验收确认 → 入库
-STATUS_FLOW = ['待评审', '待优先级确认', '待方案锁定', '方案已锁定', '任务分解中', '开发中',
-               '自测完成', '上库审查', '已构建', '冒烟通过', '待转测',
-               '转测中', '待验收确认', '验收通过', '已入库', '已出库']
-STATUS_CLOSED = '已关闭'
-ACTIVE_STATUSES = STATUS_FLOW[:STATUS_FLOW.index('验收通过') + 1]
+
 
 # 每一步推进动作：key → (按钮名, 目标状态, 允许的角色/负责人约束)
 ADVANCE = {
@@ -133,6 +130,7 @@ DDL = [
         out_at TEXT DEFAULT '',
         version_product TEXT DEFAULT '',
         close_reason TEXT DEFAULT '',
+        close_source TEXT DEFAULT '',
         created_by TEXT DEFAULT '',
         created_at TEXT,
         updated_at TEXT)'''),
@@ -218,7 +216,8 @@ _NEW_COLUMNS = {
                ('out_destination', "TEXT DEFAULT ''"),
                ('out_note', "TEXT DEFAULT ''"),
                ('out_at', "TEXT DEFAULT ''"),
-               ('version_product', "TEXT DEFAULT ''")],
+               ('version_product', "TEXT DEFAULT ''"),
+               ('close_source', "TEXT DEFAULT ''")],
     L_SCHEMES: [('test_scope', "TEXT DEFAULT ''"),
                 ('test_plan_note', "TEXT DEFAULT ''")],
     L_TRANSFERS: [('superseded', 'INTEGER DEFAULT 0')],
@@ -238,6 +237,12 @@ def _migrate_columns():
             for name, ddl in cols:
                 if name not in have:
                     con.execute('ALTER TABLE %s ADD COLUMN %s %s' % (table, name, ddl))
+        # 旧库回填：评审驳回是唯一能确定来源的历史关闭；版本池和人工关闭保持空值，
+        # 版本规划侧用 version_plan_pool.state 兜底识别“显式不做”。
+        table = _T.get(L_ORDERS) or L_ORDERS
+        con.execute("UPDATE %s SET close_source=? WHERE status=? AND review_result='rejected' "
+                    "AND COALESCE(close_source,'')=''" % table,
+                    (CLOSE_SOURCE_REVIEW, STATUS_CLOSED))
         con.commit()
     except Exception:
         pass
@@ -818,7 +823,9 @@ def detail(order_id):
                            wbs_tasks=_wbs_task_list(row), wbs_projects=_wbs_project_list(),
                            can_accept=can_accept,
                            products=_product_options(),
-                           can_close=(_is_admin() or _same_user(_me(), row['owner'])))
+                           close_source_labels=CLOSE_SOURCE_LABELS,
+                           can_close=(not (row['version_no'] or '').strip()
+                                       and (_is_admin() or _same_user(_me(), row['owner']))))
 
 
 # ---------------------------------------------------------------- 编辑（分区块、分权限）
@@ -898,8 +905,9 @@ def review(order_id):
             flash('判「不做」必须填写评审结论（不做的原因），已拦截', 'error')
             return redirect(url_for('demand_order.detail', order_id=order_id))
         db.execute('UPDATE %s SET status=?, review_result=?, review_note=?, review_mode=?, reviewed_by=?, '
-                   'reviewed_at=?, updated_at=? WHERE id=?' % _t(L_ORDERS),
-                   (STATUS_CLOSED, 'rejected', note, mode, _my_name(), _now(), _now(), order_id))
+                   'reviewed_at=?, close_reason=?, close_source=?, updated_at=? WHERE id=?' % _t(L_ORDERS),
+                   (STATUS_CLOSED, 'rejected', note, mode, _my_name(), _now(), note,
+                    CLOSE_SOURCE_REVIEW, _now(), order_id))
         db.commit()
         _tl(order_id, '评审结论：不做', note)
         log_operation('demand_order', 'review', '需求 #%s 评审驳回' % order_id, operator=_my_name())
@@ -910,8 +918,10 @@ def review(order_id):
         flash('评审通过必须指定牵头人（后续方案与开发由他负责）', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='overview'))
     db.execute('UPDATE %s SET no=?, status=?, review_result=?, review_note=?, review_mode=?, level=?, '
-               'owner=?, reviewed_by=?, reviewed_at=?, updated_at=? WHERE id=?' % _t(L_ORDERS),
-               (no, '待优先级确认', 'passed', note, mode, level, owner, _my_name(), _now(), _now(), order_id))
+               'owner=?, reviewed_by=?, reviewed_at=?, close_reason=?, close_source=?, updated_at=? WHERE id=?'
+               % _t(L_ORDERS),
+               (no, '待优先级确认', 'passed', note, mode, level, owner, _my_name(), _now(), '',
+                '', _now(), order_id))
     db.commit()
     _tl(order_id, '评审结论：要做', '评审方式：%s；生成工单号 %s；牵头人 %s%s'
         % (mode, no, _display_name(owner), ('；初判方案等级 %s' % level) if level else ''))
@@ -1135,13 +1145,19 @@ def close(order_id):
     if row['status'] == STATUS_CLOSED:
         flash('工单已关闭', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id))
+    version_no = (row['version_no'] or '').strip()
+    if version_no:
+        flash('工单已排入版本「%s / %s」，不能直接关闭。请先到版本规划把需求移出版本，'
+              '或在需求池标记不做' % (row['version_product'] or '未记录产品', version_no), 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id))
     reason = _form('close_reason')
     if not reason:
         flash('请填写关闭原因', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id))
     db = get_db()
-    db.execute('UPDATE %s SET status=?, close_reason=?, updated_at=? WHERE id=?' % _t(L_ORDERS),
-               (STATUS_CLOSED, reason, _now(), order_id))
+    db.execute('UPDATE %s SET status=?, close_reason=?, close_source=?, updated_at=? WHERE id=?'
+               % _t(L_ORDERS),
+               (STATUS_CLOSED, reason, CLOSE_SOURCE_MANUAL, _now(), order_id))
     db.commit()
     _tl(order_id, '关闭', reason)
     log_operation('demand_order', 'close', '工单 %s 关闭：%s' % (row['no'] or order_id, reason), operator=_my_name())

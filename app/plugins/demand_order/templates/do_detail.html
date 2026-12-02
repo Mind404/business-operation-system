@@ -13,20 +13,24 @@
         <span class="do-pill s-{{ row['status'] }}" style="margin-left:8px">{{ row['status'] }}</span>
       </p>
     </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
       {% if row['status'] == '待评审' %}<span class="do-btn ghost" style="cursor:default">等评审</span>{% endif %}
       {% if row['status'] != STATUS_CLOSED and can_close %}
       <button class="do-btn danger" type="button" onclick="document.getElementById('closeBox').style.display='block'">关闭工单</button>
+      {% elif row['status'] != STATUS_CLOSED and row['version_no'] %}
+      <span class="do-muted" style="font-size:12px">已排期，需先在版本规划移出版本</span>
       {% endif %}
     </div>
   </div>
 
+  {% if can_close %}
   <div id="closeBox" class="do-card" style="display:none;border-color:#fecaca">
     <form method="post" action="{{ url_for('demand_order.close', order_id=row['id']) }}" style="display:flex;gap:8px;align-items:center">
       <input class="do-input" name="close_reason" placeholder="填写关闭原因（必填）" required>
       <button class="do-btn danger" type="submit">确认关闭</button>
     </form>
   </div>
+  {% endif %}
 
   <div class="do-kv" style="background:#fff;border:1px solid #e8edf5;border-radius:12px;padding:14px 20px;margin-bottom:14px">
     <div>优先级<b><span class="do-pill p-{{ row['priority'] }}">{{ row['priority'] }}</span></b></div>
@@ -37,6 +41,9 @@
     <div>承诺完成<b>{{ row['complete_date'] or '—' }}</b></div>
     <div>版本<b>{% if row['version_product'] %}{{ row['version_product'] }} · {% endif %}{{ row['version_no'] or '—' }}</b></div>
     <div>评审结论<b>{% if row['review_result'] == 'passed' %}要做（通过）{% elif row['review_result'] == 'rejected' %}不做（关闭）{% else %}—{% endif %}</b></div>
+    {% if row['status'] == STATUS_CLOSED and row['close_source'] %}
+    <div>关闭来源<b>{{ close_source_labels.get(row['close_source'], row['close_source']) }}</b></div>
+    {% endif %}
     <div>创建<b>{{ row['created_by'] or '—' }} · {{ row['created_at'] or '' }}</b></div>
   </div>
 

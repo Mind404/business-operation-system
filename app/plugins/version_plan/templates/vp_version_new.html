@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+{% block title %}新建版本 · 版本规划管理{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('version_plan.vp_css') }}">
+<div class="vp-page-head">
+  <div>
+    <h1>＋ 新建版本</h1>
+    <p>先选产品，再选这个版本要纳入的需求。默认至少纳入 1 条；只占版本号时走「仅创建空版本」。</p>
+  </div>
+  <div class="vp-head-actions">
+    <a class="vp-btn" href="{{ url_for('version_plan.versions') }}">← 返回版本与排期</a>
+  </div>
+</div>
+
+{% set active = 'versions' %}
+{% include 'vp_nav.html' with context %}
+
+<div class="vp-card">
+  <div class="vp-card-hd">
+    <h3 style="margin:0">① 选择产品</h3>
+    <span class="vp-muted">切换产品会重新加载该产品的候选需求</span>
+  </div>
+  <form method="get" action="{{ url_for('version_plan.version_new') }}" class="vp-toolbar" style="margin:0">
+    <select class="vp-select" name="product" style="max-width:320px" onchange="this.form.submit()">
+      {% for p in products %}<option value="{{ p['code'] }}" {{ 'selected' if product_code == p['code'] }}>{{ p['name'] }}（{{ p['code'] }} · {{ p['owner'] or '无负责人' }}）</option>{% endfor %}
+    </select>
+    <noscript><button class="vp-btn" type="submit">加载候选需求</button></noscript>
+  </form>
+</div>
+
+<form method="post" action="{{ url_for('version_plan.version_new') }}" id="newVersionForm"
+      onsubmit="return checkNewVersionRisk(this)">
+  <input type="hidden" name="product_code" value="{{ product_code }}">
+
+  <div class="vp-card">
+    <div class="vp-card-hd">
+      <h3 style="margin:0">② 版本信息</h3>
+      <span class="vp-muted">版本号按产品内唯一校验</span>
+    </div>
+    <div class="vp-row3">
+      <div class="vp-field">
+        <label class="vp-label">所属产品</label>
+        <input class="vp-input" value="{% for p in products %}{% if p['code'] == product_code %}{{ p['name'] }}（{{ p['code'] }}）{% endif %}{% endfor %}" readonly>
+      </div>
+      <div class="vp-field">
+        <label class="vp-label">版本号 <span class="vp-req">*</span></label>
+        <input class="vp-input" name="version_no" required placeholder="如 3.4.0">
+      </div>
+      <div class="vp-field">
+        <label class="vp-label">版本类型</label>
+        <select class="vp-select" name="vtype">
+          {% for t in VERSION_TYPE %}<option value="{{ t }}">{{ t }}</option>{% endfor %}
+        </select>
+      </div>
+    </div>
+    <div class="vp-row3">
+      <div class="vp-field"><label class="vp-label">基线版本</label><input class="vp-input" name="base_version_no" placeholder="如 3.3.0"></div>
+      <div class="vp-field"><label class="vp-label">需求冻结日</label><input class="vp-input" type="date" name="freeze_date"></div>
+      <div class="vp-field"><label class="vp-label">提测日</label><input class="vp-input" type="date" name="test_date"></div>
+    </div>
+    <div class="vp-row2">
+      <div class="vp-field"><label class="vp-label">计划发布日</label><input class="vp-input" type="date" name="release_date"></div>
+      <div class="vp-field vp-new-hint">
+        <div>正常候选 {{ normal_count }} 条，补排期风险 {{ risk_count }} 条。</div>
+        <div class="vp-muted">候选口径：同产品、未排期、已过评审并确认优先级、资料齐全。</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="vp-card">
+    <div class="vp-card-hd">
+      <h3 style="margin:0">③ 纳入需求</h3>
+      <span class="vp-muted">已勾选的需求会随版本一起写入，失败项会逐条返回</span>
+    </div>
+
+    {% if normal %}
+    <div class="vp-candidate-title">
+      <b>正常候选</b>
+      <label class="vp-check-line"><input type="checkbox" onclick="document.querySelectorAll('.normal-checkbox').forEach(c=>c.checked=this.checked)"> 全选正常候选</label>
+    </div>
+    <div class="vp-table-wrap vp-new-table-wrap">
+      <table class="vp-table vp-table-new">
+        <thead><tr>
+          <th style="width:38px"></th><th style="width:112px">工单</th><th>需求</th>
+          <th style="width:110px">状态</th><th style="width:64px">优先级</th><th style="width:128px">资料</th>
+        </tr></thead>
+        <tbody>
+        {% for d in normal %}
+          <tr>
+            <td><input class="normal-checkbox" type="checkbox" name="order_ids" value="{{ d['id'] }}" {{ 'disabled' if d.get('missing') else '' }}></td>
+            <td><span class="vp-code">{{ d['no'] or ('#' ~ d['id']) }}</span></td>
+            <td><b>{{ d['title'] }}</b><div class="vp-muted">{{ d['customer_name'] or d['source_ref'] or d['source'] or '-' }} · {{ d['demand_type'] or '未分类' }}</div></td>
+            <td><span class="vp-tag">{{ d['status'] }}</span></td>
+            <td>{{ d['priority'] or '中' }}</td>
+            <td>{% if d.get('missing') %}<span class="vp-missing">缺 {{ d['missing']|join('、') }}</span>{% else %}<span class="vp-ok">✓ 齐全</span>{% endif %}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="vp-empty" style="padding:18px">当前产品没有正常候选需求。先到「需求工单」完成评审和优先级确认，或在需求池补资料。</div>
+    {% endif %}
+
+    {% if risk %}
+    <div class="vp-risk-box">
+      <div class="vp-risk-title">⚠ 补排期风险项（{{ risk_count }} 条）</div>
+      <p class="vp-muted" style="margin:0 0 10px">这些需求已经进入开发或已验收，但还没有版本号。纳入新版本属于补排期，可能造成版本构成与发布说明不一致，必须显式确认。</p>
+      <div class="vp-table-wrap vp-new-table-wrap">
+        <table class="vp-table vp-table-new">
+          <thead><tr>
+            <th style="width:38px"></th><th style="width:112px">工单</th><th>需求</th>
+            <th style="width:110px">状态</th><th style="width:64px">优先级</th><th style="width:128px">资料</th>
+          </tr></thead>
+          <tbody>
+          {% for d in risk %}
+            <tr>
+              <td><input class="risk-checkbox" type="checkbox" name="order_ids" value="{{ d['id'] }}" {{ 'disabled' if d.get('missing') else '' }}></td>
+              <td><span class="vp-code">{{ d['no'] or ('#' ~ d['id']) }}</span></td>
+              <td><b>{{ d['title'] }}</b><div class="vp-muted">{{ d['customer_name'] or d['source_ref'] or d['source'] or '-' }} · {{ d['demand_type'] or '未分类' }}</div></td>
+              <td><span class="vp-tag t-hold">{{ d['status'] }}</span> <span class="vp-tag t-no">补排期</span></td>
+              <td>{{ d['priority'] or '中' }}</td>
+              <td>{% if d.get('missing') %}<span class="vp-missing">缺 {{ d['missing']|join('、') }}</span>{% else %}<span class="vp-ok">✓ 齐全</span>{% endif %}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <label class="vp-check-line vp-risk-ack">
+        <input type="checkbox" name="risk_ack" value="1" id="riskAck">
+        我确认补排期风险：这些需求已进入开发/验收，纳入当前版本仅用于补记版本归属，不代表它们重新排期。
+      </label>
+    </div>
+    {% endif %}
+
+    {% if not normal and not risk %}
+    <div class="vp-note" style="margin-top:12px">这个产品目前没有可纳入的需求。可以回需求池先处理待过滤/规划池，或使用「仅创建空版本」先占版本号。</div>
+    {% endif %}
+  </div>
+
+  <div class="vp-card">
+    <div class="vp-toolbar" style="margin:0">
+      <button class="vp-btn vp-btn-primary" type="submit" name="create_mode" value="with_demands">创建并纳入所选需求</button>
+      <button class="vp-btn" type="submit" name="create_mode" value="empty" onclick="return prepareEmptyVersion(this.form)">仅创建空版本</button>
+      <span class="vp-muted">默认至少选 1 条；空版本用于先占版本号，后续可在版本详情继续纳入。</span>
+    </div>
+  </div>
+</form>
+
+<script>
+function prepareEmptyVersion(form) {
+  // 明确走空版本：清掉已勾选需求，避免把“已选但忽略”误当成纳入。
+  form.querySelectorAll('input[name="order_ids"]').forEach(function (c) { c.checked = false; });
+  var ack = document.getElementById('riskAck');
+  if (ack) ack.checked = false;
+  return true;
+}
+function checkNewVersionRisk(form) {
+  var risks = document.querySelectorAll('.risk-checkbox:checked');
+  var ack = document.getElementById('riskAck');
+  if (risks.length && ack && !ack.checked) {
+    alert('已勾选补排期风险需求，请先勾选「我确认补排期风险」。');
+    return false;
+  }
+  return true;
+}
+</script>
+{% endblock %}

@@ -19,6 +19,9 @@ from flask import (Response, flash, redirect, render_template, request, session,
 
 from plugin_system import create_plugin_table, get_db, get_plugin_db
 from plugins.base import make_blueprint
+from demand_status import (CLOSE_SOURCE_LABELS, CLOSE_SOURCE_VERSION, DONE_STATUSES,
+                           NORMAL_PLANNABLE_STATUSES, OPEN_STATUSES, PLANNABLE_STATUSES,
+                           RISK_PLANNABLE_STATUSES)
 
 blueprint = make_blueprint('version_plan', __name__)
 
@@ -50,12 +53,14 @@ STATUS_TAG = {'规划中': 't-plan', '已冻结': 't-hold', '开发中': 't-pool
               '测试中': 't-wait', '已发布': 't-done', '已归档': 't-no'}
 
 # 需求工单状态（跨库展示用，按工单插件的状态机）
-ORDER_OPEN = ['待评审', '待优先级确认', '待方案锁定', '方案已锁定', '任务分解中', '开发中',
-              '自测完成', '上库审查', '已构建', '冒烟通过', '待转测', '转测中', '待验收确认']
-ORDER_DONE = ['验收通过', '已入库', '已出库']
+# 清单统一来自 app/demand_status.py，本插件不再手抄一份。
+ORDER_OPEN = list(OPEN_STATUSES)
+ORDER_DONE = list(DONE_STATUSES)
 # 可排期：已过评审、优先级已确认、尚未出库；待评审/待优先级确认不在这里放行。
-ORDER_PLANNABLE = ['待方案锁定', '方案已锁定', '任务分解中', '开发中', '自测完成', '上库审查',
-                   '已构建', '冒烟通过', '待转测', '转测中', '待验收确认'] + ORDER_DONE
+# 开发中及以后没有版本号的历史数据，也允许纳入，但页面标「补排期风险」并需显式确认。
+ORDER_PLANNABLE = list(PLANNABLE_STATUSES)
+ORDER_NORMAL = list(NORMAL_PLANNABLE_STATUSES)
+ORDER_RISK = list(RISK_PLANNABLE_STATUSES)
 
 DDL = [
     (L_PRODUCTS, '''CREATE TABLE IF NOT EXISTS version_plan_products (
@@ -236,7 +241,7 @@ def _orders(where='', params=()):
     try:
         sql = ('SELECT id, no, title, status, priority, version_no, version_product, product_code, '
                'customer_name, demand_type, owner, expected_date, complete_date, created_at, level, '
-               'source, source_ref, description, acceptance, close_reason '
+               'source, source_ref, description, acceptance, close_reason, close_source '
                'FROM demand_order_orders %s' % where)
         return [dict(r) for r in con.execute(sql, params).fetchall()]
     except Exception:
@@ -268,6 +273,24 @@ def _unplanned(product_code=None, limit=0):
     return rows[:limit] if limit else rows
 
 
+def _orders_by_ids(ids):
+    """按 id 批量取工单；只用于建版本/纳入版本前的风险与权限校验。"""
+    ids = [int(x) for x in (ids or []) if str(x).strip()]
+    if not ids:
+        return []
+    marks = ','.join('?' * len(ids))
+    return _orders('WHERE id IN (%s)' % marks, tuple(ids))
+
+
+def _version_candidates(product_code):
+    """新建版本/版本详情共用候选清单，带资料缺失和补排期风险标记。"""
+    rows = _unplanned(product_code)
+    for d in rows:
+        d['missing'] = _demand_gate(d)
+        d['risk'] = (d.get('status') or '') in ORDER_RISK
+    return rows
+
+
 def _plan_map():
     try:
         return {r['order_id']: dict(r) for r in get_db().execute(
@@ -287,10 +310,13 @@ def _plan_excluded_ids():
 
 def _plan_state(order, record=None):
     record = record or {}
-    if (order.get('status') or '') == '已关闭' or record.get('state') == '不做':
+    if record.get('state') == '不做' or (order.get('close_source') or '') == CLOSE_SOURCE_VERSION:
         return '不做'
     if record.get('state') == '挂起':
         return '挂起'
+    # 评审驳回、人工关闭不是版本规划决策，不再混进「不做」。
+    if (order.get('status') or '') == '已关闭':
+        return ''
     if (order.get('version_no') or '').strip():
         return '已排期'
     if (order.get('status') or '') in ('待评审', '待优先级确认'):
@@ -340,13 +366,14 @@ def _upsert_pool(order_id, product_code, state, note='', prior_status=''):
     db.commit()
 
 
-def _set_order_closed(order_id, reason):
+def _set_order_closed(order_id, reason, source=CLOSE_SOURCE_VERSION):
     con = _orders_db()
     if con is None:
         return False
     try:
-        con.execute('UPDATE demand_order_orders SET status=?, close_reason=?, updated_at=? WHERE id=?',
-                    ('已关闭', reason or '', _now(), order_id))
+        con.execute('UPDATE demand_order_orders SET status=?, close_reason=?, close_source=?, updated_at=? '
+                    'WHERE id=?',
+                    ('已关闭', reason or '', source or CLOSE_SOURCE_VERSION, _now(), order_id))
         con.commit()
         return True
     except Exception:
@@ -364,8 +391,9 @@ def _set_order_status(order_id, status):
     if con is None:
         return False
     try:
-        con.execute('UPDATE demand_order_orders SET status=?, close_reason=?, updated_at=? WHERE id=?',
-                    (status, '', _now(), order_id))
+        con.execute('UPDATE demand_order_orders SET status=?, close_reason=?, close_source=?, updated_at=? '
+                    'WHERE id=?',
+                    (status, '', '', _now(), order_id))
         con.commit()
         return True
     except Exception:
@@ -505,6 +533,7 @@ def _pool_orders(product='', keyword='', state=''):
         o['plan_state'] = st
         o['plan_note'] = (plan or {}).get('note') or ''
         o['plan_prior'] = (plan or {}).get('prior_status') or ''
+        o['plan_source'] = o.get('close_source') or ('version_plan_drop' if (plan or {}).get('state') == '不做' else '')
         o['missing'] = _demand_gate(o)
         o['versions'] = _version_options(op) if st == '规划池' else []
         rows.append(o)
@@ -542,6 +571,7 @@ def pool():
                            products=_owned_products() if not _is_admin() else _products(),
                            PLAN_STATES=PLAN_STATES, PLAN_STATE_TAG=PLAN_STATE_TAG,
                            PRIORITIES=['紧急', '高', '中', '低'],
+                           close_source_labels=CLOSE_SOURCE_LABELS,
                            is_admin=_is_admin(), can_manage=_owned_products())
 
 
@@ -634,7 +664,7 @@ def pool_drop(order_id):
     prior = o.get('status') or ''
     if prior == '已关闭':
         prior = (_pool_record(order_id) or {}).get('prior_status') or ''
-    if not _set_order_closed(order_id, note):
+    if not _set_order_closed(order_id, note, CLOSE_SOURCE_VERSION):
         flash('标记不做失败：写需求工单库失败', 'error')
         return redirect(url_for('version_plan.pool', state='规划池', product=o.get('product_code') or ''))
     _upsert_pool(order_id, o.get('product_code') or '', '不做', note, prior)
@@ -658,6 +688,13 @@ def pool_resume(order_id):
         prior = (rec.get('prior_status') or '').strip()
         if not prior:
             flash('这条需求不是从版本规划标记不做的，不能在这里恢复；请到需求工单重新评审', 'error')
+            return redirect(url_for('version_plan.pool', state='不做', product=o.get('product_code') or ''))
+        # 新数据必须带 version_plan_drop；历史显式记录没有 close_source，按 pool.state 兼容；
+        # 评审驳回/人工关闭绝不在这里恢复。
+        source = (o.get('close_source') or '').strip()
+        if source and source != CLOSE_SOURCE_VERSION:
+            flash('这条需求的关闭来源是「%s」，不是版本规划不做，不能在这里恢复'
+                  % CLOSE_SOURCE_LABELS.get(source, source), 'error')
             return redirect(url_for('version_plan.pool', state='不做', product=o.get('product_code') or ''))
         if not _set_order_status(order_id, prior):
             flash('恢复失败：写需求工单库失败', 'error')
@@ -698,18 +735,85 @@ def versions():
                            STATUS_TAG=STATUS_TAG, VERSION_TYPE=VERSION_TYPE)
 
 
-@blueprint.route('/version_plan/versions/new', methods=['POST'])
+def _parse_order_ids():
+    ids = request.form.getlist('order_ids')
+    if not ids:
+        one = request.form.get('order_id', type=int)
+        ids = [str(one)] if one else []
+    try:
+        return sorted({int(x) for x in ids if str(x).strip()})
+    except Exception:
+        return None
+
+
+def _attach_demand_to_version(v, oid, risk_ack=False):
+    """版本详情、新建版本、需求池排期共用的一套准入和写入。
+
+    返回 (ok, error, order)。跨库不能保证整体事务，调用方负责逐条汇总失败。
+    """
+    no = (v.get('version_no') or '').strip()
+    vp = (v.get('product_code') or '').strip()
+    cur = _orders('WHERE id=?', (oid,))
+    o = cur[0] if cur else None
+    if not o:
+        return False, '#%s 工单不存在' % oid, None
+    op = (o.get('product_code') or '').strip()
+    if op != vp:
+        return False, ('#%s %s 产品是「%s」，与本版本「%s」不一致'
+                       % (oid, o.get('no') or '', op or '未填', vp)), None
+    if (o.get('version_no') or '') == no and (o.get('version_product') or '') == vp:
+        return False, '#%s 已在当前版本，未重复加入' % oid, None
+    if (o.get('version_no') or '') and o.get('version_no') != no:
+        return False, ('#%s 已排在「%s / %s」，请先移出原版本'
+                       % (oid, o.get('version_product') or '未记录产品', o.get('version_no'))), None
+    status = (o.get('status') or '')
+    if status not in ORDER_PLANNABLE:
+        return False, ('#%s 当前状态「%s」还不能排期（需先过评审并确认优先级）'
+                       % (oid, status or '未知')), None
+    if status in ORDER_RISK and not risk_ack:
+        return False, ('#%s 已进入「%s」但还没有版本，属于补排期风险；请勾选「我确认补排期风险」后再纳入'
+                       % (oid, status)), None
+    pst = _plan_state(o, _pool_record(oid))
+    if pst in ('挂起', '不做'):
+        return False, '#%s 当前在需求池「%s」，请先在需求池恢复' % (oid, pst), None
+    missing = _demand_gate(o)
+    if missing:
+        return False, '#%s 资料不齐（%s），请先补全' % (oid, '、'.join(missing)), None
+    if not _set_order_version(oid, no, vp):
+        return False, '#%s 写入需求工单库失败' % oid, None
+    _order_timeline(oid, '版本规划纳入', '纳入 %s / %s' % (vp or '未填', no))
+    return True, '', o
+
+
+@blueprint.route('/version_plan/versions/new', methods=['GET', 'POST'])
 def version_new():
     _ensure()
+    owned = _owned_products()
+    if not owned:
+        flash('当前账号不是任何产品的负责人，不能新建版本；请让平台管理员在产品档案里把负责人设为你', 'error')
+        return redirect(url_for('version_plan.versions'))
+
+    if request.method == 'GET':
+        product_code = (request.args.get('product') or '').strip()
+        if product_code not in {p['code'] for p in owned}:
+            product_code = owned[0]['code']
+        candidates = _version_candidates(product_code)
+        normal = [d for d in candidates if not d.get('risk')]
+        risk = [d for d in candidates if d.get('risk')]
+        return render_template('vp_version_new.html', active='versions', products=owned,
+                               product_code=product_code, normal=normal, risk=risk,
+                               normal_count=len(normal), risk_count=len(risk),
+                               VERSION_TYPE=VERSION_TYPE)
+
     version_no = _form('version_no')
     product_code = _form('product_code')
     if not version_no:
         flash('版本号必填', 'error')
-        return redirect(url_for('version_plan.versions'))
+        return redirect(url_for('version_plan.version_new', product=product_code))
     if not product_code:
         flash('请选择所属产品', 'error')
-        return redirect(url_for('version_plan.versions'))
-    if not _can_manage_product(product_code):
+        return redirect(url_for('version_plan.version_new'))
+    if product_code not in {p['code'] for p in owned}:
         flash('你不是产品「%s」的负责人，不能在该产品下新建版本' % product_code, 'error')
         return redirect(url_for('version_plan.versions'))
     db = get_db()
@@ -717,14 +821,68 @@ def version_new():
                         % _t(L_VERSIONS), (version_no, product_code)).fetchone()
     if exists:
         flash('该产品下版本 %s 已存在' % version_no, 'error')
-        return redirect(url_for('version_plan.versions'))
+        return redirect(url_for('version_plan.version_new', product=product_code))
+
+    mode = _form('create_mode', 'with_demands')
+    ids = _parse_order_ids()
+    if ids is None:
+        flash('需求参数不合法，未创建版本', 'error')
+        return redirect(url_for('version_plan.version_new', product=product_code))
+    if mode == 'empty':
+        if ids:
+            flash('「仅创建空版本」模式不会纳入已勾选需求；如要纳入，请用「创建并纳入所选需求」', 'error')
+            return redirect(url_for('version_plan.version_new', product=product_code))
+    else:
+        mode = 'with_demands'
+        if not ids:
+            flash('默认新建版本至少要纳入 1 条需求；如果只想先占版本号，请点「仅创建空版本」', 'error')
+            return redirect(url_for('version_plan.version_new', product=product_code))
+
+    risk_ack = _form('risk_ack') == '1'
+    if mode == 'with_demands':
+        selected = _orders_by_ids(ids)
+        risk_rows = [o for o in selected if (o.get('status') or '') in ORDER_RISK]
+        if risk_rows and not risk_ack:
+            flash('所选需求里有 %d 条「已进入开发/已验收但未排期」的补排期风险项，'
+                  '请先勾选「我确认补排期风险」再提交' % len(risk_rows), 'error')
+            return redirect(url_for('version_plan.version_new', product=product_code))
+
     db.execute('INSERT INTO %s (version_no, product_code, vtype, base_version_no, freeze_date, test_date, '
                'release_date, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)' % _t(L_VERSIONS),
                (version_no, product_code, _form('vtype', '迭代'), _form('base_version_no'),
                 _form('freeze_date'), _form('test_date'), _form('release_date'), '规划中', _now(), _now()))
     db.commit()
-    _log('version', version_no, '新建版本', '产品 %s' % (product_code or '未填'))
-    flash('版本 %s 已创建，可以开始挂需求' % version_no, 'success')
+    v = _get_version(version_no, product_code)
+
+    if mode == 'empty':
+        _log('version', version_no, '新建版本', '产品 %s（空版本）' % (product_code or '未填'))
+        flash('空版本 %s 已创建；后续可在版本详情继续纳入需求' % version_no, 'success')
+        return redirect(url_for('version_plan.version_detail', no=version_no, product=product_code))
+
+    added, errors = [], []
+    for oid in ids:
+        ok, msg, o = _attach_demand_to_version(v, oid, risk_ack)
+        if ok:
+            added.append(o)
+        else:
+            errors.append(msg)
+
+    if not added:
+        # 所选需求全部未通过：不留下空壳版本，避免“建了版本却没需求”的幽灵数据。
+        db.execute('DELETE FROM %s WHERE id=?' % _t(L_VERSIONS), (v['id'],))
+        db.commit()
+        flash('版本未创建：所选需求都没有通过准入。%s' % '；'.join(errors), 'error')
+        return redirect(url_for('version_plan.version_new', product=product_code))
+
+    _log('version', version_no, '新建版本',
+         '产品 %s · 纳入 %d 条需求' % (product_code or '未填', len(added)))
+    _log('version', version_no, '需求纳入版本',
+         '新建版本并纳入工单 #%s · 产品 %s' % (','.join(str(x['id']) for x in added), product_code))
+    if errors:
+        flash('版本 %s 已创建并纳入 %d 条；未纳入 %d 条：%s'
+              % (version_no, len(added), len(errors), '；'.join(errors)), 'warning')
+    else:
+        flash('版本 %s 已创建并纳入 %d 条需求' % (version_no, len(added)), 'success')
     return redirect(url_for('version_plan.version_detail', no=version_no, product=product_code))
 
 
@@ -764,13 +922,13 @@ def version_detail(no):
         return redirect(url_for('version_plan.version_detail', no=no, product=product))
     demands = _orders_of_version(no, product)
     release = _release_of(no, product)
-    unplanned = _unplanned(product)
-    for d in unplanned:
-        d['missing'] = _demand_gate(d)
+    unplanned = _version_candidates(product)
+    risk_count = sum(1 for d in unplanned if d.get('risk'))
     return render_template('vp_version_detail.html', active='versions', v=v, demands=demands,
                            release=release, unplanned=unplanned, products=_product_map(),
                            STATUS_TAG=STATUS_TAG, VERSION_FLOW=VERSION_FLOW, VERSION_TYPE=VERSION_TYPE,
-                           ORDER_DONE=ORDER_DONE, is_admin=_is_admin(),
+                           ORDER_DONE=ORDER_DONE, risk_count=risk_count,
+                           is_admin=_is_admin(),
                            can_manage=_can_manage_version(v), today=_today())
 
 
@@ -787,55 +945,34 @@ def version_add_demand(no):
     if v['status'] != '规划中':
         flash('只有「规划中」的版本可以挂需求，当前：%s（需求构成已锁定）' % v['status'], 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
-    ids = request.form.getlist('order_ids')
-    if not ids:
-        one = request.form.get('order_id', type=int)
-        ids = [str(one)] if one else []
-    try:
-        ids = sorted({int(x) for x in ids if str(x).strip()})
-    except Exception:
+    ids = _parse_order_ids()
+    if ids is None:
         flash('需求参数不合法，未做任何修改', 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     if not ids:
         flash('请选择要纳入的需求', 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
 
-    vp = (v['product_code'] or '').strip()
+    risk_ack = _form('risk_ack') == '1'
+    selected = _orders_by_ids(ids)
+    risk_rows = [o for o in selected if (o.get('status') or '') in ORDER_RISK]
+    if risk_rows and not risk_ack:
+        flash('选中包含 %d 条补排期风险需求，请先勾选「我确认补排期风险」再纳入' % len(risk_rows), 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+
     added, errors = [], []
     for oid in ids:
-        cur = _orders("WHERE id=?", (oid,))
-        o = cur[0] if cur else None
-        if not o:
-            errors.append('#%s 工单不存在' % oid)
-            continue
-        op = (o['product_code'] or '').strip()
-        if op != vp:
-            errors.append('#%s %s 产品是「%s」，与本版本「%s」不一致' % (oid, o['no'] or '', op or '未填', vp))
-            continue
-        if (o['version_no'] or '') == no and (o['version_product'] or '') == vp:
-            errors.append('#%s 已在当前版本，未重复加入' % oid)
-            continue
-        if (o['version_no'] or '') and o['version_no'] != no:
-            errors.append('#%s 已排在「%s / %s」，请先移出原版本' % (oid, o['version_product'] or '未记录产品', o['version_no']))
-            continue
-        if (o['status'] or '') not in ORDER_PLANNABLE:
-            errors.append('#%s 当前状态「%s」还不能排期（需先过评审并确认优先级）' % (oid, o['status'] or '未知'))
-            continue
-        pst = _plan_state(o, _pool_record(oid))
-        if pst in ('挂起', '不做'):
-            errors.append('#%s 当前在需求池「%s」，请先在需求池恢复' % (oid, pst))
-            continue
-        missing = _demand_gate(o)
-        if missing:
-            errors.append('#%s 资料不齐（%s），请先补全' % (oid, '、'.join(missing)))
-            continue
-        if not _set_order_version(oid, no, vp):
-            errors.append('#%s 写入需求工单库失败' % oid)
-            continue
-        added.append(oid)
+        ok, msg, o = _attach_demand_to_version(v, oid, risk_ack)
+        if ok:
+            added.append(o)
+        else:
+            errors.append(msg)
     if added:
-        _log('version', no, '需求纳入版本', '工单 #%s · 产品 %s' % (','.join(str(x) for x in added), vp or '未填'))
-        flash('已纳入 %d 条需求%s' % (len(added), ('；未纳入 %d 条：%s' % (len(errors), '；'.join(errors))) if errors else ''), 'success')
+        _log('version', no, '需求纳入版本',
+             '工单 #%s · 产品 %s' % (','.join(str(x['id']) for x in added), v['product_code'] or '未填'))
+        flash('已纳入 %d 条需求%s'
+              % (len(added), ('；未纳入 %d 条：%s' % (len(errors), '；'.join(errors))) if errors else ''),
+              'success')
     else:
         flash('没有需求被纳入：%s' % '；'.join(errors), 'error')
     return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))

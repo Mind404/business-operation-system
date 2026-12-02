@@ -345,3 +345,22 @@
   .vp-meta-narrow2 { display: inline; color: #64748b; }
   .vp-table-pool td { padding-left: 8px; padding-right: 8px; }
 }
+
+/* ---------- v16.3.0.0 新建版本选需求 ---------- */
+.vp-new-entry { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.vp-new-entry h3 { margin: 0 0 4px; }
+.vp-new-entry p { margin: 0; }
+.vp-new-hint { display: flex; flex-direction: column; justify-content: flex-end; gap: 5px; padding-bottom: 2px; }
+.vp-candidate-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px 0 8px; font-size: 13px; color: var(--vp-ink); }
+.vp-check-line { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--vp-ink-2); cursor: pointer; }
+.vp-check-line input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--vp-blue); cursor: pointer; }
+.vp-risk-box { margin-top: 16px; padding: 13px 14px; border: 1px solid #f5d08a; background: #fffdf7; border-radius: 11px; }
+.vp-risk-title { font-size: 13px; font-weight: 650; color: #8a5a00; margin-bottom: 6px; }
+.vp-risk-ack { display: flex; align-items: flex-start; margin-top: 10px; color: #8a5a00; line-height: 1.55; }
+.vp-table-new { min-width: 720px; }
+.vp-new-table-wrap { max-height: 360px; }
+@media (max-width: 900px) {
+  .vp-new-entry { align-items: flex-start; }
+  .vp-table-new { min-width: 600px; }
+  .vp-candidate-title { align-items: flex-start; flex-direction: column; gap: 5px; }
+}

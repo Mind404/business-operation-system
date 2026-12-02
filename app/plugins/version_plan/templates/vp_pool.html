@@ -21,7 +21,7 @@
   <div class="vp-kpi"><div class="k-label">规划池</div><div class="k-num">{{ counts['规划池'] }}</div><div class="k-sub">已过评审、未排期</div></div>
   <div class="vp-kpi purple"><div class="k-label">已排期</div><div class="k-num">{{ counts['已排期'] }}</div><div class="k-sub">已挂到具体版本</div></div>
   <div class="vp-kpi green"><div class="k-label">挂起</div><div class="k-num">{{ counts['挂起'] }}</div><div class="k-sub">暂停，保留原因</div></div>
-  <div class="vp-kpi"><div class="k-label">不做</div><div class="k-num">{{ counts['不做'] }}</div><div class="k-sub">已关闭，可查原因</div></div>
+  <div class="vp-kpi"><div class="k-label">不做</div><div class="k-num">{{ counts['不做'] }}</div><div class="k-sub">版本规划显式不做，可恢复</div></div>
 </div>
 
 <form method="get" class="vp-toolbar">
@@ -49,7 +49,7 @@
 {% elif state == '挂起' %}
 <div class="vp-note">挂起的需求不进入版本候选队列，原因会留在这里；恢复后重新回到规划池。</div>
 {% elif state == '不做' %}
-<div class="vp-note">这里显示已关闭的需求和关闭原因。若不是从本页标记不做的，需回需求工单重新评审后再恢复。</div>
+<div class="vp-note">这里只显示「版本规划显式标记不做」的需求：关闭来源为版本规划，原因会留在这里，可恢复。评审驳回、需求工单人工关闭不在本页显示，请到需求工单查看。</div>
 {% elif state == '已排期' %}
 <div class="vp-note">已排期 = 已写入具体产品 + 版本号。要换版本，先到版本详情移出，再重新排期。</div>
 {% endif %}
@@ -76,6 +76,7 @@
           <td>
             <b>{{ d['title'] }}</b>
             {% if d['plan_note'] or d['close_reason'] %}<div class="vp-pool-note">原因：{{ d['plan_note'] or d['close_reason'] }}</div>{% endif %}
+            {% if d['plan_state'] == '不做' and d['plan_source'] %}<div class="vp-muted" style="margin-top:3px">关闭来源：{{ close_source_labels.get(d['plan_source'], d['plan_source']) }}</div>{% endif %}
             <div class="vp-muted" style="margin-top:3px">{{ d['customer_name'] or d['source_ref'] or d['source'] or '-' }} · {{ d['demand_type'] or '未分类' }}{% if d['expected_date'] %} · 期望 {{ d['expected_date'] }}{% endif %}<span class="vp-meta-narrow"> · {{ d['product_code'] or '未选产品' }} · {{ d['priority'] or '中' }} · {{ d['status'] }}</span><span class="vp-meta-narrow2"> · {% if d['missing'] %}缺 {{ d['missing']|join('、') }}{% else %}资料齐全{% endif %}</span></div>
           </td>
           <td>{{ d['product_code'] or '未选产品' }}</td>
