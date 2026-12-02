@@ -21,7 +21,7 @@ from plugin_system import create_plugin_table, get_db, get_plugin_db
 from plugins.base import make_blueprint
 from demand_status import (CLOSE_SOURCE_LABELS, CLOSE_SOURCE_VERSION, DONE_STATUSES,
                            NORMAL_PLANNABLE_STATUSES, OPEN_STATUSES, PLANNABLE_STATUSES,
-                           RISK_PLANNABLE_STATUSES)
+                           PLANNING_READY_STATUSES, PRE_PLAN_STATUSES, RISK_PLANNABLE_STATUSES)
 
 blueprint = make_blueprint('version_plan', __name__)
 
@@ -56,7 +56,8 @@ STATUS_TAG = {'规划中': 't-plan', '已冻结': 't-hold', '开发中': 't-pool
 # 清单统一来自 app/demand_status.py，本插件不再手抄一份。
 ORDER_OPEN = list(OPEN_STATUSES)
 ORDER_DONE = list(DONE_STATUSES)
-# 可排期：已过评审、优先级已确认、尚未出库；待评审/待优先级确认不在这里放行。
+# 可排期：方案已锁定/任务分解中，外加开发后无版本的历史风险项；
+# 待评审/待优先级确认/待方案锁定不在这里放行。
 # 开发中及以后没有版本号的历史数据，也允许纳入，但页面标「补排期风险」并需显式确认。
 ORDER_PLANNABLE = list(PLANNABLE_STATUSES)
 ORDER_NORMAL = list(NORMAL_PLANNABLE_STATUSES)
@@ -283,12 +284,17 @@ def _orders_by_ids(ids):
 
 
 def _version_candidates(product_code):
-    """新建版本/版本详情共用候选清单，带资料缺失和补排期风险标记。"""
+    """新建版本/版本详情共用候选清单：资料不齐的不进候选，先回需求池补齐。"""
     rows = _unplanned(product_code)
+    result = []
     for d in rows:
-        d['missing'] = _demand_gate(d)
+        missing = _demand_gate(d)
+        if missing:
+            continue
+        d['missing'] = missing
         d['risk'] = (d.get('status') or '') in ORDER_RISK
-    return rows
+        result.append(d)
+    return result
 
 
 def _plan_map():
@@ -319,9 +325,12 @@ def _plan_state(order, record=None):
         return ''
     if (order.get('version_no') or '').strip():
         return '已排期'
-    if (order.get('status') or '') in ('待评审', '待优先级确认'):
+    st = (order.get('status') or '').strip()
+    if st in PRE_PLAN_STATUSES:
         return '待过滤'
-    if (order.get('status') or '') in ORDER_PLANNABLE or record.get('state') == '规划池':
+    # 规划池严格等于「方案已锁定 / 任务分解中」：方案没锁、资料没齐都不提前进。
+    # 不再用 pool.state=规划池 兜底，否则老数据会把开发中、待方案锁定又拉回来。
+    if st in PLANNING_READY_STATUSES:
         return '规划池'
     return ''
 
@@ -341,16 +350,6 @@ def _demand_gate(order):
     return missing
 
 
-def _version_options(product_code):
-    try:
-        rows = get_db().execute(
-            'SELECT version_no FROM %s WHERE product_code=? AND status=? ORDER BY version_no'
-            % _t(L_VERSIONS), (product_code or '', '规划中')).fetchall()
-        return [r['version_no'] for r in rows]
-    except Exception:
-        return []
-
-
 def _pool_record(order_id):
     return _plan_map().get(order_id)
 
@@ -364,26 +363,6 @@ def _upsert_pool(order_id, product_code, state, note='', prior_status=''):
         'ELSE prior_status END, decided_by=excluded.decided_by, updated_at=excluded.updated_at'
         % _t(L_POOL), (order_id, product_code or '', state, note, prior_status, _my_name(), _now(), _now()))
     db.commit()
-
-
-def _set_order_closed(order_id, reason, source=CLOSE_SOURCE_VERSION):
-    con = _orders_db()
-    if con is None:
-        return False
-    try:
-        con.execute('UPDATE demand_order_orders SET status=?, close_reason=?, close_source=?, updated_at=? '
-                    'WHERE id=?',
-                    ('已关闭', reason or '', source or CLOSE_SOURCE_VERSION, _now(), order_id))
-        con.commit()
-        return True
-    except Exception:
-        try:
-            con.rollback()
-        except Exception:
-            pass
-        return False
-    finally:
-        con.close()
 
 
 def _set_order_status(order_id, status):
@@ -530,12 +509,15 @@ def _pool_orders(product='', keyword='', state=''):
         if kw and kw not in ' '.join([(o.get('no') or ''), (o.get('title') or ''), (o.get('customer_name') or ''),
                                       (o.get('source_ref') or ''), (o.get('source') or '')]).lower():
             continue
+        missing = _demand_gate(o)
+        # 规划池必须是资料齐全的候选；缺资料的方案已锁定需求退回待过滤补齐，不再留在池里。
+        if st == '规划池' and missing:
+            st = '待过滤'
         o['plan_state'] = st
         o['plan_note'] = (plan or {}).get('note') or ''
         o['plan_prior'] = (plan or {}).get('prior_status') or ''
         o['plan_source'] = o.get('close_source') or ('version_plan_drop' if (plan or {}).get('state') == '不做' else '')
-        o['missing'] = _demand_gate(o)
-        o['versions'] = _version_options(op) if st == '规划池' else []
+        o['missing'] = missing
         rows.append(o)
     rows.sort(key=lambda x: (PLAN_STATES.index(x['plan_state']) if x['plan_state'] in PLAN_STATES else 9,
                              PRIORITY_ORDER.get(x.get('priority'), 9), -int(x.get('id') or 0)))
@@ -584,94 +566,9 @@ def _pool_order_or_redirect(order_id, next_state):
         flash('你不是产品「%s」的负责人，不能处理这条需求' % (o.get('product_code') or '未指定'), 'error')
         return None, redirect(url_for('version_plan.pool', state=next_state))
     if (o.get('version_no') or '').strip():
-        flash('这条需求已经排入版本，不能在这里挂起或不做；请先在版本里移出', 'error')
+        flash('这条需求已经排入版本，不能在这里恢复；请先在版本里移出', 'error')
         return None, redirect(url_for('version_plan.pool', state=next_state))
     return o, None
-
-
-@blueprint.route('/version_plan/pool/<int:order_id>/schedule', methods=['POST'])
-def pool_schedule(order_id):
-    _ensure()
-    o, err = _pool_order_or_redirect(order_id, '规划池')
-    if err:
-        return err
-    op = (o.get('product_code') or '').strip()
-    plan = _pool_record(order_id)
-    if _plan_state(o, plan) != '规划池':
-        flash('当前需求不在规划池，不能直接排期', 'error')
-        return redirect(url_for('version_plan.pool', state='规划池', product=op))
-    missing = _demand_gate(o)
-    if missing:
-        flash('这条需求资料不齐（%s），请先补全再排期' % '、'.join(missing), 'error')
-        return redirect(url_for('version_plan.pool', state='规划池', product=op))
-    no = _form('version_no')
-    if not no:
-        flash('请选择要排入的版本', 'error')
-        return redirect(url_for('version_plan.pool', state='规划池', product=op))
-    v = _get_version(no, op)
-    if not v:
-        flash('版本不存在：%s / %s' % (op or '未指定产品', no), 'error')
-        return redirect(url_for('version_plan.pool', state='规划池', product=op))
-    if not _can_manage_version(v):
-        flash('你不是这个版本的负责人，不能排期', 'error')
-        return redirect(url_for('version_plan.pool', state='规划池', product=op))
-    if v['status'] != '规划中':
-        flash('只有「规划中」的版本可以挂需求，当前：%s' % v['status'], 'error')
-        return redirect(url_for('version_plan.pool', state='规划池', product=op))
-    if not _set_order_version(order_id, no, op):
-        flash('排期失败：写需求工单库失败', 'error')
-        return redirect(url_for('version_plan.pool', state='规划池', product=op))
-    _upsert_pool(order_id, op, '规划池', '排入版本 %s' % no)
-    _log('version', no, '需求池排期', '工单 #%s · 产品 %s' % (order_id, op))
-    _order_timeline(order_id, '版本规划排期', '从需求池排入 %s / %s' % (op, no))
-    flash('已排入 %s / %s' % (op, no), 'success')
-    return redirect(url_for('version_plan.pool', state='已排期', product=op))
-
-
-@blueprint.route('/version_plan/pool/<int:order_id>/hold', methods=['POST'])
-def pool_hold(order_id):
-    _ensure()
-    o, err = _pool_order_or_redirect(order_id, '规划池')
-    if err:
-        return err
-    if _plan_state(o, _pool_record(order_id)) != '规划池':
-        flash('只有「规划池」里的需求可以挂起；待过滤需求请先完成评审/优先级确认', 'error')
-        return redirect(url_for('version_plan.pool', state='规划池', product=o.get('product_code') or ''))
-    note = _form('note')
-    if not note:
-        flash('挂起必须填写原因，已拦截', 'error')
-        return redirect(url_for('version_plan.pool', state='规划池', product=o.get('product_code') or ''))
-    _upsert_pool(order_id, o.get('product_code') or '', '挂起', note, o.get('status') or '')
-    _log('demand', o.get('no') or ('#%s' % order_id), '需求池挂起', note)
-    _order_timeline(order_id, '版本规划挂起', note)
-    flash('已挂起，原因已记录', 'success')
-    return redirect(url_for('version_plan.pool', state='挂起', product=o.get('product_code') or ''))
-
-
-@blueprint.route('/version_plan/pool/<int:order_id>/drop', methods=['POST'])
-def pool_drop(order_id):
-    _ensure()
-    o, err = _pool_order_or_redirect(order_id, '规划池')
-    if err:
-        return err
-    if _plan_state(o, _pool_record(order_id)) not in ('规划池', '挂起'):
-        flash('只有「规划池」或「挂起」的需求可以标记不做；待过滤需求请走需求评审', 'error')
-        return redirect(url_for('version_plan.pool', state='规划池', product=o.get('product_code') or ''))
-    note = _form('note')
-    if not note:
-        flash('标记不做必须填写原因，已拦截', 'error')
-        return redirect(url_for('version_plan.pool', state='规划池', product=o.get('product_code') or ''))
-    prior = o.get('status') or ''
-    if prior == '已关闭':
-        prior = (_pool_record(order_id) or {}).get('prior_status') or ''
-    if not _set_order_closed(order_id, note, CLOSE_SOURCE_VERSION):
-        flash('标记不做失败：写需求工单库失败', 'error')
-        return redirect(url_for('version_plan.pool', state='规划池', product=o.get('product_code') or ''))
-    _upsert_pool(order_id, o.get('product_code') or '', '不做', note, prior)
-    _log('demand', o.get('no') or ('#%s' % order_id), '需求池不做', note)
-    _order_timeline(order_id, '版本规划不做', note)
-    flash('已标记不做，并关闭需求工单', 'success')
-    return redirect(url_for('version_plan.pool', state='不做', product=o.get('product_code') or ''))
 
 
 @blueprint.route('/version_plan/pool/<int:order_id>/resume', methods=['POST'])
@@ -700,10 +597,17 @@ def pool_resume(order_id):
             flash('恢复失败：写需求工单库失败', 'error')
             return redirect(url_for('version_plan.pool', state='不做', product=o.get('product_code') or ''))
         _order_timeline(order_id, '版本规划恢复', '恢复为「%s」' % prior)
-    _upsert_pool(order_id, o.get('product_code') or '', '规划池', '')
-    _log('demand', o.get('no') or ('#%s' % order_id), '需求池恢复', '')
-    flash('已恢复到规划池', 'success')
-    return redirect(url_for('version_plan.pool', state='规划池', product=o.get('product_code') or ''))
+    # 历史挂起/不做可能停在「待方案锁定」甚至「开发中」：
+    # 恢复到原状态后，只有方案已锁定/任务分解中才回规划池；其余回待过滤或补排期风险。
+    prior = (rec.get('prior_status') or o.get('status') or '').strip()
+    dest = '规划池' if prior in PLANNING_READY_STATUSES else ('待过滤' if prior in PRE_PLAN_STATUSES else '')
+    _upsert_pool(order_id, o.get('product_code') or '', dest, '')
+    _log('demand', o.get('no') or ('#%s' % order_id), '需求池恢复', '恢复为「%s」' % prior)
+    if dest:
+        flash('已恢复为「%s」，回到「%s」' % (prior, dest), 'success')
+        return redirect(url_for('version_plan.pool', state=dest, product=o.get('product_code') or ''))
+    flash('已恢复为「%s」；该状态没有版本号，已进入新建版本页的补排期风险' % prior, 'success')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='overview'))
 
 
 # ---------------------------------------------------------------- 版本
@@ -747,7 +651,7 @@ def _parse_order_ids():
 
 
 def _attach_demand_to_version(v, oid, risk_ack=False):
-    """版本详情、新建版本、需求池排期共用的一套准入和写入。
+    """版本详情、新建版本共用的一套准入和写入。
 
     返回 (ok, error, order)。跨库不能保证整体事务，调用方负责逐条汇总失败。
     """
@@ -768,7 +672,7 @@ def _attach_demand_to_version(v, oid, risk_ack=False):
                        % (oid, o.get('version_product') or '未记录产品', o.get('version_no'))), None
     status = (o.get('status') or '')
     if status not in ORDER_PLANNABLE:
-        return False, ('#%s 当前状态「%s」还不能排期（需先过评审并确认优先级）'
+        return False, ('#%s 当前状态「%s」还不能排期（需方案已锁定或任务分解中）'
                        % (oid, status or '未知')), None
     if status in ORDER_RISK and not risk_ack:
         return False, ('#%s 已进入「%s」但还没有版本，属于补排期风险；请勾选「我确认补排期风险」后再纳入'

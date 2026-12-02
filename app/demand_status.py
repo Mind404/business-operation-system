@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""需求工单状态契约（v16.3.0.0）
+"""需求工单状态契约（v16.3.0.1）
 
 需求工单插件与版本规划插件都从这里取状态集合，避免版本规划再手抄一份。
 只定义状态语义，不引入 Flask / 插件依赖，两个插件可以安全共用。
@@ -19,8 +19,13 @@ ACTIVE_STATUSES = STATUS_FLOW[:STATUS_FLOW.index('验收通过') + 1]
 DONE_STATUSES = ['验收通过', '已入库', '已出库']
 OPEN_STATUSES = STATUS_FLOW[:STATUS_FLOW.index('验收通过')]
 
-# 正常版本候选：已过评审、已确认优先级，尚未进入开发。
-NORMAL_PLANNABLE_STATUSES = ['待方案锁定', '方案已锁定', '任务分解中']
+# 方案锁定前的状态，统一留在需求池「待过滤」，不提前进入规划池。
+PRE_PLAN_STATUSES = STATUS_FLOW[:STATUS_FLOW.index('方案已锁定')]
+
+# 规划池 / 正常版本候选：方案已经锁定、正在任务分解，尚未进入开发。
+# 「待方案锁定」还停留在方案上游，归需求池「待过滤」，不提前放进候选。
+PLANNING_READY_STATUSES = ['方案已锁定', '任务分解中']
+NORMAL_PLANNABLE_STATUSES = list(PLANNING_READY_STATUSES)
 
 # 补排期风险候选：已经进入开发甚至已验收，但仍没有版本号。
 # 历史脏数据允许纳入，但页面必须标风险，提交时必须显式确认。

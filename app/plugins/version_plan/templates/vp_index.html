@@ -32,7 +32,7 @@
     {% for s in PLAN_STATES %}
     <a class="vp-pool-state" href="{{ url_for('version_plan.pool', state=s) }}">
       <span class="s-label">{{ s }}</span><span class="s-num">{{ pool_counts[s] }}</span>
-      <span class="s-sub">{{ {'待过滤':'待评审 / 待确认优先级','规划池':'已过评审、未排期','已排期':'已挂具体版本','挂起':'暂停，保留原因','不做':'已关闭，可查原因'}[s] }}</span>
+      <span class="s-sub">{{ {'待过滤':'待评审 / 待确认 / 待方案锁定','规划池':'方案已锁定 / 任务分解中，未排期','已排期':'已挂具体版本','挂起':'暂停，保留原因','不做':'已关闭，可查原因'}[s] }}</span>
     </a>
     {% endfor %}
   </div>

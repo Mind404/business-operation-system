@@ -305,21 +305,16 @@
 .vp-missing { display: inline-block; font-size: 11.5px; line-height: 1.45; padding: 2px 7px;
   border-radius: 6px; background: #fff5f5; color: #b91c1c; border: 1px solid #f3c9c9; }
 .vp-ok { font-size: 11.5px; color: #047857; font-weight: 600; }
-.vp-pool-form { display: flex; gap: 4px; align-items: center; margin-bottom: 5px; }
-.vp-select-sm { padding: 4px 6px; font-size: 11.5px; min-width: 92px; }
-.vp-action-line { display: flex; gap: 5px; margin-top: 5px; }
+.vp-title-link { color: inherit; text-decoration: none; }
+.vp-title-link:hover { color: #1d4ed8; }
+.vp-detail-link { margin-top: 5px; font-size: 11.5px; }
+.vp-detail-link a { color: #1d4ed8; text-decoration: none; }
+.vp-detail-link a:hover { text-decoration: underline; }
 .vp-pool-note { margin-top: 5px; font-size: 11.5px; line-height: 1.5; color: #8a5a00;
   background: #fff9ee; border-left: 2px solid #f5d08a; padding: 4px 7px; border-radius: 0 6px 6px 0; }
 .vp-pager { display: flex; align-items: center; justify-content: center; gap: 12px;
   padding: 14px 0 2px; color: var(--vp-muted); font-size: 12.5px; }
-.vp-dialog { position: fixed; inset: 0; margin: auto; height: fit-content; border: 0; border-radius: 14px;
-  padding: 0; width: min(460px, 92vw); box-shadow: 0 20px 50px rgba(15, 30, 60, .22); }
-.vp-dialog::backdrop { background: rgba(15, 30, 60, .38); }
-.vp-dialog form { padding: 20px; }
-.vp-dialog h3 { margin: 0 0 6px; font-size: 16px; color: var(--vp-ink); }
-.vp-dialog .vp-label { display: block; margin: 14px 0 6px; font-size: 12.5px; color: var(--vp-ink-2); }
 .vp-req { color: var(--vp-red); }
-.vp-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .vp-empty .big { font-size: 34px; margin-bottom: 6px; }
 @media (max-width: 1180px) { .vp-kpis-five { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 720px) { .vp-kpis-five { grid-template-columns: 1fr; } }
@@ -346,7 +341,7 @@
   .vp-table-pool td { padding-left: 8px; padding-right: 8px; }
 }
 
-/* ---------- v16.3.0.0 新建版本选需求 ---------- */
+/* ---------- v16.3.0.1 规划池只读 ---------- */
 .vp-new-entry { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .vp-new-entry h3 { margin: 0 0 4px; }
 .vp-new-entry p { margin: 0; }

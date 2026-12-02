@@ -5,9 +5,10 @@
 <div class="vp-page-head">
   <div>
     <h1>📋 需求池</h1>
-    <p>先看需求有没有被过滤，再看能不能排期。待评审/待确认优先级的在「待过滤」，评审通过、资料齐全的进「规划池」。挂起和不做都会留原因，不会悄悄消失。</p>
+    <p>需求池只做“看和指路”。待评审 / 待确认优先级 / 待方案锁定留在「待过滤」；方案已锁定、任务分解中、资料齐全、未排期才进「规划池」。规划池是只读候选，不在本页排期、挂起或标记不做。</p>
   </div>
   <div class="vp-head-actions">
+    <a class="vp-btn vp-btn-primary" href="{{ url_for('version_plan.version_new', product=product) if product else url_for('version_plan.version_new') }}">＋ 去新建版本</a>
     <a class="vp-btn" href="{{ url_for('demand_order.index') }}">🧾 去需求工单</a>
     <a class="vp-btn" href="{{ url_for('version_plan.versions') }}">🗓️ 去版本与排期</a>
   </div>
@@ -17,11 +18,11 @@
 {% include 'vp_nav.html' with context %}
 
 <div class="vp-kpis vp-kpis-five">
-  <div class="vp-kpi amber"><div class="k-label">待过滤</div><div class="k-num">{{ counts['待过滤'] }}</div><div class="k-sub">待评审 / 待确认优先级</div></div>
-  <div class="vp-kpi"><div class="k-label">规划池</div><div class="k-num">{{ counts['规划池'] }}</div><div class="k-sub">已过评审、未排期</div></div>
+  <div class="vp-kpi amber"><div class="k-label">待过滤</div><div class="k-num">{{ counts['待过滤'] }}</div><div class="k-sub">待评审 / 待确认优先级 / 待方案锁定</div></div>
+  <div class="vp-kpi"><div class="k-label">规划池</div><div class="k-num">{{ counts['规划池'] }}</div><div class="k-sub">方案已锁定 / 任务分解中，未排期</div></div>
   <div class="vp-kpi purple"><div class="k-label">已排期</div><div class="k-num">{{ counts['已排期'] }}</div><div class="k-sub">已挂到具体版本</div></div>
   <div class="vp-kpi green"><div class="k-label">挂起</div><div class="k-num">{{ counts['挂起'] }}</div><div class="k-sub">暂停，保留原因</div></div>
-  <div class="vp-kpi"><div class="k-label">不做</div><div class="k-num">{{ counts['不做'] }}</div><div class="k-sub">版本规划显式不做，可恢复</div></div>
+  <div class="vp-kpi"><div class="k-label">不做</div><div class="k-num">{{ counts['不做'] }}</div><div class="k-sub">版本规划不做，可恢复</div></div>
 </div>
 
 <form method="get" class="vp-toolbar">
@@ -43,19 +44,20 @@
 </div>
 
 {% if state == '待过滤' %}
-<div class="vp-note">这里只做“看和指路”：待评审的去需求工单评审，待确认优先级的去确认优先级。评审结论出来后，需求会自动进入规划池或不做。</div>
+<div class="vp-note">这里只做“看和指路”：待评审的去需求工单评审，待确认优先级的去确认，待方案锁定的去补方案。方案没锁定之前不进入规划池。</div>
 {% elif state == '规划池' %}
-<div class="vp-note">进入规划池的条件：已过评审、优先级已确认、产品已选、需求来源/业务价值/验收标准齐全。资料不齐的会标红，点“去补充”回工单补齐，补齐后才能排期。</div>
+<div class="vp-note">进入规划池的条件：已过评审、优先级已确认、方案已锁定或任务分解中、资料齐全、未排期。规划池只读；要排期请点「＋ 去新建版本」，排期不在本页发生。</div>
 {% elif state == '挂起' %}
-<div class="vp-note">挂起的需求不进入版本候选队列，原因会留在这里；恢复后重新回到规划池。</div>
+<div class="vp-note">这里只保留历史挂起记录，原因可查、可恢复。恢复后按原状态回到待过滤或规划池；开发中且无版本号的会进入新建版本页的补排期风险。</div>
 {% elif state == '不做' %}
-<div class="vp-note">这里只显示「版本规划显式标记不做」的需求：关闭来源为版本规划，原因会留在这里，可恢复。评审驳回、需求工单人工关闭不在本页显示，请到需求工单查看。</div>
+<div class="vp-note">这里只显示历史「版本规划不做」记录，关闭原因可查、可恢复。评审驳回、需求工单人工关闭不在本页显示，请到需求工单查看。</div>
 {% elif state == '已排期' %}
 <div class="vp-note">已排期 = 已写入具体产品 + 版本号。要换版本，先到版本详情移出，再重新排期。</div>
 {% endif %}
 
 <div class="vp-card">
   {% if rows %}
+  {% set show_ops = state != '规划池' %}
   <div class="vp-table-wrap">
     <table class="vp-table vp-table-pool">
       <thead><tr>
@@ -64,7 +66,7 @@
         <th style="width:84px">产品</th>
         <th style="width:58px">优先级</th>
         <th style="width:126px">状态 / 资料</th>
-        <th style="width:172px">操作</th>
+        {% if show_ops %}<th style="width:172px">操作</th>{% endif %}
       </tr></thead>
       <tbody>
       {% for d in rows %}
@@ -74,10 +76,11 @@
             <div class="vp-muted" style="margin-top:3px">{{ d['plan_state'] }}</div>
           </td>
           <td>
-            <b>{{ d['title'] }}</b>
+            <b><a class="vp-title-link" href="{{ url_for('demand_order.detail', order_id=d['id']) }}">{{ d['title'] }}</a></b>
             {% if d['plan_note'] or d['close_reason'] %}<div class="vp-pool-note">原因：{{ d['plan_note'] or d['close_reason'] }}</div>{% endif %}
             {% if d['plan_state'] == '不做' and d['plan_source'] %}<div class="vp-muted" style="margin-top:3px">关闭来源：{{ close_source_labels.get(d['plan_source'], d['plan_source']) }}</div>{% endif %}
             <div class="vp-muted" style="margin-top:3px">{{ d['customer_name'] or d['source_ref'] or d['source'] or '-' }} · {{ d['demand_type'] or '未分类' }}{% if d['expected_date'] %} · 期望 {{ d['expected_date'] }}{% endif %}<span class="vp-meta-narrow"> · {{ d['product_code'] or '未选产品' }} · {{ d['priority'] or '中' }} · {{ d['status'] }}</span><span class="vp-meta-narrow2"> · {% if d['missing'] %}缺 {{ d['missing']|join('、') }}{% else %}资料齐全{% endif %}</span></div>
+            <div class="vp-detail-link"><a href="{{ url_for('demand_order.detail', order_id=d['id'], tab='scheme') }}">查看详情 · 方案 / 时间线 ›</a></div>
           </td>
           <td>{{ d['product_code'] or '未选产品' }}</td>
           <td><span class="vp-tag {{ 't-red' if d['priority'] == '紧急' else ('t-wait' if d['priority'] == '高' else '') }}">{{ d['priority'] or '中' }}</span></td>
@@ -91,36 +94,25 @@
             {% endif %}
             </div>
           </td>
+          {% if show_ops %}
           <td>
             {% if d['plan_state'] == '待过滤' %}
-              <a class="vp-btn vp-btn-sm" href="{{ url_for('demand_order.detail', order_id=d['id']) }}">{{ '去评审' if d['status'] == '待评审' else '去确认优先级' }}</a>
-            {% elif d['plan_state'] == '规划池' %}
-              {% if d['missing'] %}
-                <a class="vp-btn vp-btn-sm vp-btn-warn" href="{{ url_for('demand_order.detail', order_id=d['id'], tab='overview') }}">去补充</a>
-              {% elif d['versions'] %}
-                <form method="post" action="{{ url_for('version_plan.pool_schedule', order_id=d['id']) }}" class="vp-pool-form">
-                  <select class="vp-select vp-select-sm" name="version_no" required>
-                    <option value="">选择版本</option>
-                    {% for v in d['versions'] %}<option value="{{ v }}">{{ v }}</option>{% endfor %}
-                  </select>
-                  <button class="vp-btn vp-btn-sm vp-btn-green" type="submit">排期</button>
-                </form>
+              {% if d['status'] == '待评审' %}
+                <a class="vp-btn vp-btn-sm" href="{{ url_for('demand_order.detail', order_id=d['id']) }}">去评审</a>
+              {% elif d['status'] == '待优先级确认' %}
+                <a class="vp-btn vp-btn-sm" href="{{ url_for('demand_order.detail', order_id=d['id']) }}">去确认优先级</a>
               {% else %}
-                <span class="vp-missing">暂无规划中版本</span>
-                <a class="vp-btn vp-btn-sm" href="{{ url_for('version_plan.versions') }}">去建版本</a>
+                {% if d['missing'] %}
+                  <a class="vp-btn vp-btn-sm vp-btn-warn" href="{{ url_for('demand_order.detail', order_id=d['id'], tab='overview') }}">去补资料</a>
+                {% else %}
+                  <a class="vp-btn vp-btn-sm vp-btn-warn" href="{{ url_for('demand_order.detail', order_id=d['id'], tab='scheme') }}">去锁定方案</a>
+                {% endif %}
               {% endif %}
-              <div class="vp-action-line">
-                <button class="vp-btn vp-btn-sm vp-btn-warn" type="button" onclick="openPoolDecision({{ d['id'] }}, 'hold', '{{ d['no'] or ('#' ~ d['id']) }}')">挂起</button>
-                <button class="vp-btn vp-btn-sm vp-btn-danger" type="button" onclick="openPoolDecision({{ d['id'] }}, 'drop', '{{ d['no'] or ('#' ~ d['id']) }}')">不做</button>
-              </div>
             {% elif d['plan_state'] == '已排期' %}
               <a class="vp-btn vp-btn-sm" href="{{ url_for('version_plan.version_detail', no=d['version_no'], product=d['version_product'] or d['product_code']) }}">查看 {{ d['version_no'] }}</a>
             {% elif d['plan_state'] == '挂起' %}
               <button class="vp-btn vp-btn-sm vp-btn-primary" type="button" onclick="document.getElementById('resume-{{ d['id'] }}').submit()">恢复</button>
               <form id="resume-{{ d['id'] }}" method="post" action="{{ url_for('version_plan.pool_resume', order_id=d['id']) }}" style="display:none"></form>
-              <div class="vp-action-line">
-                <button class="vp-btn vp-btn-sm vp-btn-danger" type="button" onclick="openPoolDecision({{ d['id'] }}, 'drop', '{{ d['no'] or ('#' ~ d['id']) }}')">不做</button>
-              </div>
             {% elif d['plan_state'] == '不做' and d['plan_prior'] %}
               <button class="vp-btn vp-btn-sm vp-btn-primary" type="button" onclick="document.getElementById('resume-{{ d['id'] }}').submit()">恢复</button>
               <form id="resume-{{ d['id'] }}" method="post" action="{{ url_for('version_plan.pool_resume', order_id=d['id']) }}" style="display:none"></form>
@@ -128,6 +120,7 @@
               <span class="vp-muted">无操作</span>
             {% endif %}
           </td>
+          {% endif %}
         </tr>
       {% endfor %}
       </tbody>
@@ -151,34 +144,7 @@
   </div>
   {% endif %}
 </div>
-
-<dialog id="poolDialog" class="vp-dialog">
-  <form method="post" id="poolDialogForm">
-    <h3 id="poolDialogTitle">标记需求</h3>
-    <p class="vp-muted" id="poolDialogHint"></p>
-    <label class="vp-label">原因 <span class="vp-req">*</span></label>
-    <textarea class="vp-textarea" name="note" id="poolDialogNote" required placeholder="写清楚为什么挂起/不做，后面的人要能看懂"></textarea>
-    <div class="vp-dialog-actions">
-      <button class="vp-btn" type="button" onclick="document.getElementById('poolDialog').close()">取消</button>
-      <button class="vp-btn vp-btn-primary" type="submit" id="poolDialogSubmit">确认</button>
-    </div>
-  </form>
-</dialog>
-
-<script>
-function openPoolDecision(id, action, code) {
-  var d = document.getElementById('poolDialog');
-  var f = document.getElementById('poolDialogForm');
-  f.action = '/version_plan/pool/' + id + '/' + action;
-  document.getElementById('poolDialogTitle').textContent = (action === 'hold' ? '挂起需求 ' : '标记不做 ') + code;
-  document.getElementById('poolDialogHint').textContent = action === 'hold'
-    ? '挂起后不进入版本候选队列，原因会记录在需求池。'
-    : '标记不做会同时关闭需求工单；原因会写入工单关闭原因。';
-  document.getElementById('poolDialogSubmit').className = action === 'hold' ? 'vp-btn vp-btn-warn' : 'vp-btn vp-btn-danger';
-  document.getElementById('poolDialogSubmit').textContent = action === 'hold' ? '确认挂起' : '确认不做';
-  document.getElementById('poolDialogNote').value = '';
-  d.showModal();
-  document.getElementById('poolDialogNote').focus();
-}
-</script>
 {% endblock %}
+</content>
+</invoke>
+</tool_call>
