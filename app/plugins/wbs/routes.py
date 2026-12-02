@@ -391,13 +391,22 @@ def my_todos(db, username):
             level = 'near'
         else:
             level = 'later'
+        approval = r['approval_status'] or ''
+        if approval == '待审批':
+            action = '等待审批'
+        elif approval == '已驳回':
+            action = '补正后重提'
+        else:
+            action = '推进任务'
         items.append({
             'id': r['id'],
             'title': r['name'] or '',
             'project': r['project_name'],
+            'code': r['wbs_code'] or '',
             'wbs_code': r['wbs_code'] or '',
+            'action': action,
             'status': r['status'] or '',
-            'approval_status': r['approval_status'] or '',
+            'approval_status': approval,
             'progress': r['progress'],
             'due': str(r['plan_end'] or ''),
             'days_left': days,

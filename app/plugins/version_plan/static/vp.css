@@ -260,3 +260,37 @@
 .vp-card > summary { list-style: none; }
 .vp-card > summary::-webkit-details-marker { display: none; }
 .vp-tag.t-plan, .vp-tag.t-hold, .vp-tag.t-pool, .vp-tag.t-wait, .vp-tag.t-done, .vp-tag.t-no { font-weight: 600; }
+
+.vp-note { margin: 0 0 14px; padding: 10px 14px; border-radius: 10px; background: #f8fafc;
+  border: 1px solid #e2e8f0; color: #475569; font-size: 12.5px; line-height: 1.7; }
+
+/* 可排期清单：确保多选框在表格里清晰可见、可勾选 */
+.vp-table input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  border: 1px solid #94a3b8;
+  border-radius: 4px;
+  background: #fff;
+  position: relative;
+  cursor: pointer;
+  vertical-align: middle;
+  flex: 0 0 auto;
+}
+.vp-table input[type="checkbox"]:checked {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+}
+.vp-table input[type="checkbox"]:checked::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  width: 5px;
+  height: 9px;
+  border: 2px solid #fff;
+  border-top: 0;
+  border-left: 0;
+  transform: rotate(45deg);
+}

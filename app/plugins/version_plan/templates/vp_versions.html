@@ -5,7 +5,7 @@
 <div class="vp-page-head">
   <div>
     <h1>🗓️ 版本与排期</h1>
-    <p>建版本 → 挂需求 → 冻结 → 开发/测试 → 发布。需求只能从「需求工单」里已经过评审的单子里挑。</p>
+    <p>建版本 → 挂需求 → 冻结 → 开发/测试 → 发布。需求只能从「需求工单」里已进入执行阶段、还没排期的单子里挑。</p>
   </div>
 </div>
 
@@ -28,6 +28,7 @@
   {% endfor %}
 </div>
 
+{% if can_create %}
 <details class="vp-card" {{ 'open' if not rows }}>
   <summary style="cursor:pointer;font-weight:600;color:var(--vp-ink)">＋ 新建版本（展开）</summary>
   <form method="post" action="{{ url_for('version_plan.version_new') }}" style="margin-top:12px">
@@ -35,7 +36,7 @@
       <div class="vp-field">
         <label class="vp-label">所属产品 <span class="vp-req">*</span></label>
         <select class="vp-select" name="product_code" required>
-          {% for p in products %}<option value="{{ p['code'] }}" {{ 'selected' if product == p['code'] }}>{{ p['name'] }}</option>{% endfor %}
+          {% for p in owned_products %}<option value="{{ p['code'] }}" {{ 'selected' if product == p['code'] }}>{{ p['name'] }}（{{ p['owner'] or '无负责人' }}）</option>{% endfor %}
         </select>
       </div>
       <div class="vp-field">
@@ -60,6 +61,9 @@
     </div>
   </form>
 </details>
+{% else %}
+<div class="vp-note">当前账号不是任何产品的负责人，只能查看版本；如需建版本，请让平台管理员在产品档案里把负责人设为你。</div>
+{% endif %}
 
 <div class="vp-card">
   {% if rows %}

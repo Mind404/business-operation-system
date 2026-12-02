@@ -298,6 +298,41 @@ def _display_name(username):
     return username or ''
 
 
+def _product_options(active_only=True):
+    """产品档案以版本规划插件为准，需求工单不再自由文本造产品。"""
+    con = None
+    try:
+        from plugin_system import get_plugin_db
+        con = get_plugin_db('version_plan')
+        if con is None:
+            return []
+        sql = 'SELECT code, name, owner, status FROM version_plan_products'
+        if active_only:
+            sql += " WHERE COALESCE(status,'启用')='启用'"
+        sql += ' ORDER BY code'
+        return [dict(r) for r in con.execute(sql).fetchall()]
+    except Exception:
+        return []
+    finally:
+        try:
+            if con is not None:
+                con.close()
+        except Exception:
+            pass
+
+
+def _product_valid(code):
+    """空产品允许登记；一旦填写，必须命中版本规划的产品档案。"""
+    code = (code or '').strip()
+    if not code:
+        return True
+    rows = _product_options(active_only=False)
+    # 产品档案尚未配置时保持兼容，不把登记入口堵死；只要配置过产品，就严格校验。
+    if not rows:
+        return True
+    return any((r.get('code') or '') == code and (r.get('status') or '启用') == '启用' for r in rows)
+
+
 def _same_user(a, b):
     """账号/显示名混用时也能对上（历史数据里负责人可能存的是姓名）。"""
     if not a or not b:
@@ -728,7 +763,13 @@ def new():
         if not title:
             flash('需求标题不能为空', 'error')
             return render_template('do_form.html', row=None, SOURCES=SOURCES, PRIORITIES=PRIORITIES,
-                                   DEMAND_TYPES=DEMAND_TYPES, REVIEW_MODES=REVIEW_MODES, data=request.form)
+                                   DEMAND_TYPES=DEMAND_TYPES, REVIEW_MODES=REVIEW_MODES, data=request.form,
+                                   products=_product_options())
+        if not _product_valid(_form('product_code')):
+            flash('产品必须从版本规划的产品档案中选择；如档案里没有，请先在版本规划新增产品', 'error')
+            return render_template('do_form.html', row=None, SOURCES=SOURCES, PRIORITIES=PRIORITIES,
+                                   DEMAND_TYPES=DEMAND_TYPES, REVIEW_MODES=REVIEW_MODES, data=request.form,
+                                   products=_product_options())
         db = get_db()
         cur = db.execute(
             'INSERT INTO %s (title, source, source_ref, product_code, customer_name, demand_type, priority, '
@@ -739,7 +780,7 @@ def new():
              _form('demand_type'), _form('priority', '中'), _form('description'), _form('acceptance'),
              _form('proposer') or _my_name(), _form('raised_at', _today()), _form('expected_date'),
              _form('review_mode', '普通需求'), _form('owner'), _form('lead_group'), _form('dev_group'),
-             _form('complete_date'), _form('version_no'), _form('level'), _form('level_source', '登记时初判'),
+             _form('complete_date'), '', _form('level'), _form('level_source', '登记时初判'),
              STATUS_NEW, _me(), _now(), _now()))
         oid = cur.lastrowid
         db.commit()
@@ -752,7 +793,7 @@ def new():
         return redirect(url_for('demand_order.detail', order_id=oid, tab='overview'))
     return render_template('do_form.html', row=None, SOURCES=SOURCES, PRIORITIES=PRIORITIES,
                            DEMAND_TYPES=DEMAND_TYPES, REVIEW_MODES=REVIEW_MODES, LEVELS=LEVELS,
-                           data={})
+                           data={}, products=_product_options())
 
 
 @blueprint.route('/<int:order_id>')
@@ -776,12 +817,13 @@ def detail(order_id):
                            transfer=_transfer_of(order_id), qt_base=QT_BASE_URL,
                            wbs_tasks=_wbs_task_list(row), wbs_projects=_wbs_project_list(),
                            can_accept=can_accept,
+                           products=_product_options(),
                            can_close=(_is_admin() or _same_user(_me(), row['owner'])))
 
 
 # ---------------------------------------------------------------- 编辑（分区块、分权限）
 BASIC_FIELDS = ['title', 'source', 'source_ref', 'product_code', 'customer_name', 'demand_type',
-                'priority', 'description', 'acceptance', 'expected_date', 'version_no']
+                'priority', 'description', 'acceptance', 'expected_date']
 OWNER_FIELDS = ['owner', 'lead_group', 'dev_group', 'dev_owner', 'complete_date']
 DEV_FIELDS = ['build_no', 'dev_note', 'self_test_note', 'code_review_note', 'smoke_note']
 
@@ -802,6 +844,9 @@ def edit(order_id):
     if section == 'basic' and not _form('title'):
         flash('需求标题不能为空', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id))
+    if section == 'basic' and not _product_valid(_form('product_code')):
+        flash('产品必须从版本规划的产品档案中选择；如档案里没有，请先在版本规划新增产品', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='overview'))
     if section == 'basic' and row['status'] not in (STATUS_NEW, '待方案锁定', '方案已锁定', '任务分解中',
                                                     '开发中', '自测完成', '上库审查', '已构建', '冒烟通过') \
             and not _is_admin():
@@ -817,11 +862,6 @@ def edit(order_id):
             changed.append('%s：%s → %s' % (f, old or '空', new or '空'))
     sets = ', '.join('%s=?' % f for f in fields if f in request.form)
     args = [_form(f) for f in fields if f in request.form]
-    version_changed = False
-    if 'version_no' in request.form and _form('version_no') != (row['version_no'] or ''):
-        sets += ', version_product=?'
-        args.append('')
-        version_changed = True
     if not sets:
         flash('没有需要保存的内容', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab=section if section != 'basic' else 'overview'))
@@ -829,8 +869,6 @@ def edit(order_id):
     get_db().commit()
     if changed:
         _tl(order_id, '修改', '；'.join(changed[:4]) + ('…' if len(changed) > 4 else ''))
-    if version_changed:
-        flash('版本号已手工修改，产品归属已清空；请到版本规划重新纳入后再出库', 'success')
     log_operation('demand_order', 'edit', '工单 #%s 修改 %s 区 %d 项' % (order_id, section, len(changed)),
                   operator=_my_name())
     flash('已保存', 'success')
@@ -1058,18 +1096,17 @@ def advance(order_id):
         sets['smoke_note'] = _form('smoke_note') or row['smoke_note']
         sets['smoke_at'] = _now()
     if action == 'ready_test':
+        if not (row['version_no'] or '').strip() or not (row['version_product'] or '').strip():
+            flash('这张工单还没有正式排期。请先到版本规划纳入版本，再发起转测', 'error')
+            return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
         sets['ready_test_at'] = _now()
-        vno = _form('version_no') or row['version_no']
-        if vno != (row['version_no'] or ''):
-            sets['version_product'] = ''
-        sets['version_no'] = vno
     db.execute('UPDATE %s SET %s WHERE id=?' % (_t(L_ORDERS),
                ', '.join('%s=?' % k for k in sets)),
                tuple(sets.values()) + (order_id,))
     db.commit()
     detail = ADVANCE[action][0]
     if action == 'ready_test':
-        detail += ('，版本 %s' % (sets.get('version_no') or '—'))
+        detail += ('，版本 %s' % ((row['version_no'] or '') + ' / ' + (row['version_product'] or '')))
     if action == 'decompose':
         detail += detail_extra
     _tl(order_id, ADVANCE[action][1], detail)
@@ -1080,7 +1117,8 @@ def advance(order_id):
                                          'task_count': created})
     if action == 'ready_test':
         _wf('demand_order.dev.ready_test', business_key=row['no'] or 'D%d' % order_id, title=row['title'],
-            record_id=order_id, context={'no': row['no'], 'version_no': sets.get('version_no'),
+            record_id=order_id, context={'no': row['no'], 'version_no': row['version_no'],
+                                         'version_product': row['version_product'],
                                          'build_no': row['build_no'], 'dev_owner': row['dev_owner'],
                                          'priority': row['priority']})
     flash('已推进到「%s」' % target, 'success')
@@ -1202,10 +1240,10 @@ def transfer(order_id):
                                default_req_type='性能' if row['demand_type'] == '性能优化' else '功能',
                                default_source=dft_source)
 
-    version_no = _form('version_no') or (row['version_no'] or '')
-    if not version_no:
-        flash('请填写版本号', 'error')
-        return redirect(url_for('demand_order.transfer', order_id=order_id))
+    version_no = (row['version_no'] or '').strip()
+    if not version_no or not (row['version_product'] or '').strip():
+        flash('这张工单还没有正式排期。请先到版本规划纳入版本，再发起转测', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='dev'))
     priority = _form('qt_priority')
     req_type = _form('qt_req_type')
     source = _form('qt_source')
@@ -1583,7 +1621,10 @@ def my_todos(db, username):
             level = 'overdue' if days < 0 else ('soon' if days <= 3 else ('near' if days <= 7 else 'later'))
         todos.append({
             'id': r['id'],
-            'title': (r['no'] or '未编号') + ' ' + (r['title'] or ''),
+            'title': (r['title'] or '未命名需求'),
+            'project': '需求工单',
+            'code': r['no'] or ('#' + str(r['id'])),
+            'action': who,
             'status': status,
             'todo': who,
             'due': due,

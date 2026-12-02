@@ -32,12 +32,14 @@
             <span class="todo-sum">共 {{ todo_stats.total }} 项未完成{% if todo_stats.overdue %} · <em>{{ todo_stats.overdue }} 项已逾期</em>{% endif %}</span>
             {% endif %}
         </div>
+        <p class="panel-sub">只显示“当前这件事需要你做的下一步”；完整流程和字段在对应模块里，不必在这里全部看完。</p>
 
         {% if todo_groups %}
+        {% set group_labels = {'wbs': '任务执行', 'demand_order': '需求流转', 'workflow': '审批确认'} %}
         {% for g in todo_groups %}
         <div class="todo-block" data-gid="{{ loop.index0 }}">
             <div class="todo-block-head">
-                <span class="todo-block-name">{{ g.icon }} {{ g.plugin_name }} · 待办</span>
+                <span class="todo-block-name">{{ g.icon }} {{ group_labels.get(g.plugin_id, g.plugin_name) }} · 待办</span>
                 <span class="todo-block-hint">点数字筛选，点任务行跳转</span>
             </div>
 
@@ -69,7 +71,8 @@
                     <thead>
                     <tr>
                         <th class="th-title">任务</th>
-                        <th class="th-proj">所属项目</th>
+                        <th class="th-action">下一步</th>
+                        <th class="th-proj">来源</th>
                         <th class="th-status">状态</th>
                         <th class="th-due">截止</th>
                     </tr>
@@ -77,9 +80,10 @@
                     <tbody>
                     {% for t in g['items'] %}
                     <tr class="todo-tr todo-{{ t['level'] }}" data-level="{{ t['level'] }}" onclick='location.href={{ t["url"]|tojson|safe }}'>
-                        <td class="todo-td-title"><span class="todo-code">{{ t['wbs_code'] }}</span>{{ t['title'] }}</td>
-                        <td class="todo-td-dim td-proj">{{ t['project'] }}</td>
-                        <td class="todo-td-dim"><span class="todo-status-pill">{{ t['status'] }}{% if t.get('approval_status') and t.get('approval_status') not in ('已通过','') %} · {{ t['approval_status'] }}{% endif %}</span></td>
+                        <td class="todo-td-title"><span class="todo-code">{{ t.get('code') or t.get('wbs_code') or '' }}</span>{{ t['title'] }}</td>
+                        <td class="todo-td-action"><span class="todo-action-pill">{{ t.get('action') or '查看处理' }}</span></td>
+                        <td class="todo-td-dim td-proj">{{ t.get('project') or '—' }}</td>
+                        <td class="todo-td-dim todo-td-status"><span class="todo-status-pill">{{ t['status'] }}{% if t.get('approval_status') and t.get('approval_status') not in ('已通过','') %} · {{ t['approval_status'] }}{% endif %}</span></td>
                         <td class="todo-td-due">
                             {% if t['days_left'] is not none and t['days_left'] < 0 %}
                             <span class="due-red">逾期 {{ -t['days_left'] }} 天</span>
@@ -213,6 +217,7 @@
 }
 .panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid #f3f4f6; }
 .panel-title { font-size: 15px; font-weight: 700; color: #111827; margin: 0; }
+.panel-sub { font-size: 12px; color: #64748b; margin: -4px 0 12px; line-height: 1.7; }
 .panel-link { font-size: 12px; color: #2563eb; text-decoration: none; }
 .panel-link:hover { text-decoration: underline; }
 .log-export-btn { font-size: 12px; color: #fff; background: #1e3a8a; padding: 4px 12px; border-radius: 6px; text-decoration: none; }
@@ -292,10 +297,11 @@
 .todo-empty { display: none; padding: 22px; text-align: center; font-size: 12.5px; color: #9ca3af; }
 
 .todo-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-.todo-table .th-title { width: 42%; }
-.todo-table .th-proj { width: 24%; }
+.todo-table .th-title { width: 36%; }
+.todo-table .th-action { width: 16%; }
+.todo-table .th-proj { width: 16%; }
 .todo-table .th-status { width: 20%; }
-.todo-table .th-due { width: 14%; }
+.todo-table .th-due { width: 12%; }
 .todo-table th {
     font-size: 11.5px; color: #374151; font-weight: 600; text-align: left;
     padding: 7px 10px; background: #f3f6fa; border-bottom: 1px solid #cfd6de;
@@ -308,6 +314,11 @@
 .todo-code { color: #9ca3af; font-size: 11px; margin-right: 6px; font-family: ui-monospace, SFMono-Regular, monospace; }
 .todo-td-dim { color: #4b5563; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .todo-td-due { font-size: 12px; color: #374151; white-space: nowrap; }
+.todo-td-action { white-space: nowrap; }
+.todo-action-pill {
+    display: inline-block; font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 6px;
+    color: #92400e; background: #fff7ed; border: 1px solid #fed7aa;
+}
 .todo-status-pill {
     display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 10px; white-space: nowrap;
     background: #eef1f5; color: #4b5563; border: 1px solid #e2e6ec;
@@ -377,10 +388,11 @@
     /* 窄屏：筛选项改两列，隐藏项目列，重排列宽 */
     .todo-filters { grid-template-columns: repeat(2, 1fr); gap: 8px; }
     .todo-block-hint { display: none; }
-    .todo-table .th-proj, .td-proj { display: none; }
-    .todo-table .th-title { width: 48%; }
-    .todo-table .th-status { width: 26%; }
-    .todo-table .th-due { width: 26%; }
+    .todo-table .th-proj, .td-proj, .todo-table .th-status, .todo-td-status { display: none; }
+    .todo-table .th-title { width: 52%; }
+    .todo-table .th-action { width: 30%; }
+    .todo-table .th-due { width: 18%; }
+    .todo-td-title { white-space: normal; overflow: visible; line-height: 1.45; }
     .todo-table th, .todo-tr td { padding: 7px 7px; font-size: 12px; }
     .todo-status-pill { font-size: 10.5px; padding: 1px 6px; }
     .todo-tr td + td { border-left: none; }

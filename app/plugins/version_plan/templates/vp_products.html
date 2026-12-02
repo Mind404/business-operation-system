@@ -8,6 +8,7 @@
 {% set active = 'products' %}
 {% include 'vp_nav.html' with context %}
 
+{% if is_admin %}
 <div class="vp-card">
   <div class="vp-card-hd"><h3 style="margin:0">新增产品</h3></div>
   <form method="post" action="{{ url_for('version_plan.products') }}">
@@ -20,15 +21,19 @@
     <button class="vp-btn vp-btn-primary" type="submit">新增</button>
   </form>
 </div>
+{% else %}
+<div class="vp-note">产品档案由平台管理员维护；产品负责人只负责自己产品下的版本动作。</div>
+{% endif %}
 
 <div class="vp-card">
   <div class="vp-card-hd"><h3 style="margin:0">产品清单（{{ rows|length }}）</h3></div>
   {% if rows %}
   <div class="vp-table-wrap" style="max-height:none">
     <table class="vp-table">
-      <thead><tr><th>编号</th><th>名称</th><th>负责人</th><th>状态</th><th>说明</th><th></th></tr></thead>
+      <thead><tr><th>编号</th><th>名称</th><th>负责人</th><th>状态</th><th>说明</th>{% if is_admin %}<th></th>{% endif %}</tr></thead>
       <tbody>
       {% for p in rows %}
+        {% if is_admin %}
         <form method="post" action="{{ url_for('version_plan.product_edit', code=p['code']) }}">
         <tr>
           <td><b>{{ p['code'] }}</b></td>
@@ -44,6 +49,9 @@
           <td style="white-space:nowrap"><button class="vp-btn vp-btn-sm" type="submit">保存</button></td>
         </tr>
         </form>
+        {% else %}
+        <tr><td><b>{{ p['code'] }}</b></td><td>{{ p['name'] }}</td><td>{{ p['owner'] or '-' }}</td><td>{{ p['status'] }}</td><td>{{ p['description'] or '-' }}</td></tr>
+        {% endif %}
       {% endfor %}
       </tbody>
     </table>

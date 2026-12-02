@@ -44,7 +44,14 @@
       </div>
       <div class="do-field">
         <label class="do-label">产品 / 模组</label>
-        <input class="do-input" name="product_code" value="{{ data.get('product_code','') }}" placeholder="如 NB-01">
+        {% set cur_prod = data.get('product_code','') %}
+        {% set codes = products|map(attribute='code')|list if products else [] %}
+        <select class="do-select" name="product_code">
+          <option value="">未指定产品</option>
+          {% for p in products or [] %}<option value="{{ p['code'] }}" {{ 'selected' if cur_prod == p['code'] }}>{{ p['name'] }}（{{ p['code'] }}）</option>{% endfor %}
+          {% if cur_prod and cur_prod not in codes %}<option value="{{ cur_prod }}" selected>历史值「{{ cur_prod }}」— 需改选产品档案</option>{% endif %}
+        </select>
+        {% if not products %}<div class="do-muted" style="margin-top:4px">产品档案还没配置，可先留空；配置后必须从档案选择。</div>{% endif %}
       </div>
       <div class="do-field">
         <label class="do-label">来源单号 / 引用</label>
@@ -63,8 +70,8 @@
         <input class="do-input" type="date" name="expected_date" value="{{ data.get('expected_date','') }}">
       </div>
       <div class="do-field">
-        <label class="do-label">版本响应</label>
-        <input class="do-input" name="version_no" value="{{ data.get('version_no','') }}">
+        <label class="do-label">版本排期</label>
+        <div class="do-readonly" style="background:#f8fafc;color:#64748b">登记时不填版本；评审后由版本规划统一排期。</div>
       </div>
       <div class="do-field">
         <label class="do-label">方案等级初判</label>

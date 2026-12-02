@@ -50,6 +50,9 @@ STATUS_TAG = {'规划中': 't-plan', '已冻结': 't-hold', '开发中': 't-pool
 ORDER_OPEN = ['待评审', '待优先级确认', '待方案锁定', '方案已锁定', '任务分解中', '开发中',
               '自测完成', '上库审查', '已构建', '冒烟通过', '待转测', '转测中', '待验收确认']
 ORDER_DONE = ['验收通过', '已入库', '已出库']
+# 可排期：已过评审、优先级已确认、尚未出库；待评审/待优先级确认不在这里放行。
+ORDER_PLANNABLE = ['待方案锁定', '方案已锁定', '任务分解中', '开发中', '自测完成', '上库审查',
+                   '已构建', '冒烟通过', '待转测', '转测中', '待验收确认'] + ORDER_DONE
 
 DDL = [
     (L_PRODUCTS, '''CREATE TABLE IF NOT EXISTS version_plan_products (
@@ -155,6 +158,42 @@ def _is_admin():
     return (session.get('user_role') or session.get('role') or '') in ('admin', 'platform_admin')
 
 
+def _me_aliases():
+    """账号/姓名都可能被填进负责人字段，比较时都认。"""
+    return {x for x in (session.get('username') or '', session.get('display_name') or '',
+                        session.get('user_name') or '') if x}
+
+
+def _product_row(code):
+    try:
+        row = get_db().execute('SELECT * FROM %s WHERE code=?' % _t(L_PRODUCTS), (code or '',)).fetchone()
+        return dict(row) if row else None
+    except Exception:
+        return None
+
+
+def _can_manage_product(code):
+    """产品负责人是版本动作的真实锚点；没有负责人时只有平台管理员可动。"""
+    if _is_admin():
+        return True
+    p = _product_row(code)
+    if not p:
+        return False
+    owner = (p.get('owner') or '').strip()
+    return bool(owner and owner in _me_aliases())
+
+
+def _can_manage_version(v):
+    return bool(v and _can_manage_product(v.get('product_code') or ''))
+
+
+def _owned_products():
+    rows = _products()
+    if _is_admin():
+        return rows
+    return [p for p in rows if (p.get('owner') or '').strip() in _me_aliases()]
+
+
 def _form(key, default=''):
     return (request.form.get(key) or default).strip()
 
@@ -202,9 +241,14 @@ def _orders_of_version(version_no, product_code=''):
     return _orders("WHERE COALESCE(version_no,'')=? ORDER BY id", (version_no or '',))
 
 
-def _unplanned(limit=0):
-    rows = _orders("WHERE COALESCE(version_no,'')='' AND status NOT IN ('待评审','已关闭') "
-                   "ORDER BY CASE priority WHEN '紧急' THEN 1 WHEN '高' THEN 2 WHEN '中' THEN 3 ELSE 4 END, id DESC")
+def _unplanned(product_code=None, limit=0):
+    sql = "WHERE COALESCE(version_no,'')='' AND status IN (%s) " % ','.join("'%s'" % x for x in ORDER_PLANNABLE)
+    params = []
+    if product_code is not None:
+        sql += "AND COALESCE(product_code,'')=? "
+        params.append((product_code or '').strip())
+    sql += "ORDER BY CASE priority WHEN '紧急' THEN 1 WHEN '高' THEN 2 WHEN '中' THEN 3 ELSE 4 END, id DESC"
+    rows = _orders(sql, tuple(params))
     return rows[:limit] if limit else rows
 
 
@@ -316,6 +360,7 @@ def versions():
               for s in VERSION_STATUS}
     return render_template('vp_versions.html', active='versions', rows=rows, status=status, product=product,
                            statuses=VERSION_STATUS, counts=counts, products=_products(),
+                           owned_products=_owned_products(), can_create=bool(_owned_products()),
                            STATUS_TAG=STATUS_TAG, VERSION_TYPE=VERSION_TYPE)
 
 
@@ -329,6 +374,9 @@ def version_new():
         return redirect(url_for('version_plan.versions'))
     if not product_code:
         flash('请选择所属产品', 'error')
+        return redirect(url_for('version_plan.versions'))
+    if not _can_manage_product(product_code):
+        flash('你不是产品「%s」的负责人，不能在该产品下新建版本' % product_code, 'error')
         return redirect(url_for('version_plan.versions'))
     db = get_db()
     exists = db.execute('SELECT 1 FROM %s WHERE version_no=? AND COALESCE(product_code,"")=?'
@@ -359,6 +407,9 @@ def version_detail(no):
         return redirect(url_for('version_plan.versions'))
     product = v['product_code'] or ''
     if request.method == 'POST':
+        if not _can_manage_version(v):
+            flash('你不是产品「%s」的负责人，不能修改这个版本' % (product or '未指定'), 'error')
+            return redirect(url_for('version_plan.version_detail', no=no, product=product))
         if not _is_admin() and v['status'] in ('已发布', '已归档'):
             flash('已发布/已归档版本不可改元数据', 'error')
             return redirect(url_for('version_plan.version_detail', no=no, product=product))
@@ -379,11 +430,12 @@ def version_detail(no):
         return redirect(url_for('version_plan.version_detail', no=no, product=product))
     demands = _orders_of_version(no, product)
     release = _release_of(no, product)
-    unplanned = _unplanned()
+    unplanned = _unplanned(product)
     return render_template('vp_version_detail.html', active='versions', v=v, demands=demands,
                            release=release, unplanned=unplanned, products=_product_map(),
                            STATUS_TAG=STATUS_TAG, VERSION_FLOW=VERSION_FLOW, VERSION_TYPE=VERSION_TYPE,
-                           ORDER_DONE=ORDER_DONE, is_admin=_is_admin(), today=_today())
+                           ORDER_DONE=ORDER_DONE, is_admin=_is_admin(),
+                           can_manage=_can_manage_version(v), today=_today())
 
 
 @blueprint.route('/version_plan/versions/<no>/demand/add', methods=['POST'])
@@ -393,31 +445,55 @@ def version_add_demand(no):
     if not v:
         flash('版本不存在', 'error')
         return redirect(url_for('version_plan.versions'))
+    if not _can_manage_version(v):
+        flash('你不是产品「%s」的负责人，不能往这个版本里拉需求' % (v['product_code'] or '未指定'), 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     if v['status'] != '规划中':
         flash('只有「规划中」的版本可以挂需求，当前：%s（需求构成已锁定）' % v['status'], 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
-    oid = request.form.get('order_id', type=int)
-    if not oid:
+    ids = request.form.getlist('order_ids')
+    if not ids:
+        one = request.form.get('order_id', type=int)
+        ids = [str(one)] if one else []
+    try:
+        ids = sorted({int(x) for x in ids if str(x).strip()})
+    except Exception:
+        flash('需求参数不合法，未做任何修改', 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    if not ids:
         flash('请选择要纳入的需求', 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
-    cur = _orders("WHERE id=?", (oid,))
-    o = cur[0] if cur else None
-    if not o:
-        flash('需求工单不存在：%s' % oid, 'error')
-        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
-    if (o['version_no'] or '') and o['version_no'] != no:
-        flash('该需求已排在「%s / %s」，先移出原版本再纳入' % (o['version_product'] or '未记录产品',
-                                                        o['version_no']), 'error')
-        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
-    if (o['version_no'] or '') == no and (o['version_product'] or '') and \
-            (o['version_product'] or '') != (v['product_code'] or ''):
-        flash('该需求已排在本版本的另一个产品「%s」，请先到那个产品下移出' % o['version_product'], 'error')
-        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
-    if not _set_order_version(oid, no, v['product_code'] or ''):
-        flash('排期失败：写需求工单库失败，请稍后重试', 'error')
-        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
-    _log('version', no, '需求纳入版本', '工单 #%s · 产品 %s' % (oid, v['product_code'] or '未填'))
-    flash('已纳入本版本', 'success')
+
+    vp = (v['product_code'] or '').strip()
+    added, errors = [], []
+    for oid in ids:
+        cur = _orders("WHERE id=?", (oid,))
+        o = cur[0] if cur else None
+        if not o:
+            errors.append('#%s 工单不存在' % oid)
+            continue
+        op = (o['product_code'] or '').strip()
+        if op != vp:
+            errors.append('#%s %s 产品是「%s」，与本版本「%s」不一致' % (oid, o['no'] or '', op or '未填', vp))
+            continue
+        if (o['version_no'] or '') == no and (o['version_product'] or '') == vp:
+            errors.append('#%s 已在当前版本，未重复加入' % oid)
+            continue
+        if (o['version_no'] or '') and o['version_no'] != no:
+            errors.append('#%s 已排在「%s / %s」，请先移出原版本' % (oid, o['version_product'] or '未记录产品', o['version_no']))
+            continue
+        if (o['status'] or '') not in ORDER_PLANNABLE:
+            errors.append('#%s 当前状态「%s」还不能排期（需先过评审并确认优先级）' % (oid, o['status'] or '未知'))
+            continue
+        if not _set_order_version(oid, no, vp):
+            errors.append('#%s 写入需求工单库失败' % oid)
+            continue
+        added.append(oid)
+    if added:
+        _log('version', no, '需求纳入版本', '工单 #%s · 产品 %s' % (','.join(str(x) for x in added), vp or '未填'))
+        flash('已纳入 %d 条需求%s' % (len(added), ('；未纳入 %d 条：%s' % (len(errors), '；'.join(errors))) if errors else ''), 'success')
+    else:
+        flash('没有需求被纳入：%s' % '；'.join(errors), 'error')
     return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
 
 
@@ -428,6 +504,9 @@ def version_remove_demand(no):
     if not v:
         flash('版本不存在', 'error')
         return redirect(url_for('version_plan.versions'))
+    if not _can_manage_version(v):
+        flash('你不是产品「%s」的负责人，不能调整这个版本的需求' % (v['product_code'] or '未指定'), 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     if v['status'] != '规划中':
         flash('版本已%s，需求构成锁定，不能移出（需调整请先回退到规划中）' % v['status'], 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
@@ -463,6 +542,9 @@ def version_status(no):
     if not v:
         flash('版本不存在', 'error')
         return redirect(url_for('version_plan.versions'))
+    if not _can_manage_version(v):
+        flash('你不是产品「%s」的负责人，不能推进这个版本的状态' % (v['product_code'] or '未指定'), 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     target = _form('to')
     if target not in VERSION_FLOW.get(v['status'], []):
         flash('不能从「%s」直接流转到「%s」' % (v['status'], target), 'error')
@@ -522,6 +604,9 @@ def version_release(no):
     if not v:
         flash('版本不存在', 'error')
         return redirect(url_for('version_plan.versions'))
+    if not _can_manage_version(v):
+        flash('你不是产品「%s」的负责人，不能修改这个版本的发布说明' % (v['product_code'] or '未指定'), 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     db = get_db()
     content = _form('content')
     rollback = _form('rollback_plan')
@@ -568,6 +653,9 @@ def version_release_md(no):
 def products():
     _ensure()
     if request.method == 'POST':
+        if not _is_admin():
+            flash('只有平台管理员可以新增产品档案', 'error')
+            return redirect(url_for('version_plan.products'))
         code = _form('code')
         name = _form('name')
         if not code or not name:
@@ -584,12 +672,15 @@ def products():
             except sqlite3.IntegrityError:
                 flash('产品编号或名称已存在', 'error')
         return redirect(url_for('version_plan.products'))
-    return render_template('vp_products.html', active='products', rows=_products())
+    return render_template('vp_products.html', active='products', rows=_products(), is_admin=_is_admin())
 
 
 @blueprint.route('/version_plan/products/<code>/edit', methods=['POST'])
 def product_edit(code):
     _ensure()
+    if not _is_admin():
+        flash('只有平台管理员可以修改产品档案', 'error')
+        return redirect(url_for('version_plan.products'))
     db = get_db()
     row = db.execute('SELECT * FROM %s WHERE code=?' % _t(L_PRODUCTS), (code,)).fetchone()
     if not row:
@@ -626,6 +717,9 @@ def product_delete(code):
 def customers():
     _ensure()
     if request.method == 'POST':
+        if not _is_admin():
+            flash('客户档案只有平台管理员可以维护', 'error')
+            return redirect(url_for('version_plan.customers'))
         name = _form('name')
         if not name:
             flash('客户名称必填', 'error')
@@ -650,7 +744,7 @@ def customers():
     rows = _customers()
     for c in rows:
         c['orders'] = _orders("WHERE customer_name=? ORDER BY id DESC", (c['name'],))[:5]
-    return render_template('vp_customers.html', active='customers', rows=rows)
+    return render_template('vp_customers.html', active='customers', rows=rows, is_admin=_is_admin())
 
 
 # ---------------------------------------------------------------- 报表

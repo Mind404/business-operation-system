@@ -24,6 +24,7 @@
     <h3 style="margin:0">🚦 版本状态</h3>
     <span class="vp-muted">规划中 → 已冻结 → 开发中 → 测试中 → 已发布 → 已归档</span>
   </div>
+  {% if can_manage %}
   <div class="vp-toolbar" style="margin:0">
     {% for to in VERSION_FLOW.get(v['status'], []) %}
       <form method="post" action="{{ url_for('version_plan.version_status', no=v['version_no'], product=v['product_code']) }}" style="margin:0">
@@ -40,6 +41,9 @@
       </form>
     {% endif %}
   </div>
+  {% else %}
+  <p class="vp-muted" style="margin:0">你不是产品「{{ v['product_code'] }}」的负责人，只能查看版本状态。</p>
+  {% endif %}
   <p class="vp-muted" style="margin:10px 0 0;font-size:12px">冻结要求：填了需求冻结日且至少 1 条需求；发布要求：发布说明已填内容。</p>
   {% if v['unfreeze_log'] %}<pre class="vp-pre" style="max-height:120px;margin-top:10px">{{ v['unfreeze_log'] }}</pre>{% endif %}
 </div>
@@ -63,7 +67,7 @@
           <td><span class="vp-tag {{ 't-done' if d['status'] in ORDER_DONE else '' }}">{{ d['status'] }}</span></td>
           <td>{{ d['owner'] or '-' }}</td>
           <td>{{ d['complete_date'] or '-' }}</td>
-          {% if v['status'] == '规划中' %}
+          {% if v['status'] == '规划中' and can_manage %}
           <td>
             <form method="post" action="{{ url_for('version_plan.version_remove_demand', no=v['version_no'], product=v['product_code']) }}" style="margin:0">
               <input type="hidden" name="order_id" value="{{ d['id'] }}">
@@ -78,23 +82,47 @@
   </div>
   {% else %}<div class="vp-empty">本版还没有需求。</div>{% endif %}
 
-  {% if v['status'] == '规划中' %}
-  <form method="post" action="{{ url_for('version_plan.version_add_demand', no=v['version_no'], product=v['product_code']) }}" class="vp-toolbar" style="margin:14px 0 0">
-    <select class="vp-select" name="order_id" style="max-width:520px" required>
-      <option value="">选择一条已过评审、未排期的需求…</option>
-      {% for d in unplanned %}
-        <option value="{{ d['id'] }}">{{ d['no'] or ('#' ~ d['id']) }} · {{ d['title'] }}（{{ d['status'] }} / {{ d['priority'] }}）</option>
-      {% endfor %}
-    </select>
-    <button class="vp-btn vp-btn-green" type="submit">纳入本版本</button>
-    <span class="vp-muted">需求登记请去「需求工单」，这里只做排期。</span>
+  {% if v['status'] == '规划中' and can_manage %}
+  <form method="post" action="{{ url_for('version_plan.version_add_demand', no=v['version_no'], product=v['product_code']) }}" style="margin:14px 0 0">
+    {% if unplanned %}
+    <div class="vp-table-wrap" style="max-height:320px">
+      <table class="vp-table">
+        <thead><tr>
+          <th style="width:40px"><input type="checkbox" onclick="document.querySelectorAll('input[name=order_ids]').forEach(c=>c.checked=this.checked)"></th>
+          <th>工单</th><th>产品</th><th>状态</th><th>优先级</th><th>标题</th>
+        </tr></thead>
+        <tbody>
+        {% for d in unplanned %}
+          <tr>
+            <td><input type="checkbox" name="order_ids" value="{{ d['id'] }}"></td>
+            <td><b>{{ d['no'] or ('#' ~ d['id']) }}</b></td>
+            <td>{{ d['product_code'] }}</td>
+            <td>{{ d['status'] }}</td>
+            <td>{{ d['priority'] }}</td>
+            <td>{{ d['title'] }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="vp-toolbar" style="margin:10px 0 0">
+      <button class="vp-btn vp-btn-green" type="submit">纳入选中需求</button>
+      <span class="vp-muted">只列同产品、已进入方案/开发阶段且未排期的需求；不同产品的工单不会出现在这里。</span>
+    </div>
+    {% else %}
+    <div class="vp-empty">本产品暂无可排期需求。先到「需求工单」完成评审和优先级确认，且工单产品必须选为「{{ v['product_code'] }}」。</div>
+    {% endif %}
   </form>
+  {% elif v['status'] == '规划中' %}
+  <p class="vp-muted" style="margin:14px 0 0;font-size:12px">只有产品负责人可以往本版本拉需求。</p>
   {% endif %}
 </div>
 
 <div class="vp-card">
   <div class="vp-card-hd"><h3 style="margin:0">🧾 版本元数据</h3><span class="vp-muted">开发任务书 / 测试输入 / 客户承诺</span></div>
+  {% if not can_manage %}<p class="vp-muted" style="margin:0 0 10px;font-size:12px">只读：改元数据需要产品负责人权限。</p>{% endif %}
   <form method="post" action="{{ url_for('version_plan.version_detail', no=v['version_no'], product=v['product_code']) }}">
+    <fieldset {{ 'disabled' if not can_manage }} style="border:0;padding:0;margin:0">
     <div class="vp-row3">
       <div class="vp-field"><label class="vp-label">基线版本</label><input class="vp-input" name="base_version_no" value="{{ v['base_version_no'] }}"></div>
       <div class="vp-field"><label class="vp-label">需求冻结日</label><input class="vp-input" type="date" name="freeze_date" value="{{ v['freeze_date'] }}"></div>
@@ -123,18 +151,21 @@
       </div>
     </div>
     <div class="vp-actions" style="margin-top:6px"><button class="vp-btn vp-btn-primary" type="submit">保存元数据</button></div>
+    </fieldset>
   </form>
 </div>
 
 <div class="vp-card">
   <div class="vp-card-hd"><h3 style="margin:0">📝 发布说明</h3><span class="vp-muted">发布前必填；可直接导出 Markdown 交付客户</span></div>
   <form method="post" action="{{ url_for('version_plan.version_release', no=v['version_no'], product=v['product_code']) }}">
+    <fieldset {{ 'disabled' if not can_manage }} style="border:0;padding:0;margin:0">
     <div class="vp-field"><label class="vp-label">发布内容</label>
       <textarea class="vp-textarea" name="content" style="min-height:110px" placeholder="本次发布了什么、影响哪些客户">{{ release['content'] if release else '' }}</textarea></div>
     <div class="vp-field"><label class="vp-label">回滚方案</label>
       <textarea class="vp-textarea" name="rollback_plan" style="min-height:64px">{{ release['rollback_plan'] if release else (v['rollback_plan'] or '') }}</textarea></div>
     <div class="vp-actions"><button class="vp-btn vp-btn-primary" type="submit">保存发布说明</button>
       {% if release %}<span class="vp-muted" style="margin-left:8px">最近更新 {{ release['updated_at'] }}</span>{% endif %}</div>
+    </fieldset>
   </form>
 </div>
 {% endblock %}

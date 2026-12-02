@@ -16,8 +16,8 @@
     <p class="do-muted" style="margin:-6px 0 12px">质量系统在 {{ qt_base }}。提交后会建一个测试任务、一个迭代版本、一条需求，并把方案里的质量测试点逐条建成测试点。</p>
     <div class="do-grid">
       <div class="do-field">
-        <label class="do-label">版本号 *</label>
-        <input class="do-input" name="version_no" required value="{{ row['version_no'] }}" placeholder="如 V3.2.1">
+        <label class="do-label">已排版本（只读）</label>
+        <input class="do-input" readonly value="{{ (row['version_product'] or '') ~ (' · ' if row['version_product'] and row['version_no'] else '') ~ (row['version_no'] or '未排期') }}">
       </div>
       <div class="do-field">
         <label class="do-label">测试任务名</label>

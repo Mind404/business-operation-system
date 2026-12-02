@@ -161,7 +161,14 @@
         </div>
         <div class="do-field">
           <label class="do-label">产品 / 模组</label>
-          {% if can_edit %}<input class="do-input" name="product_code" value="{{ row['product_code'] }}">
+          {% if can_edit %}
+          {% set cur_prod = row['product_code'] or '' %}
+          {% set codes = products|map(attribute='code')|list if products else [] %}
+          <select class="do-select" name="product_code">
+            <option value="">未指定产品</option>
+            {% for p in products or [] %}<option value="{{ p['code'] }}" {{ 'selected' if cur_prod == p['code'] }}>{{ p['name'] }}（{{ p['code'] }}）</option>{% endfor %}
+            {% if cur_prod and cur_prod not in codes %}<option value="{{ cur_prod }}" selected>历史值「{{ cur_prod }}」— 需改选产品档案</option>{% endif %}
+          </select>
           {% else %}<div class="do-readonly">{{ row['product_code'] or '—' }}</div>{% endif %}
         </div>
         <div class="do-field">
@@ -180,9 +187,11 @@
           {% else %}<div class="do-readonly">{{ row['expected_date'] or '—' }}</div>{% endif %}
         </div>
         <div class="do-field">
-          <label class="do-label">版本响应</label>
-          {% if can_edit %}<input class="do-input" name="version_no" value="{{ row['version_no'] }}">
-          {% else %}<div class="do-readonly">{{ row['version_no'] or '—' }}</div>{% endif %}
+          <label class="do-label">版本排期</label>
+          <div class="do-readonly">{{ (row['version_product'] or '') ~ (' · ' if row['version_product'] and row['version_no'] else '') ~ (row['version_no'] or '未排期') }}
+            {% if row['version_no'] %}<a href="{{ url_for('version_plan.version_detail', no=row['version_no'], product=row['version_product']) }}" style="margin-left:6px">查看版本</a>{% endif %}
+          </div>
+          <div class="do-muted" style="margin-top:4px">排期只能由版本规划写入，工单内不可手改。</div>
         </div>
         <div class="do-field do-span3">
           <label class="do-label">需求描述</label>
@@ -341,7 +350,7 @@
         <label class="do-label">冒烟结论</label><textarea class="do-textarea" name="smoke_note" style="min-height:64px">{{ row['smoke_note'] }}</textarea>
         {% elif next_action == 'ready_test' %}
         <div class="do-grid">
-          <div class="do-field"><label class="do-label">版本号</label><input class="do-input" name="version_no" value="{{ row['version_no'] }}" placeholder="如 V3.2.1"></div>
+          <div class="do-field"><label class="do-label">已排版本</label><input class="do-input" readonly value="{{ (row['version_product'] or '') ~ (' · ' if row['version_product'] and row['version_no'] else '') ~ (row['version_no'] or '未排期') }}"></div>
           <div class="do-field do-span2"><label class="do-label">说明</label><input class="do-input" readonly value="发起后生成转测意向，质量测试在外部系统执行；平台审批链按规则决定是否先审"></div>
         </div>
         {% endif %}
@@ -378,11 +387,15 @@
       </form>
       {% endif %}
       {% if row['status'] == '待转测' %}
-      <p class="do-muted" style="margin:-4px 0 10px">版本 {{ row['version_no'] or '待填' }} 已具备转测条件。发起后平台会在质量系统建任务+迭代+需求，并推送方案里的质量测试点。</p>
+      {% if row['version_no'] and row['version_product'] %}
+      <p class="do-muted" style="margin:-4px 0 10px">版本 {{ row['version_product'] }} · {{ row['version_no'] }} 已具备转测条件。发起后平台会在质量系统建任务+迭代+需求，并推送方案里的质量测试点。</p>
       {% if can_edit %}
       <a class="do-btn primary" href="{{ url_for('demand_order.transfer', order_id=row['id']) }}">发起转测</a>
       {% else %}
       <p class="do-muted">当前状态需由牵头人或管理员发起转测。</p>
+      {% endif %}
+      {% else %}
+      <p class="do-muted" style="margin:-4px 0 10px">这张工单还没正式排期，排期前不能发起转测。请先到版本规划把需求纳入某个版本。</p>
       {% endif %}
       {% endif %}
       {% if row['status'] == '待验收确认' %}
