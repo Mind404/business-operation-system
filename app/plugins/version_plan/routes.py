@@ -1066,6 +1066,16 @@ def version_status(no):
         db.execute('UPDATE %s SET status=?, updated_at=? WHERE id=?' % _t(L_VERSIONS),
                    (target, _now(), v['id']))
     db.commit()
+    # v17.1 收敛：需求工单不手动点「开始交付」。版本真正进入开发后，由这里统一回写为交付中。
+    if target in ('开发中', '测试中'):
+        for d in _orders_of_version(no, v['product_code'] or ''):
+            if (d.get('status') or '') == '方案已定':
+                try:
+                    _set_order_status(d['id'], '交付中')
+                    _order_timeline(d['id'], '进入交付', '版本 %s / %s 进入「%s」，需求自动转为交付中'
+                                    % (v['product_code'] or '未指定', no, target))
+                except Exception:
+                    pass
     _log('version', no, '状态流转', '%s → %s（产品 %s）' % (v['status'], target, v['product_code'] or '未填'))
     flash('版本状态：%s → %s' % (v['status'], target), 'success')
     return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))

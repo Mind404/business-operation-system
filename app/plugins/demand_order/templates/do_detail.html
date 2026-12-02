@@ -10,7 +10,7 @@
       </h1>
       <h1>{{ row['title'] }}</h1>
       <p><span class="do-no">{{ row['no'] or '未编号（评审通过后生成）' }}</span>
-        <span class="do-pill s-{{ row['status'] }}" style="margin-left:8px">{{ row['status'] }}</span>
+        <span class="do-pill s-{{ row['status'] }}" style="margin-left:8px">{{ STATUS_LABELS.get(row['status'], row['status']) }}</span>
         {% if row['version_no'] %}<span class="do-pill" style="margin-left:6px">{{ row['version_product'] or '' }} · {{ row['version_no'] }}</span>{% endif %}
       </p>
     </div>
@@ -277,12 +277,7 @@
           </div>
         </div>
       </div>
-      {% if row['status'] == '方案已定' and can_edit %}
-      <form method="post" action="{{ url_for('demand_order.advance', order_id=row['id']) }}" style="margin-top:12px">
-        <input type="hidden" name="action" value="start_delivery">
-        <button class="do-btn primary" type="submit">开始交付（进入 WBS / 测试跟踪）</button>
-      </form>
-      {% endif %}
+      <p class="do-muted" style="margin:10px 0 0">排入版本后，版本进入「开发中」会自动把这条需求转为「交付中」，不需要在需求工单手动点开始。</p>
     </div>
 
     {% if wbs_tasks %}
@@ -304,7 +299,7 @@
     <div class="do-card">
       <h2>需求人确认 <span class="do-muted" style="font-weight:400">测试完成 → 需求人确认 → 版本发布</span></h2>
       <div class="do-grid">
-        <div class="do-field"><label class="do-label">当前阶段</label><div class="do-readonly">{{ row['status'] }}</div></div>
+        <div class="do-field"><label class="do-label">当前阶段</label><div class="do-readonly">{{ STATUS_LABELS.get(row['status'], row['status']) }}</div></div>
         <div class="do-field"><label class="do-label">所属版本</label><div class="do-readonly">{{ (row['version_product'] or '') ~ (' · ' if row['version_product'] and row['version_no'] else '') ~ (row['version_no'] or '未排期') }}</div></div>
         <div class="do-field"><label class="do-label">部门测试</label><div class="do-readonly">{% if test_info %}<a href="/quality_testing/batch/{{ test_info['batch_id'] }}">{{ test_info['batch_no'] }}</a> · {{ test_info['batch_status'] }}{% else %}未建测试批次{% endif %}</div></div>
         <div class="do-field"><label class="do-label">测试结论</label><div class="do-readonly">{% if test_info %}{{ test_info['result'] }}{% if test_info['note'] %}（{{ test_info['note'] }}）{% endif %}{% else %}—{% endif %}</div></div>
@@ -312,12 +307,7 @@
       <div class="do-field do-span3" style="margin-top:10px"><label class="do-label">验收标准（逐条对照）</label><div class="do-readonly" style="white-space:pre-wrap">{{ row['acceptance'] or '未填写验收标准' }}</div></div>
       <div class="do-actions">
         <a class="do-btn" href="/quality_testing/">打开部门测试</a>
-        {% if row['status'] == '交付中' %}
-        <form method="post" action="{{ url_for('demand_order.advance', order_id=row['id']) }}" style="margin:0">
-          <input type="hidden" name="action" value="ready_confirm">
-          <button class="do-btn primary" type="submit">测试完成，提交需求人确认</button>
-        </form>
-        {% endif %}
+        <span class="do-muted" style="align-self:center">部门测试完成批次后，通过的条目会自动进入「待确认」，不需要在这里手动提交。</span>
       </div>
     </div>
 
@@ -351,7 +341,7 @@
       <p class="do-muted" style="margin:-4px 0 0">所属版本 {{ row['version_no'] or '' }} 已发布，需求闭环。发布结论和测试记录可在历史明细或版本规划里回看。</p>
     </div>
     {% else %}
-    <div class="do-card"><p class="do-muted" style="margin:0">当前「{{ row['status'] }}」还未进入需求人确认。先在 WBS 推进交付，部门测试完成批次后会自动进入待确认。</p></div>
+    <div class="do-card"><p class="do-muted" style="margin:0">当前「{{ STATUS_LABELS.get(row['status'], row['status']) }}」还未进入需求人确认。先在 WBS 推进交付，部门测试完成批次后会自动进入待确认。</p></div>
     {% endif %}
 
   {% elif tab == 'records' %}

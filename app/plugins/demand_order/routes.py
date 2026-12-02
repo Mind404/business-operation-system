@@ -21,7 +21,7 @@ from flask import (Response, abort, flash, redirect, render_template,
                    request, session, url_for)
 
 from plugin_system import create_plugin_table, get_db, get_plugin_db, log_operation
-from demand_status import (ACTIVE_STATUSES, CLOSE_SOURCE_LABELS, CLOSE_SOURCE_MANUAL,
+from demand_status import (ACTIVE_STATUSES, CLOSE_SOURCE_LABELS, CLOSE_SOURCE_MANUAL, STATUS_LABELS,
                            CLOSE_SOURCE_REVIEW, LEGACY_STATUS_MAP, NEXT_STEP, STAGE_BY_STATUS,
                            STAGE_CLOSED, STAGE_GROUPS, STATUS_CLOSED, STATUS_FLOW, STATUS_HOLD,
                            STATUS_NEW)
@@ -1220,10 +1220,7 @@ def index():
     db = get_db()
     _ensure_tables()
 
-    status = (request.args.get('status') or '').strip()
-    stage_key = (request.args.get('stage') or '').strip()
     q = (request.args.get('q') or '').strip()
-    mine = (request.args.get('mine') or '') == '1'
     product = (request.args.get('product') or '').strip()
     priority = (request.args.get('priority') or '').strip()
     version = (request.args.get('version') or '').strip()
@@ -1231,34 +1228,18 @@ def index():
     page = max(1, request.args.get('page', type=int) or 1)
     size = 15
 
-    stage_keys = {g['key'] for g in STAGE_GROUPS} | {STAGE_CLOSED['key']}
-    requested_stage = (request.args.get('stage') or '').strip()
-    if requested_stage == 'all':
-        stage_key = ''
-    elif requested_stage in stage_keys:
-        stage_key = requested_stage
-    else:
-        stage_key = ''
-    # 第一次打开默认落在「待处理」，避免一上来看到全部 45 条；点「全部」用 stage=all 显式回到总览。
-    if not request.args and not status:
-        stage_key = 'pending'
-    if status and status != 'active':
-        inferred = STAGE_BY_STATUS.get(status)
-        stage_key = inferred['key'] if inferred else ''
+    # v17.1 收敛：需求列表是工作队列，不再铺阶段卡和状态按钮墙。
+    queue = (request.args.get('queue') or '').strip()
+    # 兼容旧链接：stage=all/closed 不再渲染阶段卡，但可以直接落到对应工作队列。
+    if not queue:
+        queue = {'all': 'all', 'closed': 'closed'}.get((request.args.get('stage') or '').strip(), '')
+    if queue not in ('todo', 'submitted', 'active', 'closed', 'all'):
+        queue = 'todo'
 
-    # 基础筛选：搜索、只看我的、产品、优先级、版本、负责人。
-    # 阶段计数基于这一层，不把自己的阶段/状态筛选带进去，保证五个数互斥且能相加。
     base_where, base_args = [], []
     if q:
         base_where.append('(title LIKE ? OR no LIKE ? OR customer_name LIKE ? OR description LIKE ?)')
         base_args.extend(['%%%s%%' % q] * 4)
-    if mine:
-        aliases = [x for x in {_me(), _my_name(), _display_name(_me())} if x]
-        if aliases:
-            base_where.append('(owner IN (?%s) OR dev_owner IN (?%s) OR created_by IN (?%s))'
-                              % (',?' * (len(aliases) - 1), ',?' * (len(aliases) - 1),
-                                 ',?' * (len(aliases) - 1)))
-            base_args.extend(aliases * 3)
     if product:
         base_where.append('product_code=?')
         base_args.append(product)
@@ -1272,72 +1253,67 @@ def index():
         base_where.append('owner=?')
         base_args.append(owner)
 
-    base_sql = 'SELECT status, COUNT(*) c FROM %s' % _t(L_ORDERS)
-    if base_where:
-        base_sql += ' WHERE ' + ' AND '.join(base_where)
-    base_sql += ' GROUP BY status'
-    status_counts = {r['status']: r['c'] for r in db.execute(base_sql, tuple(base_args)).fetchall()}
-    total = sum(status_counts.values())
-    today = date.today()
+    me_aliases = [x for x in {_me(), _my_name(), _display_name(_me())} if x]
+    alias_marks = ','.join('?' * len(me_aliases)) if me_aliases else ''
 
-    # 阶段角标：方案已定但没排版本、需求人确认临期。基于同一套基础筛选，不叠加阶段筛选。
-    def _base_count(extra, extra_args=()):
-        w, a = list(base_where), list(base_args)
-        w.append(extra)
-        a.extend(extra_args)
-        return db.execute(
-            'SELECT COUNT(*) c FROM %s WHERE %s' % (_t(L_ORDERS), ' AND '.join(w)),
-            tuple(a)).fetchone()['c']
+    def queue_clause(key):
+        """五个队列互斥口径；待我处理按当前用户能做的动作判断。"""
+        if key == 'todo':
+            if _is_admin():
+                return "status IN ('待评审','待方案','方案已定','待验收确认')", []
+            if not me_aliases:
+                return '1=0', []
+            parts = [
+                "(status='待评审' AND owner IN (%s))" % alias_marks,
+                "(status IN ('待方案','方案已定') AND (owner IN (%s) OR created_by IN (%s) OR dev_owner IN (%s)))"
+                % (alias_marks, alias_marks, alias_marks),
+                "(status='待验收确认' AND proposer IN (%s))" % alias_marks,
+            ]
+            args = list(me_aliases) * 5
+            return '(' + ' OR '.join(parts) + ')', args
+        if key == 'submitted':
+            if not me_aliases:
+                return '1=0', []
+            return ('(created_by IN (%s) OR proposer IN (%s))' % (alias_marks, alias_marks),
+                    list(me_aliases) * 2)
+        if key == 'active':
+            return ('status IN (%s)' % ','.join("'%s'" % x for x in ACTIVE_STATUSES), [])
+        if key == 'closed':
+            return ("status IN ('已发布', '%s')" % STATUS_CLOSED, [])
+        return '', []
 
-    scheme_no_version = _base_count(
-        "status='方案已定' AND COALESCE(version_no,'')=''")
-    confirm_soon = _base_count(
-        "status='待验收确认' AND COALESCE(expected_date,'')<>'' AND expected_date<=?",
-        ((today + timedelta(days=3)).isoformat(),))
+    def count_for(key):
+        where, args = list(base_where), list(base_args)
+        qc, qa = queue_clause(key)
+        if qc:
+            where.append(qc)
+            args.extend(qa)
+        sql = 'SELECT COUNT(*) c FROM %s' % _t(L_ORDERS)
+        if where:
+            sql += ' WHERE ' + ' AND '.join(where)
+        return db.execute(sql, tuple(args)).fetchone()['c']
 
-    stages = []
-    for g in STAGE_GROUPS:
-        n = sum(status_counts.get(s, 0) for s in g['statuses'])
-        flag = ''
-        if g['key'] == 'scheme' and scheme_no_version:
-            flag = '%d 缺版本' % scheme_no_version
-        if g['key'] == 'confirm' and confirm_soon:
-            flag = '%d 临期' % confirm_soon
-        stages.append({**g, 'count': n, 'flag': flag})
-    closed_stage = {**STAGE_CLOSED, 'count': sum(status_counts.get(s, 0) for s in STAGE_CLOSED['statuses'])}
-    selected_stage = None
-    if stage_key == STAGE_CLOSED['key']:
-        selected_stage = closed_stage
-    elif stage_key:
-        selected_stage = next((x for x in stages if x['key'] == stage_key), None)
+    counts = {k: count_for(k) for k in ('todo', 'submitted', 'active', 'closed', 'all')}
+    total = counts['all']
 
-    sub_counts = []
-    if selected_stage:
-        sub_counts = [{'name': s, 'count': status_counts.get(s, 0)} for s in selected_stage['statuses']]
-
-    # 表格筛选：细分状态优先，其次阶段。
     where, args = list(base_where), list(base_args)
-    if status == 'active':
-        where.append('status IN (%s)' % ','.join("'%s'" % x for x in ACTIVE_STATUSES))
-    elif status:
-        where.append('status=?')
-        args.append(status)
-    elif selected_stage:
-        where.append('status IN (%s)' % ','.join('?' * len(selected_stage['statuses'])))
-        args.extend(selected_stage['statuses'])
-
+    qc, qa = queue_clause(queue)
+    if qc:
+        where.append(qc)
+        args.extend(qa)
     sql = 'SELECT * FROM %s' % _t(L_ORDERS)
     if where:
         sql += ' WHERE ' + ' AND '.join(where)
     filtered_total = db.execute(sql.replace('SELECT *', 'SELECT COUNT(*) c'), tuple(args)).fetchone()['c']
     rows = db.execute(
-        sql + (' ORDER BY CASE status WHEN ? THEN 2 ELSE 0 END,'
+        sql + (" ORDER BY CASE status WHEN '%s' THEN 1 ELSE 0 END,"
                " CASE priority WHEN '紧急' THEN 0 WHEN '高' THEN 1 WHEN '中' THEN 2"
                " WHEN '低' THEN 3 ELSE 4 END,"
                " CASE WHEN COALESCE(expected_date,'')='' THEN 1 ELSE 0 END,"
-               ' expected_date ASC, id DESC LIMIT ? OFFSET ?'),
-        tuple(args) + (STATUS_CLOSED, size, (page - 1) * size)).fetchall()
+               ' expected_date ASC, id DESC LIMIT ? OFFSET ?' % STATUS_CLOSED),
+        tuple(args) + (size, (page - 1) * size)).fetchall()
 
+    today = date.today()
     result = []
     for raw in rows:
         r = dict(raw)
@@ -1366,15 +1342,17 @@ def index():
         r.update({'next_label': step['label'], 'next_tab': step['tab'],
                   'next_kind': step['kind'], 'due_text': due_text,
                   'due_state': due_state, 'days_left': days,
-                  'stage_name': STAGE_BY_STATUS.get(r['status'], {}).get('name', '')})
+                  'status_label': STATUS_LABELS.get(r['status'], r['status'])})
         result.append(r)
 
     stats = {
         'total': total,
-        'active': sum(status_counts.get(s, 0) for s in ACTIVE_STATUSES),
-        'pending_review': status_counts.get('待评审', 0),
-        'waiting_confirm': status_counts.get('待验收确认', 0),
-        'closed': status_counts.get(STATUS_CLOSED, 0),
+        'todo': counts['todo'],
+        'submitted': counts['submitted'],
+        'active': counts['active'],
+        'closed': counts['closed'],
+        'pending_review': db.execute("SELECT COUNT(*) c FROM %s WHERE status='待评审'" % _t(L_ORDERS)).fetchone()['c'],
+        'waiting_confirm': db.execute("SELECT COUNT(*) c FROM %s WHERE status='待验收确认'" % _t(L_ORDERS)).fetchone()['c'],
     }
     products = _product_options()
     versions = [r['version_no'] for r in db.execute(
@@ -1384,11 +1362,9 @@ def index():
         "SELECT DISTINCT owner FROM %s WHERE COALESCE(owner,'')<>'' ORDER BY owner" % _t(L_ORDERS)
     ).fetchall()]
 
-    return render_template('do_list.html', rows=result, stats=stats, status=status, q=q, mine=mine,
+    return render_template('do_list.html', rows=result, stats=stats, q=q, queue=queue,
                            page=page, size=size, total=filtered_total,
                            pages=max(1, (filtered_total + size - 1) // size),
-                           statuses=STATUS_FLOW, stages=stages, closed_stage=closed_stage,
-                           stage_key=stage_key, selected_stage=selected_stage, sub_counts=sub_counts,
                            products=products, versions=versions, owners=owners,
                            filter_product=product, filter_priority=priority,
                            filter_version=version, filter_owner=owner,
@@ -1479,7 +1455,8 @@ def detail(order_id):
                            LEVELS=LEVELS, LEVEL_MAP=LEVEL_MAP, PRIORITIES=PRIORITIES,
                            SOURCES=SOURCES, DEMAND_TYPES=DEMAND_TYPES, REVIEW_MODES=REVIEW_MODES,
                            REVIEW_MODE_MAP=REVIEW_MODE_MAP, users=_users(), is_admin=_is_admin(),
-                           STATUS_CLOSED=STATUS_CLOSED, STATUS_HOLD=STATUS_HOLD, today=_today(),
+                           STATUS_CLOSED=STATUS_CLOSED, STATUS_HOLD=STATUS_HOLD,
+                           STATUS_LABELS=STATUS_LABELS, today=_today(),
                            transfer=_transfer_of(order_id), qt_base=QT_BASE_URL, test_info=_test_info(order_id),
                            wbs_tasks=_wbs_task_list(row), wbs_projects=_wbs_project_list(),
                            can_accept=can_accept, steps=_step_records(order_id), pending_step=pending,
@@ -1558,6 +1535,11 @@ def review(order_id):
     if row['status'] != STATUS_NEW:
         flash('只有「待评审」的需求可以评审，当前状态：%s' % row['status'], 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id))
+    # 审批后台化：若平台给「需求登记」配了审批，评审必须等审批实例完成，不能绕过。
+    allowed, reason, review_gate, _ = _wf_gate('demand_order.review', row, 'demand_order.registered')
+    if not allowed:
+        flash('评审被审批拦住：%s' % reason, 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id))
     result = _form('result', 'pass')
     note = _form('review_note')
     mode = _form('review_mode', row['review_mode'] or '普通需求')
@@ -1575,6 +1557,7 @@ def review(order_id):
         db.commit()
         _tl(order_id, '评审结论：不做', note)
         log_operation('demand_order', 'review', '需求 #%s 评审驳回' % order_id, operator=_my_name())
+        _wf_gate_consume(review_gate, True, '评审驳回')
         flash('已驳回并关闭该需求', 'success')
         return redirect(url_for('demand_order.detail', order_id=order_id))
     no = row['no'] or _next_no()
@@ -1590,6 +1573,7 @@ def review(order_id):
     _tl(order_id, '评审结论：要做', '评审方式：%s；生成工单号 %s；牵头人 %s%s'
         % (mode, no, _display_name(owner), ('；初判方案等级 %s' % level) if level else ''))
     log_operation('demand_order', 'review', '需求 #%s 评审通过，工单 %s' % (order_id, no), operator=_my_name())
+    _wf_gate_consume(review_gate, True, '评审通过 %s' % no)
     _wf('demand_order.review.passed', business_key=no, title=row['title'], record_id=order_id,
         context={'no': no, 'title': row['title'], 'priority': row['priority'], 'review_mode': mode,
                  'level': level, 'product_code': row['product_code']})
@@ -1674,6 +1658,12 @@ def scheme(order_id):
     if lock and not (_form('acceptance') or row['acceptance'] or '').strip():
         flash('锁定方案前必须写清验收标准（需求人按这个标准确认）', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+    scheme_gate = ''
+    if lock:
+        allowed, reason, scheme_gate, _ = _wf_gate('demand_order.scheme.lock', row, 'demand_order.review.passed')
+        if not allowed:
+            flash('方案锁定被审批拦住：%s' % reason, 'error')
+            return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
 
     db = get_db()
     scope_vals = request.form.getlist('test_scope') or []
@@ -1709,6 +1699,7 @@ def scheme(order_id):
                len([x for x in _form('qa_test_points').splitlines() if x.strip()])))
         log_operation('demand_order', 'lock', '工单 %s 方案锁定 %s' % (row['no'] or order_id, level),
                       operator=_my_name())
+        _wf_gate_consume(scheme_gate, True, '方案锁定 %s' % level)
         _wf('demand_order.scheme.locked', business_key=row['no'] or 'D%d' % order_id, title=row['title'],
             record_id=order_id, context={'no': row['no'], 'level': level, 'locked_by': _my_name(),
                                          'priority': row['priority']})
@@ -1720,46 +1711,15 @@ def scheme(order_id):
 
 
 # ---------------------------------------------------------------- 状态推进
-TRANSITIONS = {
-    'start_delivery': ('方案已定', '交付中', '开始交付'),
-    'ready_confirm': ('交付中', '待验收确认', '提交需求人确认'),
-    'publish': ('验收通过', '已发布', '确认版本已发布'),
-}
+# v17.1 收敛：需求状态不再由需求工单手动推进。
+# 方案已定 → 交付中由版本规划进入「开发中」回写；交付中 → 待验收确认由部门测试完成批次回写；
+# 验收通过 → 已发布由版本规划发布评审回写。这里只保留兼容入口，防止旧链接绕过业务链路。
 
 
 @blueprint.route('/<int:order_id>/advance', methods=['POST'])
 def advance(order_id):
-    """需求工单自己的轻量状态推进：不做逐步审批，审批留给评审和需求人确认。"""
-    _ensure_tables()
-    row = _get(order_id)
-    action = _form('action')
-    if action not in TRANSITIONS:
-        flash('未知的操作', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id))
-    from_status, to_status, label = TRANSITIONS[action]
-    if row['status'] != from_status:
-        flash('当前状态「%s」不能执行「%s」' % (row['status'], label), 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id))
-    if not _can_edit(row):
-        flash('你没有推进这张工单的权限', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id))
-    db = get_db()
-    db.execute('UPDATE %s SET status=?, updated_at=? WHERE id=?' % _t(L_ORDERS),
-               (to_status, _now(), order_id))
-    db.commit()
-    _tl(order_id, label, '%s → %s' % (from_status, to_status))
-    log_operation('demand_order', action, '工单 %s %s' % (row['no'] or order_id, label),
-                  operator=_my_name())
-    _wf('demand_order.%s' % action, business_key=row['no'] or 'D%d' % order_id,
-        title=row['title'], record_id=order_id,
-        context={'no': row['no'], 'from': from_status, 'to': to_status, 'by': _my_name()})
-    flash('%s：%s → %s' % (label, from_status, to_status), 'success')
-    return redirect(url_for('demand_order.detail', order_id=order_id,
-                            tab='confirm' if to_status in ('交付中', '待验收确认') else 'records'))
-
-
-def _tab_for_action(action):
-    return 'scheme' if action == 'start_delivery' else ('confirm' if action == 'ready_confirm' else 'records')
+    flash('需求状态由版本规划和部门测试自动回写，不能在需求工单手动推进', 'error')
+    return redirect(url_for('demand_order.detail', order_id=order_id))
 
 
 @blueprint.route('/<int:order_id>/close', methods=['POST'])
@@ -2252,7 +2212,7 @@ def transfer_confirm(order_id):
 # ---------------------------------------------------------------- 我的 / 导出
 @blueprint.route('/my')
 def my():
-    return redirect(url_for('demand_order.index', mine='1'))
+    return redirect(url_for('demand_order.index', queue='submitted'))
 
 
 @blueprint.route('/export.csv')
