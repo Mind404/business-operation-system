@@ -89,17 +89,18 @@
       <table class="vp-table">
         <thead><tr>
           <th style="width:40px"><input type="checkbox" onclick="document.querySelectorAll('input[name=order_ids]').forEach(c=>c.checked=this.checked)"></th>
-          <th>工单</th><th>产品</th><th>状态</th><th>优先级</th><th>标题</th>
+          <th>工单</th><th>产品</th><th>状态</th><th>优先级</th><th>标题</th><th>资料</th>
         </tr></thead>
         <tbody>
         {% for d in unplanned %}
           <tr>
-            <td><input type="checkbox" name="order_ids" value="{{ d['id'] }}"></td>
+            <td><input type="checkbox" name="order_ids" value="{{ d['id'] }}" {{ 'disabled' if d.get('missing') else '' }}></td>
             <td><b>{{ d['no'] or ('#' ~ d['id']) }}</b></td>
             <td>{{ d['product_code'] }}</td>
             <td>{{ d['status'] }}</td>
             <td>{{ d['priority'] }}</td>
             <td>{{ d['title'] }}</td>
+            <td>{% if d.get('missing') %}<span class="vp-missing">缺 {{ d['missing']|join('、') }}</span>{% else %}<span class="vp-ok">✓ 齐全</span>{% endif %}</td>
           </tr>
         {% endfor %}
         </tbody>
@@ -107,7 +108,7 @@
     </div>
     <div class="vp-toolbar" style="margin:10px 0 0">
       <button class="vp-btn vp-btn-green" type="submit">纳入选中需求</button>
-      <span class="vp-muted">只列同产品、已进入方案/开发阶段且未排期的需求；不同产品的工单不会出现在这里。</span>
+      <span class="vp-muted">只列同产品、已进入方案/开发阶段、资料齐全且未排期的需求；缺资料的先到「需求池」补全，复选框会禁用。</span>
     </div>
     {% else %}
     <div class="vp-empty">本产品暂无可排期需求。先到「需求工单」完成评审和优先级确认，且工单产品必须选为「{{ v['product_code'] }}」。</div>

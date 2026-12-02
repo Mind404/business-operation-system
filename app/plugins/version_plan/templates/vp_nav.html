@@ -1,6 +1,7 @@
 {# 插件内二级导航：active 当前端点名 #}
 <nav class="vp-nav">
   <a class="vp-nav-item {{ 'on' if active == 'index' }}" href="{{ url_for('version_plan.index') }}">🏠 工作台</a>
+  <a class="vp-nav-item {{ 'on' if active == 'pool' }}" href="{{ url_for('version_plan.pool') }}">📋 需求池</a>
   <a class="vp-nav-item {{ 'on' if active == 'versions' }}" href="{{ url_for('version_plan.versions') }}">🗓️ 版本与排期</a>
   <a class="vp-nav-item {{ 'on' if active == 'products' }}" href="{{ url_for('version_plan.products') }}">📦 产品</a>
   <a class="vp-nav-item {{ 'on' if active == 'customers' }}" href="{{ url_for('version_plan.customers') }}">🏢 客户</a>

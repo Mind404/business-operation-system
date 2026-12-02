@@ -20,26 +20,42 @@
   <div class="vp-kpi"><div class="k-label">版本总数</div><div class="k-num">{{ total }}</div><div class="k-sub">已归档 {{ stats['已归档'] }} 个</div></div>
   <div class="vp-kpi amber"><div class="k-label">进行中</div><div class="k-num">{{ stats['规划中'] + stats['已冻结'] + stats['开发中'] + stats['测试中'] }}</div><div class="k-sub">规划 {{ stats['规划中'] }} · 冻结 {{ stats['已冻结'] }} · 开发 {{ stats['开发中'] }} · 测试 {{ stats['测试中'] }}</div></div>
   <div class="vp-kpi green"><div class="k-label">已发布</div><div class="k-num">{{ stats['已发布'] }}</div><div class="k-sub">发布说明可导出 Markdown</div></div>
-  <div class="vp-kpi purple"><div class="k-label">待排期需求</div><div class="k-num">{{ unplanned_count }}</div><div class="k-sub">已进入执行阶段、还没挂版本</div></div>
+  <div class="vp-kpi purple"><div class="k-label">未排期需求</div><div class="k-num">{{ unplanned_count }}</div><div class="k-sub">已进入执行阶段、还没挂版本；缺资料的在需求池补</div></div>
 </div>
 
 <div class="vp-card">
   <div class="vp-card-hd">
-    <h3 style="margin:0">📥 待排期需求</h3>
+    <h3 style="margin:0">📋 需求池</h3>
+    <a class="vp-btn vp-btn-sm" href="{{ url_for('version_plan.pool') }}">进入需求池 →</a>
+  </div>
+  <div class="vp-pool-states">
+    {% for s in PLAN_STATES %}
+    <a class="vp-pool-state" href="{{ url_for('version_plan.pool', state=s) }}">
+      <span class="s-label">{{ s }}</span><span class="s-num">{{ pool_counts[s] }}</span>
+      <span class="s-sub">{{ {'待过滤':'待评审 / 待确认优先级','规划池':'已过评审、未排期','已排期':'已挂具体版本','挂起':'暂停，保留原因','不做':'已关闭，可查原因'}[s] }}</span>
+    </a>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="vp-card">
+  <div class="vp-card-hd">
+    <h3 style="margin:0">📥 未排期需求</h3>
     <span class="vp-muted">来自需求工单：已评审通过 / 在途，但还没指定版本</span>
   </div>
   {% if queue %}
   <div class="vp-table-wrap" style="max-height:none">
     <table class="vp-table">
-      <thead><tr><th>工单</th><th>标题</th><th>客户</th><th>优先级</th><th>当前状态</th><th>负责人</th></tr></thead>
+      <thead><tr><th>工单</th><th>标题</th><th>客户/来源</th><th>优先级</th><th>当前状态</th><th>资料</th><th>负责人</th></tr></thead>
       <tbody>
       {% for d in queue %}
         <tr>
           <td><a class="vp-code" href="{{ url_for('demand_order.detail', order_id=d['id']) }}">{{ d['no'] or ('#' ~ d['id']) }}</a></td>
           <td><b>{{ d['title'] }}</b></td>
-          <td>{{ d['customer_name'] or '-' }}</td>
+          <td>{{ d['customer_name'] or d['source_ref'] or d['source'] or '-' }}</td>
           <td>{{ d['priority'] or '-' }}</td>
           <td><span class="vp-tag">{{ d['status'] }}</span></td>
+          <td>{% if d.get('missing') %}<span class="vp-missing">缺 {{ d['missing']|join('、') }}</span>{% else %}<span class="vp-ok">✓ 齐全</span>{% endif %}</td>
           <td>{{ d['owner'] or '-' }}</td>
         </tr>
       {% endfor %}
