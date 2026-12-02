@@ -22,8 +22,9 @@
     .prog-auto .fill{display:block;height:100%;background:#2563eb;border-radius:4px;transition:width .2s;}
     .prog-auto .pct{font-size:11px;color:#2563eb;min-width:34px;display:inline-block;text-align:left;}
 </style>
-<div style="margin-bottom:14px;">
+<div style="margin-bottom:14px;display:flex;gap:8px;flex-wrap:wrap;">
     <a href="{{ url_for('wbs.wbs_projects') }}" style="display:inline-flex;align-items:center;height:30px;padding:0 13px;font-size:13px;border:1px solid #ccd2e0;border-radius:6px;background:#fff;color:#33415c;text-decoration:none;transition:background .12s,border-color .12s;" onmouseover="this.style.background='#f3f6fb'" onmouseout="this.style.background='#fff'">← 返回项目列表</a>
+    <a href="{{ url_for('wbs.version_delivery') }}" style="display:inline-flex;align-items:center;height:30px;padding:0 13px;font-size:13px;border:1px solid #ccd2e0;border-radius:6px;background:#f8fafc;color:#33415c;text-decoration:none;">版本交付任务 →</a>
 </div>
 
 <div style="margin-bottom:10px;">
@@ -218,6 +219,13 @@
                 {% if current_role in ('admin','platform_admin') %}
                 <span class="cell" data-field="name" data-tid="{{ t.id }}">{{ t.name }}</span>
                 {% else %}{{ t.name }}{% endif %}
+                {% if t.task_type or t.version_no %}
+                <div style="margin-top:3px;font-size:11px;color:#64748b;">
+                  {% if t.task_type %}<span style="background:#eef2ff;color:#3730a3;padding:1px 6px;border-radius:4px;">{{ t.task_type }}</span>{% endif %}
+                  {% if t.version_no %}<span style="margin-left:4px;">版本 {{ t.version_no }}</span>{% endif %}
+                  {% if t.demand_no %}<span style="margin-left:4px;">{{ t.demand_no }}</span>{% endif %}
+                </div>
+                {% endif %}
             </td>
             <td style="padding:7px 6px;border:1px solid #d0d7e5;">
                 {% if current_role in ('admin','platform_admin') %}
@@ -377,6 +385,32 @@
                     <input id="nt_collab" placeholder="多人用、分隔" autocomplete="off"
                         style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;">
                 </div>
+            </div>
+            <div style="display:flex;gap:12px;margin-top:12px;">
+                <div style="flex:1;">
+                    <label style="font-size:12px;color:#475569;">任务类型</label>
+                    <select id="nt_task_type" style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;background:#fff;">
+                        <option value="">普通任务</option>
+                        <option value="开发实现">开发实现</option>
+                        <option value="构建">构建</option>
+                        <option value="冒烟">冒烟</option>
+                        <option value="转测准备">转测准备</option>
+                    </select>
+                </div>
+                <div style="flex:1;">
+                    <label style="font-size:12px;color:#475569;">关联版本</label>
+                    <select id="nt_version" style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;background:#fff;">
+                        <option value="">不关联版本</option>
+                        {% for v in versions %}
+                        <option value="{{ v.version_no }}" data-product="{{ v.product_code }}">{{ v.product_code or '' }} · {{ v.version_no }}（{{ v.status }}）</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+            <div style="margin-top:12px;">
+                <label style="font-size:12px;color:#475569;">关联需求单号</label>
+                <input id="nt_demand" placeholder="如 DO-20261202-018，可不填"
+                    style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;">
             </div>
             <div style="display:flex;gap:12px;margin-top:12px;">
                 <div style="flex:1;">
@@ -853,6 +887,13 @@ function submitNewTask(){
     fd.append('plan_end', val('nt_end'));
     fd.append('deliverable', val('nt_deliv'));
     fd.append('remark', val('nt_remark'));
+    fd.append('task_type', val('nt_task_type'));
+    var verEl = document.getElementById('nt_version');
+    fd.append('version_no', verEl ? verEl.value : '');
+    if (verEl && verEl.selectedIndex > 0) {
+        fd.append('version_product', verEl.options[verEl.selectedIndex].getAttribute('data-product') || '');
+    }
+    fd.append('demand_no', val('nt_demand'));
     fetch('/wbs/' + PID + '/task/quickadd', { method: 'POST', body: fd })
         .then(r => r.json())
         .then(res => {

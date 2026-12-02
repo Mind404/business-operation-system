@@ -1,38 +1,55 @@
 # -*- coding: utf-8 -*-
-"""需求工单状态契约（v16.4.0.0）
+"""需求工单状态契约（v17.0.0.0）
 
-需求工单插件与版本规划插件都从这里取状态集合，避免版本规划再手抄一份。
+需求工单只负责「需求定义 → 评审 → 方案 → 验收标准 → 需求人确认」。
+开发、构建、冒烟、转测、测试、版本发布分别由 WBS、部门测试、版本规划承接。
+版本规划插件也从这里取状态集合，避免再手抄一份。
 只定义状态语义，不引入 Flask / 插件依赖，两个插件可以安全共用。
 """
 
 STATUS_NEW = '待评审'
 STATUS_CLOSED = '已关闭'
 
-# 需求工单执行状态：一步都不多
+# 需求工单状态：一条需求从进入到关闭，最多经过这几个节点。
 STATUS_FLOW = [
-    '待评审', '待优先级确认', '待方案锁定', '方案已锁定', '任务分解中', '开发中',
-    '自测完成', '上库审查', '已构建', '冒烟通过', '待转测',
-    '转测中', '待验收确认', '验收通过', '已入库', '已出库',
+    '待评审', '待方案', '方案已定', '交付中',
+    '待验收确认', '验收通过', '已发布', '已关闭',
 ]
 
-ACTIVE_STATUSES = STATUS_FLOW[:STATUS_FLOW.index('验收通过') + 1]
-DONE_STATUSES = ['验收通过', '已入库', '已出库']
-OPEN_STATUSES = STATUS_FLOW[:STATUS_FLOW.index('验收通过')]
+# 仍在流程里的状态（不含关闭）
+ACTIVE_STATUSES = ['待评审', '待方案', '方案已定', '交付中', '待验收确认', '验收通过']
+# 需求人已确认、可进入版本发布的状态
+CONFIRMED_STATUSES = ['验收通过', '已发布']
+# 版本规划可以纳入/已纳入的需求状态（方案已定后即可排版本）
+PLANNABLE_STATUSES = ['方案已定', '交付中', '待验收确认', '验收通过', '已发布']
+# 已交付完成，不再参与新版本
+DONE_STATUSES = ['已发布']
+OPEN_STATUSES = ['待评审', '待方案', '方案已定', '交付中', '待验收确认', '验收通过']
 
-# 方案锁定前的状态，统一留在需求池「待过滤」，不提前进入规划池。
-PRE_PLAN_STATUSES = STATUS_FLOW[:STATUS_FLOW.index('方案已锁定')]
-
-# 规划池 / 正常版本候选：方案已经锁定、正在任务分解，尚未进入开发。
-# 「待方案锁定」还停留在方案上游，归需求池「待过滤」，不提前放进候选。
-PLANNING_READY_STATUSES = ['方案已锁定', '任务分解中']
+# 方案锁定前的状态，统一留在需求池「待处理」，不提前进入版本候选。
+PRE_PLAN_STATUSES = ['待评审', '待方案']
+# 正常版本候选：方案已定
+PLANNING_READY_STATUSES = ['方案已定']
 NORMAL_PLANNABLE_STATUSES = list(PLANNING_READY_STATUSES)
+# 补排期风险候选：已经进入交付甚至已确认，但仍没有版本号
+RISK_PLANNABLE_STATUSES = ['交付中', '待验收确认', '验收通过']
 
-# 补排期风险候选：已经进入开发甚至已验收，但仍没有版本号。
-# 历史脏数据允许纳入，但页面必须标风险，提交时必须显式确认。
-RISK_PLANNABLE_STATUSES = STATUS_FLOW[STATUS_FLOW.index('开发中'):]
-
-# 兼容旧口径：版本侧“可排期”= 正常候选 + 补排期风险候选。
-PLANNABLE_STATUSES = NORMAL_PLANNABLE_STATUSES + RISK_PLANNABLE_STATUSES
+# 旧版本（v16.4）状态 → v17 状态。只用于存量数据归一化，不参与新流程。
+LEGACY_STATUS_MAP = {
+    '待优先级确认': '待评审',
+    '待方案锁定': '待方案',
+    '方案已锁定': '方案已定',
+    '任务分解中': '交付中',
+    '开发中': '交付中',
+    '自测完成': '交付中',
+    '上库审查': '交付中',
+    '已构建': '交付中',
+    '冒烟通过': '交付中',
+    '待转测': '交付中',
+    '转测中': '交付中',
+    '已入库': '已发布',
+    '已出库': '已发布',
+}
 
 # 关闭来源：同一个“已关闭”，必须能区分是谁关的。
 CLOSE_SOURCE_REVIEW = 'review_reject'
@@ -46,37 +63,37 @@ CLOSE_SOURCE_LABELS = {
 }
 
 # ---------------------------------------------------------------- 列表页阶段导航
-# 主页面只暴露 5 个阶段，细分状态放到第二层，避免把 16 个内部状态铺成按钮墙。
+# 需求工单主页面只暴露 5 个阶段，避免把内部状态铺成按钮墙。
 STAGE_GROUPS = [
     {
-        'key': 'pending', 'no': '01', 'name': '待处理', 'short': '评审 / 优先级 / 方案',
-        'statuses': ['待评审', '待优先级确认', '待方案锁定'],
-        'desc': '需求刚进来，先完成评审、优先级确认和方案锁定。',
-        'next': '完成评审 · 确认优先级 · 补齐方案资料',
+        'key': 'pending', 'no': '01', 'name': '待处理', 'short': '评审 / 方案',
+        'statuses': ['待评审', '待方案'],
+        'desc': '需求刚进来，先完成评审，再补齐实现方案和验收标准。',
+        'next': '完成评审 · 指定方案 · 写清验收标准',
     },
     {
-        'key': 'schedule', 'no': '02', 'name': '方案与分解', 'short': '方案锁定 / 任务分解',
-        'statuses': ['方案已锁定', '任务分解中'],
-        'desc': '方案已锁定，正在纳入版本并拆任务；无版本也可先拆，但发起转测前必须补齐。',
-        'next': '纳入版本 · 完成任务分解',
+        'key': 'scheme', 'no': '02', 'name': '方案已定', 'short': '等待排版本 / 已排版本',
+        'statuses': ['方案已定'],
+        'desc': '方案和验收标准已锁定，等待版本规划纳入，或已纳入某版本。',
+        'next': '到版本规划纳入版本 · 在 WBS 拆交付任务',
     },
     {
-        'key': 'dev', 'no': '03', 'name': '开发', 'short': '开发中 / 自测完成',
-        'statuses': ['开发中', '自测完成'],
-        'desc': '研发正在实现或已完成自测，准备上库。',
-        'next': '记录开发进展 · 完成自测 · 提交上库',
+        'key': 'delivery', 'no': '03', 'name': '交付中', 'short': 'WBS / 构建 / 冒烟 / 转测',
+        'statuses': ['交付中'],
+        'desc': '研发和测试在 WBS、部门测试里推进；需求工单只保留结论和回看入口。',
+        'next': '在 WBS 跟进交付任务 · 在部门测试查看测试结论',
     },
     {
-        'key': 'test', 'no': '04', 'name': '测试', 'short': '构建 / 冒烟 / 转测',
-        'statuses': ['上库审查', '已构建', '冒烟通过', '待转测', '转测中'],
-        'desc': '代码已提交，正在构建、冒烟或转测；重点看转测遗留和临期项。',
-        'next': '完成上库审查 · 发起转测 · 跟进转测结论',
+        'key': 'confirm', 'no': '04', 'name': '需求人确认', 'short': '验收标准逐条确认',
+        'statuses': ['待验收确认', '验收通过'],
+        'desc': '测试完成后，需求人按验收标准确认；确认通过才允许版本发布。',
+        'next': '对照验收标准确认 · 填写确认意见',
     },
     {
-        'key': 'delivery', 'no': '05', 'name': '验收交付', 'short': '验收 / 入库 / 出库',
-        'statuses': ['待验收确认', '验收通过', '已入库', '已出库'],
-        'desc': '测试已通过，进入客户验收、入库和出库。',
-        'next': '完成验收 · 办理入库 · 办理出库',
+        'key': 'done', 'no': '05', 'name': '已发布', 'short': '版本已发布',
+        'statuses': ['已发布'],
+        'desc': '所属版本已发布，需求闭环。',
+        'next': '查看发布版本 · 回看历史明细',
     },
 ]
 
@@ -95,20 +112,16 @@ for _g in STAGE_GROUPS + [STAGE_CLOSED]:
 # 表格“下一步”动作：只给一个主动作，详情页再展开。
 NEXT_STEP = {
     '待评审': {'label': '去评审', 'tab': 'overview', 'kind': 'primary'},
-    '待优先级确认': {'label': '确认优先级', 'tab': 'overview', 'kind': 'primary'},
-    '待方案锁定': {'label': '锁方案', 'tab': 'scheme', 'kind': 'primary'},
-    '方案已锁定': {'label': '看下一步', 'tab': 'scheme', 'kind': 'primary'},
-    '任务分解中': {'label': '开始开发', 'tab': 'dev', 'kind': 'primary'},
-    '开发中': {'label': '去自测', 'tab': 'dev', 'kind': 'primary'},
-    '自测完成': {'label': '去上库', 'tab': 'build', 'kind': 'primary'},
-    '上库审查': {'label': '去构建', 'tab': 'build', 'kind': 'primary'},
-    '已构建': {'label': '去冒烟', 'tab': 'build', 'kind': 'normal'},
-    '冒烟通过': {'label': '发起转测', 'tab': 'build', 'kind': 'primary'},
-    '待转测': {'label': '查看转测', 'tab': 'build', 'kind': 'normal'},
-    '转测中': {'label': '跟进转测', 'tab': 'build', 'kind': 'normal'},
-    '待验收确认': {'label': '去验收', 'tab': 'delivery', 'kind': 'primary'},
-    '验收通过': {'label': '去入库', 'tab': 'delivery', 'kind': 'primary'},
-    '已入库': {'label': '去出库', 'tab': 'delivery', 'kind': 'primary'},
-    '已出库': {'label': '查看交付', 'tab': 'records', 'kind': 'normal'},
+    '待方案': {'label': '写方案', 'tab': 'scheme', 'kind': 'primary'},
+    '方案已定': {'label': '去排版本', 'tab': 'scheme', 'kind': 'primary'},
+    '交付中': {'label': '查看交付', 'tab': 'records', 'kind': 'normal'},
+    '待验收确认': {'label': '去确认', 'tab': 'confirm', 'kind': 'primary'},
+    '验收通过': {'label': '等待发布', 'tab': 'records', 'kind': 'normal'},
+    '已发布': {'label': '查看结论', 'tab': 'records', 'kind': 'normal'},
     STATUS_CLOSED: {'label': '查看关闭', 'tab': 'overview', 'kind': 'normal'},
 }
+
+
+def normalize_status(status):
+    """把旧状态归一化为 v17 状态；未知状态原样返回。"""
+    return LEGACY_STATUS_MAP.get((status or '').strip(), status)

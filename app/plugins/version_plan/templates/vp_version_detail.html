@@ -22,18 +22,24 @@
 <div class="vp-card">
   <div class="vp-card-hd">
     <h3 style="margin:0">🚦 版本状态</h3>
-    <span class="vp-muted">规划中 → 已冻结 → 开发中 → 测试中 → 已发布 → 已归档</span>
+    <span class="vp-muted">规划中 → 已冻结 → 开发中 → 测试中 → 待发布评审 → 已发布 → 已归档</span>
   </div>
   {% if can_manage %}
   <div class="vp-toolbar" style="margin:0">
+    {% if VERSION_FLOW.get(v['status'], []) %}
     {% for to in VERSION_FLOW.get(v['status'], []) %}
       <form method="post" action="{{ url_for('version_plan.version_status', no=v['version_no'], product=v['product_code']) }}" style="margin:0">
         <input type="hidden" name="to" value="{{ to }}">
         <button class="vp-btn vp-btn-primary" type="submit">流转到「{{ to }}」</button>
       </form>
-    {% else %}
-      <span class="vp-muted">已归档，流程结束。</span>
     {% endfor %}
+    {% elif v['status'] in ('测试中', '待发布评审') %}
+      <span class="vp-muted">测试阶段不走通用流转：请在下方「发布评审」提交并评审通过后发布。</span>
+    {% elif v['status'] == '已归档' %}
+      <span class="vp-muted">已归档，流程结束。</span>
+    {% else %}
+      <span class="vp-muted">当前状态没有可执行的流转。</span>
+    {% endif %}
     {% if v['status'] != '规划中' and is_admin %}
       <form method="post" action="{{ url_for('version_plan.version_unfreeze', no=v['version_no'], product=v['product_code']) }}" class="vp-inline" style="margin:0 0 0 auto">
         <input class="vp-input" name="reason" placeholder="强制解冻原因（必填）" style="max-width:240px">
@@ -44,14 +50,98 @@
   {% else %}
   <p class="vp-muted" style="margin:0">你不是产品「{{ v['product_code'] }}」的负责人，只能查看版本状态。</p>
   {% endif %}
-  <p class="vp-muted" style="margin:10px 0 0;font-size:12px">冻结要求：填了需求冻结日且至少 1 条需求；发布要求：发布说明已填内容。</p>
+  <p class="vp-muted" style="margin:10px 0 0;font-size:12px">冻结要求：填了需求冻结日且至少 1 条需求。测试完成后不能直接发布，必须走「发布评审」：需求人全部确认、部门测试批次完成、发布说明已填。</p>
   {% if v['unfreeze_log'] %}<pre class="vp-pre" style="max-height:120px;margin-top:10px">{{ v['unfreeze_log'] }}</pre>{% endif %}
+</div>
+
+{% if v['status'] in ('测试中', '待发布评审') %}
+<div class="vp-card" style="border-color:#c7d2fe;background:#fbfcff">
+  <div class="vp-card-hd">
+    <h3 style="margin:0">🚦 发布评审</h3>
+    <span class="vp-muted">
+      {% if v['status'] == '待发布评审' %}
+        评审人 {{ v['release_reviewer'] or '未指定' }} · {{ v['release_review_status'] or '待评审' }}
+      {% else %}测试完成后提交评审，评审通过才发布{% endif %}
+    </span>
+  </div>
+  {% if release_blockers %}
+  <div style="padding:10px 14px;border:1px solid #fecaca;background:#fff7f7;border-radius:8px;margin-bottom:12px">
+    <b style="color:#b91c1c">提交/通过前还有未闭环项</b>
+    <ul style="margin:8px 0 0 18px;color:#7f1d1d;font-size:13px;line-height:1.8">
+      {% for b in release_blockers %}<li>{{ b }}</li>{% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% if v['status'] == '测试中' and can_manage and not release_blockers %}
+  <form method="post" action="{{ url_for('version_plan.version_release_submit', no=v['version_no'], product=v['product_code']) }}">
+    <div class="vp-row2">
+      <div class="vp-field"><label class="vp-label">发布评审人 *</label>
+        <select class="vp-input" name="reviewer" required>
+          <option value="">请选择</option>
+          {% for u in review_users %}<option value="{{ u.username }}">{{ u.display_name or u.username }}（{{ u.username }}）</option>{% endfor %}
+        </select>
+      </div>
+      <div class="vp-field"><label class="vp-label">提交说明</label>
+        <input class="vp-input" name="note" placeholder="如：本版 6 条需求已确认，部门测试批次 DT-20261202-001 完成">
+      </div>
+    </div>
+    <div class="vp-actions"><button class="vp-btn vp-btn-primary" type="submit">提交发布评审</button></div>
+  </form>
+  {% elif v['status'] == '测试中' and can_manage and release_blockers %}
+  <p class="vp-muted" style="margin:0">上面的未闭环项处理完，提交按钮才会出现。</p>
+  {% elif v['status'] == '待发布评审' %}
+    {% set can_review = is_admin or (v['release_reviewer'] or '') in (session.get('username',''), session.get('display_name','')) %}
+    {% if can_review %}
+    <form method="post" action="{{ url_for('version_plan.version_release_review', no=v['version_no'], product=v['product_code']) }}">
+      <div class="vp-field"><label class="vp-label">评审意见 *</label>
+        <textarea class="vp-textarea" name="note" style="min-height:70px" required placeholder="通过/驳回理由；通过后会直接发布并把需求置为已发布"></textarea>
+      </div>
+      <div class="vp-actions" style="gap:10px">
+        <button class="vp-btn vp-btn-green" type="submit" name="result" value="pass">评审通过，发布版本</button>
+        <button class="vp-btn" type="submit" name="result" value="reject">驳回，退回测试中</button>
+      </div>
+    </form>
+    {% else %}
+    <p class="vp-muted" style="margin:0">等待评审人 <b>{{ v['release_reviewer'] or '未指定' }}</b> 处理。提交人 {{ v['release_review_submitted_by'] or '—' }} · {{ v['release_review_submitted_at'] or '' }}</p>
+    {% endif %}
+  {% else %}
+  <p class="vp-muted" style="margin:0">只有产品负责人可以提交发布评审。</p>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="vp-card">
+  <div class="vp-card-hd">
+    <h3 style="margin:0">🧪 部门测试批次</h3>
+    <a class="vp-btn" href="{{ url_for('quality_testing.index') }}">去部门测试 →</a>
+  </div>
+  {% if test_batches %}
+  <div class="vp-table-wrap" style="max-height:none">
+    <table class="vp-table">
+      <thead><tr><th>批次</th><th>状态</th><th>通过</th><th>不通过</th><th>阻塞</th><th>结论</th><th>完成</th></tr></thead>
+      <tbody>
+      {% for b in test_batches %}
+      <tr>
+        <td><a href="{{ url_for('quality_testing.batch_detail', bid=b['id']) }}">{{ b['batch_no'] }}</a><div class="vp-muted">{{ b['name'] or '' }}</div></td>
+        <td><span class="vp-tag {{ 't-done' if b['status']=='测试完成' else 't-wait' }}">{{ b['status'] }}</span></td>
+        <td>{{ b['passed'] }}</td><td>{{ b['failed'] }}</td><td>{{ b['blocked'] }}</td>
+        <td style="max-width:320px">{{ b['conclusion'] or '—' }}</td>
+        <td>{{ b['completed_by'] or '' }}<div class="vp-muted">{{ (b['completed_at'] or '')[:16] }}</div></td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="vp-muted" style="margin:0">这个版本还没有测试批次。版本到测试中后，去部门测试选版本建批次。</p>
+  {% endif %}
 </div>
 
 <div class="vp-card">
   <div class="vp-card-hd">
     <h3 style="margin:0">📌 本版需求（{{ demands|length }}）</h3>
-    <span class="vp-muted">完成 = 验收通过 / 已入库 / 已出库</span>
+    <span class="vp-muted">完成 = 验收通过 / 已发布</span>
   </div>
   {% if demands %}
   <div class="vp-table-wrap" style="max-height:none">

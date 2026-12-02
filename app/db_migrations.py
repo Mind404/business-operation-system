@@ -83,6 +83,10 @@ def init_wbs_tables():
         sort_order INTEGER DEFAULT 0,
         approval_status TEXT DEFAULT '已通过',
         remark TEXT,
+        version_no TEXT DEFAULT '',
+        version_product TEXT DEFAULT '',
+        task_type TEXT DEFAULT '',
+        demand_no TEXT DEFAULT '',
         FOREIGN KEY (project_id) REFERENCES wbs_projects(id) ON DELETE CASCADE)''')
     db.commit()
 
@@ -115,6 +119,8 @@ MIGRATIONS = [
     (8, 'v12.4.5: plugin_tables 表名登记（统一建表入口 + 撞名自动分配）', None),
     # v9: v12.5.17 用户管理 —— users 加 deleted 列（删除用户=软删标记，列表隐藏/禁登录，历史归属保留）
     (9, 'v12.5.17: users.deleted 软删标记', None),
+    # v10: v17 WBS 版本关联 —— 任务表补版本、任务类型、需求单号
+    (10, 'v17: wbs_tasks 版本关联与交付任务类型', None),
 ]
 
 
@@ -157,6 +163,15 @@ def run_migrations():
                              ('approval_status', "TEXT DEFAULT '已通过'")]:
                 try:
                     db.execute(f'ALTER TABLE wbs_projects ADD COLUMN {col} {ddl}')
+                except sqlite3.OperationalError:
+                    pass
+        elif ver == 10:
+            for col, ddl in [('version_no', "TEXT DEFAULT ''"),
+                             ('version_product', "TEXT DEFAULT ''"),
+                             ('task_type', "TEXT DEFAULT ''"),
+                             ('demand_no', "TEXT DEFAULT ''")]:
+                try:
+                    db.execute(f'ALTER TABLE wbs_tasks ADD COLUMN {col} {ddl}')
                 except sqlite3.OperationalError:
                     pass
         elif ver == 5:

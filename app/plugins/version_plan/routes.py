@@ -37,7 +37,7 @@ L_POOL = 'version_plan_pool'
 
 _T = {}
 
-VERSION_STATUS = ['规划中', '已冻结', '开发中', '测试中', '已发布', '已归档']
+VERSION_STATUS = ['规划中', '已冻结', '开发中', '测试中', '待发布评审', '已发布', '已归档']
 PLAN_STATES = ['待过滤', '规划池', '已排期', '挂起', '不做']
 PLAN_STATE_TAG = {'待过滤': 't-wait', '规划池': 't-pool', '已排期': 't-plan', '挂起': 't-hold', '不做': 't-no'}
 VERSION_TYPE = ['迭代', '热修复', '客户定制']
@@ -45,12 +45,13 @@ VERSION_FLOW = {
     '规划中': ['已冻结'],
     '已冻结': ['开发中'],
     '开发中': ['测试中'],
-    '测试中': ['已发布'],
+    '测试中': [],
+    '待发布评审': [],
     '已发布': ['已归档'],
     '已归档': [],
 }
 STATUS_TAG = {'规划中': 't-plan', '已冻结': 't-hold', '开发中': 't-pool',
-              '测试中': 't-wait', '已发布': 't-done', '已归档': 't-no'}
+              '测试中': 't-wait', '待发布评审': 't-wait', '已发布': 't-done', '已归档': 't-no'}
 
 # 需求工单状态（跨库展示用，按工单插件的状态机）
 # 清单统一来自 app/demand_status.py，本插件不再手抄一份。
@@ -149,6 +150,42 @@ def _ensure():
         if logical in _T:
             continue
         _T[logical] = create_plugin_table(PID, logical, ddl)
+    _migrate_release_review()
+
+
+_RELEASE_COLUMNS = [
+    ('scope_frozen_at', "TEXT DEFAULT ''"),
+    ('release_review_status', "TEXT DEFAULT '未提交'"),
+    ('release_reviewer', "TEXT DEFAULT ''"),
+    ('release_review_by', "TEXT DEFAULT ''"),
+    ('release_review_at', "TEXT DEFAULT ''"),
+    ('release_review_note', "TEXT DEFAULT ''"),
+    ('release_review_submitted_by', "TEXT DEFAULT ''"),
+    ('release_review_submitted_at', "TEXT DEFAULT ''"),
+    ('release_review_submit_note', "TEXT DEFAULT ''"),
+]
+
+
+def _migrate_release_review():
+    """v17：版本表补发布评审字段；老库幂等补列。"""
+    try:
+        con = get_plugin_db(PID)
+    except Exception:
+        return
+    try:
+        table = _t(L_VERSIONS)
+        have = {r[1] for r in con.execute('PRAGMA table_info(%s)' % table).fetchall()}
+        for name, ddl in _RELEASE_COLUMNS:
+            if name not in have:
+                con.execute('ALTER TABLE %s ADD COLUMN %s %s' % (table, name, ddl))
+        con.commit()
+    except Exception:
+        pass
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
 
 
 def _t(logical):
@@ -828,11 +865,14 @@ def version_detail(no):
     release = _release_of(no, product)
     unplanned = _version_candidates(product)
     risk_count = sum(1 for d in unplanned if d.get('risk'))
+    test_batches = _test_batches(no, product)
+    release_blockers = _release_blockers(v)[0] if v['status'] in ('测试中', '待发布评审') else []
     return render_template('vp_version_detail.html', active='versions', v=v, demands=demands,
                            release=release, unplanned=unplanned, products=_product_map(),
                            STATUS_TAG=STATUS_TAG, VERSION_FLOW=VERSION_FLOW, VERSION_TYPE=VERSION_TYPE,
                            ORDER_DONE=ORDER_DONE, risk_count=risk_count,
-                           is_admin=_is_admin(),
+                           is_admin=_is_admin(), test_batches=test_batches,
+                           release_blockers=release_blockers, review_users=_review_users(),
                            can_manage=_can_manage_version(v), today=_today())
 
 
@@ -942,21 +982,152 @@ def version_status(no):
         if not _orders_of_version(no, v['product_code'] or ''):
             flash('冻结前至少要挂 1 条需求', 'error')
             return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
-        db.execute('UPDATE %s SET status=?, frozen_at=?, frozen_by=?, updated_at=? WHERE id=?'
-                   % _t(L_VERSIONS), (target, _now(), _my_name(), _now(), v['id']))
+        db.execute('UPDATE %s SET status=?, frozen_at=?, frozen_by=?, scope_frozen_at=?, updated_at=? WHERE id=?'
+                   % _t(L_VERSIONS), (target, _now(), _my_name(), _now(), _now(), v['id']))
     elif target == '已发布':
-        rel = _release_of(no, v['product_code'] or '')
-        if not rel or not (rel.get('content') or '').strip():
-            flash('发布前必须先在「发布说明」里填内容', 'error')
-            return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
-        db.execute('UPDATE %s SET status=?, released_at=?, updated_at=? WHERE id=?'
-                   % _t(L_VERSIONS), (target, _now(), _now(), v['id']))
+        flash('发布不能直接点：请走「发布评审」，评审通过后由系统发布', 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     else:
         db.execute('UPDATE %s SET status=?, updated_at=? WHERE id=?' % _t(L_VERSIONS),
                    (target, _now(), v['id']))
     db.commit()
     _log('version', no, '状态流转', '%s → %s（产品 %s）' % (v['status'], target, v['product_code'] or '未填'))
     flash('版本状态：%s → %s' % (v['status'], target), 'success')
+    return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+
+
+# ---------------------------------------------------------------- 发布评审（v17）
+def _review_users():
+    try:
+        rows = get_db().execute(
+            "SELECT username, display_name FROM users WHERE COALESCE(deleted,0)=0 "
+            "ORDER BY COALESCE(NULLIF(display_name,''), username)").fetchall()
+        return [{'username': r['username'] or '', 'display_name': r['display_name'] or ''} for r in rows]
+    except Exception:
+        return []
+
+
+def _test_batches(no, product):
+    """读部门测试插件里这个版本的批次；插件没装/没表时返回空。"""
+    try:
+        con = get_plugin_db('quality_testing')
+        rows = con.execute(
+            'SELECT * FROM dt_batches WHERE version_no=? AND COALESCE(product_code, "")=? ORDER BY id DESC',
+            (no, product or '')).fetchall()
+        return [dict(r) for r in rows]
+    except Exception:
+        return []
+
+
+def _release_blockers(v):
+    """发布评审前的硬门禁：范围、需求确认、测试批次、发布说明。"""
+    no, product = v['version_no'], v['product_code'] or ''
+    blockers = []
+    if not (v['frozen_at'] or '').strip():
+        blockers.append('版本范围未冻结')
+    demands = _orders_of_version(no, product)
+    if not demands:
+        blockers.append('本版没有需求')
+    pending = [d for d in demands if (d.get('status') or '') not in ('验收通过', '已发布')]
+    if pending:
+        blockers.append('%d 条需求还没需求人确认：%s'
+                        % (len(pending), '、'.join((d.get('no') or d['title']) for d in pending[:5])))
+    batches = _test_batches(no, product)
+    done_batches = [b for b in batches if (b.get('status') or '') in ('测试完成', '已完成')]
+    if not done_batches:
+        blockers.append('部门测试还没有已完成的批次')
+    rel = _release_of(no, product)
+    if not rel or not (rel.get('content') or '').strip():
+        blockers.append('发布说明还没填内容')
+    return blockers, demands, batches
+
+
+@blueprint.route('/version_plan/versions/<no>/release/submit', methods=['POST'])
+def version_release_submit(no):
+    _ensure()
+    v = _get_version(no, _ver_product() or None)
+    if not v:
+        flash('版本不存在', 'error')
+        return redirect(url_for('version_plan.versions'))
+    if not _can_manage_version(v):
+        flash('你不是产品「%s」的负责人，不能提交发布评审' % (v['product_code'] or '未指定'), 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    if v['status'] not in ('测试中', '待发布评审'):
+        flash('只有「测试中」或「待发布评审」的版本可以提交发布评审，当前：%s' % v['status'], 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    blockers, demands, batches = _release_blockers(v)
+    if blockers:
+        flash('提交发布评审前还有未闭环项：%s' % '；'.join(blockers), 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    reviewer = _form('reviewer')
+    if not reviewer:
+        flash('请选择发布评审人', 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    if reviewer == _me():
+        flash('发布评审人不能是提交人本人，请选择其他同事', 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    note = _form('note')
+    db = get_db()
+    db.execute('UPDATE %s SET status=?, release_review_status=?, release_reviewer=?, '
+               'release_review_submitted_by=?, release_review_submitted_at=?, release_review_submit_note=?, '
+               'updated_at=? WHERE id=?' % _t(L_VERSIONS),
+               ('待发布评审', '待评审', reviewer, _my_name(), _now(), note, _now(), v['id']))
+    db.commit()
+    _log('version', no, '提交发布评审', '评审人 %s（产品 %s）' % (reviewer, v['product_code'] or '未填'))
+    flash('已提交发布评审，等待 %s 评审' % reviewer, 'success')
+    return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+
+
+@blueprint.route('/version_plan/versions/<no>/release/review', methods=['POST'])
+def version_release_review(no):
+    _ensure()
+    v = _get_version(no, _ver_product() or None)
+    if not v:
+        flash('版本不存在', 'error')
+        return redirect(url_for('version_plan.versions'))
+    if v['status'] != '待发布评审':
+        flash('当前不是待发布评审状态（%s）' % v['status'], 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    reviewer = (v['release_reviewer'] or '').strip()
+    me = _me()
+    if reviewer and reviewer not in (me, _my_name()) and not _is_admin():
+        flash('这条发布评审指定给 %s，你不是评审人' % reviewer, 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    result = _form('result')
+    note = _form('note')
+    if result not in ('pass', 'reject'):
+        flash('请选择评审通过或驳回', 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    if not note:
+        flash('发布评审必须写评审意见', 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    db = get_db()
+    if result == 'pass':
+        blockers, demands, batches = _release_blockers(v)
+        if blockers:
+            flash('发布门禁未通过：%s' % '；'.join(blockers), 'error')
+            return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+        db.execute('UPDATE %s SET status=?, release_review_status=?, release_review_by=?, '
+                   'release_review_at=?, release_review_note=?, released_at=?, updated_at=? WHERE id=?'
+                   % _t(L_VERSIONS),
+                   ('已发布', '已通过', _my_name(), _now(), note, _now(), _now(), v['id']))
+        # 需求随版本发布闭环
+        for d in demands:
+            try:
+                _set_order_status(d['id'], '已发布')
+                _order_timeline(d['id'], '随版本发布', '版本 %s 发布评审通过' % no)
+            except Exception:
+                pass
+        _log('version', no, '发布评审通过', '评审人 %s；版本已发布' % _my_name())
+        flash('发布评审通过，版本已发布；%d 条需求已闭环' % len(demands), 'success')
+    else:
+        db.execute('UPDATE %s SET status=?, release_review_status=?, release_review_by=?, '
+                   'release_review_at=?, release_review_note=?, updated_at=? WHERE id=?'
+                   % _t(L_VERSIONS),
+                   ('测试中', '已驳回', _my_name(), _now(), note, _now(), v['id']))
+        _log('version', no, '发布评审驳回', '评审人 %s：%s' % (_my_name(), note))
+        flash('发布评审已驳回，版本回到「测试中」', 'success')
+    db.commit()
     return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
 
 

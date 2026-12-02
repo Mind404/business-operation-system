@@ -23,6 +23,7 @@
 
 <div class="wbs-toolbar">
     <a class="wbs-btn wbs-btn-primary" href="{{ url_for('wbs.wbs_project_add') }}">＋ 新建项目</a>
+    <a class="wbs-btn" href="{{ url_for('wbs.version_delivery') }}">🗂 版本交付任务</a>
     {% if current_role in ('admin','platform_admin') %}
     <a class="wbs-btn" href="{{ url_for('wbs.wbs_recycle') }}">🗑 回收站</a>
     {% endif %}

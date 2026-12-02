@@ -95,6 +95,7 @@ CREATE TABLE IF NOT EXISTS wbs_tasks (
     plan_start TEXT, plan_end TEXT, deliverable TEXT,
     status TEXT DEFAULT '未开始', progress INTEGER DEFAULT 0,
     sort_order INTEGER DEFAULT 0, priority TEXT DEFAULT 'P2中', attachment_path TEXT, participants TEXT, notes TEXT, approval_status TEXT DEFAULT '已通过', remark TEXT,
+    version_no TEXT DEFAULT '', version_product TEXT DEFAULT '', task_type TEXT DEFAULT '', demand_no TEXT DEFAULT '',
     FOREIGN KEY (project_id) REFERENCES wbs_projects(id) ON DELETE CASCADE
 );
 

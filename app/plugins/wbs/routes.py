@@ -3,7 +3,7 @@ from flask import g, render_template, request, redirect, url_for, flash, send_fr
 import sqlite3
 from datetime import datetime, date, timedelta
 import os, json, time, random, io, re as _re
-from plugin_system import log_operation
+from plugin_system import log_operation, get_plugin_db
 
 blueprint = make_blueprint('wbs', __name__)
 
@@ -420,6 +420,41 @@ def my_todos(db, username):
     return items
 
 
+@blueprint.route('/wbs/version-delivery')
+def version_delivery():
+    """版本交付子页：按版本汇总 WBS 中的构建/冒烟/转测准备/开发实现任务。
+
+    只读汇总，不改 WBS 原有项目/任务序号列表；任务仍在项目详情里维护。
+    """
+    db = get_db()
+    ver = (request.args.get('version') or '').strip()
+    all_versions = _version_options()
+    rows = db.execute(
+        '''SELECT t.*, p.name AS project_name FROM wbs_tasks t
+           LEFT JOIN wbs_projects p ON p.id = t.project_id
+           WHERE COALESCE(t.version_no,'')<>'' AND (?='' OR t.version_no=?)
+           ORDER BY t.version_no DESC, t.project_id, t.sort_order, t.id''', (ver, ver)).fetchall()
+    tasks = []
+    for r in rows:
+        d = dict(r)
+        d['owner_disp'] = _resolve_display(d.get('owner') or '')
+        tasks.append(d)
+    grouped = {}
+    for t in tasks:
+        grouped.setdefault(t['version_no'], []).append(t)
+    stats = {}
+    for no, items in grouped.items():
+        stats[no] = {
+            'total': len(items),
+            'done': sum(1 for x in items if x.get('status') == '已完成' or (x.get('progress') or 0) >= 100),
+            'build': sum(1 for x in items if x.get('task_type') == '构建'),
+            'smoke': sum(1 for x in items if x.get('task_type') == '冒烟'),
+            'transfer': sum(1 for x in items if x.get('task_type') == '转测准备'),
+        }
+    return render_template('wbs_version_delivery.html', active='wbs', versions=all_versions,
+                           current_version=ver, tasks=tasks, grouped=grouped, stats=stats)
+
+
 @blueprint.route('/wbs', strict_slashes=False)
 def wbs_projects():
     from datetime import date, timedelta
@@ -774,7 +809,21 @@ def wbs_project_detail(pid):
                            can_edit=can_edit, can_quickadd=can_quickadd,
                            can_import=can_quickadd,
                            attach_mb=attach_mb, attach_count=attach_count,
-                           pick_users=pick_users, pick_users_json=pick_users_json)
+                           pick_users=pick_users, pick_users_json=pick_users_json,
+                           versions=_version_options())
+
+
+def _version_options():
+    """给 WBS 任务提供版本下拉：直接读版本规划插件库，只读不写。"""
+    try:
+        con = get_plugin_db('version_plan')
+        rows = con.execute(
+            "SELECT version_no, product_code, status FROM version_plan_versions "
+            "WHERE status NOT IN ('已发布','已归档') ORDER BY id DESC LIMIT 60").fetchall()
+        return [{'version_no': r['version_no'], 'product_code': r['product_code'] or '',
+                 'status': r['status']} for r in rows]
+    except Exception:
+        return []
 
 
 def _natural_key(code):
@@ -927,16 +976,22 @@ def wbs_task_add(pid):
         flash(f'附件超过 50MB 上限（约 {req_len // 1024 // 1024}MB），未上传，请压缩后再试', 'error')
         return redirect(url_for('wbs.wbs_project_detail', pid=pid))
     attach = _save_upload(attach_file, 'wbs')
+    task_type = (request.form.get('task_type') or '').strip()
+    version_no = (request.form.get('version_no') or '').strip()
+    version_product = (request.form.get('version_product') or '').strip()
+    demand_no = (request.form.get('demand_no') or '').strip()
     db.execute('''INSERT INTO wbs_tasks
         (project_id, wbs_code, parent_id, name, work_content, owner, collaborators,
-         plan_start, plan_end, deliverable, priority, attachment_path, status, progress)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+         plan_start, plan_end, deliverable, priority, attachment_path, status, progress,
+         version_no, version_product, task_type, demand_no)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
         (pid, code, parent_id, name,
          request.form.get('work_content',''), _to_username(request.form.get('owner','')),
          request.form.get('collaborators',''),
          start_date, end_date,
          request.form.get('deliverable',''), request.form.get('priority','P2中'),
-         attach, request.form.get('status','未开始'), progress))
+         attach, request.form.get('status','未开始'), progress,
+         version_no, version_product, task_type, demand_no))
     db.commit()
     # v16.0.8.2：新建父任务后，把此前因父编号不存在而落在根级的同编号子任务接回来
     if _reconcile_task_links(db, pid):
@@ -1305,7 +1360,8 @@ def wbs_task_inline(tid):
     admin = session.get('user_role') in ('admin', 'platform_admin')
     member, _ = _wbs_project_editable(db, t['project_id'])
     editable_admin = {'wbs_code','name','work_content','owner','collaborators',
-                      'plan_start','plan_end','deliverable','status','progress','remark'}
+                      'plan_start','plan_end','deliverable','status','progress','remark',
+                      'version_no','version_product','task_type','demand_no'}
     if admin:
         allowed = editable_admin
     elif member:
@@ -1597,15 +1653,21 @@ def wbs_task_quickadd(pid):
         if not proj or proj['approval_status'] != '已通过':
             return jsonify({'ok': False, 'msg': '项目待审批通过后才能新增任务'}), 403
         approval = '待审批'
+    task_type = (request.form.get('task_type') or '').strip()
+    version_no = (request.form.get('version_no') or '').strip()
+    version_product = (request.form.get('version_product') or '').strip()
+    demand_no = (request.form.get('demand_no') or '').strip()
     db.execute('''INSERT INTO wbs_tasks
         (project_id, wbs_code, parent_id, name, work_content, owner, collaborators,
-         plan_start, plan_end, deliverable, status, progress, approval_status, remark)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+         plan_start, plan_end, deliverable, status, progress, approval_status, remark,
+         version_no, version_product, task_type, demand_no)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
         (pid, code, parent_id, name,
          request.form.get('work_content',''), _to_username(request.form.get('owner','')),
          request.form.get('collaborators',''), request.form.get('plan_start',''),
          request.form.get('plan_end',''), request.form.get('deliverable',''),
-         '未开始', 0, approval, request.form.get('remark','')))
+         '未开始', 0, approval, request.form.get('remark',''),
+         version_no, version_product, task_type, demand_no))
     new_id = db.execute('SELECT last_insert_rowid()').fetchone()[0]
     db.commit()
     # v16.0.8.2：先建 2.6、后建 2 时，自动把 2.6 挂到新建的 2 下面

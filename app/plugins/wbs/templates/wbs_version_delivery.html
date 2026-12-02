@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}版本交付任务 · 计划管理{% endblock %}
+{% block content %}
+<style>
+.wvd{max-width:1200px;margin:0 auto;padding:22px 20px 46px;color:#1f2937}
+.wvd-head{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:16px}
+.wvd-head h1{margin:0;font-size:22px}
+.wvd-head p{margin:6px 0 0;color:#6b7280;font-size:13px}
+.wvd-card{background:#fff;border:1px solid #e5eaf2;border-radius:12px;padding:16px 18px;margin-bottom:16px}
+.wvd-card h2{margin:0 0 10px;font-size:16px;display:flex;align-items:center;gap:8px}
+.wvd-kv{display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 12px}
+.wvd-kv span{background:#f6f8fc;border:1px solid #e8edf5;border-radius:7px;padding:4px 9px;font-size:12px;color:#475569}
+.wvd-table{width:100%;border-collapse:collapse;font-size:13px}
+.wvd-table th{background:#f6f8fc;color:#475569;text-align:left;padding:8px;border-bottom:1px solid #e5eaf2;font-weight:600;white-space:nowrap}
+.wvd-table td{padding:8px;border-bottom:1px solid #eef2f7;vertical-align:top}
+.wvd-code{font-family:ui-monospace,Consolas,monospace;color:#2563eb;font-size:12px}
+.wvd-tag{display:inline-block;padding:1px 7px;border-radius:4px;background:#eef2ff;color:#3730a3;font-size:11px}
+.wvd-tag.ok{background:#dcfce7;color:#166534}
+.wvd-tag.wait{background:#fef3c7;color:#92400e}
+.wvd-input,.wvd-select{height:34px;padding:0 9px;border:1px solid #d0d7e5;border-radius:7px;background:#fff;font-size:13px}
+.wvd-btn{display:inline-flex;align-items:center;height:34px;padding:0 13px;border:1px solid #d0d7e5;border-radius:7px;background:#f8fafc;color:#334155;text-decoration:none;font-size:13px}
+.wvd-empty{padding:30px;text-align:center;color:#94a3b8;border:1px dashed #d8e0ec;border-radius:10px;background:#fbfcff}
+</style>
+<div class="wvd">
+  <div class="wvd-head">
+    <div>
+      <h1>🗂️ 版本交付任务</h1>
+      <p>WBS 里关联了版本的任务汇总：开发实现、构建、冒烟、转测准备。主列表和序号仍在项目详情里维护。</p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <a class="wvd-btn" href="{{ url_for('wbs.wbs_projects') }}">← 返回项目列表</a>
+      <form method="get" style="display:flex;gap:6px;align-items:center">
+        <select class="wvd-select" name="version">
+          <option value="">全部版本</option>
+          {% for v in versions %}
+          <option value="{{ v.version_no }}" {{ 'selected' if current_version==v.version_no }}>{{ v.product_code or '' }} · {{ v.version_no }}（{{ v.status }}）</option>
+          {% endfor %}
+        </select>
+        <button class="wvd-btn" type="submit">筛选</button>
+      </form>
+    </div>
+  </div>
+
+  {% if not tasks %}
+  <div class="wvd-empty">还没有关联版本的 WBS 任务。去项目详情 → 新建任务，任务类型选「构建 / 冒烟 / 转测准备 / 开发实现」，并填关联版本。</div>
+  {% endif %}
+
+  {% for no, items in grouped.items() %}
+  {% set st = stats.get(no, {}) %}
+  <div class="wvd-card">
+    <h2>📦 {{ no }}
+      <span class="wvd-kv" style="margin:0">
+        <span>任务 {{ st.total }}</span><span>完成 {{ st.done }}</span>
+        <span>构建 {{ st.build }}</span><span>冒烟 {{ st.smoke }}</span><span>转测准备 {{ st.transfer }}</span>
+      </span>
+    </h2>
+    <table class="wvd-table">
+      <thead><tr><th>WBS</th><th>任务</th><th>类型</th><th>项目</th><th>负责人</th><th>状态</th><th>进度</th><th>计划</th><th>需求</th></tr></thead>
+      <tbody>
+      {% for t in items %}
+      <tr>
+        <td><span class="wvd-code">{{ t.wbs_code }}</span></td>
+        <td><a href="{{ url_for('wbs.wbs_project_detail', pid=t.project_id) }}?task_highlight={{ t.id }}" style="color:#1f2937;text-decoration:none">{{ t.name }}</a>
+          {% if t.deliverable %}<div style="color:#94a3b8;font-size:12px;margin-top:3px">{{ t.deliverable }}</div>{% endif %}
+        </td>
+        <td>{% if t.task_type %}<span class="wvd-tag">{{ t.task_type }}</span>{% else %}—{% endif %}</td>
+        <td>{{ t.project_name or '' }}</td>
+        <td>{{ t.owner_disp or t.owner or '' }}</td>
+        <td><span class="wvd-tag {{ 'ok' if t.status=='已完成' else 'wait' }}">{{ t.status or '未开始' }}</span></td>
+        <td>{{ t.progress or 0 }}%</td>
+        <td style="white-space:nowrap">{{ t.plan_start or '' }} ~ {{ t.plan_end or '' }}</td>
+        <td>{% if t.demand_no %}<span class="wvd-code">{{ t.demand_no }}</span>{% else %}—{% endif %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}
