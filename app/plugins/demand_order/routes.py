@@ -23,7 +23,8 @@ from flask import (Response, abort, flash, redirect, render_template,
 from plugin_system import create_plugin_table, get_db, get_plugin_db, log_operation
 from demand_status import (ACTIVE_STATUSES, CLOSE_SOURCE_LABELS, CLOSE_SOURCE_MANUAL,
                            CLOSE_SOURCE_REVIEW, LEGACY_STATUS_MAP, NEXT_STEP, STAGE_BY_STATUS,
-                           STAGE_CLOSED, STAGE_GROUPS, STATUS_CLOSED, STATUS_FLOW, STATUS_NEW)
+                           STAGE_CLOSED, STAGE_GROUPS, STATUS_CLOSED, STATUS_FLOW, STATUS_HOLD,
+                           STATUS_NEW)
 
 from plugins.base import make_blueprint
 
@@ -351,14 +352,14 @@ def _product_options(active_only=True):
 
 
 def _product_valid(code):
-    """空产品允许登记；一旦填写，必须命中版本规划的产品档案。"""
+    """产品档案配置后，登记必须选具体产品；只有档案本身为空时才允许兼容旧环境。"""
     code = (code or '').strip()
-    if not code:
-        return True
     rows = _product_options(active_only=False)
-    # 产品档案尚未配置时保持兼容，不把登记入口堵死；只要配置过产品，就严格校验。
+    # 产品档案尚未配置时保持兼容，不把登记入口堵死；只要配置过产品，就必须选具体产品。
     if not rows:
         return True
+    if not code:
+        return False
     return any((r.get('code') or '') == code and (r.get('status') or '启用') == '启用' for r in rows)
 
 
@@ -385,8 +386,33 @@ def _can_edit(row):
     return any(_same_user(me, row[k]) for k in ('created_by', 'owner', 'dev_owner') if k in keys)
 
 
+def _can_view(row):
+    """详情可见性：管理员、产品负责人、以及这条需求的关系人。"""
+    if not row:
+        return False
+    if _is_admin():
+        return True
+    me = _me()
+    keys = row.keys() if hasattr(row, 'keys') else ()
+    if any(_same_user(me, row[k]) for k in ('created_by', 'owner', 'dev_owner', 'proposer') if k in keys):
+        return True
+    product_code = (row['product_code'] or '').strip()
+    if not product_code:
+        return False
+    for p in _product_options(active_only=False):
+        if (p.get('code') or '') == product_code and _same_user(me, p.get('owner') or ''):
+            return True
+    return False
+
+
 def _can_review(row):
-    return _is_admin() or _same_user(_me(), row['owner']) or _same_user(_me(), row['created_by'])
+    """评审人不能是提出人/创建人本人；管理员例外（平台兜底），其余由需求负责人评审。"""
+    if _is_admin():
+        return True
+    me = _me()
+    if _same_user(me, row['proposer']) or _same_user(me, row['created_by']):
+        return False
+    return _same_user(me, row['owner'])
 
 
 def _tl(order_id, action, detail='', operator=None, db=None):
@@ -1428,16 +1454,19 @@ def _test_info(order_id):
 def detail(order_id):
     _ensure_tables()
     row = _get(order_id)
+    if not _can_view(row):
+        abort(403)
     _ensure_legacy_steps(row)
     default_tab = {
         '待评审': 'overview', '待方案': 'scheme', '方案已定': 'scheme',
         '交付中': 'confirm', '待验收确认': 'confirm', '验收通过': 'confirm',
-        '已发布': 'records', STATUS_CLOSED: 'overview',
+        '已发布': 'records', STATUS_HOLD: 'overview', STATUS_CLOSED: 'overview',
     }.get(row['status'], 'overview')
     tab = (request.args.get('tab') or default_tab).strip()
     me = _me()
-    can_accept = bool(_is_admin() or _same_user(me, row['owner']) or _same_user(me, row['proposer'])
-                      or _same_user(me, row['created_by']))
+    # 需求完成确认只归需求提出人/管理员；牵头人、创建人不能替需求人自审。
+    can_accept = bool(row['status'] == '待验收确认'
+                      and (_is_admin() or _same_user(me, row['proposer'])))
     if tab in ('dev', 'build', 'delivery'):
         tab = 'confirm'
     if tab not in ('overview', 'scheme', 'confirm', 'records'):
@@ -1450,7 +1479,7 @@ def detail(order_id):
                            LEVELS=LEVELS, LEVEL_MAP=LEVEL_MAP, PRIORITIES=PRIORITIES,
                            SOURCES=SOURCES, DEMAND_TYPES=DEMAND_TYPES, REVIEW_MODES=REVIEW_MODES,
                            REVIEW_MODE_MAP=REVIEW_MODE_MAP, users=_users(), is_admin=_is_admin(),
-                           STATUS_CLOSED=STATUS_CLOSED, today=_today(),
+                           STATUS_CLOSED=STATUS_CLOSED, STATUS_HOLD=STATUS_HOLD, today=_today(),
                            transfer=_transfer_of(order_id), qt_base=QT_BASE_URL, test_info=_test_info(order_id),
                            wbs_tasks=_wbs_task_list(row), wbs_projects=_wbs_project_list(),
                            can_accept=can_accept, steps=_step_records(order_id), pending_step=pending,
@@ -1633,6 +1662,9 @@ def scheme(order_id):
         flash('方案等级只能是 L1/L2/L3', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
     lock = _form('lock') == '1'
+    if lock and not (row['product_code'] or '').strip():
+        flash('锁定方案前必须指定产品；请先在「基本信息」里补产品，否则版本候选永远看不到这条需求', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
     if lock and not level:
         flash('锁定方案前必须选择方案等级', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
@@ -1939,6 +1971,69 @@ def transfer(order_id):
 # ---------------------------------------------------------------- 需求完成确认（验收）
 # 转测结论出来后不能直接入库：由需求方（提出人/牵头人）确认「这条需求是否真的被响应了」，
 # 通过才进「验收通过」→ 入库；不通过退回开发重做。
+def _reopen_after_rework(row, note):
+    """验收退回不是只改需求状态：废测试、退版本、重开 WBS，否则旧证据还能再次发布。"""
+    version_no = (row['version_no'] or '').strip()
+    product = (row['version_product'] or row['product_code'] or '').strip()
+    touched = {'batches': 0, 'version': '', 'tasks': 0}
+    if version_no:
+        # 1) 本版本所有未作废批次：旧结论失效，必须重新建批次。
+        try:
+            qdb = get_plugin_db('quality_testing')
+            rows = qdb.execute(
+                "SELECT id FROM dt_batches WHERE version_no=? AND COALESCE(product_code,'')=? "
+                "AND status IN ('测试中','测试完成','已完成')",
+                (version_no, product)).fetchall()
+            for r in rows:
+                qdb.execute("UPDATE dt_batches SET status='已作废', conclusion=?, updated_at=? WHERE id=?",
+                            ('验收退回：%s' % (note or '需求人确认未达成'), _now(), r['id']))
+            qdb.commit()
+            touched['batches'] = len(rows)
+        except Exception:
+            pass
+        # 2) 版本退回开发中，并撤回未完成的发布评审。
+        try:
+            vdb = get_plugin_db('version_plan')
+            v = vdb.execute(
+                "SELECT * FROM version_plan_versions WHERE version_no=? AND COALESCE(product_code,'')=?",
+                (version_no, product)).fetchone()
+            if v and (v['status'] or '') in ('测试中', '待发布评审'):
+                vdb.execute(
+                    "UPDATE version_plan_versions SET status='开发中', release_review_status='未提交', "
+                    "release_reviewer='', release_review_by='', release_review_at='', "
+                    "release_review_note=?, updated_at=? WHERE id=?",
+                    ('验收退回自动撤回发布评审：%s' % (note or ''), _now(), v['id']))
+                vdb.execute(
+                    "UPDATE version_plan_releases SET status='草稿', updated_at=? "
+                    "WHERE version_no=? AND COALESCE(product_code,'')=?",
+                    (_now(), version_no, product))
+                vdb.commit()
+                touched['version'] = '开发中'
+        except Exception:
+            pass
+    # 3) WBS 任务重开：已完成的任务退回进行中，保留原进度作为历史参考但不再算完成。
+    demand_no = (row['no'] or ('D%d' % row['id'])).strip()
+    try:
+        wdb = _main_db()
+        rows = wdb.execute(
+            "SELECT id, status, progress FROM wbs_tasks WHERE TRIM(COALESCE(demand_no,''))=? "
+            "AND COALESCE(version_no,'')=? "
+            "AND (COALESCE(version_product,'')=? OR COALESCE(version_product,'')='') "
+            "AND status NOT IN ('已取消')",
+            (demand_no, version_no, product)).fetchall()
+        for t in rows:
+            prog = min(90, int(t['progress'] or 0))
+            wdb.execute(
+                "UPDATE wbs_tasks SET status='进行中', progress=?, "
+                "remark=TRIM(COALESCE(remark,'') || ?) WHERE id=?",
+                (prog, '\n[验收退回] %s %s' % (_now(), note or ''), t['id']))
+        wdb.commit()
+        touched['tasks'] = len(rows)
+    except Exception:
+        pass
+    return touched
+
+
 @blueprint.route('/<int:order_id>/accept', methods=['POST'])
 def accept(order_id):
     _ensure_tables()
@@ -1947,9 +2042,9 @@ def accept(order_id):
         flash('只有「待验收确认」的工单能做需求完成确认（当前：%s）' % row['status'], 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
     me = _me()
-    if not (_is_admin() or _same_user(me, row['owner']) or _same_user(me, row['proposer'])
-            or _same_user(me, row['created_by'])):
-        flash('只有需求提出人、牵头人或管理员可以确认需求是否完成', 'error')
+    # 只允许需求提出人确认，避免牵头人/创建人自审自己交付的需求。
+    if not (_is_admin() or _same_user(me, row['proposer'])):
+        flash('只有需求提出人或管理员可以确认需求是否完成', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
     result = _form('result')
     note = _form('accept_note')
@@ -1980,7 +2075,13 @@ def accept(order_id):
     _wf('demand_order.acceptance.passed', business_key=row['no'] or 'D%d' % order_id, title=row['title'],
         record_id=order_id, context={'no': row['no'], 'result': 'pass' if result == 'pass' else 'rework',
                                      'version_no': row['version_no'], 'accept_by': _my_name()})
-    flash('需求人已确认完成，等待版本规划发布' if result == 'pass' else '已标记未达成，退回 WBS 重新交付', 'success')
+    if result == 'pass':
+        flash('需求人已确认完成，等待版本规划发布', 'success')
+    else:
+        touched = _reopen_after_rework(row, note)
+        flash('已标记未达成：版本退回开发中，作废 %d 个旧批次，重开 %d 个 WBS 任务；'
+              '修完后需重新转测、重新确认，不能沿用旧批次。'
+              % (touched['batches'], touched['tasks']), 'success')
     return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
 
 

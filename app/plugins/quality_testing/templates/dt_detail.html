@@ -24,6 +24,7 @@
 .dt-tag.fail{background:#fee2e2;color:#991b1b}
 .dt-tag.block{background:#fef3c7;color:#92400e}
 .dt-tag.done{background:#dcfce7;color:#166534}
+.dt-tag.void{background:#fee2e2;color:#991b1b}
 .dt-input,.dt-select,.dt-textarea{width:100%;box-sizing:border-box;border:1px solid #d0d7e5;border-radius:7px;background:#fff;font-size:12px;padding:6px 8px}
 .dt-note{color:#94a3b8;font-size:12px;line-height:1.6}
 @media(max-width:820px){.dt-kv{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -31,7 +32,7 @@
 <div class="dt-wrap">
   <div class="dt-head">
     <div>
-      <h1>🧪 {{ b.batch_no }} <span class="dt-tag {{ 'done' if b.status == '测试完成' else '' }}">{{ b.status }}</span></h1>
+      <h1>🧪 {{ b.batch_no }} <span class="dt-tag {{ 'done' if b.status == '测试完成' else ('void' if b.status == '已作废' else '') }}">{{ b.status }}</span></h1>
       <p>{{ b.name }} · {{ b.product_code or '' }} · {{ b.version_no }}</p>
     </div>
     <div style="display:flex;gap:8px">
@@ -61,7 +62,7 @@
         </td>
         <td class="dt-note" style="white-space:pre-wrap">{{ x.test_points or '—' }}</td>
         <td>
-          {% if b.status == '测试完成' %}
+          {% if b.status != '测试中' or not can_test %}
             <span class="dt-tag {{ 'pass' if x.result=='通过' else ('fail' if x.result=='不通过' else ('block' if x.result=='阻塞' else '')) }}">{{ x.result }}</span>
             <div class="dt-note" style="margin-top:6px">{{ x.note or '' }}{% if x.tested_by %} · {{ x.tested_by }} {{ (x.tested_at or '')[:16] }}{% endif %}</div>
           {% else %}
@@ -80,7 +81,7 @@
     </table>
   </div>
 
-  {% if b.status != '测试完成' %}
+  {% if b.status == '测试中' and can_test %}
   <div class="dt-card" style="border-color:#bbf7d0;background:#f7fefb">
     <h2>完成测试批次</h2>
     <p class="dt-note" style="margin:-4px 0 10px">所有需求必须给出结论。完成后只写回需求人确认，不发布版本；发布请到版本规划走发布评审。</p>
@@ -90,10 +91,13 @@
     </form>
   </div>
   {% else %}
-  <div class="dt-card" style="border-color:#bbf7d0;background:#f0fdf4">
-    <h2>批次已完成</h2>
-    <p class="dt-note" style="margin:-4px 0 0">结论：{{ b.conclusion }}<br>完成人 {{ b.completed_by }} · {{ b.completed_at }}<br>
-      下一步：需求人到需求工单做「需求人确认」；全部确认后，到版本规划提交发布评审。</p>
+  <div class="dt-card" style="border-color:{% if b.status=='已作废' %}#fecaca{% else %}#bbf7d0{% endif %};background:{% if b.status=='已作废' %}#fff7f7{% else %}#f0fdf4{% endif %}">
+    <h2>批次{{ b.status }}</h2>
+    <p class="dt-note" style="margin:-4px 0 0">结论：{{ b.conclusion or '—' }}<br>
+      {% if b.status == '测试完成' %}完成人 {{ b.completed_by }} · {{ b.completed_at }}<br>
+      下一步：需求人到需求工单做「需求人确认」；全部确认后，到版本规划提交发布评审。{% elif b.status == '已作废' %}
+      该批次因验收退回作废，旧结论不能再作为发布证据；请重新转测并新建批次。{% else %}
+      你不是该产品的测试责任人，只能查看，不能写结论。{% endif %}</p>
   </div>
   {% endif %}
 </div>

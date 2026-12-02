@@ -21,7 +21,8 @@ from plugin_system import create_plugin_table, get_db, get_plugin_db
 from plugins.base import make_blueprint
 from demand_status import (CLOSE_SOURCE_LABELS, CLOSE_SOURCE_VERSION, DONE_STATUSES,
                            NORMAL_PLANNABLE_STATUSES, OPEN_STATUSES, PLANNABLE_STATUSES,
-                           PLANNING_READY_STATUSES, PRE_PLAN_STATUSES, RISK_PLANNABLE_STATUSES)
+                           PLANNING_READY_STATUSES, PRE_PLAN_STATUSES, RISK_PLANNABLE_STATUSES,
+                           STATUS_HOLD)
 
 blueprint = make_blueprint('version_plan', __name__)
 
@@ -63,6 +64,16 @@ ORDER_DONE = list(DONE_STATUSES)
 ORDER_PLANNABLE = list(PLANNABLE_STATUSES)
 ORDER_NORMAL = list(NORMAL_PLANNABLE_STATUSES)
 ORDER_RISK = list(RISK_PLANNABLE_STATUSES)
+# v17 需求状态已收口；老池子里的「开发中/构建/转测/入库」统一回到「交付中」。
+V17_ORDER_STATUSES = {'待评审', '待优先级确认', '待方案', '方案已定', '交付中',
+                      '待验收确认', '验收通过', '已发布', '已关闭'}
+
+
+def _normalize_prior(prior):
+    prior = (prior or '').strip()
+    if prior == STATUS_HOLD or not prior:
+        return '待方案'
+    return prior if prior in V17_ORDER_STATUSES else '交付中'
 
 DDL = [
     (L_PRODUCTS, '''CREATE TABLE IF NOT EXISTS version_plan_products (
@@ -151,6 +162,7 @@ def _ensure():
             continue
         _T[logical] = create_plugin_table(PID, logical, ddl)
     _migrate_release_review()
+    _migrate_pool_hold()
 
 
 _RELEASE_COLUMNS = [
@@ -166,6 +178,49 @@ _RELEASE_COLUMNS = [
 ]
 
 
+def _migrate_pool_hold():
+    """v17.1：挂起写回需求唯一状态，版本池只保留 prior_status 供恢复。
+    历史上「池子挂起、需求却在交付中」的 020 这类数据，在这里一次性对齐。
+    """
+    try:
+        pcon = get_plugin_db(PID)
+        dcon = get_plugin_db('demand_order')
+    except Exception:
+        return
+    try:
+        rows = pcon.execute('SELECT * FROM %s WHERE state=?' % _t(L_POOL), ('挂起',)).fetchall()
+        fixed = 0
+        for rec in rows:
+            order = dcon.execute('SELECT * FROM demand_order_orders WHERE id=?',
+                                 (rec['order_id'],)).fetchone()
+            if not order or (order['status'] or '') == STATUS_HOLD:
+                continue
+            prior = _normalize_prior((rec['prior_status'] or '').strip() or (order['status'] or '').strip())
+            pcon.execute('UPDATE %s SET prior_status=?, updated_at=? WHERE order_id=?'
+                         % _t(L_POOL), (prior, _now(), rec['order_id']))
+            dcon.execute('UPDATE demand_order_orders SET status=?, updated_at=? WHERE id=?',
+                         (STATUS_HOLD, _now(), rec['order_id']))
+            dcon.execute('INSERT INTO demand_order_timeline (order_id, action, detail, operator, created_at) '
+                         'VALUES (?,?,?,?,?)',
+                         (rec['order_id'], '版本规划挂起', '同步为需求状态「挂起」，原状态「%s」' % prior,
+                          '系统迁移', _now()))
+            fixed += 1
+        pcon.commit()
+        dcon.commit()
+    except Exception:
+        try:
+            pcon.rollback()
+            dcon.rollback()
+        except Exception:
+            pass
+    finally:
+        try:
+            pcon.close()
+            dcon.close()
+        except Exception:
+            pass
+
+
 def _migrate_release_review():
     """v17：版本表补发布评审字段；老库幂等补列。"""
     try:
@@ -178,6 +233,13 @@ def _migrate_release_review():
         for name, ddl in _RELEASE_COLUMNS:
             if name not in have:
                 con.execute('ALTER TABLE %s ADD COLUMN %s %s' % (table, name, ddl))
+        # 已发布/已归档版本的历史发布说明不能还停在「草稿」。
+        for v in con.execute('SELECT version_no, product_code, status FROM %s '
+                             "WHERE status IN ('已发布','已归档')" % table).fetchall():
+            con.execute('UPDATE %s SET status=?, updated_at=? WHERE version_no=? '
+                        'AND COALESCE(product_code,"")=?'
+                        % _t(L_RELEASES), (v['status'], _now(), v['version_no'],
+                                           v['product_code'] or ''))
         con.commit()
     except Exception:
         pass
@@ -355,8 +417,9 @@ def _plan_state(order, record=None):
     record = record or {}
     if record.get('state') == '不做' or (order.get('close_source') or '') == CLOSE_SOURCE_VERSION:
         return '不做'
-    if record.get('state') == '挂起':
+    if (order.get('status') or '') == STATUS_HOLD:
         return '挂起'
+    # 池子记录不是状态源：只有需求状态同步为「挂起」才算挂起，避免两套状态机。
     # 评审驳回、人工关闭不是版本规划决策，不再混进「不做」。
     if (order.get('status') or '') == '已关闭':
         return ''
@@ -623,6 +686,7 @@ def pool_resume(order_id):
         if not prior:
             flash('这条需求不是从版本规划标记不做的，不能在这里恢复；请到需求工单重新评审', 'error')
             return redirect(url_for('version_plan.pool', state='不做', product=o.get('product_code') or ''))
+        prior = _normalize_prior(prior)
         # 新数据必须带 version_plan_drop；历史显式记录没有 close_source，按 pool.state 兼容；
         # 评审驳回/人工关闭绝不在这里恢复。
         source = (o.get('close_source') or '').strip()
@@ -634,9 +698,18 @@ def pool_resume(order_id):
             flash('恢复失败：写需求工单库失败', 'error')
             return redirect(url_for('version_plan.pool', state='不做', product=o.get('product_code') or ''))
         _order_timeline(order_id, '版本规划恢复', '恢复为「%s」' % prior)
+        o['status'] = prior
+    else:
+        # 挂起已写回需求唯一状态，恢复必须同步写回，不能只改池子记录。
+        prior = _normalize_prior(rec.get('prior_status') or '')
+        if not _set_order_status(order_id, prior):
+            flash('恢复失败：写需求工单库失败', 'error')
+            return redirect(url_for('version_plan.pool', state='挂起', product=o.get('product_code') or ''))
+        _order_timeline(order_id, '版本规划恢复', '从挂起恢复为「%s」' % prior)
+        o['status'] = prior
     # 历史挂起/不做可能停在「待方案锁定」甚至「开发中」：
     # 恢复到原状态后，只有方案已锁定/任务分解中才回规划池；其余回待过滤或补排期风险。
-    prior = (rec.get('prior_status') or o.get('status') or '').strip()
+    prior = _normalize_prior(rec.get('prior_status') or o.get('status') or '')
     dest = '规划池' if prior in PLANNING_READY_STATUSES else ('待过滤' if prior in PRE_PLAN_STATUSES else '')
     _upsert_pool(order_id, o.get('product_code') or '', dest, '')
     _log('demand', o.get('no') or ('#%s' % order_id), '需求池恢复', '恢复为「%s」' % prior)
@@ -976,11 +1049,13 @@ def version_status(no):
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     db = get_db()
     if target == '已冻结':
+        problems = []
         if not v['freeze_date']:
-            flash('冻结前必须填「需求冻结日」', 'error')
-            return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+            problems.append('没填「需求冻结日」')
         if not _orders_of_version(no, v['product_code'] or ''):
-            flash('冻结前至少要挂 1 条需求', 'error')
+            problems.append('没挂需求（至少 1 条）')
+        if problems:
+            flash('冻结前还有未满足项：%s' % '；'.join(problems), 'error')
             return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
         db.execute('UPDATE %s SET status=?, frozen_at=?, frozen_by=?, scope_frozen_at=?, updated_at=? WHERE id=?'
                    % _t(L_VERSIONS), (target, _now(), _my_name(), _now(), _now(), v['id']))
@@ -1072,6 +1147,8 @@ def version_release_submit(no):
                'release_review_submitted_by=?, release_review_submitted_at=?, release_review_submit_note=?, '
                'updated_at=? WHERE id=?' % _t(L_VERSIONS),
                ('待发布评审', '待评审', reviewer, _my_name(), _now(), note, _now(), v['id']))
+    db.execute('UPDATE %s SET status=?, updated_at=? WHERE version_no=? AND COALESCE(product_code,"")=?'
+               % _t(L_RELEASES), ('待评审', _now(), no, v['product_code'] or ''))
     db.commit()
     _log('version', no, '提交发布评审', '评审人 %s（产品 %s）' % (reviewer, v['product_code'] or '未填'))
     flash('已提交发布评审，等待 %s 评审' % reviewer, 'success')
@@ -1111,6 +1188,8 @@ def version_release_review(no):
                    'release_review_at=?, release_review_note=?, released_at=?, updated_at=? WHERE id=?'
                    % _t(L_VERSIONS),
                    ('已发布', '已通过', _my_name(), _now(), note, _now(), _now(), v['id']))
+        db.execute('UPDATE %s SET status=?, updated_at=? WHERE version_no=? AND COALESCE(product_code,"")=?'
+                   % _t(L_RELEASES), ('已发布', _now(), no, v['product_code'] or ''))
         # 需求随版本发布闭环
         for d in demands:
             try:
@@ -1125,6 +1204,8 @@ def version_release_review(no):
                    'release_review_at=?, release_review_note=?, updated_at=? WHERE id=?'
                    % _t(L_VERSIONS),
                    ('测试中', '已驳回', _my_name(), _now(), note, _now(), v['id']))
+        db.execute('UPDATE %s SET status=?, updated_at=? WHERE version_no=? AND COALESCE(product_code,"")=?'
+                   % _t(L_RELEASES), ('草稿', _now(), no, v['product_code'] or ''))
         _log('version', no, '发布评审驳回', '评审人 %s：%s' % (_my_name(), note))
         flash('发布评审已驳回，版本回到「测试中」', 'success')
     db.commit()

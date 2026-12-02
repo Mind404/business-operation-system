@@ -208,23 +208,37 @@ def init_plugin_tables():
     # 跑增量迁移
     run_migrations()
     # 注册插件清单（UPSERT：新库插入，旧库已有行刷新 desc/tables，保证表清单登记生效）
-    # 注意：不更新 enabled/install_type，避免覆盖平台管理员的手动启停状态
+    # 注意：不更新 enabled/install_type，避免覆盖平台管理员的手动启停状态。
+    # 目录 manifest 是插件身份的唯一真源：静态 PLUGINS 里的旧文案/旧入口不能盖掉 manifest。
+    manifests = _manifest_map()
     for p in PLUGINS:
+        man = manifests.get(p['id']) or {}
+        name = man.get('name') or p['name']
+        icon = man.get('icon') or p['icon']
+        grp = man.get('group') or p['group']
+        desc = man.get('description', p['desc'])
+        endpoint = man.get('endpoint') or p['endpoint']
+        tables = man.get('tables', p.get('tables', []))
         db.execute('''INSERT INTO plugin_registry
             (id, name, icon, grp, core, description, endpoint, tables) VALUES (?,?,?,?,?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET
                 name=excluded.name, icon=excluded.icon, grp=excluded.grp, core=excluded.core,
                 description=excluded.description, endpoint=excluded.endpoint, tables=excluded.tables''',
-            (p['id'], p['name'], p['icon'], p['group'], p['core'], p['desc'], p['endpoint'],
-             json.dumps(p.get('tables', []), ensure_ascii=False)))
-    # v12.1.0 目录自动发现：扫描 plugins/ 下带 manifest+blueprint 的插件，未登记则登记（放目录即注册）
+            (p['id'], name, icon, grp, p['core'], desc, endpoint,
+             json.dumps(tables, ensure_ascii=False)))
+    # v12.1.0 目录自动发现：扫描 plugins/ 下带 manifest+blueprint 的插件，未登记则登记；
+    # 已登记但仍是旧身份（如 quality_testing 从外链套壳改成部门测试）则按 manifest 刷新，
+    # 只保留 enabled/install_type 两个平台管理字段。
     for pid, man in _manifest_map().items():
         if pid in [p['id'] for p in PLUGINS]:
             continue
         db.execute('''INSERT INTO plugin_registry
             (id, name, icon, grp, core, description, endpoint, tables, enabled, install_type)
             VALUES (?,?,?,?,?,?,?,?,1,?)
-            ON CONFLICT(id) DO NOTHING''',
+            ON CONFLICT(id) DO UPDATE SET
+                name=excluded.name, icon=excluded.icon, grp=excluded.grp,
+                core=excluded.core, description=excluded.description,
+                endpoint=excluded.endpoint, tables=excluded.tables''',
             (man.get('id', pid), man.get('name', pid), man.get('icon', '🧩'),
              man.get('group', '业务'), 1 if man.get('core') else 0,
              man.get('description', ''), man.get('endpoint', ''),

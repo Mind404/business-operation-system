@@ -33,7 +33,7 @@
         <select class="wvd-select" name="version">
           <option value="">全部版本</option>
           {% for v in versions %}
-          <option value="{{ v.version_no }}" {{ 'selected' if current_version==v.version_no }}>{{ v.product_code or '' }} · {{ v.version_no }}（{{ v.status }}）</option>
+          <option value="{{ v.product_code }}|{{ v.version_no }}" {{ 'selected' if current_key==(v.product_code ~ '|' ~ v.version_no) }} {{ 'disabled' if v.readonly and current_key!=(v.product_code ~ '|' ~ v.version_no) }}>{{ v.product_code or '未指定产品' }} · {{ v.version_no }}（{{ v.status }}{{ ' · 只读' if v.readonly }}）</option>
           {% endfor %}
         </select>
         <button class="wvd-btn" type="submit">筛选</button>
@@ -45,10 +45,11 @@
   <div class="wvd-empty">还没有关联版本的 WBS 任务。去项目详情 → 新建任务，任务类型选「构建 / 冒烟 / 转测准备 / 开发实现」，并填关联版本。</div>
   {% endif %}
 
-  {% for no, items in grouped.items() %}
-  {% set st = stats.get(no, {}) %}
+  {% for key, items in grouped.items() %}
+  {% set st = stats.get(key, {}) %}
+  {% set parts = key.split('|') %}
   <div class="wvd-card">
-    <h2>📦 {{ no }}
+    <h2>📦 {% if parts[0] %}{{ parts[0] }} · {% endif %}{{ parts[1] }}
       <span class="wvd-kv" style="margin:0">
         <span>任务 {{ st.total }}</span><span>完成 {{ st.done }}</span>
         <span>构建 {{ st.build }}</span><span>冒烟 {{ st.smoke }}</span><span>转测准备 {{ st.transfer }}</span>

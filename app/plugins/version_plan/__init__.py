@@ -5,7 +5,7 @@
 需求登记、评审「做 / 不做」、优先级、方案、WBS、转测、验收、入库全部在「需求工单」插件。
 
 v16.0.7.0 移除的旧模块：需求过滤/评分、需求评估、车次日历、装车工作台、检查与签核、客户回告。
-旧表仅保留声明以便统一清理与归档，页面在「历史归档」只读查看 version_plan_demands。
+旧表不再写入插件表清单：实际库只保留 6 张在用的表，页面「历史归档」在旧库存在时只读查看。
 """
 from .routes import blueprint
 
@@ -27,14 +27,14 @@ manifest = {
     'icon': '🗺️',
     'group': '业务插件',
     'core': False,
-    'version': '17.0.0.0',
+    'version': '17.1.0.0',
     'min_role': 'user',
     'description': '版本层：版本范围、冻结、开发/测试状态、发布评审与发布；需求方案已定后进入版本候选，测试完成且需求人确认后指定评审人评审发布',
     'endpoint': 'version_plan.index',
     'url_prefix': '/version_plan',
     'source': 'external',
     'tables': ['version_plan_products', 'version_plan_versions', 'version_plan_customers',
-               'version_plan_releases', 'version_plan_logs', 'version_plan_pool'] + LEGACY_TABLES,
+               'version_plan_releases', 'version_plan_logs', 'version_plan_pool'],
     'menu': [
         {'name': '工作台', 'endpoint': 'version_plan.index', 'icon': '🏠'},
         {'name': '需求池', 'endpoint': 'version_plan.pool', 'icon': '📋'},

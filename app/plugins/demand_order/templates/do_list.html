@@ -17,14 +17,14 @@
 
   <div class="dq-overview">
     <a class="dq-all {{ 'on' if not stage_key and not status }}" href="{{ url_for('demand_order.index', stage='all', q=q, mine='1' if mine else '', product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}">
-      全部 <b>{{ stats.total }}</b>
+      全部需求
     </a>
     <a class="dq-my {{ 'on' if mine }}" href="{{ url_for('demand_order.index', stage=stage_key or 'all', q=q, mine='' if mine else '1', product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}">
       只看我的
     </a>
     <span class="dq-context">
       {% if selected_stage %}
-        当前：<b>{{ selected_stage.no }} {{ selected_stage.name }}</b> · {{ selected_stage.count }} 条
+        当前：<b>{{ selected_stage.no }} {{ selected_stage.name }}</b>
       {% else %}
         当前：全流程总览 · 共 {{ stats.total }} 条
       {% endif %}
@@ -36,7 +36,7 @@
     <div class="dq-flow-top">
       <div>
         <h2>需求流转阶段</h2>
-        <p>五个阶段互不重叠，阶段数量相加等于未关闭需求；已关闭单独走异常出口。</p>
+        <p>推进阶段互不重叠；阶段数量相加，等于未关闭需求（含挂起）。已关闭单独走异常出口。</p>
       </div>
       <span class="dq-flow-hint">点击阶段展开细分状态</span>
     </div>
@@ -80,7 +80,7 @@
         <div class="dq-chips">
           <a class="dq-chip {{ 'on' if not status }}"
              href="{{ url_for('demand_order.index', stage=selected_stage.key, q=q, mine='1' if mine else '', product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}">
-            全部状态 <b>{{ selected_stage.count }}</b>
+            全部状态
           </a>
           {% for c in sub_counts %}
           <a class="dq-chip {{ 'on' if status == c.name }}"

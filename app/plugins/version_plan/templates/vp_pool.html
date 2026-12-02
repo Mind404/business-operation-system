@@ -39,7 +39,7 @@
 
 <div class="vp-tabs">
   {% for s in PLAN_STATES %}
-  <a class="vp-tab {{ 'on' if state == s }}" href="{{ url_for('version_plan.pool', state=s, product=product, q=q) }}">{{ s }} {{ counts[s] }}</a>
+  <a class="vp-tab {{ 'on' if state == s }}" href="{{ url_for('version_plan.pool', state=s, product=product, q=q) }}">{{ s }}</a>
   {% endfor %}
 </div>
 

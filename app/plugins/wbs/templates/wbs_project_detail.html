@@ -402,7 +402,7 @@
                     <select id="nt_version" style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;background:#fff;">
                         <option value="">不关联版本</option>
                         {% for v in versions %}
-                        <option value="{{ v.version_no }}" data-product="{{ v.product_code }}">{{ v.product_code or '' }} · {{ v.version_no }}（{{ v.status }}）</option>
+                        <option value="{{ v.version_no }}" data-product="{{ v.product_code }}" {{ 'disabled' if v.readonly }}>{{ v.product_code or '未指定产品' }} · {{ v.version_no }}（{{ v.status }}{{ ' · 只读' if v.readonly }}）</option>
                         {% endfor %}
                     </select>
                 </div>

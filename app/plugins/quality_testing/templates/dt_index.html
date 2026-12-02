@@ -23,6 +23,7 @@
 .dt-tag{display:inline-block;padding:2px 8px;border-radius:999px;background:#eef2f7;color:#475569;font-size:12px}
 .dt-tag.done{background:#dcfce7;color:#166534}
 .dt-tag.run{background:#dbeafe;color:#1d4ed8}
+.dt-tag.void{background:#fee2e2;color:#991b1b}
 .dt-empty{padding:36px;text-align:center;color:#94a3b8;background:#fbfcff;border:1px dashed #d8e0ec;border-radius:12px}
 </style>
 <div class="dt-wrap">
@@ -68,7 +69,7 @@
       <tr>
         <td><span class="dt-code">{{ b.batch_no }}</span><br><span style="color:#64748b">{{ b.name }}</span></td>
         <td>{{ b.product_code or '' }} · {{ b.version_no }}</td>
-        <td><span class="dt-tag {{ 'done' if b.status == '测试完成' else 'run' }}">{{ b.status }}</span></td>
+        <td><span class="dt-tag {{ 'done' if b.status == '测试完成' else ('void' if b.status == '已作废' else 'run') }}">{{ b.status }}</span></td>
         <td>通过 {{ b.passed }} / 不通过 {{ b.failed }} / 阻塞 {{ b.blocked }} / 共 {{ b.total }}</td>
         <td>{{ b.conclusion or '—' }}</td>
         <td>{{ b.created_by }}<br><span style="color:#94a3b8">{{ (b.created_at or '')[:16] }}</span></td>

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""部门测试（v17.0.0.0 轻量版）
+"""部门测试（v17.1.0.0 轻量版）
 
 只做最小闭环，先把流程跑通，后续再专门优化：
     选一个已转测版本 → 拉取该版本需求和验收标准 → 逐条标记通过/不通过/阻塞
@@ -73,7 +73,8 @@ def _ensure():
             created_by TEXT DEFAULT '',
             created_at TEXT,
             completed_by TEXT DEFAULT '',
-            completed_at TEXT)'''),
+            completed_at TEXT,
+            updated_at TEXT)'''),
         (L_ITEMS, '''CREATE TABLE IF NOT EXISTS dt_items (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             batch_id INTEGER NOT NULL,
@@ -90,6 +91,14 @@ def _ensure():
     ]:
         if logical not in _T:
             _T[logical] = create_plugin_table(PID, logical, ddl)
+    # 老库补 updated_at：验收退回要能记录作废时间，不能因为缺列静默失败。
+    try:
+        have = {r[1] for r in _db().execute('PRAGMA table_info(%s)' % _t(L_BATCHES)).fetchall()}
+        if 'updated_at' not in have:
+            _db().execute('ALTER TABLE %s ADD COLUMN updated_at TEXT' % _t(L_BATCHES))
+            _db().commit()
+    except Exception:
+        pass
 
 
 def _version_db():
@@ -112,14 +121,53 @@ def _versions():
         return []
 
 
+def _version_row(no, product):
+    """版本必须按「产品 + 版本号」精确命中，不能只拿 version_no 猜。"""
+    if not no or not product:
+        return None
+    try:
+        row = _version_db().execute(
+            "SELECT * FROM version_plan_versions WHERE version_no=? AND COALESCE(product_code,'')=?",
+            (no, product)).fetchone()
+        return dict(row) if row else None
+    except Exception:
+        return None
+
+
+def _can_test(product):
+    """测试写权限：管理员，或该产品的负责人；不再允许任意登录用户写结论。"""
+    if _is_admin():
+        return True
+    if not product:
+        return False
+    me = _me()
+    name = _my_name()
+    try:
+        owners = _version_db().execute(
+            "SELECT owner FROM version_plan_products WHERE code=?", (product,)).fetchall()
+        for r in owners:
+            owner = (r['owner'] or '').strip()
+            if owner and owner in (me, name):
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _deny_batch(bid, msg='你不是该版本的测试责任人，不能修改测试结论'):
+    flash(msg, 'error')
+    if bid:
+        return redirect(url_for('quality_testing.batch_detail', bid=bid))
+    return redirect(url_for('quality_testing.index'))
+
+
 def _orders_of_version(no, product):
     try:
         con = _demand_db()
         rows = con.execute(
-            "SELECT * FROM demand_order_orders WHERE version_no=? "
-            "AND (COALESCE(version_product,'')=? OR COALESCE(version_product,'')='' OR ?='') "
+            "SELECT * FROM demand_order_orders WHERE version_no=? AND COALESCE(version_product,'')=? "
             "AND status IN ('方案已定','交付中','待验收确认') ORDER BY id",
-            (no, product or '', product or '')).fetchall()
+            (no, product or '')).fetchall()
         out = []
         for r in rows:
             d = dict(r)
@@ -193,7 +241,9 @@ def index():
     _ensure()
     rows = [dict(r) for r in _db().execute(
         'SELECT * FROM %s ORDER BY id DESC LIMIT 80' % _t(L_BATCHES)).fetchall()]
-    return render_template('dt_index.html', batches=rows, versions=_versions(),
+    visible_versions = [v for v in _versions() if _can_test(v['product_code'] or '')]
+    visible_batches = [b for b in rows if _can_test(b['product_code'] or '')]
+    return render_template('dt_index.html', batches=visible_batches, versions=visible_versions,
                            is_admin=_is_admin(), active='batches')
 
 
@@ -202,8 +252,19 @@ def new_batch():
     _ensure()
     no = (request.form.get('version_no') or '').strip()
     product = (request.form.get('product_code') or '').strip()
-    if not no:
-        flash('请选择要转测的版本', 'error')
+    if not no or not product:
+        flash('请选择产品和要转测的版本', 'error')
+        return redirect(url_for('quality_testing.index'))
+    v = _version_row(no, product)
+    if not v:
+        flash('版本「%s / %s」不存在；不能只拿版本号跨产品建批次' % (product, no), 'error')
+        return redirect(url_for('quality_testing.index'))
+    if (v.get('status') or '') not in ('测试中', '待发布评审'):
+        flash('版本「%s / %s」当前是「%s」，只有「测试中 / 待发布评审」才能建测试批次'
+              % (product, no, v.get('status') or '未知'), 'error')
+        return redirect(url_for('quality_testing.index'))
+    if not _can_test(product):
+        flash('你不是产品「%s」的负责人，不能创建该产品的测试批次' % product, 'error')
         return redirect(url_for('quality_testing.index'))
     db = _db()
     exists = db.execute('SELECT id FROM %s WHERE version_no=? AND COALESCE(product_code,"")=? '
@@ -213,7 +274,7 @@ def new_batch():
         return redirect(url_for('quality_testing.batch_detail', bid=exists['id']))
     orders = _orders_of_version(no, product)
     if not orders:
-        flash('这个版本还没有可测试的需求（需求必须已排进该版本且未关闭）', 'error')
+        flash('这个版本还没有可测试的需求（需求必须已排进该产品+版本且未关闭）', 'error')
         return redirect(url_for('quality_testing.index'))
     batch_no = _next_batch_no()
     name = (request.form.get('name') or '').strip() or ('%s 转测批次' % no)
@@ -246,7 +307,7 @@ def batch_detail(bid):
         return redirect(url_for('quality_testing.index'))
     items = _batch_items(bid)
     return render_template('dt_detail.html', b=dict(b), items=items, RESULTS=RESULTS,
-                           active='batches', can_test=True)
+                           active='batches', can_test=_can_test(b['product_code'] or ''))
 
 
 @blueprint.route('/quality_testing/batch/<int:bid>/item/<int:iid>', methods=['POST'])
@@ -254,8 +315,13 @@ def item_update(bid, iid):
     _ensure()
     db = _db()
     b = db.execute('SELECT * FROM %s WHERE id=?' % _t(L_BATCHES), (bid,)).fetchone()
-    if not b or b['status'] == BATCH_DONE:
-        flash('批次已完成，不能再改结论', 'error')
+    if not b:
+        flash('批次不存在', 'error')
+        return redirect(url_for('quality_testing.index'))
+    if not _can_test(b['product_code'] or ''):
+        return _deny_batch(bid)
+    if b['status'] != BATCH_OPEN:
+        flash('批次当前是「%s」，不能再改结论' % b['status'], 'error')
         return redirect(url_for('quality_testing.batch_detail', bid=bid))
     result = request.form.get('result') or '待测试'
     if result not in RESULTS:
@@ -277,8 +343,17 @@ def complete_batch(bid):
     if not b:
         flash('批次不存在', 'error')
         return redirect(url_for('quality_testing.index'))
+    if not _can_test(b['product_code'] or ''):
+        return _deny_batch(bid)
     if b['status'] == BATCH_DONE:
         flash('批次已经完成', 'error')
+        return redirect(url_for('quality_testing.batch_detail', bid=bid))
+    if b['status'] != BATCH_OPEN:
+        flash('批次当前是「%s」，不能完成；退回后请重新建批次' % b['status'], 'error')
+        return redirect(url_for('quality_testing.batch_detail', bid=bid))
+    v = _version_row(b['version_no'], b['product_code'] or '')
+    if not v or (v.get('status') or '') not in ('测试中', '待发布评审'):
+        flash('版本当前不是测试中/待发布评审，不能完成测试批次', 'error')
         return redirect(url_for('quality_testing.batch_detail', bid=bid))
     items = _batch_items(bid)
     pending = [x for x in items if x['result'] == '待测试']

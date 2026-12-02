@@ -422,29 +422,43 @@ def my_todos(db, username):
 
 @blueprint.route('/wbs/version-delivery')
 def version_delivery():
-    """版本交付子页：按版本汇总 WBS 中的构建/冒烟/转测准备/开发实现任务。
+    """版本交付子页：按「产品 + 版本」汇总 WBS 中的构建/冒烟/转测准备/开发实现任务。
 
     只读汇总，不改 WBS 原有项目/任务序号列表；任务仍在项目详情里维护。
     """
     db = get_db()
-    ver = (request.args.get('version') or '').strip()
+    raw = (request.args.get('version') or '').strip()
+    product = (request.args.get('product') or '').strip()
+    ver = raw
+    if '|' in raw:
+        product, ver = raw.split('|', 1)
+        product, ver = product.strip(), ver.strip()
     all_versions = _version_options()
-    rows = db.execute(
-        '''SELECT t.*, p.name AS project_name FROM wbs_tasks t
+    sql = ('''SELECT t.*, p.name AS project_name FROM wbs_tasks t
            LEFT JOIN wbs_projects p ON p.id = t.project_id
-           WHERE COALESCE(t.version_no,'')<>'' AND (?='' OR t.version_no=?)
-           ORDER BY t.version_no DESC, t.project_id, t.sort_order, t.id''', (ver, ver)).fetchall()
+           WHERE COALESCE(t.version_no,'')<>'' ''')
+    args = []
+    if ver:
+        sql += ' AND t.version_no=? '
+        args.append(ver)
+        if product:
+            sql += " AND COALESCE(t.version_product,'')=? "
+            args.append(product)
+    sql += ' ORDER BY t.version_no DESC, t.project_id, t.sort_order, t.id'
+    rows = db.execute(sql, tuple(args)).fetchall()
     tasks = []
     for r in rows:
         d = dict(r)
         d['owner_disp'] = _resolve_display(d.get('owner') or '')
+        d['group_key'] = '%s|%s' % ((d.get('version_product') or '').strip(),
+                                   (d.get('version_no') or '').strip())
         tasks.append(d)
     grouped = {}
     for t in tasks:
-        grouped.setdefault(t['version_no'], []).append(t)
+        grouped.setdefault(t['group_key'], []).append(t)
     stats = {}
-    for no, items in grouped.items():
-        stats[no] = {
+    for key, items in grouped.items():
+        stats[key] = {
             'total': len(items),
             'done': sum(1 for x in items if x.get('status') == '已完成' or (x.get('progress') or 0) >= 100),
             'build': sum(1 for x in items if x.get('task_type') == '构建'),
@@ -452,7 +466,9 @@ def version_delivery():
             'transfer': sum(1 for x in items if x.get('task_type') == '转测准备'),
         }
     return render_template('wbs_version_delivery.html', active='wbs', versions=all_versions,
-                           current_version=ver, tasks=tasks, grouped=grouped, stats=stats)
+                           current_version=ver, current_product=product,
+                           current_key=('%s|%s' % (product, ver)) if ver else '',
+                           tasks=tasks, grouped=grouped, stats=stats)
 
 
 @blueprint.route('/wbs', strict_slashes=False)
@@ -813,15 +829,34 @@ def wbs_project_detail(pid):
                            versions=_version_options())
 
 
+def _check_version_ref(no, product):
+    """新建/编辑任务时按「产品+版本」精确校验；已发布版本只能回显，不能挂新任务。"""
+    if not no:
+        return ''
+    try:
+        row = get_plugin_db('version_plan').execute(
+            "SELECT status FROM version_plan_versions WHERE version_no=? AND COALESCE(product_code,'')=?",
+            (no, product or '')).fetchone()
+    except Exception:
+        return ''
+    if not row:
+        return '版本「%s / %s」不存在，请按产品+版本精确选择' % (product or '未指定', no)
+    if (row['status'] or '') in ('已发布', '已归档'):
+        return '版本「%s / %s」当前为「%s」，不能再挂新任务' % (product or '未指定', no, row['status'])
+    return ''
+
+
 def _version_options():
-    """给 WBS 任务提供版本下拉：直接读版本规划插件库，只读不写。"""
+    """给 WBS 任务提供版本下拉：直接读版本规划插件库，只读不写。
+    已发布/已归档版本保留用于历史任务回显，但标记只读，不能再选去新建任务。"""
     try:
         con = get_plugin_db('version_plan')
         rows = con.execute(
             "SELECT version_no, product_code, status FROM version_plan_versions "
-            "WHERE status NOT IN ('已发布','已归档') ORDER BY id DESC LIMIT 60").fetchall()
+            "ORDER BY CASE WHEN status IN ('已发布','已归档') THEN 1 ELSE 0 END, id DESC LIMIT 200").fetchall()
         return [{'version_no': r['version_no'], 'product_code': r['product_code'] or '',
-                 'status': r['status']} for r in rows]
+                 'status': r['status'],
+                 'readonly': (r['status'] or '') in ('已发布', '已归档')} for r in rows]
     except Exception:
         return []
 
@@ -980,6 +1015,10 @@ def wbs_task_add(pid):
     version_no = (request.form.get('version_no') or '').strip()
     version_product = (request.form.get('version_product') or '').strip()
     demand_no = (request.form.get('demand_no') or '').strip()
+    verr = _check_version_ref(version_no, version_product)
+    if verr:
+        flash(verr, 'error')
+        return redirect(url_for('wbs.wbs_project_detail', pid=pid))
     db.execute('''INSERT INTO wbs_tasks
         (project_id, wbs_code, parent_id, name, work_content, owner, collaborators,
          plan_start, plan_end, deliverable, priority, attachment_path, status, progress,
@@ -1377,6 +1416,12 @@ def wbs_task_inline(tid):
         return jsonify({'ok': False, 'msg': '仅项目负责人、参与人员或管理员可修改'}), 403
     if field not in allowed:
         return jsonify({'ok': False, 'msg': '无权限修改此字段'}), 403
+    if field in ('version_no', 'version_product'):
+        new_no = value if field == 'version_no' else (t['version_no'] or '')
+        new_product = value if field == 'version_product' else (t['version_product'] or '')
+        verr = _check_version_ref((new_no or '').strip(), (new_product or '').strip())
+        if verr:
+            return jsonify({'ok': False, 'msg': verr}), 400
     if field == 'progress':
         try:
             value = max(0, min(100, int(value)))
@@ -1657,6 +1702,9 @@ def wbs_task_quickadd(pid):
     version_no = (request.form.get('version_no') or '').strip()
     version_product = (request.form.get('version_product') or '').strip()
     demand_no = (request.form.get('demand_no') or '').strip()
+    verr = _check_version_ref(version_no, version_product)
+    if verr:
+        return jsonify({'ok': False, 'msg': verr}), 400
     db.execute('''INSERT INTO wbs_tasks
         (project_id, wbs_code, parent_id, name, work_content, owner, collaborators,
          plan_start, plan_end, deliverable, status, progress, approval_status, remark,

@@ -87,14 +87,23 @@ def _load_or_create_secret(path):
             with open(path, 'r', encoding='utf-8') as f:
                 key = f.read().strip()
             if key:
+                try:
+                    os.chmod(path, 0o600)
+                except Exception:
+                    pass
                 return key
         key = os.urandom(32).hex()
         with open(path, 'w', encoding='utf-8') as f:
             f.write(key)
+        try:
+            os.chmod(path, 0o600)
+        except Exception:
+            pass
         return key
     except Exception as e:
-        print(f'[警告] secret.key 生成失败，使用内置密钥（{e}）')
-        return 'business-system-2024'
+        # 写文件失败时也不能退回固定字符串：固定密钥等于所有实例共享会话签名。
+        print(f'[警告] secret.key 生成失败，使用本次进程随机密钥（{e}）；重启后会话会失效')
+        return os.urandom(32).hex()
 app.config['SECRET_KEY'] = _load_or_create_secret(_SECRET_PATH)
 app.config['DATABASE'] = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'business.db')
 # v12.2.0 会话安全：登录会话 12 小时过期
@@ -2407,13 +2416,11 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
     """)
     # 首次运行（users 为空）：写入默认账号，保证解压即用
-    # 管理员 admin/admin123，普通用户 product/product123
+    # 仅管理员 admin/admin123；其他账号由管理员在用户管理里创建。
     if db.execute('SELECT COUNT(*) FROM users').fetchone()[0] == 0:
         db.executescript("""
             INSERT INTO users (username, password, display_name, role, is_active)
             VALUES ('admin','admin123','系统管理员','admin',1);
-            INSERT INTO users (username, password, display_name, role, is_active)
-            VALUES ('product','product123','产品经理','user',1);
         """)
     db.commit()
 

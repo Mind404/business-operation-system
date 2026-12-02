@@ -46,8 +46,8 @@
         <label class="do-label">产品 / 模组</label>
         {% set cur_prod = data.get('product_code','') %}
         {% set codes = products|map(attribute='code')|list if products else [] %}
-        <select class="do-select" name="product_code">
-          <option value="">未指定产品</option>
+        <select class="do-select" name="product_code" {% if products %}required{% endif %}>
+          <option value="">{% if products %}请选择产品{% else %}未指定产品{% endif %}</option>
           {% for p in products or [] %}<option value="{{ p['code'] }}" {{ 'selected' if cur_prod == p['code'] }}>{{ p['name'] }}（{{ p['code'] }}）</option>{% endfor %}
           {% if cur_prod and cur_prod not in codes %}<option value="{{ cur_prod }}" selected>历史值「{{ cur_prod }}」— 需改选产品档案</option>{% endif %}
         </select>

@@ -24,6 +24,23 @@
     </div>
   </div>
 
+  {% if row['status'] == STATUS_HOLD %}
+  <div class="do-attention" style="border-color:#fcd34d;background:#fffbeb">
+    <div>
+      <b>这条需求已在版本规划中被挂起</b>
+      <p>挂起期间不能评审、排期、转测或提交需求人确认。请到「版本规划 → 需求池 → 挂起」恢复，恢复后回到挂起前的状态。</p>
+    </div>
+  </div>
+  {% endif %}
+  {% if not row['product_code'] %}
+  <div class="do-attention" style="border-color:#fecaca;background:#fff7f7">
+    <div>
+      <b>缺少产品，无法进入任何版本候选</b>
+      <p>需求工单允许先登记，但方案锁定和排版本前必须补齐产品。请在「基本信息」里选择产品档案中的产品。</p>
+    </div>
+  </div>
+  {% endif %}
+
   {% if can_close %}
   <div id="closeBox" class="do-card" style="display:none;border-color:#fecaca">
     <form method="post" action="{{ url_for('demand_order.close', order_id=row['id']) }}" style="display:flex;gap:8px;align-items:center">
@@ -147,7 +164,7 @@
           {% if can_edit %}
           {% set cur_prod = row['product_code'] or '' %}
           {% set codes = products|map(attribute='code')|list if products else [] %}
-          <select class="do-select" name="product_code">
+          <select class="do-select" name="product_code" {% if products and not cur_prod %}required{% endif %}>
             <option value="">未指定产品</option>
             {% for p in products or [] %}<option value="{{ p['code'] }}" {{ 'selected' if cur_prod == p['code'] }}>{{ p['name'] }}（{{ p['code'] }}）</option>{% endfor %}
           </select>
@@ -317,7 +334,7 @@
           <button class="do-btn" type="submit" name="result" value="rework">未达成，退回 WBS 重做</button>
         </div>
       </form>
-      {% else %}<p class="do-muted">只有需求提出人、需求负责人或管理员可以做确认。</p>{% endif %}
+      {% else %}<p class="do-muted">只有需求提出人或管理员可以做确认；牵头人、创建人不能替需求人自审。</p>{% endif %}
     </div>
     {% elif row['status'] == '验收通过' %}
     <div class="do-card" style="border-color:#bbf7d0;background:#f0fdf4">
