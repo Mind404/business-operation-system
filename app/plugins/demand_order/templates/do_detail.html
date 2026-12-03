@@ -55,7 +55,7 @@
     <div>提出人<b>{{ row['proposer'] or row['created_by'] or '—' }}</b></div>
     <div>需求负责人<b>{{ row['owner'] or '—' }}</b></div>
     <div>产品<b>{{ row['product_code'] or '—' }}</b></div>
-    <div>期望完成<b>{{ row['expected_date'] or '—' }}</b></div>
+    <div>预计需求时间<b>{{ row['expected_date'] or '—' }}</b></div>
     <div>版本<b>{% if row['version_product'] %}{{ row['version_product'] }} · {% endif %}{{ row['version_no'] or '—' }}</b></div>
     <div>评审结论<b>{% if row['review_result'] == 'passed' %}要做（通过）{% elif row['review_result'] == 'rejected' %}不做（关闭）{% else %}—{% endif %}</b></div>
     {% if row['status'] == STATUS_CLOSED and row['close_source'] %}
@@ -171,9 +171,14 @@
           {% else %}<div class="do-readonly">{{ row['product_code'] or '—' }}</div>{% endif %}
         </div>
         <div class="do-field">
-          <label class="do-label">客户</label>
+          <label class="do-label">需求单位/科室</label>
           {% if can_edit %}<input class="do-input" name="customer_name" value="{{ row['customer_name'] }}">
           {% else %}<div class="do-readonly">{{ row['customer_name'] or '—' }}</div>{% endif %}
+        </div>
+        <div class="do-field">
+          <label class="do-label">需求联络人</label>
+          {% if can_edit %}<input class="do-input" name="contact_name" value="{{ row['contact_name'] }}" placeholder="姓名 / 电话 / 邮箱">
+          {% else %}<div class="do-readonly">{{ row['contact_name'] or row['proposer'] or '—' }}</div>{% endif %}
         </div>
         <div class="do-field">
           <label class="do-label">来源单号</label>
@@ -181,7 +186,7 @@
           {% else %}<div class="do-readonly">{{ row['source_ref'] or '—' }}</div>{% endif %}
         </div>
         <div class="do-field">
-          <label class="do-label">期望完成</label>
+          <label class="do-label">预计需求时间</label>
           {% if can_edit %}<input class="do-input" type="date" name="expected_date" value="{{ row['expected_date'] }}">
           {% else %}<div class="do-readonly">{{ row['expected_date'] or '—' }}</div>{% endif %}
         </div>
@@ -201,6 +206,11 @@
           <label class="do-label">验收标准（需求人确认的依据）</label>
           {% if can_edit %}<textarea class="do-textarea" name="acceptance" style="min-height:64px">{{ row['acceptance'] }}</textarea>
           {% else %}<div class="do-readonly">{{ row['acceptance'] or '—' }}</div>{% endif %}
+        </div>
+        <div class="do-field do-span3">
+          <label class="do-label">备注</label>
+          {% if can_edit %}<textarea class="do-textarea" name="remark" style="min-height:56px" placeholder="补充说明、特殊约定等">{{ row['remark'] }}</textarea>
+          {% else %}<div class="do-readonly">{{ row['remark'] or '—' }}</div>{% endif %}
         </div>
       </div>
       {% if can_edit %}<div class="do-actions"><button class="do-btn primary" type="submit">保存需求定义</button></div>{% endif %}

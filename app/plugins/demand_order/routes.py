@@ -77,6 +77,8 @@ DDL = [
         source_ref TEXT DEFAULT '',
         product_code TEXT DEFAULT '',
         customer_name TEXT DEFAULT '',
+        contact_name TEXT DEFAULT '',
+        remark TEXT DEFAULT '',
         demand_type TEXT DEFAULT '',
         priority TEXT DEFAULT '中',
         description TEXT DEFAULT '',
@@ -219,7 +221,9 @@ def _ensure_tables():
 
 # v16.0.6.0 新增列：老库（v16.0.3~16.0.5 建的库）不会自动长列，这里幂等补齐
 _NEW_COLUMNS = {
-    L_ORDERS: [('priority_confirmed_by', "TEXT DEFAULT ''"),
+    L_ORDERS: [('contact_name', "TEXT DEFAULT ''"),
+               ('remark', "TEXT DEFAULT ''"),
+               ('priority_confirmed_by', "TEXT DEFAULT ''"),
                ('priority_confirmed_at', "TEXT DEFAULT ''"),
                ('priority_note', "TEXT DEFAULT ''"),
                ('accept_result', "TEXT DEFAULT ''"),
@@ -349,6 +353,76 @@ def _product_options(active_only=True):
                 con.close()
         except Exception:
             pass
+
+
+def _demand_table_view(row, product_names=None):
+    """需求工单列表的 11 列口径：把内部状态翻译成业务表能直接看懂的列。
+
+    不改库存字段，只在展示层做映射，保证旧数据、导出 CSV 和列表口径一致。
+    """
+    product_names = product_names or {}
+    code = (row['product_code'] or '').strip()
+    product_name = product_names.get(code) or code or '未指定产品'
+
+    review = (row['review_result'] or '').strip()
+    status = (row['status'] or '').strip()
+    status_label = STATUS_LABELS.get(status, status)
+
+    if review == 'passed':
+        adopted, adopt_kind = '是', 'yes'
+    elif review == 'rejected':
+        adopted, adopt_kind = '否', 'no'
+    else:
+        adopted, adopt_kind = '待评审', 'pending'
+
+    if status in ('已发布', STATUS_CLOSED):
+        closed, closed_kind = '是', 'yes'
+    else:
+        closed, closed_kind = '否', 'no'
+
+    if review == 'rejected':
+        response_main, response_sub, response_kind = '不采纳', '评审未通过', 'no'
+    elif status == STATUS_CLOSED:
+        response_main, response_sub, response_kind = '未响应', '工单已关闭', 'no'
+    elif (row['version_no'] or '').strip():
+        vp = (row['version_product'] or code or '').strip()
+        response_main, response_sub, response_kind = '已响应', ('%s %s · %s' % (vp, row['version_no'], status_label)).strip(), 'yes'
+    elif status in ('交付中', '待验收确认'):
+        response_main, response_sub, response_kind = '版本缺失', '需补版本后继续', 'no'
+    elif status == '方案已定':
+        response_main, response_sub, response_kind = '待响应', '待版本规划排期', 'wait'
+    elif status == '待方案':
+        response_main, response_sub, response_kind = '待响应', '待写方案与验收标准', 'wait'
+    elif status == '待评审':
+        response_main, response_sub, response_kind = '待响应', '待评审', 'wait'
+    else:
+        response_main, response_sub, response_kind = '未响应', status_label, 'no'
+
+    remark = (row['remark'] or '').strip() if 'remark' in row.keys() else ''
+    if not remark and status == STATUS_CLOSED:
+        remark = (row['close_reason'] or '').strip()
+    contact = ''
+    if 'contact_name' in row.keys():
+        contact = _display_name((row['contact_name'] or '').strip())
+    # 老数据没有独立联络人时，只有“提出人”与需求单位不是同一个值才拿来兜底，
+    # 避免把“江南燃气”这种单位名重复显示成联络人。
+    if not contact:
+        proposer = _display_name((row['proposer'] or '').strip())
+        if proposer and proposer != (row['customer_name'] or '').strip():
+            contact = proposer
+
+    return {
+        'product_name': product_name,
+        'contact_name': contact or '—',
+        'adopted_label': adopted,
+        'adopt_kind': adopt_kind,
+        'response_main': response_main,
+        'response_sub': response_sub,
+        'response_kind': response_kind,
+        'closed_label': closed,
+        'closed_kind': closed_kind,
+        'remark_text': remark or '—',
+    }
 
 
 def _product_valid(code):
@@ -780,7 +854,7 @@ STEP_STATUS_LABELS = {
 }
 STEP_PAYLOAD_LABELS = {
     'review_note': '评审结论', 'review_mode': '评审方式', 'owner': '牵头人', 'level': '方案等级',
-    'priority': '优先级', 'expected_date': '期望完成', 'complete_date': '承诺完成',
+    'priority': '优先级', 'expected_date': '预计需求时间', 'complete_date': '承诺完成',
     'priority_note': '确认说明', 'dev_plan': '开发方案', 'change_scope': '变更范围',
     'self_test_points': '自测点', 'qa_test_points': '质量测试点', 'test_scope': '测试范围',
     'wbs_project_id': 'WBS 项目', 'wbs_tasks': 'WBS 任务明细', 'dev_start_note': '开发启动说明',
@@ -1345,6 +1419,12 @@ def index():
                   'status_label': STATUS_LABELS.get(r['status'], r['status'])})
         result.append(r)
 
+    # v17.1.2：列表按业务表格列展示，产品名从版本规划产品档案取，不再只露代码。
+    _all_products = _product_options(active_only=False)
+    _product_names = {p['code']: p['name'] for p in _all_products}
+    for r in result:
+        r.update(_demand_table_view(r, _product_names))
+
     stats = {
         'total': total,
         'todo': counts['todo'],
@@ -1388,13 +1468,14 @@ def new():
                                    products=_product_options())
         db = get_db()
         cur = db.execute(
-            'INSERT INTO %s (title, source, source_ref, product_code, customer_name, demand_type, priority, '
-            'description, acceptance, proposer, raised_at, expected_date, review_mode, owner, lead_group, '
+            'INSERT INTO %s (title, source, source_ref, product_code, customer_name, contact_name, demand_type, priority, '
+            'description, acceptance, remark, proposer, raised_at, expected_date, review_mode, owner, lead_group, '
             'dev_group, complete_date, version_no, level, level_source, status, created_by, created_at, updated_at) '
-            'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % _t(L_ORDERS),
+            'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % _t(L_ORDERS),
             (title, _form('source'), _form('source_ref'), _form('product_code'), _form('customer_name'),
-             _form('demand_type'), _form('priority', '中'), _form('description'), _form('acceptance'),
-             _form('proposer') or _my_name(), _form('raised_at', _today()), _form('expected_date'),
+             _form('contact_name'), _form('demand_type'), _form('priority', '中'), _form('description'),
+             _form('acceptance'), _form('remark'), _form('proposer') or _my_name(),
+             _form('raised_at', _today()), _form('expected_date'),
              _form('review_mode', '普通需求'), _form('owner'), _form('lead_group'), _form('dev_group'),
              _form('complete_date'), '', _form('level'), _form('level_source', '登记时初判'),
              STATUS_NEW, _me(), _now(), _now()))
@@ -1471,8 +1552,8 @@ def detail(order_id):
 
 
 # ---------------------------------------------------------------- 编辑（分区块、分权限）
-BASIC_FIELDS = ['title', 'source', 'source_ref', 'product_code', 'customer_name', 'demand_type',
-                'priority', 'description', 'acceptance', 'expected_date']
+BASIC_FIELDS = ['title', 'source', 'source_ref', 'product_code', 'customer_name', 'contact_name',
+                'demand_type', 'priority', 'description', 'acceptance', 'remark', 'expected_date']
 OWNER_FIELDS = ['owner', 'lead_group', 'dev_group', 'dev_owner', 'complete_date']
 DEV_FIELDS = ['build_no', 'dev_note', 'self_test_note', 'code_review_note', 'smoke_note']
 
@@ -2219,16 +2300,20 @@ def my():
 def export_csv():
     _ensure_tables()
     rows = get_db().execute('SELECT * FROM %s ORDER BY id DESC' % _t(L_ORDERS)).fetchall()
+    _product_names = {p['code']: p['name'] for p in _product_options(active_only=False)}
     buf = io.StringIO()
     buf.write('\ufeff')
     w = csv.writer(buf)
-    w.writerow(['工单号', '标题', '状态', '优先级', '来源', '产品', '客户', '类型', '牵头人', '开发负责人',
-                '方案等级', '期望完成', '版本', '创建人', '创建时间'])
+    w.writerow(['需求序号', '需求名称', '产品名称', '需求内容', '预计需求时间', '需求单位/科室',
+                '需求联络人', '需求是否采纳', '版本响应情况', '需求是否闭环', '备注'])
     for r in rows:
-        w.writerow([r['no'], r['title'], r['status'], r['priority'], r['source'], r['product_code'],
-                    r['customer_name'], r['demand_type'], _display_name(r['owner']),
-                    _display_name(r['dev_owner']), r['level'], r['expected_date'], r['version_no'],
-                    _display_name(r['created_by']), r['created_at']])
+        c = _demand_table_view(r, _product_names)
+        _pname = c['product_name'] + ('（%s）' % r['product_code'] if r['product_code'] and c['product_name'] != r['product_code'] else '')
+        w.writerow([r['no'] or '待编号', r['title'], _pname,
+                    (r['description'] or '').replace('\n', ' '), r['expected_date'] or '',
+                    r['customer_name'] or '', c['contact_name'], c['adopted_label'],
+                    c['response_main'] + ('（%s）' % c['response_sub'] if c['response_sub'] else ''),
+                    c['closed_label'], c['remark_text'] if c['remark_text'] != '—' else ''])
     return Response(buf.getvalue(), mimetype='text/csv',
                     headers={'Content-Disposition': 'attachment; filename=demand_orders.csv'})
 

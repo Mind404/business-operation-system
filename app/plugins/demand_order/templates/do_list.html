@@ -64,65 +64,50 @@
     <div class="dq-table-head">
       <div>
         <b>工单列表</b>
-        <span>按优先级和期望完成时间排序，下一步只给主动作</span>
+        <span>按优先级和预计需求时间排序，点击整行查看或处理</span>
       </div>
-      <span class="dq-table-note">详细记录进详情页</span>
+      <span class="dq-table-note">点击整行进入详情</span>
     </div>
     <div class="dq-table-wrap">
-      <table class="dq-table">
+      <table class="dq-table dq-sheet">
         <thead>
           <tr>
-            <th style="width:27%">需求</th>
-            <th style="width:15%">状态</th>
-            <th style="width:16%">负责人</th>
-            <th style="width:10%">版本</th>
-            <th style="width:13%">期望完成</th>
-            <th style="width:19%">下一步</th>
+            <th style="width:10%">需求序号</th>
+            <th style="width:17%">需求名称</th>
+            <th style="width:9%">产品名称</th>
+            <th style="width:15%">需求内容</th>
+            <th style="width:9%">预计需求时间</th>
+            <th style="width:10%">需求单位/科室</th>
+            <th style="width:8%">需求联络人</th>
+            <th style="width:7%">需求是否采纳</th>
+            <th style="width:12%">版本响应情况</th>
+            <th style="width:7%">需求是否闭环</th>
+            <th style="width:13%">备注</th>
           </tr>
         </thead>
         <tbody>
         {% for r in rows %}
-        <tr>
+        <tr class="dq-row" data-href="{{ url_for('demand_order.detail', order_id=r['id']) }}" tabindex="0" title="点击整行查看详情">
+          <td><span class="dq-no">{{ r['no'] or '待编号' }}</span></td>
+          <td><a class="dq-name" href="{{ url_for('demand_order.detail', order_id=r['id']) }}">{{ r['title'] }}</a></td>
           <td>
-            <div class="dq-req">
-              <span class="dq-req-no">{{ r['no'] or '待编号' }}</span>
-              <a href="{{ url_for('demand_order.detail', order_id=r['id']) }}">{{ r['title'] }}</a>
-              <small>{{ r['product_code'] or '未指定产品' }}{% if r['customer_name'] %} · {{ r['customer_name'] }}{% endif %}</small>
-            </div>
+            <div class="dq-product">{{ r['product_name'] }}</div>
+            {% if r['product_code'] %}<small>{{ r['product_code'] }}</small>{% endif %}
           </td>
+          <td><div class="dq-desc">{{ r['description'] or '—' }}</div></td>
           <td>
-            <span class="do-pill dq-status s-{{ r['status'] }}">{{ r['status_label'] }}</span>
-            {% if r['status'] == '方案已定' and not r['version_no'] %}<div class="dq-mini-flag">缺版本</div>{% endif %}
-            {% if r['status'] == '待验收确认' and r['due_state'] == 'soon' %}<div class="dq-mini-flag">临期</div>{% endif %}
+            <div class="dq-date {{ r['due_state'] }}">{{ r['expected_date'] or '—' }}</div>
+            {% if r['due_text'] %}<small>{{ r['due_text'] }}</small>{% endif %}
           </td>
+          <td><div class="dq-wrap-cell">{{ r['customer_name'] or '—' }}</div></td>
+          <td><div class="dq-wrap-cell">{{ r['contact_name'] }}</div></td>
+          <td><span class="dq-tag {{ r['adopt_kind'] }}">{{ r['adopted_label'] }}</span></td>
           <td>
-            <div class="dq-owner">
-              <span class="dq-avatar">{{ (r['owner'] or '—')[0] }}</span>
-              <div>
-                <b>{{ r['owner'] or '未指定' }}</b>
-                {% if r['dev_owner'] %}<small>开发 {{ r['dev_owner'] }}</small>{% endif %}
-              </div>
-            </div>
+            <div class="dq-response {{ r['response_kind'] }}">{{ r['response_main'] }}</div>
+            {% if r['response_sub'] %}<small>{{ r['response_sub'] }}</small>{% endif %}
           </td>
-          <td>
-            {% if r['version_no'] %}
-            <span class="dq-version">{{ r['version_no'] }}</span>
-            {% else %}
-            <span class="dq-version empty">未排期</span>
-            {% endif %}
-          </td>
-          <td>
-            <div class="dq-due {{ r['due_state'] }}">
-              <b>{{ r['expected_date'] or '—' }}</b>
-              {% if r['due_text'] %}<small>{{ r['due_text'] }}</small>{% endif %}
-            </div>
-          </td>
-          <td>
-            <a class="dq-action {{ 'primary' if r['next_kind'] == 'primary' else 'ghost' }}"
-               href="{{ url_for('demand_order.detail', order_id=r['id'], tab=r['next_tab']) }}">
-              {{ r['next_label'] }}
-            </a>
-          </td>
+          <td><span class="dq-tag {{ r['closed_kind'] }}">{{ r['closed_label'] }}</span></td>
+          <td><div class="dq-remark" title="{{ r['remark_text'] }}">{{ r['remark_text'] }}</div></td>
         </tr>
         {% endfor %}
         </tbody>
@@ -153,17 +138,48 @@
     .dq-queue.on b{color:#1d4ed8}
     .dq-queue-note{margin-left:auto;color:#64748b;font-size:12px;max-width:520px;text-align:right}
     .dq-mini-flag{display:inline-block;margin-top:4px;padding:1px 6px;border-radius:4px;background:#fff7ed;color:#c2410c;font-size:11px}
+    /* 11 列按业务表格铺开；窄屏保留全部列，用横向滚动而不是把列藏掉。 */
+    .dq-sheet{table-layout:fixed;min-width:1280px}
+    .dq-sheet th,.dq-sheet td{border-right:1px solid #f1f4f9;padding-left:9px;padding-right:9px;overflow:hidden}
+    .dq-sheet th:last-child,.dq-sheet td:last-child{border-right:none}
+    .dq-sheet tbody tr{cursor:pointer}
+    .dq-sheet tbody tr:focus{outline:2px solid #c7d2fe;outline-offset:-2px}
+    .dq-no{display:block;max-width:100%;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px;color:#475467;line-height:1.35;white-space:normal;overflow-wrap:anywhere;word-break:break-all}
+    .dq-name{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:#101828;font-size:12.5px;font-weight:600;line-height:1.45;text-decoration:none}
+    .dq-name:hover{color:#4338ca;text-decoration:underline}
+    .dq-product{font-size:11.5px;color:#344054;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
+    .dq-sheet td small{display:block;margin-top:2px;color:#98a2b3;font-size:10.5px;line-height:1.35}
+    .dq-desc{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:#475467;font-size:12px;line-height:1.5}
+    .dq-date{color:#344054;font-size:11.5px;font-weight:600;white-space:nowrap}
+    .dq-date.overdue,.dq-date.overdue + small{color:#dc2626}
+    .dq-date.soon + small{color:#c2410c}
+    .dq-wrap-cell{font-size:12px;color:#475467;line-height:1.45;word-break:break-all}
+    .dq-tag{display:inline-flex;align-items:center;justify-content:center;min-width:34px;padding:2px 8px;border-radius:6px;font-size:11px;font-weight:600;white-space:nowrap}
+    .dq-tag.yes{background:#ecfdf5;color:#047857}
+    .dq-tag.no{background:#fef2f2;color:#b42318}
+    .dq-tag.pending{background:#fff7ed;color:#c2410c}
+    .dq-response{font-size:12px;font-weight:600;line-height:1.4}
+    .dq-response.yes{color:#047857}
+    .dq-response.wait{color:#c2410c}
+    .dq-response.no{color:#98a2b3}
+    .dq-remark{display:-webkit-box;max-width:100%;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:#667085;font-size:11.5px;line-height:1.45}
     @media(max-width:900px){
       .dq-queue-note{display:none}
       .dq-queue{flex:1;justify-content:center}
-      .dq-table{table-layout:fixed;min-width:0}
-      .dq-table th:nth-child(4),.dq-table td:nth-child(4),
-      .dq-table th:nth-child(5),.dq-table td:nth-child(5){display:none}
-      .dq-table th:nth-child(1),.dq-table td:nth-child(1){width:38%!important}
-      .dq-table th:nth-child(2),.dq-table td:nth-child(2){width:18%!important}
-      .dq-table th:nth-child(3),.dq-table td:nth-child(3){width:20%!important}
-      .dq-table th:nth-child(6),.dq-table td:nth-child(6){width:24%!important}
+      .dq-sheet{min-width:1280px}
     }
   </style>
+  <script>
+    document.querySelectorAll('.dq-row[data-href]').forEach(function (tr) {
+      function open() { window.location.href = tr.getAttribute('data-href'); }
+      tr.addEventListener('click', function (e) {
+        if (e.target.closest('a,button,input,select,textarea')) return;
+        open();
+      });
+      tr.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
+      });
+    });
+  </script>
 </div>
 {% endblock %}

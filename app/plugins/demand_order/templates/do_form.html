@@ -39,8 +39,12 @@
         </select>
       </div>
       <div class="do-field">
-        <label class="do-label">客户</label>
+        <label class="do-label">需求单位/科室</label>
         <input class="do-input" name="customer_name" value="{{ data.get('customer_name','') }}">
+      </div>
+      <div class="do-field">
+        <label class="do-label">需求联络人</label>
+        <input class="do-input" name="contact_name" value="{{ data.get('contact_name','') }}" placeholder="姓名 / 电话 / 邮箱">
       </div>
       <div class="do-field">
         <label class="do-label">产品 / 模组</label>
@@ -64,6 +68,10 @@
       <div class="do-field">
         <label class="do-label">验收标准</label>
         <textarea class="do-textarea" name="acceptance" style="min-height:64px">{{ data.get('acceptance','') }}</textarea>
+      </div>
+      <div class="do-field do-span3">
+        <label class="do-label">备注</label>
+        <textarea class="do-textarea" name="remark" style="min-height:56px" placeholder="补充说明、特殊约定等">{{ data.get('remark','') }}</textarea>
       </div>
       <div class="do-field">
         <label class="do-label">期望完成时间</label>
