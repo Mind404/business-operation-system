@@ -15,10 +15,11 @@ import os
 import json
 import re
 import sqlite3
+import uuid
 from datetime import date, datetime, timedelta
 
 from flask import (Response, abort, flash, redirect, render_template,
-                   request, session, url_for)
+                   request, send_from_directory, session, url_for)
 
 from plugin_system import create_plugin_table, get_db, get_plugin_db, log_operation
 from demand_status import (ACTIVE_STATUSES, CLOSE_SOURCE_LABELS, CLOSE_SOURCE_MANUAL, STATUS_LABELS,
@@ -36,6 +37,8 @@ L_SCHEMES = 'demand_order_schemes'
 L_TIMELINE = 'demand_order_timeline'
 L_TRANSFERS = 'demand_order_transfers'
 L_STEPS = 'demand_order_steps'
+L_FILES = 'demand_order_attachments'
+UPLOAD_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'uploads')
 
 SOURCES = ['系统建设需求', '应用投需求', '市场客户需求', '内部改进', '其他']
 PRIORITIES = ['紧急', '高', '中', '低']
@@ -87,11 +90,15 @@ DDL = [
         raised_at TEXT DEFAULT '',
         expected_date TEXT DEFAULT '',
         review_mode TEXT DEFAULT '',
+        confirmer TEXT DEFAULT '',
         review_result TEXT DEFAULT 'pending',
         review_note TEXT DEFAULT '',
         reviewed_by TEXT DEFAULT '',
         reviewed_at TEXT DEFAULT '',
         owner TEXT DEFAULT '',
+        scheme_owner TEXT DEFAULT '',
+        scheme_participants TEXT DEFAULT '',
+        scheme_output_date TEXT DEFAULT '',
         lead_group TEXT DEFAULT '',
         dev_group TEXT DEFAULT '',
         dev_owner TEXT DEFAULT '',
@@ -197,6 +204,15 @@ DDL = [
         detail TEXT DEFAULT '',
         operator TEXT DEFAULT '',
         created_at TEXT)'''),
+    (L_FILES, '''CREATE TABLE IF NOT EXISTS demand_order_attachments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_id INTEGER NOT NULL,
+        field TEXT DEFAULT '',
+        filename TEXT DEFAULT '',
+        original_name TEXT DEFAULT '',
+        size INTEGER DEFAULT 0,
+        uploaded_by TEXT DEFAULT '',
+        uploaded_at TEXT)'''),
 ]
 
 _T = {}
@@ -223,6 +239,10 @@ def _ensure_tables():
 _NEW_COLUMNS = {
     L_ORDERS: [('contact_name', "TEXT DEFAULT ''"),
                ('remark', "TEXT DEFAULT ''"),
+               ('confirmer', "TEXT DEFAULT ''"),
+               ('scheme_owner', "TEXT DEFAULT ''"),
+               ('scheme_participants', "TEXT DEFAULT ''"),
+               ('scheme_output_date', "TEXT DEFAULT ''"),
                ('priority_confirmed_by', "TEXT DEFAULT ''"),
                ('priority_confirmed_at', "TEXT DEFAULT ''"),
                ('priority_note', "TEXT DEFAULT ''"),
@@ -448,7 +468,7 @@ def _same_user(a, b):
 
 
 def _can_edit(row):
-    """编辑权：创建人、牵头人、开发负责人、管理员；关闭后只有管理员能改。"""
+    """编辑权：创建人、需求确认人、方案负责人、开发负责人、管理员；关闭后只有管理员能改。"""
     if not row:
         return False
     if row['status'] == STATUS_CLOSED:
@@ -457,7 +477,7 @@ def _can_edit(row):
         return True
     me = _me()
     keys = row.keys() if hasattr(row, 'keys') else ()
-    return any(_same_user(me, row[k]) for k in ('created_by', 'owner', 'dev_owner') if k in keys)
+    return any(_same_user(me, row[k]) for k in ('created_by', 'confirmer', 'owner', 'scheme_owner', 'dev_owner') if k in keys)
 
 
 def _can_view(row):
@@ -468,7 +488,10 @@ def _can_view(row):
         return True
     me = _me()
     keys = row.keys() if hasattr(row, 'keys') else ()
-    if any(_same_user(me, row[k]) for k in ('created_by', 'owner', 'dev_owner', 'proposer') if k in keys):
+    if any(_same_user(me, row[k]) for k in ('created_by', 'confirmer', 'owner', 'scheme_owner',
+                                             'dev_owner', 'proposer') if k in keys):
+        return True
+    if _in_people(me, row['scheme_participants'] if 'scheme_participants' in keys else ''):
         return True
     product_code = (row['product_code'] or '').strip()
     if not product_code:
@@ -480,13 +503,37 @@ def _can_view(row):
 
 
 def _can_review(row):
-    """评审人不能是提出人/创建人本人；管理员例外（平台兜底），其余由需求负责人评审。"""
+    """只有登记的「需求确认人」能评审；确认人可以转交。管理员仅做平台兜底。"""
     if _is_admin():
         return True
     me = _me()
     if _same_user(me, row['proposer']) or _same_user(me, row['created_by']):
         return False
-    return _same_user(me, row['owner'])
+    confirmer = (row['confirmer'] or row['owner'] or '').strip()
+    return bool(confirmer) and _same_user(me, confirmer)
+
+
+def _in_people(me, text):
+    """判断当前用户是否在逗号/顿号分隔的参与人清单里。"""
+    for name in re.split(r'[，,、;；]', text or ''):
+        if name.strip() and _same_user(me, name.strip()):
+            return True
+    return False
+
+
+def _can_scheme_edit(row):
+    """方案与验收标准由评审时指定的负责人/参与人填写；管理员和创建人兜底。"""
+    if _is_admin():
+        return True
+    if row['status'] == STATUS_CLOSED:
+        return False
+    me = _me()
+    if _same_user(me, row['scheme_owner']) or _in_people(me, row['scheme_participants']):
+        return True
+    # 老数据没有方案责任人时，退回原有编辑权限，避免历史工单无人可改。
+    if not (row['scheme_owner'] or '').strip():
+        return _can_edit(row)
+    return False
 
 
 def _tl(order_id, action, detail='', operator=None, db=None):
@@ -642,6 +689,18 @@ def _get(order_id, db=None):
 def _current_scheme(order_id):
     return get_db().execute('SELECT * FROM %s WHERE order_id=? AND is_current=1 ORDER BY id DESC LIMIT 1'
                             % _t(L_SCHEMES), (order_id,)).fetchone()
+
+
+SCHEME_FILE_FIELDS = {'dev_plan': '实现方案', 'self_test_points': '开发自测点', 'qa_test_points': '测试要点'}
+
+
+def _scheme_files(order_id):
+    rows = get_db().execute('SELECT * FROM %s WHERE order_id=? ORDER BY id DESC' % _t(L_FILES),
+                            (order_id,)).fetchall()
+    out = {k: [] for k in SCHEME_FILE_FIELDS}
+    for r in rows:
+        out.setdefault(r['field'], []).append(r)
+    return out
 
 
 def _timeline(order_id):
@@ -853,7 +912,8 @@ STEP_STATUS_LABELS = {
     'returned': '已退回', 'error': '执行失败', 'legacy': '已办结',
 }
 STEP_PAYLOAD_LABELS = {
-    'review_note': '评审结论', 'review_mode': '评审方式', 'owner': '牵头人', 'level': '方案等级',
+    'review_note': '评审结论', 'review_mode': '评审方式', 'owner': '方案负责人', 'confirmer': '需求确认人',
+    'scheme_owner': '方案负责人', 'scheme_participants': '参与人', 'scheme_output_date': '方案输出时间', 'level': '方案等级',
     'priority': '优先级', 'expected_date': '预计需求时间', 'complete_date': '承诺完成',
     'priority_note': '确认说明', 'dev_plan': '开发方案', 'change_scope': '变更范围',
     'self_test_points': '自测点', 'qa_test_points': '质量测试点', 'test_scope': '测试范围',
@@ -1460,25 +1520,28 @@ def new():
             flash('需求标题不能为空', 'error')
             return render_template('do_form.html', row=None, SOURCES=SOURCES, PRIORITIES=PRIORITIES,
                                    DEMAND_TYPES=DEMAND_TYPES, REVIEW_MODES=REVIEW_MODES, data=request.form,
-                                   products=_product_options())
+                                   products=_product_options(), users=_users(), LEVELS=LEVELS)
         if not _product_valid(_form('product_code')):
             flash('产品必须从版本规划的产品档案中选择；如档案里没有，请先在版本规划新增产品', 'error')
             return render_template('do_form.html', row=None, SOURCES=SOURCES, PRIORITIES=PRIORITIES,
                                    DEMAND_TYPES=DEMAND_TYPES, REVIEW_MODES=REVIEW_MODES, data=request.form,
-                                   products=_product_options())
+                                   products=_product_options(), users=_users(), LEVELS=LEVELS)
+        priority = _form('priority', '中')
+        mode = _form('review_mode') or ('紧急需求' if priority == '紧急' else '普通需求')
+        confirmer = _form('confirmer') or _form('owner') or _my_name()
         db = get_db()
         cur = db.execute(
             'INSERT INTO %s (title, source, source_ref, product_code, customer_name, contact_name, demand_type, priority, '
-            'description, acceptance, remark, proposer, raised_at, expected_date, review_mode, owner, lead_group, '
-            'dev_group, complete_date, version_no, level, level_source, status, created_by, created_at, updated_at) '
-            'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % _t(L_ORDERS),
+            'description, acceptance, remark, proposer, raised_at, expected_date, review_mode, confirmer, owner, '
+            'scheme_owner, scheme_participants, scheme_output_date, lead_group, dev_group, complete_date, version_no, '
+            'level, level_source, status, created_by, created_at, updated_at) '
+            'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % _t(L_ORDERS),
             (title, _form('source'), _form('source_ref'), _form('product_code'), _form('customer_name'),
-             _form('contact_name'), _form('demand_type'), _form('priority', '中'), _form('description'),
+             _form('contact_name'), _form('demand_type'), priority, _form('description'),
              _form('acceptance'), _form('remark'), _form('proposer') or _my_name(),
-             _form('raised_at', _today()), _form('expected_date'),
-             _form('review_mode', '普通需求'), _form('owner'), _form('lead_group'), _form('dev_group'),
-             _form('complete_date'), '', _form('level'), _form('level_source', '登记时初判'),
-             STATUS_NEW, _me(), _now(), _now()))
+             _form('raised_at', _today()), _form('expected_date'), mode, confirmer, '', '', '', '',
+             _form('lead_group'), _form('dev_group'), _form('complete_date'), '',
+             _form('level'), _form('level_source', '登记时初判'), STATUS_NEW, _me(), _now(), _now()))
         oid = cur.lastrowid
         db.commit()
         _tl(oid, '登记', '创建需求「%s」，优先级 %s' % (title, _form('priority', '中')))
@@ -1490,7 +1553,7 @@ def new():
         return redirect(url_for('demand_order.detail', order_id=oid, tab='overview'))
     return render_template('do_form.html', row=None, SOURCES=SOURCES, PRIORITIES=PRIORITIES,
                            DEMAND_TYPES=DEMAND_TYPES, REVIEW_MODES=REVIEW_MODES, LEVELS=LEVELS,
-                           data={}, products=_product_options())
+                           data={}, products=_product_options(), users=_users())
 
 
 def _test_info(order_id):
@@ -1530,8 +1593,11 @@ def detail(order_id):
         tab = default_tab
     scheme = _current_scheme(order_id)
     pending = _pending_step(order_id)
+    timeline = _timeline(order_id)
     return render_template('do_detail.html', row=row, tab=tab, default_tab=default_tab, scheme=scheme,
-                           timeline=_timeline(order_id), can_edit=_can_edit(row), can_review=_can_review(row),
+                           timeline=timeline, can_edit=_can_edit(row), can_review=_can_review(row),
+                           can_scheme_edit=_can_scheme_edit(row), scheme_files=_scheme_files(order_id),
+                           confirmer_logs=[t for t in timeline if t['action'] == '转交需求确认人'],
                            next_action=NEXT_ACTION.get(row['status']), ADVANCE=ADVANCE,
                            LEVELS=LEVELS, LEVEL_MAP=LEVEL_MAP, PRIORITIES=PRIORITIES,
                            SOURCES=SOURCES, DEMAND_TYPES=DEMAND_TYPES, REVIEW_MODES=REVIEW_MODES,
@@ -1602,7 +1668,40 @@ def edit(order_id):
                   operator=_my_name())
     flash('已保存', 'success')
     tab = {'basic': 'overview', 'owner': 'overview', 'dev': 'dev'}.get(section, 'overview')
-    return redirect(url_for('demand_order.detail', order_id=order_id, tab=tab))
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+
+
+# ---------------------------------------------------------------- 确认人转交
+@blueprint.route('/<int:order_id>/transfer_confirmer', methods=['POST'])
+def transfer_confirmer(order_id):
+    _ensure_tables()
+    row = _get(order_id)
+    if row['status'] != STATUS_NEW:
+        flash('只有「待评审」的需求可以转交需求确认人', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id))
+    current = (row['confirmer'] or row['owner'] or '').strip()
+    if not (_is_admin() or (_same_user(_me(), current))):
+        flash('只有当前需求确认人或管理员可以转交', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id))
+    new_confirmer = _form('new_confirmer')
+    note = _form('transfer_note')
+    if not new_confirmer:
+        flash('请填写转交后的需求确认人', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='overview'))
+    if _same_user(new_confirmer, current):
+        flash('转交对象不能是当前确认人', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='overview'))
+    db = get_db()
+    db.execute('UPDATE %s SET confirmer=?, updated_at=? WHERE id=?' % _t(L_ORDERS),
+               (new_confirmer, _now(), order_id))
+    db.commit()
+    _tl(order_id, '转交需求确认人', '%s → %s%s' % (_display_name(current) or '未指定',
+                                                   _display_name(new_confirmer),
+                                                   ('；原因：' + note) if note else ''))
+    log_operation('demand_order', 'transfer_confirmer',
+                  '需求 #%s 确认人转交给 %s' % (order_id, new_confirmer), operator=_my_name())
+    flash('已转交给 %s，等待其评审' % _display_name(new_confirmer), 'success')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='overview'))
 
 
 # ---------------------------------------------------------------- 评审
@@ -1611,7 +1710,7 @@ def review(order_id):
     _ensure_tables()
     row = _get(order_id)
     if not _can_review(row):
-        flash('只有牵头人或管理员可以评审这张需求', 'error')
+        flash('只有需求确认人或管理员可以评审这张需求', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id))
     if row['status'] != STATUS_NEW:
         flash('只有「待评审」的需求可以评审，当前状态：%s' % row['status'], 'error')
@@ -1623,17 +1722,27 @@ def review(order_id):
         return redirect(url_for('demand_order.detail', order_id=order_id))
     result = _form('result', 'pass')
     note = _form('review_note')
-    mode = _form('review_mode', row['review_mode'] or '普通需求')
+    priority = _form('priority', row['priority'])
+    if priority not in PRIORITIES:
+        flash('优先级只能是：%s' % ' / '.join(PRIORITIES), 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id))
+    # 评审方式在登记时已固定，评审页只读，不再允许中途改口径。
+    mode = (row['review_mode'] or '').strip()
+    if mode not in REVIEW_MODE_MAP:
+        mode = '紧急需求' if priority == '紧急' else '普通需求'
     level = _form('level', row['level'])
-    owner = _form('owner', row['owner'])
+    if level and level not in LEVEL_MAP:
+        flash('方案等级只能是 L1/L2/L3', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id))
     db = get_db()
     if result == 'reject':
         if not note:
             flash('判「不做」必须填写评审结论（不做的原因），已拦截', 'error')
             return redirect(url_for('demand_order.detail', order_id=order_id))
-        db.execute('UPDATE %s SET status=?, review_result=?, review_note=?, review_mode=?, reviewed_by=?, '
-                   'reviewed_at=?, close_reason=?, close_source=?, updated_at=? WHERE id=?' % _t(L_ORDERS),
-                   (STATUS_CLOSED, 'rejected', note, mode, _my_name(), _now(), note,
+        db.execute('UPDATE %s SET status=?, review_result=?, review_note=?, review_mode=?, priority=?, '
+                   'reviewed_by=?, reviewed_at=?, close_reason=?, close_source=?, updated_at=? WHERE id=?'
+                   % _t(L_ORDERS),
+                   (STATUS_CLOSED, 'rejected', note, mode, priority, _my_name(), _now(), note,
                     CLOSE_SOURCE_REVIEW, _now(), order_id))
         db.commit()
         _tl(order_id, '评审结论：不做', note)
@@ -1641,23 +1750,33 @@ def review(order_id):
         _wf_gate_consume(review_gate, True, '评审驳回')
         flash('已驳回并关闭该需求', 'success')
         return redirect(url_for('demand_order.detail', order_id=order_id))
-    no = row['no'] or _next_no()
-    if not owner:
-        flash('评审通过必须指定牵头人（后续方案与开发由他负责）', 'error')
+    scheme_owner = _form('scheme_owner') or _form('owner') or (row['scheme_owner'] or '')
+    participants = _form('scheme_participants') or (row['scheme_participants'] or '')
+    plan_date = _form('scheme_output_date') or (row['scheme_output_date'] or '') or (row['expected_date'] or '')
+    if not scheme_owner:
+        flash('评审通过必须指定「方案与验收标准」负责人', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='overview'))
-    db.execute('UPDATE %s SET no=?, status=?, review_result=?, review_note=?, review_mode=?, level=?, '
-               'owner=?, reviewed_by=?, reviewed_at=?, close_reason=?, close_source=?, updated_at=? WHERE id=?'
+    if not plan_date:
+        flash('评审通过必须指定方案输出时间', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='overview'))
+    no = row['no'] or _next_no()
+    confirmer = (row['confirmer'] or row['owner'] or '').strip()
+    db.execute('UPDATE %s SET no=?, status=?, review_result=?, review_note=?, review_mode=?, priority=?, level=?, '
+               'confirmer=?, owner=?, scheme_owner=?, scheme_participants=?, scheme_output_date=?, '
+               'reviewed_by=?, reviewed_at=?, close_reason=?, close_source=?, updated_at=? WHERE id=?'
                % _t(L_ORDERS),
-               (no, '待方案', 'passed', note, mode, level, owner, _my_name(), _now(), '',
-                '', _now(), order_id))
+               (no, '待方案', 'passed', note, mode, priority, level, confirmer, scheme_owner, scheme_owner,
+                participants, plan_date, _my_name(), _now(), '', '', _now(), order_id))
     db.commit()
-    _tl(order_id, '评审结论：要做', '评审方式：%s；生成工单号 %s；牵头人 %s%s'
-        % (mode, no, _display_name(owner), ('；初判方案等级 %s' % level) if level else ''))
+    _tl(order_id, '评审结论：要做', '评审方式：%s；生成工单号 %s；优先级 %s；方案负责人 %s；参与人 %s；方案输出 %s%s'
+        % (mode, no, priority, _display_name(scheme_owner), participants or '—', plan_date,
+           ('；初判方案等级 %s' % level) if level else ''))
     log_operation('demand_order', 'review', '需求 #%s 评审通过，工单 %s' % (order_id, no), operator=_my_name())
     _wf_gate_consume(review_gate, True, '评审通过 %s' % no)
     _wf('demand_order.review.passed', business_key=no, title=row['title'], record_id=order_id,
-        context={'no': no, 'title': row['title'], 'priority': row['priority'], 'review_mode': mode,
-                 'level': level, 'product_code': row['product_code']})
+        context={'no': no, 'title': row['title'], 'priority': priority, 'review_mode': mode,
+                 'level': level, 'product_code': row['product_code'], 'scheme_owner': scheme_owner,
+                 'scheme_participants': participants, 'scheme_output_date': plan_date})
     flash('评审通过，已生成工单 %s，进入方案与验收标准' % no, 'success')
     return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
 
@@ -1711,13 +1830,97 @@ def confirm_priority(order_id):
     return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
 
 
+# ---------------------------------------------------------------- 方案附件
+@blueprint.route('/<int:order_id>/scheme/upload', methods=['POST'])
+def scheme_upload(order_id):
+    _ensure_tables()
+    row = _get(order_id)
+    if not _can_scheme_edit(row):
+        flash('只有方案负责人、参与人或管理员可以上传方案附件', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+    field = _form('field')
+    if field not in SCHEME_FILE_FIELDS:
+        flash('未知的附件归属字段', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+    files = request.files.getlist('files')
+    saved = 0
+    db = get_db()
+    for f in files:
+        if not f or not f.filename:
+            continue
+        if f.content_length and f.content_length > 20 * 1024 * 1024:
+            flash('附件「%s」超过 20MB，已跳过' % f.filename, 'error')
+            continue
+        ext = os.path.splitext(f.filename)[1].lower()
+        ext = ext if re.fullmatch(r'\.[a-z0-9]{1,8}', ext or '') else ''
+        subdir = str(order_id)
+        os.makedirs(os.path.join(UPLOAD_ROOT, 'demand_order', subdir), exist_ok=True)
+        stored = uuid.uuid4().hex + ext
+        rel = os.path.join('demand_order', subdir, stored).replace('\\', '/')
+        f.save(os.path.join(UPLOAD_ROOT, rel))
+        size = os.path.getsize(os.path.join(UPLOAD_ROOT, rel))
+        if size > 20 * 1024 * 1024:
+            os.remove(os.path.join(UPLOAD_ROOT, rel))
+            flash('附件「%s」超过 20MB，已跳过' % f.filename, 'error')
+            continue
+        db.execute('INSERT INTO %s (order_id, field, filename, original_name, size, uploaded_by, uploaded_at) '
+                   'VALUES (?,?,?,?,?,?,?)' % _t(L_FILES),
+                   (order_id, field, rel, f.filename[:200], size, _my_name(), _now()))
+        saved += 1
+    db.commit()
+    if saved:
+        _tl(order_id, '上传方案附件', '%s：%d 个文件' % (SCHEME_FILE_FIELDS[field], saved))
+        flash('已上传 %d 个附件到「%s」' % (saved, SCHEME_FILE_FIELDS[field]), 'success')
+    else:
+        flash('没有选择可上传的文件', 'error')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+
+
+@blueprint.route('/<int:order_id>/scheme/file/<int:file_id>')
+def scheme_file(order_id, file_id):
+    _ensure_tables()
+    row = _get(order_id)
+    if not _can_view(row):
+        abort(403)
+    f = get_db().execute('SELECT * FROM %s WHERE id=? AND order_id=?' % _t(L_FILES),
+                         (file_id, order_id)).fetchone()
+    if not f:
+        abort(404)
+    return send_from_directory(UPLOAD_ROOT, f['filename'], as_attachment=True,
+                               download_name=f['original_name'] or os.path.basename(f['filename']))
+
+
+@blueprint.route('/<int:order_id>/scheme/file/<int:file_id>/delete', methods=['POST'])
+def scheme_file_delete(order_id, file_id):
+    _ensure_tables()
+    row = _get(order_id)
+    if not _can_scheme_edit(row):
+        flash('只有方案负责人、参与人或管理员可以删除方案附件', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+    db = get_db()
+    f = db.execute('SELECT * FROM %s WHERE id=? AND order_id=?' % _t(L_FILES), (file_id, order_id)).fetchone()
+    if not f:
+        abort(404)
+    path = os.path.join(UPLOAD_ROOT, f['filename'])
+    if os.path.isfile(path):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    db.execute('DELETE FROM %s WHERE id=?' % _t(L_FILES), (file_id,))
+    db.commit()
+    _tl(order_id, '删除方案附件', '%s：%s' % (SCHEME_FILE_FIELDS.get(f['field'], f['field']), f['original_name']))
+    flash('附件已删除', 'success')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+
+
 # ---------------------------------------------------------------- 方案锁定
 @blueprint.route('/<int:order_id>/scheme', methods=['POST'])
 def scheme(order_id):
     _ensure_tables()
     row = _get(order_id)
-    if not _can_edit(row):
-        flash('你没有权限修改这张工单的方案', 'error')
+    if not _can_scheme_edit(row):
+        flash('只有方案负责人、参与人或管理员可以修改方案', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
     if row['status'] not in ('待方案', '方案已定', STATUS_CLOSED) and not _is_admin():
         flash('当前状态「%s」不能修改方案' % row['status'], 'error')
@@ -1747,13 +1950,16 @@ def scheme(order_id):
             return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
 
     db = get_db()
+    old = _current_scheme(order_id)
+    # 方案输出时间在评审通过时已定，本页只读；老数据从原方案或期望时间兜底。
+    plan_date = ((row['scheme_output_date'] if 'scheme_output_date' in row.keys() else '')
+                 or (old['scheme_output_date'] if old else '') or (row['expected_date'] or ''))
     scope_vals = request.form.getlist('test_scope') or []
     scope = ','.join([s for s in scope_vals if s in ('新增设计', '基线功能', '回归缺陷')])
     data = (level, LEVEL_MAP.get(level, ('', ''))[1],
             _form('dev_plan'), _form('change_scope'), _form('self_test_points'), _form('qa_test_points'),
-            _form('scheme_output_date'), _form('dev_done_date'), _form('test_date'),
+            plan_date, _form('dev_done_date'), _form('test_date'),
             scope, _form('test_plan_note'), _form('note'))
-    old = _current_scheme(order_id)
     if old and not lock:
         db.execute('UPDATE %s SET level=?, decider=?, dev_plan=?, change_scope=?, self_test_points=?, '
                    'qa_test_points=?, scheme_output_date=?, dev_done_date=?, test_date=?, test_scope=?, '

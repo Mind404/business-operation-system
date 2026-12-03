@@ -90,30 +90,22 @@
       </div>
     </div>
 
-    <h2 style="margin-top:18px">评审与负责人</h2>
+    <h2 style="margin-top:18px">评审设置与需求确认</h2>
     <div class="do-grid">
       <div class="do-field">
-        <label class="do-label">评审方式</label>
+        <label class="do-label">评审方式（登记时固定）</label>
         <select class="do-select" name="review_mode">
-          {% for val,label in REVIEW_MODES %}<option value="{{ val }}" {{ 'selected' if data.get('review_mode')==val }}>{{ val }}（{{ label }}）</option>{% endfor %}
+          {% for val,label in REVIEW_MODES %}<option value="{{ val }}" {{ 'selected' if data.get('review_mode', '紧急需求' if data.get('priority')=='紧急' else '普通需求')==val }}>{{ val }}（{{ label }}）</option>{% endfor %}
         </select>
+        <div class="do-muted" style="margin-top:4px">评审页只读，不再允许改评审口径。</div>
       </div>
       <div class="do-field">
-        <label class="do-label">牵头人</label>
-        <input class="do-input" name="owner" value="{{ data.get('owner','') }}" placeholder="账号或姓名，评审时可改">
+        <label class="do-label">需求确认人 *</label>
+        <datalist id="userlist">{% for u in users %}<option value="{{ u.username }}">{{ u.display_name }}</option>{% endfor %}</datalist>
+        <input class="do-input" name="confirmer" list="userlist" required value="{{ data.get('confirmer', data.get('owner','')) }}" placeholder="谁来评审这条需求">
+        <div class="do-muted" style="margin-top:4px">由他判断做/不做、方案等级；判断不了可转交其他确认人。</div>
       </div>
-      <div class="do-field">
-        <label class="do-label">完成时间（承诺）</label>
-        <input class="do-input" type="date" name="complete_date" value="{{ data.get('complete_date','') }}">
-      </div>
-      <div class="do-field">
-        <label class="do-label">牵头方向</label>
-        <input class="do-input" name="lead_group" value="{{ data.get('lead_group','') }}">
-      </div>
-      <div class="do-field">
-        <label class="do-label">开发方向</label>
-        <input class="do-input" name="dev_group" value="{{ data.get('dev_group','') }}">
-      </div>
+      <div class="do-field"></div>
     </div>
     <div class="do-actions">
       <button class="do-btn primary" type="submit">提交登记</button>

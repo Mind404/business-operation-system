@@ -53,7 +53,8 @@
   <div class="do-kv" style="background:#fff;border:1px solid #e8edf5;border-radius:12px;padding:14px 20px;margin-bottom:14px">
     <div>优先级<b><span class="do-pill p-{{ row['priority'] }}">{{ row['priority'] }}</span></b></div>
     <div>提出人<b>{{ row['proposer'] or row['created_by'] or '—' }}</b></div>
-    <div>需求负责人<b>{{ row['owner'] or '—' }}</b></div>
+    <div>需求确认人<b>{{ row['confirmer'] or row['owner'] or '—' }}</b></div>
+    <div>方案负责人<b>{% if row['scheme_owner'] %}{{ row['scheme_owner'] }}{% elif row['status'] == '待评审' %}待评审指定{% else %}{{ row['owner'] or '—' }}{% endif %}</b></div>
     <div>产品<b>{{ row['product_code'] or '—' }}</b></div>
     <div>预计需求时间<b>{{ row['expected_date'] or '—' }}</b></div>
     <div>版本<b>{% if row['version_product'] %}{{ row['version_product'] }} · {% endif %}{{ row['version_no'] or '—' }}</b></div>
@@ -84,54 +85,6 @@
   </div>
 
   {% if tab == 'overview' %}
-    {% if row['status'] == '待评审' %}
-    <div class="do-card" style="border-color:#fed7aa;background:#fffdf7">
-      <h2>评审分流 · 结论：做 / 不做</h2>
-      <p class="do-muted" style="margin:-4px 0 12px">评审只决定这条需求要不要做、谁牵头、什么优先级；通过后进入方案与验收标准，不在评审里拆开发任务。</p>
-      {% if can_review %}
-      <form method="post" action="{{ url_for('demand_order.review', order_id=row['id']) }}">
-        <div class="do-grid">
-          <div class="do-field">
-            <label class="do-label">评审方式</label>
-            <select class="do-select" name="review_mode">
-              {% for val,label in REVIEW_MODES %}<option value="{{ val }}" {{ 'selected' if row['review_mode']==val }}>{{ val }}（{{ label }}）</option>{% endfor %}
-            </select>
-          </div>
-          <div class="do-field">
-            <label class="do-label">需求负责人（通过后必填）</label>
-            <datalist id="userlist">{% for u in users %}<option value="{{ u.username }}">{{ u.display_name }}</option>{% endfor %}</datalist>
-            <input class="do-input" name="owner" list="userlist" value="{{ row['owner'] }}">
-          </div>
-          <div class="do-field">
-            <label class="do-label">优先级</label>
-            <select class="do-select" name="priority">
-              {% for p in PRIORITIES %}<option value="{{ p }}" {{ 'selected' if row['priority']==p }}>{{ p }}</option>{% endfor %}
-            </select>
-          </div>
-          <div class="do-field">
-            <label class="do-label">方案等级初判</label>
-            <select class="do-select" name="level">
-              <option value="">评审后定</option>
-              {% for code,label,decider in LEVELS %}<option value="{{ code }}" {{ 'selected' if row['level']==code }}>{{ label }}（{{ decider }}）</option>{% endfor %}
-            </select>
-          </div>
-          <div class="do-field do-span3">
-            <label class="do-label">评审结论 / 意见（选「不做」时必填原因）</label>
-            <textarea class="do-textarea" name="review_note" style="min-height:64px" placeholder="普通需求按调度会结论填，紧急需求填临时组会结论；判「不做」必须写清原因">{{ row['review_note'] or '' }}</textarea>
-          </div>
-        </div>
-        <div class="do-actions">
-          <button class="do-btn primary" type="submit" name="result" value="pass">要做 · 评审通过，生成工单</button>
-          <button class="do-btn danger" type="submit" name="result" value="reject"
-                  onclick="return confirm('判「不做」后需求直接关闭，确定？')">不做 · 关闭需求</button>
-        </div>
-      </form>
-      {% else %}
-      <p class="do-muted">只有需求负责人、创建人或管理员可以评审。当前待 {{ row['owner'] or '负责人' }} 评审。</p>
-      {% endif %}
-    </div>
-    {% endif %}
-
     <form method="post" action="{{ url_for('demand_order.edit', order_id=row['id']) }}" class="do-card">
       <input type="hidden" name="section" value="basic">
       <h2>需求定义 <span class="do-muted" style="font-weight:400">{% if can_edit %}可直接修改，保存后留痕{% else %}只读（无编辑权）{% endif %}</span></h2>
@@ -216,45 +169,120 @@
       {% if can_edit %}<div class="do-actions"><button class="do-btn primary" type="submit">保存需求定义</button></div>{% endif %}
     </form>
 
-    <form method="post" action="{{ url_for('demand_order.edit', order_id=row['id']) }}" class="do-card">
-      <input type="hidden" name="section" value="owner">
-      <h2>需求负责人</h2>
-      <div class="do-grid">
-        <div class="do-field"><label class="do-label">需求负责人</label>
-          {% if can_edit %}<input class="do-input" name="owner" list="userlist" value="{{ row['owner'] }}">
-          {% else %}<div class="do-readonly">{{ row['owner'] or '—' }}</div>{% endif %}</div>
-        <div class="do-field"><label class="do-label">承诺完成</label>
-          {% if can_edit %}<input class="do-input" type="date" name="complete_date" value="{{ row['complete_date'] }}">
-          {% else %}<div class="do-readonly">{{ row['complete_date'] or '—' }}</div>{% endif %}</div>
-        <div class="do-field"><label class="do-label">提出人</label>
-          <div class="do-readonly">{{ row['proposer'] or row['created_by'] or '—' }}</div></div>
-        <div class="do-field"><label class="do-label">创建</label>
-          <div class="do-readonly">{{ row['created_by'] or '—' }} · {{ row['created_at'] or '' }}</div></div>
+    {% if row['status'] == '待评审' %}
+    <div class="do-card" style="border-color:#fed7aa;background:#fffdf7">
+      <h2>评审分流 · 结论：做 / 不做</h2>
+      <p class="do-muted" style="margin:-4px 0 12px">先看上面完整需求，再由需求确认人判断是否要做、方案等级与优先级。评审通过后，指定方案与验收标准的负责人、参与人和输出时间。</p>
+      <datalist id="userlist">{% for u in users %}<option value="{{ u.username }}">{{ u.display_name }}</option>{% endfor %}</datalist>
+      {% if can_review %}
+      <form method="post" action="{{ url_for('demand_order.review', order_id=row['id']) }}">
+        <div class="do-grid">
+          <div class="do-field">
+            <label class="do-label">评审方式（登记时已固定）</label>
+            <div class="do-readonly" style="background:#f8fafc">{{ REVIEW_MODE_MAP.get(row['review_mode'], row['review_mode'] or '未设置') }}</div>
+          </div>
+          <div class="do-field">
+            <label class="do-label">需求确认人</label>
+            <div class="do-readonly" style="background:#f8fafc">{{ row['confirmer'] or row['owner'] or '—' }}</div>
+          </div>
+          <div class="do-field">
+            <label class="do-label">优先级</label>
+            <select class="do-select" name="priority">
+              {% for p in PRIORITIES %}<option value="{{ p }}" {{ 'selected' if row['priority']==p }}>{{ p }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="do-field">
+            <label class="do-label">方案等级初判</label>
+            <select class="do-select" name="level">
+              <option value="">评审后定</option>
+              {% for code,label,decider in LEVELS %}<option value="{{ code }}" {{ 'selected' if row['level']==code }}>{{ label }}（{{ decider }}）</option>{% endfor %}
+            </select>
+          </div>
+          <div class="do-field do-span2">
+            <label class="do-label">评审结论 / 意见（选「不做」时必填原因）</label>
+            <textarea class="do-textarea" name="review_note" style="min-height:64px" placeholder="普通需求按调度会结论填，紧急需求填临时组会结论；判「不做」必须写清原因">{{ row['review_note'] or '' }}</textarea>
+          </div>
+        </div>
+        <div style="margin-top:14px;padding:12px 14px;border:1px solid #e2e8f0;border-radius:10px;background:#fff">
+          <h3 style="margin:0 0 4px;font-size:14px">通过后安排「方案与验收标准」</h3>
+          <p class="do-muted" style="margin:0 0 10px">只有这里指定的人能进入方案页填写；不指定就无法进入下一步。</p>
+          <div class="do-grid">
+            <div class="do-field">
+              <label class="do-label">方案负责人（通过时必填）</label>
+              <input class="do-input" name="scheme_owner" list="userlist" value="{{ row['scheme_owner'] or row['owner'] or '' }}">
+            </div>
+            <div class="do-field">
+              <label class="do-label">参与人（逗号分隔）</label>
+              <input class="do-input" name="scheme_participants" value="{{ row['scheme_participants'] or '' }}" placeholder="多人用逗号或顿号分隔">
+            </div>
+            <div class="do-field">
+              <label class="do-label">方案输出时间（通过时必填）</label>
+              <input class="do-input" type="date" name="scheme_output_date" value="{{ row['scheme_output_date'] or row['expected_date'] or '' }}">
+            </div>
+          </div>
+        </div>
+        <div class="do-actions">
+          <button class="do-btn primary" type="submit" name="result" value="pass">要做 · 评审通过，生成工单</button>
+          <button class="do-btn danger" type="submit" name="result" value="reject"
+                  onclick="return confirm('判「不做」后需求直接关闭，确定？')">不做 · 关闭需求</button>
+        </div>
+      </form>
+      <details style="margin-top:14px">
+        <summary style="cursor:pointer;color:#475467;font-size:13px">判断不了？转交给其他需求确认人</summary>
+        <form method="post" action="{{ url_for('demand_order.transfer_confirmer', order_id=row['id']) }}" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <input class="do-input" name="new_confirmer" list="userlist" required placeholder="转交给谁" style="max-width:240px">
+          <input class="do-input" name="transfer_note" placeholder="转交原因（可选）" style="max-width:360px">
+          <button class="do-btn" type="submit">确认转交</button>
+        </form>
+      </details>
+      {% else %}
+      <p class="do-muted">只有当前需求确认人或管理员可以评审。当前待 {{ row['confirmer'] or row['owner'] or '未指定确认人' }} 评审。</p>
+      {% endif %}
+      {% if confirmer_logs %}
+      <div style="margin-top:14px;border-top:1px dashed #e2e8f0;padding-top:10px">
+        <h3 style="margin:0 0 6px;font-size:13px">确认人流转记录</h3>
+        {% for log in confirmer_logs %}
+        <div class="do-muted" style="margin:2px 0">{{ log['created_at'] }} · {{ log['operator'] }}：{{ log['detail'] }}</div>
+        {% endfor %}
       </div>
-      {% if can_edit %}<div class="do-actions"><button class="do-btn primary" type="submit">保存负责人</button></div>{% endif %}
-    </form>
+      {% endif %}
+    </div>
+    {% endif %}
 
   {% elif tab == 'scheme' %}
+    <div class="do-card" style="border-color:#dbeafe;background:#f8fbff">
+      <h2>方案编制任务 <span class="do-muted" style="font-weight:400">评审通过时已指定</span></h2>
+      <div class="do-grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+        <div class="do-field"><label class="do-label">需求确认人</label><div class="do-readonly">{{ row['confirmer'] or row['owner'] or '—' }}</div></div>
+        <div class="do-field"><label class="do-label">方案负责人</label><div class="do-readonly">{{ row['scheme_owner'] or row['owner'] or '未指定' }}</div></div>
+        <div class="do-field"><label class="do-label">参与人</label><div class="do-readonly">{{ row['scheme_participants'] or '—' }}</div></div>
+        <div class="do-field"><label class="do-label">方案输出时间</label><div class="do-readonly">{{ row['scheme_output_date'] or (scheme['scheme_output_date'] if scheme else '') or '评审时未指定' }}</div></div>
+      </div>
+      {% if not can_scheme_edit %}<p class="do-muted" style="margin:10px 0 0">当前账号不是这条需求的方案负责人/参与人，方案内容只读；需要调整责任人请联系需求确认人或管理员。</p>{% endif %}
+    </div>
+
     <div class="do-card">
       <h2>方案与验收标准 <span class="do-muted" style="font-weight:400">方案定稿 → 版本规划排版本 → WBS 拆交付任务</span></h2>
       <p class="do-muted" style="margin:-4px 0 12px">需求工单只负责把「怎么做、做到什么程度算完成」写清楚。方案锁定后，版本规划和 WBS 接手排期与任务分解。</p>
       <form method="post" action="{{ url_for('demand_order.scheme', order_id=row['id']) }}">
         <div class="do-grid">
           <div class="do-field"><label class="do-label">方案等级</label>
-            <select class="do-select" name="level" {{ 'disabled' if not can_edit }}>
+            <select class="do-select" name="level" {{ 'disabled' if not can_scheme_edit }}>
               <option value="">未定</option>
               {% for code,label,decider in LEVELS %}<option value="{{ code }}" {{ 'selected' if (scheme and scheme['level']==code) or (not scheme and row['level']==code) }}>{{ label }} · {{ decider }}</option>{% endfor %}
             </select></div>
-          <div class="do-field"><label class="do-label">方案输出时间</label><input class="do-input" type="date" name="scheme_output_date" value="{{ scheme['scheme_output_date'] if scheme else '' }}" {{ 'disabled' if not can_edit }}></div>
-          <div class="do-field"><label class="do-label">计划开发完成</label><input class="do-input" type="date" name="dev_done_date" value="{{ scheme['dev_done_date'] if scheme else '' }}" {{ 'disabled' if not can_edit }}></div>
-          <div class="do-field do-span3"><label class="do-label">实现方案 *（锁定前必填）</label><textarea class="do-textarea" name="dev_plan" {{ 'disabled' if not can_edit }}>{{ scheme['dev_plan'] if scheme else '' }}</textarea></div>
-          <div class="do-field do-span3"><label class="do-label">变更范围</label><textarea class="do-textarea" name="change_scope" style="min-height:64px" {{ 'disabled' if not can_edit }}>{{ scheme['change_scope'] if scheme else '' }}</textarea></div>
-          <div class="do-field do-span3"><label class="do-label">验收标准 *（需求人逐条确认，锁定前必填）</label><textarea class="do-textarea" name="acceptance" style="min-height:96px" {{ 'disabled' if not can_edit }}>{{ row['acceptance'] or '' }}</textarea></div>
-          <div class="do-field"><label class="do-label">开发自测点（一行一条）</label><textarea class="do-textarea" name="self_test_points" style="min-height:140px" {{ 'disabled' if not can_edit }}>{{ scheme['self_test_points'] if scheme else '' }}</textarea></div>
-          <div class="do-field do-span2"><label class="do-label">测试要点（一行一条，部门测试按这个验）</label><textarea class="do-textarea" name="qa_test_points" style="min-height:140px" {{ 'disabled' if not can_edit }}>{{ scheme['qa_test_points'] if scheme else '' }}</textarea></div>
-          <div class="do-field do-span2"><label class="do-label">备注</label><input class="do-input" name="note" value="{{ scheme['note'] if scheme else '' }}" {{ 'disabled' if not can_edit }}></div>
+          <div class="do-field"><label class="do-label">方案输出时间（评审已定）</label>
+            <div class="do-readonly" style="background:#f8fafc">{{ row['scheme_output_date'] or (scheme['scheme_output_date'] if scheme else '') or '未指定' }}</div>
+          </div>
+          <div class="do-field"><label class="do-label">计划开发完成</label><input class="do-input" type="date" name="dev_done_date" value="{{ scheme['dev_done_date'] if scheme else '' }}" {{ 'disabled' if not can_scheme_edit }}></div>
+          <div class="do-field do-span3"><label class="do-label">实现方案 *（锁定前必填；可上传附件补充）</label><textarea class="do-textarea" name="dev_plan" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['dev_plan'] if scheme else '' }}</textarea></div>
+          <div class="do-field do-span3"><label class="do-label">变更范围</label><textarea class="do-textarea" name="change_scope" style="min-height:64px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['change_scope'] if scheme else '' }}</textarea></div>
+          <div class="do-field do-span3"><label class="do-label">验收标准 *（需求人逐条确认，锁定前必填）</label><textarea class="do-textarea" name="acceptance" style="min-height:96px" {{ 'disabled' if not can_scheme_edit }}>{{ row['acceptance'] or '' }}</textarea></div>
+          <div class="do-field"><label class="do-label">开发自测点（一行一条；可上传附件）</label><textarea class="do-textarea" name="self_test_points" style="min-height:140px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['self_test_points'] if scheme else '' }}</textarea></div>
+          <div class="do-field do-span2"><label class="do-label">测试要点（一行一条，部门测试按这个验；可上传附件）</label><textarea class="do-textarea" name="qa_test_points" style="min-height:140px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['qa_test_points'] if scheme else '' }}</textarea></div>
+          <div class="do-field do-span2"><label class="do-label">备注</label><input class="do-input" name="note" value="{{ scheme['note'] if scheme else '' }}" {{ 'disabled' if not can_scheme_edit }}></div>
         </div>
-        {% if can_edit %}
+        {% if can_scheme_edit %}
         <div class="do-actions">
           <button class="do-btn" type="submit">保存方案</button>
           {% if row['status'] == '待方案' %}
@@ -268,26 +296,75 @@
     </div>
 
     <div class="do-card">
-      <h2>版本与 WBS <span class="do-muted" style="font-weight:400">排期在版本规划，任务分解在 WBS</span></h2>
-      <div class="do-grid">
-        <div class="do-field"><label class="do-label">所属版本</label>
-          <div class="do-readonly">{% if row['version_no'] %}{{ row['version_product'] or '' }} · {{ row['version_no'] }}{% else %}未排期{% endif %}</div>
+      <h2>方案附件 <span class="do-muted" style="font-weight:400">方案太长时用文件补充，随工单留档</span></h2>
+      <p class="do-muted" style="margin:-4px 0 12px">支持多文件上传，单文件不超过 20MB；附件按字段归集，可下载、可删除。</p>
+      {% for key, label in [('dev_plan','实现方案'),('self_test_points','开发自测点'),('qa_test_points','测试要点')] %}
+      <div style="border-top:1px solid #f1f4f9;padding:12px 0">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
+          <b style="font-size:13px">{{ label }}</b>
+          <span class="do-muted">{{ scheme_files.get(key, [])|length }} 个附件</span>
         </div>
-        <div class="do-field"><label class="do-label">WBS 项目</label>
-          <div class="do-readonly">{% if row['wbs_project_id'] %}{{ row['wbs_project_name'] or '' }}（#{{ row['wbs_project_id'] }}）{% else %}未关联{% endif %}</div>
+        {% for f in scheme_files.get(key, []) %}
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:4px 0">
+          <a href="{{ url_for('demand_order.scheme_file', order_id=row['id'], file_id=f['id']) }}" style="font-size:12.5px">{{ f['original_name'] }}</a>
+          <span class="do-muted" style="font-size:11px">{{ (f['size'] / 1024)|round(1) }} KB · {{ f['uploaded_by'] }} · {{ f['uploaded_at'] }}</span>
+          {% if can_scheme_edit %}
+          <form method="post" action="{{ url_for('demand_order.scheme_file_delete', order_id=row['id'], file_id=f['id']) }}" onsubmit="return confirm('删除这个附件？')" style="display:inline">
+            <button class="do-btn" type="submit" style="padding:2px 8px;font-size:11px">删除</button>
+          </form>
+          {% endif %}
         </div>
-        <div class="do-field do-span2"><label class="do-label">操作</label>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            {% if row['version_no'] %}
-            <a class="do-btn" href="{{ url_for('version_plan.version_detail', no=row['version_no'], product=row['version_product']) }}">查看版本</a>
-            {% else %}
-            <a class="do-btn" href="{{ url_for('version_plan.versions') }}">去版本规划排期</a>
-            {% endif %}
-            <a class="do-btn" href="{{ url_for('wbs.wbs_projects') }}">去 WBS 拆任务</a>
+        {% else %}
+        <div class="do-muted" style="font-size:12px">暂无附件</div>
+        {% endfor %}
+        {% if can_scheme_edit %}
+        <form method="post" enctype="multipart/form-data" action="{{ url_for('demand_order.scheme_upload', order_id=row['id']) }}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
+          <input type="hidden" name="field" value="{{ key }}">
+          <input type="file" name="files" multiple style="font-size:12px">
+          <button class="do-btn" type="submit">上传到「{{ label }}」</button>
+        </form>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="do-card">
+      <h2>版本与 WBS <span class="do-muted" style="font-weight:400">先版本规划排期，再 WBS 拆任务</span></h2>
+      <p class="do-muted" style="margin:-4px 0 14px">按先后顺序走：先排进产品版本，再把版本交付任务拆到 WBS。</p>
+
+      <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;margin-bottom:12px;background:#fbfcfe">
+        <h3 style="margin:0 0 10px;font-size:14px;color:#1d4ed8">1. 版本规划排期</h3>
+        <div class="do-grid">
+          <div class="do-field"><label class="do-label">所属版本</label>
+            <div class="do-readonly">{% if row['version_no'] %}{{ row['version_product'] or '' }} · {{ row['version_no'] }}{% else %}未排期{% endif %}</div>
+          </div>
+          <div class="do-field do-span2"><label class="do-label">操作</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              {% if row['version_no'] %}
+              <a class="do-btn" href="{{ url_for('version_plan.version_detail', no=row['version_no'], product=row['version_product']) }}">查看版本</a>
+              {% else %}
+              <a class="do-btn" href="{{ url_for('version_plan.versions') }}">去版本规划排期</a>
+              {% endif %}
+            </div>
           </div>
         </div>
+        <p class="do-muted" style="margin:8px 0 0">排入版本后，版本进入「开发中」会自动把这条需求转为「交付中」，不需要在需求工单手动点开始。</p>
       </div>
-      <p class="do-muted" style="margin:10px 0 0">排入版本后，版本进入「开发中」会自动把这条需求转为「交付中」，不需要在需求工单手动点开始。</p>
+
+      <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;background:#fbfcfe">
+        <h3 style="margin:0 0 10px;font-size:14px;color:#1d4ed8">2. WBS 任务拆解</h3>
+        <div class="do-grid">
+          <div class="do-field"><label class="do-label">WBS 项目</label>
+            <div class="do-readonly">{% if row['wbs_project_id'] %}{{ row['wbs_project_name'] or '' }}（#{{ row['wbs_project_id'] }}）{% else %}未关联{% endif %}</div>
+          </div>
+          <div class="do-field do-span2"><label class="do-label">操作</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <a class="do-btn" href="{{ url_for('wbs.wbs_projects') }}">去 WBS 拆任务</a>
+            </div>
+          </div>
+        </div>
+        <p class="do-muted" style="margin:8px 0 0">版本排期完成后再拆 WBS；拆完的交付任务会实时显示在下方。</p>
+      </div>
     </div>
 
     {% if wbs_tasks %}
@@ -334,7 +411,7 @@
           <button class="do-btn" type="submit" name="result" value="rework">未达成，退回 WBS 重做</button>
         </div>
       </form>
-      {% else %}<p class="do-muted">只有需求提出人或管理员可以做确认；牵头人、创建人不能替需求人自审。</p>{% endif %}
+      {% else %}<p class="do-muted">只有需求提出人或管理员可以做确认；方案负责人、创建人不能替需求人自审。</p>{% endif %}
     </div>
     {% elif row['status'] == '验收通过' %}
     <div class="do-card" style="border-color:#bbf7d0;background:#f0fdf4">
