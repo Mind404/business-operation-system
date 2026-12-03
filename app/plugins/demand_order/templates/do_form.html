@@ -57,10 +57,6 @@
         </select>
         {% if not products %}<div class="do-muted" style="margin-top:4px">产品档案还没配置，可先留空；配置后必须从档案选择。</div>{% endif %}
       </div>
-      <div class="do-field">
-        <label class="do-label">来源单号 / 引用</label>
-        <input class="do-input" name="source_ref" value="{{ data.get('source_ref','') }}">
-      </div>
       <div class="do-field do-span2">
         <label class="do-label">需求描述</label>
         <textarea class="do-textarea" name="description">{{ data.get('description','') }}</textarea>

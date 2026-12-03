@@ -503,14 +503,17 @@ def _can_view(row):
 
 
 def _can_review(row):
-    """只有登记的「需求确认人」能评审；确认人可以转交。管理员仅做平台兜底。"""
-    if _is_admin():
-        return True
+    """只有当前需求确认人能评审；转交后原确认人（含管理员）立即只读。
+
+    仅当历史数据完全没有确认人时，管理员才做一次兜底，避免老单无人可处理。
+    """
     me = _me()
     if _same_user(me, row['proposer']) or _same_user(me, row['created_by']):
         return False
     confirmer = (row['confirmer'] or row['owner'] or '').strip()
-    return bool(confirmer) and _same_user(me, confirmer)
+    if confirmer:
+        return _same_user(me, confirmer)
+    return _is_admin()
 
 
 def _in_people(me, text):
@@ -522,17 +525,15 @@ def _in_people(me, text):
 
 
 def _can_scheme_edit(row):
-    """方案与验收标准由评审时指定的负责人/参与人填写；管理员和创建人兜底。"""
-    if _is_admin():
-        return True
+    """方案与验收标准只归评审指定的负责人/参与人；指定后管理员也退为只读。"""
     if row['status'] == STATUS_CLOSED:
         return False
     me = _me()
     if _same_user(me, row['scheme_owner']) or _in_people(me, row['scheme_participants']):
         return True
-    # 老数据没有方案责任人时，退回原有编辑权限，避免历史工单无人可改。
+    # 老数据没有方案责任人时，才由管理员/原编辑人兜底，避免历史工单无人可改。
     if not (row['scheme_owner'] or '').strip():
-        return _can_edit(row)
+        return _is_admin() or _can_edit(row)
     return False
 
 
@@ -747,9 +748,10 @@ def _parse_wbs_tasks(text):
 
 
 def _create_wbs_tasks(row, pid, tasks):
-    """把分解结果写成 WBS 任务（待审批），返回 (条数, 项目名)。
+    """把分解结果写成「一个数值阶段 + 多条子任务」的 WBS。
 
-    失败一律抛 RuntimeError，由调用方提示并放行失败条，避免半截写入。
+    v17.1.4：不再用 DO-xxx-T01 当 WBS 编号，改为项目内顺序数值（如 8 / 8.1），
+    并把需求单号写进 demand_no，WBS 页面可反向打开需求工单。
     """
     # 负责人允许填账号或姓名，统一转成账号（WBS 按 username 认人）
     owner_map = {}
@@ -767,9 +769,22 @@ def _create_wbs_tasks(row, pid, tasks):
         codes = [t['wbs_code'] for t in con.execute(
             'SELECT wbs_code FROM wbs_tasks WHERE project_id=?', (pid,)).fetchall()]
         existing = set(codes)
+        used_bases = set()
+        for code in codes:
+            m = re.match(r'^(\d+)(?:\.|$)', (code or '').strip())
+            if m:
+                used_bases.add(int(m.group(1)))
+        parent_no = 1
+        while parent_no in used_bases:
+            parent_no += 1
+        parent_code = str(parent_no)
+        if parent_code in existing:
+            raise RuntimeError('WBS 阶段编号 %s 已存在，请先整理项目编号' % parent_code)
+
+        # 先校验全部子任务，再落库，避免半截写入
         prepared = []
         for i, t in enumerate(tasks, 1):
-            code = '%s-T%02d' % (base, i)
+            code = '%d.%d' % (parent_no, i)
             if code in existing:
                 raise RuntimeError('WBS 编号 %s 已存在，可能已分解过；如需追加请换编号' % code)
             for f, v in (('计划开始', t['plan_start']), ('计划结束', t['plan_end'])):
@@ -783,14 +798,28 @@ def _create_wbs_tasks(row, pid, tasks):
             owner = t['owner']
             if owner and owner not in [u['username'] for u in _users()]:
                 owner = owner_map.get(owner, '')
-            prepared.append((proj['id'], code, t['name'],
-                             '来源需求工单 %s' % base,
-                             owner or '', t['plan_start'], t['plan_end'],
-                             t['deliverable'], 'P2中', '未开始', 0, '待审批'))
+            prepared.append((code, t['name'], '来源需求工单 %s' % base,
+                             owner or '', t['plan_start'], t['plan_end'], t['deliverable']))
+
+        starts = [t['plan_start'] for t in tasks if t['plan_start']]
+        ends = [t['plan_end'] for t in tasks if t['plan_end']]
+        parent_name = ('需求交付 · %s' % (row['title'] or base))[:120]
+        cur = con.execute('''INSERT INTO wbs_tasks
+            (project_id, wbs_code, parent_id, name, work_content, owner, plan_start, plan_end,
+             deliverable, priority, status, progress, approval_status, demand_no, task_type)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+            (proj['id'], parent_code, 0, parent_name,
+             '来源需求工单 %s；共 %d 条交付任务' % (base, len(prepared)),
+             '', min(starts) if starts else '', max(ends) if ends else '',
+             '', 'P2中', '未开始', 0, '已通过', base, '需求交付'))
+        parent_id = cur.lastrowid
         con.executemany('''INSERT INTO wbs_tasks
-            (project_id, wbs_code, name, work_content, owner, plan_start, plan_end,
-             deliverable, priority, status, progress, approval_status)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''', prepared)
+            (project_id, wbs_code, parent_id, name, work_content, owner, plan_start, plan_end,
+             deliverable, priority, status, progress, approval_status, demand_no, task_type)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+            [(proj['id'], code, parent_id, name, work, owner, start, end,
+              deliverable, 'P2中', '未开始', 0, '待审批', base, '需求交付')
+             for (code, name, work, owner, start, end, deliverable) in prepared])
         con.commit()
         return len(prepared), (proj['name'] or '')
     except sqlite3.IntegrityError as e:
@@ -804,7 +833,6 @@ def _create_wbs_tasks(row, pid, tasks):
             con.close()
         except Exception:
             pass
-
 
 def _wbs_task_list(row):
     """读回本工单分解出的 WBS 任务，供详情页展示进度。"""
@@ -1570,6 +1598,16 @@ def _test_info(order_id):
         return None
 
 
+@blueprint.route('/by-no/<path:no>')
+def detail_by_no(no):
+    """按需求单号跳详情，供 WBS/工作台等外部插件反向链接。"""
+    _ensure_tables()
+    row = get_db().execute('SELECT id FROM %s WHERE no=?' % _t(L_ORDERS), (no,)).fetchone()
+    if not row:
+        abort(404)
+    return redirect(url_for('demand_order.detail', order_id=row['id']))
+
+
 @blueprint.route('/<int:order_id>')
 def detail(order_id):
     _ensure_tables()
@@ -1618,7 +1656,7 @@ def detail(order_id):
 
 
 # ---------------------------------------------------------------- 编辑（分区块、分权限）
-BASIC_FIELDS = ['title', 'source', 'source_ref', 'product_code', 'customer_name', 'contact_name',
+BASIC_FIELDS = ['title', 'source', 'product_code', 'customer_name', 'contact_name',
                 'demand_type', 'priority', 'description', 'acceptance', 'remark', 'expected_date']
 OWNER_FIELDS = ['owner', 'lead_group', 'dev_group', 'dev_owner', 'complete_date']
 DEV_FIELDS = ['build_no', 'dev_note', 'self_test_note', 'code_review_note', 'smoke_note']

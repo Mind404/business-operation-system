@@ -134,11 +134,6 @@
           {% else %}<div class="do-readonly">{{ row['contact_name'] or row['proposer'] or '—' }}</div>{% endif %}
         </div>
         <div class="do-field">
-          <label class="do-label">来源单号</label>
-          {% if can_edit %}<input class="do-input" name="source_ref" value="{{ row['source_ref'] }}">
-          {% else %}<div class="do-readonly">{{ row['source_ref'] or '—' }}</div>{% endif %}
-        </div>
-        <div class="do-field">
           <label class="do-label">预计需求时间</label>
           {% if can_edit %}<input class="do-input" type="date" name="expected_date" value="{{ row['expected_date'] }}">
           {% else %}<div class="do-readonly">{{ row['expected_date'] or '—' }}</div>{% endif %}
@@ -175,7 +170,7 @@
       <p class="do-muted" style="margin:-4px 0 12px">先看上面完整需求，再由需求确认人判断是否要做、方案等级与优先级。评审通过后，指定方案与验收标准的负责人、参与人和输出时间。</p>
       <datalist id="userlist">{% for u in users %}<option value="{{ u.username }}">{{ u.display_name }}</option>{% endfor %}</datalist>
       {% if can_review %}
-      <form method="post" action="{{ url_for('demand_order.review', order_id=row['id']) }}">
+      <form id="reviewForm" method="post" action="{{ url_for('demand_order.review', order_id=row['id']) }}">
         <div class="do-grid">
           <div class="do-field">
             <label class="do-label">评审方式（登记时已固定）</label>
@@ -203,6 +198,7 @@
             <textarea class="do-textarea" name="review_note" style="min-height:64px" placeholder="普通需求按调度会结论填，紧急需求填临时组会结论；判「不做」必须写清原因">{{ row['review_note'] or '' }}</textarea>
           </div>
         </div>
+
         <div style="margin-top:14px;padding:12px 14px;border:1px solid #e2e8f0;border-radius:10px;background:#fff">
           <h3 style="margin:0 0 4px;font-size:14px">通过后安排「方案与验收标准」</h3>
           <p class="do-muted" style="margin:0 0 10px">只有这里指定的人能进入方案页填写；不指定就无法进入下一步。</p>
@@ -221,22 +217,35 @@
             </div>
           </div>
         </div>
-        <div class="do-actions">
-          <button class="do-btn primary" type="submit" name="result" value="pass">要做 · 评审通过，生成工单</button>
-          <button class="do-btn danger" type="submit" name="result" value="reject"
-                  onclick="return confirm('判「不做」后需求直接关闭，确定？')">不做 · 关闭需求</button>
-        </div>
       </form>
-      <details style="margin-top:14px">
-        <summary style="cursor:pointer;color:#475467;font-size:13px">判断不了？转交给其他需求确认人</summary>
-        <form method="post" action="{{ url_for('demand_order.transfer_confirmer', order_id=row['id']) }}" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+
+      <div style="margin-top:14px;padding:12px 14px;border:1px dashed #cbd5e1;border-radius:10px;background:#f8fafc">
+        <h3 style="margin:0 0 4px;font-size:14px">判断不了？转交给其他需求确认人</h3>
+        <p class="do-muted" style="margin:0 0 10px">转交后你立即只读，由新确认人继续评审；转交动作会留记录。</p>
+        <form method="post" action="{{ url_for('demand_order.transfer_confirmer', order_id=row['id']) }}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           <input class="do-input" name="new_confirmer" list="userlist" required placeholder="转交给谁" style="max-width:240px">
           <input class="do-input" name="transfer_note" placeholder="转交原因（可选）" style="max-width:360px">
           <button class="do-btn" type="submit">确认转交</button>
         </form>
-      </details>
+      </div>
+
+      <div class="do-actions">
+        <button class="do-btn primary" type="submit" form="reviewForm" name="result" value="pass">要做 · 评审通过，生成工单</button>
+        <button class="do-btn danger" type="submit" form="reviewForm" name="result" value="reject"
+                onclick="return confirm('判「不做」后需求直接关闭，确定？')">不做 · 关闭需求</button>
+      </div>
       {% else %}
-      <p class="do-muted">只有当前需求确认人或管理员可以评审。当前待 {{ row['confirmer'] or row['owner'] or '未指定确认人' }} 评审。</p>
+      <div class="do-grid">
+        <div class="do-field"><label class="do-label">评审方式</label><div class="do-readonly">{{ REVIEW_MODE_MAP.get(row['review_mode'], row['review_mode'] or '未设置') }}</div></div>
+        <div class="do-field"><label class="do-label">需求确认人</label><div class="do-readonly">{{ row['confirmer'] or row['owner'] or '—' }}</div></div>
+        <div class="do-field"><label class="do-label">优先级</label><div class="do-readonly">{{ row['priority'] or '—' }}</div></div>
+        <div class="do-field"><label class="do-label">方案等级初判</label><div class="do-readonly">{{ row['level'] or '评审后定' }}</div></div>
+        <div class="do-field do-span2"><label class="do-label">评审结论 / 意见</label><div class="do-readonly" style="min-height:64px">{{ row['review_note'] or '待当前需求确认人填写' }}</div></div>
+        <div class="do-field"><label class="do-label">方案负责人</label><div class="do-readonly">{{ row['scheme_owner'] or '评审通过时指定' }}</div></div>
+        <div class="do-field"><label class="do-label">参与人</label><div class="do-readonly">{{ row['scheme_participants'] or '—' }}</div></div>
+        <div class="do-field"><label class="do-label">方案输出时间</label><div class="do-readonly">{{ row['scheme_output_date'] or '评审通过时指定' }}</div></div>
+      </div>
+      <p class="do-muted" style="margin:10px 0 0">当前由 {{ row['confirmer'] or row['owner'] or '未指定确认人' }} 评审。转交后原确认人和管理员只读，不再显示评审按钮。</p>
       {% endif %}
       {% if confirmer_logs %}
       <div style="margin-top:14px;border-top:1px dashed #e2e8f0;padding-top:10px">

@@ -183,7 +183,7 @@
 
 <!-- WBS表格 -->
 <div id="wbsWrap" style="overflow-x:auto;padding-bottom:96px;">
-<table id="wbsTable" style="width:100%;border-collapse:collapse;font-size:13px;background:#fff;border:1px solid #d0d7e5;table-layout:fixed;">
+<table id="wbsTable" style="width:100%;min-width:1440px;border-collapse:collapse;font-size:13px;background:#fff;border:1px solid #d0d7e5;table-layout:fixed;">
     <thead>
         <tr style="background:#2b579a;color:#fff;">
             <th style="padding:9px 6px;border:1px solid #d0d7e5;width:60px;">WBS</th>
@@ -223,7 +223,7 @@
                 <div style="margin-top:3px;font-size:11px;color:#64748b;">
                   {% if t.task_type %}<span style="background:#eef2ff;color:#3730a3;padding:1px 6px;border-radius:4px;">{{ t.task_type }}</span>{% endif %}
                   {% if t.version_no %}<span style="margin-left:4px;">版本 {{ t.version_no }}</span>{% endif %}
-                  {% if t.demand_no %}<span style="margin-left:4px;">{{ t.demand_no }}</span>{% endif %}
+                  {% if t.demand_no %}<a href="{{ url_for('demand_order.detail_by_no', no=t.demand_no) }}" style="margin-left:4px;color:#1d4ed8;text-decoration:none;">{{ t.demand_no }}</a>{% endif %}
                 </div>
                 {% endif %}
             </td>

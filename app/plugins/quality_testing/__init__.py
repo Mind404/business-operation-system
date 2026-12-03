@@ -12,7 +12,7 @@ manifest = {
     'icon': '🧪',
     'group': '业务插件',
     'core': False,
-    'version': '17.1.3.0',
+    'version': '17.1.4.0',
     'min_role': 'user',
     'description': '部门测试：选择已转测版本，汇总需求与验收标准，逐条记录通过/不通过/阻塞，完成后写回需求人确认',
     'endpoint': 'quality_testing.index',

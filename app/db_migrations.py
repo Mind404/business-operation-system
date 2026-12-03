@@ -6,6 +6,7 @@
   1) 兼容历史库的幂等兜底（CREATE TABLE IF NOT EXISTS，重复执行无副作用）
   2) 增量迁移 run_migrations（未来新版本只在此追加 ALTER/新增列，不回改 schema.sql）
 """
+import re
 import sqlite3
 from datetime import datetime
 
@@ -97,7 +98,58 @@ def init_wbs_tables():
 
 # ============================================================
 # 迁移脚本：版本号递增，每步幂等
+
 # 以后加字段就在这里加一个 _migrate_vX 函数
+# ============================================================
+def _migrate_v16_wbs_demand_tasks(db):
+    '''把老版「DO-单号-T01」自动任务改成项目内数值 WBS，并回填需求单号。
+
+    老代码把需求单号当 WBS 编号用，导致序号不是 1/1.1 这类层级编号、
+    任务也没有 demand_no，WBS 页面无法跳回需求工单。这里按项目分组，
+    生成一个数值阶段行（如 8），原任务挂成子任务（8.1/8.2）。
+    '''
+    try:
+        rows = db.execute("SELECT * FROM wbs_tasks WHERE wbs_code LIKE 'DO-%' OR wbs_code LIKE 'DT-%'").fetchall()
+    except sqlite3.OperationalError:
+        return
+    groups = {}
+    for r in rows:
+        m = re.match(r'^((?:DO|DT)-\d{8}-\d+)-T(\d+)$', (r['wbs_code'] or '').strip())
+        if not m:
+            continue
+        groups.setdefault((r['project_id'], m.group(1)), []).append((int(m.group(2)), r))
+    for (pid, demand_no), items in groups.items():
+        codes = [x[0] for x in db.execute(
+            'SELECT wbs_code FROM wbs_tasks WHERE project_id=?', (pid,)).fetchall()]
+        used_bases = set()
+        for code in codes:
+            m = re.match(r'^(\d+)(?:\.|$)', (code or '').strip())
+            if m:
+                used_bases.add(int(m.group(1)))
+        parent_no = 1
+        while parent_no in used_bases:
+            parent_no += 1
+        parent_code = str(parent_no)
+        items = sorted(items, key=lambda x: (x[0], x[1]['id']))
+        starts = [x[1]['plan_start'] for x in items if x[1]['plan_start']]
+        ends = [x[1]['plan_end'] for x in items if x[1]['plan_end']]
+        cur = db.execute(
+            "INSERT INTO wbs_tasks "
+            "(project_id, wbs_code, parent_id, name, work_content, owner, plan_start, plan_end, "
+            " deliverable, priority, status, progress, approval_status, demand_no, task_type) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (pid, parent_code, 0, ('需求交付 · %s' % demand_no)[:120],
+             '来源需求工单 %s；共 %d 条交付任务' % (demand_no, len(items)),
+             '', min(starts) if starts else '', max(ends) if ends else '',
+             '', 'P2中', '未开始', 0, '已通过', demand_no, '需求交付'))
+        parent_id = cur.lastrowid
+        for idx, (_seq, task) in enumerate(items, 1):
+            db.execute(
+                "UPDATE wbs_tasks SET wbs_code=?, parent_id=?, demand_no=?, "
+                "task_type=COALESCE(NULLIF(task_type,''), '需求交付') WHERE id=?",
+                ('%d.%d' % (parent_no, idx), parent_id, demand_no, task['id']))
+
+
 # ============================================================
 MIGRATIONS = [
     # (版本号, 说明, 函数)
@@ -121,6 +173,7 @@ MIGRATIONS = [
     (9, 'v12.5.17: users.deleted 软删标记', None),
     # v15: v17 WBS 版本关联 —— 任务表补版本、任务类型、需求单号（11-14 已被历史迁移占用，必须递增）
     (15, 'v17: wbs_tasks 版本关联与交付任务类型', None),
+    (16, 'v17.1.4: 修正自动任务 WBS 编号并回填需求单号', None),
 ]
 
 
@@ -256,6 +309,8 @@ def run_migrations():
                     db.execute('ALTER TABLE users ADD COLUMN deleted INTEGER DEFAULT 0')
                 except sqlite3.OperationalError:
                     pass
+        elif ver == 16:
+            _migrate_v16_wbs_demand_tasks(db)
         _set_version(db, ver, note)
     # v12.5.11：无条件清洗存量日期格式
     _clean_wbs_date_format(db)

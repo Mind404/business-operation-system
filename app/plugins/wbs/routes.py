@@ -301,6 +301,11 @@ def _with_owner_disp(row):
     """任务行 → dict + owner_disp（预警看板负责人列显示名）"""
     d = dict(row)
     d['owner_disp'] = _resolve_display(row['owner'])
+    # 老版自动任务用 DO-xxx-T01 当编号、没写 demand_no；这里回填单号，保证可跳需求工单。
+    if not (d.get('demand_no') or '').strip():
+        m = _re.match(r'^((?:DO|DT)-\d{8}-\d+)-T\d+$', (d.get('wbs_code') or '').strip())
+        if m:
+            d['demand_no'] = m.group(1)
     return d
 
 
