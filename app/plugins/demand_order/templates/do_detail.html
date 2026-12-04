@@ -2,6 +2,35 @@
 {% block title %}{{ row['no'] or '需求' }} · 需求工单{% endblock %}
 {% block content %}
 {% include 'do_css.html' %}
+
+{% macro scheme_attachment(key, label, files, order_id, editable) %}
+<div style="margin-top:8px;padding:9px 10px;border:1px dashed #dbe3ee;border-radius:8px;background:#fcfdff">
+  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+    <span style="font-size:12px;color:#475467">附件（可选）</span>
+    <span class="do-muted" style="font-size:11px">{{ files|length }} 个</span>
+  </div>
+  {% for f in files %}
+  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0">
+    <a href="{{ url_for('demand_order.scheme_file', order_id=order_id, file_id=f['id']) }}" style="font-size:12.5px">{{ f['original_name'] }}</a>
+    <span class="do-muted" style="font-size:11px">{{ (f['size'] / 1024)|round(1) }} KB · {{ f['uploaded_by'] }} · {{ f['uploaded_at'] }}</span>
+    {% if editable %}
+    <form method="post" action="{{ url_for('demand_order.scheme_file_delete', order_id=order_id, file_id=f['id']) }}" onsubmit="return confirm('删除这个附件？')" style="display:inline">
+      <button class="do-btn" type="submit" style="padding:2px 8px;font-size:11px">删除</button>
+    </form>
+    {% endif %}
+  </div>
+  {% else %}
+  <div class="do-muted" style="font-size:12px">暂无附件，可上传补充</div>
+  {% endfor %}
+  {% if editable %}
+  <form method="post" enctype="multipart/form-data" action="{{ url_for('demand_order.scheme_upload', order_id=order_id) }}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px">
+    <input type="hidden" name="field" value="{{ key }}">
+    <input type="file" name="files" multiple style="font-size:12px;max-width:190px">
+    <button class="do-btn" type="submit" style="font-size:12px">上传到「{{ label }}」</button>
+  </form>
+  {% endif %}
+</div>
+{% endmacro %}
 <div class="do-wrap">
   <div class="do-head">
     <div>
@@ -273,68 +302,38 @@
     <div class="do-card">
       <h2>方案与验收标准 <span class="do-muted" style="font-weight:400">方案定稿 · 验收标准可执行</span></h2>
       <p class="do-muted" style="margin:-4px 0 12px">需求工单只负责把「怎么做、做到什么程度算完成」写清楚。方案锁定后，版本纳入与开发工作计划分别在「版本规划管理」「WBS 计划管理」维护，不在本页处理。</p>
-      <form method="post" action="{{ url_for('demand_order.scheme', order_id=row['id']) }}">
+      <form id="schemeForm" method="post" action="{{ url_for('demand_order.scheme', order_id=row['id']) }}"></form>
         <div class="do-grid">
           <div class="do-field"><label class="do-label">方案等级</label>
-            <select class="do-select" name="level" {{ 'disabled' if not can_scheme_edit }}>
+            <select class="do-select" name="level" form="schemeForm" {{ 'disabled' if not can_scheme_edit }}>
               <option value="">未定</option>
               {% for code,label,decider in LEVELS %}<option value="{{ code }}" {{ 'selected' if (scheme and scheme['level']==code) or (not scheme and row['level']==code) }}>{{ label }} · {{ decider }}</option>{% endfor %}
             </select></div>
           <div class="do-field"><label class="do-label">方案输出时间（评审已定）</label>
             <div class="do-readonly" style="background:#f8fafc">{{ row['scheme_output_date'] or (scheme['scheme_output_date'] if scheme else '') or '未指定' }}</div>
           </div>
-          <div class="do-field"><label class="do-label">计划开发完成</label><input class="do-input" type="date" name="dev_done_date" value="{{ scheme['dev_done_date'] if scheme else '' }}" {{ 'disabled' if not can_scheme_edit }}></div>
-          <div class="do-field do-span3"><label class="do-label">实现方案 *（锁定前必填；可上传附件补充）</label><textarea class="do-textarea" name="dev_plan" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['dev_plan'] if scheme else '' }}</textarea></div>
-          <div class="do-field do-span3"><label class="do-label">变更范围</label><textarea class="do-textarea" name="change_scope" style="min-height:64px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['change_scope'] if scheme else '' }}</textarea></div>
-          <div class="do-field do-span3"><label class="do-label">验收标准 *（需求人逐条确认，锁定前必填）</label><textarea class="do-textarea" name="acceptance" style="min-height:96px" {{ 'disabled' if not can_scheme_edit }}>{{ row['acceptance'] or '' }}</textarea></div>
-          <div class="do-field"><label class="do-label">开发自测点（一行一条；可上传附件）</label><textarea class="do-textarea" name="self_test_points" style="min-height:140px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['self_test_points'] if scheme else '' }}</textarea></div>
-          <div class="do-field do-span2"><label class="do-label">测试要点（一行一条，部门测试按这个验；可上传附件）</label><textarea class="do-textarea" name="qa_test_points" style="min-height:140px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['qa_test_points'] if scheme else '' }}</textarea></div>
-          <div class="do-field do-span2"><label class="do-label">备注</label><input class="do-input" name="note" value="{{ scheme['note'] if scheme else '' }}" {{ 'disabled' if not can_scheme_edit }}></div>
+          <div class="do-field"><label class="do-label">计划开发完成</label><input class="do-input" type="date" name="dev_done_date" form="schemeForm" value="{{ scheme['dev_done_date'] if scheme else '' }}" {{ 'disabled' if not can_scheme_edit }}></div>
+          <div class="do-field do-span3"><label class="do-label">实现方案 *（锁定前必填）</label><textarea class="do-textarea" name="dev_plan" form="schemeForm" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['dev_plan'] if scheme else '' }}</textarea>
+            {{ scheme_attachment('dev_plan', '实现方案', scheme_files.get('dev_plan', []), row['id'], can_scheme_edit) }}</div>
+          <div class="do-field do-span3"><label class="do-label">变更范围</label><textarea class="do-textarea" name="change_scope" form="schemeForm" style="min-height:64px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['change_scope'] if scheme else '' }}</textarea></div>
+          <div class="do-field do-span3"><label class="do-label">验收标准 *（需求人逐条确认，锁定前必填）</label><textarea class="do-textarea" name="acceptance" form="schemeForm" style="min-height:96px" {{ 'disabled' if not can_scheme_edit }}>{{ row['acceptance'] or '' }}</textarea></div>
+          <div class="do-field"><label class="do-label">开发自测点（一行一条，附件可选）</label><textarea class="do-textarea" name="self_test_points" form="schemeForm" style="min-height:140px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['self_test_points'] if scheme else '' }}</textarea>
+            {{ scheme_attachment('self_test_points', '开发自测点', scheme_files.get('self_test_points', []), row['id'], can_scheme_edit) }}</div>
+          <div class="do-field do-span2"><label class="do-label">测试要点（一行一条，部门测试按这个验，附件可选）</label><textarea class="do-textarea" name="qa_test_points" form="schemeForm" style="min-height:140px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['qa_test_points'] if scheme else '' }}</textarea>
+            {{ scheme_attachment('qa_test_points', '测试要点', scheme_files.get('qa_test_points', []), row['id'], can_scheme_edit) }}</div>
+          <div class="do-field do-span2"><label class="do-label">备注</label><input class="do-input" name="note" form="schemeForm" value="{{ scheme['note'] if scheme else '' }}" {{ 'disabled' if not can_scheme_edit }}></div>
         </div>
         {% if can_scheme_edit %}
         <div class="do-actions">
-          <button class="do-btn" type="submit">保存方案</button>
+          <button class="do-btn" type="submit" form="schemeForm">保存方案</button>
           {% if row['status'] == '待方案' %}
-          <button class="do-btn primary" type="submit" name="lock" value="1"
+          <button class="do-btn primary" type="submit" form="schemeForm" name="lock" value="1"
                   onclick="return confirm('锁定后方案和验收标准生效，确定？')">锁定方案与验收标准</button>
           {% endif %}
         </div>
         {% endif %}
       </form>
       {% if scheme %}<p class="do-muted" style="margin-top:12px">当前方案：{{ scheme['level'] or '未定' }}{% if scheme['locked_at'] %} · 由 {{ scheme['locked_by'] }} 于 {{ scheme['locked_at'] }} 锁定{% else %} · 未锁定{% endif %}</p>{% endif %}
-    </div>
-
-    <div class="do-card">
-      <h2>方案附件 <span class="do-muted" style="font-weight:400">方案太长时用文件补充，随工单留档</span></h2>
-      <p class="do-muted" style="margin:-4px 0 12px">支持多文件上传，单文件不超过 20MB；附件按字段归集，可下载、可删除。</p>
-      {% for key, label in [('dev_plan','实现方案'),('self_test_points','开发自测点'),('qa_test_points','测试要点')] %}
-      <div style="border-top:1px solid #f1f4f9;padding:12px 0">
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
-          <b style="font-size:13px">{{ label }}</b>
-          <span class="do-muted">{{ scheme_files.get(key, [])|length }} 个附件</span>
-        </div>
-        {% for f in scheme_files.get(key, []) %}
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:4px 0">
-          <a href="{{ url_for('demand_order.scheme_file', order_id=row['id'], file_id=f['id']) }}" style="font-size:12.5px">{{ f['original_name'] }}</a>
-          <span class="do-muted" style="font-size:11px">{{ (f['size'] / 1024)|round(1) }} KB · {{ f['uploaded_by'] }} · {{ f['uploaded_at'] }}</span>
-          {% if can_scheme_edit %}
-          <form method="post" action="{{ url_for('demand_order.scheme_file_delete', order_id=row['id'], file_id=f['id']) }}" onsubmit="return confirm('删除这个附件？')" style="display:inline">
-            <button class="do-btn" type="submit" style="padding:2px 8px;font-size:11px">删除</button>
-          </form>
-          {% endif %}
-        </div>
-        {% else %}
-        <div class="do-muted" style="font-size:12px">暂无附件</div>
-        {% endfor %}
-        {% if can_scheme_edit %}
-        <form method="post" enctype="multipart/form-data" action="{{ url_for('demand_order.scheme_upload', order_id=row['id']) }}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
-          <input type="hidden" name="field" value="{{ key }}">
-          <input type="file" name="files" multiple style="font-size:12px">
-          <button class="do-btn" type="submit">上传到「{{ label }}」</button>
-        </form>
-        {% endif %}
-      </div>
-      {% endfor %}
     </div>
 
   {% elif tab == 'confirm' %}
