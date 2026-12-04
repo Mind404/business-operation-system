@@ -50,7 +50,7 @@
       {% if row['status'] != STATUS_CLOSED and can_close %}
       <button class="do-btn danger" type="button" onclick="document.getElementById('closeBox').style.display='block'">关闭工单</button>
       {% elif row['status'] != STATUS_CLOSED and row['version_no'] %}
-      <span class="do-muted" style="font-size:12px">已排期，需先在版本规划移出版本</span>
+      <span class="do-muted" style="font-size:12px">已纳入版本，请到「需求闭环确认」做闭环</span>
       {% endif %}
     </div>
   </div>
