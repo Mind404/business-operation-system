@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""需求工单状态契约（v17.1.6.1）
+"""需求工单状态契约（v17.1.7.0）
 
-需求工单只负责「需求定义 → 评审 → 方案 → 验收标准 → 需求人确认」。
+需求工单只负责「需求定义 → 评审 → 方案 → 验收标准 → 需求闭环确认」。
 开发、构建、冒烟、转测、测试、版本发布分别由 WBS、部门测试、版本规划承接。
 版本规划插件也从这里取状态集合，避免再手抄一份。
 只定义状态语义，不引入 Flask / 插件依赖，两个插件可以安全共用。
@@ -56,11 +56,13 @@ LEGACY_STATUS_MAP = {
 CLOSE_SOURCE_REVIEW = 'review_reject'
 CLOSE_SOURCE_VERSION = 'version_plan_drop'
 CLOSE_SOURCE_MANUAL = 'manual_close'
+CLOSE_SOURCE_LOOP = 'loop_confirm'
 CLOSE_SOURCES = [CLOSE_SOURCE_REVIEW, CLOSE_SOURCE_VERSION, CLOSE_SOURCE_MANUAL]
 CLOSE_SOURCE_LABELS = {
     CLOSE_SOURCE_REVIEW: '需求评审不做',
     CLOSE_SOURCE_VERSION: '版本规划不做',
     CLOSE_SOURCE_MANUAL: '人工关闭',
+    CLOSE_SOURCE_LOOP: '需求闭环确认',
 }
 
 # ---------------------------------------------------------------- 列表页阶段导航
@@ -85,10 +87,10 @@ STAGE_GROUPS = [
         'next': '在 WBS 跟进交付任务 · 在部门测试查看测试结论',
     },
     {
-        'key': 'confirm', 'no': '04', 'name': '需求人确认', 'short': '验收标准逐条确认',
+        'key': 'confirm', 'no': '04', 'name': '需求闭环确认', 'short': '版本 / WBS / 测试一屏核对',
         'statuses': ['待验收确认', '验收通过'],
-        'desc': '测试完成后，需求人按验收标准确认；确认通过才允许版本发布。',
-        'next': '对照验收标准确认 · 填写确认意见',
+        'desc': '把版本规划、WBS 交付、部门测试三处结论汇到一屏；确认完成后再关闭。',
+        'next': '核对三项结论 · 催办未完成项 · 确认闭环',
     },
     {
         'key': 'done', 'no': '05', 'name': '已发布', 'short': '版本已发布',
@@ -135,7 +137,7 @@ NEXT_STEP = {
     '待方案': {'label': '写方案', 'tab': 'scheme', 'kind': 'primary'},
     '方案已定': {'label': '去排版本', 'tab': 'scheme', 'kind': 'primary'},
     '交付中': {'label': '查看交付', 'tab': 'records', 'kind': 'normal'},
-    '待验收确认': {'label': '去确认', 'tab': 'confirm', 'kind': 'primary'},
+    '待验收确认': {'label': '去闭环确认', 'tab': 'confirm', 'kind': 'primary'},
     '验收通过': {'label': '等待发布', 'tab': 'records', 'kind': 'normal'},
     '已发布': {'label': '查看结论', 'tab': 'records', 'kind': 'normal'},
     STATUS_HOLD: {'label': '查看挂起', 'tab': 'overview', 'kind': 'normal'},

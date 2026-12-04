@@ -1115,7 +1115,7 @@ def _release_blockers(v):
         blockers.append('本版没有需求')
     pending = [d for d in demands if (d.get('status') or '') not in ('验收通过', '已发布')]
     if pending:
-        blockers.append('%d 条需求还没需求人确认：%s'
+        blockers.append('%d 条需求还没做需求闭环确认：%s'
                         % (len(pending), '、'.join((d.get('no') or d['title']) for d in pending[:5])))
     batches = _test_batches(no, product)
     done_batches = [b for b in batches if (b.get('status') or '') in ('测试完成', '已完成')]

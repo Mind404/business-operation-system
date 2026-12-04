@@ -4,7 +4,7 @@
 用法（在仓库 app 目录）：
     python tools/build_portable.py \
       --base /path/业务系统v17.0.0.0 \
-      --version 17.1.6.1 \
+      --version 17.1.7.0 \
       --out /path/dist \
       --demo-src /path/演示库目录
 

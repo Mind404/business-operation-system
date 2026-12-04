@@ -22,7 +22,7 @@ from flask import (Response, abort, flash, redirect, render_template,
                    request, send_from_directory, session, url_for)
 
 from plugin_system import create_plugin_table, get_db, get_plugin_db, log_operation
-from demand_status import (ACTIVE_STATUSES, CLOSE_SOURCE_LABELS, CLOSE_SOURCE_MANUAL, STATUS_LABELS,
+from demand_status import (ACTIVE_STATUSES, CLOSE_SOURCE_LABELS, CLOSE_SOURCE_LOOP, CLOSE_SOURCE_MANUAL, STATUS_LABELS,
                            CLOSE_SOURCE_REVIEW, LEGACY_STATUS_MAP, NEXT_STEP, STAGE_BY_STATUS,
                            STAGE_CLOSED, STAGE_GROUPS, STATUS_CLOSED, STATUS_FLOW, STATUS_HOLD,
                            STATUS_NEW)
@@ -59,8 +59,8 @@ LEVEL_MAP = {k: (label, decider) for k, label, decider in LEVELS}
 # 开发/构建/冒烟/转测已经移到 WBS 和部门测试，不再出现在需求工单里。
 ADVANCE = {
     'start_delivery': ('开始交付', '交付中'),
-    'ready_confirm': ('提交需求人确认', '待验收确认'),
-    'confirm_pass': ('需求人确认通过', '验收通过'),
+    'ready_confirm': ('提交需求闭环确认', '待验收确认'),
+    'confirm_pass': ('需求闭环确认通过', '验收通过'),
     'publish': ('确认版本已发布', '已发布'),
 }
 # 状态 → 可执行的下一步
@@ -289,7 +289,7 @@ def _migrate_columns():
                     "AND COALESCE(close_source,'')=''" % table,
                     (CLOSE_SOURCE_REVIEW, STATUS_CLOSED))
         # v17：存量订单的状态归一化。旧 v16 的开发/构建/转测/入库状态统一收口，
-        # 新流程只保留需求定义、方案、交付中、需求人确认、已发布。
+        # 新流程只保留需求定义、方案、交付中、需求闭环确认、已发布。
         for old, new in LEGACY_STATUS_MAP.items():
             con.execute('UPDATE %s SET status=? WHERE status=?' % table, (new, old))
         con.commit()
@@ -1598,6 +1598,274 @@ def _test_info(order_id):
         return None
 
 
+def _wbs_loop_info(row):
+    """汇总本需求的 WBS 交付任务：项目、负责人、进展、是否全部完成。"""
+    info = {'tasks': [], 'work': [], 'has_tasks': False, 'has_work': False,
+            'project_id': 0, 'project_name': '', 'owners': '', 'owner_names': [],
+            'done_count': 0, 'pending_count': 0, 'cancel_count': 0, 'progress': 0,
+            'all_done': False, 'overdue': 0, 'today': date.today().isoformat()}
+    no = (row['no'] or '').strip()
+    if not no:
+        return info
+    con = None
+    try:
+        con = _main_db()
+        rows = con.execute(
+            "SELECT t.*, p.name AS project_name FROM wbs_tasks t "
+            "LEFT JOIN wbs_projects p ON p.id=t.project_id "
+            "WHERE TRIM(t.demand_no)=? ORDER BY t.project_id, t.wbs_code, t.id", (no,)).fetchall()
+    except Exception:
+        rows = []
+    finally:
+        try:
+            if con is not None:
+                con.close()
+        except Exception:
+            pass
+    tasks = []
+    for r in rows:
+        d = dict(r)
+        code = (d.get('wbs_code') or '').strip()
+        d['wbs_code'] = code
+        d['status'] = (d.get('status') or '未开始').strip()
+        d['owner_name'] = _display_name(d.get('owner')) or '未指定'
+        try:
+            d['progress'] = max(0, min(100, int(d.get('progress') or 0)))
+        except Exception:
+            d['progress'] = 0
+        d['task_type'] = (d.get('task_type') or '').strip()
+        d['project_name'] = (d.get('project_name') or '').strip()
+        d['is_child'] = bool(d.get('parent_id')) or ('.' in code)
+        d['is_overdue'] = bool(d.get('plan_end') and d.get('plan_end') < info['today']
+                              and d['status'] not in ('已完成', '已取消'))
+        tasks.append(d)
+    work = [t for t in tasks if t['is_child']] or tasks
+    owners = []
+    for t in tasks:
+        if t.get('owner') and t['owner_name'] not in owners:
+            owners.append(t['owner_name'])
+    pending = [t for t in work if t['status'] not in ('已完成', '已取消')]
+    done = [t for t in work if t['status'] == '已完成']
+    info.update({
+        'tasks': tasks, 'work': work, 'has_tasks': bool(tasks), 'has_work': bool(work),
+        'project_id': next((t['project_id'] for t in tasks if t.get('project_id')), 0),
+        'project_name': next((t['project_name'] for t in tasks if t.get('project_name')), ''),
+        'owners': ' / '.join(owners) if owners else '未指定',
+        'owner_names': owners,
+        'done_count': len(done), 'pending_count': len(pending),
+        'cancel_count': sum(1 for t in work if t['status'] == '已取消'),
+        'progress': round(sum(t['progress'] for t in work) / len(work)) if work else 0,
+        'all_done': bool(work) and not pending,
+        'overdue': sum(1 for t in work if t['is_overdue']),
+    })
+    return info
+
+
+def _version_loop_info(row):
+    """汇总版本规划：是否纳入、纳入哪个版本、版本状态、发布状态。"""
+    info = {'included': False, 'missing_version': False, 'version_no': '', 'product_code': '',
+            'status': '', 'released': False, 'release_status': '', 'owner': '',
+            'pool_state': '', 'pool_note': '', 'pool_by': '', 'freeze_date': '',
+            'test_date': '', 'release_date': '', 'summary': '未纳入版本'}
+    version_no = (row['version_no'] or '').strip()
+    product_code = (row['version_product'] or '').strip()
+    order_id = row['id']
+    try:
+        con = get_plugin_db('version_plan')
+        if con is not None:
+            pool = con.execute('SELECT state, note, decided_by FROM version_plan_pool WHERE order_id=?',
+                               (order_id,)).fetchone()
+            if pool:
+                info['pool_state'] = (pool['state'] or '').strip()
+                info['pool_note'] = (pool['note'] or '').strip()
+                info['pool_by'] = _display_name(pool['decided_by']) or (pool['decided_by'] or '')
+    except Exception:
+        pass
+    if not version_no:
+        if info['pool_state']:
+            info['summary'] = '未纳入 · 需求池%s' % info['pool_state']
+        return info
+    info['version_no'] = version_no
+    info['product_code'] = product_code
+    con = None
+    try:
+        con = get_plugin_db('version_plan')
+        if con is None:
+            return info
+        v = con.execute(
+            "SELECT * FROM version_plan_versions WHERE version_no=? "
+            "AND (?='' OR product_code=?) ORDER BY id DESC LIMIT 1",
+            (version_no, product_code, product_code)).fetchone()
+        if not v:
+            info['missing_version'] = True
+            info['summary'] = '版本记录缺失'
+            return info
+        info['included'] = True
+        info['product_code'] = (v['product_code'] or product_code or '').strip()
+        info['status'] = (v['status'] or '规划中').strip()
+        info['released'] = info['status'] in ('已发布', '已归档')
+        info['freeze_date'] = (v['freeze_date'] or '').strip()
+        info['test_date'] = (v['test_date'] or '').strip()
+        info['release_date'] = (v['release_date'] or '').strip()
+        rel = con.execute(
+            'SELECT status, content FROM version_plan_releases WHERE version_no=? AND product_code=?',
+            (info['version_no'], info['product_code'])).fetchone()
+        if rel:
+            info['release_status'] = (rel['status'] or '').strip()
+        label = info['status']
+        if info['released']:
+            label = '已发布'
+        elif info['release_status']:
+            label = '%s / 发布评审%s' % (info['status'], info['release_status'])
+        info['summary'] = '已纳入 %s · %s' % (info['version_no'], label)
+        try:
+            prod = con.execute('SELECT owner FROM version_plan_products WHERE code=?',
+                               (info['product_code'],)).fetchone()
+            if prod and prod['owner']:
+                info['owner'] = _display_name(prod['owner']) or prod['owner']
+        except Exception:
+            pass
+    except Exception:
+        pass
+    finally:
+        try:
+            if con is not None:
+                con.close()
+        except Exception:
+            pass
+    return info
+
+
+def _quality_loop_info(row):
+    """汇总部门测试：本需求条目、对应版本批次、结论、测试负责人。"""
+    info = {'items': [], 'batches': [], 'has_item': False, 'latest': None,
+            'result': '', 'passed': False, 'failed': False, 'note': '',
+            'tested_by': '', 'tested_at': '', 'batch_id': 0, 'batch_no': '',
+            'batch_status': '', 'batch_conclusion': '', 'conclusion': '',
+            'total': 0, 'passed_n': 0, 'failed_n': 0, 'blocked_n': 0, 'owner': '',
+            'summary': '未进入部门测试', 'version_no': (row['version_no'] or '').strip(),
+            'product_code': (row['version_product'] or '').strip()}
+    order_id = row['id']
+    con = None
+    try:
+        con = get_plugin_db('quality_testing')
+        if con is None:
+            return info
+        items = con.execute(
+            "SELECT i.*, b.id AS batch_id, b.batch_no, b.status AS batch_status, "
+            "b.conclusion AS batch_conclusion, b.version_no AS batch_version, "
+            "b.product_code AS batch_product, b.total, b.passed AS b_passed, "
+            "b.failed AS b_failed, b.blocked AS b_blocked, b.created_by, b.completed_by "
+            "FROM dt_items i JOIN dt_batches b ON b.id=i.batch_id "
+            "WHERE i.order_id=? ORDER BY i.id DESC", (order_id,)).fetchall()
+        info['items'] = [dict(x) for x in items]
+        if info['version_no']:
+            matched = [x for x in info['items'] if (x.get('version_no') or x.get('batch_version') or '') == info['version_no']]
+            info['items'] = matched
+        batches = []
+        if info['version_no']:
+            batches = con.execute(
+                "SELECT * FROM dt_batches WHERE version_no=? AND (?='' OR product_code=?) "
+                "ORDER BY id DESC LIMIT 5",
+                (info['version_no'], info['product_code'], info['product_code'])).fetchall()
+        if not batches and info['items']:
+            seen = set()
+            for it in info['items']:
+                if it['batch_id'] in seen:
+                    continue
+                seen.add(it['batch_id'])
+                b = con.execute('SELECT * FROM dt_batches WHERE id=?', (it['batch_id'],)).fetchone()
+                if b:
+                    batches.append(b)
+        info['batches'] = [dict(x) for x in batches]
+    except Exception:
+        return info
+    finally:
+        try:
+            if con is not None:
+                con.close()
+        except Exception:
+            pass
+    if info['items']:
+        latest = info['items'][0]
+        info['latest'] = latest
+        info['has_item'] = True
+        info['result'] = (latest.get('result') or '待测试').strip()
+        info['passed'] = info['result'] == '通过'
+        info['failed'] = info['result'] in ('不通过', '未通过', '阻塞')
+        info['note'] = (latest.get('note') or '').strip()
+        info['tested_by'] = _display_name(latest.get('tested_by')) or (latest.get('tested_by') or '')
+        info['tested_at'] = latest.get('tested_at') or ''
+        info['batch_id'] = latest.get('batch_id') or 0
+        info['batch_no'] = (latest.get('batch_no') or '').strip()
+        info['batch_status'] = (latest.get('batch_status') or '').strip()
+        info['batch_conclusion'] = (latest.get('batch_conclusion') or '').strip()
+        info['conclusion'] = info['batch_conclusion'] or info['note']
+        try:
+            info['total'] = int(latest.get('total') or 0)
+            info['passed_n'] = int(latest.get('b_passed') or 0)
+            info['failed_n'] = int(latest.get('b_failed') or 0)
+            info['blocked_n'] = int(latest.get('b_blocked') or 0)
+        except Exception:
+            pass
+        info['owner'] = info['tested_by'] or _display_name(latest.get('completed_by')) or _display_name(latest.get('created_by'))
+        info['summary'] = '%s · 本需求%s' % (info['batch_no'] or '测试批次', info['result'])
+    elif info['batches']:
+        b = info['batches'][0]
+        info['batch_status'] = (b.get('status') or '').strip()
+        info['batch_no'] = (b.get('batch_no') or '').strip()
+        info['batch_id'] = b.get('id') or 0
+        info['batch_conclusion'] = (b.get('conclusion') or '').strip()
+        info['owner'] = _display_name(b.get('completed_by')) or _display_name(b.get('created_by'))
+        info['summary'] = '%s · 批次%s（无本需求条目）' % (info['batch_no'] or '测试批次', info['batch_status'] or '未知')
+    return info
+
+
+def _loop_info(row):
+    """把版本、WBS、部门测试合成闭环判定，供新确认页一次渲染。"""
+    v = _version_loop_info(row)
+    w = _wbs_loop_info(row)
+    q = _quality_loop_info(row)
+    blockers = []
+    warnings = []
+    if not w['has_work']:
+        blockers.append('WBS 还没有对应开发任务')
+    elif not w['all_done']:
+        blockers.append('WBS 还有 %d 项未完成' % w['pending_count'])
+    if not q['has_item']:
+        blockers.append('部门测试还没有本需求记录')
+    elif not q['passed']:
+        blockers.append('部门测试结论为「%s」' % (q['result'] or '待测试'))
+    if v['missing_version']:
+        blockers.append('所属版本 %s 在版本规划中查不到记录' % v['version_no'])
+    elif v['included'] and not v['released']:
+        warnings.append('所属版本 %s 还没发布' % v['version_no'])
+    if not v['included'] and not v['missing_version']:
+        warnings.append('本条需求没有关联正式版本')
+    confirm_ready = w['all_done'] and q['passed']
+    close_ready = confirm_ready and (not v['included'] or v['released'])
+    if row['status'] in (STATUS_CLOSED, '已发布'):
+        badge, tone = '已闭环', 'ok'
+    elif close_ready:
+        badge, tone = '可闭环', 'ok'
+    elif confirm_ready and v['included'] and not v['released']:
+        badge, tone = '待版本发布', 'wait'
+    else:
+        badge, tone = '待补齐', 'warn'
+    return {'version': v, 'wbs': w, 'quality': q, 'blockers': blockers,
+            'warnings': warnings, 'confirm_ready': confirm_ready,
+            'close_ready': close_ready, 'badge': badge, 'tone': tone,
+            'blocker_text': '；'.join(blockers)}
+
+
+def _can_loop_confirm(row):
+    if row['status'] in (STATUS_CLOSED, '已发布'):
+        return False
+    me = _me()
+    return (_is_admin() or _same_user(me, row['proposer']) or
+            _same_user(me, row['confirmer']) or _same_user(me, row['owner']))
+
+
 @blueprint.route('/by-no/<path:no>')
 def detail_by_no(no):
     """按需求单号跳详情，供 WBS/工作台等外部插件反向链接。"""
@@ -1632,6 +1900,8 @@ def detail(order_id):
     scheme = _current_scheme(order_id)
     pending = _pending_step(order_id)
     timeline = _timeline(order_id)
+    loop = _loop_info(row) if tab == 'confirm' else None
+    can_loop = _can_loop_confirm(row)
     return render_template('do_detail.html', row=row, tab=tab, default_tab=default_tab, scheme=scheme,
                            timeline=timeline, can_edit=_can_edit(row), can_review=_can_review(row),
                            can_scheme_edit=_can_scheme_edit(row), scheme_files=_scheme_files(order_id),
@@ -1650,6 +1920,8 @@ def detail(order_id):
                            approver_users=[u for u in _users() if not _same_user(u['username'], _me())],
                            products=_product_options(),
                            close_source_labels=CLOSE_SOURCE_LABELS,
+                           loop=loop, can_loop=can_loop,
+                           urge_logs=[t for t in timeline if t['action'] == '催办'],
                            can_close=(not (row['version_no'] or '').strip()
                                        and (_is_admin() or _same_user(_me(), row['owner']))))
 
@@ -2276,7 +2548,7 @@ def _reopen_after_rework(row, note):
                 (version_no, product)).fetchall()
             for r in rows:
                 qdb.execute("UPDATE dt_batches SET status='已作废', conclusion=?, updated_at=? WHERE id=?",
-                            ('验收退回：%s' % (note or '需求人确认未达成'), _now(), r['id']))
+                            ('验收退回：%s' % (note or '需求闭环确认未达成'), _now(), r['id']))
             qdb.commit()
             touched['batches'] = len(rows)
         except Exception:
@@ -2324,6 +2596,145 @@ def _reopen_after_rework(row, note):
     return touched
 
 
+def _urge_target(loop, target):
+    if target == 'version':
+        v = loop['version']
+        who = v['owner'] or '版本规划负责人'
+        what = ('版本 %s' % v['version_no']) if v['version_no'] else '需求纳入版本'
+        return '版本规划·%s' % who, what
+    if target == 'wbs':
+        w = loop['wbs']
+        who = w['owners'] if w['has_tasks'] else 'WBS 负责人'
+        what = w['project_name'] or 'WBS 开发任务'
+        return 'WBS·%s' % who, what
+    if target == 'test':
+        q = loop['quality']
+        who = q['owner'] or '部门测试负责人'
+        what = q['batch_no'] or '本需求测试'
+        return '部门测试·%s' % who, what
+    return '', ''
+
+
+@blueprint.route('/<int:order_id>/urge', methods=['POST'])
+def urge(order_id):
+    """在需求工单内催办版本规划/WBS/部门测试，只留时间线记录，不改对方数据。"""
+    _ensure_tables()
+    row = _get(order_id)
+    if not _can_view(row):
+        abort(403)
+    if not _can_loop_confirm(row):
+        flash('只有需求提出人、需求确认人、牵头人或管理员可以催办', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
+    target = _form('target')
+    if target not in ('version', 'wbs', 'test'):
+        flash('催办对象只能是版本规划、WBS 或部门测试', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
+    loop = _loop_info(row)
+    who, what = _urge_target(loop, target)
+    note = _form('urge_note')
+    default_note = {
+        'version': '请确认本条需求是否纳入版本，并回填计划版本与排期。',
+        'wbs': '请更新开发任务负责人、进展和预计完成时间。',
+        'test': '请安排本需求测试并回填测试结论。',
+    }[target]
+    note = note or default_note
+    detail = '向%s催办「%s」：%s' % (who or '对应负责人', what or '对应条目', note)
+    _tl(order_id, '催办', detail)
+    log_operation('demand_order', 'urge',
+                  '工单 %s 催办 %s' % (row['no'] or order_id, who or target), operator=_my_name())
+    flash('已记录催办：%s。对方插件的数据不会被自动修改，请同步跟进。' % (who or '对应负责人'), 'success')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
+
+
+@blueprint.route('/<int:order_id>/close_loop', methods=['POST'])
+def close_loop(order_id):
+    """需求闭环确认：核对 WBS 与测试后确认完成；有版本时等版本发布，无版本则直接关闭。"""
+    _ensure_tables()
+    row = _get(order_id)
+    if not _can_view(row):
+        abort(403)
+    if row['status'] in (STATUS_CLOSED, '已发布'):
+        flash('这张需求已经闭环，不需要重复确认', 'warning')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
+    if not _can_loop_confirm(row):
+        flash('只有需求提出人、需求确认人、牵头人或管理员可以做闭环确认', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
+    if row['status'] not in ('待验收确认', '验收通过'):
+        flash('当前状态是「%s」，还没到需求闭环确认阶段' % row['status'], 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
+    note = _form('close_note')
+    if not note:
+        flash('闭环确认意见必须填写：对照验收标准说明是否达成、还有什么遗留', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
+    loop = _loop_info(row)
+    v = loop['version']
+    if v['missing_version']:
+        flash('所属版本 %s 在版本规划中查不到记录，先补版本或改需求版本号' % v['version_no'], 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
+    if row['status'] == '验收通过' and v['included'] and not v['released']:
+        flash('已确认过，所属版本 %s 还没发布；版本发布后会自动进入已发布，不能提前关闭' % v['version_no'],
+              'warning')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
+    if row['status'] == '待验收确认' and not loop['confirm_ready']:
+        flash('还不能确认闭环：%s' % (loop['blocker_text'] or 'WBS 或测试未完成'), 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
+    if row['status'] == '验收通过' and not loop['close_ready']:
+        flash('还不能关闭：%s' % (loop['blocker_text'] or 'WBS 或测试未完成'), 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
+    gate_token = ''
+    if row['status'] == '待验收确认':
+        allowed, reason, gate_token, _code = _wf_gate('demand_order.acceptance.confirm', row,
+                                                       'demand_order.test.passed')
+        if not allowed:
+            flash('需求闭环确认被审批拦住：%s' % reason, 'error')
+            return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
+    if v['included'] and v['released']:
+        target = '已发布'
+        closed = True
+    elif not v['included']:
+        target = STATUS_CLOSED
+        closed = True
+    else:
+        target = '验收通过'
+        closed = False
+    db = get_db()
+    if closed:
+        db.execute(
+            'UPDATE %s SET status=?, accept_result=?, accept_note=?, accept_by=?, accept_at=?, '
+            'close_reason=?, close_source=?, updated_at=? WHERE id=?' % _t(L_ORDERS),
+            (target, '达成', note, _my_name(), _now(), note, CLOSE_SOURCE_LOOP, _now(), order_id))
+    else:
+        db.execute(
+            'UPDATE %s SET status=?, accept_result=?, accept_note=?, accept_by=?, accept_at=?, '
+            'updated_at=? WHERE id=?' % _t(L_ORDERS),
+            (target, '达成', note, _my_name(), _now(), _now(), order_id))
+    db.commit()
+    if gate_token:
+        _wf_gate_consume(gate_token, True, '需求闭环确认：%s' % ('达成' if closed else '已确认，等待版本发布'))
+    if closed:
+        _tl(order_id, '需求闭环确认并关闭',
+            '%s｜版本：%s｜WBS：%d/%d 完成｜测试：%s' % (
+                note, v['summary'] or '未纳入版本', loop['wbs']['done_count'],
+                len(loop['wbs']['work']), loop['quality']['summary'] or '无测试记录'))
+    else:
+        _tl(order_id, '需求闭环确认（等待版本发布）',
+            '%s｜版本：%s｜WBS：%d/%d 完成｜测试：%s' % (
+                note, v['summary'] or '未纳入版本', loop['wbs']['done_count'],
+                len(loop['wbs']['work']), loop['quality']['summary'] or '无测试记录'))
+    log_operation('demand_order', 'close_loop',
+                  '工单 %s 闭环%s' % (row['no'] or order_id, '关闭' if closed else '确认（待版本发布）'),
+                  operator=_my_name())
+    _wf('demand_order.acceptance.passed', business_key=row['no'] or 'D%d' % order_id,
+        title=row['title'], record_id=order_id,
+        context={'no': row['no'], 'result': 'pass', 'version_no': row['version_no'],
+                 'accept_by': _my_name(), 'closed': closed})
+    if closed:
+        flash('需求已闭环：%s' % ('版本已发布' if target == '已发布' else '已关闭'), 'success')
+    else:
+        flash('需求已确认完成，等待版本 %s 发布后自动闭环' % v['version_no'], 'success')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
+
+
 @blueprint.route('/<int:order_id>/accept', methods=['POST'])
 def accept(order_id):
     _ensure_tables()
@@ -2332,12 +2743,12 @@ def accept(order_id):
         flash('只有「待验收确认」的工单能做需求完成确认（当前：%s）' % row['status'], 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
     me = _me()
-    # 只允许需求提出人确认，避免牵头人/创建人自审自己交付的需求。
-    if not (_is_admin() or _same_user(me, row['proposer'])):
-        flash('只有需求提出人或管理员可以确认需求是否完成', 'error')
+    # 需求提出人、需求确认人、牵头人或管理员可以确认；方案负责人不能替需求人自审。
+    if not _can_loop_confirm(row):
+        flash('只有需求提出人、需求确认人、牵头人或管理员可以确认需求是否完成', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
     result = _form('result')
-    note = _form('accept_note')
+    note = _form('accept_note') or _form('close_note')
     if result not in ('pass', 'rework'):
         flash('请选择「确认完成」或「未达成需求」', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
@@ -2569,7 +2980,7 @@ def export_csv():
 
 # ---------------------------------------------------------------- 工作台待办契约
 def my_todos(db, username):
-    """待我处理的需求工单：待评审、待写方案、待需求人确认。"""
+    """待我处理的需求工单：待评审、待写方案、待需求闭环确认。"""
     u = (username or '').strip()
     if not u:
         return []
@@ -2599,7 +3010,7 @@ def my_todos(db, username):
         elif status == '待验收确认':
             if not any(x in me_alias for x in (r['owner'], r['proposer'], r['created_by'])):
                 continue
-            who = '需求人确认'
+            who = '需求闭环确认'
         else:
             continue
         due = (r['complete_date'] or r['expected_date'] or '')

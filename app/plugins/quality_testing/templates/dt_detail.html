@@ -84,10 +84,10 @@
   {% if b.status == '测试中' and can_test %}
   <div class="dt-card" style="border-color:#bbf7d0;background:#f7fefb">
     <h2>完成测试批次</h2>
-    <p class="dt-note" style="margin:-4px 0 10px">所有需求必须给出结论。完成后只写回需求人确认，不发布版本；发布请到版本规划走发布评审。</p>
+    <p class="dt-note" style="margin:-4px 0 10px">所有需求必须给出结论。完成后只写回需求闭环确认，不发布版本；发布请到版本规划走发布评审。</p>
     <form method="post" action="{{ url_for('quality_testing.complete_batch', bid=b.id) }}">
       <textarea class="dt-textarea" name="conclusion" style="min-height:70px" required placeholder="测试结论，如：本版 6 条需求通过 5 条、阻塞 1 条；阻塞项不影响发布，转 WBS 处理"></textarea>
-      <div style="margin-top:10px"><button class="dt-btn green" type="submit">完成批次，写回需求人确认</button></div>
+      <div style="margin-top:10px"><button class="dt-btn green" type="submit">完成批次，写回需求闭环确认</button></div>
     </form>
   </div>
   {% else %}
@@ -95,7 +95,7 @@
     <h2>批次{{ b.status }}</h2>
     <p class="dt-note" style="margin:-4px 0 0">结论：{{ b.conclusion or '—' }}<br>
       {% if b.status == '测试完成' %}完成人 {{ b.completed_by }} · {{ b.completed_at }}<br>
-      下一步：需求人到需求工单做「需求人确认」；全部确认后，到版本规划提交发布评审。{% elif b.status == '已作废' %}
+      下一步：需求人到需求工单做「需求闭环确认」；全部确认后，到版本规划提交发布评审。{% elif b.status == '已作废' %}
       该批次因验收退回作废，旧结论不能再作为发布证据；请重新转测并新建批次。{% else %}
       你不是该产品的测试责任人，只能查看，不能写结论。{% endif %}</p>
   </div>

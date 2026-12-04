@@ -59,7 +59,7 @@
   <div class="do-attention" style="border-color:#fcd34d;background:#fffbeb">
     <div>
       <b>这条需求已在版本规划中被挂起</b>
-      <p>挂起期间不能评审、排期、转测或提交需求人确认。请到「版本规划 → 需求池 → 挂起」恢复，恢复后回到挂起前的状态。</p>
+      <p>挂起期间不能评审、排期、转测或提交需求闭环确认。请到「版本规划 → 需求池 → 挂起」恢复，恢复后回到挂起前的状态。</p>
     </div>
   </div>
   {% endif %}
@@ -111,7 +111,7 @@
   <div class="do-tabs">
     <a class="do-tab {{ 'on' if tab=='overview' }}" href="?tab=overview">概览</a>
     <a class="do-tab {{ 'on' if tab=='scheme' }}" href="?tab=scheme">方案与验收</a>
-    <a class="do-tab {{ 'on' if tab=='confirm' }}" href="?tab=confirm">需求人确认</a>
+    <a class="do-tab {{ 'on' if tab=='confirm' }}" href="?tab=confirm">需求闭环确认</a>
     <a class="do-tab {{ 'on' if tab=='records' }}" href="?tab=records">历史明细</a>
   </div>
 
@@ -182,7 +182,7 @@
           {% else %}<div class="do-readonly">{{ row['description'] or '—' }}</div>{% endif %}
         </div>
         <div class="do-field do-span3">
-          <label class="do-label">验收标准（需求人确认的依据）</label>
+          <label class="do-label">验收标准（需求闭环确认的依据）</label>
           {% if can_edit %}<textarea class="do-textarea" name="acceptance" style="min-height:64px">{{ row['acceptance'] }}</textarea>
           {% else %}<div class="do-readonly">{{ row['acceptance'] or '—' }}</div>{% endif %}
         </div>
@@ -339,53 +339,223 @@
     </div>
 
   {% elif tab == 'confirm' %}
-    <div class="do-card">
-      <h2>需求人确认 <span class="do-muted" style="font-weight:400">测试完成 → 需求人确认 → 版本发布</span></h2>
-      <div class="do-grid">
-        <div class="do-field"><label class="do-label">当前阶段</label><div class="do-readonly">{{ STATUS_LABELS.get(row['status'], row['status']) }}</div></div>
-        <div class="do-field"><label class="do-label">所属版本</label><div class="do-readonly">{{ (row['version_product'] or '') ~ (' · ' if row['version_product'] and row['version_no'] else '') ~ (row['version_no'] or '未排期') }}</div></div>
-        <div class="do-field"><label class="do-label">部门测试</label><div class="do-readonly">{% if test_info %}<a href="/quality_testing/batch/{{ test_info['batch_id'] }}">{{ test_info['batch_no'] }}</a> · {{ test_info['batch_status'] }}{% else %}未建测试批次{% endif %}</div></div>
-        <div class="do-field"><label class="do-label">测试结论</label><div class="do-readonly">{% if test_info %}{{ test_info['result'] }}{% if test_info['note'] %}（{{ test_info['note'] }}）{% endif %}{% else %}—{% endif %}</div></div>
+    {% set lv = loop['version'] %}{% set lw = loop['wbs'] %}{% set lq = loop['quality'] %}
+    <div class="do-card loop-hero">
+      <div class="loop-hero-top">
+        <div>
+          <h2 style="margin-bottom:4px">需求闭环确认 <span class="do-muted" style="font-weight:400">只汇总信息，不在这里排版本 / 拆任务</span></h2>
+          <p class="do-muted" style="margin:0">把「版本规划、WBS、部门测试」三处结论汇到一屏。只读查看，可跳转对应条目，也可在原插件催办后再回来确认。</p>
+        </div>
+        <span class="loop-badge {{ loop['tone'] }}">{{ loop['badge'] }}</span>
       </div>
-      <div class="do-field do-span3" style="margin-top:10px"><label class="do-label">验收标准（逐条对照）</label><div class="do-readonly" style="white-space:pre-wrap">{{ row['acceptance'] or '未填写验收标准' }}</div></div>
-      <div class="do-actions">
-        <a class="do-btn" href="/quality_testing/">打开部门测试</a>
-        <span class="do-muted" style="align-self:center">部门测试完成批次后，通过的条目会自动进入「待确认」，不需要在这里手动提交。</span>
+      <div class="loop-checks">
+        <div class="loop-check {{ 'ok' if lv['released'] and not lv['missing_version'] else ('wait' if lv['included'] else 'warn') }}">
+          <span class="loop-check-label">版本规划</span>
+          <b>{% if lv['missing_version'] %}版本记录缺失{% elif lv['included'] %}{{ lv['version_no'] }}{% else %}未纳入版本{% endif %}</b>
+          <small>{% if lv['missing_version'] %}需求填了版本号，但版本库里查不到{% elif lv['included'] %}{{ lv['status'] }}{% if lv['release_status'] %} · 发布评审{{ lv['release_status'] }}{% endif %}{% elif lv['pool_state'] %}需求池{{ lv['pool_state'] }}{% else %}未进入版本规划需求池{% endif %}</small>
+        </div>
+        <div class="loop-check {{ 'ok' if lw['all_done'] else ('wait' if lw['has_tasks'] else 'warn') }}">
+          <span class="loop-check-label">WBS 开发</span>
+          <b>{% if lw['has_tasks'] %}{{ lw['done_count'] }}/{{ lw['work']|length }} 项完成{% else %}没有开发任务{% endif %}</b>
+          <small>{% if lw['has_tasks'] %}负责人：{{ lw['owners'] }}{% if lw['pending_count'] %} · 还有 {{ lw['pending_count'] }} 项未完成{% endif %}{% else %}按需求单号 {{ row['no'] or '—' }} 未查到 WBS 任务{% endif %}</small>
+        </div>
+        <div class="loop-check {{ 'ok' if lq['passed'] else ('warn' if lq['failed'] or not lq['has_item'] else 'wait') }}">
+          <span class="loop-check-label">部门测试</span>
+          <b>{% if lq['has_item'] %}{{ lq['result'] }}{% elif lq['batches'] %}批次已建 · 无本需求条目{% else %}未进入测试{% endif %}</b>
+          <small>{% if lq['has_item'] %}{{ lq['batch_no'] or '测试批次' }}{% if lq['batch_status'] %} · {{ lq['batch_status'] }}{% endif %}{% else %}{{ lq['summary'] }}{% endif %}</small>
+        </div>
       </div>
+      {% if loop['blockers'] %}
+      <div class="loop-callout warn"><b>闭环前还需处理</b><span>{{ loop['blockers']|join('；') }}</span></div>
+      {% elif loop['warnings'] %}
+      <div class="loop-callout"><b>提示</b><span>{{ loop['warnings']|join('；') }}</span></div>
+      {% endif %}
     </div>
 
-    {% if row['status'] == '待验收确认' %}
-    <div class="do-card" style="border-color:#bae6fd;background:#f8fdff">
-      <h2>需求完成确认</h2>
-      <p class="do-muted" style="margin:-4px 0 10px">测试过了不等于需求被响应。请按上面的验收标准逐条确认，写清结论；确认通过后，版本规划才能走发布评审。</p>
-      {% if can_accept %}
-      <form method="post" action="{{ url_for('demand_order.accept', order_id=row['id']) }}" style="margin-top:10px">
-        <label class="do-label">确认结论 *（逐条对照验收标准）</label>
-        <textarea class="do-textarea" name="accept_note" style="min-height:80px" required placeholder="如：3 条验收标准全部达成；遗留低优先级缺陷 2 个，不影响交付"></textarea>
-        <div class="do-actions" style="display:flex;gap:8px">
-          <button class="do-btn primary" type="submit" name="result" value="pass">需求人确认通过</button>
-          <button class="do-btn" type="submit" name="result" value="rework">未达成，退回 WBS 重做</button>
+    <div class="do-card">
+      <div class="loop-source-head">
+        <div><h2 style="margin:0">版本规划 <span class="do-muted" style="font-weight:400">这条需求有没有被纳入？纳入了哪个版本？</span></h2></div>
+        <div class="loop-source-actions">
+          {% if lv['included'] and not lv['missing_version'] %}
+          <a class="do-btn" href="{{ url_for('version_plan.version_detail', no=lv['version_no'], product=lv['product_code']) }}">打开版本详情</a>
+          {% endif %}
+          <a class="do-btn ghost" href="/version_plan/pool">打开版本需求池</a>
+          {% if can_loop %}<form method="post" action="{{ url_for('demand_order.urge', order_id=row['id']) }}" class="loop-urge-form">
+            <input type="hidden" name="target" value="version">
+            <input class="do-input loop-urge-input" name="urge_note" placeholder="催办说明（可不填）">
+            <button class="do-btn" type="submit">催办版本</button>
+          </form>{% endif %}
         </div>
-      </form>
-      {% else %}<p class="do-muted">只有需求提出人或管理员可以做确认；方案负责人、创建人不能替需求人自审。</p>{% endif %}
-    </div>
-    {% elif row['status'] == '验收通过' %}
-    <div class="do-card" style="border-color:#bbf7d0;background:#f0fdf4">
-      <h2>需求人已确认</h2>
-      <p class="do-muted" style="margin:-4px 0 8px">{{ row['accept_by'] or '' }} 于 {{ row['accept_at'] or '' }} 确认：{{ row['accept_note'] or '—' }}</p>
-      <p class="do-muted" style="margin:0">下一步不在需求工单：到「版本规划」提交发布评审，评审通过后版本发布，需求自动闭环。</p>
-      <div class="do-actions">
-        {% if row['version_no'] %}<a class="do-btn primary" href="{{ url_for('version_plan.version_detail', no=row['version_no'], product=row['version_product']) }}">去版本规划发布评审</a>{% endif %}
       </div>
+      {% if lv['included'] and not lv['missing_version'] %}
+      <div class="loop-meta">
+        <div><span>版本号</span><b class="do-no">{{ lv['version_no'] }}</b></div>
+        <div><span>产品</span><b>{{ lv['product_code'] or '—' }}</b></div>
+        <div><span>版本状态</span><b><span class="loop-state {{ 'ok' if lv['released'] else 'wait' }}">{{ lv['status'] }}</span></b></div>
+        <div><span>发布评审</span><b>{{ lv['release_status'] or '未提交' }}</b></div>
+        <div><span>版本负责人</span><b>{{ lv['owner'] or '—' }}</b></div>
+        <div><span>冻结日期</span><b>{{ lv['freeze_date'] or '—' }}</b></div>
+        <div><span>计划发布</span><b>{{ lv['release_date'] or '—' }}</b></div>
+        <div><span>需求池状态</span><b>{{ lv['pool_state'] or '—' }}</b></div>
+      </div>
+      {% else %}
+      <div class="loop-empty">
+        {% if lv['missing_version'] %}
+        <b style="color:#b91c1c">版本记录缺失</b>
+        <p>需求填了版本号 <span class="do-no">{{ lv['version_no'] }}</span>，但版本规划里查不到对应版本。先补版本记录或修正需求版本号，否则不能闭环。</p>
+        {% else %}
+        <b>还没有纳入正式版本</b>
+        <p>{% if lv['pool_state'] %}当前在版本需求池里是「{{ lv['pool_state'] }}」{% if lv['pool_note'] %}：{{ lv['pool_note'] }}{% endif %}。{% else %}版本需求池里也没有这条需求。{% endif %}未纳入版本的需求仍可推进 WBS 和测试，但不能随版本发布闭环。</p>
+        {% endif %}
+      </div>
+      {% endif %}
     </div>
-    {% elif row['status'] == '已发布' %}
-    <div class="do-card" style="border-color:#bbf7d0;background:#f0fdf4">
-      <h2>已随版本发布</h2>
-      <p class="do-muted" style="margin:-4px 0 0">所属版本 {{ row['version_no'] or '' }} 已发布，需求闭环。发布结论和测试记录可在历史明细或版本规划里回看。</p>
+
+    <div class="do-card">
+      <div class="loop-source-head">
+        <div><h2 style="margin:0">WBS 开发任务 <span class="do-muted" style="font-weight:400">有没有对应开发任务？负责人是谁？进展怎么样？</span></h2></div>
+        <div class="loop-source-actions">
+          {% if lw['project_id'] %}<a class="do-btn" href="{{ url_for('wbs.wbs_project_detail', pid=lw['project_id']) }}">打开 WBS 项目</a>{% endif %}
+          <a class="do-btn ghost" href="/wbs">打开 WBS 列表</a>
+          {% if can_loop %}<form method="post" action="{{ url_for('demand_order.urge', order_id=row['id']) }}" class="loop-urge-form">
+            <input type="hidden" name="target" value="wbs">
+            <input class="do-input loop-urge-input" name="urge_note" placeholder="催办说明（可不填）">
+            <button class="do-btn" type="submit">催办开发</button>
+          </form>{% endif %}
+        </div>
+      </div>
+      {% if lw['has_tasks'] %}
+      <div class="loop-meta compact">
+        <div><span>项目</span><b>{{ lw['project_name'] or '未归属项目' }}</b></div>
+        <div><span>负责人</span><b>{{ lw['owners'] }}</b></div>
+        <div><span>完成情况</span><b>{{ lw['done_count'] }}/{{ lw['work']|length }} 项 · 平均 {{ lw['progress'] }}%</b></div>
+        <div><span>超期</span><b class="{{ 'loop-text-warn' if lw['overdue'] }}">{{ lw['overdue'] }} 项</b></div>
+      </div>
+      <table class="do-table loop-task-table">
+        <thead><tr><th style="width:74px">编号</th><th>任务</th><th style="width:96px">类型</th><th style="width:110px">负责人</th><th style="width:96px">计划完成</th><th style="width:86px">状态</th><th style="width:130px">进度</th></tr></thead>
+        <tbody>
+          {% for t in lw['tasks'] %}
+          <tr>
+            <td><span class="do-no">{{ t['wbs_code'] }}</span></td>
+            <td>{{ t['name'] }}{% if t['is_child'] %}<span class="loop-child">子任务</span>{% endif %}</td>
+            <td>{{ t['task_type'] or '—' }}</td>
+            <td>{{ t['owner_name'] }}</td>
+            <td class="{{ 'loop-text-warn' if t['is_overdue'] }}">{{ t['plan_end'] or '—' }}</td>
+            <td><span class="loop-state {{ 'ok' if t['status']=='已完成' else ('wait' if t['status']=='进行中' else '') }}">{{ t['status'] }}</span></td>
+            <td><div class="loop-progress"><span style="width:{{ t['progress'] }}%"></span></div><em>{{ t['progress'] }}%</em></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <div class="loop-empty"><b>没有查到对应开发任务</b><p>按需求单号 <span class="do-no">{{ row['no'] or '—' }}</span> 在 WBS 里没有任务。需要先在 WBS 建项目并按需求单号拆任务，否则闭环会一直卡住。</p></div>
+      {% endif %}
     </div>
-    {% else %}
-    <div class="do-card"><p class="do-muted" style="margin:0">当前「{{ STATUS_LABELS.get(row['status'], row['status']) }}」还未进入需求人确认。先在 WBS 推进交付，部门测试完成批次后会自动进入待确认。</p></div>
-    {% endif %}
+
+    <div class="do-card">
+      <div class="loop-source-head">
+        <div><h2 style="margin:0">部门测试 <span class="do-muted" style="font-weight:400">对应版本测试到哪一步？本需求是否测试通过？</span></h2></div>
+        <div class="loop-source-actions">
+          {% if lq['batch_id'] %}<a class="do-btn" href="{{ url_for('quality_testing.batch_detail', bid=lq['batch_id']) }}">打开测试批次</a>{% endif %}
+          <a class="do-btn ghost" href="/quality_testing/">打开测试列表</a>
+          {% if can_loop %}<form method="post" action="{{ url_for('demand_order.urge', order_id=row['id']) }}" class="loop-urge-form">
+            <input type="hidden" name="target" value="test">
+            <input class="do-input loop-urge-input" name="urge_note" placeholder="催办说明（可不填）">
+            <button class="do-btn" type="submit">催办测试</button>
+          </form>{% endif %}
+        </div>
+      </div>
+      {% if lq['has_item'] %}
+      <div class="loop-meta">
+        <div><span>测试批次</span><b class="do-no">{{ lq['batch_no'] or '—' }}</b></div>
+        <div><span>批次状态</span><b>{{ lq['batch_status'] or '—' }}</b></div>
+        <div><span>本需求结论</span><b><span class="loop-state {{ 'ok' if lq['passed'] else 'warn' }}">{{ lq['result'] }}</span></b></div>
+        <div><span>批次通过 / 失败 / 阻塞</span><b>{{ lq['passed_n'] }} / {{ lq['failed_n'] }} / {{ lq['blocked_n'] }}</b></div>
+        <div><span>测试负责人</span><b>{{ lq['owner'] or '—' }}</b></div>
+        <div><span>测试时间</span><b>{{ lq['tested_at'] or '—' }}</b></div>
+        <div class="loop-span2"><span>测试结论</span><b>{{ lq['conclusion'] or '—' }}</b></div>
+      </div>
+      {% else %}
+      <div class="loop-empty">
+        {% if lq['batches'] %}<b>已有版本测试批次，但本需求没有条目</b><p>批次 {{ lq['batch_no'] or '—' }} 状态「{{ lq['batch_status'] or '未知' }}」，但没有本需求测试结论，不能判定通过。</p>
+        {% else %}<b>还没有进入部门测试</b><p>没有查到本需求的测试批次或条目。WBS 完成后先在部门测试建批次并录入本需求。</p>{% endif %}
+      </div>
+      {% endif %}
+      {% if lq['batches'] and lq['batches']|length > 1 %}
+      <div class="loop-batch-line">
+        <span class="do-muted">同版本其他批次：</span>
+        {% for b in lq['batches'][:4] %}<a href="{{ url_for('quality_testing.batch_detail', bid=b['id']) }}">{{ b['batch_no'] }} · {{ b['status'] }}</a>{% endfor %}
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="do-card">
+      <h2>验收标准 <span class="do-muted" style="font-weight:400">闭环确认时逐条对照</span></h2>
+      <div class="do-readonly" style="white-space:pre-wrap;line-height:1.7">{{ row['acceptance'] or '未填写验收标准' }}</div>
+    </div>
+
+    <div class="do-card loop-action-card">
+      <div class="loop-action-head">
+        <div>
+          <h2 style="margin:0">闭环确认</h2>
+          <p class="do-muted" style="margin:4px 0 0">确认完成会写回验收结论并留痕；无版本需求直接关闭，有版本需求等版本发布后闭环。</p>
+        </div>
+        <span class="loop-badge {{ loop['tone'] }}">{{ loop['badge'] }}</span>
+      </div>
+      {% if row['status'] in ['已关闭', '已发布'] %}
+      <div class="loop-callout ok" style="margin-top:12px"><b>已闭环</b><span>{{ STATUS_LABELS.get(row['status'], row['status']) }}{% if row['accept_by'] %} · {{ row['accept_by'] }} {{ row['accept_at'] }}{% endif %}{% if row['close_reason'] %} · {{ row['close_reason'] }}{% endif %}</span></div>
+      {% elif row['status'] == '待验收确认' %}
+        {% if not can_loop %}
+        <div class="loop-callout"><b>只读</b><span>只有需求提出人、需求确认人、牵头人或管理员可以做闭环确认。</span></div>
+        {% elif loop['confirm_ready'] %}
+        <form method="post" action="{{ url_for('demand_order.close_loop', order_id=row['id']) }}" style="margin-top:12px">
+          <label class="do-label">闭环确认意见 *（对照验收标准逐条说明是否达成、还有什么遗留）</label>
+          <textarea class="do-textarea" name="close_note" required placeholder="如：3 条验收标准全部达成；WBS 任务全部完成；部门测试通过；无遗留问题"></textarea>
+          <div class="do-actions">
+            <button class="do-btn primary" type="submit">
+              {% if lv['included'] and not lv['released'] %}确认完成（等待版本 {{ lv['version_no'] }} 发布）{% elif lv['included'] %}确认完成并闭环{% else %}确认完成并关闭{% endif %}
+            </button>
+            <button class="do-btn danger" type="submit" formaction="{{ url_for('demand_order.accept', order_id=row['id']) }}" formmethod="post" name="result" value="rework" onclick="return confirm('确认未达成并退回 WBS 重做？旧测试批次会作废，WBS 任务会重开。')">未达成，退回 WBS 重做</button>
+          </div>
+          <p class="do-muted" style="margin:8px 0 0">{% if lv['included'] and not lv['released'] %}本次只确认需求完成，不会提前关闭；版本发布后自动进入「已发布」。{% else %}提交后需求进入「{% if lv['included'] %}已发布{% else %}已关闭{% endif %}」。{% endif %}</p>
+        </form>
+        {% else %}
+        <div class="loop-callout warn" style="margin-top:12px"><b>还不能确认</b><span>{{ loop['blocker_text'] or 'WBS 或部门测试未完成' }}。先到上方对应卡片催办或补齐。</span></div>
+        <form method="post" action="{{ url_for('demand_order.accept', order_id=row['id']) }}" style="margin-top:10px">
+          <label class="do-label">如果已经确认需求没达成，写明原因后退回 WBS *</label>
+          <textarea class="do-textarea" name="accept_note" required placeholder="如：第 2 条验收标准未达成，测试批次不通过，退回开发重做"></textarea>
+          <div class="do-actions"><button class="do-btn danger" type="submit" name="result" value="rework" onclick="return confirm('确认未达成并退回 WBS 重做？旧测试批次会作废，WBS 任务会重开。')">未达成，退回 WBS 重做</button></div>
+        </form>
+        {% endif %}
+      {% elif row['status'] == '验收通过' %}
+        {% if lv['included'] and not lv['released'] %}
+        <div class="loop-callout" style="margin-top:12px"><b>等待版本发布</b><span>需求已确认完成。所属版本 {{ lv['version_no'] }} 还未发布，版本发布后需求自动进入「已发布」，不能提前关闭。</span></div>
+        <div class="do-actions"><a class="do-btn" href="{{ url_for('version_plan.version_detail', no=lv['version_no'], product=lv['product_code']) }}">去版本规划查看发布评审</a></div>
+        {% elif can_loop and loop['close_ready'] %}
+        <form method="post" action="{{ url_for('demand_order.close_loop', order_id=row['id']) }}" style="margin-top:12px">
+          <label class="do-label">闭环确认意见 *</label>
+          <textarea class="do-textarea" name="close_note" required placeholder="如：需求已完成，无版本需求，确认关闭"></textarea>
+          <div class="do-actions"><button class="do-btn primary" type="submit">确认闭环并关闭</button></div>
+        </form>
+        {% elif not can_loop %}
+        <div class="loop-callout"><b>只读</b><span>只有需求提出人、需求确认人、牵头人或管理员可以关闭。</span></div>
+        {% else %}
+        <div class="loop-callout warn" style="margin-top:12px"><b>还不能关闭</b><span>{{ loop['blocker_text'] or 'WBS 或部门测试未完成' }}。</span></div>
+        {% endif %}
+      {% else %}
+      <div class="loop-callout" style="margin-top:12px"><b>未到闭环阶段</b><span>当前状态「{{ STATUS_LABELS.get(row['status'], row['status']) }}」。先在 WBS 推进交付，部门测试完成并回填本需求结论后，才会进入「待验收确认」。</span></div>
+      {% endif %}
+      {% if urge_logs %}
+      <div class="loop-urge-log">
+        <span class="do-muted">最近催办记录</span>
+        <ul class="do-tl" style="margin-top:8px">
+          {% for t in urge_logs[:5] %}
+          <li><span class="dot"></span><b>{{ t['operator'] or '系统' }}</b><span>{{ t['created_at'] or '' }}</span><p>{{ t['detail'] or '' }}</p></li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+    </div>
 
   {% elif tab == 'records' %}
     <div class="do-card">
@@ -430,7 +600,7 @@
         {% if s.decision_note and (not s.approval_log or s.approval_status == 'legacy') %}<p class="do-step-note">{{ '说明' if s.approval_status == 'legacy' else '审批意见' }}：{{ s.decision_note }}</p>{% endif %}
       </div>
       {% else %}
-      <div class="do-empty">还没有流程档案。评审、方案锁定、需求人确认后，这里会出现完整记录。</div>
+      <div class="do-empty">还没有流程档案。评审、方案锁定、需求闭环确认后，这里会出现完整记录。</div>
       {% endfor %}
     </div>
 

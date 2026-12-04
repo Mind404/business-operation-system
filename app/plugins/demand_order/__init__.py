@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """需求工单（demand_order）· v17.1 收敛版
 
-只负责：需求录入 → 评审 → 方案与验收标准 → 业务验收 → 需求人确认。
+只负责：需求录入 → 评审 → 方案与验收标准 → 业务验收 → 需求闭环确认。
 不负责：版本排期、WBS 任务分解、构建/冒烟/转测、测试执行、版本发布。
 
 状态不是本插件手动点出来的：
@@ -20,9 +20,9 @@ manifest = {
     'icon': '🧾',
     'group': '业务插件',
     'core': False,
-    'version': '17.1.6.1',
+    'version': '17.1.7.0',
     'min_role': 'user',
-    'description': '需求工单只做需求定义与确认：全员登记→评审做/不做→方案与验收标准锁定→需求人确认→已发布/已关闭；开发、构建、冒烟、转测在 WBS，测试在部门测试，发布在版本规划',
+    'description': '需求工单只做需求定义与确认：全员登记→评审做/不做→方案与验收标准锁定→需求闭环确认→已发布/已关闭；开发、构建、冒烟、转测在 WBS，测试在部门测试，发布在版本规划',
     'endpoint': 'demand_order.index',
     'url_prefix': '/demand_orders',
     'source': 'external',
@@ -45,7 +45,7 @@ manifest = {
              'context_fields': ['no', 'title', 'priority', 'review_mode', 'level'], 'default_policy': 'notify'},
             {'key': 'demand_order.scheme.locked', 'label': '方案锁定（含验收标准）',
              'context_fields': ['no', 'level', 'locked_by'], 'default_policy': 'notify'},
-            {'key': 'demand_order.acceptance.passed', 'label': '需求人确认（达成/未达成）',
+            {'key': 'demand_order.acceptance.passed', 'label': '需求闭环确认（达成/未达成）',
              'context_fields': ['no', 'result', 'version_no', 'accept_by'], 'default_policy': 'notify'},
         ],
     },

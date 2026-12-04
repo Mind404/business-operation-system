@@ -7,7 +7,7 @@
   <div class="dq-head">
     <div>
       <h1>需求工单</h1>
-      <p>按工作队列处理，不再铺状态按钮墙。需求只做记录、评审、方案与验收标准、需求人确认；开发、测试、发布在对应插件。</p>
+      <p>按工作队列处理，不再铺状态按钮墙。需求只做记录、评审、方案与验收标准、需求闭环确认；开发、测试、发布在对应插件。</p>
     </div>
     <div class="dq-head-actions">
       <a class="do-btn ghost" href="{{ url_for('demand_order.export_csv') }}">导出 CSV</a>
@@ -23,7 +23,7 @@
     </a>
     {% endfor %}
     <div class="dq-queue-note">
-      {% if queue == 'todo' %}只显示当前需要你评审、写方案或做需求人确认的工单。{% elif queue == 'submitted' %}你登记或提出的需求。{% elif queue == 'active' %}还在流程内、尚未关闭的需求。{% elif queue == 'closed' %}已发布或已关闭的历史需求。{% else %}全部需求，仅用于检索和总览。{% endif %}
+      {% if queue == 'todo' %}只显示当前需要你评审、写方案或做需求闭环确认的工单。{% elif queue == 'submitted' %}你登记或提出的需求。{% elif queue == 'active' %}还在流程内、尚未关闭的需求。{% elif queue == 'closed' %}已发布或已关闭的历史需求。{% else %}全部需求，仅用于检索和总览。{% endif %}
     </div>
   </div>
 
