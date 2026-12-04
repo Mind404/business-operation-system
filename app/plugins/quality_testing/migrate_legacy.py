@@ -135,7 +135,12 @@ def main():
         except Exception as e:
             print('[警告] 读平台用户失败：%s' % e)
         users = load_users(legacy)
-        attach_root = args.attachments or os.path.join(os.path.dirname(os.path.abspath(args.legacy_db)), 'uploads')
+        # 旧系统的执行附件固定落在 backend/uploads/executions/<stored_name>，
+        # 数据库里只有 stored_name，没有绝对路径；这里按旧库同级的 uploads 目录查找。
+        legacy_dir = os.path.dirname(os.path.abspath(args.legacy_db))
+        attach_root = args.attachments or os.path.join(legacy_dir, 'uploads')
+        attach_dirs = [os.path.join(attach_root, 'executions'), attach_root,
+                       os.path.join(legacy_dir, 'uploads', 'executions')]
 
         stat = {}
 
@@ -314,19 +319,26 @@ def main():
                                       os.path.join(APP_DIR, 'data', 'quality_testing_uploads'),
                                       str(row['round_id']), str(exec_id))
                 os.makedirs(folder, exist_ok=True)
-                src = x['attachment_path'] if 'attachment_path' in x.keys() else ''
-                src = (src or '').strip()
-                stored = x['stored_name'] or os.path.basename(src) or ''
-                dst = os.path.join(folder, stored) if stored else ''
-                if src and os.path.isfile(src) and dst:
-                    shutil.copy2(src, dst)
-                elif src and os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(args.legacy_db)), src)) and dst:
-                    shutil.copy2(os.path.join(os.path.dirname(os.path.abspath(args.legacy_db)), src), dst)
+                src = (x['attachment_path'] if 'attachment_path' in x.keys() else '').strip()
+                stored = (x['stored_name'] or os.path.basename(src) or '').strip()
+                found = ''
+                if src and os.path.isfile(src):
+                    found = src
+                elif stored:
+                    for d in attach_dirs:
+                        cand = os.path.join(d, stored)
+                        if os.path.isfile(cand):
+                            found = cand
+                            break
+                if not found or not stored:
+                    bump('attachments_missing')
+                    continue
+                dst = os.path.join(folder, stored)
+                shutil.copy2(found, dst)
                 D.run('INSERT INTO %s(exec_id, file_name, original_name, stored_name, size, created_at) '
                       'VALUES (?,?,?,?,?,?)' % D.t('qt_exec_attachments'),
                       (exec_id, x['file_name'] or '', x['original_name'] or x['file_name'] or '', stored,
-                       x['size'] or (os.path.getsize(dst) if dst and os.path.isfile(dst) else 0),
-                       _ts(x['created_at'])))
+                       x['size'] or os.path.getsize(dst), _ts(x['created_at'])))
                 bump('attachments')
 
         # ---------- 报告 ----------
@@ -413,6 +425,12 @@ def main():
         D.run('INSERT INTO %s(source, stats, created_at) VALUES (?,?,?)' % D.t('qt_migrations'),
               (os.path.abspath(args.legacy_db), summary, D.now()))
         print('[完成] %s' % summary)
+        if stat.get('attachments_missing'):
+            print('[警告] 有 %d 个执行附件在旧库目录下找不到文件，已跳过。'
+                  '若附件不在 %s，请用 --attachments 指定 uploads 的上一级目录后重跑 --force。'
+                  % (stat['attachments_missing'], attach_root))
+        if not stat.get('attachments'):
+            print('[提示] 未导入任何执行附件；旧库 execution_attachments 为空或目录缺失。')
         print('[提示] 产品代码按任务名粗略识别，请到任务页核对；旧系统的角色/账号已映射到平台账号。')
 
 
