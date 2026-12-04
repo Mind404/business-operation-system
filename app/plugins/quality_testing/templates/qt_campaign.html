@@ -77,7 +77,7 @@
       </div>
       <div class="qt-table-wrap">
         <table class="qt-table" style="table-layout:fixed;min-width:1060px">
-          <thead><tr><th style="width:180px">迭代版本 / 迭代目标</th><th style="width:130px">起止时间</th><th class="num" style="width:64px">覆盖需求</th><th class="num" style="width:58px">测试点</th><th class="num" style="width:64px">继承用例</th><th class="num" style="width:54px">执行数</th><th style="width:64px">执行率</th><th style="width:100px">通过率</th><th style="width:70px">五阶段</th><th style="width:58px">状态</th><th style="width:70px">测试报告</th><th style="width:76px">操作</th></tr></thead>
+          <thead><tr><th style="width:180px">迭代版本 / 迭代目标</th><th style="width:130px">起止时间</th><th class="num" style="width:64px">覆盖需求</th><th class="num" style="width:58px">测试点</th><th class="num" style="width:64px">继承用例</th><th class="num" style="width:54px">执行数</th><th style="width:64px">执行率</th><th style="width:100px">通过率</th><th style="width:70px">五阶段</th><th style="width:58px">状态</th><th style="width:70px">测试报告</th><th style="width:136px">操作</th></tr></thead>
           <tbody>
           {% for r in rounds %}
             <tr>
@@ -99,6 +99,23 @@
               <td>{% if r.report_count %}<a href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='reports') }}" title="{{ r.report_title }}">查看报告</a>{% else %}<span class="qt-muted">—</span>{% endif %}</td>
               <td class="qt-right nowrap">
                 <a class="qt-btn qt-btn-sm qt-btn-primary" href="{{ url_for('quality_testing.round_detail', rid=r.id) }}">进入</a>
+                {% if can_edit and r.status not in ('已完成', '已归档') %}
+                  {% if r.is_release %}
+                  <form method="post" action="{{ url_for('quality_testing.round_release', rid=r.id) }}" style="display:inline"
+                        onsubmit="return confirm('取消 {{ r.version_no or r.name }} 的发布标记？')">
+                    <input type="hidden" name="release" value="0">
+                    <button class="qt-btn qt-btn-sm qt-btn-danger">取消发布</button>
+                  </form>
+                  {% else %}
+                  {% set can_release = r.report_count and r.stats.case_total and not r.stats.notrun %}
+                  <form method="post" action="{{ url_for('quality_testing.round_release', rid=r.id) }}" style="display:inline"
+                        onsubmit="return confirm('把 {{ r.version_no or r.name }} 标记为发布版本？将自动归档总体报告、发布说明与执行附件。')">
+                    <input type="hidden" name="release" value="1">
+                    <button class="qt-btn qt-btn-sm" {{ 'disabled' if not can_release }}
+                            title="{{ '需先完成全部用例执行并生成测试报告' if not can_release else '标记发布并自动归档' }}">标记发布</button>
+                  </form>
+                  {% endif %}
+                {% endif %}
               </td>
             </tr>
           {% endfor %}
@@ -119,7 +136,6 @@
             <div class="qt-field"><label>开始</label><input class="qt-input" type="date" name="start_date"></div>
             <div class="qt-field"><label>结束</label><input class="qt-input" type="date" name="end_date"></div>
           </div>
-          <label class="qt-check"><input type="checkbox" name="is_release" value="1"> 这是发布版本（版本规划按它卡发布门禁）</label>
           <button class="qt-btn qt-btn-primary" style="margin-top:8px">创建迭代</button>
         </form>
       </div>
@@ -200,7 +216,7 @@
             </td>
           </tr>
           {% if can_edit %}
-          <tr><td colspan="{{ 10 if can_edit else 9 }}" style="padding:0 10px 10px">
+          <tr id="req-{{ r.id }}"><td colspan="{{ 10 if can_edit else 9 }}" style="padding:0 10px 10px">
             <details>
               <summary class="qt-small qt-muted" style="cursor:pointer">编辑这条需求</summary>
               <form method="post" action="{{ url_for('quality_testing.requirement_update', cid=c.id, req_id=r.id) }}" class="qt-mt">
@@ -280,12 +296,35 @@
             <td class="qt-small">{{ (p.expected or '-')[:40] }}</td>
             <td class="qt-right">
               {% if can_edit %}
-              <form method="post" action="{{ url_for('quality_testing.item_delete', cid=c.id, kind='point', item_id=p.id) }}" style="display:inline" onsubmit="return confirm('移入回收站？')">
+              <form method="post" action="{{ url_for('quality_testing.item_delete', cid=c.id, kind='point', item_id=p.id) }}" style="display:inline" onsubmit="return confirm('移入回收站？其下用例一并移入。')">
                 <button class="qt-btn qt-btn-sm qt-btn-danger">删除</button>
               </form>
               {% endif %}
             </td>
           </tr>
+          {% if can_edit %}
+          <tr id="point-{{ p.id }}"><td colspan="7" style="padding:0 10px 10px">
+            <details><summary class="qt-small qt-muted" style="cursor:pointer">编辑测试点</summary>
+              <form method="post" action="{{ url_for('quality_testing.point_update', cid=c.id, point_id=p.id) }}" class="qt-mt">
+                <div class="qt-form-row three">
+                  <div class="qt-field"><label>所属需求</label>
+                    <select class="qt-select" name="requirement_id">
+                      <option value="0">不挂需求</option>
+                      {% for r in reqs %}<option value="{{ r.id }}" {{ 'selected' if p.requirement_id == r.id }}>{{ r.code }} {{ r.title }}</option>{% endfor %}
+                    </select>
+                  </div>
+                  <div class="qt-field"><label>测试点描述 *</label><input class="qt-input" name="title" value="{{ p.title }}" required></div>
+                  <div class="qt-field"><label>设计方法</label><input class="qt-input" name="design_method" value="{{ p.design_method or '' }}"></div>
+                </div>
+                <div class="qt-form-row">
+                  <div class="qt-field"><label>编号</label><input class="qt-input" name="code" value="{{ p.code }}"></div>
+                  <div class="qt-field"><label>预期结果</label><input class="qt-input" name="expected" value="{{ p.expected or '' }}"></div>
+                </div>
+                <button class="qt-btn qt-btn-primary">保存测试点</button>
+              </form>
+            </details>
+          </td></tr>
+          {% endif %}
         {% endfor %}
         </tbody>
       </table>
@@ -332,6 +371,18 @@
       <button class="qt-btn qt-btn-sm" name="action" value="update">批量修改</button>
       <button class="qt-btn qt-btn-sm" name="action" value="copy" onclick="return confirm('复制所选用例？副本为草稿。')">批量复制</button>
       <button class="qt-btn qt-btn-sm qt-btn-danger" name="action" value="delete" onclick="return confirm('把所选用例移入回收站？')">批量删除</button>
+      <details style="flex-basis:100%;margin-top:6px">
+        <summary class="qt-small" style="cursor:pointer">批量提交用例评审（会签，仅草稿 / 已打回）</summary>
+        <div class="qt-form-row qt-mt">
+          <div class="qt-field" style="flex:1">
+            <label>评审人（可多选，Ctrl / Cmd 点选）</label>
+            <select class="qt-select" name="reviewers" multiple size="4">
+              {% for u in users %}<option value="{{ u.username }}">{{ u.display_name or u.username }}{% if u.department %} · {{ u.department }}{% endif %}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="qt-field"><label>&nbsp;</label><button class="qt-btn qt-btn-sm qt-btn-primary" name="action" value="submit_review">批量提交评审</button></div>
+        </div>
+      </details>
     </form>
     {% endif %}
     <div class="qt-table-wrap qt-scroll">
@@ -350,21 +401,21 @@
             <td>
               {% set rv = {'draft':'草稿','reviewing':'评审中','approved':'已通过','rejected':'已打回'}.get(cs.review_status, cs.review_status) %}
               <span class="qt-tag {{ 't-green' if cs.review_status == 'approved' else ('t-amber' if cs.review_status == 'reviewing' else ('t-red' if cs.review_status == 'rejected' else 't-gray')) }}">{{ rv }}</span>
+              {% if cs.reviewer_total %}<div class="qt-small qt-muted">{{ cs.reviewer_total - cs.reviewer_pending }}/{{ cs.reviewer_total }} 人已评</div>{% endif %}
             </td>
             <td class="qt-right nowrap">
               {% if can_edit %}
-              <form method="post" action="{{ url_for('quality_testing.case_review', cid=c.id, case_id=cs.id) }}" style="display:inline">
-                <input type="hidden" name="action" value="{{ 'submit' if cs.review_status == 'draft' else 'approve' }}">
-                <button class="qt-btn qt-btn-sm">{{ '提审' if cs.review_status == 'draft' else '通过' }}</button>
-              </form>
+              <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.case_review_page', cid=c.id, case_id=cs.id) }}">评审</a>
               <form method="post" action="{{ url_for('quality_testing.item_delete', cid=c.id, kind='case', item_id=cs.id) }}" style="display:inline" onsubmit="return confirm('移入回收站？')">
                 <button class="qt-btn qt-btn-sm qt-btn-danger">删除</button>
               </form>
+              {% else %}
+              <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.case_review_page', cid=c.id, case_id=cs.id) }}">查看评审</a>
               {% endif %}
             </td>
           </tr>
           {% if can_edit %}
-          <tr><td colspan="{{ 8 if can_edit else 7 }}" style="padding:0 10px 10px">
+          <tr id="case-{{ cs.id }}"><td colspan="{{ 8 if can_edit else 7 }}" style="padding:0 10px 10px">
             <details><summary class="qt-small qt-muted" style="cursor:pointer">查看 / 编辑用例</summary>
               <form method="post" action="{{ url_for('quality_testing.case_update', cid=c.id, case_id=cs.id) }}" class="qt-mt">
                 <div class="qt-form-row three">
@@ -480,20 +531,22 @@
     {% if can_edit %}
     <form method="post" action="{{ url_for('quality_testing.campaign_release_note_html', cid=c.id) }}">
       <div class="qt-form-row three">
-        <div class="qt-field"><label>版本类型</label><select class="qt-select" name="version_type"><option>正式版</option><option>补丁版</option><option>临时版</option><option>客户定制版</option></select></div>
-        <div class="qt-field"><label>发布范围</label><input class="qt-input" name="release_scope" value="全量用户"></div>
-        <div class="qt-field"><label>技术支持</label><input class="qt-input" name="support_info" value="请联系部门测试负责人或产品经理获取软件版本、升级工具与技术支持。"></div>
+        <div class="qt-field"><label>版本类型</label><select class="qt-select" name="version_type">
+          {% for x in ['正式版','补丁版','临时版','客户定制版'] %}<option {{ 'selected' if release_form.version_type == x }}>{{ x }}</option>{% endfor %}
+        </select></div>
+        <div class="qt-field"><label>发布范围</label><input class="qt-input" name="release_scope" value="{{ release_form.release_scope }}"></div>
+        <div class="qt-field"><label>技术支持</label><input class="qt-input" name="support_info" value="{{ release_form.support_info }}"></div>
       </div>
       <div class="qt-form-row">
-        <div class="qt-field"><label>版本概述</label><textarea class="qt-textarea" name="overview" rows="2" placeholder="留空则自动汇总需求、修复与遗留缺陷数量"></textarea></div>
-        <div class="qt-field"><label>兼容性说明</label><textarea class="qt-textarea" name="incompatibles" rows="2" placeholder="硬件/固件/配置兼容性限制"></textarea></div>
+        <div class="qt-field"><label>版本概述</label><textarea class="qt-textarea" name="overview" rows="2" placeholder="留空则自动汇总需求、修复与遗留缺陷数量">{{ release_form.overview }}</textarea></div>
+        <div class="qt-field"><label>兼容性说明</label><textarea class="qt-textarea" name="incompatibles" rows="2" placeholder="硬件/固件/配置兼容性限制">{{ release_form.incompatibles }}</textarea></div>
       </div>
-      <div class="qt-field"><label>升级说明</label><textarea class="qt-textarea" name="upgrade_notes" rows="3">1、升级前请备份现网配置；
-2、按版本规划要求逐级升级，不建议跨版本直接升级；
-3、升级后如出现严重问题，请回滚到升级前版本。</textarea></div>
+      <div class="qt-field"><label>升级说明</label><textarea class="qt-textarea" name="upgrade_notes" rows="3">{{ release_form.upgrade_notes }}</textarea></div>
       <div class="qt-inline">
         <button class="qt-btn qt-btn-primary" formaction="{{ url_for('quality_testing.campaign_release_note_html', cid=c.id) }}">生成 HTML 发布说明</button>
         <button class="qt-btn" formaction="{{ url_for('quality_testing.campaign_release_note_docx', cid=c.id) }}">下载 Word 发布说明</button>
+        <button class="qt-btn" formaction="{{ url_for('quality_testing.campaign_release_note_draft', cid=c.id) }}">仅保存草稿</button>
+        <span class="qt-small qt-muted">草稿会按任务保存，下次打开自动回填；生成报告时也会先保存。</span>
       </div>
     </form>
     {% else %}

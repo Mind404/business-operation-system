@@ -7,7 +7,12 @@
   <div class="qt-head">
     <div>
       <h1>测试资产</h1>
-      <p>跨转测任务共用的需求、测试点与用例；执行请到对应迭代。旧版入口在「测试资产」下同样按需求分析、用例设计分开。</p>
+      <p>跨转测任务查看和维护需求、测试点与用例；任务内的新增、批量、导入导出仍保留在任务页，这里补了全局编辑、删除、回收站与跨任务追溯。</p>
+    </div>
+    <div class="qt-head-actions">
+      <a class="qt-btn" href="{{ url_for('quality_testing.library_export', kind=kind, campaign=cid, q=q) }}">导出当前 CSV</a>
+      <a class="qt-btn" href="{{ url_for('quality_testing.library_trace') }}">跨任务追溯</a>
+      <a class="qt-btn" href="{{ url_for('quality_testing.library_trash', campaign=cid) }}">回收站</a>
     </div>
   </div>
 
@@ -20,13 +25,18 @@
   <div class="qt-card">
     <form method="get" class="qt-toolbar">
       <input type="hidden" name="kind" value="{{ kind }}">
-      <select class="qt-select" name="campaign" style="max-width:280px">
+      <select class="qt-select" name="campaign" style="max-width:280px" onchange="this.form.submit()">
         <option value="">全部任务</option>
         {% for cm in camps %}<option value="{{ cm.id }}" {{ 'selected' if cid == cm.id|string }}>{{ cm.name }}（{{ cm.target_version or '-' }}）</option>{% endfor %}
       </select>
       <input class="qt-input" name="q" value="{{ q }}" placeholder="搜编号 / 标题" style="max-width:260px">
       <button class="qt-btn">查询</button>
       {% if q or cid %}<a class="qt-btn qt-btn-ghost" href="{{ url_for('quality_testing.library', kind=kind) }}">清空</a>{% endif %}
+      {% if cid %}
+        <a class="qt-btn qt-btn-ghost" href="{{ url_for('quality_testing.campaign_detail', cid=cid, tab='cases' if kind == 'cases' else ('points' if kind == 'points' else 'reqs')) }}">到该任务新增/导入/批量</a>
+      {% else %}
+        <span class="qt-small qt-muted">新增/导入/批量请先选一个任务</span>
+      {% endif %}
     </form>
 
     {% if rows %}
@@ -34,15 +44,16 @@
       <table class="qt-table">
         <thead>
         {% if kind == 'cases' %}
-          <tr><th>编号</th><th>用例</th><th>任务</th><th>关联需求</th><th>测试点</th><th>优先级</th><th>类型</th><th>环境</th><th>评审</th></tr>
+          <tr><th>编号</th><th>用例</th><th>任务</th><th>关联需求</th><th>测试点</th><th>优先级</th><th>类型</th><th>环境</th><th>评审</th><th></th></tr>
         {% elif kind == 'requirements' %}
-          <tr><th>编号</th><th>需求</th><th>任务</th><th>优先级</th><th>类型 / 模块</th><th>测试点</th><th>用例</th></tr>
+          <tr><th>编号</th><th>需求</th><th>任务</th><th>优先级</th><th>类型 / 模块</th><th>测试点</th><th>用例</th><th></th></tr>
         {% else %}
-          <tr><th>编号</th><th>测试点</th><th>任务</th><th>需求</th><th>设计方法</th></tr>
+          <tr><th>编号</th><th>测试点</th><th>任务</th><th>需求</th><th>设计方法</th><th>预期</th><th></th></tr>
         {% endif %}
         </thead>
         <tbody>
         {% for x in rows %}
+          {% set editable = perm.get(x.campaign_id) %}
           {% if kind == 'cases' %}
           <tr><td class="qt-mono">{{ x.code }}</td>
             <td><div class="qt-strong">{{ x.title }}</div><div class="qt-small qt-muted">{{ (x.steps or '')[:50] }}</div></td>
@@ -52,7 +63,14 @@
             <td>{{ x.priority }}</td>
             <td class="qt-small">{{ x.case_type or '-' }}</td>
             <td class="qt-small">{{ x.test_env or '-' }}</td>
-            <td><span class="qt-tag {{ 't-green' if x.review_status == 'approved' else ('t-amber' if x.review_status == 'reviewing' else 't-gray') }}">{{ {'draft':'草稿','reviewing':'评审中','approved':'已通过','rejected':'已打回'}.get(x.review_status, x.review_status) }}</span></td>
+            <td><span class="qt-tag {{ 't-green' if x.review_status == 'approved' else ('t-amber' if x.review_status == 'reviewing' else ('t-red' if x.review_status == 'rejected' else 't-gray')) }}">{{ {'draft':'草稿','reviewing':'评审中','approved':'已通过','rejected':'已打回'}.get(x.review_status, x.review_status or '草稿') }}</span></td>
+            <td class="qt-right nowrap">
+              <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.case_review_page', cid=x.campaign_id, case_id=x.id) }}">评审</a>
+              {% if editable %}
+              <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.campaign_detail', cid=x.campaign_id, tab='cases') }}#case-{{ x.id }}">编辑</a>
+              <form method="post" action="{{ url_for('quality_testing.item_delete', cid=x.campaign_id, kind='case', item_id=x.id) }}" style="display:inline" onsubmit="return confirm('移入回收站？')"><button class="qt-btn qt-btn-sm qt-btn-danger">删除</button></form>
+              {% endif %}
+            </td>
           </tr>
           {% elif kind == 'requirements' %}
           <tr><td class="qt-mono">{{ x.code }}</td>
@@ -61,11 +79,25 @@
               {% if x.acceptance %}<div class="qt-small qt-muted">验收：{{ x.acceptance[:40] }}</div>{% endif %}</td>
             <td class="qt-small">{{ x.campaign_name }}</td><td>{{ x.priority }}</td>
             <td class="qt-small">{{ x.req_type or '-' }}{% if x.module %}<div class="qt-muted">{{ x.module }}</div>{% endif %}</td>
-            <td class="num">{{ x.points }}</td><td class="num">{{ x.cases }}</td></tr>
+            <td class="num">{{ x.points }}</td><td class="num">{{ x.cases }}</td>
+            <td class="qt-right nowrap">
+              {% if editable %}
+              <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.campaign_detail', cid=x.campaign_id, tab='reqs') }}#req-{{ x.id }}">编辑</a>
+              <form method="post" action="{{ url_for('quality_testing.item_delete', cid=x.campaign_id, kind='requirement', item_id=x.id) }}" style="display:inline" onsubmit="return confirm('移入回收站？关联测试点/用例一并移入。')"><button class="qt-btn qt-btn-sm qt-btn-danger">删除</button></form>
+              {% endif %}
+            </td>
+          </tr>
           {% else %}
           <tr><td class="qt-mono">{{ x.code }}</td><td class="qt-strong">{{ x.title }}</td>
             <td class="qt-small">{{ x.campaign_name }}</td><td class="qt-small">{{ x.req_code or '-' }} {{ (x.req_title or '')[:20] }}</td>
-            <td>{{ x.design_method or '-' }}</td></tr>
+            <td>{{ x.design_method or '-' }}</td><td class="qt-small">{{ (x.expected or '-')[:36] }}</td>
+            <td class="qt-right nowrap">
+              {% if editable %}
+              <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.campaign_detail', cid=x.campaign_id, tab='points') }}#point-{{ x.id }}">编辑</a>
+              <form method="post" action="{{ url_for('quality_testing.item_delete', cid=x.campaign_id, kind='point', item_id=x.id) }}" style="display:inline" onsubmit="return confirm('移入回收站？其下用例一并移入。')"><button class="qt-btn qt-btn-sm qt-btn-danger">删除</button></form>
+              {% endif %}
+            </td>
+          </tr>
           {% endif %}
         {% endfor %}
         </tbody>
@@ -82,7 +114,7 @@
     </div>
     {% endif %}
     {% else %}
-    <div class="qt-empty">没有数据。到任务页的「{{ '用例库' if kind == 'cases' else ('需求池' if kind == 'requirements' else '测试点') }}」新增或导入。</div>
+    <div class="qt-empty">没有数据。{% if cid %}到该任务页的「{{ '用例库' if kind == 'cases' else ('需求池' if kind == 'requirements' else '测试点') }}」新增或导入。{% else %}可以先选一个任务，或到任务页新增。{% endif %}</div>
     {% endif %}
   </div>
 </div>

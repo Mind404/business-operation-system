@@ -24,19 +24,23 @@
   <div class="qt-card">
     <form method="get" class="qt-toolbar">
       <input type="hidden" name="status" value="{{ status }}">
-      <select class="qt-select" name="campaign" style="max-width:260px">
+      <select class="qt-select" name="campaign" style="max-width:240px">
         <option value="">全部转测任务</option>
         {% for cm in camps %}<option value="{{ cm.id }}" {{ 'selected' if cid == cm.id|string }}>{{ cm.name }}</option>{% endfor %}
       </select>
+      <select class="qt-select" name="round" style="max-width:190px">
+        <option value="">全部迭代</option>
+        {% for rd in rounds %}<option value="{{ rd.id }}" {{ 'selected' if rid_filter == rd.id|string }}>{{ rd.version_no or rd.name }}</option>{% endfor %}
+      </select>
       <input class="qt-input" name="q" value="{{ q }}" placeholder="缺陷描述 / 禅道链接 / 需求 / 用例" style="flex:1;min-width:200px">
       <button class="qt-btn">查询</button>
-      {% if q or cid %}<a class="qt-btn qt-btn-ghost" href="{{ url_for('quality_testing.bugs', status=status) }}">清空</a>{% endif %}
+      {% if q or cid or rid_filter %}<a class="qt-btn qt-btn-ghost" href="{{ url_for('quality_testing.bugs', status=status) }}">清空</a>{% endif %}
     </form>
 
     <div class="qt-tabs" style="margin-top:0">
-      <a class="{{ 'on' if not status }}" href="{{ url_for('quality_testing.bugs', campaign=cid) }}">全部 {{ counts.all }}</a>
+      <a class="{{ 'on' if not status }}" href="{{ url_for('quality_testing.bugs', campaign=cid, round=rid_filter) }}">全部 {{ counts.all }}</a>
       {% for s in ['待定位', '待修复', '已解决'] %}
-      <a class="{{ 'on' if status == s }}" href="{{ url_for('quality_testing.bugs', campaign=cid, status=s) }}">{{ s }} {{ counts[s] }}</a>
+      <a class="{{ 'on' if status == s }}" href="{{ url_for('quality_testing.bugs', campaign=cid, round=rid_filter, status=s) }}">{{ s }} {{ counts[s] }}</a>
       {% endfor %}
     </div>
 
@@ -47,6 +51,35 @@
       <select class="qt-select" name="status"><option value="">改状态为…</option>{% for s in ['待定位','待修复','已解决'] %}<option>{{ s }}</option>{% endfor %}</select>
       <button class="qt-btn qt-btn-sm" name="action" value="status">批量改状态</button>
       <button class="qt-btn qt-btn-sm qt-btn-danger" name="action" value="delete" onclick="return confirm('删除所选缺陷？执行自动生成的缺陷会被静音，后续同步不再重建。')">批量删除</button>
+      <details style="flex-basis:100%;margin-top:6px">
+        <summary class="qt-small" style="cursor:pointer">批量编辑描述 / 禅道 / 关联（留空或「不修改」则保持原值）</summary>
+        <div class="qt-form-row three qt-mt">
+          <div class="qt-field"><label>缺陷描述</label><textarea class="qt-textarea" name="description" rows="2" placeholder="留空则不修改"></textarea></div>
+          <div class="qt-field"><label>禅道链接</label><input class="qt-input" name="zentao_url" placeholder="留空则不修改"></div>
+          <div class="qt-field"><label>关联需求</label>
+            <select class="qt-select" name="requirement_id" {{ 'disabled' if not cid }}>
+              <option value="-1">不修改</option><option value="0">清空关联</option>
+              {% for r in reqs %}<option value="{{ r.id }}">{{ r.code }} {{ r.title }}</option>{% endfor %}
+            </select>
+          </div>
+        </div>
+        <div class="qt-form-row three">
+          <div class="qt-field"><label>关联测试点</label>
+            <select class="qt-select" name="point_id" {{ 'disabled' if not cid }}>
+              <option value="-1">不修改</option><option value="0">清空关联</option>
+              {% for p in points %}<option value="{{ p.id }}" data-req="{{ p.requirement_id }}">{{ p.code }} {{ p.title }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="qt-field"><label>关联用例</label>
+            <select class="qt-select" name="case_id" {{ 'disabled' if not cid }}>
+              <option value="-1">不修改</option><option value="0">清空关联</option>
+              {% for cs in cases %}<option value="{{ cs.id }}" data-req="{{ cs.requirement_id }}" data-point="{{ cs.point_id }}">{{ cs.code }} {{ cs.title }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="qt-field"><label>&nbsp;</label><button class="qt-btn qt-btn-sm qt-btn-primary" name="action" value="edit">批量保存编辑</button></div>
+        </div>
+        {% if not cid %}<div class="qt-help">先在上方筛选一个任务，才可按任务关联需求 / 测试点 / 用例。</div>{% endif %}
+      </details>
     </form>
     {% endif %}
     <div class="qt-table-wrap">
@@ -56,7 +89,7 @@
         {% for d in rows %}
           <tr>
             {% if qt_can_edit %}<td><input type="checkbox" class="qt-chk chk-bug" name="ids" value="{{ d.id }}" form="bug-bulk"></td>{% endif %}
-            <td class="qt-mono">#{{ d.id }}</td>
+            <td class="qt-mono">{{ d.defect_no or ('#%s'|format(d.id)) }}</td>
             <td>
               <div class="qt-strong" style="font-weight:500">{{ d.description }}</div>
               {% if d.zentao_url %}<a href="{{ d.zentao_url }}" target="_blank" rel="noopener" class="qt-small">禅道链接</a>{% endif %}
@@ -77,7 +110,8 @@
               </form>
             </td>
             <td class="qt-right nowrap">
-              <details><summary class="qt-small" style="cursor:pointer">编辑</summary>
+              <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.bugs', campaign=cid, round=rid_filter, status=status, q=q, page=cur, edit=d.id) }}">完整编辑</a>
+              <details><summary class="qt-small" style="cursor:pointer">快捷编辑</summary>
                 <form method="post" action="{{ url_for('quality_testing.bug_update', bid=d.id) }}" style="min-width:260px;text-align:left">
                   <textarea class="qt-textarea" name="description" rows="3">{{ d.description }}</textarea>
                   <input class="qt-input qt-mt" name="zentao_url" value="{{ d.zentao_url or '' }}" placeholder="禅道链接">
@@ -110,15 +144,91 @@
     {% else %}<div class="qt-empty">没有缺陷。执行失败时会自动生成，也可以手工登记。</div>{% endif %}
   </div>
 
+  {% if edit_bug %}
+  <div class="qt-card" id="bug-edit">
+    <div class="qt-card-hd">
+      <h3>编辑缺陷 {{ edit_bug.defect_no }}</h3>
+      <a class="qt-btn qt-btn-sm qt-btn-ghost" href="{{ url_for('quality_testing.bugs', campaign=cid, round=rid_filter, status=status, q=q, page=cur) }}">关闭</a>
+    </div>
+    <form method="post" action="{{ url_for('quality_testing.bug_update', bid=edit_bug.id) }}">
+      <input type="hidden" name="campaign_id" value="{{ edit_bug.campaign_id or 0 }}">
+      <div class="qt-form-row three">
+        <div class="qt-field"><label>所属任务</label><input class="qt-input" value="{{ edit_bug.campaign_name or '不指定' }}" disabled></div>
+        <div class="qt-field"><label>所属迭代</label>
+          <select class="qt-select" name="round_id">
+            <option value="0">不指定</option>
+            {% for rd in rounds %}<option value="{{ rd.id }}" {{ 'selected' if edit_bug.round_id == rd.id }}>{{ rd.version_no or rd.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="qt-field"><label>状态</label>
+          <select class="qt-select" name="status">{% for s in ['待定位','待修复','已解决'] %}<option {{ 'selected' if edit_bug.status == s }}>{{ s }}</option>{% endfor %}</select>
+        </div>
+      </div>
+      <div class="qt-field"><label>缺陷描述 *</label><textarea class="qt-textarea" name="description" rows="3" required>{{ edit_bug.description }}</textarea></div>
+      <div class="qt-field"><label>禅道链接</label><input class="qt-input" name="zentao_url" value="{{ edit_bug.zentao_url or '' }}" placeholder="http://zentao/..."></div>
+      <div class="qt-form-row three">
+        <div class="qt-field"><label>关联需求</label>
+          <select class="qt-select" name="requirement_id">
+            <option value="0">不指定</option>
+            {% for r in reqs %}<option value="{{ r.id }}" {{ 'selected' if edit_bug.requirement_id == r.id }}>{{ r.code }} {{ r.title }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="qt-field"><label>关联测试点</label>
+          <select class="qt-select" name="test_point_id">
+            <option value="0">不指定</option>
+            {% for p in points %}<option value="{{ p.id }}" data-req="{{ p.requirement_id }}" {{ 'selected' if edit_bug.point_id == p.id }}>{{ p.code }} {{ p.title }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="qt-field"><label>关联用例</label>
+          <select class="qt-select" name="case_id">
+            <option value="0">不指定</option>
+            {% for cs in cases %}<option value="{{ cs.id }}" data-req="{{ cs.requirement_id }}" data-point="{{ cs.point_id }}" {{ 'selected' if edit_bug.case_id == cs.id }}>{{ cs.code }} {{ cs.title }}</option>{% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="qt-help qt-mb">关联迭代 + 用例时，系统会自动联动该用例的执行结果为「不通过」，并把缺陷描述/禅道写回执行记录；切换关联会断开旧执行记录并静音，避免自动重建。</div>
+      <button class="qt-btn qt-btn-primary">保存缺陷</button>
+      <a class="qt-btn qt-btn-ghost" href="{{ url_for('quality_testing.bugs', campaign=cid, round=rid_filter, status=status, q=q, page=cur) }}">取消</a>
+    </form>
+  </div>
+  {% endif %}
+
   <div class="qt-card">
     <h3>＋ 手工登记缺陷</h3>
     <form method="post" action="{{ url_for('quality_testing.bug_new') }}">
       <div class="qt-field"><label>所属任务</label>
-        <select class="qt-select" name="campaign_id">
+        <select class="qt-select" name="campaign_id" onchange="location.href='{{ url_for('quality_testing.bugs') }}?campaign='+this.value">
           <option value="0">不指定</option>
           {% for cm in camps %}<option value="{{ cm.id }}" {{ 'selected' if cid == cm.id|string }}>{{ cm.name }}</option>{% endfor %}
         </select>
       </div>
+      {% if cid %}
+      <div class="qt-form-row three">
+        <div class="qt-field"><label>所属迭代</label>
+          <select class="qt-select" name="round_id"><option value="0">不指定</option>
+            {% for rd in rounds %}<option value="{{ rd.id }}">{{ rd.version_no or rd.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="qt-field"><label>关联需求</label>
+          <select class="qt-select" name="requirement_id"><option value="0">不指定</option>
+            {% for r in reqs %}<option value="{{ r.id }}">{{ r.code }} {{ r.title }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="qt-field"><label>关联测试点</label>
+          <select class="qt-select" name="test_point_id"><option value="0">不指定</option>
+            {% for p in points %}<option value="{{ p.id }}" data-req="{{ p.requirement_id }}">{{ p.code }} {{ p.title }}</option>{% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="qt-field"><label>关联用例</label>
+        <select class="qt-select" name="case_id"><option value="0">不指定</option>
+          {% for cs in cases %}<option value="{{ cs.id }}" data-req="{{ cs.requirement_id }}" data-point="{{ cs.point_id }}">{{ cs.code }} {{ cs.title }}</option>{% endfor %}
+        </select>
+        <div class="qt-help">填写迭代 + 用例时，会自动把该用例执行结果记为「不通过」并联动缺陷描述与禅道链接。</div>
+      </div>
+      {% else %}
+      <div class="qt-note qt-mb">先在上方筛选一个转测任务，才可选择所属迭代、需求、测试点、用例。</div>
+      {% endif %}
       <div class="qt-field"><label>缺陷描述 *</label><textarea class="qt-textarea" name="description" rows="4" required placeholder="现象 / 复现步骤 / 期望结果"></textarea></div>
       <div class="qt-field"><label>禅道链接</label><input class="qt-input" name="zentao_url" placeholder="http://zentao/..."></div>
       <div class="qt-field"><label>初始状态</label>

@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}部门测试 · 用例评审{% endblock %}
+{% block page_title %}部门测试 · 用例评审{% endblock %}
+{% block content %}
+{% include 'qt_nav.html' %}
+<div class="qt-wrap">
+  <div class="qt-small" style="margin-bottom:8px">
+    <a href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='cases') }}" style="color:inherit;text-decoration:none">← 返回 {{ c.name }} / 用例设计</a>
+  </div>
+
+  <div class="qt-head">
+    <div>
+      <h1>{{ case.code }} · {{ case.title }}
+        {% set rv = {'draft':'草稿','reviewing':'评审中','approved':'已通过','rejected':'已打回'}.get(case.review_status, case.review_status or '草稿') %}
+        <span class="qt-tag {{ 't-green' if case.review_status == 'approved' else ('t-amber' if case.review_status == 'reviewing' else ('t-red' if case.review_status == 'rejected' else 't-gray')) }}">{{ rv }}</span>
+      </h1>
+      <p>{{ c.product_code or '未指定产品' }} · {{ c.target_version or '-' }} · {{ case.priority }}优先级 · {{ case.case_type or '未分类' }}{% if case.test_env %} · {{ case.test_env }}{% endif %}</p>
+    </div>
+    <div class="qt-head-actions">
+      {% if can_edit %}<a class="qt-btn" href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='cases') }}#case-{{ case.id }}">编辑用例</a>{% endif %}
+      <a class="qt-btn" href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='cases') }}">返回用例列表</a>
+    </div>
+  </div>
+
+  <div class="qt-grid-2">
+    <div class="qt-card">
+      <h3>用例内容</h3>
+      <table class="qt-table">
+        <tr><th style="width:110px">关联需求</th><td>{{ case.req_code or '-' }} {{ case.req_title or '' }}</td></tr>
+        <tr><th>前置条件</th><td style="white-space:pre-wrap">{{ case.precondition or '-' }}</td></tr>
+        <tr><th>操作步骤</th><td style="white-space:pre-wrap">{{ case.steps or '-' }}</td></tr>
+        <tr><th>预期结果</th><td style="white-space:pre-wrap">{{ case.expected or '-' }}</td></tr>
+      </table>
+    </div>
+
+    <div class="qt-card">
+      <h3>评审人</h3>
+      {% if reviewers %}
+      <table class="qt-table">
+        <thead><tr><th>评审人</th><th>结论</th><th>意见</th><th>时间</th></tr></thead>
+        <tbody>
+        {% for r in reviewers %}
+          <tr>
+            <td>{{ r.display }}</td>
+            <td>
+              {% set d = {'pending':'待评审','approved':'通过','rejected':'打回'}.get(r.decision, r.decision) %}
+              <span class="qt-tag {{ 't-gray' if r.decision == 'pending' else ('t-green' if r.decision == 'approved' else 't-red') }}">{{ d }}</span>
+            </td>
+            <td class="qt-small">{{ r.remark or '-' }}</td>
+            <td class="qt-small qt-muted">{{ r.reviewed_at or '-' }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p class="qt-muted">还没有评审人，提交评审时可多选。</p>
+      {% endif %}
+
+      {% if can_edit and (not reviewers or case.review_status in ('draft','rejected') or is_admin) %}
+      <div class="qt-mt">
+        <form method="post" action="{{ url_for('quality_testing.case_review', cid=c.id, case_id=case.id) }}">
+          <input type="hidden" name="action" value="submit">
+          <div class="qt-field"><label>{{ '重新指定评审人' if reviewers else '选择评审人（可多选，会签）' }}</label>
+            <div class="qt-check-grid" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;max-height:180px;overflow:auto;border:1px solid var(--line,#e5e7eb);border-radius:8px;padding:8px">
+              {% for u in users %}
+              <label class="qt-small" style="display:flex;align-items:center;gap:6px">
+                <input type="checkbox" name="reviewers" value="{{ u.username }}"
+                  {{ 'checked' if reviewers|selectattr('reviewer','equalto',u.username)|list }}>
+                {{ u.display_name or u.username }}{% if u.department %}<span class="qt-muted">（{{ u.department }}）</span>{% endif %}
+              </label>
+              {% endfor %}
+            </div>
+          </div>
+          <div class="qt-field"><label>提交说明</label><input class="qt-input" name="remark" placeholder="可选，例如：请重点看异常分支"></div>
+          <button class="qt-btn qt-btn-primary">提交 / 重新发起会签</button>
+        </form>
+      </div>
+      {% endif %}
+
+      {% if my_row %}
+      <div class="qt-mt" style="border-top:1px solid var(--line,#e5e7eb);padding-top:12px">
+        <h4>我的评审意见</h4>
+        <form method="post" action="{{ url_for('quality_testing.case_review', cid=c.id, case_id=case.id) }}" class="qt-inline">
+          <input class="qt-input" name="remark" placeholder="通过/打回原因，打回时必填" style="flex:1;min-width:180px">
+          <button class="qt-btn qt-btn-primary" name="action" value="approve">通过</button>
+          <button class="qt-btn qt-btn-danger" name="action" value="reject" onclick="return confirm('确认打回这条用例？')">打回</button>
+        </form>
+        <p class="qt-small qt-muted">全部评审人通过后用例才定稿；任一人打回即退回修改。</p>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="qt-card qt-mt">
+    <h3>评审记录</h3>
+    {% if logs %}
+    <table class="qt-table">
+      <thead><tr><th style="width:140px">时间</th><th style="width:90px">动作</th><th style="width:120px">操作人</th><th>说明</th></tr></thead>
+      <tbody>
+      {% for x in logs %}
+        <tr>
+          <td class="qt-small qt-muted">{{ x.created_at }}</td>
+          <td><span class="qt-tag {{ 't-green' if x.action == 'approve' else ('t-red' if x.action == 'reject' else 't-blue') }}">{{ {'submit':'提交评审','approve':'通过','reject':'打回'}.get(x.action, x.action) }}</span></td>
+          <td>{{ x.display }}</td>
+          <td class="qt-small">{{ x.remark or '-' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="qt-muted">暂无评审记录。</p>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

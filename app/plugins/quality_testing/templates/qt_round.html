@@ -232,6 +232,82 @@
   </div>
 
   <div class="qt-card">
+    <div class="qt-card-hd">
+      <h3>本迭代用例范围</h3>
+      <span class="qt-sub">{{ cases_all|length }} 条用例 · 勾选后可批量移出；移出只影响所选用例，所属需求保留</span>
+    </div>
+    {% if cases_all %}
+    {% if can_edit %}
+    <form id="scope-out-form" method="post" action="{{ url_for('quality_testing.round_cases_bulk', rid=r.id) }}">
+      <input type="hidden" name="mode" value="exclude">
+      <div class="qt-bulkbar">
+        <label class="qt-check"><input type="checkbox" class="qt-chk" onclick="document.querySelectorAll('.chk-scope-out').forEach(c=>c.checked=this.checked)"> 全选</label>
+        <button class="qt-btn qt-btn-sm qt-btn-danger" onclick="return confirm('把勾选的用例移出本迭代？所属需求仍保留在测试范围。')">移出所选用例</button>
+      </div>
+    {% endif %}
+    <div class="qt-table-wrap qt-scroll" style="max-height:440px">
+      <table class="qt-table">
+        <thead><tr>{% if can_edit %}<th style="width:28px"></th>{% endif %}<th style="width:170px">用例</th><th>需求</th><th>测试点</th><th style="width:80px">结果</th><th style="width:64px"></th></tr></thead>
+        <tbody>
+        {% for cs in cases_all %}
+          <tr data-search="{{ (cs.code or '') ~ ' ' ~ (cs.title or '') ~ ' ' ~ (cs.req_code or '') ~ ' ' ~ (cs.point_title or '') }}">
+            {% if can_edit %}<td><input type="checkbox" class="qt-chk chk-scope-out" name="ids" value="{{ cs.id }}" form="scope-out-form"></td>{% endif %}
+            <td><div class="qt-strong"><span class="qt-mono">{{ cs.code }}</span> {{ cs.title }}</div><div class="qt-small qt-muted">{{ cs.priority }}{% if cs.test_env %} · {{ cs.test_env }}{% endif %}</div></td>
+            <td class="qt-small">{{ cs.req_code or '-' }}<div class="qt-muted">{{ (cs.req_title or '')[:24] }}</div></td>
+            <td class="qt-small">{{ cs.point_code or '-' }}<div class="qt-muted">{{ (cs.point_title or '')[:24] }}</div></td>
+            <td><span class="res-{{ cs.result }}">{{ {'pass':'通过','fail':'不通过','blocked':'阻塞','notrun':'未执行'}[cs.result] }}</span></td>
+            <td class="qt-right">
+              {% if can_edit %}
+              <button class="qt-btn qt-btn-sm qt-btn-danger" formaction="{{ url_for('quality_testing.case_toggle', rid=r.id, case_id=cs.id) }}" name="mode" value="exclude"
+                      formmethod="post" onclick="return confirm('把这条用例移出本迭代？')">移出</button>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if can_edit %}</form>{% endif %}
+    {% else %}<div class="qt-empty">本迭代还没有用例。可在下方从用例库增补，或先到任务页维护需求/测试点/用例。</div>{% endif %}
+  </div>
+
+  <div class="qt-card">
+    <div class="qt-card-hd">
+      <h3>从用例库增补</h3>
+      <span class="qt-sub">任务内尚未进入本迭代的用例 {{ addable_cases|length }} 条</span>
+    </div>
+    {% if addable_cases %}
+    {% if can_edit %}
+    <form id="scope-in-form" method="post" action="{{ url_for('quality_testing.round_cases_bulk', rid=r.id) }}">
+      <input type="hidden" name="mode" value="include">
+      <div class="qt-bulkbar">
+        <label class="qt-check"><input type="checkbox" class="qt-chk" onclick="document.querySelectorAll('.chk-scope-in').forEach(c=>c.checked=this.checked)"> 全选</label>
+        <input class="qt-input" id="add-case-filter" placeholder="过滤编号 / 标题 / 需求 / 测试点" style="max-width:300px"
+               onkeyup="var v=this.value.toLowerCase();document.querySelectorAll('#add-case-table tbody tr').forEach(function(tr){tr.style.display=(tr.dataset.search||'').toLowerCase().indexOf(v)>=0?'':'none'})">
+        <button class="qt-btn qt-btn-sm qt-btn-primary" onclick="return confirm('把勾选的用例增补到本迭代？')">加入所选</button>
+      </div>
+    {% endif %}
+    <div class="qt-table-wrap qt-scroll" style="max-height:360px">
+      <table class="qt-table" id="add-case-table">
+        <thead><tr>{% if can_edit %}<th style="width:28px"></th>{% endif %}<th style="width:170px">用例</th><th>需求</th><th>测试点</th><th style="width:64px">优先级</th></tr></thead>
+        <tbody>
+        {% for cs in addable_cases %}
+          <tr data-search="{{ (cs.code or '') ~ ' ' ~ (cs.title or '') ~ ' ' ~ (cs.req_code or '') ~ ' ' ~ (cs.point_title or '') }}">
+            {% if can_edit %}<td><input type="checkbox" class="qt-chk chk-scope-in" name="ids" value="{{ cs.id }}" form="scope-in-form"></td>{% endif %}
+            <td><div class="qt-strong"><span class="qt-mono">{{ cs.code }}</span> {{ cs.title }}</div><div class="qt-small qt-muted">{{ cs.case_type }}{% if cs.test_env %} · {{ cs.test_env }}{% endif %}</div></td>
+            <td class="qt-small">{{ cs.req_code or '-' }}<div class="qt-muted">{{ (cs.req_title or '')[:24] }}</div></td>
+            <td class="qt-small">{{ cs.point_code or '-' }}<div class="qt-muted">{{ (cs.point_title or '')[:24] }}</div></td>
+            <td class="qt-small">{{ cs.priority }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if can_edit %}</form>{% endif %}
+    {% else %}<div class="qt-help">任务内所有用例都已进入本迭代范围。</div>{% endif %}
+  </div>
+
+  <div class="qt-card">
     <h3>手工增补需求</h3>
     <div class="qt-help qt-mb">转测单没覆盖到、但本迭代需要顺带验证的需求，在这里单条加入（来源标记为手工增补）。</div>
     <div class="qt-table-wrap qt-scroll" style="max-height:320px">
@@ -260,12 +336,20 @@
       <div class="qt-inline">
         <span class="qt-small qt-muted">共 {{ cases|length }} 条（当前筛选）</span>
         {% if can_edit %}
+        <form id="exec-selected" method="post" action="{{ url_for('quality_testing.exec_bulk', rid=r.id) }}" style="display:inline"
+              onsubmit="return confirm('把勾选的用例批量标记为所选结果？已有结果会被覆盖。')">
+          <select class="qt-select" name="result" style="width:auto;display:inline-block">
+            <option value="pass">通过</option><option value="blocked">阻塞</option><option value="notrun">未执行</option>
+          </select>
+          <button class="qt-btn qt-btn-sm">批量标记所选</button>
+        </form>
         <form method="post" action="{{ url_for('quality_testing.exec_bulk', rid=r.id) }}" style="display:inline"
-              onsubmit="return confirm('把当前范围内的全部用例标记为该结果？已有结果会被覆盖。')">
+              onsubmit="return confirm('把当前筛选下的全部用例标记为该结果？已有结果会被覆盖。')">
+          <input type="hidden" name="all" value="1">
           <select class="qt-select" name="result" style="width:auto;display:inline-block">
             <option value="pass">全部通过</option><option value="blocked">全部阻塞</option><option value="notrun">全部清空为未执行</option>
           </select>
-          <button class="qt-btn qt-btn-sm">批量</button>
+          <button class="qt-btn qt-btn-sm qt-btn-ghost">按筛选全部标记</button>
         </form>
         {% endif %}
       </div>
@@ -278,21 +362,38 @@
         {% for k, v in [('pass','通过'),('fail','不通过'),('blocked','阻塞'),('notrun','未执行')] %}
         <option value="{{ k }}" {{ 'selected' if result_filter == k }}>{{ v }}</option>{% endfor %}
       </select>
-      <select class="qt-select" name="req" style="max-width:260px">
+      <select class="qt-select" name="req" style="max-width:220px">
         <option value="">全部需求</option>
         {% for req in scope_reqs %}<option value="{{ req.id }}" {{ 'selected' if req_filter == req.id|string }}>{{ req.code }} {{ req.title }}</option>{% endfor %}
       </select>
+      <select class="qt-select" name="point" style="max-width:200px">
+        <option value="">全部测试点</option>
+        {% for p in points %}<option value="{{ p.id }}" {{ 'selected' if point_filter == p.id|string }}>{{ p.code }} {{ p.title }}</option>{% endfor %}
+      </select>
+      <select class="qt-select" name="priority" style="max-width:100px">
+        <option value="">优先级</option>
+        {% for x in filter_options.priorities %}<option value="{{ x }}" {{ 'selected' if priority_filter == x }}>{{ x }}</option>{% endfor %}
+      </select>
+      <select class="qt-select" name="case_type" style="max-width:120px">
+        <option value="">用例类型</option>
+        {% for x in filter_options.types %}<option value="{{ x }}" {{ 'selected' if type_filter == x }}>{{ x }}</option>{% endfor %}
+      </select>
+      <select class="qt-select" name="test_env" style="max-width:120px">
+        <option value="">测试环境</option>
+        {% for x in filter_options.envs %}<option value="{{ x }}" {{ 'selected' if env_filter == x }}>{{ x }}</option>{% endfor %}
+      </select>
       <button class="qt-btn">筛选</button>
-      {% if q or result_filter or req_filter %}<a class="qt-btn qt-btn-ghost" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='exec') }}">清空</a>{% endif %}
+      {% if q or result_filter or req_filter or point_filter or priority_filter or type_filter or env_filter %}<a class="qt-btn qt-btn-ghost" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='exec') }}">清空</a>{% endif %}
     </form>
 
     {% if cases %}
     <div class="qt-table-wrap">
       <table class="qt-table">
-        <thead><tr><th style="width:190px">用例</th><th>需求</th><th style="width:120px">结果</th><th style="width:210px">实际结果 / 缺陷</th><th style="width:120px">执行人 / 日期</th><th style="width:150px">附件</th><th></th></tr></thead>
+        <thead><tr>{% if can_edit %}<th style="width:28px"><input type="checkbox" class="qt-chk" onclick="document.querySelectorAll('.chk-exec').forEach(c=>c.checked=this.checked)"></th>{% endif %}<th style="width:190px">用例</th><th>需求</th><th style="width:120px">结果</th><th style="width:210px">实际结果 / 缺陷</th><th style="width:120px">执行人 / 日期</th><th style="width:150px">附件</th><th></th></tr></thead>
         <tbody>
         {% for cs in cases %}
           <tr data-case="{{ cs.id }}">
+            {% if can_edit %}<td><input type="checkbox" class="qt-chk chk-exec" name="ids" value="{{ cs.id }}" form="exec-selected"></td>{% endif %}
             <td><div class="qt-strong"><span class="qt-mono">{{ cs.code }}</span> {{ cs.title }}</div>
               <div class="qt-small qt-muted">{{ cs.priority }}{% if cs.test_env %} · {{ cs.test_env }}{% endif %}{% if cs.review_status != 'approved' %} · <span class="qt-tag t-gray">未评审</span>{% endif %}</div></td>
             <td class="qt-small">{{ cs.req_code or '-' }}<div class="qt-muted">{{ (cs.req_title or '')[:18] }}</div></td>

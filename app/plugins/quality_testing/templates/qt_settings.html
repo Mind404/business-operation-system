@@ -72,11 +72,22 @@
         跨插件读取的是 <code>dt_batches</code> / <code>dt_items</code>，本插件按迭代自动派生，不再人工建批次。
       </div>
       <div class="qt-divider"></div>
+      <h3>部门测试数据包</h3>
+      <div class="qt-help" style="line-height:1.9">
+        导出 <code>quality_testing.db</code> + <code>quality_testing_uploads/</code>，用于单插件留档或迁移。<br>
+        平台全量备份与启动自动备份在 <a href="/admin/backup" target="_blank">平台管理 → 数据备份</a>。
+      </div>
+      {% if qt_admin %}
+      <a class="qt-btn" href="{{ url_for('quality_testing.settings_export') }}">导出部门测试数据包 zip</a>
+      {% else %}
+      <span class="qt-btn disabled" title="仅测试管理员可导出">导出部门测试数据包 zip</span>
+      {% endif %}
+      <div class="qt-divider"></div>
       <h3>备份范围</h3>
       <div class="qt-help" style="line-height:1.9">
         数据：<code>app/data/quality_testing.db</code><br>
-        附件：<code>app/data/quality_testing_uploads/</code>（执行截图、日志）<br>
-        平台备份默认只打包 <code>data/*.db</code>，附件目录需要连同 <code>data</code> 一起手工备份。
+        附件：<code>app/data/quality_testing_uploads/</code>（执行截图、日志、产物）<br>
+        平台备份已包含 <code>data/*.db</code>；若需连附件一起归档，请使用上方「部门测试数据包」或平台整目录备份。
       </div>
     </div>
 
@@ -88,6 +99,37 @@
         <b>版本规划</b>：迭代完成即把批次置「测试完成」，发布门禁据此放行。<br>
         <b>批次投影</b>：每个迭代对应一条 <code>dt_batches</code>，明细按需求聚合到 <code>dt_items</code>。<br>
         <b>数据开放</b>：<code>/quality_testing/__openapi/datasets</code> 与 <code>/__openapi/rows</code>，8 张表只读。
+      </div>
+    </div>
+  </div>
+
+  <div class="qt-card">
+    <div class="qt-card-hd">
+      <h3>标准模板与系统白皮书</h3>
+      <span class="qt-sub">恢复旧版设置页的模板下载与白皮书入口</span>
+    </div>
+    <div class="qt-grid qt-grid-2">
+      <div>
+        <h3 style="font-size:14px">导入模板</h3>
+        <table class="qt-table">
+          <thead><tr><th>模板</th><th>用途与导入入口</th><th style="width:64px">下载</th></tr></thead>
+          <tbody>
+            <tr><td>需求导入模板</td><td class="qt-small">任务页 → 需求 → 导入需求</td><td><a href="{{ url_for('quality_testing.template', kind='requirements') }}">下载</a></td></tr>
+            <tr><td>测试点导入模板</td><td class="qt-small">任务页 → 测试点 → 导入测试点</td><td><a href="{{ url_for('quality_testing.template', kind='test-points') }}">下载</a></td></tr>
+            <tr><td>需求与测试点合并模板</td><td class="qt-small">任务页 → 需求/测试点 → 合并导入</td><td><a href="{{ url_for('quality_testing.template', kind='req-points') }}">下载</a></td></tr>
+            <tr><td>用例导入模板</td><td class="qt-small">任务页 → 用例 → 导入用例</td><td><a href="{{ url_for('quality_testing.template', kind='test-cases') }}">下载</a></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div>
+        <h3 style="font-size:14px">版本测试系统白皮书</h3>
+        <div class="qt-help" style="line-height:1.9">
+          旧版 Gitee 系统的完整白皮书已随插件打包，支持离线打开与下载；内容包含流程、角色、数据模型与操作说明。
+        </div>
+        <div class="qt-inline qt-mt">
+          <a class="qt-btn qt-btn-primary" href="{{ url_for('quality_testing.whitepaper') }}" target="_blank">打开白皮书</a>
+          <a class="qt-btn" href="{{ url_for('quality_testing.whitepaper_download') }}">下载 HTML</a>
+        </div>
       </div>
     </div>
   </div>

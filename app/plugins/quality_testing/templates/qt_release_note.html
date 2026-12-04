@@ -29,17 +29,25 @@
 </table>
 
 <h2>二、版本概述</h2>
-<p style="white-space:pre-wrap">{{ form.overview or ('本次发布包含需求 %d 条，修复缺陷 %d 条，遗留缺陷 %d 条。'|format(reqs|length, fixed|length, opened|length)) }}</p>
+<p style="white-space:pre-wrap">{{ form.overview or ('本次发布包含新增需求 %d 条、优化项 %d 条，修复缺陷 %d 条，遗留缺陷 %d 条。'|format(new_reqs|length, opt_reqs|length, fixed|length, opened|length)) }}</p>
 
-<h2>三、新增与变更</h2>
+<h2>三、新增功能</h2>
 <table class="data">
   <tr><th>需求编号</th><th>需求标题</th><th>类型/来源</th><th>模块</th></tr>
-  {% for r in reqs %}
+  {% for r in new_reqs %}
   <tr><td>{{ r.code }}</td><td>{{ r.title }}</td><td>{{ r.req_type or r.source or '-' }}</td><td>{{ r.module or '-' }}</td></tr>
-  {% else %}<tr><td colspan="4" class="muted">无</td></tr>{% endfor %}
+  {% else %}<tr><td colspan="4" class="muted">本版无新增功能</td></tr>{% endfor %}
 </table>
 
-<h2>四、问题修复</h2>
+<h2>四、优化项</h2>
+<table class="data">
+  <tr><th>需求编号</th><th>需求标题</th><th>来源</th><th>模块</th></tr>
+  {% for r in opt_reqs %}
+  <tr><td>{{ r.code }}</td><td>{{ r.title }}</td><td>{{ r.source or '-' }}</td><td>{{ r.module or '-' }}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">本版无优化项</td></tr>{% endfor %}
+</table>
+
+<h2>五、问题修复</h2>
 <table class="data">
   <tr><th>缺陷编号</th><th>缺陷描述</th><th>状态</th><th>来源版本</th></tr>
   {% for d in fixed %}
@@ -47,21 +55,35 @@
   {% else %}<tr><td colspan="4" class="muted">无</td></tr>{% endfor %}
 </table>
 
-<h2>五、兼容性说明</h2>
+<h2>六、兼容性说明</h2>
 <p style="white-space:pre-wrap">{{ form.incompatibles or '未填写特殊兼容性限制。' }}</p>
 
-<h2>六、升级说明</h2>
+<h2>七、升级说明</h2>
 <p style="white-space:pre-wrap">{{ form.upgrade_notes or '无' }}</p>
 
-<h2>七、版本获取与技术支持</h2>
+<h2>八、版本获取</h2>
+<table>
+  <tr><th>发布版本</th><td>{{ (release or {}).version_no or c.target_version or '-' }}</td><th>测试结论</th><td>{{ (release or {}).conclusion or '-' }}</td></tr>
+  <tr><th>获取方式</th><td colspan="3">通过部门测试任务「输出物 / 发布产物」下载本版本发布说明、总体报告及执行附件；软件包由版本规划与交付流程统一入库。</td></tr>
+</table>
+
+<h2>九、技术支持</h2>
 <p style="white-space:pre-wrap">{{ form.support_info or '无' }}</p>
 
-<h2>八、已知问题</h2>
+<h2>十、已知问题</h2>
 <table class="data">
   <tr><th>缺陷编号</th><th>缺陷描述</th><th>状态</th><th>来源版本</th></tr>
   {% for d in opened %}
   <tr><td>BUG-{{ '%04d'|format(d.id) }}</td><td>{{ d.description }}</td><td>{{ d.status }}</td><td>{{ d.version_no or '-' }}</td></tr>
   {% else %}<tr><td colspan="4" class="muted">无遗留缺陷</td></tr>{% endfor %}
+</table>
+
+<h2>附录：发布记录</h2>
+<table class="data">
+  <tr><th>版本号</th><th>迭代</th><th>发布日期</th><th>测试结论</th></tr>
+  {% for r in (release_history or []) %}
+  <tr><td>{{ r.version_no or '-' }}</td><td>{{ r.name or '-' }}</td><td>{{ r.end_date or '-' }}</td><td>{{ r.conclusion or '-' }}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">暂无历史发布记录</td></tr>{% endfor %}
 </table>
 
 <p class="foot">本说明由「部门测试」按当前任务数据生成；版本号、需求、缺陷与测试结论自动汇总，概述与升级说明由发布人填写。</p>

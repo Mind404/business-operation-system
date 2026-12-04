@@ -8,8 +8,9 @@
   - 四步标准流程：需求文档 → 转测单 → 用例执行 → 测试报告（解析回填）。
 
 v17.4 起补齐独立项目的测试产物归档、追溯矩阵、批量维护、彻底删除/回收站、执行附件多文件与删除、
-五类分析报表、Word 报告导出、使用反馈。仍不移植：发布说明生成、白皮书、定时备份调度、多机部署
-（发布说明与备份由平台版本规划/数据备份承担）。
+五类分析报表、Word 报告导出、使用反馈。v17.4.3 起恢复旧系统版本发布说明、总体报告自动归档、
+用例多人会签、测试资产全局维护与跨任务追溯，并补回白皮书、标准模板下载与部门测试数据包导出。
+仍不移植：定时备份调度、多机部署；账号与平台全量备份由平台承接。
 """
 from .routes import blueprint
 
@@ -19,7 +20,7 @@ manifest = {
     'icon': '🧪',
     'group': '业务插件',
     'core': False,
-    'version': '17.4.2.0',
+    'version': '17.4.3.0',
     'min_role': 'user',
     'description': ('部门测试管理：转测任务 → 迭代版本 → 测试范围 → 用例执行 → 报告解析回填 → 结论写回。'
                     '含需求池、测试点、用例库、缺陷库、质量分析与平台批次投影'),
@@ -32,6 +33,7 @@ manifest = {
         'qt_iter_reqs', 'qt_iter_cases', 'qt_iter_exclusions', 'qt_executions', 'qt_exec_attachments',
         'qt_transfers', 'qt_reports', 'qt_defects', 'qt_defect_mutes', 'qt_members', 'qt_settings', 'qt_migrations',
         'qt_case_reviewers', 'qt_case_review_logs', 'qt_artifacts', 'qt_feedbacks',
+        'qt_release_note_drafts',
     ],
     'menu': [
         {'name': '概览', 'endpoint': 'quality_testing.index', 'icon': '🏠'},
