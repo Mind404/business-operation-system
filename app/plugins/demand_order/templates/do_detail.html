@@ -352,7 +352,7 @@
         <div class="loop-check {{ 'ok' if lv['released'] and not lv['missing_version'] else ('wait' if lv['included'] else 'warn') }}">
           <span class="loop-check-label">版本规划</span>
           <b>{% if lv['missing_version'] %}版本记录缺失{% elif lv['included'] %}{{ lv['version_no'] }}{% else %}未纳入版本{% endif %}</b>
-          <small>{% if lv['missing_version'] %}需求填了版本号，但版本库里查不到{% elif lv['included'] %}{{ lv['status'] }}{% if lv['release_status'] %} · 发布评审{{ lv['release_status'] }}{% endif %}{% elif lv['pool_state'] %}需求池{{ lv['pool_state'] }}{% else %}未进入版本规划需求池{% endif %}</small>
+          <small>{% if lv['missing_version'] %}需求填了版本号，但版本库里查不到{% elif lv['included'] %}{{ lv['status'] }}{% if lv['release_status'] and lv['release_status'] != lv['status'] %} · 发布{{ lv['release_status'] }}{% endif %}{% elif lv['pool_state'] %}需求池{{ lv['pool_state'] }}{% else %}未进入版本规划需求池{% endif %}</small>
         </div>
         <div class="loop-check {{ 'ok' if lw['all_done'] else ('wait' if lw['has_tasks'] else 'warn') }}">
           <span class="loop-check-label">WBS 开发</span>
@@ -392,7 +392,7 @@
         <div><span>版本号</span><b class="do-no">{{ lv['version_no'] }}</b></div>
         <div><span>产品</span><b>{{ lv['product_code'] or '—' }}</b></div>
         <div><span>版本状态</span><b><span class="loop-state {{ 'ok' if lv['released'] else 'wait' }}">{{ lv['status'] }}</span></b></div>
-        <div><span>发布评审</span><b>{{ lv['release_status'] or '未提交' }}</b></div>
+        <div><span>发布状态</span><b>{{ lv['release_status'] or '未提交' }}</b></div>
         <div><span>版本负责人</span><b>{{ lv['owner'] or '—' }}</b></div>
         <div><span>冻结日期</span><b>{{ lv['freeze_date'] or '—' }}</b></div>
         <div><span>计划发布</span><b>{{ lv['release_date'] or '—' }}</b></div>
