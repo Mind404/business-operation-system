@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>{{ form.report_title or (r.version_no or r.name) ~ ' 测试报告' }}</title>
+<style>
+  body{font-family:"Microsoft YaHei","PingFang SC","SimSun",sans-serif;max-width:980px;margin:32px auto;padding:0 28px;color:#222;line-height:1.8;font-size:15px}
+  h1{text-align:center;font-size:26px;margin:0 0 6px;letter-spacing:1px}
+  .sub{text-align:center;color:#666;font-size:14px;margin-bottom:30px}
+  h2{font-size:19px;border-left:4px solid #1f5fbf;padding-left:10px;margin:32px 0 14px}
+  table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.7;margin:10px 0}
+  th,td{border:1px solid #999;padding:8px 12px;text-align:left;vertical-align:middle}
+  th{background:#eef2f8;font-weight:600}
+  .kv td:first-child{background:#f7f8fa;font-weight:600;width:22%}
+  .pass{color:#1a7f37;font-weight:600}.fail{color:#c0392b;font-weight:600}.blocked{color:#b26a00;font-weight:600}
+  .detail th,.detail td{padding:6px 10px;font-size:13px;line-height:1.6}
+  .sign{display:flex;justify-content:space-between;margin-top:44px;width:100%}
+  .sign div{flex:1}.sign div:first-child{text-align:left}.sign div:nth-child(2){text-align:center}.sign div:last-child{text-align:right}
+  .foot{margin-top:44px;color:#888;font-size:13px;text-align:center}
+  @media print{body{margin:0;max-width:none;padding:0 12mm}.no-print{display:none}}
+</style>
+</head>
+<body>
+<h1>{{ form.report_title or ((r.version_no or r.name) ~ ' 测试报告') }}</h1>
+<p class="sub">报告日期：{{ generated_at[:10] }}</p>
+
+<h2>一、基本信息</h2>
+<table class="kv">
+  <tr><td>产品名称</td><td>{{ form.product_name or c.product_code or '-' }}</td></tr>
+  <tr><td>所属任务</td><td>{{ c.name }}</td></tr>
+  <tr><td>迭代版本</td><td>{{ r.version_no or r.name }}</td></tr>
+  <tr><td>迭代周期</td><td>{{ r.start_date or '—' }} ~ {{ r.end_date or '—' }}</td></tr>
+  <tr><td>软件版本 / 硬件型号</td><td>{{ order.software_version or r.version_no or '-' }} / {{ order.hw_sn or '-' }}</td></tr>
+  <tr><td>测试环境</td><td>{{ form.env_desc or '-' }}</td></tr>
+</table>
+
+<h2>二、测试范围</h2>
+<table class="kv">
+  <tr><td>新增设计</td><td>{{ order.new_features or '无' }}</td></tr>
+  <tr><td>回归缺陷</td><td>{{ order.regression_defects or '无' }}</td></tr>
+  <tr><td>基线功能</td><td>{{ order.basic_features or '无' }}</td></tr>
+  <tr><td>重点关注</td><td>{{ order.focus_points or '无' }}</td></tr>
+</table>
+
+<h2>三、用例执行明细</h2>
+<table class="detail">
+  <tr><th>用例编号</th><th>用例标题</th><th>关联需求</th><th>优先级</th><th>测试结果</th><th>执行人</th><th>执行日期</th><th>实际结果</th></tr>
+  {% for row in detail_rows %}
+  <tr>
+    <td>{{ row.code }}</td><td>{{ row.title }}</td><td>{{ row.req_code }}</td><td>{{ row.priority }}</td>
+    <td class="{{ row.result if row.result in ('pass','fail','blocked') else '' }}">{{ row.result_label }}</td>
+    <td>{{ row.executor }}</td><td>{{ row.exec_date }}</td><td>{{ row.actual or '—' }}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="8" style="text-align:center;color:#888">无</td></tr>
+  {% endfor %}
+</table>
+
+<h2>四、执行结果统计</h2>
+<table>
+  <tr><th>执行总数</th><th>通过</th><th>不通过</th><th>阻塞</th><th>未执行</th><th>执行率</th><th>通过率</th></tr>
+  <tr><td>{{ stats.executed }}</td><td class="pass">{{ stats.pass }}</td><td class="fail">{{ stats.fail }}</td>
+      <td class="blocked">{{ stats.blocked }}</td><td>{{ stats.notrun }}</td><td>{{ stats.progress }}%</td><td>{{ stats.rate }}%</td></tr>
+</table>
+
+<h2>五、缺陷清单（{{ defects|length }} 项）</h2>
+<table>
+  <tr><th style="width:12%">缺陷编号</th><th style="width:58%">缺陷描述</th><th style="width:10%">状态</th><th style="width:20%">登记人</th></tr>
+  {% for d in defects %}
+  <tr><td>BUG-{{ '%04d'|format(d.id) }}</td><td>{{ d.description }}</td><td>{{ d.status }}</td><td>{{ d.created_by }}</td></tr>
+  {% else %}
+  <tr><td colspan="4" style="text-align:center;color:#888">无</td></tr>
+  {% endfor %}
+</table>
+
+<h2>六、测试结论</h2>
+<table class="kv">
+  <tr><td>测试结论</td><td>{{ form.conclusion or r.conclusion or '未填写' }}</td></tr>
+  <tr><td>风险与建议</td><td>{{ form.risks or '无' }}</td></tr>
+  <tr><td>备注</td><td>{{ form.remark or '无' }}</td></tr>
+</table>
+
+<div class="sign">
+  <div>编写人：{{ form.writer or '-' }}</div>
+  <div>审核人：{{ form.reviewer or '-' }}</div>
+  <div>批准人：{{ form.approver or '-' }}</div>
+</div>
+<p class="foot">本报告由「部门测试」按模板自动生成（{{ generated_at }}），统计数据截至生成时刻。</p>
+</body>
+</html>

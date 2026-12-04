@@ -54,6 +54,7 @@ TABLES = [
         status TEXT DEFAULT '准备中',
         conclusion TEXT DEFAULT '',
         report_url TEXT DEFAULT '',
+        report_form TEXT DEFAULT '',
         created_by TEXT DEFAULT '',
         created_at TEXT,
         completed_by TEXT DEFAULT '',
@@ -363,11 +364,12 @@ def ensure():
                     pass
     # 已完成迭代冻结用例集：完成后新增用例不得倒灌进历史迭代
     have = {r[1] for r in con.execute('PRAGMA table_info(%s)' % _T['qt_rounds'])}
-    if 'case_snapshot' not in have:
-        try:
-            con.execute('ALTER TABLE %s ADD COLUMN case_snapshot TEXT DEFAULT ""' % _T['qt_rounds'])
-        except Exception:
-            pass
+    for name, ddl in (('case_snapshot', 'TEXT DEFAULT ""'), ('report_form', 'TEXT DEFAULT ""')):
+        if name not in have:
+            try:
+                con.execute('ALTER TABLE %s ADD COLUMN %s %s' % (_T['qt_rounds'], name, ddl))
+            except Exception:
+                pass
     con.commit()
     return _T
 

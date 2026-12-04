@@ -3,6 +3,7 @@
 {% block page_title %}部门测试 · 迭代{% endblock %}
 {% block content %}
 {% include 'qt_nav.html' %}
+{% set vfiles = artifacts|selectattr('category','equalto','发布版本包')|list %}
 <div class="qt-wrap">
   <div class="qt-small" style="margin-bottom:8px"><a href="{{ url_for('quality_testing.campaign_detail', cid=c.id) }}" style="color:inherit;text-decoration:none">← 返回任务工作台</a></div>
 
@@ -17,7 +18,7 @@
     </div>
     <div class="qt-head-actions">
       <a class="qt-btn" href="{{ url_for('quality_testing.export_executions', rid=r.id) }}">导出执行结果</a>
-      <a class="qt-btn" href="{{ url_for('quality_testing.round_report_docx', rid=r.id) }}">导出 Word 报告</a>
+      <a class="qt-btn" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='reports') }}">测试报告</a>
       {% if can_reopen %}
       <form method="post" action="{{ url_for('quality_testing.round_status', rid=r.id) }}" style="display:inline"
             onsubmit="return confirm('重新打开后批次会回到测试中，可以补测或改结论；完成后需再次点击「完成迭代」。')">
@@ -27,9 +28,9 @@
       {% endif %}
       {% if can_edit and r.status not in ('已完成','已归档') %}
       <form method="post" action="{{ url_for('quality_testing.round_status', rid=r.id) }}" style="display:inline"
-            onsubmit="return confirm('完成前请确认所有用例都有结论。完成后会写回需求状态与平台批次，不能自动回退。')">
+            onsubmit="return confirm('完成转测前请确认所有用例都有结论，并已在「测试报告」页补齐软件包与转测材料。完成后会写回需求状态与平台批次，不能自动回退。')">
         <input type="hidden" name="status" value="已完成">
-        <button class="qt-btn qt-btn-green" {{ 'disabled' if stats.notrun }} title="{{ '还有 ' ~ stats.notrun ~ ' 条用例未执行' if stats.notrun else '全部用例已执行' }}">完成迭代</button>
+        <button class="qt-btn qt-btn-green" {{ 'disabled' if stats.notrun }} title="{{ '还有 ' ~ stats.notrun ~ ' 条用例未执行' if stats.notrun else '全部用例已执行' }}">完成转测</button>
       </form>
       {% endif %}
       {% if can_edit %}
@@ -51,7 +52,7 @@
   </div>
 
   <div class="qt-steps">
-    <a class="{{ 'on' if tab == 'order' }}" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='order') }}"><b>1</b><span>转测单</span><em>{{ '已填写' if order else '待填写' }}</em></a>
+    <a class="{{ 'on' if tab == 'order' }}" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='order') }}"><b>1</b><span>转测单</span><em>{{ '已填写' if order else '待填写' }} · 软件包 {{ vfiles|length }}</em></a>
     <a class="{{ 'on' if tab == 'scope' }}" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='scope') }}"><b>2</b><span>测试范围</span><em>{{ stats.reqs }} 项需求 · {{ stats.points }} 个测试点</em></a>
     <a class="{{ 'on' if tab == 'exec' }}" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='exec') }}"><b>3</b><span>用例执行</span><em>{{ stats.executed }}/{{ stats.case_total }} 已执行</em></a>
     <a class="{{ 'on' if tab == 'reports' }}" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='reports') }}"><b>4</b><span>测试报告</span><em>{{ reports|length }} 份报告</em></a>
@@ -66,6 +67,43 @@
   </div>
 
   {% if tab == 'order' %}
+  <div class="qt-card" style="margin-bottom:12px">
+    <div class="qt-card-hd">
+      <h3>软件版本文件 <span class="qt-tag t-blue">{{ vfiles|length }}</span></h3>
+      <span class="qt-sub">转测时把被测软件包放这里，测试、复测和归档都从这里取</span>
+    </div>
+    <div class="qt-grid qt-grid-main">
+      <div>
+        {% if vfiles %}
+        <table class="qt-table">
+          <thead><tr><th>文件</th><th>大小</th><th>上传人</th><th>时间</th><th></th></tr></thead>
+          <tbody>
+          {% for a in vfiles %}
+            <tr><td><div class="qt-strong">{{ a.title }}</div>{% if a.note %}<div class="qt-small qt-muted">{{ a.note }}</div>{% endif %}</td>
+              <td class="qt-small">{{ (a.size / 1048576)|round(2) }} MB</td><td class="qt-small">{{ a.uploaded_by }}</td>
+              <td class="qt-small">{{ a.uploaded_at }}</td>
+              <td class="qt-right nowrap"><a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.artifact_download', aid=a.id) }}">下载</a>
+              {% if can_edit %}<form method="post" action="{{ url_for('quality_testing.artifact_delete', aid=a.id) }}" style="display:inline" onsubmit="return confirm('删除这个软件版本文件？')"><button class="qt-btn qt-btn-sm qt-btn-danger">删除</button></form>{% endif %}</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        {% else %}<div class="qt-empty">还没有上传软件版本文件。转测前请先上传被测包（zip/rar/7z/tar 等）。</div>{% endif %}
+      </div>
+      {% if can_edit %}
+      <div>
+        <form method="post" action="{{ url_for('quality_testing.artifact_upload', cid=c.id) }}" enctype="multipart/form-data">
+          <input type="hidden" name="category" value="发布版本包">
+          <input type="hidden" name="round_id" value="{{ r.id }}">
+          <input type="hidden" name="next" value="{{ url_for('quality_testing.round_detail', rid=r.id, tab='order') }}">
+          <div class="qt-field"><label>上传被测软件包（可多选）</label><input type="file" name="files" multiple required style="font-size:12px"></div>
+          <div class="qt-field"><label>说明</label><input class="qt-input" name="note" placeholder="如 V2.1.3 转测包 / 补丁包"></div>
+          <button class="qt-btn qt-btn-primary">上传软件版本文件</button>
+        </form>
+        <div class="qt-note qt-mt">单文件上限 200MB；版本包会同步出现在任务「发布产物」中。</div>
+      </div>
+      {% endif %}
+    </div>
+  </div>
   <div class="qt-grid qt-grid-main">
     <div class="qt-card">
       <div class="qt-card-hd"><h3>转测单</h3><a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.order_export', rid=r.id) }}">导出转测单</a></div>
@@ -314,94 +352,120 @@
   {% elif tab == 'reports' %}
   <div class="qt-grid qt-grid-main">
     <div class="qt-card">
-      <div class="qt-card-hd"><h3>测试报告</h3><span class="qt-sub">只登记链接，不复制大文件</span></div>
+      <div class="qt-card-hd"><h3>生成测试报告</h3><span class="qt-sub">模板变量 + 自动汇总执行数据</span></div>
+      <p class="qt-help qt-mb">报告里的执行统计、用例明细、缺陷清单由系统自动汇总；下面这些是报告封面和结论，保存后下次生成会自动带出。</p>
       {% if can_edit %}
-      <form method="post" action="{{ url_for('quality_testing.report_add', rid=r.id) }}" class="qt-toolbar">
-        <input class="qt-input" name="title" placeholder="报告标题（选填）" style="max-width:220px">
-        <input class="qt-input" name="url" placeholder="https://..." style="flex:1;min-width:240px">
-        <button class="qt-btn qt-btn-primary">登记链接</button>
+      <form method="post" action="{{ url_for('quality_testing.round_report_html', rid=r.id) }}">
+        <div class="qt-field"><label>报告标题</label><input class="qt-input" name="report_title" value="{{ report_form.report_title }}" placeholder="留空按「版本号 测试报告」命名"></div>
+        <div class="qt-form-row three">
+          <div class="qt-field"><label>产品名称</label><input class="qt-input" name="product_name" value="{{ report_form.product_name }}"></div>
+          <div class="qt-field"><label>编写人</label><input class="qt-input" name="writer" value="{{ report_form.writer }}"></div>
+          <div class="qt-field"><label>测试环境</label><input class="qt-input" name="env_desc" value="{{ report_form.env_desc }}" placeholder="如 实验室 / 客户现场"></div>
+        </div>
+        <div class="qt-form-row three">
+          <div class="qt-field"><label>审核人</label><input class="qt-input" name="reviewer" value="{{ report_form.reviewer }}"></div>
+          <div class="qt-field"><label>批准人</label><input class="qt-input" name="approver" value="{{ report_form.approver }}"></div>
+          <div class="qt-field"><label>测试结论</label><input class="qt-input" name="conclusion" value="{{ report_form.conclusion }}" placeholder="如 通过 / 有条件通过"></div>
+        </div>
+        <div class="qt-field"><label>风险与建议</label><textarea class="qt-textarea" name="risks" rows="2">{{ report_form.risks }}</textarea></div>
+        <div class="qt-field"><label>备注</label><textarea class="qt-textarea" name="remark" rows="2">{{ report_form.remark }}</textarea></div>
+        <div class="qt-inline">
+          <button class="qt-btn qt-btn-primary" formaction="{{ url_for('quality_testing.round_report_html', rid=r.id) }}">生成 HTML 报告</button>
+          <button class="qt-btn" formaction="{{ url_for('quality_testing.round_report_docx', rid=r.id) }}">下载 Word 报告</button>
+          <button class="qt-btn" formaction="{{ url_for('quality_testing.round_report_save', rid=r.id) }}">仅保存模板</button>
+        </div>
       </form>
+      {% else %}
+      <div class="qt-note">只读账号可以下载报告，不能修改模板。</div>
+      <div class="qt-inline qt-mt">
+        <a class="qt-btn qt-btn-primary" href="{{ url_for('quality_testing.round_report_html', rid=r.id) }}">生成 HTML 报告</a>
+        <a class="qt-btn" href="{{ url_for('quality_testing.round_report_docx', rid=r.id) }}">下载 Word 报告</a>
+      </div>
       {% endif %}
-      {% if reports %}
-      <table class="qt-table">
-        <thead><tr><th>标题</th><th>链接</th><th>登记人</th><th>时间</th><th></th></tr></thead>
-        <tbody>
-        {% for rp in reports %}
-          <tr><td class="qt-strong">{{ rp.title }}</td>
-            <td><a href="{{ rp.url }}" target="_blank" rel="noopener" class="qt-small">{{ rp.url[:60] }}</a></td>
-            <td>{{ rp.uploaded_by }}</td><td class="qt-small">{{ rp.uploaded_at }}</td>
-            <td class="qt-right">{% if can_edit %}
-              <form method="post" action="{{ url_for('quality_testing.report_delete', rid=r.id, report_id=rp.id) }}" onsubmit="return confirm('删除这条报告链接？')">
-                <button class="qt-btn qt-btn-sm qt-btn-danger">删除</button>
-              </form>{% endif %}</td></tr>
-        {% endfor %}
-        </tbody>
-      </table>
-      {% else %}<div class="qt-empty">还没有报告链接。</div>{% endif %}
     </div>
 
-    <div class="qt-card">
-      <h3>上传结果并回填</h3>
-      <div class="qt-help qt-mb">支持 junit xml、pytest json、robot xml、docx 表格、xlsx 表格。系统按编号 / 标题 / 括号中文模糊匹配，先预览再确认。</div>
-      {% if can_edit %}
-      <form method="post" action="{{ url_for('quality_testing.report_parse', rid=r.id) }}" enctype="multipart/form-data">
-        <input type="file" name="file" accept=".xml,.junit,.junitxml,.json,.docx,.xlsx,.xlsm" required style="font-size:12px">
-        <button class="qt-btn qt-btn-primary qt-mt">解析并预览</button>
-      </form>
-      {% else %}<div class="qt-note">只读账号不能回填。</div>{% endif %}
-      <div class="qt-divider"></div>
-      <h3>导出 Word 报告</h3>
-      <p class="qt-help">按本轮范围、执行结果、缺陷与结论实时生成 .docx，可直接进版本归档或发给客户；数据口径与页面一致。</p>
-      <a class="qt-btn qt-btn-primary" href="{{ url_for('quality_testing.round_report_docx', rid=r.id) }}">导出本轮测试报告</a>
-      <div class="qt-divider"></div>
-      <h3>本迭代缺陷</h3>
-      {% for d in defects %}
-      <div class="qt-small" style="padding:4px 0"><span class="qt-tag {{ 't-green' if d.status == '已解决' else 't-red' }}">{{ d.status }}</span> {{ d.description[:40] }}</div>
-      {% else %}<div class="qt-help">暂无缺陷。</div>{% endfor %}
+    <div>
+      <div class="qt-card">
+        <div class="qt-card-hd"><h3>完成转测材料</h3><span class="qt-sub">原始数据 / 报告 / 日志</span></div>
+        <p class="qt-help qt-mb">完成转测前，把测试原始数据、签字报告、日志截图补齐；也可以在这里补传新的软件版本包。</p>
+        {% if can_edit %}
+        <form method="post" action="{{ url_for('quality_testing.artifact_upload', cid=c.id) }}" enctype="multipart/form-data">
+          <input type="hidden" name="round_id" value="{{ r.id }}">
+          <input type="hidden" name="next" value="{{ url_for('quality_testing.round_detail', rid=r.id, tab='reports') }}">
+          <div class="qt-field"><label>类别</label>
+            <select class="qt-select" name="category">
+              <option>测试原始数据</option><option>测试报告</option><option>发布版本包</option><option>发布说明</option><option>日志与截图</option><option>其他</option>
+            </select>
+          </div>
+          <div class="qt-field"><label>文件（可多选）</label><input type="file" name="files" multiple required style="font-size:12px"></div>
+          <div class="qt-field"><label>说明</label><input class="qt-input" name="note" placeholder="如 首轮原始数据 / 客户签字报告"></div>
+          <button class="qt-btn qt-btn-primary">上传完成转测材料</button>
+        </form>
+        {% endif %}
+      </div>
+
+      <div class="qt-card qt-mt">
+        <h3>从第三方报告回填</h3>
+        <div class="qt-help qt-mb">支持 junit xml、pytest json、robot xml、docx 表格、xlsx 表格。先预览再确认。</div>
+        {% if can_edit %}
+        <form method="post" action="{{ url_for('quality_testing.report_parse', rid=r.id) }}" enctype="multipart/form-data">
+          <input type="file" name="file" accept=".xml,.junit,.junitxml,.json,.docx,.xlsx,.xlsm" required style="font-size:12px">
+          <button class="qt-btn qt-btn-primary qt-mt">解析并预览</button>
+        </form>
+        {% else %}<div class="qt-note">只读账号不能回填。</div>{% endif %}
+      </div>
     </div>
   </div>
 
-  <div class="qt-card">
-    <div class="qt-card-hd">
-      <h3>本迭代产物 {{ artifacts|length }}</h3>
-      <div class="qt-inline">
-        <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.artifact_bundle', cid=c.id, round=r.id) }}">打包下载本轮</a>
-        <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='artifacts') }}">去任务产物页</a>
-      </div>
+  <div class="qt-grid qt-grid-main qt-mt">
+    <div class="qt-card">
+      <div class="qt-card-hd"><h3>报告记录 {{ reports|length }}</h3><span class="qt-sub">系统生成和手工登记的报告都在这里</span></div>
+      {% if reports %}
+      <table class="qt-table">
+        <thead><tr><th>标题</th><th>来源</th><th>登记人</th><th>时间</th><th></th></tr></thead>
+        <tbody>
+        {% for rp in reports %}
+          <tr><td class="qt-strong">{{ rp.title }}</td>
+            <td>{% if rp.url.startswith('local:') %}<span class="qt-tag t-green">系统生成</span>{% else %}<a href="{{ rp.url }}" target="_blank" rel="noopener" class="qt-small">外部链接</a>{% endif %}</td>
+            <td>{{ rp.uploaded_by }}</td><td class="qt-small">{{ rp.uploaded_at }}</td>
+            <td class="qt-right nowrap">
+              {% if rp.url.startswith('local:') %}
+              <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.report_file', report_id=rp.id) }}" target="_blank">预览</a>
+              <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.report_file', report_id=rp.id, download=1) }}">下载</a>
+              {% endif %}
+              {% if can_edit %}<form method="post" action="{{ url_for('quality_testing.report_delete', rid=r.id, report_id=rp.id) }}" style="display:inline" onsubmit="return confirm('删除这条报告记录？')"><button class="qt-btn qt-btn-sm qt-btn-danger">删除</button></form>{% endif %}
+            </td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% else %}<div class="qt-empty">还没有报告记录。生成 HTML / Word 报告后会自动登记在这里。</div>{% endif %}
+      {% if can_edit %}
+      <div class="qt-divider"></div>
+      <form method="post" action="{{ url_for('quality_testing.report_add', rid=r.id) }}" class="qt-toolbar">
+        <input class="qt-input" name="title" placeholder="外部报告标题（选填）" style="max-width:220px">
+        <input class="qt-input" name="url" placeholder="https://... 第三方报告链接" style="flex:1;min-width:240px">
+        <button class="qt-btn">登记外部链接</button>
+      </form>
+      {% endif %}
     </div>
-    {% if can_edit %}
-    <form method="post" action="{{ url_for('quality_testing.artifact_upload', cid=c.id) }}" enctype="multipart/form-data" class="qt-toolbar">
-      <input type="hidden" name="round_id" value="{{ r.id }}">
-      <select class="qt-select" name="category" style="max-width:150px">{% for x in artifact_categories %}<option>{{ x }}</option>{% endfor %}</select>
-      <input class="qt-input" name="note" placeholder="说明（选填）" style="max-width:220px">
-      <input type="file" name="files" multiple required style="font-size:12px">
-      <button class="qt-btn qt-btn-primary">上传归档</button>
-    </form>
-    {% endif %}
-    {% if artifacts %}
-    <table class="qt-table">
-      <thead><tr><th>类别</th><th>文件</th><th>大小</th><th>归档人</th><th>时间</th><th></th></tr></thead>
-      <tbody>
-      {% for a in artifacts %}
-        <tr>
-          <td><span class="qt-tag t-blue">{{ a.category }}</span></td>
-          <td><div class="qt-strong">{{ a.title }}</div>{% if a.note %}<div class="qt-small qt-muted">{{ a.note }}</div>{% endif %}</td>
-          <td class="qt-small">{{ (a.size / 1048576)|round(2) }} MB</td>
-          <td class="qt-small">{{ a.uploaded_by }}</td>
-          <td class="qt-small">{{ a.uploaded_at }}</td>
-          <td class="qt-right nowrap">
-            <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.artifact_download', aid=a.id) }}">下载</a>
-            {% if can_edit %}
-            <form method="post" action="{{ url_for('quality_testing.artifact_delete', aid=a.id) }}" style="display:inline" onsubmit="return confirm('删除这个产物？')">
-              <button class="qt-btn qt-btn-sm qt-btn-danger">删除</button>
-            </form>
-            {% endif %}
-          </td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-    {% else %}<div class="qt-help">本轮还没有归档产物。发布包、日志、原始数据都可以放这里。</div>{% endif %}
+
+    <div class="qt-card">
+      <div class="qt-card-hd"><h3>本迭代产物 {{ artifacts|length }}</h3><a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.artifact_bundle', cid=c.id, round=r.id) }}">打包下载</a></div>
+      {% if artifacts %}
+      <table class="qt-table">
+        <thead><tr><th>类别</th><th>文件</th><th>大小</th><th>时间</th><th></th></tr></thead>
+        <tbody>
+        {% for a in artifacts %}
+          <tr><td><span class="qt-tag t-blue">{{ a.category }}</span></td>
+            <td><div class="qt-strong">{{ a.title }}</div>{% if a.note %}<div class="qt-small qt-muted">{{ a.note }}</div>{% endif %}</td>
+            <td class="qt-small">{{ (a.size / 1048576)|round(2) }} MB</td><td class="qt-small">{{ a.uploaded_at }}</td>
+            <td class="qt-right nowrap"><a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.artifact_download', aid=a.id) }}">下载</a>
+            {% if can_edit %}<form method="post" action="{{ url_for('quality_testing.artifact_delete', aid=a.id) }}" style="display:inline" onsubmit="return confirm('删除这个产物？')"><button class="qt-btn qt-btn-sm qt-btn-danger">删除</button></form>{% endif %}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% else %}<div class="qt-help">本轮还没有归档产物。软件包、原始数据、报告都可以放这里。</div>{% endif %}
+    </div>
   </div>
 
   {% elif tab == 'analysis' %}

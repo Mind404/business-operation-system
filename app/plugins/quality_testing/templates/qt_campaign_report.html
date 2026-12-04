@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>{{ c.name }} 测试总结报告</title>
+<style>
+  body{font-family:"Microsoft YaHei","PingFang SC","SimSun",sans-serif;max-width:1040px;margin:32px auto;padding:0 28px;color:#222;line-height:1.8;font-size:15px}
+  h1{text-align:center;font-size:26px;margin:0 0 6px;letter-spacing:1px}
+  .sub{text-align:center;color:#666;font-size:14px;margin-bottom:30px}
+  h2{font-size:19px;border-left:4px solid #1f5fbf;padding-left:10px;margin:32px 0 14px}
+  table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.7;margin:10px 0}
+  th,td{border:1px solid #999;padding:8px 12px;text-align:left;vertical-align:middle}
+  th{background:#eef2f8;font-weight:600}
+  .kv td:first-child{background:#f7f8fa;font-weight:600;width:22%}
+  .num{text-align:right}
+  .foot{margin-top:44px;color:#888;font-size:13px;text-align:center}
+  @media print{body{margin:0;max-width:none;padding:0 12mm}}
+</style>
+</head>
+<body>
+<h1>{{ c.name }} 测试总结报告</h1>
+<p class="sub">{{ c.product_code or '-' }} · 报告日期：{{ generated_at[:10] }}</p>
+
+<h2>一、基本信息</h2>
+<table class="kv">
+  <tr><td>产品 / 目标版本</td><td>{{ c.product_code or '-' }} / {{ c.target_version or '-' }}</td></tr>
+  <tr><td>负责人 / 登记人</td><td>{{ c.owner or '-' }} / {{ c.created_by or '-' }}</td></tr>
+  <tr><td>迭代数 / 已完成</td><td>{{ stats.rounds }} / {{ stats.done_rounds }}</td></tr>
+  <tr><td>需求 / 用例</td><td>{{ stats.reqs }} / {{ stats.cases }}</td></tr>
+  <tr><td>未关闭缺陷</td><td>{{ stats.open_defects }}</td></tr>
+</table>
+
+<h2>二、迭代执行总览</h2>
+<table>
+  <tr><th>迭代</th><th>版本</th><th>状态</th><th class="num">用例</th><th class="num">通过</th><th class="num">不通过</th><th class="num">阻塞</th><th class="num">未执行</th><th class="num">通过率</th><th>结论</th></tr>
+  {% for row in round_rows %}
+  <tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>
+  {% else %}
+  <tr><td colspan="10" style="text-align:center;color:#888">暂无迭代</td></tr>
+  {% endfor %}
+</table>
+
+<h2>三、需求覆盖与执行结果</h2>
+<table>
+  <tr><th>需求编号</th><th>需求标题</th><th>类型/来源</th><th>模块</th><th class="num">用例</th><th class="num">通过</th><th class="num">不通过</th><th class="num">阻塞</th><th class="num">未执行</th></tr>
+  {% for row in req_rows %}
+  <tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>
+  {% else %}
+  <tr><td colspan="9" style="text-align:center;color:#888">暂无需求</td></tr>
+  {% endfor %}
+</table>
+
+<h2>四、缺陷汇总</h2>
+<p>任务下共登记缺陷 {{ defects|length }} 条，其中未关闭 {{ stats.open_defects }} 条。</p>
+<table>
+  <tr><th>序号</th><th>缺陷描述</th><th>状态</th><th>来源版本</th><th>登记人</th><th>登记时间</th></tr>
+  {% for d in defects[:200] %}
+  <tr><td>{{ loop.index }}</td><td>{{ d.description }}</td><td>{{ d.status }}</td><td>{{ d.version_no or '-' }}</td><td>{{ d.created_by }}</td><td>{{ d.created_at }}</td></tr>
+  {% else %}
+  <tr><td colspan="6" style="text-align:center;color:#888">无</td></tr>
+  {% endfor %}
+</table>
+
+<h2>五、结论与风险</h2>
+<table class="kv">
+  <tr><td>累计执行</td><td>用例 {{ total.case }} 条，通过 {{ total.pass }} 条，不通过 {{ total.fail }} 条，阻塞 {{ total.blocked }} 条。</td></tr>
+  <tr><td>遗留缺陷</td><td>未关闭 {{ stats.open_defects }} 条，发布前需确认处理意见。</td></tr>
+  <tr><td>迭代完成度</td><td>已完成 {{ stats.done_rounds }} / {{ stats.rounds }}，未完成迭代需说明原因与后续计划。</td></tr>
+</table>
+<p class="foot">本报告由「部门测试」按当前数据自动生成（{{ generated_at }}），单轮详细证据见迭代测试报告。</p>
+</body>
+</html>

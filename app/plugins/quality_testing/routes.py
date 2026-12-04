@@ -437,6 +437,7 @@ def round_detail(rid):
                                                    scope_reqs=scope_reqs, reqs=reqs, cases=cases,
                                                    order=order, reports=reports, defects=defects,
                                                    all_defects=all_defects, artifacts=artifacts,
+                                                   report_form=_report_form(r),
                                                    artifact_categories=ARTIFACT_CATEGORIES,
                                                    q=q, result_filter=result_filter, req_filter=req_filter,
                                                    can_edit=D.can_edit(c) and r['status'] not in ('已完成', '已归档'),
@@ -805,6 +806,11 @@ def report_delete(rid, report_id):
     r = _round_or_404(rid)
     if not r or not D.can_edit(r['campaign']):
         return _deny()
+    rp = D.one('SELECT * FROM %s WHERE id=? AND round_id=?' % D.t('qt_reports'), (report_id, rid))
+    if rp and (rp.get('url') or '').startswith('local:'):
+        path = os.path.join(_report_dir(), os.path.basename(rp['url'][6:]))
+        if os.path.exists(path):
+            os.remove(path)
     D.run('DELETE FROM %s WHERE id=? AND round_id=?' % D.t('qt_reports'), (report_id, rid))
     flash('报告已删除', 'success')
     return redirect(url_for('quality_testing.round_detail', rid=rid, tab='reports'))
@@ -1840,6 +1846,9 @@ def artifact_upload(cid):
               (cid, rid, category, fs.filename, fs.filename, stored, os.path.getsize(path), note, D.my_name(), D.now()))
         saved += 1
     flash('产物已归档 %d 个%s' % (saved, ('，%d 个超过 200MB 已跳过' % skipped) if skipped else ''), 'success')
+    next_url = (request.form.get('next') or '').strip()
+    if next_url.startswith('/') and not next_url.startswith('//'):
+        return redirect(next_url)
     return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='artifacts'))
 
 
@@ -2357,7 +2366,40 @@ def campaign_delete(cid):
     return redirect(url_for('quality_testing.campaigns'))
 
 
-# ==================== 测试报告导出 Word ====================
+# ==================== 测试报告：模板变量 + HTML / Word ====================
+REPORT_FORM_FIELDS = ('report_title', 'product_name', 'writer', 'reviewer',
+                      'approver', 'env_desc', 'conclusion', 'risks', 'remark')
+
+
+def _report_form(r):
+    """报告模板变量：未保存过时用当前任务/迭代数据给默认值，不写库。"""
+    raw = D.jloads(r.get('report_form'), {}) if isinstance(r.get('report_form'), str) else {}
+    c = r.get('campaign') or {}
+    version = (r.get('version_no') or r.get('name') or '').strip()
+    default_title = ('%s %s 测试报告' % ((c.get('product_code') or '').strip(), version)).strip()
+    form = {k: (str(raw.get(k) or '')).strip() for k in REPORT_FORM_FIELDS}
+    form['report_title'] = form['report_title'] or default_title
+    form['product_name'] = form['product_name'] or (c.get('product_code') or '')
+    form['writer'] = form['writer'] or D.my_name()
+    form['conclusion'] = form['conclusion'] or (r.get('conclusion') or '')
+    return form
+
+
+def _report_form_from_request():
+    return {k: (request.form.get(k) or '').strip() for k in REPORT_FORM_FIELDS}
+
+
+def _has_report_form_input():
+    return any((request.form.get(k) or '').strip() for k in REPORT_FORM_FIELDS)
+
+
+def _save_report_form(rid, form=None):
+    form = form or _report_form_from_request()
+    D.run('UPDATE %s SET report_form=?, updated_at=? WHERE id=?' % D.t('qt_rounds'),
+          (json.dumps(form, ensure_ascii=False), D.now(), rid))
+    return form
+
+
 def _round_report_data(rid):
     r = _round_or_404(rid)
     c = r['campaign']
@@ -2375,19 +2417,43 @@ def _round_report_data(rid):
     return r, c, stats, cases, execs, defects, order
 
 
-@blueprint.route('/rounds/<int:rid>/report.docx')
-def round_report_docx(rid):
-    r, c, stats, cases, execs, defects, order = _round_report_data(rid)
+def _round_detail_rows(cases, execs):
     labels = {'pass': '通过', 'fail': '不通过', 'blocked': '阻塞', 'notrun': '未执行'}
+    rows = []
+    for cs in cases:
+        e = execs.get(cs['id']) or {}
+        result = e.get('result') or 'notrun'
+        rows.append({
+            'code': cs.get('code') or '-', 'title': cs.get('title') or '',
+            'req_code': cs.get('req_code') or '-', 'priority': cs.get('priority') or '-',
+            'case_type': cs.get('case_type') or '-', 'test_env': cs.get('test_env') or '-',
+            'result': result, 'result_label': labels.get(result, '未执行'),
+            'executor': e.get('executor') or '-', 'exec_date': e.get('exec_date') or '-',
+            'actual': e.get('actual') or '', 'remark': e.get('remark') or '',
+        })
+    return rows
+
+
+def _round_report_blocks(r, c, stats, cases, execs, defects, order, form):
+    labels = {'pass': '通过', 'fail': '不通过', 'blocked': '阻塞', 'notrun': '未执行'}
+    detail = []
+    for cs in cases:
+        e = execs.get(cs['id']) or {}
+        detail.append([cs['req_code'] or '-', cs['code'], cs['title'], cs.get('priority') or '',
+                       labels.get(e.get('result') or 'notrun', '未执行'), e.get('executor') or '',
+                       (e.get('actual') or '')[:160]])
+    conclusion = form.get('conclusion') or r.get('conclusion') or '未填写'
     blocks = [
-        ('title', '%s %s 测试报告' % (c.get('product_code') or '', r['version_no'] or r['name'])),
-        ('subtitle', '%s · 部门测试 · 导出时间 %s' % (c['name'], D.now())),
-        ('kv', [('转测任务', c['name']), ('产品 / 目标版本', '%s / %s' % (c.get('product_code') or '-', c.get('target_version') or '-')),
-                ('测试迭代', '%s（第 %s 轮）' % (r['name'], r.get('iteration_no') or '-')),
+        ('title', form.get('report_title') or ('%s %s 测试报告' % (c.get('product_code') or '', r['version_no'] or r['name']))),
+        ('subtitle', '%s · 部门测试 · 生成时间 %s' % (c['name'], D.now())),
+        ('kv', [('产品名称 / 所属任务', '%s / %s' % (form.get('product_name') or '-', c['name'])),
+                ('转测任务 / 目标版本', '%s / %s' % (c['name'], c.get('target_version') or '-')),
+                ('测试迭代 / 迭代周期', '%s（第 %s 轮） / %s ~ %s' % (r['name'], r.get('iteration_no') or '-', r.get('start_date') or '—', r.get('end_date') or '—')),
                 ('软件版本 / 硬件', '%s / %s' % (order.get('software_version') or r.get('version_no') or '-', order.get('hw_sn') or '-')),
-                ('测试经理 / 报告人', '%s / %s' % (order.get('test_manager') or '-', D.my_name())),
+                ('测试环境', form.get('env_desc') or '-'),
+                ('编写 / 审核 / 批准', '%s / %s / %s' % (form.get('writer') or '-', form.get('reviewer') or '-', form.get('approver') or '-')),
                 ('迭代状态 / 完成时间', '%s / %s' % (r['status'], r.get('completed_at') or '-')),
-                ('测试结论', r.get('conclusion') or '未填写')]),
+                ('测试结论', conclusion)]),
         ('h1', '一、测试概况'),
         ('p', '本轮共纳入需求 %d 条、用例 %d 条；已执行 %d 条，未执行 %d 条，执行进度 %s%%。'
               '通过 %d 条、不通过 %d 条、阻塞 %d 条，执行通过率 %s%%。'
@@ -2397,47 +2463,139 @@ def round_report_docx(rid):
                                      ['未执行', stats['notrun']], ['通过', stats['pass']],
                                      ['不通过', stats['fail']], ['阻塞', stats['blocked']],
                                      ['未关闭缺陷', stats['defects']]], [4600, 4700]),
-        ('h1', '二、测试范围与执行明细'),
+        ('h1', '二、测试范围'),
+        ('kv', [('新增设计', order.get('new_features') or '无'),
+                ('回归缺陷', order.get('regression_defects') or '无'),
+                ('基线功能', order.get('basic_features') or '无'),
+                ('重点关注', order.get('focus_points') or '无')]),
+        ('h1', '三、用例执行明细'),
     ]
-    detail = []
-    for cs in cases:
-        e = execs.get(cs['id']) or {}
-        detail.append([cs['req_code'] or '-', cs['code'], cs['title'], cs.get('priority') or '',
-                       labels.get(e.get('result') or 'notrun', '未执行'), e.get('executor') or '',
-                       (e.get('actual') or '')[:160]])
     blocks.append(('table', ['需求', '用例编号', '用例标题', '优先级', '结果', '执行人', '实际结果'], detail,
                    [1300, 1100, 2600, 900, 700, 900, 1800]))
-    blocks.append(('h1', '三、缺陷清单'))
+    blocks.append(('h1', '四、缺陷清单'))
     blocks.append(('table', ['序号', '缺陷描述', '状态', '登记人', '登记时间'],
                    [[i + 1, (d['description'] or '')[:200], d['status'], d['created_by'], d['created_at']]
                     for i, d in enumerate(defects[:200])], [600, 5400, 900, 1100, 1300]))
     if len(defects) > 200:
         blocks.append(('small', '缺陷较多，本报告仅列出前 200 条，完整清单请到缺陷库导出。'))
-    blocks.append(('h1', '四、遗留风险与结论'))
-    blocks.append(('bullet', [
-        '未关闭缺陷 %d 条，请在发布前确认是否可以带缺陷发布。' % stats['defects'] if stats['defects'] else '无未关闭缺陷。',
-        '未执行用例 %d 条，发布前需补齐或确认豁免。' % stats['notrun'] if stats['notrun'] else '全部用例已执行。',
-        '测试结论：%s。' % (r.get('conclusion') or '未填写'),
-    ]))
-    blocks.append(('small', '说明：本报告由「部门测试」插件按当前数据实时生成，数据口径与页面一致。'))
-    data = DOCX.build('%s 测试报告' % (r.get('version_no') or r['name']), blocks)
+    blocks.append(('h1', '五、测试结论与风险'))
+    blocks.append(('kv', [('测试结论', conclusion),
+                          ('风险与建议', form.get('risks') or '无'),
+                          ('备注', form.get('remark') or '无')]))
+    blocks.append(('small', '说明：本报告由「部门测试」插件按当前数据实时生成，统计口径与页面一致。'))
+    return blocks
+
+
+def _report_dir():
+    path = os.path.join(_upload_root(), 'reports')
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def _archive_bytes(cid, rid, category, filename, data, note='系统生成'):
+    """把系统生成的报告/版本文件归档到任务产物，同名同轮次只保留最新一份。"""
+    folder = os.path.join(_artifact_root(), str(cid), str(rid)) if rid else os.path.join(_artifact_root(), str(cid))
+    os.makedirs(folder, exist_ok=True)
+    filename = os.path.basename(filename or 'file')
+    title = filename
+    for old in D.q('SELECT * FROM %s WHERE campaign_id=? AND round_id=? AND category=? AND title=?'
+                   % D.t('qt_artifacts'), (cid, rid or 0, category, title)):
+        try:
+            old_path = _artifact_path(old)
+            if os.path.exists(old_path):
+                os.remove(old_path)
+        except Exception:
+            pass
+        D.run('DELETE FROM %s WHERE id=?' % D.t('qt_artifacts'), (old['id'],))
+    seq = D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=?' % D.t('qt_artifacts'), (cid,)) + 1
+    ext = os.path.splitext(filename)[1][:16]
+    stored = '%s_%s%s' % (datetime.now().strftime('%Y%m%d%H%M%S%f'), seq, ext)
+    with open(os.path.join(folder, stored), 'wb') as f:
+        f.write(data)
+    D.run('INSERT INTO %s(campaign_id, round_id, category, title, file_name, stored_name, size, note, uploaded_by, uploaded_at) '
+          'VALUES (?,?,?,?,?,?,?,?,?,?)' % D.t('qt_artifacts'),
+          (cid, rid or 0, category, title, filename, stored, len(data), note, D.my_name(), D.now()))
+
+
+def _save_html_report(rid, cid, title, html_text):
+    stored = '%s_%s.html' % (rid, datetime.now().strftime('%Y%m%d%H%M%S%f'))
+    path = os.path.join(_report_dir(), stored)
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(html_text)
+    rep_id = D.run('INSERT INTO %s(round_id, title, url, uploaded_by, uploaded_at) VALUES (?,?,?,?,?)'
+                   % D.t('qt_reports'), (rid, title, '', D.my_name(), D.now()))
+    D.run('UPDATE %s SET url=? WHERE id=?' % D.t('qt_reports'), ('local:' + stored, rep_id))
+    _archive_bytes(cid, rid, '测试报告', title + '.html', html_text.encode('utf-8'), '系统生成的 HTML 测试报告')
+    return stored, rep_id
+
+
+@blueprint.route('/rounds/<int:rid>/report/form', methods=['POST'])
+def round_report_save(rid):
+    r = _round_or_404(rid)
+    if not r:
+        return redirect(url_for('quality_testing.index'))
+    if not D.can_edit(r['campaign']):
+        return _deny()
+    _save_report_form(rid)
+    flash('报告模板变量已保存；生成报告时会自动带上这些内容', 'success')
+    return redirect(url_for('quality_testing.round_detail', rid=rid, tab='reports'))
+
+
+@blueprint.route('/rounds/<int:rid>/report.html', methods=['GET', 'POST'])
+def round_report_html(rid):
+    r, c, stats, cases, execs, defects, order = _round_report_data(rid)
+    form = _save_report_form(rid) if request.method == 'POST' and _has_report_form_input() else _report_form(r)
+    detail_rows = _round_detail_rows(cases, execs)
+    title = form.get('report_title') or ('%s 测试报告' % (r.get('version_no') or r['name']))
+    html_text = render_template('qt_round_report.html', r=r, c=c, stats=stats, form=form,
+                                order=order, defects=defects, detail_rows=detail_rows,
+                                generated_at=D.now())
+    _save_html_report(rid, c['id'], title, html_text)
+    name = '测试报告_%s_%s.html' % (c.get('product_code') or 'QT',
+                                   (r.get('version_no') or 'round%s' % rid).replace('/', '-'))
+    return send_file(io.BytesIO(html_text.encode('utf-8')), as_attachment=True, download_name=name,
+                     mimetype='text/html')
+
+
+@blueprint.route('/rounds/<int:rid>/report.docx', methods=['GET', 'POST'])
+def round_report_docx(rid):
+    r, c, stats, cases, execs, defects, order = _round_report_data(rid)
+    form = _save_report_form(rid) if request.method == 'POST' and _has_report_form_input() else _report_form(r)
+    blocks = _round_report_blocks(r, c, stats, cases, execs, defects, order, form)
+    data = DOCX.build(form.get('report_title') or ('%s 测试报告' % (r.get('version_no') or r['name'])), blocks)
     name = '测试报告_%s_%s.docx' % (c.get('product_code') or 'QT',
                                    (r.get('version_no') or 'round%s' % rid).replace('/', '-'))
+    _archive_bytes(c['id'], rid, '测试报告', name, data, '系统生成的 Word 测试报告')
     return send_file(io.BytesIO(data), as_attachment=True, download_name=name,
                      mimetype='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
 
 
-@blueprint.route('/campaigns/<int:cid>/report.docx')
-def campaign_report_docx(cid):
-    c = _campaign_or_404(cid)
-    if not c:
-        flash('任务不存在', 'error')
+@blueprint.route('/reports/<int:report_id>/file')
+def report_file(report_id):
+    rp = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_reports'), (report_id,))
+    if not rp:
+        flash('报告不存在', 'error')
         return redirect(url_for('quality_testing.campaigns'))
+    url = rp.get('url') or ''
+    if not url.startswith('local:'):
+        return redirect(url)
+    path = os.path.join(_report_dir(), os.path.basename(url[6:]))
+    if not os.path.exists(path):
+        flash('报告文件已丢失，请重新生成', 'error')
+        return redirect(request.referrer or url_for('quality_testing.campaigns'))
+    safe_title = re.sub(r'[\\/:*?"<>|]+', '-', (rp.get('title') or 'report')).strip() or 'report'
+    return send_file(path, as_attachment=(request.args.get('download') == '1'),
+                     download_name=safe_title + '.html', mimetype='text/html')
+
+
+def _campaign_report_data(cid):
+    c = _campaign_or_404(cid)
     stats = D.campaign_stats(cid)
     rounds = D.q('SELECT * FROM %s WHERE campaign_id=? ORDER BY iteration_no, id' % D.t('qt_rounds'), (cid,))
     round_rows, total = [], {'case': 0, 'pass': 0, 'fail': 0, 'blocked': 0, 'notrun': 0, 'defects': 0}
     for r in rounds:
         st = D.round_stats(r['id'])
+        r['stats'] = st
         round_rows.append([r['name'], r.get('version_no') or '-', r['status'], st['case_total'], st['pass'],
                            st['fail'], st['blocked'], st['notrun'], '%s%%' % st['rate'],
                            r.get('conclusion') or '-'])
@@ -2459,10 +2617,15 @@ def campaign_report_docx(cid):
             res[e.get('result') or 'notrun'] += 1
         req_rows.append([rq['code'], rq['title'], rq.get('req_type') or rq.get('source') or '-', rq.get('module') or '-',
                          len(rcs), res['pass'], res['fail'], res['blocked'], res['notrun']])
-    defects = D.q('SELECT * FROM %s WHERE campaign_id=? ORDER BY id' % D.t('qt_defects'), (cid,))
+    defects = D.q('SELECT d.*, r.version_no AS version_no FROM %s d LEFT JOIN %s r ON r.id=d.round_id '
+                  'WHERE d.campaign_id=? ORDER BY d.id' % (D.t('qt_defects'), D.t('qt_rounds')), (cid,))
+    return c, stats, rounds, round_rows, total, req_rows, defects
+
+
+def _campaign_report_blocks(c, stats, rounds, round_rows, total, req_rows, defects):
     blocks = [
         ('title', '%s 测试总结报告' % c['name']),
-        ('subtitle', '%s · 部门测试 · 导出时间 %s' % (c.get('product_code') or '-', D.now())),
+        ('subtitle', '%s · 部门测试 · 生成时间 %s' % (c.get('product_code') or '-', D.now())),
         ('kv', [('转测任务', c['name']), ('产品 / 目标版本', '%s / %s' % (c.get('product_code') or '-', c.get('target_version') or '-')),
                 ('负责人 / 登记人', '%s / %s' % (c.get('owner') or '-', c.get('created_by') or '-')),
                 ('迭代数 / 已完成', '%d / %d' % (stats['rounds'], stats['done_rounds'])),
@@ -2487,10 +2650,139 @@ def campaign_report_docx(cid):
             '未关闭缺陷 %d 条；发布前需确认遗留缺陷的处理意见。' % stats['open_defects'],
             '完成迭代 %d / %d，未完成迭代需说明原因与后续计划。' % (stats['done_rounds'], stats['rounds']),
         ]),
-        ('small', '说明：本报告由「部门测试」插件按当前数据实时生成；单轮详细证据请使用迭代页的「导出 Word 报告」。'),
+        ('small', '说明：本报告由「部门测试」插件按当前数据实时生成；单轮详细证据请使用迭代页的「测试报告」。'),
     ]
+    return blocks
+
+
+@blueprint.route('/campaigns/<int:cid>/report.html', methods=['GET', 'POST'])
+def campaign_report_html(cid):
+    if not _campaign_or_404(cid):
+        flash('任务不存在', 'error')
+        return redirect(url_for('quality_testing.campaigns'))
+    c, stats, rounds, round_rows, total, req_rows, defects = _campaign_report_data(cid)
+    title = '%s 测试总结报告' % c['name']
+    html_text = render_template('qt_campaign_report.html', c=c, stats=stats, rounds=rounds,
+                                round_rows=round_rows, req_rows=req_rows, defects=defects,
+                                total=total, generated_at=D.now())
+    release = next((r for r in rounds if r.get('is_release')), None)
+    _archive_bytes(cid, (release or {}).get('id', 0), '测试报告', title + '.html',
+                   html_text.encode('utf-8'), '系统生成的任务总体测试报告')
+    name = '测试总结_%s_%s.html' % (c.get('product_code') or 'QT', datetime.now().strftime('%Y%m%d%H%M'))
+    return send_file(io.BytesIO(html_text.encode('utf-8')), as_attachment=True, download_name=name,
+                     mimetype='text/html')
+
+
+@blueprint.route('/campaigns/<int:cid>/report.docx', methods=['GET', 'POST'])
+def campaign_report_docx(cid):
+    if not _campaign_or_404(cid):
+        flash('任务不存在', 'error')
+        return redirect(url_for('quality_testing.campaigns'))
+    c, stats, rounds, round_rows, total, req_rows, defects = _campaign_report_data(cid)
+    blocks = _campaign_report_blocks(c, stats, rounds, round_rows, total, req_rows, defects)
     data = DOCX.build('%s 测试总结报告' % c['name'], blocks)
     name = '测试总结_%s_%s.docx' % (c.get('product_code') or 'QT', datetime.now().strftime('%Y%m%d'))
+    release = next((r for r in rounds if r.get('is_release')), None)
+    _archive_bytes(cid, (release or {}).get('id', 0), '测试报告', name, data, '系统生成的任务总体测试报告')
+    return send_file(io.BytesIO(data), as_attachment=True, download_name=name,
+                     mimetype='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+
+
+# ==================== 版本发布说明 ====================
+RELEASE_NOTE_FIELDS = ('version_type', 'release_scope', 'overview',
+                       'incompatibles', 'upgrade_notes', 'support_info')
+
+
+def _release_note_form():
+    return {
+        'version_type': (request.form.get('version_type') or '正式版').strip(),
+        'release_scope': (request.form.get('release_scope') or '全量用户').strip(),
+        'overview': (request.form.get('overview') or '').strip(),
+        'incompatibles': (request.form.get('incompatibles') or '').strip(),
+        'upgrade_notes': (request.form.get('upgrade_notes') or '1、升级前请备份现网配置；\n2、按版本规划要求逐级升级，不建议跨版本直接升级；\n3、升级后如出现严重问题，请回滚到升级前版本。').strip(),
+        'support_info': (request.form.get('support_info') or '请联系部门测试负责人或产品经理获取软件版本、升级工具与技术支持。').strip(),
+    }
+
+
+def _release_note_data(cid):
+    c, stats, rounds, round_rows, total, req_rows, defects = _campaign_report_data(cid)
+    release = next((r for r in rounds if r.get('is_release')), None)
+    if not release and rounds:
+        release = rounds[-1]
+    reqs = D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NULL ORDER BY code, id'
+               % D.t('qt_requirements'), (cid,))
+    fixed = [d for d in defects if d.get('status') == '已解决']
+    opened = [d for d in defects if d.get('status') != '已解决']
+    form = _release_note_form() if request.method == 'POST' else {
+        'version_type': '正式版', 'release_scope': '全量用户', 'overview': '',
+        'incompatibles': '',
+        'upgrade_notes': '1、升级前请备份现网配置；\n2、按版本规划要求逐级升级，不建议跨版本直接升级；\n3、升级后如出现严重问题，请回滚到升级前版本。',
+        'support_info': '请联系部门测试负责人或产品经理获取软件版本、升级工具与技术支持。',
+    }
+    return c, stats, release, reqs, fixed, opened, form
+
+
+def _release_note_title(c, release):
+    version = (release or {}).get('version_no') or c.get('target_version') or ''
+    return ('%s %s 版本发布说明' % ((c.get('product_code') or '').strip(), version)).strip()
+
+
+@blueprint.route('/campaigns/<int:cid>/release-note.html', methods=['GET', 'POST'])
+def campaign_release_note_html(cid):
+    if not _campaign_or_404(cid):
+        flash('任务不存在', 'error')
+        return redirect(url_for('quality_testing.campaigns'))
+    c, stats, release, reqs, fixed, opened, form = _release_note_data(cid)
+    title = _release_note_title(c, release)
+    html_text = render_template('qt_release_note.html', c=c, stats=stats, release=release,
+                                reqs=reqs, fixed=fixed, opened=opened, form=form,
+                                title=title, generated_at=D.now())
+    _archive_bytes(cid, (release or {}).get('id', 0), '发布说明', title + '.html',
+                   html_text.encode('utf-8'), '系统生成的版本发布说明 HTML')
+    name = '版本发布说明_%s_%s.html' % (c.get('product_code') or 'QT', datetime.now().strftime('%Y%m%d%H%M'))
+    return send_file(io.BytesIO(html_text.encode('utf-8')), as_attachment=True, download_name=name,
+                     mimetype='text/html')
+
+
+@blueprint.route('/campaigns/<int:cid>/release-note.docx', methods=['GET', 'POST'])
+def campaign_release_note_docx(cid):
+    if not _campaign_or_404(cid):
+        flash('任务不存在', 'error')
+        return redirect(url_for('quality_testing.campaigns'))
+    c, stats, release, reqs, fixed, opened, form = _release_note_data(cid)
+    title = _release_note_title(c, release)
+    version = (release or {}).get('version_no') or c.get('target_version') or '-'
+    blocks = [
+        ('title', title),
+        ('subtitle', '%s · 生成时间 %s' % (c['name'], D.now())),
+        ('kv', [('产品名称', c.get('product_code') or '-'), ('版本号', version),
+                ('版本类型', form['version_type']), ('发布范围', form['release_scope']),
+                ('发布日期', D.today()), ('测试结论', (release or {}).get('conclusion') or '-')]),
+        ('h1', '一、版本概述'),
+        ('p', form['overview'] or '本次发布包含需求 %d 条，修复缺陷 %d 条，遗留缺陷 %d 条。' % (len(reqs), len(fixed), len(opened))),
+        ('h1', '二、新增与变更'),
+        ('table', ['需求编号', '需求标题', '类型/来源', '模块'],
+         [[r['code'], r['title'], r.get('req_type') or r.get('source') or '-', r.get('module') or '-'] for r in reqs],
+         [1400, 4400, 1600, 1600]),
+        ('h1', '三、问题修复'),
+        ('table', ['缺陷编号', '缺陷描述', '状态', '来源版本'],
+         [['BUG-%04d' % d['id'], (d['description'] or '')[:220], d['status'], d.get('version_no') or '-'] for d in fixed],
+         [1200, 5400, 1000, 1400]),
+        ('h1', '四、兼容性说明'),
+        ('p', form['incompatibles'] or '未填写特殊兼容性限制。'),
+        ('h1', '五、升级说明'),
+        ('p', form['upgrade_notes'] or '无'),
+        ('h1', '六、版本获取与技术支持'),
+        ('p', form['support_info'] or '无'),
+        ('h1', '七、已知问题'),
+        ('table', ['缺陷编号', '缺陷描述', '状态', '来源版本'],
+         [['BUG-%04d' % d['id'], (d['description'] or '')[:220], d['status'], d.get('version_no') or '-'] for d in opened]
+         or [['-', '无遗留缺陷', '-', '-']], [1200, 5400, 1000, 1400]),
+        ('small', '说明：版本号、需求、缺陷与测试结论来自部门测试当前数据；概述、兼容性、升级说明由发布人填写。'),
+    ]
+    data = DOCX.build(title, blocks)
+    name = '版本发布说明_%s_%s.docx' % (c.get('product_code') or 'QT', version.replace('/', '-'))
+    _archive_bytes(cid, (release or {}).get('id', 0), '发布说明', name, data, '系统生成的版本发布说明 Word')
     return send_file(io.BytesIO(data), as_attachment=True, download_name=name,
                      mimetype='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
 

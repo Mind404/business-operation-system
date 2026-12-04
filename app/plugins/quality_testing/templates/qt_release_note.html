@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>{{ title }}</title>
+<style>
+  body{font-family:"Microsoft YaHei","PingFang SC","SimSun",sans-serif;max-width:980px;margin:32px auto;padding:0 28px;color:#222;line-height:1.85;font-size:15px}
+  h1{text-align:center;font-size:26px;margin:0 0 6px;letter-spacing:1px}
+  .sub{text-align:center;color:#666;font-size:14px;margin-bottom:30px}
+  h2{font-size:19px;border-left:4px solid #1f5fbf;padding-left:10px;margin:30px 0 12px}
+  table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.7;margin:10px 0}
+  th,td{border:1px solid #999;padding:8px 12px;text-align:left;vertical-align:top}
+  th{background:#eef2f8;font-weight:600;width:22%}
+  .data th{width:auto}.data td{white-space:pre-wrap}
+  .muted{color:#888}
+  .foot{margin-top:42px;color:#888;font-size:13px;text-align:center}
+  @media print{body{margin:0;max-width:none;padding:0 12mm}}
+</style>
+</head>
+<body>
+<h1>{{ title }}</h1>
+<p class="sub">{{ c.name }} · 生成时间 {{ generated_at }}</p>
+
+<h2>一、版本信息</h2>
+<table>
+  <tr><th>产品名称</th><td>{{ c.product_code or '-' }}</td><th>版本号</th><td>{{ (release or {}).version_no or c.target_version or '-' }}</td></tr>
+  <tr><th>版本类型</th><td>{{ form.version_type }}</td><th>发布范围</th><td>{{ form.release_scope }}</td></tr>
+  <tr><th>发布日期</th><td>{{ generated_at[:10] }}</td><th>测试结论</th><td>{{ (release or {}).conclusion or '-' }}</td></tr>
+</table>
+
+<h2>二、版本概述</h2>
+<p style="white-space:pre-wrap">{{ form.overview or ('本次发布包含需求 %d 条，修复缺陷 %d 条，遗留缺陷 %d 条。'|format(reqs|length, fixed|length, opened|length)) }}</p>
+
+<h2>三、新增与变更</h2>
+<table class="data">
+  <tr><th>需求编号</th><th>需求标题</th><th>类型/来源</th><th>模块</th></tr>
+  {% for r in reqs %}
+  <tr><td>{{ r.code }}</td><td>{{ r.title }}</td><td>{{ r.req_type or r.source or '-' }}</td><td>{{ r.module or '-' }}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">无</td></tr>{% endfor %}
+</table>
+
+<h2>四、问题修复</h2>
+<table class="data">
+  <tr><th>缺陷编号</th><th>缺陷描述</th><th>状态</th><th>来源版本</th></tr>
+  {% for d in fixed %}
+  <tr><td>BUG-{{ '%04d'|format(d.id) }}</td><td>{{ d.description }}</td><td>{{ d.status }}</td><td>{{ d.version_no or '-' }}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">无</td></tr>{% endfor %}
+</table>
+
+<h2>五、兼容性说明</h2>
+<p style="white-space:pre-wrap">{{ form.incompatibles or '未填写特殊兼容性限制。' }}</p>
+
+<h2>六、升级说明</h2>
+<p style="white-space:pre-wrap">{{ form.upgrade_notes or '无' }}</p>
+
+<h2>七、版本获取与技术支持</h2>
+<p style="white-space:pre-wrap">{{ form.support_info or '无' }}</p>
+
+<h2>八、已知问题</h2>
+<table class="data">
+  <tr><th>缺陷编号</th><th>缺陷描述</th><th>状态</th><th>来源版本</th></tr>
+  {% for d in opened %}
+  <tr><td>BUG-{{ '%04d'|format(d.id) }}</td><td>{{ d.description }}</td><td>{{ d.status }}</td><td>{{ d.version_no or '-' }}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">无遗留缺陷</td></tr>{% endfor %}
+</table>
+
+<p class="foot">本说明由「部门测试」按当前任务数据生成；版本号、需求、缺陷与测试结论自动汇总，概述与升级说明由发布人填写。</p>
+</body>
+</html>
