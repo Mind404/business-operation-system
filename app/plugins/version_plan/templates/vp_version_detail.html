@@ -111,6 +111,82 @@
 </div>
 {% endif %}
 
+{% if v['status'] in ('测试中', '待发布评审') %}
+<div class="vp-card">
+  <div class="vp-card-hd">
+    <h3 style="margin:0">🧷 发布受控清单（7 项确认 + 签核）</h3>
+    <span class="vp-muted">{% if gate.ok %}<span class="vp-ok">✓ 已满足发布受控</span>{% else %}<span class="vp-missing">还有 {{ gate.blockers|length }} 类未完成</span>{% endif %}</span>
+  </div>
+  {% if gate.blockers %}
+  <div style="padding:10px 14px;border:1px solid #fecaca;background:#fff7f7;border-radius:8px;margin-bottom:12px">
+    <b style="color:#b91c1c">发布前必须闭环</b>
+    <ul style="margin:8px 0 0 18px;color:#7f1d1d;font-size:13px;line-height:1.8">
+      {% for b in gate.blockers %}<li>{{ b }}</li>{% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+  <div class="vp-table-wrap" style="max-height:none">
+    <table class="vp-table">
+      <thead><tr><th style="width:40px">#</th><th>确认项</th><th style="width:90px">结果</th><th>证据 / 说明</th><th style="width:150px">确认人</th>{% if can_manage %}<th style="width:270px">更新</th>{% endif %}</tr></thead>
+      <tbody>
+      {% for c in gate.checks %}
+        <tr>
+          <td>{{ c.item_no }}</td>
+          <td>{{ c.label or release_checks[c.item_no-1] }}</td>
+          <td>{% if c.result == '通过' %}<span class="vp-tag t-done">通过</span>{% elif c.result == '不通过' %}<span class="vp-tag t-red">不通过</span>{% else %}<span class="vp-tag t-wait">待确认</span>{% endif %}</td>
+          <td style="max-width:300px">{{ c.evidence or '—' }}</td>
+          <td>{{ c.checked_by or '—' }}<div class="vp-muted">{{ (c.checked_at or '')[:16] }}</div></td>
+          {% if can_manage %}
+          <td>
+            <form method="post" action="{{ url_for('version_plan.version_check', no=v['version_no']) }}" class="vp-inline" style="margin:0">
+              <input type="hidden" name="product" value="{{ v['product_code'] or '' }}">
+              <input type="hidden" name="item_no" value="{{ c.item_no }}">
+              <input class="vp-input" name="evidence" placeholder="证据" value="{{ c.evidence or '' }}" style="max-width:110px">
+              <button class="vp-btn vp-btn-sm vp-btn-green" name="result" value="pass">通过</button>
+              <button class="vp-btn vp-btn-sm vp-btn-danger" name="result" value="fail">不通过</button>
+            </form>
+          </td>
+          {% endif %}
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="vp-card-hd" style="margin-top:16px">
+    <h3 style="margin:0">✍️ 签核（{{ gate.roles|join(' / ') }}）</h3>
+    <span class="vp-muted">全部「同意」才能发布；驳回必须写原因</span>
+  </div>
+  <div class="vp-table-wrap" style="max-height:none">
+    <table class="vp-table">
+      <thead><tr><th>角色</th><th style="width:90px">结论</th><th>意见</th><th style="width:150px">签核人</th>{% if can_manage %}<th style="width:230px">签核</th>{% endif %}</tr></thead>
+      <tbody>
+      {% for role in gate.roles %}
+        {% set sg = gate.signs.get(role, {}) %}
+        <tr>
+          <td><b>{{ role }}</b></td>
+          <td>{% if sg.verdict == '同意' %}<span class="vp-tag t-done">同意</span>{% elif sg.verdict == '驳回' %}<span class="vp-tag t-red">驳回</span>{% else %}<span class="vp-tag t-wait">待签</span>{% endif %}</td>
+          <td style="max-width:320px">{{ sg.comment or '—' }}</td>
+          <td>{{ sg.reviewer or '—' }}<div class="vp-muted">{{ (sg.signed_at or '')[:16] }}</div></td>
+          {% if can_manage %}
+          <td>
+            <form method="post" action="{{ url_for('version_plan.version_sign', no=v['version_no']) }}" class="vp-inline" style="margin:0">
+              <input type="hidden" name="product" value="{{ v['product_code'] or '' }}">
+              <input type="hidden" name="role" value="{{ role }}">
+              <input class="vp-input" name="comment" placeholder="意见/驳回原因" style="max-width:110px">
+              <button class="vp-btn vp-btn-sm vp-btn-green" name="verdict" value="agree">同意</button>
+              <button class="vp-btn vp-btn-sm vp-btn-danger" name="verdict" value="reject">驳回</button>
+            </form>
+          </td>
+          {% endif %}
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
 <div class="vp-card">
   <div class="vp-card-hd">
     <h3 style="margin:0">🧪 部门测试批次</h3>

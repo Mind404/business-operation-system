@@ -193,6 +193,17 @@ TABLES = [
         url TEXT DEFAULT '',
         uploaded_by TEXT DEFAULT '',
         uploaded_at TEXT)'''),
+    ('qt_release_note_drafts', '''CREATE TABLE IF NOT EXISTS qt_release_note_drafts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        campaign_id INTEGER NOT NULL UNIQUE,
+        version_type TEXT DEFAULT '正式版',
+        release_scope TEXT DEFAULT '全量用户',
+        overview TEXT DEFAULT '',
+        incompatibles TEXT DEFAULT '',
+        upgrade_notes TEXT DEFAULT '',
+        support_info TEXT DEFAULT '',
+        updated_by TEXT DEFAULT '',
+        updated_at TEXT)'''),
     ('qt_defects', '''CREATE TABLE IF NOT EXISTS qt_defects (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         campaign_id INTEGER DEFAULT 0,
@@ -544,6 +555,22 @@ def campaign_progress(cid):
                 else:
                     blocked += 1
     done = sum(1 for r in rounds if r['status'] in ('已完成', '已归档'))
+    release_round = next((r for r in rounds if r['is_release']), None)
+    blockers = []
+    if not rounds:
+        blockers.append('还没有迭代版本')
+    elif done != len(rounds):
+        blockers.append('还有 %d 个迭代未完成' % (len(rounds) - done))
+    if not release_round:
+        blockers.append('还没有标记发布版本')
+    else:
+        report_count = scalar('SELECT COUNT(*) FROM %s WHERE round_id=?' % t('qt_reports'),
+                              (release_round['id'],))
+        artifact_count = scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=? AND round_id=? '
+                                'AND category IN ("测试报告","发布版本包","测试原始数据")'
+                                % t('qt_artifacts'), (cid, release_round['id']))
+        if not report_count and not artifact_count:
+            blockers.append('发布版本还没有测试报告或发布产物')
     return {
         'iterations_total': len(rounds), 'iterations_done': done,
         'requirement_count': len(scope_reqs), 'test_point_count': points,
@@ -552,7 +579,8 @@ def campaign_progress(cid):
         'pass_count': passed, 'fail_count': failed, 'blocked_count': blocked,
         'exec_rate': round(executed * 100.0 / len(scope_cases), 1) if scope_cases else 0,
         'pass_rate': round(passed * 100.0 / executed, 1) if executed else 0,
-        'can_archive': bool(rounds) and done == len(rounds) and any(r['is_release'] for r in rounds),
+        'can_archive': not blockers,
+        'archive_blockers': blockers,
     }
 
 

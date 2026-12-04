@@ -5,6 +5,7 @@
 缺陷 → 报告 → 分析」全链路，并继续向 dt_batches/dt_items 投影，保证需求工单与版本规划门禁不受影响。
 """
 import io
+import csv
 import json
 import os
 import re
@@ -267,8 +268,13 @@ def campaign_detail(cid):
                % (D.t('qt_points'), D.t('qt_cases'), D.t('qt_requirements')), (cid,))
     points = D.q('SELECT p.*, r.code AS req_code, r.title AS req_title FROM %s p LEFT JOIN %s r ON r.id=p.requirement_id '
                  'WHERE p.campaign_id=? AND p.deleted_at IS NULL ORDER BY p.id' % (D.t('qt_points'), D.t('qt_requirements')), (cid,))
-    cases = D.q('SELECT cs.*, r.code AS req_code, r.title AS req_title FROM %s cs LEFT JOIN %s r ON r.id=cs.requirement_id '
-                'WHERE cs.campaign_id=? AND cs.deleted_at IS NULL ORDER BY cs.id' % (D.t('qt_cases'), D.t('qt_requirements')), (cid,))
+    cases = D.q('SELECT cs.*, r.code AS req_code, r.title AS req_title, '
+                '(SELECT COUNT(*) FROM %s rv WHERE rv.case_id=cs.id) reviewer_total, '
+                '(SELECT COUNT(*) FROM %s rv WHERE rv.case_id=cs.id AND rv.decision="pending") reviewer_pending '
+                'FROM %s cs LEFT JOIN %s r ON r.id=cs.requirement_id '
+                'WHERE cs.campaign_id=? AND cs.deleted_at IS NULL ORDER BY cs.id'
+                % (D.t('qt_case_reviewers'), D.t('qt_case_reviewers'),
+                   D.t('qt_cases'), D.t('qt_requirements')), (cid,))
     trashed = {
         'requirements': D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC' % D.t('qt_requirements'), (cid,)),
         'points': D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC' % D.t('qt_points'), (cid,)),
@@ -284,6 +290,7 @@ def campaign_detail(cid):
                                                       progress=progress,
                                                       trashed=trashed, products=_products(),
                                                       artifacts=artifacts, artifact_categories=ARTIFACT_CATEGORIES,
+                                                      release_form=_release_note_form(cid, save=False),
                                                       feedback_count=feedback_count,
                                                       can_edit=D.can_edit(c)))
 
@@ -317,8 +324,9 @@ def campaign_archive(cid):
     if not D.is_admin():
         return _deny('只有测试管理员可以归档 / 恢复任务')
     target = 'archived' if c['status'] == 'active' else 'active'
-    if target == 'archived' and not D.campaign_progress(cid).get('can_archive'):
-        flash('还不能归档：请先把一个迭代标记为发布版本，并完成该迭代的执行与转测报告。', 'error')
+    progress = D.campaign_progress(cid)
+    if target == 'archived' and not progress.get('can_archive'):
+        flash('还不能归档：%s。' % '；'.join(progress.get('archive_blockers') or ['请先补齐发布报告与产物']), 'error')
         return redirect(url_for('quality_testing.campaign_detail', cid=cid))
     D.run('UPDATE %s SET status=?, archived_at=?, updated_at=? WHERE id=?' % D.t('qt_campaigns'),
           (target, D.now() if target == 'archived' else None, D.now(), cid))
@@ -451,13 +459,27 @@ def round_update(rid):
         return redirect(url_for('quality_testing.index'))
     if not D.can_edit(r['campaign']) or r['status'] == '已归档':
         return _deny()
+    is_release = 1 if request.form.get('is_release') else 0
+    was_release = bool(r.get('is_release'))
+    if is_release:
+        # 同一任务只允许一个发布版本，避免总体报告/发布说明取错迭代
+        D.run('UPDATE %s SET is_release=0 WHERE campaign_id=? AND id!=?' % D.t('qt_rounds'),
+              (r['campaign_id'], rid))
     D.run('UPDATE %s SET name=?, description=?, version_no=?, is_release=?, start_date=?, end_date=?, updated_at=? WHERE id=?'
           % D.t('qt_rounds'),
           ((request.form.get('name') or r['name']).strip(), (request.form.get('description') or '').strip(),
-           D.normalize_version(request.form.get('version_no') or ''), 1 if request.form.get('is_release') else 0,
+           D.normalize_version(request.form.get('version_no') or ''), is_release,
            (request.form.get('start_date') or '').strip(), (request.form.get('end_date') or '').strip(), D.now(), rid))
     D.sync_round(rid)
-    flash('迭代信息已保存', 'success')
+    if is_release and not was_release:
+        try:
+            info = _auto_archive_release(r['campaign_id'], rid)
+            flash('迭代信息已保存；已标记发布版本，并自动归档总体报告、各迭代报告与执行附件（%s）'
+                  % '，'.join(info), 'success')
+        except Exception as e:
+            flash('迭代信息已保存，但发布产物自动归档失败：%s。可到「发布产物」手动生成。' % e, 'warning')
+    else:
+        flash('迭代信息已保存', 'success')
     return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
 
 
@@ -1035,6 +1057,34 @@ def point_new(cid):
     return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='points'))
 
 
+@blueprint.route('/campaigns/<int:cid>/points/<int:point_id>/update', methods=['POST'])
+def point_update(cid, point_id):
+    c = _campaign_or_404(cid)
+    if not c or not D.can_edit(c):
+        return _deny()
+    point = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=? AND deleted_at IS NULL'
+                  % D.t('qt_points'), (point_id, cid))
+    if not point:
+        return _deny('测试点不存在')
+    title = (request.form.get('title') or '').strip()
+    if not title:
+        flash('测试点描述必填', 'error')
+        return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='points'))
+    req_id = int(request.form.get('requirement_id') or 0)
+    if req_id and not D.one('SELECT 1 FROM %s WHERE id=? AND campaign_id=? AND deleted_at IS NULL'
+                            % D.t('qt_requirements'), (req_id, cid)):
+        flash('关联需求不属于本任务', 'error')
+        return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='points'))
+    D.run('UPDATE %s SET code=?, requirement_id=?, title=?, design_method=?, expected=?, updated_at=? '
+          'WHERE id=? AND campaign_id=?' % D.t('qt_points'),
+          ((request.form.get('code') or '').strip() or point['code'], req_id, title,
+           (request.form.get('design_method') or '').strip(), (request.form.get('expected') or '').strip(),
+           D.now(), point_id, cid))
+    _sync_campaign(cid)
+    flash('测试点已更新', 'success')
+    return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='points'))
+
+
 @blueprint.route('/campaigns/<int:cid>/cases/new', methods=['POST'])
 def case_new(cid):
     c = _campaign_or_404(cid)
@@ -1099,23 +1149,113 @@ def case_update(cid, case_id):
     return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='cases'))
 
 
+def _platform_users():
+    from app import get_db as main_db
+    try:
+        return [dict(r) for r in main_db().execute(
+            'SELECT username, display_name, department FROM users WHERE COALESCE(deleted,0)=0 ORDER BY id').fetchall()]
+    except Exception:
+        return []
+
+
+def _user_label(username, users=None):
+    for u in (users or []):
+        if u.get('username') == username:
+            return u.get('display_name') or username
+    return username
+
+
+@blueprint.route('/campaigns/<int:cid>/cases/<int:case_id>/review', methods=['GET'])
+def case_review_page(cid, case_id):
+    c = _campaign_or_404(cid)
+    if not c:
+        return redirect(url_for('quality_testing.campaigns'))
+    case = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=? AND deleted_at IS NULL'
+                 % D.t('qt_cases'), (case_id, cid))
+    if not case:
+        flash('用例不存在', 'error')
+        return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='cases'))
+    users = _platform_users()
+    reviewer_rows = D.q('SELECT * FROM %s WHERE case_id=? ORDER BY id' % D.t('qt_case_reviewers'), (case_id,))
+    for r in reviewer_rows:
+        r['display'] = _user_label(r.get('reviewer'), users)
+    logs = D.q('SELECT * FROM %s WHERE case_id=? ORDER BY id DESC' % D.t('qt_case_review_logs'), (case_id,))
+    for x in logs:
+        x['display'] = _user_label(x.get('operator'), users)
+    me = D.me()
+    my_row = next((r for r in reviewer_rows if r['reviewer'] == me and r['decision'] == 'pending'), None)
+    is_admin = D.is_admin()
+    return render_template('qt_case_review.html', **_ctx(page='campaigns', c=c, case=case, users=users,
+                                                        reviewers=reviewer_rows, logs=logs,
+                                                        my_row=my_row, is_admin=is_admin,
+                                                        can_edit=D.can_edit(c)))
+
+
 @blueprint.route('/campaigns/<int:cid>/cases/<int:case_id>/review', methods=['POST'])
 def case_review(cid, case_id):
     c = _campaign_or_404(cid)
-    if not c or not D.can_edit(c):
-        return _deny()
+    if not c:
+        return _deny('任务不存在')
     action = (request.form.get('action') or '').strip()
+    # 被指派的评审人即使不是任务成员，也可以完成自己的会签
+    assigned = action in ('approve', 'reject') and D.one(
+        'SELECT 1 FROM %s WHERE case_id=? AND reviewer=? AND decision="pending"'
+        % D.t('qt_case_reviewers'), (case_id, D.me()))
+    if not D.can_edit(c) and not assigned:
+        return _deny()
+    case = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=? AND deleted_at IS NULL'
+                 % D.t('qt_cases'), (case_id, cid))
+    if not case:
+        return _deny('用例不存在')
     remark = (request.form.get('remark') or '').strip()
-    status = {'submit': 'reviewing', 'approve': 'approved', 'reject': 'rejected'}.get(action)
-    if not status:
+    if action == 'submit':
+        reviewers = [x.strip() for x in request.form.getlist('reviewers') if x.strip()]
+        # 去重，保持顺序
+        reviewers = list(dict.fromkeys(reviewers))
+        if not reviewers:
+            flash('请至少选择一名评审人', 'error')
+            return redirect(url_for('quality_testing.case_review_page', cid=cid, case_id=case_id))
+        D.run('DELETE FROM %s WHERE case_id=?' % D.t('qt_case_reviewers'), (case_id,))
+        for rv in reviewers:
+            D.run('INSERT INTO %s(case_id, reviewer, decision, remark, created_at) VALUES (?,?,?,?,?)'
+                  % D.t('qt_case_reviewers'), (case_id, rv, 'pending', '', D.now()))
+        D.run('UPDATE %s SET review_status=?, final_reviewed_at=NULL WHERE id=? AND campaign_id=?'
+              % D.t('qt_cases'), ('reviewing', case_id, cid))
+        D.run('INSERT INTO %s(case_id, action, operator, remark, created_at) VALUES (?,?,?,?,?)'
+              % D.t('qt_case_review_logs'), (case_id, 'submit', D.me(), remark, D.now()))
+        flash('已提交 %d 人会签评审' % len(reviewers), 'success')
+    elif action in ('approve', 'reject'):
+        me = D.me()
+        row = D.one('SELECT * FROM %s WHERE case_id=? AND reviewer=? AND decision="pending"'
+                    % D.t('qt_case_reviewers'), (case_id, me))
+        if not row and D.is_admin():
+            row = D.one('SELECT * FROM %s WHERE case_id=? AND decision="pending" ORDER BY id LIMIT 1'
+                        % D.t('qt_case_reviewers'), (case_id,))
+            if row:
+                D.run('UPDATE %s SET reviewer=? WHERE id=?' % D.t('qt_case_reviewers'), (me, row['id']))
+                row['reviewer'] = me
+        if not row:
+            flash('当前账号不在待评审人列表，或已评审过', 'error')
+            return redirect(url_for('quality_testing.case_review_page', cid=cid, case_id=case_id))
+        decision = 'approved' if action == 'approve' else 'rejected'
+        D.run('UPDATE %s SET decision=?, remark=?, reviewed_at=? WHERE id=?'
+              % D.t('qt_case_reviewers'), (decision, remark, D.now(), row['id']))
+        rows = D.q('SELECT decision FROM %s WHERE case_id=?' % D.t('qt_case_reviewers'), (case_id,))
+        if any(x['decision'] == 'rejected' for x in rows):
+            final = 'rejected'
+        elif rows and all(x['decision'] == 'approved' for x in rows):
+            final = 'approved'
+        else:
+            final = 'reviewing'
+        D.run('UPDATE %s SET review_status=?, final_reviewed_at=? WHERE id=? AND campaign_id=?'
+              % D.t('qt_cases'), (final, D.now() if final != 'reviewing' else None, case_id, cid))
+        D.run('INSERT INTO %s(case_id, action, operator, remark, created_at) VALUES (?,?,?,?,?)'
+              % D.t('qt_case_review_logs'), (case_id, action, me, remark, D.now()))
+        flash({'approved': '评审通过，用例已定稿', 'rejected': '已打回，等待修改后重新提审',
+               'reviewing': '评审意见已记录，等待其他评审人'}[final], 'success')
+    else:
         flash('评审动作不合法', 'error')
-        return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='cases'))
-    D.run('UPDATE %s SET review_status=?, final_reviewed_at=? WHERE id=? AND campaign_id=?' % D.t('qt_cases'),
-          (status, None if status == 'reviewing' else D.now(), case_id, cid))
-    D.run('INSERT INTO %s(case_id, action, operator, remark, created_at) VALUES (?,?,?,?,?)'
-          % D.t('qt_case_review_logs'), (case_id, action, D.my_name(), remark, D.now()))
-    flash({'submit': '已提交评审', 'approve': '评审通过', 'reject': '已打回'}[action], 'success')
-    return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='cases'))
+    return redirect(url_for('quality_testing.case_review_page', cid=cid, case_id=case_id))
 
 
 # ==================== 导入导出 ====================
@@ -1629,8 +1769,88 @@ def library():
                    'FROM %s x LEFT JOIN %s c ON c.id=x.campaign_id LEFT JOIN %s r ON r.id=x.requirement_id '
                    'WHERE x.deleted_at IS NULL %s ORDER BY x.id DESC%s'
                    % (D.t('qt_points'), D.t('qt_campaigns'), D.t('qt_requirements'), where, limit), args)
+    all_camps = D.q('SELECT * FROM %s' % D.t('qt_campaigns'))
+    perm = {c['id']: D.can_edit(c) for c in all_camps}
     return render_template('qt_library.html', **_ctx(page='library', rows=rows, kind=kind, cid=cid, q=q, camps=camps,
-                                                    cur=page, pages=pages, total=total))
+                                                    cur=page, pages=pages, total=total, perm=perm))
+
+
+@blueprint.route('/library/export.csv')
+def library_export():
+    kind = request.args.get('kind') or 'requirements'
+    cid = request.args.get('campaign') or ''
+    q = (request.args.get('q') or '').strip()
+    args, where = [], ''
+    if cid:
+        where += ' AND x.campaign_id=?'
+        args.append(cid)
+    if q:
+        where += ' AND (x.title LIKE ? OR x.code LIKE ?)'
+        args += ['%' + q + '%'] * 2
+    if kind == 'cases':
+        rows = D.q('SELECT x.*, c.name AS campaign_name, r.code AS req_code, p.title AS point_title '
+                   'FROM %s x LEFT JOIN %s c ON c.id=x.campaign_id LEFT JOIN %s r ON r.id=x.requirement_id '
+                   'LEFT JOIN %s p ON p.id=x.point_id WHERE x.deleted_at IS NULL %s ORDER BY x.id'
+                   % (D.t('qt_cases'), D.t('qt_campaigns'), D.t('qt_requirements'), D.t('qt_points'), where), args)
+        header = ['编号', '用例标题', '任务', '需求', '测试点', '优先级', '类型', '环境', '评审状态', '步骤', '预期']
+        data = [[x['code'], x['title'], x['campaign_name'], x.get('req_code') or '', x.get('point_title') or '',
+                 x.get('priority') or '', x.get('case_type') or '', x.get('test_env') or '',
+                 x.get('review_status') or '', x.get('steps') or '', x.get('expected') or ''] for x in rows]
+        name = '测试资产_用例.csv'
+    elif kind == 'points':
+        rows = D.q('SELECT x.*, c.name AS campaign_name, r.code AS req_code, r.title AS req_title '
+                   'FROM %s x LEFT JOIN %s c ON c.id=x.campaign_id LEFT JOIN %s r ON r.id=x.requirement_id '
+                   'WHERE x.deleted_at IS NULL %s ORDER BY x.id'
+                   % (D.t('qt_points'), D.t('qt_campaigns'), D.t('qt_requirements'), where), args)
+        header = ['编号', '测试点', '任务', '需求', '设计方法', '预期']
+        data = [[x['code'], x['title'], x['campaign_name'], (x.get('req_code') or '') + ' ' + (x.get('req_title') or ''),
+                 x.get('design_method') or '', x.get('expected') or ''] for x in rows]
+        name = '测试资产_测试点.csv'
+    else:
+        rows = D.q('SELECT x.*, c.name AS campaign_name, '
+                   '(SELECT COUNT(*) FROM %s p WHERE p.requirement_id=x.id AND p.deleted_at IS NULL) points, '
+                   '(SELECT COUNT(*) FROM %s cs WHERE cs.requirement_id=x.id AND cs.deleted_at IS NULL) cases '
+                   'FROM %s x LEFT JOIN %s c ON c.id=x.campaign_id WHERE x.deleted_at IS NULL %s ORDER BY x.id'
+                   % (D.t('qt_points'), D.t('qt_cases'), D.t('qt_requirements'), D.t('qt_campaigns'), where), args)
+        header = ['编号', '需求标题', '任务', '优先级', '类别', '模块', '测试点', '用例', '验收标准', '描述']
+        data = [[x['code'], x['title'], x['campaign_name'], x.get('priority') or '', x.get('source') or '',
+                 x.get('module') or '', x.get('points') or 0, x.get('cases') or 0,
+                 x.get('acceptance') or '', x.get('description') or ''] for x in rows]
+        name = '测试资产_需求.csv'
+    buf = io.StringIO()
+    buf.write('\ufeff')
+    w = csv.writer(buf)
+    w.writerow(header)
+    w.writerows(data)
+    return send_file(io.BytesIO(buf.getvalue().encode('utf-8')), as_attachment=True, download_name=name,
+                     mimetype='text/csv; charset=utf-8')
+
+
+@blueprint.route('/library/trash')
+def library_trash():
+    cid = request.args.get('campaign') or ''
+    args = [cid] if cid else []
+    cond = ' AND x.campaign_id=?' if cid else ''
+    sections = []
+    for kind, table, label in (('requirement', 'qt_requirements', '需求'), ('point', 'qt_points', '测试点'),
+                               ('case', 'qt_cases', '用例')):
+        rows = D.q('SELECT x.*, c.name AS campaign_name FROM %s x LEFT JOIN %s c ON c.id=x.campaign_id '
+                   'WHERE x.deleted_at IS NOT NULL %s ORDER BY x.deleted_at DESC LIMIT 300'
+                   % (D.t(table), D.t('qt_campaigns'), cond), args)
+        sections.append({'kind': kind, 'label': label, 'rows': rows})
+    camps = D.q('SELECT id, name, product_code, target_version FROM %s ORDER BY id DESC' % D.t('qt_campaigns'))
+    return render_template('qt_library_trash.html', **_ctx(page='library', sections=sections, cid=cid, camps=camps))
+
+
+@blueprint.route('/library/trace')
+def library_trace():
+    only_gap = request.args.get('gap', '1') != '0'
+    campaigns = D.q('SELECT * FROM %s ORDER BY id DESC' % D.t('qt_campaigns'))
+    items = []
+    for c in campaigns:
+        rows, summary = _trace_data(c['id'], 0, only_gap)
+        items.append({'c': c, 'rows': rows[:200], 'summary': summary, 'more': max(len(rows) - 200, 0)})
+    return render_template('qt_library_trace.html', **_ctx(page='library', items=items, gap=only_gap))
 
 
 # ==================== 分析 ====================
@@ -1915,7 +2135,8 @@ def artifact_bundle(cid):
                 n += 1
                 name = '%s(%d)%s' % (base, n, ext)
             used.add(name)
-            z.write(path, arcname=name)
+            folder = re.sub(r'[\\/:*?"<>|]+', '-', a.get('category') or '其他')
+            z.write(path, arcname='%s/%s' % (folder, name))
         z.writestr('产物清单.txt', '\n'.join(
             ['%s\t%s\t%s\t%s\t%s' % (a['category'], a['file_name'], _size_text(a['size']), a['uploaded_by'], a['uploaded_at'])
              for a in rows]))
@@ -2359,7 +2580,8 @@ def campaign_delete(cid):
             D.run('DELETE FROM %s WHERE %s IN (%s)' % (D.t(table), col, marks), rargs)
     D.run('DELETE FROM %s WHERE campaign_id=?' % D.t('qt_requirements'), (cid,))
     D.run('DELETE FROM %s WHERE campaign_id=?' % D.t('qt_points'), (cid,))
-    for table in ('qt_rounds', 'qt_cases', 'qt_defects', 'qt_artifacts', 'qt_feedbacks'):
+    for table in ('qt_rounds', 'qt_cases', 'qt_defects', 'qt_artifacts', 'qt_feedbacks',
+                      'qt_release_note_drafts'):
         D.run('DELETE FROM %s WHERE campaign_id=?' % D.t(table), (cid,))
     D.run('DELETE FROM %s WHERE id=?' % D.t('qt_campaigns'), (cid,))
     flash('任务「%s」已彻底删除：数据、附件、产物一并清理；关联批次记为「已作废」' % c['name'], 'success')
@@ -2691,35 +2913,162 @@ def campaign_report_docx(cid):
 # ==================== 版本发布说明 ====================
 RELEASE_NOTE_FIELDS = ('version_type', 'release_scope', 'overview',
                        'incompatibles', 'upgrade_notes', 'support_info')
+RELEASE_NOTE_DEFAULTS = {
+    'version_type': '正式版',
+    'release_scope': '全量用户',
+    'overview': '',
+    'incompatibles': '',
+    'upgrade_notes': ('1、建议升级前备份模组 NV 参数配置文件；\n'
+                      '2、确认升级前版本号不低于 version20260715；\n'
+                      '3、若升级后出现严重问题，请回滚至旧版本，并导入升级前备份的 NV 参数配置文件'),
+    'support_info': ('联系人：谭富元\n联系方式：15696267872\n'
+                     '邮箱地址：tanfy@chinasanet.com.cn'),
+}
 
 
-def _release_note_form():
-    return {
-        'version_type': (request.form.get('version_type') or '正式版').strip(),
-        'release_scope': (request.form.get('release_scope') or '全量用户').strip(),
-        'overview': (request.form.get('overview') or '').strip(),
-        'incompatibles': (request.form.get('incompatibles') or '').strip(),
-        'upgrade_notes': (request.form.get('upgrade_notes') or '1、升级前请备份现网配置；\n2、按版本规划要求逐级升级，不建议跨版本直接升级；\n3、升级后如出现严重问题，请回滚到升级前版本。').strip(),
-        'support_info': (request.form.get('support_info') or '请联系部门测试负责人或产品经理获取软件版本、升级工具与技术支持。').strip(),
-    }
+def _load_release_note_form(cid=None):
+    form = dict(RELEASE_NOTE_DEFAULTS)
+    if cid:
+        draft = D.one('SELECT * FROM %s WHERE campaign_id=?' % D.t('qt_release_note_drafts'), (cid,))
+        if draft:
+            return {k: (draft.get(k) or '') for k in RELEASE_NOTE_FIELDS}
+        sample = D.one('SELECT * FROM %s ORDER BY updated_at DESC, id DESC LIMIT 1'
+                       % D.t('qt_release_note_drafts'))
+        if sample:
+            for k in ('upgrade_notes', 'support_info'):
+                if (sample.get(k) or '').strip():
+                    form[k] = sample[k]
+    return form
 
 
-def _release_note_data(cid):
+def _release_note_form(cid=None, save=False):
+    """读取/保存任务级发布说明草稿；只覆盖本次表单实际提交的字段。"""
+    if request.method == 'POST' and any(k in request.form for k in RELEASE_NOTE_FIELDS):
+        form = _load_release_note_form(cid)
+        for k in RELEASE_NOTE_FIELDS:
+            if k in request.form:
+                form[k] = (request.form.get(k) or '').strip()
+        if save and cid:
+            _save_release_note_draft(cid, form)
+        return form
+    return _load_release_note_form(cid)
+
+
+def _save_release_note_draft(cid, form):
+    D.run('INSERT INTO %s(campaign_id, version_type, release_scope, overview, incompatibles, '
+          'upgrade_notes, support_info, updated_by, updated_at) VALUES (?,?,?,?,?,?,?,?,?) '
+          'ON CONFLICT(campaign_id) DO UPDATE SET version_type=excluded.version_type, '
+          'release_scope=excluded.release_scope, overview=excluded.overview, '
+          'incompatibles=excluded.incompatibles, upgrade_notes=excluded.upgrade_notes, '
+          'support_info=excluded.support_info, updated_by=excluded.updated_by, updated_at=excluded.updated_at'
+          % D.t('qt_release_note_drafts'),
+          (cid, form['version_type'], form['release_scope'], form['overview'], form['incompatibles'],
+           form['upgrade_notes'], form['support_info'], D.my_name(), D.now()))
+
+
+def _release_note_data(cid, form=None):
     c, stats, rounds, round_rows, total, req_rows, defects = _campaign_report_data(cid)
     release = next((r for r in rounds if r.get('is_release')), None)
     if not release and rounds:
         release = rounds[-1]
+    # 新增功能 = 各迭代转测单勾选的「新增设计」并集；优化项 = 其余需求
+    new_ids = []
+    for r in rounds:
+        order = D.transfer_of(r['id'])
+        try:
+            ids = [int(x) for x in D.jloads(order.get('new_feature_req_ids'), []) if str(x).isdigit()]
+        except Exception:
+            ids = []
+        for oid in ids:
+            if oid not in new_ids:
+                new_ids.append(oid)
     reqs = D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NULL ORDER BY code, id'
                % D.t('qt_requirements'), (cid,))
+    new_reqs = [r for r in reqs if r['id'] in new_ids]
+    opt_reqs = [r for r in reqs if (r.get('source') or '') != '新增设计' and r['id'] not in new_ids]
     fixed = [d for d in defects if d.get('status') == '已解决']
     opened = [d for d in defects if d.get('status') != '已解决']
-    form = _release_note_form() if request.method == 'POST' else {
-        'version_type': '正式版', 'release_scope': '全量用户', 'overview': '',
-        'incompatibles': '',
-        'upgrade_notes': '1、升级前请备份现网配置；\n2、按版本规划要求逐级升级，不建议跨版本直接升级；\n3、升级后如出现严重问题，请回滚到升级前版本。',
-        'support_info': '请联系部门测试负责人或产品经理获取软件版本、升级工具与技术支持。',
-    }
-    return c, stats, release, reqs, fixed, opened, form
+    form = form or _release_note_form(cid, save=True)
+    return c, stats, release, new_reqs, opt_reqs, fixed, opened, form
+
+
+def _auto_archive_release(cid, rid):
+    """标记发布时按旧系统口径自动归档：总体报告 + 发布说明 + 各迭代最新报告 + 执行附件总包。"""
+    c, stats, rounds, round_rows, total, req_rows, defects = _campaign_report_data(cid)
+    title = '%s 测试总结报告' % c['name']
+    html_text = render_template('qt_campaign_report.html', c=c, stats=stats, rounds=rounds,
+                                round_rows=round_rows, req_rows=req_rows, defects=defects,
+                                total=total, generated_at=D.now())
+    _archive_bytes(cid, rid, '测试报告', title + '.html', html_text.encode('utf-8'),
+                   '标记发布时自动生成的任务总体测试报告')
+    info = ['总体报告']
+
+    # 发布说明：有草稿/默认文案就生成一份，发布人之后重新生成会覆盖同名产物
+    try:
+        c2, s2, release, new_reqs, opt_reqs, fixed, opened, form = _release_note_data(
+            cid, form=_release_note_form(cid, save=False))
+        note_title = _release_note_title(c2, release)
+        note_html = render_template('qt_release_note.html', c=c2, stats=s2, release=release,
+                                    new_reqs=new_reqs, opt_reqs=opt_reqs, fixed=fixed,
+                                    opened=opened, form=form, title=note_title, generated_at=D.now())
+        _archive_bytes(cid, rid, '发布说明', note_title + '.html', note_html.encode('utf-8'),
+                       '标记发布时自动生成的版本发布说明')
+        info.append('发布说明')
+    except Exception:
+        pass
+
+    # 每个迭代最新一份本地测试报告
+    report_count = 0
+    for r in rounds:
+        rp = D.one('SELECT * FROM %s WHERE round_id=? ORDER BY uploaded_at DESC, id DESC LIMIT 1'
+                   % D.t('qt_reports'), (r['id'],))
+        url = (rp or {}).get('url') or ''
+        if not url.startswith('local:'):
+            continue
+        path = os.path.join(_report_dir(), os.path.basename(url[6:]))
+        if not os.path.exists(path):
+            continue
+        with open(path, 'rb') as f:
+            data = f.read()
+        name = ((rp.get('title') or r.get('version_no') or r['name']) + '.html').replace('/', '-')
+        _archive_bytes(cid, r['id'], '测试报告', name, data, '标记发布时自动归集的迭代测试报告')
+        report_count += 1
+    if report_count:
+        info.append('%d 份迭代报告' % report_count)
+
+    # 执行附件总包：按迭代版本分目录
+    rows = D.q('SELECT a.*, e.round_id, r.version_no, r.name AS round_name FROM %s a '
+               'JOIN %s e ON e.id=a.exec_id JOIN %s r ON r.id=e.round_id '
+               'WHERE r.campaign_id=? ORDER BY r.iteration_no, r.id, a.id'
+               % (D.t('qt_exec_attachments'), D.t('qt_executions'), D.t('qt_rounds')), (cid,))
+    files = []
+    for a in rows:
+        path = os.path.join(_upload_root(), str(a['round_id']), str(a['exec_id']), a['stored_name'])
+        if os.path.exists(path):
+            files.append((a, path))
+    if files:
+        buf = io.BytesIO()
+        used = set()
+        with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
+            for a, path in files:
+                folder = (a.get('version_no') or a.get('round_name') or str(a['round_id'])).replace('/', '-')
+                name = (a.get('original_name') or a.get('file_name') or 'file').replace('/', '-').replace('\\', '-')
+                base, ext = os.path.splitext(name)
+                arc = '%s/%s' % (folder, name)
+                n = 1
+                while arc in used:
+                    n += 1
+                    arc = '%s/%s(%d)%s' % (folder, base, n, ext)
+                used.add(arc)
+                z.write(path, arcname=arc)
+            release_name = next((r.get('version_no') or r['name'] for r in rounds if r['id'] == rid), str(rid))
+            z.writestr('清单.txt', '转测任务：%s\n发布版本：%s\n打包时间：%s\n附件总数：%d\n'
+                       % (c['name'], release_name, D.now(), len(files)))
+        buf.seek(0)
+        name = '执行记录原始附件_%s.zip' % ((next((r.get('version_no') for r in rounds if r['id'] == rid), '') or c.get('target_version') or '').replace('/', '-'))
+        _archive_bytes(cid, rid, '测试原始数据', name, buf.read(), '标记发布时自动打包的全部执行附件')
+        info.append('执行附件包')
+    return info
 
 
 def _release_note_title(c, release):
@@ -2727,15 +3076,27 @@ def _release_note_title(c, release):
     return ('%s %s 版本发布说明' % ((c.get('product_code') or '').strip(), version)).strip()
 
 
+@blueprint.route('/campaigns/<int:cid>/release-note.draft', methods=['POST'])
+def campaign_release_note_draft(cid):
+    if not _campaign_or_404(cid):
+        flash('任务不存在', 'error')
+        return redirect(url_for('quality_testing.campaigns'))
+    if not D.can_edit(_campaign_or_404(cid)):
+        return _deny()
+    form = _release_note_form(cid, save=True)
+    flash('发布说明草稿已保存；下次打开会自动回填', 'success')
+    return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='artifacts'))
+
+
 @blueprint.route('/campaigns/<int:cid>/release-note.html', methods=['GET', 'POST'])
 def campaign_release_note_html(cid):
     if not _campaign_or_404(cid):
         flash('任务不存在', 'error')
         return redirect(url_for('quality_testing.campaigns'))
-    c, stats, release, reqs, fixed, opened, form = _release_note_data(cid)
+    c, stats, release, new_reqs, opt_reqs, fixed, opened, form = _release_note_data(cid)
     title = _release_note_title(c, release)
     html_text = render_template('qt_release_note.html', c=c, stats=stats, release=release,
-                                reqs=reqs, fixed=fixed, opened=opened, form=form,
+                                new_reqs=new_reqs, opt_reqs=opt_reqs, fixed=fixed, opened=opened, form=form,
                                 title=title, generated_at=D.now())
     _archive_bytes(cid, (release or {}).get('id', 0), '发布说明', title + '.html',
                    html_text.encode('utf-8'), '系统生成的版本发布说明 HTML')
@@ -2749,7 +3110,7 @@ def campaign_release_note_docx(cid):
     if not _campaign_or_404(cid):
         flash('任务不存在', 'error')
         return redirect(url_for('quality_testing.campaigns'))
-    c, stats, release, reqs, fixed, opened, form = _release_note_data(cid)
+    c, stats, release, new_reqs, opt_reqs, fixed, opened, form = _release_note_data(cid)
     title = _release_note_title(c, release)
     version = (release or {}).get('version_no') or c.get('target_version') or '-'
     blocks = [
@@ -2759,22 +3120,29 @@ def campaign_release_note_docx(cid):
                 ('版本类型', form['version_type']), ('发布范围', form['release_scope']),
                 ('发布日期', D.today()), ('测试结论', (release or {}).get('conclusion') or '-')]),
         ('h1', '一、版本概述'),
-        ('p', form['overview'] or '本次发布包含需求 %d 条，修复缺陷 %d 条，遗留缺陷 %d 条。' % (len(reqs), len(fixed), len(opened))),
-        ('h1', '二、新增与变更'),
+        ('p', form['overview'] or '本次发布包含新增需求 %d 条、优化项 %d 条，修复缺陷 %d 条，遗留缺陷 %d 条。'
+         % (len(new_reqs), len(opt_reqs), len(fixed), len(opened))),
+        ('h1', '二、新增功能'),
         ('table', ['需求编号', '需求标题', '类型/来源', '模块'],
-         [[r['code'], r['title'], r.get('req_type') or r.get('source') or '-', r.get('module') or '-'] for r in reqs],
+         [[r['code'], r['title'], r.get('req_type') or r.get('source') or '-', r.get('module') or '-'] for r in new_reqs]
+         or [['-', '本版无新增功能', '-', '-']],
          [1400, 4400, 1600, 1600]),
-        ('h1', '三、问题修复'),
+        ('h1', '三、优化项'),
+        ('table', ['需求编号', '需求标题', '来源', '模块'],
+         [[r['code'], r['title'], r.get('source') or '-', r.get('module') or '-'] for r in opt_reqs]
+         or [['-', '本版无优化项', '-', '-']],
+         [1400, 4400, 1600, 1600]),
+        ('h1', '四、问题修复'),
         ('table', ['缺陷编号', '缺陷描述', '状态', '来源版本'],
          [['BUG-%04d' % d['id'], (d['description'] or '')[:220], d['status'], d.get('version_no') or '-'] for d in fixed],
          [1200, 5400, 1000, 1400]),
-        ('h1', '四、兼容性说明'),
+        ('h1', '五、兼容性说明'),
         ('p', form['incompatibles'] or '未填写特殊兼容性限制。'),
-        ('h1', '五、升级说明'),
+        ('h1', '六、升级说明'),
         ('p', form['upgrade_notes'] or '无'),
-        ('h1', '六、版本获取与技术支持'),
+        ('h1', '七、版本获取与技术支持'),
         ('p', form['support_info'] or '无'),
-        ('h1', '七、已知问题'),
+        ('h1', '八、已知问题'),
         ('table', ['缺陷编号', '缺陷描述', '状态', '来源版本'],
          [['BUG-%04d' % d['id'], (d['description'] or '')[:220], d['status'], d.get('version_no') or '-'] for d in opened]
          or [['-', '无遗留缺陷', '-', '-']], [1200, 5400, 1000, 1400]),

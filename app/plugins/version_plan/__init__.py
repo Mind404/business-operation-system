@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
-"""版本规划管理（version_plan）· v16.3.0.1 规划池只读版
+"""版本规划管理（version_plan）· v17.5.0.0
 
 只负责「版本」这一层：产品 → 版本 → 需求排期（需求来自需求工单库）→ 发布说明 → 客户矩阵。
 需求登记、评审「做 / 不做」、优先级、方案、WBS、转测、验收、入库全部在「需求工单」插件。
 
-v16.0.7.0 移除的旧模块：需求过滤/评分、需求评估、车次日历、装车工作台、检查与签核、客户回告。
-旧表不再写入插件表清单：实际库只保留 6 张在用的表，页面「历史归档」在旧库存在时只读查看。
+v16.0.7.0 移除的旧模块：需求过滤/评分、需求评估、车次日历、装车工作台、客户回告。
+v17.5 恢复旧版发布受控：7 项确认清单 + 产品/测试/发布经理三方签核（客户定制加客户代表）。
+旧表不再写入插件表清单：页面「历史归档」在旧库存在时只读查看。
 """
 from .routes import blueprint
 
@@ -27,14 +28,15 @@ manifest = {
     'icon': '🗺️',
     'group': '业务插件',
     'core': False,
-    'version': '17.4.2.0',
+    'version': '17.5.0.0',
     'min_role': 'user',
     'description': '版本层：版本范围、冻结、开发/测试状态、发布评审与发布；需求方案已定后进入版本候选，测试完成且需求闭环确认后指定评审人评审发布',
     'endpoint': 'version_plan.index',
     'url_prefix': '/version_plan',
     'source': 'external',
     'tables': ['version_plan_products', 'version_plan_versions', 'version_plan_customers',
-               'version_plan_releases', 'version_plan_logs', 'version_plan_pool'],
+               'version_plan_releases', 'version_plan_release_checks', 'version_plan_release_signoffs',
+               'version_plan_logs', 'version_plan_pool'],
     'menu': [
         {'name': '工作台', 'endpoint': 'version_plan.index', 'icon': '🏠'},
         {'name': '需求池', 'endpoint': 'version_plan.pool', 'icon': '📋'},

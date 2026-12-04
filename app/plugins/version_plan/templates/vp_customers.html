@@ -3,51 +3,82 @@
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('version_plan.vp_css') }}">
 <div class="vp-page-head">
-  <div><h1>🏢 客户</h1><p>记录客户当前版本、在整合版本、定制分支与合回计划；客户维度的需求进度去看需求工单。</p></div>
+  <div><h1>🏢 客户</h1><p>按产品记录客户当前在用版本、在整合版本、定制分支与合回计划；定制分支超期会在本页提示。</p></div>
 </div>
 {% set active = 'customers' %}
 {% include 'vp_nav.html' with context %}
 
+{% if overdue %}
+<div class="vp-errbox">
+  <b>⚠️ 定制分支超期（{{ overdue|length }}）</b>：
+  {% for w in overdue %}{{ w.name }}（{{ w.custom_branch_no }} → {{ w.merge_target_no or '-' }}，期限 {{ w.merge_deadline }}）{% if not loop.last %}；{% endif %}{% endfor %}
+</div>
+{% endif %}
+
 <div class="vp-card">
-  <div class="vp-card-hd"><h3 style="margin:0">新增 / 更新客户</h3><span class="vp-muted">名称已存在则更新</span></div>
+  <div class="vp-card-hd"><h3 style="margin:0">{{ "编辑客户" if edit_row else "新增 / 更新客户" }}</h3><span class="vp-muted">{{ edit_row.name if edit_row else "名称已存在则更新" }}</span></div>
   {% if is_admin %}
   <form method="post" action="{{ url_for('version_plan.customers') }}">
+    {% if edit_row %}<input type="hidden" name="original_name" value="{{ edit_row.name }}">{% endif %}
     <div class="vp-row3">
-      <div class="vp-field"><label class="vp-label">客户名称 <span class="vp-req">*</span></label><input class="vp-input" name="name" required></div>
-      <div class="vp-field"><label class="vp-label">当前版本</label><input class="vp-input" name="current_version_no"></div>
-      <div class="vp-field"><label class="vp-label">在整合版本</label><input class="vp-input" name="integrating_version_no"></div>
+      <div class="vp-field"><label class="vp-label">客户名称 <span class="vp-req">*</span></label><input class="vp-input" name="name" required value="{{ edit_row.name if edit_row else '' }}"></div>
+      <div class="vp-field"><label class="vp-label">所属产品</label>
+        <select class="vp-select" name="product_code">
+          <option value="">未分配</option>
+          {% for p in products %}<option value="{{ p.code }}" {{ 'selected' if (edit_row.product_code if edit_row else product) == p.code }}>{{ p.name }}（{{ p.code }}）</option>{% endfor %}
+        </select>
+      </div>
+      <div class="vp-field"><label class="vp-label">当前在用版本</label><input class="vp-input" name="current_version_no" value="{{ edit_row.current_version_no if edit_row else '' }}"></div>
     </div>
     <div class="vp-row3">
-      <div class="vp-field"><label class="vp-label">定制分支</label><input class="vp-input" name="custom_branch_no"></div>
-      <div class="vp-field"><label class="vp-label">合回目标版本</label><input class="vp-input" name="merge_target_no"></div>
-      <div class="vp-field"><label class="vp-label">合回期限</label><input class="vp-input" type="date" name="merge_deadline"></div>
+      <div class="vp-field"><label class="vp-label">在整合版本</label><input class="vp-input" name="integrating_version_no" value="{{ edit_row.integrating_version_no if edit_row else '' }}"></div>
+      <div class="vp-field"><label class="vp-label">定制分支</label><input class="vp-input" name="custom_branch_no" value="{{ edit_row.custom_branch_no if edit_row else '' }}"></div>
+      <div class="vp-field"><label class="vp-label">合回目标版本</label><input class="vp-input" name="merge_target_no" value="{{ edit_row.merge_target_no if edit_row else '' }}"></div>
     </div>
-    <div class="vp-row2">
-      <div class="vp-field"><label class="vp-label">联系人</label><input class="vp-input" name="contact"></div>
-      <div class="vp-field"><label class="vp-label">备注</label><input class="vp-input" name="note"></div>
+    <div class="vp-row3">
+      <div class="vp-field"><label class="vp-label">合回期限</label><input class="vp-input" type="date" name="merge_deadline" value="{{ edit_row.merge_deadline if edit_row else '' }}"></div>
+      <div class="vp-field"><label class="vp-label">联系人</label><input class="vp-input" name="contact" value="{{ edit_row.contact if edit_row else '' }}"></div>
+      <div class="vp-field"><label class="vp-label">备注</label><input class="vp-input" name="note" value="{{ edit_row.note if edit_row else '' }}"></div>
     </div>
-    <button class="vp-btn vp-btn-primary" type="submit">保存</button>
+    <p class="vp-muted" style="margin-top:0">填了「定制分支」就必须同时填「合回目标」和「合回期限」。</p>
+    <button class="vp-btn vp-btn-primary" type="submit">{{ "保存修改" if edit_row else "保存" }}</button>
+    {% if edit_row %}<a class="vp-btn" href="{{ url_for('version_plan.customers', product=product) }}">取消编辑</a>{% endif %}
   </form>
   {% else %}<p class="vp-muted" style="margin:0;font-size:12px">客户档案由平台管理员维护。</p>{% endif %}
 </div>
 
 <div class="vp-card">
-  <div class="vp-card-hd"><h3 style="margin:0">客户清单（{{ rows|length }}）</h3></div>
+  <div class="vp-card-hd">
+    <h3 style="margin:0">客户清单（{{ rows|length }}）</h3>
+    <form method="get" class="vp-toolbar" style="margin:0">
+      <select class="vp-select" name="product" style="max-width:220px" onchange="this.form.submit()">
+        <option value="">全部产品</option>
+        {% for p in products %}<option value="{{ p.code }}" {{ 'selected' if product == p.code }}>{{ p.name }}</option>{% endfor %}
+      </select>
+    </form>
+  </div>
   {% if rows %}
   <div class="vp-table-wrap" style="max-height:none">
     <table class="vp-table">
-      <thead><tr><th>客户</th><th>当前版本</th><th>在整合</th><th>定制分支</th><th>合回目标</th><th>合回期限</th><th>联系人</th><th>最近需求</th></tr></thead>
+      <thead><tr><th>客户</th><th>产品</th><th>当前版本</th><th>在整合</th><th>定制分支</th><th>合回目标</th><th>合回期限</th><th>联系人</th><th>最近需求</th><th></th></tr></thead>
       <tbody>
       {% for c in rows %}
         <tr>
-          <td><b>{{ c['name'] }}</b></td>
-          <td>{{ c['current_version_no'] or '-' }}</td>
-          <td>{{ c['integrating_version_no'] or '-' }}</td>
-          <td>{{ c['custom_branch_no'] or '-' }}</td>
-          <td>{{ c['merge_target_no'] or '-' }}</td>
-          <td>{{ c['merge_deadline'] or '-' }}</td>
-          <td>{{ c['contact'] or '-' }}</td>
-          <td>{% if c['orders'] %}{{ c['orders']|length }} 条{% else %}-{% endif %}</td>
+          <td><b>{{ c.name }}</b></td>
+          <td><span class="vp-tag t-pool">{{ prod_map.get(c.product_code, {}).get('name', '未分配') }}</span></td>
+          <td>{{ c.current_version_no or '-' }}</td>
+          <td>{{ c.integrating_version_no or '-' }}</td>
+          <td>{{ c.custom_branch_no or '-' }}</td>
+          <td>{{ c.merge_target_no or '-' }}</td>
+          <td>{% if c.merge_deadline and c.merge_deadline < today %}<span class="vp-tag t-red">{{ c.merge_deadline }} 超期</span>{% else %}{{ c.merge_deadline or '-' }}{% endif %}</td>
+          <td>{{ c.contact or '-' }}</td>
+          <td>{% if c.orders %}{{ c.orders|length }} 条{% else %}-{% endif %}</td>
+          <td style="text-align:right;white-space:nowrap">
+            {% if is_admin %}
+            <a class="vp-btn vp-btn-sm" href="{{ url_for('version_plan.customers', edit=c.name, product=c.product_code or '') }}">编辑</a>
+            <form method="post" action="{{ url_for('version_plan.customer_delete', name=c.name) }}" style="display:inline" onsubmit="return confirm('删除客户 {{ c.name }} 的档案？历史需求不会删除。')"><button class="vp-btn vp-btn-sm vp-btn-danger">删除</button></form>
+            {% endif %}
+          </td>
         </tr>
       {% endfor %}
       </tbody>

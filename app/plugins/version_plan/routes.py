@@ -12,6 +12,7 @@ v16.0.7.0 删除（这些已由评审流程或流程本身取代）：
 import csv
 import io
 import os
+import re
 import sqlite3
 from datetime import date, datetime
 
@@ -32,6 +33,8 @@ L_PRODUCTS = 'version_plan_products'
 L_VERSIONS = 'version_plan_versions'
 L_CUSTOMERS = 'version_plan_customers'
 L_RELEASES = 'version_plan_releases'
+L_CHECKS = 'version_plan_release_checks'
+L_SIGNS = 'version_plan_release_signoffs'
 L_LOGS = 'version_plan_logs'
 L_OLD_DEMANDS = 'version_plan_demands'
 L_POOL = 'version_plan_pool'
@@ -42,6 +45,19 @@ VERSION_STATUS = ['规划中', '已冻结', '开发中', '测试中', '待发布
 PLAN_STATES = ['待过滤', '规划池', '已排期', '挂起', '不做']
 PLAN_STATE_TAG = {'待过滤': 't-wait', '规划池': 't-pool', '已排期': 't-plan', '挂起': 't-hold', '不做': 't-no'}
 VERSION_TYPE = ['迭代', '热修复', '客户定制']
+
+# 旧版发布受控口径：7 项确认清单 + 三方签核（客户定制版加客户代表）
+RELEASE_CHECKS = [
+    '范围完成 100%（装车需求全部交付）',
+    '阻断/严重缺陷 = 0',
+    '回归测试通过率 100%',
+    '兼容性验证通过（现网版本/客户环境）',
+    '文档齐备（发布说明/操作手册/变更记录）',
+    '回滚方案可执行并演练过',
+    '客户承诺确认（定制版必签）',
+]
+SIGN_ROLES = ['产品负责人', '测试负责人', '发布经理']
+CUSTOM_SIGN_ROLE = '客户代表'
 VERSION_FLOW = {
     '规划中': ['已冻结'],
     '已冻结': ['开发中'],
@@ -88,6 +104,7 @@ DDL = [
     (L_CUSTOMERS, '''CREATE TABLE IF NOT EXISTS version_plan_customers (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL UNIQUE,
+        product_code TEXT DEFAULT '',
         current_version_no TEXT DEFAULT '',
         integrating_version_no TEXT DEFAULT '',
         custom_branch_no TEXT DEFAULT '',
@@ -134,6 +151,27 @@ DDL = [
         updated_at TEXT,
         finalized_by TEXT DEFAULT '',
         UNIQUE(product_code, version_no))''' ),
+    (L_CHECKS, '''CREATE TABLE IF NOT EXISTS version_plan_release_checks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        version_no TEXT NOT NULL,
+        product_code TEXT DEFAULT '',
+        item_no INTEGER NOT NULL,
+        label TEXT DEFAULT '',
+        result TEXT DEFAULT 'pending',
+        evidence TEXT DEFAULT '',
+        checked_by TEXT DEFAULT '',
+        checked_at TEXT DEFAULT '',
+        UNIQUE(version_no, product_code, item_no))''' ),
+    (L_SIGNS, '''CREATE TABLE IF NOT EXISTS version_plan_release_signoffs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        version_no TEXT NOT NULL,
+        product_code TEXT DEFAULT '',
+        role TEXT NOT NULL,
+        reviewer TEXT DEFAULT '',
+        verdict TEXT DEFAULT 'pending',
+        comment TEXT DEFAULT '',
+        signed_at TEXT DEFAULT '',
+        UNIQUE(version_no, product_code, role))''' ),
     (L_LOGS, '''CREATE TABLE IF NOT EXISTS version_plan_logs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         obj_type TEXT DEFAULT '',
@@ -162,6 +200,7 @@ def _ensure():
             continue
         _T[logical] = create_plugin_table(PID, logical, ddl)
     _migrate_release_review()
+    _migrate_customer_product()
     _migrate_pool_hold()
 
 
@@ -176,6 +215,30 @@ _RELEASE_COLUMNS = [
     ('release_review_submitted_at', "TEXT DEFAULT ''"),
     ('release_review_submit_note', "TEXT DEFAULT ''"),
 ]
+
+
+def _migrate_customer_product():
+    """v17.5：客户档案补产品归属，老库幂等补列。"""
+    try:
+        con = get_plugin_db(PID)
+    except Exception:
+        return
+    try:
+        table = _t(L_CUSTOMERS)
+        have = {r[1] for r in con.execute('PRAGMA table_info(%s)' % table).fetchall()}
+        if 'product_code' not in have:
+            con.execute("ALTER TABLE %s ADD COLUMN product_code TEXT DEFAULT ''" % table)
+        con.commit()
+    except Exception:
+        try:
+            con.rollback()
+        except Exception:
+            pass
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
 
 
 def _migrate_pool_hold():
@@ -940,12 +1003,14 @@ def version_detail(no):
     risk_count = sum(1 for d in unplanned if d.get('risk'))
     test_batches = _test_batches(no, product)
     release_blockers = _release_blockers(v)[0] if v['status'] in ('测试中', '待发布评审') else []
+    gate = _release_gate(v) if v['status'] in ('测试中', '待发布评审') else {'checks': [], 'signs': {}, 'roles': [], 'blockers': [], 'ok': True}
     return render_template('vp_version_detail.html', active='versions', v=v, demands=demands,
                            release=release, unplanned=unplanned, products=_product_map(),
                            STATUS_TAG=STATUS_TAG, VERSION_FLOW=VERSION_FLOW, VERSION_TYPE=VERSION_TYPE,
                            ORDER_DONE=ORDER_DONE, risk_count=risk_count,
                            is_admin=_is_admin(), test_batches=test_batches,
                            release_blockers=release_blockers, review_users=_review_users(),
+                           gate=gate, release_checks=RELEASE_CHECKS,
                            can_manage=_can_manage_version(v), today=_today())
 
 
@@ -1127,6 +1192,45 @@ def _release_blockers(v):
     return blockers, demands, batches
 
 
+def _ensure_release_gate(v):
+    """惰性初始化旧版发布受控清单：7 项确认 + 应签角色（客户定制加客户代表）。"""
+    db = get_db()
+    no, prod = v['version_no'], v['product_code'] or ''
+    for i, label in enumerate(RELEASE_CHECKS, 1):
+        db.execute('INSERT OR IGNORE INTO %s (version_no, product_code, item_no, label, result) '
+                   'VALUES (?,?,?,?,?)' % _t(L_CHECKS), (no, prod, i, label, 'pending'))
+    roles = list(SIGN_ROLES) + ([CUSTOM_SIGN_ROLE] if (v['vtype'] or '') == '客户定制' else [])
+    for role in roles:
+        db.execute('INSERT OR IGNORE INTO %s (version_no, product_code, role, verdict) '
+                   'VALUES (?,?,?,?)' % _t(L_SIGNS), (no, prod, role, 'pending'))
+    db.commit()
+    return roles
+
+
+def _release_gate(v):
+    """发布门禁：7 项清单全通过 + 应签角色全部同意，缺一不可。"""
+    db = get_db()
+    no, prod = v['version_no'], v['product_code'] or ''
+    roles = _ensure_release_gate(v)
+    checks = [dict(r) for r in db.execute(
+        'SELECT * FROM %s WHERE version_no=? AND COALESCE(product_code,"")=? ORDER BY item_no'
+        % _t(L_CHECKS), (no, prod)).fetchall()]
+    signs = {r['role']: dict(r) for r in db.execute(
+        'SELECT * FROM %s WHERE version_no=? AND COALESCE(product_code,"")=?'
+        % _t(L_SIGNS), (no, prod)).fetchall()}
+    blockers = []
+    bad = [c for c in checks if (c.get('result') or '') != '通过']
+    if bad:
+        blockers.append('确认清单 %d/%d 通过，缺：%s'
+                        % (len(checks) - len(bad), len(checks),
+                           '、'.join('#%s' % c['item_no'] for c in bad)))
+    miss = [r for r in roles if (signs.get(r, {}).get('verdict') or '') != '同意']
+    if miss:
+        blockers.append('未签核：%s' % '、'.join(miss))
+    return {'checks': checks, 'signs': signs, 'roles': roles, 'blockers': blockers,
+            'ok': not blockers}
+
+
 @blueprint.route('/version_plan/versions/<no>/release/submit', methods=['POST'])
 def version_release_submit(no):
     _ensure()
@@ -1165,6 +1269,74 @@ def version_release_submit(no):
     return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
 
 
+@blueprint.route('/version_plan/versions/<no>/check', methods=['POST'])
+def version_check(no):
+    """保存 7 项发布确认清单中的一项。"""
+    _ensure()
+    v = _get_version(no, _form('product') or request.args.get('product') or None)
+    if not v:
+        flash('版本不存在', 'error')
+        return redirect(url_for('version_plan.versions'))
+    if not _can_manage_version(v):
+        flash('你不是产品「%s」的负责人，不能修改发布确认清单' % (v['product_code'] or '未指定'), 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    try:
+        item_no = int(_form('item_no'))
+    except ValueError:
+        item_no = 0
+    if not 1 <= item_no <= len(RELEASE_CHECKS):
+        flash('确认项序号不合法', 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    raw = _form('result')
+    result = '通过' if raw == 'pass' else ('不通过' if raw == 'fail' else 'pending')
+    db = get_db()
+    _ensure_release_gate(v)
+    db.execute('UPDATE %s SET result=?, evidence=?, checked_by=?, checked_at=? '
+               'WHERE version_no=? AND COALESCE(product_code,"")=? AND item_no=?'
+               % _t(L_CHECKS),
+               (result, _form('evidence'), _my_name(), _now(), no, v['product_code'] or '', item_no))
+    db.commit()
+    _log('version', no, '发布确认清单', '#%d %s' % (item_no, result))
+    flash('确认项 #%d 已保存为「%s」' % (item_no, result), 'success')
+    return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+
+
+@blueprint.route('/version_plan/versions/<no>/sign', methods=['POST'])
+def version_sign(no):
+    """三方/四方签核：产品负责人、测试负责人、发布经理；客户定制加客户代表。"""
+    _ensure()
+    v = _get_version(no, _form('product') or request.args.get('product') or None)
+    if not v:
+        flash('版本不存在', 'error')
+        return redirect(url_for('version_plan.versions'))
+    if not _can_manage_version(v):
+        flash('你不是产品「%s」的负责人，不能签核这个版本' % (v['product_code'] or '未指定'), 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    roles = _ensure_release_gate(v)
+    role = _form('role')
+    if role not in roles:
+        flash('签核角色不在本版本应签范围（%s）' % '、'.join(roles), 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    raw = _form('verdict')
+    verdict = '同意' if raw == 'agree' else ('驳回' if raw == 'reject' else '')
+    if not verdict:
+        flash('请选择同意或驳回', 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    comment = _form('comment')
+    if verdict == '驳回' and not comment:
+        flash('驳回必须填写原因', 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    db = get_db()
+    db.execute('UPDATE %s SET reviewer=?, verdict=?, comment=?, signed_at=? '
+               'WHERE version_no=? AND COALESCE(product_code,"")=? AND role=?'
+               % _t(L_SIGNS), (_my_name(), verdict, comment, _now(),
+                               no, v['product_code'] or '', role))
+    db.commit()
+    _log('version', no, '发布签核', '%s：%s' % (role, verdict))
+    flash('%s 已签核「%s」' % (role, verdict), 'success' if verdict == '同意' else 'warning')
+    return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+
+
 @blueprint.route('/version_plan/versions/<no>/release/review', methods=['POST'])
 def version_release_review(no):
     _ensure()
@@ -1194,6 +1366,10 @@ def version_release_review(no):
         if blockers:
             flash('发布门禁未通过：%s' % '；'.join(blockers), 'error')
             return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+        gate = _release_gate(v)
+        if gate['blockers']:
+            flash('发布受控未通过：%s' % '；'.join(gate['blockers']), 'error')
+            return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
         db.execute('UPDATE %s SET status=?, release_review_status=?, release_review_by=?, '
                    'release_review_at=?, release_review_note=?, released_at=?, updated_at=? WHERE id=?'
                    % _t(L_VERSIONS),
@@ -1207,8 +1383,18 @@ def version_release_review(no):
                 _order_timeline(d['id'], '随版本发布', '版本 %s 发布评审通过' % no)
             except Exception:
                 pass
-        _log('version', no, '发布评审通过', '评审人 %s；版本已发布' % _my_name())
-        flash('发布评审通过，版本已发布；%d 条需求已闭环' % len(demands), 'success')
+        # 目标客户的当前在用版本自动推进
+        customer_count = 0
+        names = [x.strip() for x in re.split(r'[,，;；、]', v.get('target_customers') or '') if x.strip()]
+        for name in names:
+            cur = db.execute('UPDATE %s SET current_version_no=?, updated_at=? '
+                             'WHERE name=? AND COALESCE(product_code,"")=?'
+                             % _t(L_CUSTOMERS), (no, _now(), name, v['product_code'] or ''))
+            customer_count += cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+        _log('version', no, '发布评审通过',
+             '评审人 %s；版本已发布；客户在用版本更新 %d 个' % (_my_name(), customer_count))
+        flash('发布评审通过，版本已发布；%d 条需求已闭环，%d 个客户在用版本已更新'
+              % (len(demands), customer_count), 'success')
     else:
         db.execute('UPDATE %s SET status=?, release_review_status=?, release_review_by=?, '
                    'release_review_at=?, release_review_note=?, updated_at=? WHERE id=?'
@@ -1350,12 +1536,22 @@ def product_delete(code):
         return redirect(url_for('version_plan.products'))
     db = get_db()
     used = db.execute('SELECT COUNT(*) c FROM %s WHERE product_code=?' % _t(L_VERSIONS), (code,)).fetchone()['c']
-    if used:
-        flash('该产品下已有 %d 个版本，不能删除' % used, 'error')
+    confirm = _form('confirm')
+    if used and confirm != code:
+        flash('该产品下已有 %d 个版本。确认级联删除请输入产品编号「%s」后再提交。' % (used, code), 'error')
         return redirect(url_for('version_plan.products'))
+    if used:
+        db.execute('DELETE FROM %s WHERE product_code=?' % _t(L_RELEASES), (code,))
+        db.execute('DELETE FROM %s WHERE product_code=?' % _t(L_CHECKS), (code,))
+        db.execute('DELETE FROM %s WHERE product_code=?' % _t(L_SIGNS), (code,))
+        db.execute('DELETE FROM %s WHERE product_code=?' % _t(L_VERSIONS), (code,))
+    db.execute('DELETE FROM %s WHERE product_code=?' % _t(L_POOL), (code,))
+    db.execute('UPDATE %s SET product_code="", updated_at=? WHERE product_code=?' % _t(L_CUSTOMERS),
+               (_now(), code))
     db.execute('DELETE FROM %s WHERE code=?' % _t(L_PRODUCTS), (code,))
     db.commit()
-    flash('产品已删除', 'success')
+    _log('product', code, '删除产品', '级联删除 %d 个版本，客户改为未分配' % used if used else '无版本')
+    flash('产品已删除%s' % ('，并级联删除 %d 个版本' % used if used else ''), 'success')
     return redirect(url_for('version_plan.products'))
 
 
@@ -1368,17 +1564,31 @@ def customers():
             flash('客户档案只有平台管理员可以维护', 'error')
             return redirect(url_for('version_plan.customers'))
         name = _form('name')
+        original = _form('original_name')
+        product = _form('product_code')
         if not name:
             flash('客户名称必填', 'error')
+            return redirect(url_for('version_plan.customers', product=product))
+        if product and product not in {p['code'] for p in _products()}:
+            flash('所属产品不存在，请重新选择', 'error')
             return redirect(url_for('version_plan.customers'))
+        custom_branch = _form('custom_branch_no')
+        if custom_branch and (not _form('merge_target_no') or not _form('merge_deadline')):
+            flash('填了定制分支版本，就必须同时填「合回目标版本」和「合回期限」', 'error')
+            return redirect(url_for('version_plan.customers', product=product))
         db = get_db()
-        fields = ('current_version_no', 'integrating_version_no', 'custom_branch_no',
+        fields = ('product_code', 'current_version_no', 'integrating_version_no', 'custom_branch_no',
                   'merge_target_no', 'merge_deadline', 'contact', 'note')
-        existed = db.execute('SELECT 1 FROM %s WHERE name=?' % _t(L_CUSTOMERS), (name,)).fetchone()
+        if original and original != name:
+            clash = db.execute('SELECT 1 FROM %s WHERE name=?' % _t(L_CUSTOMERS), (name,)).fetchone()
+            if clash:
+                flash('新客户名称已存在，请换一个名称', 'error')
+                return redirect(url_for('version_plan.customers', edit=original, product=product))
+        existed = db.execute('SELECT 1 FROM %s WHERE name=?' % _t(L_CUSTOMERS), (original or name,)).fetchone()
         if existed:
             sets = ', '.join('%s=?' % f for f in fields)
-            db.execute('UPDATE %s SET %s, updated_at=? WHERE name=?' % (_t(L_CUSTOMERS), sets),
-                       tuple(_form(f) for f in fields) + (_now(), name))
+            db.execute('UPDATE %s SET name=?, %s, updated_at=? WHERE name=?' % (_t(L_CUSTOMERS), sets),
+                       (name,) + tuple(_form(f) for f in fields) + (_now(), original or name))
             flash('客户信息已更新', 'success')
         else:
             db.execute('INSERT INTO %s (name, %s, created_at, updated_at) VALUES (?,%s,?,?)'
@@ -1387,11 +1597,34 @@ def customers():
             flash('客户已新增', 'success')
         db.commit()
         _log('customer', name, '保存客户档案')
-        return redirect(url_for('version_plan.customers'))
+        return redirect(url_for('version_plan.customers', product=product))
+    product = (request.args.get('product') or '').strip()
     rows = _customers()
+    if product:
+        rows = [c for c in rows if (c.get('product_code') or '') == product]
     for c in rows:
         c['orders'] = _orders("WHERE customer_name=? ORDER BY id DESC", (c['name'],))[:5]
-    return render_template('vp_customers.html', active='customers', rows=rows, is_admin=_is_admin())
+    edit_name = request.args.get('edit') or ''
+    edit_row = next((c for c in rows if c['name'] == edit_name), None)
+    today = _today()
+    overdue = [c for c in rows if c.get('custom_branch_no') and c.get('merge_deadline') and c['merge_deadline'] < today]
+    return render_template('vp_customers.html', active='customers', rows=rows, is_admin=_is_admin(),
+                           edit_row=edit_row, products=_products(), product=product,
+                           prod_map=_product_map(), overdue=overdue, today=today)
+
+
+@blueprint.route('/version_plan/customers/<path:name>/delete', methods=['POST'])
+def customer_delete(name):
+    _ensure()
+    if not _is_admin():
+        flash('客户档案只有平台管理员可以删除', 'error')
+        return redirect(url_for('version_plan.customers'))
+    db = get_db()
+    db.execute('DELETE FROM %s WHERE name=?' % _t(L_CUSTOMERS), (name,))
+    db.commit()
+    _log('customer', name, '删除客户档案')
+    flash('客户档案已删除；历史需求不删除，仍保留客户名称', 'success')
+    return redirect(url_for('version_plan.customers'))
 
 
 # ---------------------------------------------------------------- 报表
