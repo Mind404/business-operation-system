@@ -1,20 +1,20 @@
 {% extends "base.html" %}
-{% block title %}部门测试 · 用例库{% endblock %}
-{% block page_title %}部门测试 · 用例库{% endblock %}
+{% block title %}部门测试 · 测试资产{% endblock %}
+{% block page_title %}部门测试 · 测试资产{% endblock %}
 {% block content %}
 {% include 'qt_nav.html' %}
 <div class="qt-wrap">
   <div class="qt-head">
     <div>
-      <h1>用例库</h1>
-      <p>跨任务共享的用例总集，最多显示 500 条；执行请到对应迭代。</p>
+      <h1>测试资产</h1>
+      <p>跨转测任务共用的需求、测试点与用例；执行请到对应迭代。旧版入口在「测试资产」下同样按需求分析、用例设计分开。</p>
     </div>
   </div>
 
   <div class="qt-tabs">
-    <a class="{{ 'on' if kind == 'cases' }}" href="{{ url_for('quality_testing.library', kind='cases', campaign=cid) }}">用例</a>
-    <a class="{{ 'on' if kind == 'requirements' }}" href="{{ url_for('quality_testing.library', kind='requirements', campaign=cid) }}">需求</a>
+    <a class="{{ 'on' if kind == 'requirements' }}" href="{{ url_for('quality_testing.library', kind='requirements', campaign=cid) }}">需求分析</a>
     <a class="{{ 'on' if kind == 'points' }}" href="{{ url_for('quality_testing.library', kind='points', campaign=cid) }}">测试点</a>
+    <a class="{{ 'on' if kind == 'cases' }}" href="{{ url_for('quality_testing.library', kind='cases', campaign=cid) }}">用例设计</a>
   </div>
 
   <div class="qt-card">
@@ -34,9 +34,9 @@
       <table class="qt-table">
         <thead>
         {% if kind == 'cases' %}
-          <tr><th>编号</th><th>用例</th><th>任务</th><th>需求 / 测试点</th><th>优先级</th><th>评审</th></tr>
+          <tr><th>编号</th><th>用例</th><th>任务</th><th>关联需求</th><th>测试点</th><th>优先级</th><th>类型</th><th>环境</th><th>评审</th></tr>
         {% elif kind == 'requirements' %}
-          <tr><th>编号</th><th>需求</th><th>任务</th><th>优先级</th><th>测试点</th><th>用例</th></tr>
+          <tr><th>编号</th><th>需求</th><th>任务</th><th>优先级</th><th>类型 / 模块</th><th>测试点</th><th>用例</th></tr>
         {% else %}
           <tr><th>编号</th><th>测试点</th><th>任务</th><th>需求</th><th>设计方法</th></tr>
         {% endif %}
@@ -47,14 +47,20 @@
           <tr><td class="qt-mono">{{ x.code }}</td>
             <td><div class="qt-strong">{{ x.title }}</div><div class="qt-small qt-muted">{{ (x.steps or '')[:50] }}</div></td>
             <td class="qt-small">{{ x.campaign_name }}</td>
-            <td class="qt-small">{{ x.req_code or '-' }}{% if x.point_title %}<div class="qt-muted">{{ x.point_title[:24] }}</div>{% endif %}</td>
+            <td class="qt-small">{{ x.req_code or '-' }}</td>
+            <td class="qt-small">{{ (x.point_title or '-')[:22] }}</td>
             <td>{{ x.priority }}</td>
+            <td class="qt-small">{{ x.case_type or '-' }}</td>
+            <td class="qt-small">{{ x.test_env or '-' }}</td>
             <td><span class="qt-tag {{ 't-green' if x.review_status == 'approved' else ('t-amber' if x.review_status == 'reviewing' else 't-gray') }}">{{ {'draft':'草稿','reviewing':'评审中','approved':'已通过','rejected':'已打回'}.get(x.review_status, x.review_status) }}</span></td>
           </tr>
           {% elif kind == 'requirements' %}
           <tr><td class="qt-mono">{{ x.code }}</td>
-            <td><div class="qt-strong">{{ x.title }}</div><div class="qt-small qt-muted">{{ (x.acceptance or '')[:56] }}</div></td>
+            <td><div class="qt-strong">{{ x.title }}</div>
+              {% if x.description %}<div class="qt-small qt-muted">{{ x.description[:50] }}</div>{% endif %}
+              {% if x.acceptance %}<div class="qt-small qt-muted">验收：{{ x.acceptance[:40] }}</div>{% endif %}</td>
             <td class="qt-small">{{ x.campaign_name }}</td><td>{{ x.priority }}</td>
+            <td class="qt-small">{{ x.req_type or '-' }}{% if x.module %}<div class="qt-muted">{{ x.module }}</div>{% endif %}</td>
             <td class="num">{{ x.points }}</td><td class="num">{{ x.cases }}</td></tr>
           {% else %}
           <tr><td class="qt-mono">{{ x.code }}</td><td class="qt-strong">{{ x.title }}</td>

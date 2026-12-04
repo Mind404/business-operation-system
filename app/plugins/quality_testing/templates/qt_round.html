@@ -4,6 +4,7 @@
 {% block content %}
 {% include 'qt_nav.html' %}
 <div class="qt-wrap">
+  <div class="qt-small" style="margin-bottom:8px"><a href="{{ url_for('quality_testing.campaign_detail', cid=c.id) }}" style="color:inherit;text-decoration:none">← 返回任务工作台</a></div>
 
   <div class="qt-head">
     <div>
@@ -40,18 +41,27 @@
     </div>
   </div>
 
-  <div class="qt-grid qt-grid-4">
-    <div class="qt-card qt-kpi k-green"><div class="lab">通过</div><div class="val">{{ stats.pass }}<small>/{{ stats.case_total }}</small></div><div class="hint">执行通过率 {{ stats.rate }}%</div></div>
-    <div class="qt-card qt-kpi k-red"><div class="lab">不通过</div><div class="val">{{ stats.fail }}</div><div class="hint">未关闭缺陷 {{ stats.defects }}</div></div>
-    <div class="qt-card qt-kpi k-amber"><div class="lab">阻塞</div><div class="val">{{ stats.blocked }}</div><div class="hint">依赖环境 / 前置版本</div></div>
-    <div class="qt-card qt-kpi"><div class="lab">未执行</div><div class="val">{{ stats.notrun }}</div><div class="hint">执行进度 {{ stats.progress }}%</div></div>
+  <div class="qt-grid qt-grid-6">
+    <div class="qt-card qt-kpi"><div class="lab">覆盖需求</div><div class="val">{{ stats.reqs }}</div><div class="hint">本迭代范围</div></div>
+    <div class="qt-card qt-kpi k-purple"><div class="lab">测试点</div><div class="val">{{ stats.points }}</div><div class="hint">范围内需求下</div></div>
+    <div class="qt-card qt-kpi k-blue"><div class="lab">继承用例</div><div class="val">{{ stats.case_total }}</div><div class="hint">范围并集</div></div>
+    <div class="qt-card qt-kpi k-green"><div class="lab">已执行</div><div class="val">{{ stats.executed }}</div><div class="hint">通过 {{ stats.pass }} · 不通过 {{ stats.fail }} · 阻塞 {{ stats.blocked }}</div></div>
+    <div class="qt-card qt-kpi k-amber"><div class="lab">执行率</div><div class="val">{{ stats.progress }}<small>%</small></div><div class="hint">未执行 {{ stats.notrun }}</div></div>
+    <div class="qt-card qt-kpi k-red"><div class="lab">通过率</div><div class="val">{{ stats.rate }}<small>%</small></div><div class="hint">按已执行计</div></div>
+  </div>
+
+  <div class="qt-steps">
+    <a class="{{ 'on' if tab == 'order' }}" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='order') }}"><b>1</b><span>转测单</span><em>{{ '已填写' if order else '待填写' }}</em></a>
+    <a class="{{ 'on' if tab == 'scope' }}" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='scope') }}"><b>2</b><span>测试范围</span><em>{{ stats.reqs }} 项需求 · {{ stats.points }} 个测试点</em></a>
+    <a class="{{ 'on' if tab == 'exec' }}" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='exec') }}"><b>3</b><span>用例执行</span><em>{{ stats.executed }}/{{ stats.case_total }} 已执行</em></a>
+    <a class="{{ 'on' if tab == 'reports' }}" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='reports') }}"><b>4</b><span>测试报告</span><em>{{ reports|length }} 份报告</em></a>
   </div>
 
   <div class="qt-tabs">
     <a class="{{ 'on' if tab == 'order' }}" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='order') }}">转测单</a>
     <a class="{{ 'on' if tab == 'scope' }}" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='scope') }}">测试范围</a>
     <a class="{{ 'on' if tab == 'exec' }}" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='exec') }}">用例执行</a>
-    <a class="{{ 'on' if tab == 'reports' }}" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='reports') }}">报告与回填</a>
+    <a class="{{ 'on' if tab == 'reports' }}" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='reports') }}">测试报告</a>
     <a class="{{ 'on' if tab == 'analysis' }}" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='analysis') }}">本迭代分析</a>
   </div>
 

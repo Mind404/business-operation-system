@@ -4,11 +4,13 @@
 {% block content %}
 {% include 'qt_nav.html' %}
 <div class="qt-wrap">
+  <div class="qt-small" style="margin-bottom:8px"><a href="{{ url_for('quality_testing.campaigns') }}" style="color:inherit;text-decoration:none">← 返回版本转测</a></div>
 
   <div class="qt-head">
     <div>
+      {% set tstate = 'archived' if c.status != 'active' else ('pending' if progress.can_archive else 'active') %}
       <h1>{{ c.name }}
-        <span class="qt-tag {{ 't-green' if c.status == 'active' else 't-gray' }}">{{ '进行中' if c.status == 'active' else '已归档' }}</span>
+        <span class="qt-tag {{ 't-gray' if tstate == 'archived' else ('t-amber' if tstate == 'pending' else 't-green') }}">{{ '已归档' if tstate == 'archived' else ('待归档' if tstate == 'pending' else '进行中') }}</span>
       </h1>
       <p>{{ c.product_code or '未指定产品' }} · 目标版本 {{ c.target_version or '-' }} · 负责人 {{ c.owner or c.created_by }} · 创建于 {{ c.created_at }}</p>
     </div>
@@ -24,7 +26,8 @@
       {% if qt_admin %}
       <form method="post" action="{{ url_for('quality_testing.campaign_archive', cid=c.id) }}" style="display:inline"
             onsubmit="return confirm('确认{{ '归档' if c.status == 'active' else '恢复' }}这个任务？归档后全部迭代只读。')">
-        <button class="qt-btn {{ 'qt-btn-danger' if c.status == 'active' }}">{{ '归档任务' if c.status == 'active' else '恢复任务' }}</button>
+        <button class="qt-btn {{ 'qt-btn-danger' if c.status == 'active' }}" {{ 'disabled' if c.status == 'active' and not progress.can_archive }}
+                title="{{ '请先把一个迭代标记为发布版本，并完成该迭代的执行与转测报告' if c.status == 'active' and not progress.can_archive else '' }}">{{ '归档任务' if c.status == 'active' else '恢复任务' }}</button>
       </form>
       <form method="post" action="{{ url_for('quality_testing.campaign_delete', cid=c.id) }}" style="display:inline"
             onsubmit="return confirm('彻底删除任务「{{ c.name }}」？\n\n会连同全部迭代、需求、测试点、用例、执行记录、缺陷、报告、附件与产物一起物理删除，不可恢复。\n关联批次会标记为「已作废」。')">
@@ -34,50 +37,67 @@
     </div>
   </div>
 
-  <div class="qt-grid qt-grid-4">
-    <div class="qt-card qt-kpi"><div class="lab">需求</div><div class="val">{{ stats.reqs }}</div><div class="hint">测试点 {{ stats.points if stats.points is defined else points|length }}</div></div>
-    <div class="qt-card qt-kpi k-purple"><div class="lab">用例</div><div class="val">{{ stats.cases }}</div><div class="hint">任务内跨迭代复用</div></div>
-    <div class="qt-card qt-kpi k-green"><div class="lab">已完成迭代</div><div class="val">{{ stats.done_rounds }}<small>/{{ stats.rounds }}</small></div><div class="hint">完成即写回需求与批次</div></div>
-    <div class="qt-card qt-kpi k-red"><div class="lab">未关闭缺陷</div><div class="val">{{ stats.open_defects }}</div><div class="hint"><a href="{{ url_for('quality_testing.bugs', campaign=c.id) }}">去缺陷库</a></div></div>
+  <div class="qt-grid qt-grid-7">
+    <div class="qt-card qt-kpi"><div class="lab">需求项</div><div class="val">{{ progress.requirement_count }}</div><div class="hint">迭代范围并集</div></div>
+    <div class="qt-card qt-kpi k-purple"><div class="lab">测试点</div><div class="val">{{ progress.test_point_count }}</div><div class="hint">范围内需求下</div></div>
+    <div class="qt-card qt-kpi k-blue"><div class="lab">用例库</div><div class="val">{{ progress.case_total }}</div><div class="hint">跨迭代去重</div></div>
+    <div class="qt-card qt-kpi"><div class="lab">执行记录</div><div class="val">{{ progress.execution_total }}</div><div class="hint">含历史轮次</div></div>
+    <div class="qt-card qt-kpi k-amber"><div class="lab">执行率</div><div class="val">{{ progress.exec_rate }}<small>%</small></div><div class="hint">{{ progress.executed_case_count }}/{{ progress.case_total }}</div></div>
+    <div class="qt-card qt-kpi k-green"><div class="lab">总通过率</div><div class="val">{{ progress.pass_rate }}<small>%</small></div><div class="hint">按最近一次执行</div></div>
+    <div class="qt-card qt-kpi k-red"><div class="lab">发现缺陷</div><div class="val">{{ stats.open_defects }}</div><div class="hint">未关闭</div></div>
   </div>
 
   <div class="qt-tabs">
-    <a class="{{ 'on' if tab == 'rounds' }}" href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='rounds') }}">迭代版本 {{ rounds|length }}</a>
-    <a class="{{ 'on' if tab == 'reqs' }}" href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='reqs') }}">需求池 {{ reqs|length }}</a>
+    <a class="{{ 'on' if tab == 'rounds' }}" href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='rounds') }}">迭代进度 {{ rounds|length }}</a>
+    <a class="{{ 'on' if tab == 'reqs' }}" href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='reqs') }}">需求分析 {{ reqs|length }}</a>
     <a class="{{ 'on' if tab == 'points' }}" href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='points') }}">测试点 {{ points|length }}</a>
-    <a class="{{ 'on' if tab == 'cases' }}" href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='cases') }}">用例库 {{ cases|length }}</a>
+    <a class="{{ 'on' if tab == 'cases' }}" href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='cases') }}">用例设计 {{ cases|length }}</a>
     <a class="{{ 'on' if tab == 'imports' }}" href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='imports') }}">导入 / 导出</a>
-    <a class="{{ 'on' if tab == 'artifacts' }}" href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='artifacts') }}">产物归档 {{ artifacts|length }}</a>
+    <a class="{{ 'on' if tab == 'artifacts' }}" href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='artifacts') }}">发布产物 {{ artifacts|length }}</a>
     <a href="{{ url_for('quality_testing.campaign_trace', cid=c.id) }}">追溯矩阵</a>
     <a class="{{ 'on' if tab == 'trash' }}" href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='trash') }}">回收站</a>
   </div>
 
   {% if tab == 'rounds' %}
-  <div class="qt-grid qt-grid-main">
+  <div>
     <div class="qt-card">
-      <div class="qt-card-hd"><h3>迭代版本</h3><span class="qt-sub">迭代 = 一次转测的版本轮次</span></div>
+      <div class="qt-card-hd"><h3>迭代进度</h3><span class="qt-sub">按版本号顺序推进 · 完成转测报告后标记发布并归档任务</span></div>
       {% if rounds %}
+      <div class="qt-timeline">
+        {% for r in rounds|reverse %}
+        <a class="qt-tl-node {{ 'current' if r.status == '测试中' }} {{ 'release' if r.is_release }}"
+           href="{{ url_for('quality_testing.round_detail', rid=r.id) }}">
+          <b>{{ r.version_no or r.name }}</b>
+          <span class="qt-tag {{ 't-blue' if r.status == '测试中' else ('t-green' if r.status in ('已完成','已归档') else 't-gray') }}">{{ r.status }}</span>
+          <small>{{ r.stats.reqs }} 需求 · {{ r.stats.case_total }} 用例 · {{ r.stats.progress }}%</small>
+        </a>
+        {% if not loop.last %}<i class="qt-tl-line"></i>{% endif %}
+        {% endfor %}
+      </div>
       <div class="qt-table-wrap">
-        <table class="qt-table">
-          <thead><tr><th>迭代</th><th>版本</th><th>状态</th><th>范围需求</th><th>用例</th><th>执行</th><th>结论</th><th></th></tr></thead>
+        <table class="qt-table" style="table-layout:fixed;min-width:1060px">
+          <thead><tr><th style="width:180px">迭代版本 / 迭代目标</th><th style="width:130px">起止时间</th><th class="num" style="width:64px">覆盖需求</th><th class="num" style="width:58px">测试点</th><th class="num" style="width:64px">继承用例</th><th class="num" style="width:54px">执行数</th><th style="width:64px">执行率</th><th style="width:100px">通过率</th><th style="width:70px">五阶段</th><th style="width:58px">状态</th><th style="width:70px">测试报告</th><th style="width:76px">操作</th></tr></thead>
           <tbody>
           {% for r in rounds %}
             <tr>
-              <td><div class="qt-strong">{{ r.name }}</div><div class="qt-small qt-muted">#{{ r.iteration_no }}{% if r.is_release %} · 发布版本{% endif %}</div></td>
-              <td class="qt-mono">{{ r.version_no or '-' }}</td>
-              <td><span class="qt-tag {{ 't-blue' if r.status == '测试中' else ('t-green' if r.status in ('已完成','已归档') else 't-gray') }}">{{ r.status }}</span></td>
+              <td><div class="qt-strong">{{ r.version_no or r.name }} {% if r.is_release %}<span class="qt-tag t-green">发布版本</span>{% endif %}</div>
+                <div class="qt-small qt-muted">{{ r.name if r.name != (r.version_no or r.name) else '—' }}</div></td>
+              <td class="qt-small qt-muted"><div>{{ r.start_date or '—' }}</div><div>~ {{ r.end_date or '未定' }}</div></td>
               <td class="num">{{ r.stats.reqs }}</td>
+              <td class="num">{{ r.stats.points }}</td>
               <td class="num">{{ r.stats.case_total }}</td>
-              <td style="min-width:150px">
-                <div class="qt-inline" style="gap:8px">
-                  <span class="qt-small qt-muted">{{ r.stats.executed }}/{{ r.stats.case_total }}</span>
-                  <div class="qt-progress" style="flex:1"><i style="width:{{ r.stats.progress }}%"></i></div>
-                </div>
+              <td class="num">{{ r.stats.executed }}</td>
+              <td><span class="{{ 'res-pass' if r.stats.progress >= 95 else ('res-blocked' if r.stats.progress >= 90 else 'res-fail') }}">{{ r.stats.progress }}%</span></td>
+              <td>
+                {% if r.stats.executed %}
+                <div class="qt-inline" style="gap:2px"><div class="qt-progress" style="width:44px"><i style="width:{{ r.pass_rate }}%"></i></div><span class="qt-small">{{ r.pass_rate }}%</span></div>
+                {% else %}<span class="qt-muted">—</span>{% endif %}
               </td>
-              <td>{{ r.conclusion or '-' }}</td>
+              <td title="阶段 {{ r.stage }}/5"><span class="qt-stages">{% for i in range(5) %}<i class="{{ 'done' if i < r.stage }}"></i>{% endfor %}</span></td>
+              <td><span class="qt-tag {{ 't-blue' if r.status == '测试中' else ('t-green' if r.status in ('已完成','已归档') else 't-gray') }}">{{ r.status }}</span></td>
+              <td>{% if r.report_count %}<a href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='reports') }}" title="{{ r.report_title }}">查看报告</a>{% else %}<span class="qt-muted">—</span>{% endif %}</td>
               <td class="qt-right nowrap">
-                <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.round_detail', rid=r.id) }}">执行</a>
-                <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='order') }}">转测单</a>
+                <a class="qt-btn qt-btn-sm qt-btn-primary" href="{{ url_for('quality_testing.round_detail', rid=r.id) }}">进入</a>
               </td>
             </tr>
           {% endfor %}
@@ -87,7 +107,7 @@
       {% else %}<div class="qt-empty">还没有迭代版本。先在右侧新建一个。</div>{% endif %}
     </div>
 
-    <div>
+    <div class="qt-grid qt-grid-2 qt-mt" style="align-items:start">
       {% if can_edit %}
       <div class="qt-card">
         <h3>＋ 新建迭代</h3>

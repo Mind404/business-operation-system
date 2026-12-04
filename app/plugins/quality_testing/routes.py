@@ -176,21 +176,35 @@ def index():
 # ==================== 转测任务 ====================
 @blueprint.route('/campaigns')
 def campaigns():
-    status = request.args.get('status') or 'active'
-    sql = 'SELECT * FROM %s WHERE 1=1' % D.t('qt_campaigns')
-    args = []
-    if status in ('active', 'archived'):
-        sql += ' AND status=?'
-        args.append(status)
-    sql += ' ORDER BY id DESC'
-    rows = D.q(sql, args)
+    status = request.args.get('status') or 'all'
+    owner = (request.args.get('owner') or '').strip()
+    kw = (request.args.get('q') or '').strip().lower()
+    rows = D.q('SELECT * FROM %s ORDER BY id DESC' % D.t('qt_campaigns'))
+    owners = sorted({c['owner'] for c in rows if c.get('owner')})
     for c in rows:
         c['stats'] = D.campaign_stats(c['id'])
-    counts = {s: D.scalar('SELECT COUNT(*) FROM %s WHERE status=?' % D.t('qt_campaigns'), (s,))
-              for s in ('active', 'archived')}
-    counts['all'] = counts['active'] + counts['archived']
-    return render_template('qt_campaigns.html', **_ctx(page='campaigns', rows=rows, status=status,
-                                                      counts=counts, products=_products()))
+        c['progress'] = D.campaign_progress(c['id'])
+        c['task_state'] = ('archived' if c['status'] == 'archived'
+                           else ('pending' if c['progress']['can_archive'] else 'active'))
+    counts = {k: sum(1 for c in rows if c['task_state'] == k) for k in ('active', 'pending', 'archived')}
+    counts['all'] = len(rows)
+    kpi = {'active': counts['active'] + counts['pending'], 'pending': counts['pending'], 'archived': counts['archived'],
+           'iterations': sum(c['progress']['iterations_total'] for c in rows)}
+    filtered = []
+    for c in rows:
+        if status in ('active', 'pending', 'archived') and c['task_state'] != status:
+            continue
+        if owner and (c.get('owner') or '') != owner:
+            continue
+        if kw and kw not in ('%s %s %s' % (c.get('name') or '', c.get('target_version') or '',
+                                           c.get('product_code') or '')).lower():
+            continue
+        filtered.append(c)
+    return render_template('qt_campaigns.html', **_ctx(page='campaigns', rows=filtered, status=status,
+                                                      counts=counts, products=_products(), owners=owners,
+                                                      owner=owner, q=request.args.get('q') or '',
+                                                      kpi=kpi,
+                                                      open_new=bool(request.args.get('new'))))
 
 
 @blueprint.route('/campaigns/new', methods=['POST'])
@@ -222,8 +236,31 @@ def campaign_detail(cid):
         return redirect(url_for('quality_testing.campaigns'))
     tab = request.args.get('tab') or 'rounds'
     rounds = D.q('SELECT * FROM %s WHERE campaign_id=? ORDER BY iteration_no DESC, id DESC' % D.t('qt_rounds'), (cid,))
+    report_map = {}
+    if rounds:
+        marks = ','.join('?' * len(rounds))
+        for x in D.q('SELECT round_id, COUNT(*) c, MAX(title) title FROM %s WHERE round_id IN (%s) GROUP BY round_id'
+                     % (D.t('qt_reports'), marks), tuple(r['id'] for r in rounds)):
+            report_map[x['round_id']] = x
     for r in rounds:
         r['stats'] = D.round_stats(r['id'])
+        r['pass_rate'] = r['stats']['rate']
+        rp = report_map.get(r['id']) or {}
+        r['report_count'] = rp.get('c') or 0
+        r['report_title'] = rp.get('title') or ''
+        stage = 0
+        if D.transfer_of(r['id']):
+            stage = 1
+        if r['stats']['reqs']:
+            stage = 2
+        if r['stats']['executed']:
+            stage = 3
+        if r['report_count']:
+            stage = 4
+        if r['is_release'] or r['status'] in ('已完成', '已归档'):
+            stage = 5
+        r['stage'] = stage
+    progress = D.campaign_progress(cid)
     reqs = D.q('SELECT r.*, (SELECT COUNT(*) FROM %s p WHERE p.requirement_id=r.id AND p.deleted_at IS NULL) points, '
                '(SELECT COUNT(*) FROM %s ca WHERE ca.requirement_id=r.id AND ca.deleted_at IS NULL) cases '
                'FROM %s r WHERE r.campaign_id=? AND r.deleted_at IS NULL ORDER BY r.id'
@@ -244,6 +281,7 @@ def campaign_detail(cid):
     feedback_count = D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=? AND status="待处理"' % D.t('qt_feedbacks'), (cid,))
     return render_template('qt_campaign.html', **_ctx(page='campaigns', c=c, rounds=rounds, reqs=reqs,
                                                       points=points, cases=cases, stats=stats, tab=tab,
+                                                      progress=progress,
                                                       trashed=trashed, products=_products(),
                                                       artifacts=artifacts, artifact_categories=ARTIFACT_CATEGORIES,
                                                       feedback_count=feedback_count,
@@ -279,6 +317,9 @@ def campaign_archive(cid):
     if not D.is_admin():
         return _deny('只有测试管理员可以归档 / 恢复任务')
     target = 'archived' if c['status'] == 'active' else 'active'
+    if target == 'archived' and not D.campaign_progress(cid).get('can_archive'):
+        flash('还不能归档：请先把一个迭代标记为发布版本，并完成该迭代的执行与转测报告。', 'error')
+        return redirect(url_for('quality_testing.campaign_detail', cid=cid))
     D.run('UPDATE %s SET status=?, archived_at=?, updated_at=? WHERE id=?' % D.t('qt_campaigns'),
           (target, D.now() if target == 'archived' else None, D.now(), cid))
     flash('任务已%s' % ('归档（只读）' if target == 'archived' else '恢复'), 'success')
@@ -329,7 +370,7 @@ def round_detail(rid):
     if not r:
         flash('迭代不存在', 'error')
         return redirect(url_for('quality_testing.index'))
-    tab = request.args.get('tab') or 'exec'
+    tab = request.args.get('tab') or 'order'
     c = r['campaign']
     stats = D.round_stats(rid)
     scope_map = D.scope_source_map(rid)
@@ -1354,8 +1395,10 @@ def bugs():
         page = 1
     per = 50
     base = ('FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id LEFT JOIN %s cs ON cs.id=d.case_id '
-            'LEFT JOIN %s r ON r.id=d.requirement_id LEFT JOIN %s rd ON rd.id=d.round_id WHERE 1=1'
-            % (D.t('qt_defects'), D.t('qt_campaigns'), D.t('qt_cases'), D.t('qt_requirements'), D.t('qt_rounds')))
+            'LEFT JOIN %s r ON r.id=d.requirement_id LEFT JOIN %s p ON p.id=d.point_id '
+            'LEFT JOIN %s rd ON rd.id=d.round_id LEFT JOIN %s e ON e.id=d.exec_id WHERE 1=1'
+            % (D.t('qt_defects'), D.t('qt_campaigns'), D.t('qt_cases'), D.t('qt_requirements'),
+               D.t('qt_points'), D.t('qt_rounds'), D.t('qt_executions')))
     args = []
     if cid:
         base += ' AND d.campaign_id=?'
@@ -1369,10 +1412,17 @@ def bugs():
     total = D.scalar('SELECT COUNT(*) ' + base, args)
     pages = max((total + per - 1) // per, 1)
     page = min(page, pages)
-    rows = D.q('SELECT d.*, c.name AS campaign_name, cs.title AS case_title, r.title AS req_title, rd.version_no '
+    rows = D.q('SELECT d.*, c.name AS campaign_name, cs.title AS case_title, cs.code AS case_code, '
+               'r.title AS req_title, r.code AS req_code, p.title AS point_title, p.code AS point_code, '
+               'rd.version_no, e.result AS exec_result '
                + base + ' ORDER BY CASE d.status WHEN "待定位" THEN 0 WHEN "待修复" THEN 1 ELSE 2 END, d.id DESC'
                ' LIMIT ? OFFSET ?', args + [per, (page - 1) * per])
-    counts = {s: D.scalar('SELECT COUNT(*) FROM %s WHERE status=?' % D.t('qt_defects'), (s,)) for s in D.DEFECT_STATUS}
+    counts = {}
+    for s in D.DEFECT_STATUS:
+        if cid:
+            counts[s] = D.scalar('SELECT COUNT(*) FROM %s WHERE status=? AND campaign_id=?' % D.t('qt_defects'), (s, cid))
+        else:
+            counts[s] = D.scalar('SELECT COUNT(*) FROM %s WHERE status=?' % D.t('qt_defects'), (s,))
     counts['all'] = sum(counts.values())
     camps = D.q('SELECT id, name FROM %s ORDER BY id DESC' % D.t('qt_campaigns'))
     return render_template('qt_bugs.html', **_ctx(page='bugs', rows=rows, counts=counts, cid=cid,
@@ -1537,7 +1587,7 @@ def bug_delete(bid):
 @blueprint.route('/library')
 def library():
     cid = request.args.get('campaign') or ''
-    kind = request.args.get('kind') or 'cases'
+    kind = request.args.get('kind') or 'requirements'
     q = (request.args.get('q') or '').strip()
     try:
         page = max(int(request.args.get('page') or 1), 1)

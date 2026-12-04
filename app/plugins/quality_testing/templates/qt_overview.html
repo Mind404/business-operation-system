@@ -1,20 +1,22 @@
 {% extends "base.html" %}
-{% block title %}部门测试 · 概览{% endblock %}
-{% block page_title %}部门测试 · 测试管理{% endblock %}
+{% block title %}部门测试 · 质量总览{% endblock %}
+{% block page_title %}部门测试 · 质量总览{% endblock %}
 {% block content %}
 {% include 'qt_nav.html' %}
 <div class="qt-wrap">
 
   <div class="qt-head">
     <div>
-      <h1>测试管理总览</h1>
-      <p>转测任务 → 迭代版本 → 用例执行 → 缺陷 → 报告，一条链路跑完；数据同时提供给需求工单和版本规划门禁。</p>
+      <h1>质量总览</h1>
+      <p>版本转测 → 迭代版本 → 用例执行 → 缺陷 → 报告，一条链路跑完；数据同时提供给需求工单和版本规划门禁。</p>
     </div>
     <div class="qt-head-actions">
-      <a class="qt-btn" href="{{ url_for('quality_testing.analytics') }}">查看分析</a>
-      <a class="qt-btn qt-btn-primary" href="{{ url_for('quality_testing.campaigns') }}">进入转测任务 →</a>
+      <a class="qt-btn" href="{{ url_for('quality_testing.analytics') }}">查看测试分析</a>
+      <a class="qt-btn qt-btn-primary" href="{{ url_for('quality_testing.campaigns') }}">进入版本转测 →</a>
     </div>
   </div>
+
+  <div class="qt-note" style="margin-bottom:12px">从旧版「版本测试系统」过来：导航顺序与叫法保持一致——质量总览、版本转测、测试资产、缺陷跟踪；任务详情先看迭代进度，迭代内按转测单 → 测试范围 → 用例执行 → 测试报告四步走。</div>
 
   <div class="qt-grid qt-grid-4">
     <div class="qt-card qt-kpi">

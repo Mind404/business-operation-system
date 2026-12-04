@@ -501,6 +501,59 @@ def campaign_stats(cid):
     return {'reqs': reqs, 'cases': cases, 'rounds': rounds, 'done_rounds': done, 'open_defects': defects}
 
 
+def campaign_progress(cid):
+    """任务级进度：按各迭代范围并集去重，沿用「最近一次执行」口径。
+
+    旧版任务列表的 13 列依赖这组数：需求项/测试点/用例库/执行/执行率/通过率。
+    迭代已完成时 effective_case_ids 会读冻结快照，新增用例不会改变历史结论。
+    """
+    rounds = q('SELECT id, status, is_release FROM %s WHERE campaign_id=? ORDER BY iteration_no, id'
+               % t('qt_rounds'), (cid,))
+    scope_reqs, scope_cases = set(), set()
+    for r in rounds:
+        sc = scope_requirement_ids(r['id'])
+        scope_reqs |= sc
+        scope_cases |= effective_case_ids(r['id'], sc)
+    points = 0
+    if scope_reqs:
+        marks = ','.join('?' * len(scope_reqs))
+        points = scalar('SELECT COUNT(*) FROM %s WHERE deleted_at IS NULL AND requirement_id IN (%s)'
+                        % (t('qt_points'), marks), tuple(scope_reqs))
+    execution_total = 0
+    if rounds:
+        marks = ','.join('?' * len(rounds))
+        execution_total = scalar('SELECT COUNT(*) FROM %s WHERE round_id IN (%s)'
+                                 % (t('qt_executions'), marks), tuple(r['id'] for r in rounds))
+    executed = passed = failed = blocked = 0
+    if scope_cases and rounds:
+        cmarks = ','.join('?' * len(scope_cases))
+        rmarks = ','.join('?' * len(rounds))
+        rows = q('SELECT e.result FROM %s e JOIN (SELECT case_id, MAX(id) mid FROM %s '
+                 'WHERE round_id IN (%s) AND case_id IN (%s) GROUP BY case_id) x ON x.mid=e.id'
+                 % (t('qt_executions'), t('qt_executions'), rmarks, cmarks),
+                 tuple(r['id'] for r in rounds) + tuple(scope_cases))
+        for x in rows:
+            if x['result'] in ('pass', 'fail', 'blocked'):
+                executed += 1
+                if x['result'] == 'pass':
+                    passed += 1
+                elif x['result'] == 'fail':
+                    failed += 1
+                else:
+                    blocked += 1
+    done = sum(1 for r in rounds if r['status'] in ('已完成', '已归档'))
+    return {
+        'iterations_total': len(rounds), 'iterations_done': done,
+        'requirement_count': len(scope_reqs), 'test_point_count': points,
+        'case_total': len(scope_cases), 'execution_total': execution_total,
+        'scope_case_count': len(scope_cases), 'executed_case_count': executed,
+        'pass_count': passed, 'fail_count': failed, 'blocked_count': blocked,
+        'exec_rate': round(executed * 100.0 / len(scope_cases), 1) if scope_cases else 0,
+        'pass_rate': round(passed * 100.0 / executed, 1) if executed else 0,
+        'can_archive': bool(rounds) and done == len(rounds) and any(r['is_release'] for r in rounds),
+    }
+
+
 def round_stats(rid):
     scope = scope_requirement_ids(rid)
     case_ids = effective_case_ids(rid, scope)
@@ -523,6 +576,11 @@ def round_stats(rid):
     }
     d['rate'] = round(d['pass'] * 100.0 / executed, 1) if executed else 0
     d['progress'] = round(executed * 100.0 / case_total, 1) if case_total else 0
+    d['points'] = 0
+    if scope:
+        marks = ','.join('?' * len(scope))
+        d['points'] = scalar('SELECT COUNT(*) FROM %s WHERE deleted_at IS NULL AND requirement_id IN (%s)'
+                             % (t('qt_points'), marks), tuple(scope))
     return d
 
 
