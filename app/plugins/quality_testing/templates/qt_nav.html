@@ -1,0 +1,11 @@
+<link rel="stylesheet" href="{{ url_for('quality_testing.qt_css') }}">
+{% set q = request.args %}
+<div class="qt-nav">
+  <a data-k="overview" class="{{ 'on' if page == 'overview' }}" href="{{ url_for('quality_testing.index') }}">概览</a>
+  <a data-k="campaigns" class="{{ 'on' if page == 'campaigns' }}" href="{{ url_for('quality_testing.campaigns') }}">转测任务</a>
+  <a data-k="library" class="{{ 'on' if page == 'library' }}" href="{{ url_for('quality_testing.library') }}">用例库</a>
+  <a data-k="bugs" class="{{ 'on' if page == 'bugs' }}" href="{{ url_for('quality_testing.bugs') }}">缺陷库</a>
+  <a data-k="analytics" class="{{ 'on' if page == 'analytics' }}" href="{{ url_for('quality_testing.analytics') }}">分析</a>
+  <span class="qt-nav-sep"></span>
+  <a data-k="settings" class="{{ 'on' if page == 'settings' }}" href="{{ url_for('quality_testing.settings') }}">设置</a>
+</div>

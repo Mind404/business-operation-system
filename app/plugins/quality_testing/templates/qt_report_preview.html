@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}部门测试 · 报告回填预览{% endblock %}
+{% block page_title %}部门测试 · 报告回填{% endblock %}
+{% block content %}
+{% include 'qt_nav.html' %}
+<div class="qt-wrap">
+  <div class="qt-head">
+    <div>
+      <div class="qt-small qt-muted"><a href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='reports') }}" style="color:inherit">{{ c.name }} / {{ r.name }}</a></div>
+      <h1>报告回填预览</h1>
+      <p>{{ filename }} · 识别格式 {{ summary.format }} · 解析 {{ summary.total }} 行，可信匹配 {{ summary.matched }} 行{% if summary.low %}，低置信 {{ summary.low }} 行（分数 &lt;60，不会回填）{% endif %}</p>
+    </div>
+  </div>
+
+  <div class="qt-grid qt-grid-4">
+    <div class="qt-card qt-kpi"><div class="lab">解析行数</div><div class="val">{{ summary.total }}</div></div>
+    <div class="qt-card qt-kpi k-green"><div class="lab">匹配到用例</div><div class="val">{{ summary.matched }}</div></div>
+    <div class="qt-card qt-kpi k-red"><div class="lab">不通过</div><div class="val">{{ summary.fail }}</div></div>
+    <div class="qt-card qt-kpi k-amber"><div class="lab">阻塞</div><div class="val">{{ summary.blocked }}</div></div>
+  </div>
+
+  <div class="qt-card">
+    <div class="qt-card-hd"><h3>匹配明细</h3><span class="qt-sub">分数 100 编号精确 / 90 括号中文 / 85 标题 / 80-75 包含 / 60-50 模糊</span></div>
+    {% if truncated %}<div class="qt-note">仅预览前 300 行，其余 {{ truncated }} 行仍会按规则回填。</div>{% endif %}
+    <div class="qt-table-wrap qt-scroll" style="max-height:520px">
+      <table class="qt-table">
+        <thead><tr><th>报告中的用例</th><th>结果</th><th>匹配到</th><th>方式</th><th>分数</th><th>原始值</th></tr></thead>
+        <tbody>
+        {% for x in rows %}
+          <tr>
+            <td style="max-width:340px"><div class="qt-small">{{ x.title }}</div>{% if x.note %}<div class="qt-small qt-muted">{{ x.note[:80] }}</div>{% endif %}</td>
+            <td><span class="qt-tag {{ 't-green' if x.result == 'pass' else ('t-red' if x.result == 'fail' else ('t-amber' if x.result == 'blocked' else 't-gray')) }}">{{ {'pass':'通过','fail':'不通过','blocked':'阻塞','notrun':'未执行'}[x.result] }}</span></td>
+            <td>{% if x.match_id %}<span class="qt-mono qt-small">{{ x.match_code }}</span> {{ x.match_title[:36] }}{% else %}<span class="qt-muted">未匹配，将跳过</span>{% endif %}</td>
+            <td class="qt-small">{{ x.match_mode or '-' }}</td>
+            <td class="num">{{ x.match_score }}</td>
+            <td class="qt-small qt-muted">{{ x.raw_result or '' }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="6"><div class="qt-empty">没有解析出用例行。检查报告是否包含用例标题/编号与结果列。</div></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="qt-card">
+    <form method="post" action="{{ url_for('quality_testing.report_apply', rid=r.id) }}">
+      <input type="hidden" name="payload" value="{{ payload }}">
+      <div class="qt-field"><label>写入方式</label>
+        <label class="qt-check"><input type="radio" name="mode" value="overwrite" checked> 覆盖已有结果（报告为准）</label>
+        <label class="qt-check"><input type="radio" name="mode" value="skip"> 只补未执行（保留人工已填结果）</label>
+      </div>
+      <div class="qt-inline">
+        <button class="qt-btn qt-btn-primary">确认回填 {{ summary.matched }} 条</button>
+        <a class="qt-btn qt-btn-ghost" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='reports') }}">取消</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

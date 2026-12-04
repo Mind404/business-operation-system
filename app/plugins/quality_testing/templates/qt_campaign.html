@@ -1,0 +1,433 @@
+{% extends "base.html" %}
+{% block title %}部门测试 · {{ c.name }}{% endblock %}
+{% block page_title %}部门测试 · {{ c.name }}{% endblock %}
+{% block content %}
+{% include 'qt_nav.html' %}
+<div class="qt-wrap">
+
+  <div class="qt-head">
+    <div>
+      <h1>{{ c.name }}
+        <span class="qt-tag {{ 't-green' if c.status == 'active' else 't-gray' }}">{{ '进行中' if c.status == 'active' else '已归档' }}</span>
+      </h1>
+      <p>{{ c.product_code or '未指定产品' }} · 目标版本 {{ c.target_version or '-' }} · 负责人 {{ c.owner or c.created_by }} · 创建于 {{ c.created_at }}</p>
+    </div>
+    <div class="qt-head-actions">
+      <a class="qt-btn" href="{{ url_for('quality_testing.analytics', campaign=c.id) }}">分析</a>
+      {% if can_edit %}
+      <form method="post" action="{{ url_for('quality_testing.campaign_demand_link', cid=c.id) }}" style="display:inline">
+        <button class="qt-btn" title="按标题+版本+产品关联平台需求工单">关联需求工单</button>
+      </form>
+      {% endif %}
+      {% if qt_admin %}
+      <form method="post" action="{{ url_for('quality_testing.campaign_archive', cid=c.id) }}" style="display:inline"
+            onsubmit="return confirm('确认{{ '归档' if c.status == 'active' else '恢复' }}这个任务？归档后全部迭代只读。')">
+        <button class="qt-btn {{ 'qt-btn-danger' if c.status == 'active' }}">{{ '归档任务' if c.status == 'active' else '恢复任务' }}</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="qt-grid qt-grid-4">
+    <div class="qt-card qt-kpi"><div class="lab">需求</div><div class="val">{{ stats.reqs }}</div><div class="hint">测试点 {{ stats.points if stats.points is defined else points|length }}</div></div>
+    <div class="qt-card qt-kpi k-purple"><div class="lab">用例</div><div class="val">{{ stats.cases }}</div><div class="hint">任务内跨迭代复用</div></div>
+    <div class="qt-card qt-kpi k-green"><div class="lab">已完成迭代</div><div class="val">{{ stats.done_rounds }}<small>/{{ stats.rounds }}</small></div><div class="hint">完成即写回需求与批次</div></div>
+    <div class="qt-card qt-kpi k-red"><div class="lab">未关闭缺陷</div><div class="val">{{ stats.open_defects }}</div><div class="hint"><a href="{{ url_for('quality_testing.bugs', campaign=c.id) }}">去缺陷库</a></div></div>
+  </div>
+
+  <div class="qt-tabs">
+    <a class="{{ 'on' if tab == 'rounds' }}" href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='rounds') }}">迭代版本 {{ rounds|length }}</a>
+    <a class="{{ 'on' if tab == 'reqs' }}" href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='reqs') }}">需求池 {{ reqs|length }}</a>
+    <a class="{{ 'on' if tab == 'points' }}" href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='points') }}">测试点 {{ points|length }}</a>
+    <a class="{{ 'on' if tab == 'cases' }}" href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='cases') }}">用例库 {{ cases|length }}</a>
+    <a class="{{ 'on' if tab == 'imports' }}" href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='imports') }}">导入 / 导出</a>
+    <a class="{{ 'on' if tab == 'trash' }}" href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='trash') }}">回收站</a>
+  </div>
+
+  {% if tab == 'rounds' %}
+  <div class="qt-grid qt-grid-main">
+    <div class="qt-card">
+      <div class="qt-card-hd"><h3>迭代版本</h3><span class="qt-sub">迭代 = 一次转测的版本轮次</span></div>
+      {% if rounds %}
+      <div class="qt-table-wrap">
+        <table class="qt-table">
+          <thead><tr><th>迭代</th><th>版本</th><th>状态</th><th>范围需求</th><th>用例</th><th>执行</th><th>结论</th><th></th></tr></thead>
+          <tbody>
+          {% for r in rounds %}
+            <tr>
+              <td><div class="qt-strong">{{ r.name }}</div><div class="qt-small qt-muted">#{{ r.iteration_no }}{% if r.is_release %} · 发布版本{% endif %}</div></td>
+              <td class="qt-mono">{{ r.version_no or '-' }}</td>
+              <td><span class="qt-tag {{ 't-blue' if r.status == '测试中' else ('t-green' if r.status in ('已完成','已归档') else 't-gray') }}">{{ r.status }}</span></td>
+              <td class="num">{{ r.stats.reqs }}</td>
+              <td class="num">{{ r.stats.case_total }}</td>
+              <td style="min-width:150px">
+                <div class="qt-inline" style="gap:8px">
+                  <span class="qt-small qt-muted">{{ r.stats.executed }}/{{ r.stats.case_total }}</span>
+                  <div class="qt-progress" style="flex:1"><i style="width:{{ r.stats.progress }}%"></i></div>
+                </div>
+              </td>
+              <td>{{ r.conclusion or '-' }}</td>
+              <td class="qt-right nowrap">
+                <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.round_detail', rid=r.id) }}">执行</a>
+                <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='order') }}">转测单</a>
+              </td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}<div class="qt-empty">还没有迭代版本。先在右侧新建一个。</div>{% endif %}
+    </div>
+
+    <div>
+      {% if can_edit %}
+      <div class="qt-card">
+        <h3>＋ 新建迭代</h3>
+        <form method="post" action="{{ url_for('quality_testing.round_new', cid=c.id) }}">
+          <div class="qt-field"><label>迭代目标 *</label><input class="qt-input" name="name" required placeholder="如：3.4.0 首轮转测"></div>
+          <div class="qt-field"><label>迭代版本号</label><input class="qt-input" name="version_no" value="{{ c.target_version }}" placeholder="3.4.0"></div>
+          <div class="qt-form-row">
+            <div class="qt-field"><label>开始</label><input class="qt-input" type="date" name="start_date"></div>
+            <div class="qt-field"><label>结束</label><input class="qt-input" type="date" name="end_date"></div>
+          </div>
+          <label class="qt-check"><input type="checkbox" name="is_release" value="1"> 这是发布版本（版本规划按它卡发布门禁）</label>
+          <button class="qt-btn qt-btn-primary" style="margin-top:8px">创建迭代</button>
+        </form>
+      </div>
+      {% endif %}
+      <div class="qt-card">
+        <h3>任务信息</h3>
+        {% if can_edit %}
+        <form method="post" action="{{ url_for('quality_testing.campaign_update', cid=c.id) }}">
+          <div class="qt-field"><label>任务名称</label><input class="qt-input" name="name" value="{{ c.name }}"></div>
+          <div class="qt-form-row">
+            <div class="qt-field"><label>产品</label>
+              <select class="qt-select" name="product_code">
+                <option value="">未指定</option>
+                {% for p in products %}<option value="{{ p.code }}" {{ 'selected' if c.product_code == p.code }}>{{ p.name }}</option>{% endfor %}
+              </select>
+            </div>
+            <div class="qt-field"><label>目标版本</label><input class="qt-input" name="target_version" value="{{ c.target_version }}"></div>
+          </div>
+          <div class="qt-form-row">
+            <div class="qt-field"><label>负责人</label><input class="qt-input" name="owner" value="{{ c.owner }}"></div>
+            <div class="qt-field"><label>计划发布</label><input class="qt-input" type="date" name="plan_release_date" value="{{ c.plan_release_date }}"></div>
+          </div>
+          <div class="qt-field"><label>说明</label><textarea class="qt-textarea" name="description">{{ c.description }}</textarea></div>
+          <button class="qt-btn">保存</button>
+        </form>
+        {% else %}
+        <div class="qt-help">说明：{{ c.description or '无' }}</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  {% elif tab == 'reqs' %}
+  <div class="qt-card">
+    <div class="qt-card-hd">
+      <h3>需求池</h3>
+      <div class="qt-inline">
+        <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.export_kind', cid=c.id, kind='requirements') }}">导出需求</a>
+        {% if can_edit %}<a class="qt-btn qt-btn-sm" href="#new-req">＋ 新增需求</a>{% endif %}
+      </div>
+    </div>
+    {% if reqs %}
+    <div class="qt-table-wrap qt-scroll">
+      <table class="qt-table">
+        <thead><tr><th>编号</th><th>需求标题</th><th>优先级</th><th>类别</th><th>模块</th><th>测试点</th><th>用例</th><th>平台工单</th><th></th></tr></thead>
+        <tbody>
+        {% for r in reqs %}
+          <tr>
+            <td class="qt-mono">{{ r.code }}</td>
+            <td><div class="qt-strong">{{ r.title }}</div>
+              {% if r.acceptance %}<div class="qt-small qt-muted">验收：{{ r.acceptance[:60] }}{% if r.acceptance|length > 60 %}…{% endif %}</div>{% endif %}
+            </td>
+            <td><span class="qt-tag {{ 't-red' if r.priority == '高' else ('t-amber' if r.priority == '中' else 't-gray') }}">{{ r.priority }}</span></td>
+            <td>{{ r.source or '-' }}</td>
+            <td>{{ r.module or '-' }}</td>
+            <td class="num">{{ r.points }}</td>
+            <td class="num">{{ r.cases }}</td>
+            <td class="qt-mono qt-small">{{ r.demand_no or '未关联' }}</td>
+            <td class="qt-right nowrap">
+              {% if can_edit %}
+              <form method="post" action="{{ url_for('quality_testing.item_delete', cid=c.id, kind='requirement', item_id=r.id) }}" style="display:inline" onsubmit="return confirm('移入回收站？')">
+                <button class="qt-btn qt-btn-sm qt-btn-danger">删除</button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+          {% if can_edit %}
+          <tr><td colspan="9" style="padding:0 10px 10px">
+            <details>
+              <summary class="qt-small qt-muted" style="cursor:pointer">编辑这条需求</summary>
+              <form method="post" action="{{ url_for('quality_testing.requirement_update', cid=c.id, req_id=r.id) }}" class="qt-mt">
+                <div class="qt-form-row three">
+                  <div class="qt-field"><label>标题</label><input class="qt-input" name="title" value="{{ r.title }}"></div>
+                  <div class="qt-field"><label>优先级</label><input class="qt-input" name="priority" value="{{ r.priority }}"></div>
+                  <div class="qt-field"><label>平台工单号</label><input class="qt-input" name="demand_no" value="{{ r.demand_no }}" placeholder="DO-..."></div>
+                </div>
+                <div class="qt-form-row three">
+                  <div class="qt-field"><label>类别</label><input class="qt-input" name="source" value="{{ r.source }}"></div>
+                  <div class="qt-field"><label>模块</label><input class="qt-input" name="module" value="{{ r.module }}"></div>
+                  <div class="qt-field"><label>体制</label><input class="qt-input" name="system_type" value="{{ r.system_type }}"></div>
+                </div>
+                <div class="qt-field"><label>验收标准</label><textarea class="qt-textarea" name="acceptance">{{ r.acceptance }}</textarea></div>
+                <div class="qt-field"><label>需求描述</label><textarea class="qt-textarea" name="description">{{ r.description }}</textarea></div>
+                <input type="hidden" name="req_type" value="{{ r.req_type }}"><input type="hidden" name="developer" value="{{ r.developer }}"><input type="hidden" name="tester" value="{{ r.tester }}">
+                <button class="qt-btn qt-btn-sm qt-btn-primary">保存</button>
+              </form>
+            </details>
+          </td></tr>
+          {% endif %}
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}<div class="qt-empty">还没有需求。可以在「导入 / 导出」里导需求表。</div>{% endif %}
+  </div>
+  {% if can_edit %}
+  <div class="qt-card" id="new-req">
+    <h3>＋ 新增需求</h3>
+    <form method="post" action="{{ url_for('quality_testing.requirement_new', cid=c.id) }}">
+      <div class="qt-form-row three">
+        <div class="qt-field"><label>需求标题 *</label><input class="qt-input" name="title" required></div>
+        <div class="qt-field"><label>编号（留空自动生成）</label><input class="qt-input" name="code" placeholder="REQ-001"></div>
+        <div class="qt-field"><label>优先级</label><input class="qt-input" name="priority" value="中"></div>
+      </div>
+      <div class="qt-form-row three">
+        <div class="qt-field"><label>类别</label><input class="qt-input" name="source" placeholder="新增设计 / 回归缺陷 / 基线功能"></div>
+        <div class="qt-field"><label>模块</label><input class="qt-input" name="module"></div>
+        <div class="qt-field"><label>验收标准</label><input class="qt-input" name="acceptance"></div>
+      </div>
+      <button class="qt-btn qt-btn-primary">新增</button>
+    </form>
+  </div>
+  {% endif %}
+
+  {% elif tab == 'points' %}
+  <div class="qt-card">
+    <div class="qt-card-hd">
+      <h3>测试点</h3>
+      <div class="qt-inline">
+        <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.export_kind', cid=c.id, kind='req-points') }}">导出需求+测试点</a>
+        {% if can_edit %}<a class="qt-btn qt-btn-sm" href="#new-point">＋ 新增测试点</a>{% endif %}
+      </div>
+    </div>
+    {% if points %}
+    <div class="qt-table-wrap qt-scroll">
+      <table class="qt-table">
+        <thead><tr><th>编号</th><th>测试点</th><th>所属需求</th><th>设计方法</th><th>预期</th><th></th></tr></thead>
+        <tbody>
+        {% for p in points %}
+          <tr>
+            <td class="qt-mono">{{ p.code }}</td>
+            <td class="qt-strong">{{ p.title }}</td>
+            <td>{{ p.req_code or '-' }} {{ p.req_title or '' }}</td>
+            <td>{{ p.design_method or '-' }}</td>
+            <td class="qt-small">{{ (p.expected or '-')[:40] }}</td>
+            <td class="qt-right">
+              {% if can_edit %}
+              <form method="post" action="{{ url_for('quality_testing.item_delete', cid=c.id, kind='point', item_id=p.id) }}" style="display:inline" onsubmit="return confirm('移入回收站？')">
+                <button class="qt-btn qt-btn-sm qt-btn-danger">删除</button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}<div class="qt-empty">还没有测试点。可直接导入「需求+测试点」合并表。</div>{% endif %}
+  </div>
+  {% if can_edit %}
+  <div class="qt-card" id="new-point">
+    <h3>＋ 新增测试点</h3>
+    <form method="post" action="{{ url_for('quality_testing.point_new', cid=c.id) }}">
+      <div class="qt-form-row three">
+        <div class="qt-field"><label>所属需求</label>
+          <select class="qt-select" name="requirement_id">
+            <option value="0">不挂需求</option>
+            {% for r in reqs %}<option value="{{ r.id }}">{{ r.code }} {{ r.title }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="qt-field"><label>测试点描述 *</label><input class="qt-input" name="title" required></div>
+        <div class="qt-field"><label>设计方法</label><input class="qt-input" name="design_method" placeholder="等价类 / 边界值 / 异常分析"></div>
+      </div>
+      <div class="qt-field"><label>预期结果</label><input class="qt-input" name="expected"></div>
+      <button class="qt-btn qt-btn-primary">新增</button>
+    </form>
+  </div>
+  {% endif %}
+
+  {% elif tab == 'cases' %}
+  <div class="qt-card">
+    <div class="qt-card-hd">
+      <h3>用例库</h3>
+      <div class="qt-inline">
+        <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.export_kind', cid=c.id, kind='cases') }}">导出用例</a>
+        {% if can_edit %}<a class="qt-btn qt-btn-sm" href="#new-case">＋ 新增用例</a>{% endif %}
+      </div>
+    </div>
+    {% if cases %}
+    <div class="qt-table-wrap qt-scroll">
+      <table class="qt-table">
+        <thead><tr><th>编号</th><th>用例标题</th><th>需求</th><th>优先级</th><th>类型/环境</th><th>评审</th><th></th></tr></thead>
+        <tbody>
+        {% for cs in cases %}
+          <tr>
+            <td class="qt-mono">{{ cs.code }}{% if cs.ref_code %}<div class="qt-small qt-muted">{{ cs.ref_code }}</div>{% endif %}</td>
+            <td><div class="qt-strong">{{ cs.title }}</div>
+              {% if cs.steps %}<div class="qt-small qt-muted">步骤：{{ cs.steps[:48] }}{% if cs.steps|length > 48 %}…{% endif %}</div>{% endif %}</td>
+            <td>{{ cs.req_code or '-' }}</td>
+            <td>{{ cs.priority }}</td>
+            <td class="qt-small">{{ cs.case_type or '-' }}{% if cs.test_env %} / {{ cs.test_env }}{% endif %}</td>
+            <td>
+              {% set rv = {'draft':'草稿','reviewing':'评审中','approved':'已通过','rejected':'已打回'}.get(cs.review_status, cs.review_status) %}
+              <span class="qt-tag {{ 't-green' if cs.review_status == 'approved' else ('t-amber' if cs.review_status == 'reviewing' else ('t-red' if cs.review_status == 'rejected' else 't-gray')) }}">{{ rv }}</span>
+            </td>
+            <td class="qt-right nowrap">
+              {% if can_edit %}
+              <form method="post" action="{{ url_for('quality_testing.case_review', cid=c.id, case_id=cs.id) }}" style="display:inline">
+                <input type="hidden" name="action" value="{{ 'submit' if cs.review_status == 'draft' else 'approve' }}">
+                <button class="qt-btn qt-btn-sm">{{ '提审' if cs.review_status == 'draft' else '通过' }}</button>
+              </form>
+              <form method="post" action="{{ url_for('quality_testing.item_delete', cid=c.id, kind='case', item_id=cs.id) }}" style="display:inline" onsubmit="return confirm('移入回收站？')">
+                <button class="qt-btn qt-btn-sm qt-btn-danger">删除</button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+          {% if can_edit %}
+          <tr><td colspan="7" style="padding:0 10px 10px">
+            <details><summary class="qt-small qt-muted" style="cursor:pointer">查看 / 编辑用例</summary>
+              <form method="post" action="{{ url_for('quality_testing.case_update', cid=c.id, case_id=cs.id) }}" class="qt-mt">
+                <div class="qt-form-row three">
+                  <div class="qt-field"><label>标题</label><input class="qt-input" name="title" value="{{ cs.title }}"></div>
+                  <div class="qt-field"><label>关联需求</label>
+                    <select class="qt-select" name="requirement_id">
+                      <option value="0">不挂需求</option>
+                      {% for r in reqs %}<option value="{{ r.id }}" {{ 'selected' if cs.requirement_id == r.id }}>{{ r.code }} {{ r.title }}</option>{% endfor %}
+                    </select>
+                  </div>
+                  <div class="qt-field"><label>关联测试点</label>
+                    <select class="qt-select" name="point_id">
+                      <option value="0">不挂测试点</option>
+                      {% for p in points %}<option value="{{ p.id }}" {{ 'selected' if cs.point_id == p.id }}>{{ p.code }} {{ p.title }}</option>{% endfor %}
+                    </select>
+                  </div>
+                </div>
+                <div class="qt-form-row three">
+                  <div class="qt-field"><label>第三方编号</label><input class="qt-input" name="ref_code" value="{{ cs.ref_code }}"></div>
+                  <div class="qt-field"><label>优先级</label><input class="qt-input" name="priority" value="{{ cs.priority }}"></div>
+                  <div class="qt-field"><label>类型 / 环境</label><div class="qt-inline"><input class="qt-input" name="case_type" value="{{ cs.case_type }}" placeholder="手动/自动化"><input class="qt-input" name="test_env" value="{{ cs.test_env }}" placeholder="内场/外场"></div></div>
+                </div>
+                <div class="qt-field"><label>前置条件</label><input class="qt-input" name="precondition" value="{{ cs.precondition }}"></div>
+                <div class="qt-field"><label>步骤</label><textarea class="qt-textarea" name="steps">{{ cs.steps }}</textarea></div>
+                <div class="qt-field"><label>预期结果</label><textarea class="qt-textarea" name="expected">{{ cs.expected }}</textarea></div>
+                <button class="qt-btn qt-btn-sm qt-btn-primary">保存</button>
+              </form>
+            </details>
+          </td></tr>
+          {% endif %}
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}<div class="qt-empty">还没有用例。可导入用例表，或在下方新增。</div>{% endif %}
+  </div>
+  {% if can_edit %}
+  <div class="qt-card" id="new-case">
+    <h3>＋ 新增用例</h3>
+    <form method="post" action="{{ url_for('quality_testing.case_new', cid=c.id) }}">
+      <div class="qt-form-row three">
+        <div class="qt-field"><label>标题 *</label><input class="qt-input" name="title" required></div>
+        <div class="qt-field"><label>关联需求</label>
+          <select class="qt-select" name="requirement_id"><option value="0">不挂需求</option>
+            {% for r in reqs %}<option value="{{ r.id }}">{{ r.code }} {{ r.title }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="qt-field"><label>关联测试点</label>
+          <select class="qt-select" name="point_id"><option value="0">不挂测试点</option>
+            {% for p in points %}<option value="{{ p.id }}">{{ p.code }} {{ p.title }}</option>{% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="qt-form-row three">
+        <div class="qt-field"><label>优先级</label><input class="qt-input" name="priority" value="中"></div>
+        <div class="qt-field"><label>类型</label><input class="qt-input" name="case_type" placeholder="手动/自动化"></div>
+        <div class="qt-field"><label>环境</label><input class="qt-input" name="test_env" placeholder="内场/外场"></div>
+      </div>
+      <div class="qt-field"><label>步骤</label><textarea class="qt-textarea" name="steps" placeholder="1. ...&#10;2. ..."></textarea></div>
+      <div class="qt-field"><label>预期结果</label><textarea class="qt-textarea" name="expected"></textarea></div>
+      <button class="qt-btn qt-btn-primary">新增</button>
+    </form>
+  </div>
+  {% endif %}
+
+  {% elif tab == 'imports' %}
+  <div class="qt-grid qt-grid-2">
+    <div class="qt-card">
+      <h3>标准模板下载</h3>
+      <p class="qt-help">模板列名必须保留；列顺序可调整，导入按表头名识别。历史文件缺列也能兼容。</p>
+      <div class="qt-inline">
+        <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.template', kind='requirements') }}">需求模板</a>
+        <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.template', kind='req-points') }}">需求+测试点模板</a>
+        <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.template', kind='test-points') }}">测试点模板</a>
+        <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.template', kind='test-cases') }}">用例模板</a>
+      </div>
+      <div class="qt-divider"></div>
+      <h3>导出</h3>
+      <div class="qt-inline">
+        <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.export_kind', cid=c.id, kind='requirements') }}">需求</a>
+        <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.export_kind', cid=c.id, kind='req-points') }}">需求+测试点</a>
+        <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.export_kind', cid=c.id, kind='cases') }}">用例</a>
+      </div>
+    </div>
+
+    <div class="qt-card">
+      <h3>导入 Excel</h3>
+      {% if can_edit %}
+      {% for kind, label, hint in [('requirements','① 需求文档','按需求编号/标题去重，已存在则更新'),
+                                   ('req-points','② 需求 + 测试点（合并）','一行一个测试点，需求列可纵向合并'),
+                                   ('test-points','② 测试点（单独）','按测试点标题或编号去重'),
+                                   ('test-cases','③ 用例','关联需求/测试点按名称匹配')] %}
+      <form method="post" action="{{ url_for('quality_testing.import_file', cid=c.id, kind=kind) }}" enctype="multipart/form-data" class="qt-mb">
+        <div class="qt-field"><label>{{ label }} · {{ hint }}</label>
+          <div class="qt-inline"><input type="file" name="file" accept=".xlsx" required style="font-size:12px">
+          <button class="qt-btn qt-btn-sm">导入</button></div>
+        </div>
+      </form>
+      {% endfor %}
+      <div class="qt-note">测试结果不用手工导：到迭代的「报告」页上传 junit xml / pytest json / robot xml / docx / xlsx，系统按编号与标题模糊匹配后回填。</div>
+      {% else %}
+      <div class="qt-note">当前账号只读，不能导入。</div>
+      {% endif %}
+    </div>
+  </div>
+
+  {% elif tab == 'trash' %}
+  <div class="qt-card">
+    <h3>回收站</h3>
+    {% for kind, label, rows in [('requirement','需求', trashed.requirements), ('point','测试点', trashed.points), ('case','用例', trashed.cases)] %}
+      <h3 style="font-size:13px;margin-top:14px">{{ label }}（{{ rows|length }}）</h3>
+      {% if rows %}
+      <table class="qt-table">
+        <thead><tr><th>编号</th><th>标题</th><th>删除时间</th><th>操作人</th><th></th></tr></thead>
+        <tbody>
+        {% for x in rows %}
+          <tr><td class="qt-mono">{{ x.code }}</td><td>{{ x.title }}</td><td>{{ x.deleted_at }}</td><td>{{ x.deleted_by }}</td>
+            <td class="qt-right">{% if can_edit %}
+              <form method="post" action="{{ url_for('quality_testing.item_restore', cid=c.id, kind=kind, item_id=x.id) }}" style="display:inline">
+                <button class="qt-btn qt-btn-sm">恢复</button>
+              </form>{% endif %}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% else %}<div class="qt-help">没有{{ label }}。</div>{% endif %}
+    {% endfor %}
+    <div class="qt-note qt-mt">删除是软删除，恢复后编号、关联关系和历史执行结果都保留；不会影响已完成的批次。</div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

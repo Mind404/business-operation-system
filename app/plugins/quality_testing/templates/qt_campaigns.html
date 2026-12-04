@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}部门测试 · 转测任务{% endblock %}
+{% block page_title %}部门测试 · 转测任务{% endblock %}
+{% block content %}
+{% include 'qt_nav.html' %}
+<div class="qt-wrap">
+  <div class="qt-head">
+    <div>
+      <h1>转测任务</h1>
+      <p>一个任务对应一次转测（一个目标发布版本），任务下可以有多个迭代版本；需求、测试点、用例在任务内共用。</p>
+    </div>
+    <div class="qt-head-actions">
+      <a class="qt-btn" href="{{ url_for('quality_testing.library') }}">用例库</a>
+      {% if qt_role in ('admin','user') %}
+      <a class="qt-btn qt-btn-primary" href="#new-campaign">＋ 新建任务</a>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="qt-tabs">
+    <a class="{{ 'on' if status == 'active' }}" href="{{ url_for('quality_testing.campaigns', status='active') }}">进行中 {{ counts.active }}</a>
+    <a class="{{ 'on' if status == 'archived' }}" href="{{ url_for('quality_testing.campaigns', status='archived') }}">已归档 {{ counts.archived }}</a>
+    <a class="{{ 'on' if status == 'all' }}" href="{{ url_for('quality_testing.campaigns', status='all') }}">全部 {{ counts.all }}</a>
+  </div>
+
+  {% if qt_role in ('admin','user') %}
+  <details class="qt-card" id="new-campaign" {{ 'open' if not rows }}>
+    <summary style="cursor:pointer;font-weight:650">＋ 新建转测任务</summary>
+    <form method="post" action="{{ url_for('quality_testing.campaign_new') }}" class="qt-mt">
+      <div class="qt-form-row three">
+        <div class="qt-field"><label>任务名称 *</label><input class="qt-input" name="name" required placeholder="如：GW 网关 3.4 版本转测"></div>
+        <div class="qt-field"><label>产品 *</label>
+          <select class="qt-select" name="product_code">
+            <option value="">请选择产品</option>
+            {% for p in products %}<option value="{{ p.code }}">{{ p.name }}（{{ p.code }}）</option>{% endfor %}
+          </select>
+        </div>
+        <div class="qt-field"><label>目标发布版本</label><input class="qt-input" name="target_version" placeholder="如 3.4.0"></div>
+      </div>
+      <div class="qt-form-row three">
+        <div class="qt-field"><label>任务负责人</label><input class="qt-input" name="owner" value="{{ qt_me }}" placeholder="默认填当前账号"></div>
+        <div class="qt-field"><label>计划发布日期</label><input class="qt-input" type="date" name="plan_release_date"></div>
+        <div class="qt-field"><label>说明</label><input class="qt-input" name="description" placeholder="选填：范围、客户、注意事项"></div>
+      </div>
+      <button class="qt-btn qt-btn-primary">创建任务</button>
+      <span class="qt-help" style="margin-left:8px">产品与版本决定批次能否对上版本规划的发布门禁，建议填全。</span>
+    </form>
+  </details>
+  {% endif %}
+
+  <div class="qt-grid qt-grid-3">
+    {% for c in rows %}
+    <div class="qt-card" style="margin-bottom:0">
+      <div class="qt-card-hd">
+        <div>
+          <h3 style="margin-bottom:4px"><a href="{{ url_for('quality_testing.campaign_detail', cid=c.id) }}" style="color:inherit;text-decoration:none">{{ c.name }}</a></h3>
+          <div class="qt-small qt-muted">{{ c.product_code or '未指定产品' }} · 目标版本 {{ c.target_version or '-' }} · 负责人 {{ c.owner or c.created_by }}</div>
+        </div>
+        <span class="qt-tag {{ 't-green' if c.status == 'active' else 't-gray' }}">{{ '进行中' if c.status == 'active' else '已归档' }}</span>
+      </div>
+      <div class="qt-grid qt-grid-4" style="gap:6px;margin:10px 0">
+        <div><div class="qt-small qt-muted">迭代</div><div class="qt-strong">{{ c.stats.done_rounds }}/{{ c.stats.rounds }}</div></div>
+        <div><div class="qt-small qt-muted">需求</div><div class="qt-strong">{{ c.stats.reqs }}</div></div>
+        <div><div class="qt-small qt-muted">用例</div><div class="qt-strong">{{ c.stats.cases }}</div></div>
+        <div><div class="qt-small qt-muted">未闭缺陷</div><div class="qt-strong {{ 'res-fail' if c.stats.open_defects }}">{{ c.stats.open_defects }}</div></div>
+      </div>
+      <div class="qt-inline">
+        <a class="qt-btn qt-btn-sm qt-btn-primary" href="{{ url_for('quality_testing.campaign_detail', cid=c.id) }}">进入任务</a>
+        {% if c.stats.rounds %}
+        <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.analytics', campaign=c.id) }}">分析</a>
+        {% endif %}
+      </div>
+    </div>
+    {% else %}
+    <div class="qt-card" style="grid-column:1/-1"><div class="qt-empty">这个筛选下没有任务。</div></div>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

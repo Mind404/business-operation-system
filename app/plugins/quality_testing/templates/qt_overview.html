@@ -1,0 +1,155 @@
+{% extends "base.html" %}
+{% block title %}部门测试 · 概览{% endblock %}
+{% block page_title %}部门测试 · 测试管理{% endblock %}
+{% block content %}
+{% include 'qt_nav.html' %}
+<div class="qt-wrap">
+
+  <div class="qt-head">
+    <div>
+      <h1>测试管理总览</h1>
+      <p>转测任务 → 迭代版本 → 用例执行 → 缺陷 → 报告，一条链路跑完；数据同时提供给需求工单和版本规划门禁。</p>
+    </div>
+    <div class="qt-head-actions">
+      <a class="qt-btn" href="{{ url_for('quality_testing.analytics') }}">查看分析</a>
+      <a class="qt-btn qt-btn-primary" href="{{ url_for('quality_testing.campaigns') }}">进入转测任务 →</a>
+    </div>
+  </div>
+
+  <div class="qt-grid qt-grid-4">
+    <div class="qt-card qt-kpi">
+      <div class="lab">进行中的迭代</div>
+      <div class="val">{{ o.running }}<small>个</small></div>
+      <div class="hint">共 {{ o.rounds|length }} 个近期迭代</div>
+    </div>
+    <div class="qt-card qt-kpi k-amber">
+      <div class="lab">待执行用例</div>
+      <div class="val">{{ o.pending_cases }}<small>条</small></div>
+      <div class="hint">{{ o.pending_exec }} 个迭代有待执行 · 用例库 {{ o.total_cases }} 条</div>
+    </div>
+    <div class="qt-card qt-kpi k-red">
+      <div class="lab">未关闭缺陷</div>
+      <div class="val">{{ o.open_defects }}<small>条</small></div>
+      <div class="hint">待定位 / 待修复</div>
+    </div>
+    <div class="qt-card qt-kpi k-green">
+      <div class="lab">任务数</div>
+      <div class="val">{{ o.camps|length }}<small>个</small></div>
+      <div class="hint">含已归档任务</div>
+    </div>
+  </div>
+
+  <div class="qt-grid qt-grid-main">
+    <div>
+      <div class="qt-card">
+        <div class="qt-card-hd">
+          <h3>最近迭代</h3>
+          <span class="qt-sub">按任务与迭代序号倒序</span>
+        </div>
+        {% if o.rounds %}
+        <div class="qt-table-wrap">
+          <table class="qt-table">
+            <thead><tr><th>任务 / 版本</th><th>迭代</th><th>状态</th><th>执行进度</th><th>通过</th><th>失败</th><th>阻塞</th><th></th></tr></thead>
+            <tbody>
+            {% for r in o.rounds %}
+              <tr>
+                <td><div class="qt-strong">{{ r.campaign_name }}</div><div class="qt-small qt-muted">{{ r.version_no or r.target_version or '未填版本' }}</div></td>
+                <td>{{ r.name }}</td>
+                <td><span class="qt-tag {{ 't-blue' if r.status == '测试中' else ('t-green' if r.status in ('已完成','已归档') else 't-gray') }}">{{ r.status }}</span></td>
+                <td style="min-width:150px">
+                  <div class="qt-inline" style="gap:8px">
+                    <span class="qt-small qt-muted">{{ r.stats.executed }}/{{ r.stats.case_total }}</span>
+                    <div class="qt-progress" style="flex:1"><i style="width:{{ r.stats.progress }}%;background:{{ '#0f9d58' if r.stats.progress >= 100 else '#2563eb' }}"></i></div>
+                  </div>
+                </td>
+                <td class="num res-pass">{{ r.stats.pass }}</td>
+                <td class="num res-fail">{{ r.stats.fail }}</td>
+                <td class="num res-blocked">{{ r.stats.blocked }}</td>
+                <td class="qt-right"><a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.round_detail', rid=r.id) }}">打开</a></td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="qt-empty">还没有迭代。先到「转测任务」建一个任务，再建迭代并导入需求。</div>
+        {% endif %}
+      </div>
+
+      <div class="qt-card">
+        <div class="qt-card-hd"><h3>转测任务</h3><a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.campaigns') }}">全部任务</a></div>
+        {% if o.camps %}
+        <div class="qt-table-wrap">
+          <table class="qt-table">
+            <thead><tr><th>任务</th><th>产品 / 目标版本</th><th>负责人</th><th>迭代</th><th>需求</th><th>用例</th><th>未闭缺陷</th></tr></thead>
+            <tbody>
+            {% for c in o.camps[:6] %}
+              <tr>
+                <td><a class="qt-strong" href="{{ url_for('quality_testing.campaign_detail', cid=c.id) }}" style="text-decoration:none">{{ c.name }}</a>
+                    {% if c.status == 'archived' %}<span class="qt-tag t-gray" style="margin-left:6px">已归档</span>{% endif %}</td>
+                <td>{{ c.product_code or '-' }} / {{ c.target_version or '-' }}</td>
+                <td>{{ c.owner or c.created_by }}</td>
+                <td class="num">{{ c.stats.done_rounds }}/{{ c.stats.rounds }}</td>
+                <td class="num">{{ c.stats.reqs }}</td>
+                <td class="num">{{ c.stats.cases }}</td>
+                <td class="num {{ 'res-fail' if c.stats.open_defects }}">{{ c.stats.open_defects }}</td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="qt-empty">还没有转测任务。</div>
+        {% endif %}
+      </div>
+    </div>
+
+    <div>
+      <div class="qt-card">
+        <div class="qt-card-hd"><h3>待办</h3><span class="qt-sub">按影响面排序</span></div>
+        {% if o.todos %}
+        <ul class="qt-list">
+          {% for t in o.todos %}
+          <li>
+            <span class="qt-dot {{ 'red' if t.kind == 'defect' else ('amber' if t.kind == 'exec' else '') }}"></span>
+            <div><a href="{{ t.url }}">{{ t.title }}</a><div class="meta">{{ {'scope':'测试范围','exec':'执行','defect':'缺陷处理','round':'迭代创建'}[t.kind] }}</div></div>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <div class="qt-empty">没有待办，当前测试进度是干净的。</div>
+        {% endif %}
+      </div>
+
+      <div class="qt-card">
+        <div class="qt-card-hd"><h3>未关闭缺陷</h3><a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.bugs') }}">缺陷库</a></div>
+        {% if o.defects %}
+        <ul class="qt-list">
+          {% for d in o.defects %}
+          <li>
+            <span class="qt-dot red"></span>
+            <div>
+              <a href="{{ url_for('quality_testing.bugs', campaign=d.campaign_id) }}">{{ d.description[:46] }}{% if d.description|length > 46 %}…{% endif %}</a>
+              <div class="meta">{{ d.campaign_name or '未关联任务' }} · {{ d.status }}{% if d.zentao_url %} · <a href="{{ d.zentao_url }}" target="_blank" rel="noopener">禅道</a>{% endif %}</div>
+            </div>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <div class="qt-empty">没有未关闭缺陷。</div>
+        {% endif %}
+      </div>
+
+      <div class="qt-card">
+        <h3>怎么用（四步）</h3>
+        <ol class="qt-help" style="padding-left:18px;margin:0">
+          <li>建任务 → 填产品与目标版本，自动与平台需求工单对齐。</li>
+          <li>导入需求 / 需求+测试点 / 用例，或用标准模板先下载再填。</li>
+          <li>建迭代 → 转测单勾选「新增设计 / 基线功能 / 回归缺陷」，范围自动生成。</li>
+          <li>逐条记执行结果 → 传报告回填 → 完成迭代，批次与需求状态自动写回。</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

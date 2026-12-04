@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}部门测试 · 批次 {{ b.batch_no }}{% endblock %}
+{% block page_title %}部门测试 · 批次{% endblock %}
+{% block content %}
+{% include 'qt_nav.html' %}
+<div class="qt-wrap">
+  <div class="qt-head">
+    <div>
+      <div class="qt-small qt-muted"><a href="{{ url_for('quality_testing.index') }}" style="color:inherit">部门测试</a> / 历史批次</div>
+      <h1>{{ b.batch_no }} {{ b.name }}
+        <span class="qt-tag {{ 't-green' if b.status in ('测试完成','已完成') else ('t-gray' if b.status == '已作废' else 't-blue') }}">{{ b.status }}</span>
+      </h1>
+      <p>版本 {{ b.version_no or '-' }} · 产品 {{ b.product_code or '-' }} · 创建 {{ b.created_by or '-' }} {{ b.created_at or '' }}</p>
+    </div>
+    <div class="qt-head-actions">
+      {% if b.round_id %}<a class="qt-btn qt-btn-primary" href="{{ url_for('quality_testing.round_detail', rid=b.round_id) }}">打开对应迭代</a>{% endif %}
+    </div>
+  </div>
+
+  <div class="qt-note">
+    这是旧「部门测试」演示版留下的批次记录，只读展示，供需求工单 / 版本规划继续读取。新的测试请在做「测试任务 → 迭代」里进行，每个迭代会自动生成一条这样的批次。
+  </div>
+
+  <div class="qt-grid qt-grid-4">
+    <div class="qt-card qt-kpi"><div class="lab">明细</div><div class="val">{{ b.total or items|length }}</div></div>
+    <div class="qt-card qt-kpi k-green"><div class="lab">通过</div><div class="val">{{ b.passed or 0 }}</div></div>
+    <div class="qt-card qt-kpi k-red"><div class="lab">不通过</div><div class="val">{{ b.failed or 0 }}</div></div>
+    <div class="qt-card qt-kpi k-amber"><div class="lab">阻塞</div><div class="val">{{ b.blocked or 0 }}</div></div>
+  </div>
+
+  <div class="qt-card">
+    <h3>批次结论</h3>
+    <div class="qt-help" style="line-height:2">
+      结论：<b>{{ b.conclusion or '未填写' }}</b><br>
+      完成人：{{ b.completed_by or '-' }} · 完成时间：{{ b.completed_at or '-' }}<br>
+      数据来源：{{ b.source or '旧演示版手工批次' }}
+      {% if b.report_url %} · <a href="{{ b.report_url }}" target="_blank" rel="noopener">测试报告</a>{% endif %}
+    </div>
+  </div>
+
+  <div class="qt-card">
+    <h3>明细</h3>
+    {% if items %}
+    <div class="qt-table-wrap">
+      <table class="qt-table">
+        <thead><tr><th>工单号</th><th>标题</th><th>版本</th><th>验收标准</th><th>测试点</th><th>结果</th><th>备注</th><th>测试人</th></tr></thead>
+        <tbody>
+        {% for it in items %}
+          <tr>
+            <td class="qt-mono">{{ it.order_no }}</td>
+            <td class="qt-strong">{{ it.title }}</td>
+            <td class="qt-mono">{{ it.version_no }}</td>
+            <td class="qt-small">{{ (it.acceptance or '')[:50] }}</td>
+            <td class="qt-small">{{ (it.test_points or '')[:40] }}</td>
+            <td><span class="qt-tag {{ 't-green' if it.result == '通过' else ('t-red' if it.result == '不通过' else ('t-amber' if it.result == '阻塞' else 't-gray')) }}">{{ it.result or '未执行' }}</span></td>
+            <td class="qt-small">{{ it.note or '-' }}</td>
+            <td class="qt-small">{{ it.tested_by or '-' }}<div class="qt-muted">{{ it.tested_at or '' }}</div></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}<div class="qt-empty">这条批次没有明细。</div>{% endif %}
+  </div>
+</div>
+{% endblock %}

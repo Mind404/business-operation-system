@@ -1,8 +1,13 @@
 # -*- coding: utf-8 -*-
-"""部门测试（quality_testing）——平台内轻量测试流程（v17）。
+"""部门测试管理（quality_testing）· v17.2 原生移植版。
 
-只承接「已转测版本」之后的测试：选版本、拉需求与验收标准、逐条记结论、完成批次。
-不做用例/缺陷/外部系统，发布决策在版本规划。
+源头是独立运行一个月的「版本测试系统」（FastAPI + Vue3），本插件把它按平台插件规范原生重写：
+  - 不再 iframe / sidecar / 独立账号，直接用平台 Flask + sqlite3 + 平台登录会话；
+  - 数据落 app/data/quality_testing.db：qt_* 为业务表，dt_batches / dt_items 为跨插件契约投影表；
+  - 需求工单、版本规划照旧读 dt_batches / dt_items，接口不变；
+  - 四步标准流程：需求文档 → 转测单 → 用例执行 → 测试报告（解析回填）。
+
+暂不移植：发布说明生成、白皮书、反馈、定时备份调度、docx 报告生成、多机部署。
 """
 from .routes import blueprint
 
@@ -12,14 +17,48 @@ manifest = {
     'icon': '🧪',
     'group': '业务插件',
     'core': False,
-    'version': '17.1.8.1',
+    'version': '17.2.0.0',
     'min_role': 'user',
-    'description': '部门测试：选择已转测版本，汇总需求与验收标准，逐条记录通过/不通过/阻塞，完成后写回需求闭环确认',
+    'description': ('部门测试管理：转测任务 → 迭代版本 → 测试范围 → 用例执行 → 报告解析回填 → 结论写回。'
+                    '含需求池、测试点、用例库、缺陷库、质量分析与平台批次投影'),
     'endpoint': 'quality_testing.index',
     'url_prefix': '/quality_testing',
     'source': 'external',
-    'tables': ['dt_batches', 'dt_items'],
-    'menu': [
-        {'name': '测试批次', 'endpoint': 'quality_testing.index', 'icon': '🧪'},
+    'tables': [
+        'dt_batches', 'dt_items',
+        'qt_campaigns', 'qt_rounds', 'qt_requirements', 'qt_points', 'qt_cases',
+        'qt_iter_reqs', 'qt_iter_cases', 'qt_iter_exclusions', 'qt_executions', 'qt_exec_attachments',
+        'qt_transfers', 'qt_reports', 'qt_defects', 'qt_defect_mutes', 'qt_members', 'qt_settings', 'qt_migrations',
+        'qt_case_reviewers', 'qt_case_review_logs',
     ],
+    'menu': [
+        {'name': '概览', 'endpoint': 'quality_testing.index', 'icon': '🏠'},
+        {'name': '测试任务', 'endpoint': 'quality_testing.campaigns', 'icon': '🧪'},
+        {'name': '用例库', 'endpoint': 'quality_testing.library', 'icon': '📚'},
+        {'name': '缺陷', 'endpoint': 'quality_testing.bugs', 'icon': '🐞'},
+        {'name': '质量分析', 'endpoint': 'quality_testing.analytics', 'icon': '📊'},
+        {'name': '设置与数据', 'endpoint': 'quality_testing.settings', 'icon': '⚙️'},
+    ],
+    'openapi': 1,
+    'data_open': {
+        'ai_readable': True,
+        'tables': [
+            'qt_campaigns', 'qt_rounds', 'qt_requirements', 'qt_points',
+            'qt_cases', 'qt_executions', 'qt_defects', 'dt_batches',
+        ],
+        'description': (
+            'qt_campaigns 一行=一个转测任务（name 任务名，product_code 产品，target_version 目标版本，owner 负责人，'
+            'status active/archived）；qt_rounds 一行=一个迭代版本（campaign_id 所属任务，version_no 版本号，'
+            'iteration_no 第几轮，status 准备中/测试中/已完成/已归档，conclusion 结论）；'
+            'qt_requirements 一行=一条测试需求（code 编号，title，priority 高/中/低，demand_no 平台需求工单号，'
+            'source 新增设计/回归缺陷/基线功能）；qt_points 一行=一个测试点（requirement_id 所属需求）；'
+            'qt_cases 一行=一条用例（code 用例编号，ref_code 第三方编号，requirement_id，point_id，'
+            'review_status draft/reviewing/approved/rejected）；qt_executions 一行=一个迭代内一条用例的执行结果'
+            '（round_id+case_id 唯一，result pass/fail/blocked/notrun，bug_no 缺陷号或禅道链接，executor 执行人）；'
+            'qt_defects 一行=一个缺陷（description 描述，zentao_url 禅道链接，status 待定位/待修复/已解决）；'
+            'dt_batches 一行=一个迭代在平台侧的批次投影（batch_no 批次号，version_no 版本号，product_code，'
+            'status 待测试/测试中/测试完成/已作废，round_id 对应迭代，total/passed/failed/blocked 为需求条数口径），'
+            '需求工单与版本规划跨插件只读这张表'
+        ),
+    },
 }

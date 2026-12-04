@@ -6,9 +6,12 @@
 # 版本演进记录见 CHANGELOG.md
 *.db
 *.db-journal
+*.db-shm
+*.db-wal
 *.sqlite
 *.sqlite3
 data/
+quality_testing_uploads/
 backup/
 备份*/
 

@@ -4,7 +4,7 @@
 用法（在仓库 app 目录）：
     python tools/build_portable.py \
       --base /path/业务系统v17.0.0.0 \
-      --version 17.1.8.1 \
+      --version 17.2.0.0 \
       --out /path/dist \
       --demo-src /path/演示库目录
 
@@ -15,7 +15,8 @@ import os
 import shutil
 import zipfile
 
-EXCLUDE_DIRS = {'__pycache__', 'backups', '.git', 'release_archive'}
+EXCLUDE_DIRS = {'__pycache__', 'backups', '.git', 'release_archive', 'quality_testing_uploads'}
+ZIP_EXCLUDE_DIRS = {'__pycache__', 'backups', '.git', 'release_archive'}
 EXCLUDE_NAMES = {'secret.key', 'https_启动日志.txt', 'business.db'}
 EXCLUDE_SUFFIX = ('.pyc', '.db-wal', '.db-shm', '.log')
 
@@ -52,6 +53,9 @@ def copy_demo(demo_src, app_dir):
         p = os.path.join(demo_src, 'data', name)
         if os.path.isfile(p):
             shutil.copy2(p, os.path.join(data_dir, name))
+    up = os.path.join(demo_src, 'data', 'quality_testing_uploads')
+    if os.path.isdir(up):
+        shutil.copytree(up, os.path.join(app_dir, 'data', 'quality_testing_uploads'), dirs_exist_ok=True)
 
 
 def write_launchers(root, version):
@@ -104,12 +108,12 @@ def readme(version, demo):
         '【默认账号】admin / admin123（首次登录后请改密）',
         '',
         '【本版变化】',
-        '1. 需求工单按状态锁定：进入交付/验收后，基本信息与方案页面同步只读，不再出现“能填、保存才报错”。',
-        '2. 自审禁止：登记必须指定真实确认人，提出人/登记人不能评审自己的需求；自审单可由提出人转交他人。',
-        '3. 转交入口从评审卡中独立出来，管理员和当前确认人都能看到；交付中/待验收方案附件不可增删。',
-        '4. 列表“待我处理”与工作台待办改为同一口径，方案参与人、闭环人、无版本验收人不再漏推。',
-        '5. 已发布、已关闭为终态，不能重复关闭；历史无版本脏数据也不会再出现关闭入口。',
-        '6. 历史自审单明确提示“提出人不能自审”，转交候选自动排除提出人/登记人/当前确认人。',
+        '1. 部门测试从演示壳升级为完整测试管理系统：转测任务、迭代版本、转测单、需求/测试点/用例库、执行、缺陷、报告、分析全链路。',
+        '2. 部门测试改为平台原生插件，不再 iframe / sidecar / 独立账号，直接用平台登录与权限，单机即可运行。',
+        '3. 保留平台兼容：每个迭代自动生成测试批次，需求工单与版本规划发布门禁继续读取原表，不需要改其他插件。',
+        '4. 完成迭代自动写回需求工单；完成后冻结用例集，后续新增用例不会改变历史迭代结论，重新打开可继续测试。',
+        '5. 支持旧「版本测试系统」app.db 迁移，带 --dry-run 预览；需求/测试点/用例模板可导入导出，测试报告可解析回填。',
+        '6. 权限分测试管理员/测试员/访客只读，归档任务只读；缺陷、附件、回收站、质量分析和 OpenAPI 均已接入。',
         '',
         '【数据】%s' % ('含脱敏演示数据，可直接登录体验。' if demo else
                           '首次启动自动创建空库，不携带任何演示账号或业务数据。'),
@@ -122,7 +126,7 @@ def readme(version, demo):
 def make_zip(root, zip_path):
     with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = [d for d in dirnames if d not in EXCLUDE_DIRS]
+            dirnames[:] = [d for d in dirnames if d not in ZIP_EXCLUDE_DIRS]
             for f in filenames:
                 if f.endswith('.pyc'):
                     continue
