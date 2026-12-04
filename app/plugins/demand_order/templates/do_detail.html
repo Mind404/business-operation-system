@@ -3,12 +3,14 @@
 {% block content %}
 {% include 'do_css.html' %}
 
-{% macro scheme_attachment(key, label, files, order_id, editable) %}
-<div style="margin-top:8px;padding:9px 10px;border:1px dashed #dbe3ee;border-radius:8px;background:#fcfdff">
-  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
-    <span style="font-size:12px;color:#475467">附件（可选）</span>
-    <span class="do-muted" style="font-size:11px">{{ files|length }} 个</span>
+{% macro scheme_attachment(key, label, files, order_id, editable, hint) %}
+<div style="margin-top:8px;padding:10px 12px;border:1px solid #dce8f7;border-left:3px solid #7aa7e0;border-radius:8px;background:#f8fbff">
+  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
+    <span style="font-size:13px;font-weight:600;color:#1f3b63">补充附件到「{{ label }}」</span>
+    <span style="font-size:11px;color:#475467;background:#fff;border:1px solid #e4e7ec;border-radius:10px;padding:0 7px;line-height:18px">可选</span>
+    <span class="do-muted" style="font-size:11px">已有 {{ files|length }} 个</span>
   </div>
+  <div style="font-size:12px;color:#667085;line-height:1.5;margin-bottom:8px">{{ hint }}</div>
   {% for f in files %}
   <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0">
     <a href="{{ url_for('demand_order.scheme_file', order_id=order_id, file_id=f['id']) }}" style="font-size:12.5px">{{ f['original_name'] }}</a>
@@ -20,7 +22,7 @@
     {% endif %}
   </div>
   {% else %}
-  <div class="do-muted" style="font-size:12px">暂无附件，可上传补充</div>
+  <div class="do-muted" style="font-size:12px;margin:2px 0 4px">暂无附件</div>
   {% endfor %}
   {% if editable %}
   <form method="post" enctype="multipart/form-data" action="{{ url_for('demand_order.scheme_upload', order_id=order_id) }}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px">
@@ -314,13 +316,13 @@
           </div>
           <div class="do-field"><label class="do-label">计划开发完成</label><input class="do-input" type="date" name="dev_done_date" form="schemeForm" value="{{ scheme['dev_done_date'] if scheme else '' }}" {{ 'disabled' if not can_scheme_edit }}></div>
           <div class="do-field do-span3"><label class="do-label">实现方案 *（锁定前必填）</label><textarea class="do-textarea" name="dev_plan" form="schemeForm" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['dev_plan'] if scheme else '' }}</textarea>
-            {{ scheme_attachment('dev_plan', '实现方案', scheme_files.get('dev_plan', []), row['id'], can_scheme_edit) }}</div>
+            {{ scheme_attachment('dev_plan', '实现方案', scheme_files.get('dev_plan', []), row['id'], can_scheme_edit, '可上传：方案文档、流程图、接口说明；只填上方文本也可以。') }}</div>
           <div class="do-field do-span3"><label class="do-label">变更范围</label><textarea class="do-textarea" name="change_scope" form="schemeForm" style="min-height:64px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['change_scope'] if scheme else '' }}</textarea></div>
           <div class="do-field do-span3"><label class="do-label">验收标准 *（需求人逐条确认，锁定前必填）</label><textarea class="do-textarea" name="acceptance" form="schemeForm" style="min-height:96px" {{ 'disabled' if not can_scheme_edit }}>{{ row['acceptance'] or '' }}</textarea></div>
           <div class="do-field"><label class="do-label">开发自测点 *（一行一条，附件可选）</label><textarea class="do-textarea" name="self_test_points" form="schemeForm" style="min-height:140px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['self_test_points'] if scheme else '' }}</textarea>
-            {{ scheme_attachment('self_test_points', '开发自测点', scheme_files.get('self_test_points', []), row['id'], can_scheme_edit) }}</div>
+            {{ scheme_attachment('self_test_points', '开发自测点', scheme_files.get('self_test_points', []), row['id'], can_scheme_edit, '可上传：自测清单、自测截图、运行日志；只填上方文本也可以。') }}</div>
           <div class="do-field do-span2"><label class="do-label">测试要点 *（一行一条，部门测试按这个验，附件可选）</label><textarea class="do-textarea" name="qa_test_points" form="schemeForm" style="min-height:140px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['qa_test_points'] if scheme else '' }}</textarea>
-            {{ scheme_attachment('qa_test_points', '测试要点', scheme_files.get('qa_test_points', []), row['id'], can_scheme_edit) }}</div>
+            {{ scheme_attachment('qa_test_points', '测试要点', scheme_files.get('qa_test_points', []), row['id'], can_scheme_edit, '可上传：测试用例、验收脚本、测试数据说明；只填上方文本也可以。') }}</div>
           <div class="do-field do-span2"><label class="do-label">备注</label><input class="do-input" name="note" form="schemeForm" value="{{ scheme['note'] if scheme else '' }}" {{ 'disabled' if not can_scheme_edit }}></div>
         </div>
         {% if can_scheme_edit %}
