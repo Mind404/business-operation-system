@@ -258,7 +258,7 @@
       {% else %}
       <div class="do-grid">
         <div class="do-field"><label class="do-label">评审方式</label><div class="do-readonly">{{ REVIEW_MODE_MAP.get(row['review_mode'], row['review_mode'] or '未设置') }}</div></div>
-        <div class="do-field"><label class="do-label">需求确认人</label><div class="do-readonly">{{ row['confirmer'] or row['owner'] or '—' }}</div></div>
+        <div class="do-field"><label class="do-label">需求确认人</label><div class="do-readonly">{{ reviewer_label }}</div></div>
         <div class="do-field"><label class="do-label">优先级</label><div class="do-readonly">{{ row['priority'] or '—' }}</div></div>
         <div class="do-field"><label class="do-label">方案等级初判</label><div class="do-readonly">{{ row['level'] or '评审后定' }}</div></div>
         <div class="do-field do-span2"><label class="do-label">评审结论 / 意见</label><div class="do-readonly" style="min-height:64px">{{ row['review_note'] or '待当前需求确认人填写' }}</div></div>
@@ -266,14 +266,15 @@
         <div class="do-field"><label class="do-label">参与人</label><div class="do-readonly">{{ row['scheme_participants'] or '—' }}</div></div>
         <div class="do-field"><label class="do-label">方案输出时间</label><div class="do-readonly">{{ row['scheme_output_date'] or '评审通过时指定' }}</div></div>
       </div>
-      <p class="do-muted" style="margin:10px 0 0">当前由 {{ row['confirmer'] or row['owner'] or '未指定确认人' }} 评审。转交后原确认人和管理员只读，不再显示评审按钮。</p>
+      <p class="do-muted" style="margin:10px 0 0">{% if review_blocked_reason %}{{ review_blocked_reason }}，请转交给其他人继续评审。{% else %}当前由 {{ reviewer_label }} 评审。转交后原确认人和管理员只读，不再显示评审按钮。{% endif %}</p>
       {% endif %}
       {% if can_transfer %}
       <div style="margin-top:14px;padding:12px 14px;border:1px dashed #cbd5e1;border-radius:10px;background:#f8fafc">
         <h3 style="margin:0 0 4px;font-size:14px">判断不了？转交给其他需求确认人</h3>
         <p class="do-muted" style="margin:0 0 10px">转交后你立即只读，由新确认人继续评审；转交动作会留记录。</p>
         <form method="post" action="{{ url_for('demand_order.transfer_confirmer', order_id=row['id']) }}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-          <input class="do-input" name="new_confirmer" list="userlist" required placeholder="转交给谁" style="max-width:240px">
+          <datalist id="transferlist">{% for u in transfer_users %}<option value="{{ u.username }}">{{ u.display_name }}</option>{% endfor %}</datalist>
+          <input class="do-input" name="new_confirmer" list="transferlist" required placeholder="转交给谁" style="max-width:240px">
           <input class="do-input" name="transfer_note" placeholder="转交原因（可选）" style="max-width:360px">
           <button class="do-btn" type="submit">确认转交</button>
         </form>

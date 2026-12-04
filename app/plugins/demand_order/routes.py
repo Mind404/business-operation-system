@@ -1978,10 +1978,28 @@ def detail(order_id):
     can_edit_basic = _can_basic_edit(row)
     scheme_role_ok = _can_scheme_role(row)
     scheme_editable = _can_scheme_edit(row)
+    can_review = _can_review(row)
+    confirmer_raw = (row['confirmer'] or '').strip()
+    effective_confirmer = confirmer_raw or (row['owner'] or '').strip()
+    reviewer_label = _display_name(effective_confirmer) or '未指定确认人'
+    self_review = bool(effective_confirmer) and (
+        _same_user(effective_confirmer, row['proposer']) or _same_user(effective_confirmer, row['created_by']))
+    review_blocked_reason = ''
+    if row['status'] == STATUS_NEW and not can_review and self_review:
+        review_blocked_reason = ('未指定独立确认人，当前兜底确认人是提出人/登记人，不能自审'
+                                  if not confirmer_raw else '当前确认人与提出人/登记人相同，不能自审')
+    elif row['status'] == STATUS_NEW and not can_review and not effective_confirmer:
+        review_blocked_reason = '未指定需求确认人，无法评审'
+    transfer_users = [u for u in _users()
+                      if not _same_user(u['username'], row['proposer'])
+                      and not _same_user(u['username'], row['created_by'])
+                      and not _same_user(u['username'], effective_confirmer)]
     return render_template('do_detail.html', row=row, tab=tab, default_tab=default_tab, scheme=scheme,
                            timeline=timeline, can_edit=can_edit_basic, can_edit_role=can_edit_role,
                            edit_status_locked=bool(can_edit_role and not can_edit_basic),
-                           can_review=_can_review(row), can_transfer=_can_transfer(row),
+                           can_review=can_review, can_transfer=_can_transfer(row),
+                           reviewer_label=reviewer_label, review_blocked_reason=review_blocked_reason,
+                           transfer_users=transfer_users,
                            can_scheme_edit=scheme_editable,
                            scheme_status_locked=bool(scheme_role_ok and not scheme_editable),
                            scheme_files=_scheme_files(order_id),
