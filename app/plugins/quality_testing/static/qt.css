@@ -188,3 +188,23 @@
 .qt-metric b { font-size: 18px; color: var(--qt-ink); font-variant-numeric: tabular-nums; }
 .qt-red { color: var(--qt-red); }
 .qt-amber { color: var(--qt-amber); }
+
+/* 分页 / 批量操作 / 追溯矩阵 */
+.qt-pager { display: flex; align-items: center; gap: 8px; justify-content: flex-end; padding: 10px 0 2px; font-size: 12px; color: var(--qt-ink-3); flex-wrap: wrap; }
+.qt-pager a, .qt-pager span.on { padding: 4px 10px; border: 1px solid var(--qt-line); border-radius: 8px; color: var(--qt-ink-2); text-decoration: none; background: #fff; }
+.qt-pager a:hover { border-color: var(--qt-blue); color: var(--qt-blue); }
+.qt-pager span.on { background: var(--qt-blue); border-color: var(--qt-blue); color: #fff; }
+.qt-bulkbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; margin: 8px 0; background: #f4f7fd; border: 1px solid #e2eaf7; border-radius: 10px; font-size: 12px; color: var(--qt-ink-2); }
+.qt-bulkbar .qt-input, .qt-bulkbar .qt-select { padding: 5px 8px; font-size: 12px; height: auto; }
+.qt-bulkbar > b { flex: 0 0 auto; color: var(--qt-ink); }
+.qt-bulkbar > span { flex: 0 0 auto; color: var(--qt-ink-3); }
+.qt-bulkbar .qt-select { width: auto; min-width: 96px; flex: 0 0 auto; }
+.qt-bulkbar .qt-input { flex: 0 0 auto; }
+.qt-bulkbar .qt-btn { flex: 0 0 auto; }
+.qt-bulkbar .qt-btn:first-of-type { margin-left: auto; }
+.qt-chk { width: 14px; height: 14px; accent-color: #2f6bff; }
+.qt-trace td { vertical-align: top; }
+.qt-gap { color: var(--qt-red); font-size: 11.5px; }
+.qt-dim-row { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; padding: 6px 0; border-bottom: 1px dashed var(--qt-line); font-size: 12px; }
+.qt-dim-row:last-child { border-bottom: none; }
+.qt-dim-row b { font-variant-numeric: tabular-nums; }

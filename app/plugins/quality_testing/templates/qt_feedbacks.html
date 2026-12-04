@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}部门测试 · 使用反馈{% endblock %}
+{% block page_title %}部门测试 · 使用反馈{% endblock %}
+{% block content %}
+{% include 'qt_nav.html' %}
+<div class="qt-wrap">
+  <div class="qt-head">
+    <div>
+      <h1>使用反馈</h1>
+      <p>测试员把用不顺的地方直接提进来，测试管理员回复、转缺陷或标记已处理；旧系统的 feedbacks 会迁移到这张表。</p>
+    </div>
+  </div>
+
+  <div class="qt-tabs">
+    <a class="{{ 'on' if not status }}" href="{{ url_for('quality_testing.feedbacks', campaign=cid) }}">全部 {{ counts.all }}</a>
+    {% for s in ['待处理', '已处理'] %}
+    <a class="{{ 'on' if status == s }}" href="{{ url_for('quality_testing.feedbacks', campaign=cid, status=s) }}">{{ s }} {{ counts[s] }}</a>
+    {% endfor %}
+  </div>
+
+  <div class="qt-grid qt-grid-main">
+    <div class="qt-card">
+      <form method="get" class="qt-toolbar">
+        <input type="hidden" name="status" value="{{ status }}">
+        <select class="qt-select" name="campaign" style="max-width:260px">
+          <option value="">全部任务</option>
+          {% for cm in camps %}<option value="{{ cm.id }}" {{ 'selected' if cid == cm.id|string }}>{{ cm.name }}</option>{% endfor %}
+        </select>
+        <button class="qt-btn">筛选</button>
+        {% if cid %}<a class="qt-btn qt-btn-ghost" href="{{ url_for('quality_testing.feedbacks', status=status) }}">清空</a>{% endif %}
+      </form>
+
+      {% if rows %}
+      {% for f in rows %}
+      <div style="border-bottom:1px dashed var(--qt-line);padding:12px 0">
+        <div class="qt-inline" style="justify-content:space-between">
+          <div>
+            <span class="qt-tag {{ 't-amber' if f.status == '待处理' else 't-green' }}">{{ f.status }}</span>
+            <span class="qt-tag t-blue">{{ f.category }}</span>
+            <span class="qt-small qt-muted">{{ f.created_by or '-' }} · {{ f.created_at }}{% if f.campaign_name %} · {{ f.campaign_name }}{% endif %}{% if f.contact %} · 联系 {{ f.contact }}{% endif %}</span>
+          </div>
+          <div class="nowrap">
+            {% if qt_admin and f.status == '待处理' %}
+            <form method="post" action="{{ url_for('quality_testing.feedback_to_defect', fid=f.id) }}" style="display:inline" onsubmit="return confirm('把这条反馈转成缺陷（待定位）？')">
+              <button class="qt-btn qt-btn-sm">转缺陷</button>
+            </form>
+            {% endif %}
+            {% if qt_admin or f.created_by == qt_me %}
+            <form method="post" action="{{ url_for('quality_testing.feedback_delete', fid=f.id) }}" style="display:inline" onsubmit="return confirm('删除这条反馈？')">
+              <button class="qt-btn qt-btn-sm qt-btn-danger">删除</button>
+            </form>
+            {% endif %}
+          </div>
+        </div>
+        <div style="margin:8px 0;font-size:13px;white-space:pre-wrap">{{ f.content }}</div>
+        {% if f.page_path %}<div class="qt-small qt-muted">页面：{{ f.page_path }}</div>{% endif %}
+        {% if f.reply %}
+        <div class="qt-note" style="margin-top:8px"><b>{{ f.replied_by or '管理员' }}</b> 回复（{{ f.replied_at or '-' }}）：{{ f.reply }}</div>
+        {% endif %}
+        {% if qt_admin %}
+        <details style="margin-top:6px"><summary class="qt-small qt-muted" style="cursor:pointer">回复 / 改状态</summary>
+          <form method="post" action="{{ url_for('quality_testing.feedback_update', fid=f.id) }}" class="qt-mt">
+            <div class="qt-field"><label>回复</label><textarea class="qt-textarea" name="reply" rows="2">{{ f.reply }}</textarea></div>
+            <div class="qt-inline">
+              <select class="qt-select" name="status" style="max-width:140px">
+                {% for s in ['待处理', '已处理'] %}<option {{ 'selected' if f.status == s }}>{{ s }}</option>{% endfor %}
+              </select>
+              <button class="qt-btn qt-btn-sm qt-btn-primary">保存</button>
+            </div>
+          </form>
+        </details>
+        {% endif %}
+      </div>
+      {% endfor %}
+      {% if rows|length >= 300 %}<div class="qt-small qt-muted">仅显示最近 300 条，可加任务筛选缩小范围。</div>{% endif %}
+      {% else %}<div class="qt-empty">还没有反馈。右侧可以直接提一条。</div>{% endif %}
+    </div>
+
+    <div class="qt-card">
+      <h3>＋ 提交反馈</h3>
+      <form method="post" action="{{ url_for('quality_testing.feedback_new') }}">
+        <div class="qt-field"><label>类型</label>
+          <select class="qt-select" name="category">{% for x in categories %}<option>{{ x }}</option>{% endfor %}</select>
+        </div>
+        <div class="qt-field"><label>所属任务（选填）</label>
+          <select class="qt-select" name="campaign_id">
+            <option value="0">不指定</option>
+            {% for cm in camps %}<option value="{{ cm.id }}" {{ 'selected' if cid == cm.id|string }}>{{ cm.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="qt-field"><label>内容 *</label><textarea class="qt-textarea" name="content" rows="5" required placeholder="哪个页面、做了什么、期望是什么"></textarea></div>
+        <div class="qt-form-row three">
+          <div class="qt-field"><label>页面</label><input class="qt-input" name="page_path" value="/quality_testing" placeholder="/quality_testing/bugs"></div>
+          <div class="qt-field"><label>联系方式（选填）</label><input class="qt-input" name="contact"></div>
+        </div>
+        <button class="qt-btn qt-btn-primary">提交</button>
+      </form>
+      <div class="qt-note qt-mt">反馈不会自动变成需求或缺陷：管理员判断后点「转缺陷」，或复制内容到需求工单登记。</div>
+    </div>
+  </div>
+</div>
+{% endblock %}

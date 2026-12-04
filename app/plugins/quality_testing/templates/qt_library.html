@@ -65,6 +65,16 @@
         </tbody>
       </table>
     </div>
+    {% if pages > 1 %}
+    <div class="qt-pager">
+      <span>第 {{ cur }} / {{ pages }} 页 · 共 {{ total }} 条</span>
+      {% if cur > 1 %}<a href="{{ url_for('quality_testing.library', campaign=cid, kind=kind, q=q, page=cur-1) }}">上一页</a>{% endif %}
+      {% for p in range(1, pages + 1) if (p <= 2 or p >= pages - 1 or (p - cur)|abs <= 1) %}
+        {% if p == cur %}<span class="on">{{ p }}</span>{% else %}<a href="{{ url_for('quality_testing.library', campaign=cid, kind=kind, q=q, page=p) }}">{{ p }}</a>{% endif %}
+      {% endfor %}
+      {% if cur < pages %}<a href="{{ url_for('quality_testing.library', campaign=cid, kind=kind, q=q, page=cur+1) }}">下一页</a>{% endif %}
+    </div>
+    {% endif %}
     {% else %}
     <div class="qt-empty">没有数据。到任务页的「{{ '用例库' if kind == 'cases' else ('需求池' if kind == 'requirements' else '测试点') }}」新增或导入。</div>
     {% endif %}

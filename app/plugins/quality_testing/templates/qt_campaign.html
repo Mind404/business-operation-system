@@ -14,6 +14,8 @@
     </div>
     <div class="qt-head-actions">
       <a class="qt-btn" href="{{ url_for('quality_testing.analytics', campaign=c.id) }}">分析</a>
+      <a class="qt-btn" href="{{ url_for('quality_testing.campaign_trace', cid=c.id) }}">追溯矩阵</a>
+      <a class="qt-btn" href="{{ url_for('quality_testing.campaign_report_docx', cid=c.id) }}">导出总结 Word</a>
       {% if can_edit %}
       <form method="post" action="{{ url_for('quality_testing.campaign_demand_link', cid=c.id) }}" style="display:inline">
         <button class="qt-btn" title="按标题+版本+产品关联平台需求工单">关联需求工单</button>
@@ -23,6 +25,10 @@
       <form method="post" action="{{ url_for('quality_testing.campaign_archive', cid=c.id) }}" style="display:inline"
             onsubmit="return confirm('确认{{ '归档' if c.status == 'active' else '恢复' }}这个任务？归档后全部迭代只读。')">
         <button class="qt-btn {{ 'qt-btn-danger' if c.status == 'active' }}">{{ '归档任务' if c.status == 'active' else '恢复任务' }}</button>
+      </form>
+      <form method="post" action="{{ url_for('quality_testing.campaign_delete', cid=c.id) }}" style="display:inline"
+            onsubmit="return confirm('彻底删除任务「{{ c.name }}」？\n\n会连同全部迭代、需求、测试点、用例、执行记录、缺陷、报告、附件与产物一起物理删除，不可恢复。\n关联批次会标记为「已作废」。')">
+        <button class="qt-btn qt-btn-danger">删除任务</button>
       </form>
       {% endif %}
     </div>
@@ -41,6 +47,8 @@
     <a class="{{ 'on' if tab == 'points' }}" href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='points') }}">测试点 {{ points|length }}</a>
     <a class="{{ 'on' if tab == 'cases' }}" href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='cases') }}">用例库 {{ cases|length }}</a>
     <a class="{{ 'on' if tab == 'imports' }}" href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='imports') }}">导入 / 导出</a>
+    <a class="{{ 'on' if tab == 'artifacts' }}" href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='artifacts') }}">产物归档 {{ artifacts|length }}</a>
+    <a href="{{ url_for('quality_testing.campaign_trace', cid=c.id) }}">追溯矩阵</a>
     <a class="{{ 'on' if tab == 'trash' }}" href="{{ url_for('quality_testing.campaign_detail', cid=c.id, tab='trash') }}">回收站</a>
   </div>
 
@@ -133,12 +141,25 @@
       </div>
     </div>
     {% if reqs %}
+    {% if can_edit %}
+    <form id="bulk-req" class="qt-bulkbar" method="post" action="{{ url_for('quality_testing.bulk_items', cid=c.id, kind='requirement') }}">
+      <b>批量</b><span>已勾选行统一处理，未填字段不覆盖</span>
+      <select class="qt-select" name="priority"><option value="">优先级（不改）</option><option>高</option><option>中</option><option>低</option></select>
+      <input class="qt-input" name="req_type" placeholder="需求类型" style="width:110px">
+      <input class="qt-input" name="module" placeholder="模块" style="width:110px">
+      <input class="qt-input" name="tester" placeholder="测试负责人" style="width:110px">
+      <button class="qt-btn qt-btn-sm" name="action" value="update">批量修改</button>
+      <button class="qt-btn qt-btn-sm" name="action" value="copy" onclick="return confirm('复制所选需求及其测试点/用例？')">批量复制</button>
+      <button class="qt-btn qt-btn-sm qt-btn-danger" name="action" value="delete" onclick="return confirm('把所选需求移入回收站？关联测试点/用例一并移入。')">批量删除</button>
+    </form>
+    {% endif %}
     <div class="qt-table-wrap qt-scroll">
       <table class="qt-table">
-        <thead><tr><th>编号</th><th>需求标题</th><th>优先级</th><th>类别</th><th>模块</th><th>测试点</th><th>用例</th><th>平台工单</th><th></th></tr></thead>
+        <thead><tr>{% if can_edit %}<th style="width:26px"><input type="checkbox" class="qt-chk" onclick="document.querySelectorAll('.chk-req').forEach(c=>c.checked=this.checked)"></th>{% endif %}<th>编号</th><th>需求标题</th><th>优先级</th><th>类别</th><th>模块</th><th>测试点</th><th>用例</th><th>平台工单</th><th></th></tr></thead>
         <tbody>
         {% for r in reqs %}
           <tr>
+            {% if can_edit %}<td><input type="checkbox" class="qt-chk chk-req" name="ids" value="{{ r.id }}" form="bulk-req"></td>{% endif %}
             <td class="qt-mono">{{ r.code }}</td>
             <td><div class="qt-strong">{{ r.title }}</div>
               {% if r.acceptance %}<div class="qt-small qt-muted">验收：{{ r.acceptance[:60] }}{% if r.acceptance|length > 60 %}…{% endif %}</div>{% endif %}
@@ -158,7 +179,7 @@
             </td>
           </tr>
           {% if can_edit %}
-          <tr><td colspan="9" style="padding:0 10px 10px">
+          <tr><td colspan="{{ 10 if can_edit else 9 }}" style="padding:0 10px 10px">
             <details>
               <summary class="qt-small qt-muted" style="cursor:pointer">编辑这条需求</summary>
               <form method="post" action="{{ url_for('quality_testing.requirement_update', cid=c.id, req_id=r.id) }}" class="qt-mt">
@@ -215,12 +236,22 @@
       </div>
     </div>
     {% if points %}
+    {% if can_edit %}
+    <form id="bulk-point" class="qt-bulkbar" method="post" action="{{ url_for('quality_testing.bulk_items', cid=c.id, kind='point') }}">
+      <b>批量</b><span>未填字段不覆盖</span>
+      <input class="qt-input" name="design_method" placeholder="设计方法" style="width:150px">
+      <button class="qt-btn qt-btn-sm" name="action" value="update">批量修改</button>
+      <button class="qt-btn qt-btn-sm" name="action" value="copy" onclick="return confirm('复制所选测试点及其用例？')">批量复制</button>
+      <button class="qt-btn qt-btn-sm qt-btn-danger" name="action" value="delete" onclick="return confirm('把所选测试点移入回收站？其下用例一并移入。')">批量删除</button>
+    </form>
+    {% endif %}
     <div class="qt-table-wrap qt-scroll">
       <table class="qt-table">
-        <thead><tr><th>编号</th><th>测试点</th><th>所属需求</th><th>设计方法</th><th>预期</th><th></th></tr></thead>
+        <thead><tr>{% if can_edit %}<th style="width:26px"><input type="checkbox" class="qt-chk" onclick="document.querySelectorAll('.chk-point').forEach(c=>c.checked=this.checked)"></th>{% endif %}<th>编号</th><th>测试点</th><th>所属需求</th><th>设计方法</th><th>预期</th><th></th></tr></thead>
         <tbody>
         {% for p in points %}
           <tr>
+            {% if can_edit %}<td><input type="checkbox" class="qt-chk chk-point" name="ids" value="{{ p.id }}" form="bulk-point"></td>{% endif %}
             <td class="qt-mono">{{ p.code }}</td>
             <td class="qt-strong">{{ p.title }}</td>
             <td>{{ p.req_code or '-' }} {{ p.req_title or '' }}</td>
@@ -270,12 +301,25 @@
       </div>
     </div>
     {% if cases %}
+    {% if can_edit %}
+    <form id="bulk-case" class="qt-bulkbar" method="post" action="{{ url_for('quality_testing.bulk_items', cid=c.id, kind='case') }}">
+      <b>批量</b><span>未填字段不覆盖</span>
+      <select class="qt-select" name="priority"><option value="">优先级（不改）</option><option>高</option><option>中</option><option>低</option></select>
+      <input class="qt-input" name="case_type" placeholder="用例类型" style="width:100px">
+      <input class="qt-input" name="test_env" placeholder="测试环境" style="width:100px">
+      <select class="qt-select" name="review_status"><option value="">评审（不改）</option><option value="draft">草稿</option><option value="reviewing">评审中</option><option value="approved">已通过</option><option value="rejected">已打回</option></select>
+      <button class="qt-btn qt-btn-sm" name="action" value="update">批量修改</button>
+      <button class="qt-btn qt-btn-sm" name="action" value="copy" onclick="return confirm('复制所选用例？副本为草稿。')">批量复制</button>
+      <button class="qt-btn qt-btn-sm qt-btn-danger" name="action" value="delete" onclick="return confirm('把所选用例移入回收站？')">批量删除</button>
+    </form>
+    {% endif %}
     <div class="qt-table-wrap qt-scroll">
       <table class="qt-table">
-        <thead><tr><th>编号</th><th>用例标题</th><th>需求</th><th>优先级</th><th>类型/环境</th><th>评审</th><th></th></tr></thead>
+        <thead><tr>{% if can_edit %}<th style="width:26px"><input type="checkbox" class="qt-chk" onclick="document.querySelectorAll('.chk-case').forEach(c=>c.checked=this.checked)"></th>{% endif %}<th>编号</th><th>用例标题</th><th>需求</th><th>优先级</th><th>类型/环境</th><th>评审</th><th></th></tr></thead>
         <tbody>
         {% for cs in cases %}
           <tr>
+            {% if can_edit %}<td><input type="checkbox" class="qt-chk chk-case" name="ids" value="{{ cs.id }}" form="bulk-case"></td>{% endif %}
             <td class="qt-mono">{{ cs.code }}{% if cs.ref_code %}<div class="qt-small qt-muted">{{ cs.ref_code }}</div>{% endif %}</td>
             <td><div class="qt-strong">{{ cs.title }}</div>
               {% if cs.steps %}<div class="qt-small qt-muted">步骤：{{ cs.steps[:48] }}{% if cs.steps|length > 48 %}…{% endif %}</div>{% endif %}</td>
@@ -299,7 +343,7 @@
             </td>
           </tr>
           {% if can_edit %}
-          <tr><td colspan="7" style="padding:0 10px 10px">
+          <tr><td colspan="{{ 8 if can_edit else 7 }}" style="padding:0 10px 10px">
             <details><summary class="qt-small qt-muted" style="cursor:pointer">查看 / 编辑用例</summary>
               <form method="post" action="{{ url_for('quality_testing.case_update', cid=c.id, case_id=cs.id) }}" class="qt-mt">
                 <div class="qt-form-row three">
@@ -406,9 +450,79 @@
     </div>
   </div>
 
+  {% elif tab == 'artifacts' %}
+  <div class="qt-grid qt-grid-main">
+    <div class="qt-card">
+      <div class="qt-card-hd">
+        <h3>测试产物归档 {{ artifacts|length }}</h3>
+        <div class="qt-inline">
+          <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.artifact_bundle', cid=c.id) }}">打包下载全部</a>
+        </div>
+      </div>
+      <p class="qt-help">发布版本包、测试报告、原始数据、日志截图都可以按任务 / 迭代归档；单文件上限 200MB，打包下载会附带产物清单。</p>
+      {% if artifacts %}
+      <div class="qt-table-wrap qt-scroll">
+        <table class="qt-table">
+          <thead><tr><th>类别</th><th>文件</th><th>大小</th><th>所属迭代</th><th>归档人</th><th>时间</th><th></th></tr></thead>
+          <tbody>
+          {% for a in artifacts %}
+            <tr>
+              <td><span class="qt-tag t-blue">{{ a.category }}</span></td>
+              <td><div class="qt-strong">{{ a.title }}</div>
+                {% if a.note %}<div class="qt-small qt-muted">{{ a.note }}</div>{% endif %}</td>
+              <td class="qt-small">{{ (a.size / 1048576)|round(2) }} MB</td>
+              <td class="qt-small">{{ a.round_name or '任务级' }}{% if a.round_version %} {{ a.round_version }}{% endif %}</td>
+              <td class="qt-small">{{ a.uploaded_by }}</td>
+              <td class="qt-small">{{ a.uploaded_at }}</td>
+              <td class="qt-right nowrap">
+                <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.artifact_download', aid=a.id) }}">下载</a>
+                {% if can_edit %}
+                <form method="post" action="{{ url_for('quality_testing.artifact_delete', aid=a.id) }}" style="display:inline" onsubmit="return confirm('删除这个产物？文件会一并删除。')">
+                  <button class="qt-btn qt-btn-sm qt-btn-danger">删除</button>
+                </form>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}<div class="qt-empty">还没有归档产物。</div>{% endif %}
+    </div>
+
+    <div class="qt-card">
+      <h3>＋ 归档产物</h3>
+      {% if can_edit %}
+      <form method="post" action="{{ url_for('quality_testing.artifact_upload', cid=c.id) }}" enctype="multipart/form-data">
+        <div class="qt-field"><label>文件（可多选）</label><input type="file" name="files" multiple required style="font-size:12px"></div>
+        <div class="qt-form-row three">
+          <div class="qt-field"><label>类别</label>
+            <select class="qt-select" name="category">{% for x in artifact_categories %}<option>{{ x }}</option>{% endfor %}</select>
+          </div>
+          <div class="qt-field"><label>所属迭代</label>
+            <select class="qt-select" name="round_id"><option value="0">任务级（不挂迭代）</option>
+              {% for r in rounds %}<option value="{{ r.id }}">{{ r.name }} {{ r.version_no or '' }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="qt-field"><label>说明</label><input class="qt-input" name="note" placeholder="如：3.5.0 发布包 / 首轮日志"></div>
+        </div>
+        <button class="qt-btn qt-btn-primary">上传归档</button>
+      </form>
+      {% else %}<div class="qt-note">当前账号只读，不能归档产物。</div>{% endif %}
+      <div class="qt-note qt-mt">产物不进回收站：删除即物理删除，请确认后再操作。迁移旧系统时，`release_artifacts` 会一并搬过来。</div>
+    </div>
+  </div>
+
   {% elif tab == 'trash' %}
   <div class="qt-card">
-    <h3>回收站</h3>
+    <div class="qt-card-hd">
+      <h3>回收站</h3>
+      {% if can_edit and (trashed.requirements or trashed.points or trashed.cases) %}
+      <form method="post" action="{{ url_for('quality_testing.trash_empty', cid=c.id) }}" onsubmit="return confirm('清空回收站？所有已删除的需求/测试点/用例及其执行记录、附件会永久删除，不可恢复。')">
+        <button class="qt-btn qt-btn-sm qt-btn-danger">清空回收站</button>
+      </form>
+      {% endif %}
+    </div>
     {% for kind, label, rows in [('requirement','需求', trashed.requirements), ('point','测试点', trashed.points), ('case','用例', trashed.cases)] %}
       <h3 style="font-size:13px;margin-top:14px">{{ label }}（{{ rows|length }}）</h3>
       {% if rows %}
@@ -417,16 +531,19 @@
         <tbody>
         {% for x in rows %}
           <tr><td class="qt-mono">{{ x.code }}</td><td>{{ x.title }}</td><td>{{ x.deleted_at }}</td><td>{{ x.deleted_by }}</td>
-            <td class="qt-right">{% if can_edit %}
+            <td class="qt-right nowrap">{% if can_edit %}
               <form method="post" action="{{ url_for('quality_testing.item_restore', cid=c.id, kind=kind, item_id=x.id) }}" style="display:inline">
                 <button class="qt-btn qt-btn-sm">恢复</button>
+              </form>
+              <form method="post" action="{{ url_for('quality_testing.item_purge', cid=c.id, kind=kind, item_id=x.id) }}" style="display:inline" onsubmit="return confirm('彻底删除这条{{ label }}？连同其执行记录与附件永久删除，不可恢复。')">
+                <button class="qt-btn qt-btn-sm qt-btn-danger">彻底删除</button>
               </form>{% endif %}</td></tr>
         {% endfor %}
         </tbody>
       </table>
       {% else %}<div class="qt-help">没有{{ label }}。</div>{% endif %}
     {% endfor %}
-    <div class="qt-note qt-mt">删除是软删除，恢复后编号、关联关系和历史执行结果都保留；不会影响已完成的批次。</div>
+    <div class="qt-note qt-mt">删除默认是软删除，恢复后编号、关联关系和历史执行结果都保留，不影响已完成的批次；「彻底删除」才会清掉执行记录、附件和用例评审记录，需求/测试点的彻底删除会连同下级对象一起清理。</div>
   </div>
   {% endif %}
 </div>

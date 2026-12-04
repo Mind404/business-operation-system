@@ -8,9 +8,10 @@
 
 迁移范围：campaigns / rounds / requirement_items / iteration_requirements / test_points /
 test_cases / iteration_cases / iteration_case_exclusions / test_executions / transfer_orders /
-test_reports / defects / defect_deletions（转为“删除后不重建”标记）/ execution_attachments。
-不迁移：users（改用平台账号）、feedbacks、app_settings、report_drafts、release_artifacts、
-release_notes（发布说明）、campaign_reports、白皮书。
+test_reports / defects / defect_deletions（转为“删除后不重建”标记）/ execution_attachments /
+release_artifacts（发布产物，文件在 uploads/releases）/ feedbacks（使用反馈）。
+不迁移：users（改用平台账号）、app_settings、report_drafts、release_notes 与 campaign_reports
+（生成型文档，按新插件重新导出 Word 即可）、白皮书。
 
 旧库 users.id → 平台 username / display_name；找不到同名平台账号时保留显示名并标注「旧账号:xxx」。
 """
@@ -30,7 +31,8 @@ if APP_DIR not in sys.path:
 TABLES_CLEAR = ['qt_campaigns', 'qt_rounds', 'qt_requirements', 'qt_points', 'qt_cases',
                 'qt_case_reviewers', 'qt_case_review_logs', 'qt_iter_reqs', 'qt_iter_cases',
                 'qt_iter_exclusions', 'qt_executions', 'qt_exec_attachments', 'qt_transfers',
-                'qt_reports', 'qt_defects', 'qt_defect_mutes', 'qt_migrations']
+                'qt_reports', 'qt_defects', 'qt_defect_mutes', 'qt_artifacts', 'qt_feedbacks',
+                'qt_migrations']
 
 
 def _ts(v):
@@ -97,7 +99,7 @@ def main():
     counts = {t: legacy.execute('SELECT COUNT(*) FROM %s' % t).fetchone()[0]
               for t in ['campaigns', 'rounds', 'requirement_items', 'test_points', 'test_cases',
                         'test_executions', 'transfer_orders', 'test_reports', 'defects',
-                        'execution_attachments'] if t in tables}
+                        'execution_attachments', 'release_artifacts', 'feedbacks'] if t in tables}
     print('[旧库] %s' % args.legacy_db)
     for k, v in counts.items():
         print('  %-24s %d' % (k, v))
@@ -352,6 +354,59 @@ def main():
                       (rmap[x['round_id']], x['title'] or '测试报告', x['url'] or '', up_n, _ts(x['uploaded_at'])))
                 bump('reports')
 
+        # ---------- 发布产物（release_artifacts + uploads/releases） ----------
+        if 'release_artifacts' in tables:
+            art_dirs = [os.path.join(attach_root, 'releases'), os.path.join(legacy_dir, 'uploads', 'releases')]
+            art_categories = {'发布版本包', '测试报告', '测试原始数据', '发布说明', '日志与截图', '其他'}
+            for x in legacy.execute('SELECT * FROM release_artifacts ORDER BY id'):
+                new_cid = cmap.get(x['campaign_id'])
+                if not new_cid:
+                    bump('artifacts_orphan')
+                    continue
+                new_rid = rmap.get(x['round_id']) or 0
+                _, up_n = resolve_user(x['uploaded_by'], users, platform_users)
+                stored = (x['stored_name'] or '').strip()
+                found = ''
+                if stored:
+                    for d in art_dirs:
+                        cand = os.path.join(d, stored)
+                        if os.path.isfile(cand):
+                            found = cand
+                            break
+                folder = (os.path.join(APP_DIR, 'data', 'quality_testing_uploads', 'artifacts', str(new_cid),
+                                       str(new_rid)) if new_rid
+                          else os.path.join(APP_DIR, 'data', 'quality_testing_uploads', 'artifacts', str(new_cid)))
+                if not stored or not found:
+                    bump('artifacts_missing')
+                    continue
+                os.makedirs(folder, exist_ok=True)
+                shutil.copy2(found, os.path.join(folder, stored))
+                category = (x['category'] or '其他').strip()
+                if category not in art_categories:
+                    category = '其他'
+                D.run('INSERT INTO %s(campaign_id, round_id, category, title, file_name, stored_name, size, note, '
+                      'uploaded_by, uploaded_at) VALUES (?,?,?,?,?,?,?,?,?,?)' % D.t('qt_artifacts'),
+                      (new_cid, new_rid, category, x['file_name'] or stored, x['file_name'] or stored, stored,
+                       x['size'] or os.path.getsize(os.path.join(folder, stored)), '', up_n,
+                       _ts(x['uploaded_at'])))
+                bump('artifacts')
+
+        # ---------- 使用反馈 ----------
+        if 'feedbacks' in tables:
+            for x in legacy.execute('SELECT * FROM feedbacks ORDER BY id'):
+                cr_u, cr_n = resolve_user(x['created_by'], users, platform_users)
+                rp_u, rp_n = resolve_user(x['replied_by'], users, platform_users)
+                status = (x['status'] or '待处理').strip()
+                if status not in ('待处理', '已处理'):
+                    status = '已处理'
+                D.run('INSERT INTO %s(campaign_id, round_id, category, content, page_path, contact, status, reply, '
+                      'created_by, replied_by, replied_at, created_at, updated_at) '
+                      'VALUES (0,0,?,?,?,?,?,?,?,?,?,?,?)' % D.t('qt_feedbacks'),
+                      ((x['category'] or '使用问题').strip(), x['content'] or '', x['page_path'] or '',
+                       x['contact'] or '', status, x['reply'] or '', cr_n, rp_n,
+                       _tsn(x['replied_at']), _ts(x['created_at']), _ts(x['replied_at']) or _ts(x['created_at'])))
+                bump('feedbacks')
+
         # ---------- 缺陷 ----------
         if 'defects' in tables:
             for x in legacy.execute('SELECT * FROM defects ORDER BY id'):
@@ -431,6 +486,9 @@ def main():
                   % (stat['attachments_missing'], attach_root))
         if not stat.get('attachments'):
             print('[提示] 未导入任何执行附件；旧库 execution_attachments 为空或目录缺失。')
+        if stat.get('artifacts_missing'):
+            print('[警告] 有 %d 个发布产物在旧库 uploads/releases 下找不到文件，已跳过；'
+                  '请确认 --attachments 指向旧后端目录（其下应有 uploads/）。' % stat['artifacts_missing'])
         print('[提示] 产品代码按任务名粗略识别，请到任务页核对；旧系统的角色/账号已映射到平台账号。')
 
 

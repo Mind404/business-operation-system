@@ -218,6 +218,33 @@ TABLES = [
     ('qt_settings', '''CREATE TABLE IF NOT EXISTS qt_settings (
         key TEXT PRIMARY KEY,
         value TEXT DEFAULT '')'''),
+    ('qt_artifacts', '''CREATE TABLE IF NOT EXISTS qt_artifacts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        campaign_id INTEGER NOT NULL,
+        round_id INTEGER DEFAULT 0,
+        category TEXT DEFAULT '发布版本包',
+        title TEXT DEFAULT '',
+        file_name TEXT DEFAULT '',
+        stored_name TEXT DEFAULT '',
+        size INTEGER DEFAULT 0,
+        note TEXT DEFAULT '',
+        uploaded_by TEXT DEFAULT '',
+        uploaded_at TEXT)'''),
+    ('qt_feedbacks', '''CREATE TABLE IF NOT EXISTS qt_feedbacks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        campaign_id INTEGER DEFAULT 0,
+        round_id INTEGER DEFAULT 0,
+        category TEXT DEFAULT '使用问题',
+        content TEXT DEFAULT '',
+        page_path TEXT DEFAULT '',
+        contact TEXT DEFAULT '',
+        status TEXT DEFAULT '待处理',
+        reply TEXT DEFAULT '',
+        created_by TEXT DEFAULT '',
+        replied_by TEXT DEFAULT '',
+        replied_at TEXT,
+        created_at TEXT,
+        updated_at TEXT)'''),
     ('qt_migrations', '''CREATE TABLE IF NOT EXISTS qt_migrations (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         source TEXT DEFAULT '',
@@ -319,7 +346,9 @@ def ensure():
             ('idx_qt_exec_round', 'qt_executions', 'round_id, case_id'),
             ('idx_qt_defects_round', 'qt_defects', 'round_id, campaign_id'),
             ('idx_dt_items_batch', 'dt_items', 'batch_id'),
-            ('idx_dt_batches_round', 'dt_batches', 'round_id')):
+            ('idx_dt_batches_round', 'dt_batches', 'round_id'),
+            ('idx_qt_artifacts_camp', 'qt_artifacts', 'campaign_id, round_id'),
+            ('idx_qt_feedbacks_status', 'qt_feedbacks', 'status, campaign_id')):
         try:
             con.execute('CREATE INDEX IF NOT EXISTS %s ON %s(%s)' % (name, _T[table], cols))
         except Exception:

@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import zipfile
 from datetime import datetime
 
 from flask import (current_app, flash, jsonify, redirect, render_template,
@@ -16,12 +17,18 @@ from flask import (current_app, flash, jsonify, redirect, render_template,
 from plugin_system import get_plugin_db
 from plugins.quality_testing import qt_charts as charts
 from plugins.quality_testing import qt_db as D
+from plugins.quality_testing import qt_docx as DOCX
 from plugins.quality_testing import qt_excel as X
 from plugins.base import make_blueprint
 
 blueprint = make_blueprint('quality_testing', __name__, url_prefix='/quality_testing')
 
 PID = 'quality_testing'
+
+ARTIFACT_CATEGORIES = ['发布版本包', '测试报告', '测试原始数据', '发布说明', '日志与截图', '其他']
+FEEDBACK_CATEGORIES = ['使用问题', '优化建议', '数据错误', '其他']
+FEEDBACK_STATUS = ['待处理', '已处理']
+MAX_ARTIFACT_SIZE = 200 * 1024 * 1024
 
 
 @blueprint.before_request
@@ -231,9 +238,15 @@ def campaign_detail(cid):
         'cases': D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC' % D.t('qt_cases'), (cid,)),
     }
     stats = D.campaign_stats(cid)
+    artifacts = D.q('SELECT a.*, r.name AS round_name, r.version_no AS round_version FROM %s a '
+                    'LEFT JOIN %s r ON r.id=a.round_id WHERE a.campaign_id=? ORDER BY a.id DESC'
+                    % (D.t('qt_artifacts'), D.t('qt_rounds')), (cid,))
+    feedback_count = D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=? AND status="待处理"' % D.t('qt_feedbacks'), (cid,))
     return render_template('qt_campaign.html', **_ctx(page='campaigns', c=c, rounds=rounds, reqs=reqs,
                                                       points=points, cases=cases, stats=stats, tab=tab,
                                                       trashed=trashed, products=_products(),
+                                                      artifacts=artifacts, artifact_categories=ARTIFACT_CATEGORIES,
+                                                      feedback_count=feedback_count,
                                                       can_edit=D.can_edit(c)))
 
 
@@ -376,12 +389,14 @@ def round_detail(rid):
     order['base_ids'] = [int(x) for x in D.jloads(order.get('basic_feature_req_ids'), []) if str(x).isdigit()]
     order['defect_nos'] = [str(x) for x in D.jloads(order.get('regression_defect_nos'), [])]
     reports = D.q('SELECT * FROM %s WHERE round_id=? ORDER BY id DESC' % D.t('qt_reports'), (rid,))
+    artifacts = D.q('SELECT * FROM %s WHERE round_id=? ORDER BY id DESC' % D.t('qt_artifacts'), (rid,))
     defects = D.q('SELECT * FROM %s WHERE round_id=? ORDER BY id DESC' % D.t('qt_defects'), (rid,))
     all_defects = D.q('SELECT * FROM %s WHERE campaign_id=? ORDER BY id DESC' % D.t('qt_defects'), (c['id'],))
     return render_template('qt_round.html', **_ctx(page='campaigns', r=r, c=c, stats=stats, tab=tab,
                                                    scope_reqs=scope_reqs, reqs=reqs, cases=cases,
                                                    order=order, reports=reports, defects=defects,
-                                                   all_defects=all_defects,
+                                                   all_defects=all_defects, artifacts=artifacts,
+                                                   artifact_categories=ARTIFACT_CATEGORIES,
                                                    q=q, result_filter=result_filter, req_filter=req_filter,
                                                    can_edit=D.can_edit(c) and r['status'] not in ('已完成', '已归档'),
                                                    can_reopen=D.can_edit(c) and r['status'] == '已完成'))
@@ -648,28 +663,59 @@ def attachment_upload(rid):
     if not r or not D.can_edit(r['campaign']) or r['status'] in ('已完成', '已归档'):
         return _deny('迭代已完成或已归档，先改回「测试中」再上传附件')
     case_id = int(request.form.get('case_id') or 0)
-    fs = request.files.get('file')
-    if not fs or not fs.filename:
+    files = [f for f in (request.files.getlist('file') + request.files.getlist('files')) if f and f.filename]
+    if not files:
         flash('请选择文件', 'error')
         return redirect(url_for('quality_testing.round_detail', rid=rid, tab='exec'))
     e = D.one('SELECT * FROM %s WHERE round_id=? AND case_id=?' % D.t('qt_executions'), (rid, case_id))
     if not e:
         flash('请先保存这条用例的执行结果，再上传证明', 'error')
         return redirect(url_for('quality_testing.round_detail', rid=rid, tab='exec'))
-    if _size(fs) > 30 * 1024 * 1024:
-        flash('单个附件不能超过 30MB', 'error')
-        return redirect(url_for('quality_testing.round_detail', rid=rid, tab='exec'))
+    case = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_cases'), (case_id,)) or {}
     folder = os.path.join(_upload_root(), str(rid), str(e['id']))
     os.makedirs(folder, exist_ok=True)
-    ext = os.path.splitext(fs.filename)[1][:12]
-    seq = D.scalar('SELECT COUNT(*) FROM %s WHERE exec_id=?' % D.t('qt_exec_attachments'), (e['id'],)) + 1
-    stored = '%s_%s%s' % (datetime.now().strftime('%Y%m%d%H%M%S'), seq, ext)
-    fs.save(os.path.join(folder, stored))
-    D.run('INSERT INTO %s(exec_id, file_name, original_name, stored_name, size, created_at) VALUES (?,?,?,?,?,?)'
-          % D.t('qt_exec_attachments'),
-          (e['id'], fs.filename, fs.filename, stored, os.path.getsize(os.path.join(folder, stored)), D.now()))
-    flash('附件已上传', 'success')
+    seq = D.scalar('SELECT COUNT(*) FROM %s WHERE exec_id=?' % D.t('qt_exec_attachments'), (e['id'],))
+    base = (('%s-%s' % (case.get('code') or '', case.get('title') or ''))[:40] or '用例').replace('/', '_').replace('\\', '_')
+    saved = skipped = 0
+    for fs in files:
+        if _size(fs) > 30 * 1024 * 1024:
+            skipped += 1
+            continue
+        seq += 1
+        ext = os.path.splitext(fs.filename)[1][:12]
+        stored = '%s_%s%s' % (datetime.now().strftime('%Y%m%d%H%M%S'), seq, ext)
+        path = os.path.join(folder, stored)
+        fs.save(path)
+        D.run('INSERT INTO %s(exec_id, file_name, original_name, stored_name, size, created_at) VALUES (?,?,?,?,?,?)'
+              % D.t('qt_exec_attachments'),
+              (e['id'], fs.filename, '%s-结果证明_%d%s' % (base, seq, ext), stored,
+               os.path.getsize(path), D.now()))
+        saved += 1
+    flash('附件已上传 %d 个%s' % (saved, ('，%d 个超过 30MB 已跳过' % skipped) if skipped else ''), 'success')
     return redirect(url_for('quality_testing.round_detail', rid=rid, tab='exec'))
+
+
+@blueprint.route('/attachments/<int:aid>/delete', methods=['POST'])
+def attachment_delete(aid):
+    a = D.one('SELECT a.*, e.round_id, rd.campaign_id, rd.status AS round_status FROM %s a '
+              'JOIN %s e ON e.id=a.exec_id JOIN %s rd ON rd.id=e.round_id WHERE a.id=?'
+              % (D.t('qt_exec_attachments'), D.t('qt_executions'), D.t('qt_rounds')), (aid,))
+    if not a:
+        flash('附件不存在', 'error')
+        return redirect(request.referrer or url_for('quality_testing.index'))
+    c = _campaign_or_404(a['campaign_id'])
+    if not c or not D.can_edit(c) or a['round_status'] in ('已完成', '已归档'):
+        return _deny('迭代已完成/已归档或无权修改，不能删除附件')
+    for path in (os.path.join(_upload_root(), str(a['round_id']), str(a['exec_id']), a['stored_name']),
+                 os.path.join(_legacy_upload_root(), str(a['round_id']), str(a['exec_id']), a['stored_name'])):
+        try:
+            if os.path.exists(path):
+                os.remove(path)
+        except OSError:
+            pass
+    D.run('DELETE FROM %s WHERE id=?' % D.t('qt_exec_attachments'), (aid,))
+    flash('附件已删除', 'success')
+    return redirect(request.referrer or url_for('quality_testing.round_detail', rid=a['round_id'], tab='exec'))
 
 
 @blueprint.route('/attachments/<int:aid>')
@@ -1302,10 +1348,88 @@ def bugs():
     cid = request.args.get('campaign') or ''
     status = request.args.get('status') or ''
     q = (request.args.get('q') or '').strip()
-    sql = ('SELECT d.*, c.name AS campaign_name, cs.title AS case_title, r.title AS req_title, rd.version_no '
-           'FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id LEFT JOIN %s cs ON cs.id=d.case_id '
-           'LEFT JOIN %s r ON r.id=d.requirement_id LEFT JOIN %s rd ON rd.id=d.round_id WHERE 1=1'
-           % (D.t('qt_defects'), D.t('qt_campaigns'), D.t('qt_cases'), D.t('qt_requirements'), D.t('qt_rounds')))
+    try:
+        page = max(int(request.args.get('page') or 1), 1)
+    except (TypeError, ValueError):
+        page = 1
+    per = 50
+    base = ('FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id LEFT JOIN %s cs ON cs.id=d.case_id '
+            'LEFT JOIN %s r ON r.id=d.requirement_id LEFT JOIN %s rd ON rd.id=d.round_id WHERE 1=1'
+            % (D.t('qt_defects'), D.t('qt_campaigns'), D.t('qt_cases'), D.t('qt_requirements'), D.t('qt_rounds')))
+    args = []
+    if cid:
+        base += ' AND d.campaign_id=?'
+        args.append(cid)
+    if status:
+        base += ' AND d.status=?'
+        args.append(status)
+    if q:
+        base += ' AND (d.description LIKE ? OR d.zentao_url LIKE ? OR cs.title LIKE ?)'
+        args += ['%' + q + '%'] * 3
+    total = D.scalar('SELECT COUNT(*) ' + base, args)
+    pages = max((total + per - 1) // per, 1)
+    page = min(page, pages)
+    rows = D.q('SELECT d.*, c.name AS campaign_name, cs.title AS case_title, r.title AS req_title, rd.version_no '
+               + base + ' ORDER BY CASE d.status WHEN "待定位" THEN 0 WHEN "待修复" THEN 1 ELSE 2 END, d.id DESC'
+               ' LIMIT ? OFFSET ?', args + [per, (page - 1) * per])
+    counts = {s: D.scalar('SELECT COUNT(*) FROM %s WHERE status=?' % D.t('qt_defects'), (s,)) for s in D.DEFECT_STATUS}
+    counts['all'] = sum(counts.values())
+    camps = D.q('SELECT id, name FROM %s ORDER BY id DESC' % D.t('qt_campaigns'))
+    return render_template('qt_bugs.html', **_ctx(page='bugs', rows=rows, counts=counts, cid=cid,
+                                                  status=status, q=q, camps=camps,
+                                                  cur=page, pages=pages, total=total))
+
+
+@blueprint.route('/bugs/bulk', methods=['POST'])
+def bug_bulk():
+    """缺陷批量改状态 / 批量删除。"""
+    if D.role() not in ('admin', 'user'):
+        return _deny('访客只能查看缺陷')
+    ids = [int(x) for x in request.form.getlist('ids') if x.isdigit()]
+    action = (request.form.get('action') or '').strip()
+    if not ids:
+        flash('请先勾选缺陷', 'error')
+        return redirect(request.referrer or url_for('quality_testing.bugs'))
+    rows = D.q('SELECT * FROM %s WHERE id IN (%s)' % (D.t('qt_defects'), ','.join('?' * len(ids))), tuple(ids))
+    done = skipped = 0
+    for b in rows:
+        camp = _campaign_or_404(b.get('campaign_id') or 0) if b.get('campaign_id') else None
+        if camp and not D.can_edit(camp):
+            skipped += 1
+            continue
+        if b.get('created_by') != '自动' and not D.is_admin() and b.get('created_by') not in (D.me(), D.my_name()):
+            skipped += 1
+            continue
+        if action == 'status':
+            status = (request.form.get('status') or '').strip()
+            if status not in D.DEFECT_STATUS:
+                flash('缺陷状态不合法', 'error')
+                return redirect(request.referrer or url_for('quality_testing.bugs'))
+            D.run('UPDATE %s SET status=?, updated_at=? WHERE id=?' % D.t('qt_defects'), (status, D.now(), b['id']))
+            done += 1
+        elif action == 'delete':
+            if b.get('created_by') == '自动' and b.get('exec_id'):
+                D.run('INSERT OR REPLACE INTO %s(exec_id, created_by, created_at) VALUES (?,?,?)'
+                      % D.t('qt_defect_mutes'), (b['exec_id'], D.me(), D.now()))
+            D.run('DELETE FROM %s WHERE id=?' % D.t('qt_defects'), (b['id'],))
+            done += 1
+        else:
+            flash('批量动作不合法', 'error')
+            return redirect(request.referrer or url_for('quality_testing.bugs'))
+    for rid in {b.get('round_id') for b in rows if b.get('round_id') and action == 'status'}:
+        D.sync_round(rid)
+    flash('批量处理完成：成功 %d 条%s' % (done, ('，跳过 %d 条（无权或状态不变）' % skipped) if skipped else ''), 'success')
+    return redirect(request.referrer or url_for('quality_testing.bugs'))
+
+
+@blueprint.route('/bugs/export')
+def bug_export():
+    cid = request.args.get('campaign') or ''
+    status = request.args.get('status') or ''
+    sql = ('SELECT d.*, c.name AS campaign_name, cs.title AS case_title, rd.version_no FROM %s d '
+           'LEFT JOIN %s c ON c.id=d.campaign_id LEFT JOIN %s cs ON cs.id=d.case_id '
+           'LEFT JOIN %s rd ON rd.id=d.round_id WHERE 1=1'
+           % (D.t('qt_defects'), D.t('qt_campaigns'), D.t('qt_cases'), D.t('qt_rounds')))
     args = []
     if cid:
         sql += ' AND d.campaign_id=?'
@@ -1313,16 +1437,13 @@ def bugs():
     if status:
         sql += ' AND d.status=?'
         args.append(status)
-    if q:
-        sql += ' AND (d.description LIKE ? OR d.zentao_url LIKE ? OR cs.title LIKE ?)'
-        args += ['%' + q + '%'] * 3
-    sql += ' ORDER BY CASE d.status WHEN "待定位" THEN 0 WHEN "待修复" THEN 1 ELSE 2 END, d.id DESC'
-    rows = D.q(sql, args)
-    counts = {s: D.scalar('SELECT COUNT(*) FROM %s WHERE status=?' % D.t('qt_defects'), (s,)) for s in D.DEFECT_STATUS}
-    counts['all'] = sum(counts.values())
-    camps = D.q('SELECT id, name FROM %s ORDER BY id DESC' % D.t('qt_campaigns'))
-    return render_template('qt_bugs.html', **_ctx(page='bugs', rows=rows, counts=counts, cid=cid,
-                                                  status=status, q=q, camps=camps))
+    rows = D.q(sql + ' ORDER BY d.id DESC', args)
+    data = X.build_sheet(['任务', '版本', '用例', '缺陷描述', '禅道链接', '状态', '登记人', '登记时间', '更新时间'],
+                         [[d['campaign_name'] or '', d['version_no'] or '', d['case_title'] or '', d['description'],
+                           d['zentao_url'] or '', d['status'], d['created_by'], d['created_at'], d['updated_at']]
+                          for d in rows], '缺陷')
+    return send_file(io.BytesIO(data), as_attachment=True, download_name='缺陷导出.xlsx',
+                     mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 
 
 @blueprint.route('/bugs/new', methods=['POST'])
@@ -1418,6 +1539,11 @@ def library():
     cid = request.args.get('campaign') or ''
     kind = request.args.get('kind') or 'cases'
     q = (request.args.get('q') or '').strip()
+    try:
+        page = max(int(request.args.get('page') or 1), 1)
+    except (TypeError, ValueError):
+        page = 1
+    per = 100
     camps = D.q('SELECT id, name, product_code, target_version FROM %s ORDER BY id DESC' % D.t('qt_campaigns'))
     args, where = [], ''
     if cid:
@@ -1426,23 +1552,29 @@ def library():
     if q:
         where += ' AND (x.title LIKE ? OR x.code LIKE ?)'
         args += ['%' + q + '%'] * 2
+    table = {'cases': D.t('qt_cases'), 'requirements': D.t('qt_requirements')}.get(kind, D.t('qt_points'))
+    total = D.scalar('SELECT COUNT(*) FROM %s x WHERE x.deleted_at IS NULL %s' % (table, where), args)
+    pages = max((total + per - 1) // per, 1)
+    page = min(page, pages)
+    limit = ' LIMIT %d OFFSET %d' % (per, (page - 1) * per)
     if kind == 'cases':
         rows = D.q('SELECT x.*, c.name AS campaign_name, r.code AS req_code, r.title AS req_title, p.title AS point_title '
                    'FROM %s x LEFT JOIN %s c ON c.id=x.campaign_id LEFT JOIN %s r ON r.id=x.requirement_id '
-                   'LEFT JOIN %s p ON p.id=x.point_id WHERE x.deleted_at IS NULL %s ORDER BY x.id DESC LIMIT 500'
-                   % (D.t('qt_cases'), D.t('qt_campaigns'), D.t('qt_requirements'), D.t('qt_points'), where), args)
+                   'LEFT JOIN %s p ON p.id=x.point_id WHERE x.deleted_at IS NULL %s ORDER BY x.id DESC%s'
+                   % (D.t('qt_cases'), D.t('qt_campaigns'), D.t('qt_requirements'), D.t('qt_points'), where, limit), args)
     elif kind == 'requirements':
         rows = D.q('SELECT x.*, c.name AS campaign_name, (SELECT COUNT(*) FROM %s p WHERE p.requirement_id=x.id AND p.deleted_at IS NULL) points, '
                    '(SELECT COUNT(*) FROM %s cs WHERE cs.requirement_id=x.id AND cs.deleted_at IS NULL) cases '
-                   'FROM %s x LEFT JOIN %s c ON c.id=x.campaign_id WHERE x.deleted_at IS NULL %s ORDER BY x.id DESC LIMIT 500'
-                   % (D.t('qt_points'), D.t('qt_cases'), D.t('qt_requirements'), D.t('qt_campaigns'), where), args)
+                   'FROM %s x LEFT JOIN %s c ON c.id=x.campaign_id WHERE x.deleted_at IS NULL %s ORDER BY x.id DESC%s'
+                   % (D.t('qt_points'), D.t('qt_cases'), D.t('qt_requirements'), D.t('qt_campaigns'), where, limit), args)
     else:
         kind = 'points'
         rows = D.q('SELECT x.*, c.name AS campaign_name, r.code AS req_code, r.title AS req_title '
                    'FROM %s x LEFT JOIN %s c ON c.id=x.campaign_id LEFT JOIN %s r ON r.id=x.requirement_id '
-                   'WHERE x.deleted_at IS NULL %s ORDER BY x.id DESC LIMIT 500'
-                   % (D.t('qt_points'), D.t('qt_campaigns'), D.t('qt_requirements'), where), args)
-    return render_template('qt_library.html', **_ctx(page='library', rows=rows, kind=kind, cid=cid, q=q, camps=camps))
+                   'WHERE x.deleted_at IS NULL %s ORDER BY x.id DESC%s'
+                   % (D.t('qt_points'), D.t('qt_campaigns'), D.t('qt_requirements'), where, limit), args)
+    return render_template('qt_library.html', **_ctx(page='library', rows=rows, kind=kind, cid=cid, q=q, camps=camps,
+                                                    cur=page, pages=pages, total=total))
 
 
 # ==================== 分析 ====================
@@ -1508,10 +1640,52 @@ def analytics():
         st['row'] = r
         round_rows.append(st)
     rate = round(agg.get('pass', 0) * 100.0 / total, 1) if total else 0
+
+    # 五类维度报表：需求类型 / 需求模块 / 测试方法 / 用例类型 / 测试环境
+    case_cid = cid
+    if rid and not case_cid:
+        rr = D.one('SELECT campaign_id FROM %s WHERE id=?' % D.t('qt_rounds'), (rid,))
+        case_cid = (rr or {}).get('campaign_id') or 0
+    sub_where, sub_args = 'WHERE 1=1', []
+    if rid:
+        sub_where += ' AND e2.round_id=?'
+        sub_args.append(rid)
+    elif case_cid:
+        sub_where += ' AND r2.campaign_id=?'
+        sub_args.append(case_cid)
+    dims = []
+    for key, label, expr in (
+            ('req_type', '需求类型', 'q.req_type'), ('module', '需求模块', 'q.module'),
+            ('method', '测试方法', 'p.design_method'), ('case_type', '用例类型', 'cs.case_type'),
+            ('env', '测试环境', 'cs.test_env')):
+        sql = ('SELECT COALESCE(NULLIF(%s, ""), "未填写") label, COUNT(*) total, '
+               'SUM(CASE WHEN x.result="pass" THEN 1 ELSE 0 END) pass, '
+               'SUM(CASE WHEN x.result="fail" THEN 1 ELSE 0 END) fail, '
+               'SUM(CASE WHEN x.result="blocked" THEN 1 ELSE 0 END) blocked, '
+               'SUM(CASE WHEN x.result IS NULL OR x.result="notrun" THEN 1 ELSE 0 END) notrun '
+               'FROM %s cs LEFT JOIN %s p ON p.id=cs.point_id LEFT JOIN %s q ON q.id=cs.requirement_id '
+               'LEFT JOIN (SELECT e.case_id, e.result FROM %s e WHERE e.id = (SELECT MAX(e2.id) FROM %s e2 '
+               'JOIN %s r2 ON r2.id=e2.round_id %s AND e2.case_id=e.case_id)) x ON x.case_id=cs.id '
+               'WHERE cs.deleted_at IS NULL %s GROUP BY label ORDER BY total DESC LIMIT 15'
+               % (expr, D.t('qt_cases'), D.t('qt_points'), D.t('qt_requirements'), D.t('qt_executions'),
+                  D.t('qt_executions'), D.t('qt_rounds'), sub_where,
+                  'AND cs.campaign_id=?' if case_cid else ''))
+        args2 = list(sub_args) + ([case_cid] if case_cid else [])
+        rows = D.q(sql, args2)
+        for row in rows:
+            row['executed'] = row['total'] - row['notrun']
+            row['rate'] = round(row['pass'] * 100.0 / row['executed'], 1) if row['executed'] else 0
+        bars = charts.bars([(row['label'], row['total'], '已执行 %d / 通过 %d' % (row['executed'], row['pass'] or 0))
+                            for row in rows])
+        dims.append({'key': key, 'label': label, 'rows': rows, 'bars': bars,
+                     'total': sum(row['total'] for row in rows),
+                     'executed': sum(row['executed'] for row in rows),
+                     'pass': sum(row['pass'] or 0 for row in rows)})
     return render_template('qt_analytics.html', **_ctx(page='analytics', camps=camps, rounds=rounds, cid=cid, rid=rid,
                                                        total=total, agg=agg, rate=rate, donut=donut,
                                                        fail_bars=fail_bars, exec_bars=exec_bars,
-                                                       defect_donut=defect_donut, dagg=dagg, round_rows=round_rows))
+                                                       defect_donut=defect_donut, dagg=dagg, round_rows=round_rows,
+                                                       dims=dims))
 
 
 # ==================== 设置 ====================
@@ -1565,6 +1739,808 @@ def settings_sync():
         n += 1
     flash('已刷新 %d 个迭代的批次投影，并重新按标题/版本关联平台需求工单' % n, 'success')
     return redirect(url_for('quality_testing.settings'))
+
+
+# ==================== 测试产物归档 ====================
+def _artifact_root():
+    return os.path.join(_upload_root(), 'artifacts')
+
+
+def _artifact_path(a):
+    sub = str(a.get('campaign_id') or 0)
+    if a.get('round_id'):
+        sub = os.path.join(sub, str(a['round_id']))
+    return os.path.join(_artifact_root(), sub, a['stored_name'])
+
+
+@blueprint.route('/campaigns/<int:cid>/artifacts', methods=['POST'])
+def artifact_upload(cid):
+    c = _campaign_or_404(cid)
+    if not c or not D.can_edit(c):
+        return _deny()
+    files = [f for f in (request.files.getlist('file') + request.files.getlist('files')) if f and f.filename]
+    if not files:
+        flash('请选择要归档的产物文件', 'error')
+        return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='artifacts'))
+    try:
+        rid = int(request.form.get('round_id') or 0)
+    except (TypeError, ValueError):
+        rid = 0
+    if rid and not D.one('SELECT 1 FROM %s WHERE id=? AND campaign_id=?' % D.t('qt_rounds'), (rid, cid)):
+        flash('迭代不属于当前任务', 'error')
+        return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='artifacts'))
+    category = (request.form.get('category') or ARTIFACT_CATEGORIES[0]).strip()
+    if category not in ARTIFACT_CATEGORIES:
+        category = ARTIFACT_CATEGORIES[0]
+    note = (request.form.get('note') or '').strip()
+    folder = os.path.join(_artifact_root(), str(cid), str(rid)) if rid else os.path.join(_artifact_root(), str(cid))
+    os.makedirs(folder, exist_ok=True)
+    saved = skipped = 0
+    for fs in files:
+        if _size(fs) > MAX_ARTIFACT_SIZE:
+            skipped += 1
+            continue
+        seq = D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=?' % D.t('qt_artifacts'), (cid,)) + 1
+        ext = os.path.splitext(fs.filename)[1][:16]
+        stored = '%s_%s%s' % (datetime.now().strftime('%Y%m%d%H%M%S'), seq, ext)
+        path = os.path.join(folder, stored)
+        fs.save(path)
+        D.run('INSERT INTO %s(campaign_id, round_id, category, title, file_name, stored_name, size, note, uploaded_by, uploaded_at) '
+              'VALUES (?,?,?,?,?,?,?,?,?,?)' % D.t('qt_artifacts'),
+              (cid, rid, category, fs.filename, fs.filename, stored, os.path.getsize(path), note, D.my_name(), D.now()))
+        saved += 1
+    flash('产物已归档 %d 个%s' % (saved, ('，%d 个超过 200MB 已跳过' % skipped) if skipped else ''), 'success')
+    return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='artifacts'))
+
+
+@blueprint.route('/artifacts/<int:aid>/download')
+def artifact_download(aid):
+    a = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_artifacts'), (aid,))
+    if not a:
+        flash('产物不存在', 'error')
+        return redirect(url_for('quality_testing.campaigns'))
+    path = _artifact_path(a)
+    if not os.path.exists(path):
+        flash('产物文件已丢失（可能被手工清理），记录仍保留', 'error')
+        return redirect(url_for('quality_testing.campaign_detail', cid=a['campaign_id'], tab='artifacts'))
+    return send_file(path, as_attachment=True, download_name=a['file_name'] or a['stored_name'])
+
+
+@blueprint.route('/artifacts/<int:aid>/delete', methods=['POST'])
+def artifact_delete(aid):
+    a = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_artifacts'), (aid,))
+    if not a:
+        flash('产物不存在', 'error')
+        return redirect(url_for('quality_testing.campaigns'))
+    c = _campaign_or_404(a['campaign_id'])
+    if not c or not D.can_edit(c):
+        return _deny()
+    try:
+        path = _artifact_path(a)
+        if os.path.exists(path):
+            os.remove(path)
+    except OSError:
+        pass
+    D.run('DELETE FROM %s WHERE id=?' % D.t('qt_artifacts'), (aid,))
+    flash('产物已删除', 'success')
+    return redirect(url_for('quality_testing.campaign_detail', cid=a['campaign_id'], tab='artifacts'))
+
+
+@blueprint.route('/campaigns/<int:cid>/artifacts/bundle')
+def artifact_bundle(cid):
+    c = _campaign_or_404(cid)
+    if not c:
+        return redirect(url_for('quality_testing.campaigns'))
+    rid = request.args.get('round') or ''
+    sql = 'SELECT * FROM %s WHERE campaign_id=?' % D.t('qt_artifacts')
+    args = [cid]
+    if rid.isdigit():
+        sql += ' AND round_id=?'
+        args.append(int(rid))
+    rows = D.q(sql + ' ORDER BY id', args)
+    if not rows:
+        flash('没有可打包的产物', 'error')
+        return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='artifacts'))
+    buf = io.BytesIO()
+    used, missed = set(), 0
+    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
+        for a in rows:
+            path = _artifact_path(a)
+            if not os.path.exists(path):
+                missed += 1
+                continue
+            name = a['file_name'] or a['stored_name']
+            base, ext = os.path.splitext(name)
+            n = 1
+            while name in used:
+                n += 1
+                name = '%s(%d)%s' % (base, n, ext)
+            used.add(name)
+            z.write(path, arcname=name)
+        z.writestr('产物清单.txt', '\n'.join(
+            ['%s\t%s\t%s\t%s\t%s' % (a['category'], a['file_name'], _size_text(a['size']), a['uploaded_by'], a['uploaded_at'])
+             for a in rows]))
+    buf.seek(0)
+    if missed:
+        flash('%d 个产物文件已丢失，未打进压缩包' % missed, 'warning')
+    name = '测试产物_%s_%s.zip' % (c.get('product_code') or 'QT', datetime.now().strftime('%Y%m%d'))
+    return send_file(buf, as_attachment=True, download_name=name, mimetype='application/zip')
+
+
+def _size_text(size):
+    size = int(size or 0)
+    for unit in ('B', 'KB', 'MB', 'GB'):
+        if size < 1024 or unit == 'GB':
+            return ('%.2f %s' % (size, unit)) if unit != 'B' else ('%d B' % size)
+        size /= 1024.0
+
+
+# ==================== 追溯矩阵 ====================
+def _latest_exec(cid, rid=0):
+    if rid:
+        rows = D.q('SELECT * FROM %s WHERE round_id=?' % D.t('qt_executions'), (rid,))
+    else:
+        rows = D.q('SELECT e.* FROM %s e WHERE e.id = (SELECT MAX(e2.id) FROM %s e2 JOIN %s r2 ON r2.id=e2.round_id '
+                   'WHERE r2.campaign_id=? AND e2.case_id=e.case_id)'
+                   % (D.t('qt_executions'), D.t('qt_executions'), D.t('qt_rounds')), (cid,))
+    return {x['case_id']: x for x in rows}
+
+
+def _trace_data(cid, rid=0, only_gap=False):
+    reqs = D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NULL ORDER BY code, id'
+               % D.t('qt_requirements'), (cid,))
+    points = D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NULL ORDER BY requirement_id, id'
+                 % D.t('qt_points'), (cid,))
+    cases = D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NULL ORDER BY requirement_id, point_id, id'
+                % D.t('qt_cases'), (cid,))
+    execs = _latest_exec(cid, rid)
+    p_by_req, c_by_point, c_by_req = {}, {}, {}
+    for p in points:
+        p_by_req.setdefault(p.get('requirement_id') or 0, []).append(p)
+    for cs in cases:
+        if cs.get('point_id'):
+            c_by_point.setdefault(cs['point_id'], []).append(cs)
+        c_by_req.setdefault(cs.get('requirement_id') or 0, []).append(cs)
+    rows = []
+    covered_reqs = 0
+    for req in reqs:
+        rps = p_by_req.get(req['id'], [])
+        rcs = c_by_req.get(req['id'], [])
+        if rcs:
+            covered_reqs += 1
+        if not rps and not rcs:
+            rows.append({'req': req, 'point': None, 'case': None, 'exec': None})
+        for p in rps:
+            pcs = c_by_point.get(p['id'], [])
+            if not pcs:
+                rows.append({'req': req, 'point': p, 'case': None, 'exec': None})
+            for cs in pcs:
+                rows.append({'req': req, 'point': p, 'case': cs, 'exec': execs.get(cs['id'])})
+        no_point = [cs for cs in rcs if not cs.get('point_id') or (cs.get('point_id') not in {p['id'] for p in rps})]
+        for cs in no_point:
+            rows.append({'req': req, 'point': D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_points'), (cs.get('point_id') or 0,)),
+                         'case': cs, 'exec': execs.get(cs['id'])})
+    orphan = [cs for cs in cases if not cs.get('requirement_id') or cs.get('requirement_id') not in {r['id'] for r in reqs}]
+    for cs in orphan:
+        rows.append({'req': None, 'point': None, 'case': cs, 'exec': execs.get(cs['id'])})
+    if only_gap:
+        rows = [x for x in rows if not x['case'] or not x['exec'] or (x['exec'].get('result') or 'notrun') in ('fail', 'blocked', 'notrun')]
+    for x in rows:
+        x['result'] = ((x['exec'] or {}).get('result') or 'notrun')
+    req_span, point_span = {}, {}
+    for x in rows:
+        if x['req']:
+            req_span[x['req']['id']] = req_span.get(x['req']['id'], 0) + 1
+        if x['req'] and x['point']:
+            key = (x['req']['id'], x['point']['id'])
+            point_span[key] = point_span.get(key, 0) + 1
+    for x in rows:
+        x['req_span'] = req_span.get((x['req'] or {}).get('id'), 0)
+        x['point_span'] = point_span.get(((x['req'] or {}).get('id'), (x['point'] or {}).get('id')), 0)
+    case_total = len(cases)
+    case_exec = sum(1 for cs in cases if execs.get(cs['id']) and (execs[cs['id']].get('result') or 'notrun') != 'notrun')
+    case_pass = sum(1 for cs in cases if execs.get(cs['id']) and execs[cs['id']].get('result') == 'pass')
+    summary = {
+        'reqs': len(reqs), 'reqs_covered': covered_reqs,
+        'reqs_no_point': sum(1 for r in reqs if not p_by_req.get(r['id'])),
+        'reqs_no_case': sum(1 for r in reqs if not c_by_req.get(r['id'])),
+        'points': len(points), 'points_no_case': sum(1 for p in points if not c_by_point.get(p['id'])),
+        'cases': case_total, 'cases_exec': case_exec, 'cases_pass': case_pass,
+        'orphan_cases': len(orphan),
+        'rate': round(case_pass * 100.0 / case_exec, 1) if case_exec else 0,
+        'coverage': round(covered_reqs * 100.0 / len(reqs), 1) if reqs else 0,
+    }
+    return rows, summary
+
+
+@blueprint.route('/campaigns/<int:cid>/trace')
+def campaign_trace(cid):
+    c = _campaign_or_404(cid)
+    if not c:
+        flash('任务不存在', 'error')
+        return redirect(url_for('quality_testing.campaigns'))
+    try:
+        rid = int(request.args.get('round') or 0)
+    except (TypeError, ValueError):
+        rid = 0
+    only_gap = bool(request.args.get('gap'))
+    rounds = D.q('SELECT * FROM %s WHERE campaign_id=? ORDER BY iteration_no DESC, id DESC' % D.t('qt_rounds'), (cid,))
+    rows, summary = _trace_data(cid, rid, only_gap)
+    return render_template('qt_trace.html', **_ctx(page='campaigns', c=c, rows=rows, summary=summary,
+                                                  rounds=rounds, rid=rid, gap=only_gap))
+
+
+@blueprint.route('/campaigns/<int:cid>/trace.xlsx')
+def trace_export(cid):
+    c = _campaign_or_404(cid)
+    if not c:
+        return redirect(url_for('quality_testing.campaigns'))
+    try:
+        rid = int(request.args.get('round') or 0)
+    except (TypeError, ValueError):
+        rid = 0
+    rows, _ = _trace_data(cid, rid, bool(request.args.get('gap')))
+    labels = {'pass': '通过', 'fail': '不通过', 'blocked': '阻塞', 'notrun': '未执行'}
+    data = X.build_sheet(
+        ['需求编号', '需求标题', '需求类型', '模块', '测试点', '设计方法', '用例编号', '用例标题', '用例类型', '测试环境',
+         '优先级', '最近结果', '执行人', '执行日期', '缺陷', '备注'],
+        [[(x['req'] or {}).get('code') or '', (x['req'] or {}).get('title') or '',
+          (x['req'] or {}).get('req_type') or '', (x['req'] or {}).get('module') or '',
+          (x['point'] or {}).get('title') or '', (x['point'] or {}).get('design_method') or '',
+          (x['case'] or {}).get('code') or '', (x['case'] or {}).get('title') or '',
+          (x['case'] or {}).get('case_type') or '', (x['case'] or {}).get('test_env') or '',
+          (x['case'] or {}).get('priority') or '', labels.get(x['result'], '未执行'),
+          (x['exec'] or {}).get('executor') or '', (x['exec'] or {}).get('exec_date') or '',
+          (x['exec'] or {}).get('bug_no') or '', (x['exec'] or {}).get('remark') or ''] for x in rows],
+        '追溯矩阵')
+    name = '追溯矩阵_%s_%s.xlsx' % (c.get('product_code') or 'QT', datetime.now().strftime('%Y%m%d'))
+    return send_file(io.BytesIO(data), as_attachment=True, download_name=name,
+                     mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+
+# ==================== 批量维护 ====================
+BULK_FIELDS = {
+    'requirement': ['priority', 'req_type', 'source', 'system_type', 'module', 'developer', 'tester'],
+    'point': ['design_method', 'expected'],
+    'case': ['priority', 'case_type', 'test_env', 'review_status'],
+}
+
+
+def _new_code(kind):
+    return D.next_code(kind)
+
+
+def _copy_requirement(cid, req):
+    new_title = '%s（副本）' % (req['title'] or '')
+    new_id = D.run('INSERT INTO %s(campaign_id, code, title, description, priority, req_type, source, system_type, module, '
+                   'developer, tester, acceptance, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
+                   % D.t('qt_requirements'),
+                   (cid, _new_code('requirement'), new_title, req.get('description') or '', req.get('priority') or '中',
+                    req.get('req_type') or '', req.get('source') or '', req.get('system_type') or '', req.get('module') or '',
+                    req.get('developer') or '', req.get('tester') or '', req.get('acceptance') or '', D.now(), D.now()))
+    p_new = {}
+    for p in D.q('SELECT * FROM %s WHERE requirement_id=? AND campaign_id=? AND deleted_at IS NULL'
+                 % D.t('qt_points'), (req['id'], cid)):
+        p_new[p['id']] = D.run('INSERT INTO %s(campaign_id, code, requirement_id, title, design_method, expected, created_at, updated_at) '
+                               'VALUES (?,?,?,?,?,?,?,?)' % D.t('qt_points'),
+                               (cid, _new_code('point'), new_id, p['title'], p.get('design_method') or '',
+                                p.get('expected') or '', D.now(), D.now()))
+    n_case = 0
+    for cs in D.q('SELECT * FROM %s WHERE requirement_id=? AND campaign_id=? AND deleted_at IS NULL'
+                  % D.t('qt_cases'), (req['id'], cid)):
+        D.run('INSERT INTO %s(campaign_id, code, ref_code, title, requirement_id, point_id, priority, case_type, test_env, '
+              'precondition, steps, expected, review_status, created_at, updated_at) '
+              'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,"draft",?,?)' % D.t('qt_cases'),
+              (cid, _new_code('case'), cs.get('ref_code') or '', cs['title'], new_id,
+               p_new.get(cs.get('point_id') or 0, 0), cs.get('priority') or '中', cs.get('case_type') or '',
+               cs.get('test_env') or '', cs.get('precondition') or '', cs.get('steps') or '',
+               cs.get('expected') or '', D.now(), D.now()))
+        n_case += 1
+    return 1 + len(p_new) + n_case
+
+
+@blueprint.route('/campaigns/<int:cid>/bulk/<kind>', methods=['POST'])
+def bulk_items(cid, kind):
+    c = _campaign_or_404(cid)
+    if not c or not D.can_edit(c):
+        return _deny()
+    table = {'requirement': 'qt_requirements', 'point': 'qt_points', 'case': 'qt_cases'}.get(kind)
+    if not table:
+        flash('批量对象类型不合法', 'error')
+        return redirect(url_for('quality_testing.campaign_detail', cid=cid))
+    ids = [int(x) for x in request.form.getlist('ids') if x.isdigit()]
+    if not ids:
+        flash('请先勾选要处理的行', 'error')
+        return redirect(url_for('quality_testing.campaign_detail', cid=cid,
+                                tab={'requirement': 'reqs', 'point': 'points', 'case': 'cases'}[kind]))
+    rows = D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NULL AND id IN (%s)'
+               % (D.t(table), ','.join('?' * len(ids))), (cid,) + tuple(ids))
+    action = (request.form.get('action') or '').strip()
+    if action == 'update':
+        fields = [f for f in BULK_FIELDS[kind] if (request.form.get(f) or '').strip()]
+        if not fields:
+            flash('批量修改至少要填写一个字段；留空的字段不会覆盖原值', 'error')
+        else:
+            sets = ', '.join('%s=?' % f for f in fields) + ', updated_at=?'
+            for row in rows:
+                D.run('UPDATE %s SET %s WHERE id=?' % (D.t(table), sets),
+                      tuple((request.form.get(f) or '').strip() for f in fields) + (D.now(), row['id']))
+            flash('已批量更新 %d 条' % len(rows), 'success')
+    elif action == 'delete':
+        for row in rows:
+            _soft_delete(cid, kind, row['id'])
+        flash('已把 %d 条移入回收站%s' % (len(rows), '（需求的测试点/用例一并移入）' if kind == 'requirement' else ''), 'success')
+    elif action == 'copy':
+        n = 0
+        for row in rows:
+            if kind == 'requirement':
+                n += _copy_requirement(cid, row)
+            elif kind == 'point':
+                pid = D.run('INSERT INTO %s(campaign_id, code, requirement_id, title, design_method, expected, created_at, updated_at) '
+                            'VALUES (?,?,?,?,?,?,?,?)' % D.t('qt_points'),
+                            (cid, _new_code('point'), row.get('requirement_id') or 0, '%s（副本）' % row['title'],
+                             row.get('design_method') or '', row.get('expected') or '', D.now(), D.now()))
+                n += 1
+                for cs in D.q('SELECT * FROM %s WHERE point_id=? AND campaign_id=? AND deleted_at IS NULL'
+                              % D.t('qt_cases'), (row['id'], cid)):
+                    D.run('INSERT INTO %s(campaign_id, code, ref_code, title, requirement_id, point_id, priority, case_type, '
+                          'test_env, precondition, steps, expected, review_status, created_at, updated_at) '
+                          'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,"draft",?,?)' % D.t('qt_cases'),
+                          (cid, _new_code('case'), cs.get('ref_code') or '', cs['title'],
+                           cs.get('requirement_id') or 0, pid, cs.get('priority') or '中', cs.get('case_type') or '',
+                           cs.get('test_env') or '', cs.get('precondition') or '', cs.get('steps') or '',
+                           cs.get('expected') or '', D.now(), D.now()))
+                    n += 1
+            else:
+                D.run('INSERT INTO %s(campaign_id, code, ref_code, title, requirement_id, point_id, priority, case_type, '
+                      'test_env, precondition, steps, expected, review_status, created_at, updated_at) '
+                      'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,"draft",?,?)' % D.t('qt_cases'),
+                      (cid, _new_code('case'), row.get('ref_code') or '', '%s（副本）' % row['title'],
+                       row.get('requirement_id') or 0, row.get('point_id') or 0, row.get('priority') or '中',
+                       row.get('case_type') or '', row.get('test_env') or '', row.get('precondition') or '',
+                       row.get('steps') or '', row.get('expected') or '', D.now(), D.now()))
+                n += 1
+        flash('已复制 %d 条（副本为草稿状态，编号自动重排）' % n, 'success')
+    else:
+        flash('批量动作不合法', 'error')
+    _sync_campaign(cid)
+    return redirect(url_for('quality_testing.campaign_detail', cid=cid,
+                            tab={'requirement': 'reqs', 'point': 'points', 'case': 'cases'}[kind]))
+
+
+def _soft_delete(cid, kind, item_id):
+    table = {'requirement': 'qt_requirements', 'point': 'qt_points', 'case': 'qt_cases'}[kind]
+    D.run('UPDATE %s SET deleted_at=?, deleted_by=? WHERE id=? AND campaign_id=?' % D.t(table),
+          (D.now(), D.me(), item_id, cid))
+    if kind == 'requirement':
+        for child in ('qt_points', 'qt_cases'):
+            D.run('UPDATE %s SET deleted_at=?, deleted_by=? WHERE requirement_id=? AND campaign_id=? AND deleted_at IS NULL'
+                  % D.t(child), (D.now(), D.me(), item_id, cid))
+    elif kind == 'point':
+        D.run('UPDATE %s SET deleted_at=?, deleted_by=? WHERE point_id=? AND campaign_id=? AND deleted_at IS NULL'
+              % D.t('qt_cases'), (D.now(), D.me(), item_id, cid))
+
+
+# ==================== 彻底删除 / 回收站清空 ====================
+def _purge_case(cid, case_id):
+    execs = D.q('SELECT id FROM %s WHERE case_id=?' % D.t('qt_executions'), (case_id,))
+    for e in execs:
+        for a in D.q('SELECT * FROM %s WHERE exec_id=?' % D.t('qt_exec_attachments'), (e['id'],)):
+            row = dict(a)
+            row['round_id'] = D.scalar('SELECT round_id FROM %s WHERE id=?' % D.t('qt_executions'), (e['id'],)) or 0
+            for path in (os.path.join(_upload_root(), str(row['round_id']), str(e['id']), row['stored_name']),
+                         os.path.join(_legacy_upload_root(), str(row['round_id']), str(e['id']), row['stored_name'])):
+                try:
+                    if os.path.exists(path):
+                        os.remove(path)
+                except OSError:
+                    pass
+        D.run('DELETE FROM %s WHERE exec_id=?' % D.t('qt_exec_attachments'), (e['id'],))
+        D.run('DELETE FROM %s WHERE exec_id=?' % D.t('qt_defects'), (e['id'],))
+        D.run('DELETE FROM %s WHERE exec_id=?' % D.t('qt_defect_mutes'), (e['id'],))
+    D.run('DELETE FROM %s WHERE case_id=?' % D.t('qt_executions'), (case_id,))
+    D.run('UPDATE %s SET case_id=0, point_id=0 WHERE case_id=?' % D.t('qt_defects'), (case_id,))
+    for table in ('qt_iter_cases', 'qt_iter_exclusions'):
+        D.run('DELETE FROM %s WHERE case_id=?' % D.t(table), (case_id,))
+    D.run('DELETE FROM %s WHERE case_id=?' % D.t('qt_case_review_logs'), (case_id,))
+    D.run('DELETE FROM %s WHERE case_id=?' % D.t('qt_case_reviewers'), (case_id,))
+    D.run('DELETE FROM %s WHERE id=?' % D.t('qt_cases'), (case_id,))
+
+
+def _purge_item(cid, kind, item_id):
+    if kind == 'case':
+        _purge_case(cid, item_id)
+        return
+    if kind == 'point':
+        for cs in D.q('SELECT id FROM %s WHERE point_id=? AND campaign_id=?' % D.t('qt_cases'), (item_id, cid)):
+            _purge_case(cid, cs['id'])
+        D.run('DELETE FROM %s WHERE id=? AND campaign_id=?' % D.t('qt_points'), (item_id, cid))
+        return
+    for cs in D.q('SELECT id FROM %s WHERE requirement_id=? AND campaign_id=?' % D.t('qt_cases'), (item_id, cid)):
+        _purge_case(cid, cs['id'])
+    D.run('DELETE FROM %s WHERE requirement_id=? AND campaign_id=?' % D.t('qt_points'), (item_id, cid))
+    D.run('DELETE FROM %s WHERE id=? AND campaign_id=?' % D.t('qt_requirements'), (item_id, cid))
+    D.run('UPDATE %s SET requirement_id=0 WHERE requirement_id=? AND campaign_id=?' % D.t('qt_defects'), (item_id, cid))
+
+
+@blueprint.route('/campaigns/<int:cid>/<kind>/<int:item_id>/purge', methods=['POST'])
+def item_purge(cid, kind, item_id):
+    c = _campaign_or_404(cid)
+    if not c or not D.can_edit(c):
+        return _deny()
+    if kind not in ('requirement', 'point', 'case'):
+        flash('对象类型不合法', 'error')
+        return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='trash'))
+    row = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=?' % D.t(
+        {'requirement': 'qt_requirements', 'point': 'qt_points', 'case': 'qt_cases'}[kind]), (item_id, cid))
+    if not row:
+        flash('对象不存在', 'error')
+        return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='trash'))
+    _purge_item(cid, kind, item_id)
+    _sync_campaign(cid)
+    flash('已彻底删除，不可恢复', 'success')
+    return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='trash'))
+
+
+@blueprint.route('/campaigns/<int:cid>/trash/empty', methods=['POST'])
+def trash_empty(cid):
+    c = _campaign_or_404(cid)
+    if not c or not D.can_edit(c):
+        return _deny()
+    n = 0
+    for kind, table in (('case', 'qt_cases'), ('point', 'qt_points'), ('requirement', 'qt_requirements')):
+        for row in D.q('SELECT id FROM %s WHERE campaign_id=? AND deleted_at IS NOT NULL' % D.t(table), (cid,)):
+            try:
+                _purge_item(cid, kind, row['id'])
+                n += 1
+            except Exception:
+                continue
+    _sync_campaign(cid)
+    flash('回收站已清空，彻底删除 %d 条' % n, 'success')
+    return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='trash'))
+
+
+@blueprint.route('/rounds/<int:rid>/delete', methods=['POST'])
+def round_delete(rid):
+    r = _round_or_404(rid)
+    if not r:
+        flash('迭代不存在', 'error')
+        return redirect(url_for('quality_testing.campaigns'))
+    c = r['campaign']
+    if not c or not D.can_edit(c):
+        return _deny()
+    cid = r['campaign_id']
+    # 附件文件
+    for e in D.q('SELECT id FROM %s WHERE round_id=?' % D.t('qt_executions'), (rid,)):
+        folder = os.path.join(_upload_root(), str(rid), str(e['id']))
+        for f in (os.listdir(folder) if os.path.isdir(folder) else []):
+            try:
+                os.remove(os.path.join(folder, f))
+            except OSError:
+                pass
+        try:
+            if os.path.isdir(folder):
+                os.rmdir(folder)
+        except OSError:
+            pass
+    for a in D.q('SELECT * FROM %s WHERE round_id=?' % D.t('qt_artifacts'), (rid,)):
+        try:
+            path = _artifact_path(dict(a))
+            if os.path.exists(path):
+                os.remove(path)
+        except OSError:
+            pass
+    D.run('DELETE FROM %s WHERE exec_id IN (SELECT id FROM %s WHERE round_id=?)'
+          % (D.t('qt_exec_attachments'), D.t('qt_executions')), (rid,))
+    D.run('DELETE FROM %s WHERE exec_id IN (SELECT id FROM %s WHERE round_id=?)'
+          % (D.t('qt_defect_mutes'), D.t('qt_executions')), (rid,))
+    D.run('DELETE FROM %s WHERE round_id=?' % D.t('qt_executions'), (rid,))
+    D.run('DELETE FROM %s WHERE round_id=?' % D.t('qt_defects'), (rid,))
+    D.run('DELETE FROM %s WHERE round_id=?' % D.t('qt_reports'), (rid,))
+    D.run('DELETE FROM %s WHERE round_id=?' % D.t('qt_artifacts'), (rid,))
+    D.run('DELETE FROM %s WHERE round_id=?' % D.t('qt_transfers'), (rid,))
+    D.run('DELETE FROM %s WHERE round_id=?' % D.t('qt_iter_reqs'), (rid,))
+    D.run('DELETE FROM %s WHERE round_id=?' % D.t('qt_iter_cases'), (rid,))
+    D.run('DELETE FROM %s WHERE round_id=?' % D.t('qt_iter_exclusions'), (rid,))
+    batch_ids = [b['id'] for b in D.q('SELECT id FROM %s WHERE round_id=?' % D.t('dt_batches'), (rid,))]
+    for bid in batch_ids:
+        # 不物理删批次：版本规划/归档可能引用过，改为作废留痕
+        D.run('UPDATE %s SET status="已作废", conclusion="迭代已删除", round_id=0, updated_at=? WHERE id=?'
+              % D.t('dt_batches'), (D.now(), bid))
+        D.run('DELETE FROM %s WHERE batch_id=?' % D.t('dt_items'), (bid,))
+    D.run('DELETE FROM %s WHERE id=?' % D.t('qt_rounds'), (rid,))
+    _sync_campaign(cid)
+    flash('迭代已删除%s' % ('；关联批次已标记为「已作废」' if batch_ids else ''), 'success')
+    return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='rounds'))
+
+
+@blueprint.route('/campaigns/<int:cid>/delete', methods=['POST'])
+def campaign_delete(cid):
+    c = _campaign_or_404(cid)
+    if not c:
+        flash('任务不存在', 'error')
+        return redirect(url_for('quality_testing.campaigns'))
+    if not D.is_admin():
+        return _deny('只有测试管理员可以彻底删除转测任务')
+    for r in D.q('SELECT id FROM %s WHERE campaign_id=?' % D.t('qt_rounds'), (cid,)):
+        rid = r['id']
+        folder = os.path.join(_upload_root(), str(rid))
+        for root, _dirs, files in os.walk(folder):
+            for f in files:
+                try:
+                    os.remove(os.path.join(root, f))
+                except OSError:
+                    pass
+        D.run('DELETE FROM %s WHERE exec_id IN (SELECT id FROM %s WHERE round_id=?)'
+              % (D.t('qt_exec_attachments'), D.t('qt_executions')), (rid,))
+        D.run('DELETE FROM %s WHERE exec_id IN (SELECT id FROM %s WHERE round_id=?)'
+              % (D.t('qt_defect_mutes'), D.t('qt_executions')), (rid,))
+        for bid in [b['id'] for b in D.q('SELECT id FROM %s WHERE round_id=?' % D.t('dt_batches'), (rid,))]:
+            D.run('UPDATE %s SET status="已作废", conclusion="任务已删除", round_id=0, campaign_id=0, updated_at=? WHERE id=?'
+                  % D.t('dt_batches'), (D.now(), bid))
+            D.run('DELETE FROM %s WHERE batch_id=?' % D.t('dt_items'), (bid,))
+    for a in D.q('SELECT * FROM %s WHERE campaign_id=?' % D.t('qt_artifacts'), (cid,)):
+        try:
+            path = _artifact_path(dict(a))
+            if os.path.exists(path):
+                os.remove(path)
+        except OSError:
+            pass
+    case_ids = [r['id'] for r in D.q('SELECT id FROM %s WHERE campaign_id=?' % D.t('qt_cases'), (cid,))]
+    for csid in case_ids:
+        D.run('DELETE FROM %s WHERE case_id=?' % D.t('qt_case_review_logs'), (csid,))
+        D.run('DELETE FROM %s WHERE case_id=?' % D.t('qt_case_reviewers'), (csid,))
+    round_ids = [r['id'] for r in D.q('SELECT id FROM %s WHERE campaign_id=?' % D.t('qt_rounds'), (cid,))]
+    if round_ids:
+        marks = ','.join('?' * len(round_ids))
+        rargs = tuple(round_ids)
+        for table, col in (('qt_reports', 'round_id'), ('qt_executions', 'round_id'), ('qt_transfers', 'round_id'),
+                           ('qt_iter_reqs', 'round_id'), ('qt_iter_cases', 'round_id'),
+                           ('qt_iter_exclusions', 'round_id'), ('qt_artifacts', 'round_id')):
+            D.run('DELETE FROM %s WHERE %s IN (%s)' % (D.t(table), col, marks), rargs)
+    D.run('DELETE FROM %s WHERE campaign_id=?' % D.t('qt_requirements'), (cid,))
+    D.run('DELETE FROM %s WHERE campaign_id=?' % D.t('qt_points'), (cid,))
+    for table in ('qt_rounds', 'qt_cases', 'qt_defects', 'qt_artifacts', 'qt_feedbacks'):
+        D.run('DELETE FROM %s WHERE campaign_id=?' % D.t(table), (cid,))
+    D.run('DELETE FROM %s WHERE id=?' % D.t('qt_campaigns'), (cid,))
+    flash('任务「%s」已彻底删除：数据、附件、产物一并清理；关联批次记为「已作废」' % c['name'], 'success')
+    return redirect(url_for('quality_testing.campaigns'))
+
+
+# ==================== 测试报告导出 Word ====================
+def _round_report_data(rid):
+    r = _round_or_404(rid)
+    c = r['campaign']
+    stats = D.round_stats(rid)
+    case_ids = D.effective_case_ids(rid)
+    cases = []
+    if case_ids:
+        marks = ','.join('?' * len(case_ids))
+        cases = D.q('SELECT cs.*, rq.code AS req_code, rq.title AS req_title FROM %s cs '
+                    'LEFT JOIN %s rq ON rq.id=cs.requirement_id WHERE cs.id IN (%s) ORDER BY cs.requirement_id, cs.id'
+                    % (D.t('qt_cases'), D.t('qt_requirements'), marks), tuple(case_ids))
+    execs = {x['case_id']: x for x in D.q('SELECT * FROM %s WHERE round_id=?' % D.t('qt_executions'), (rid,))}
+    defects = D.q('SELECT * FROM %s WHERE round_id=? ORDER BY id' % D.t('qt_defects'), (rid,))
+    order = D.transfer_of(rid)
+    return r, c, stats, cases, execs, defects, order
+
+
+@blueprint.route('/rounds/<int:rid>/report.docx')
+def round_report_docx(rid):
+    r, c, stats, cases, execs, defects, order = _round_report_data(rid)
+    labels = {'pass': '通过', 'fail': '不通过', 'blocked': '阻塞', 'notrun': '未执行'}
+    blocks = [
+        ('title', '%s %s 测试报告' % (c.get('product_code') or '', r['version_no'] or r['name'])),
+        ('subtitle', '%s · 部门测试 · 导出时间 %s' % (c['name'], D.now())),
+        ('kv', [('转测任务', c['name']), ('产品 / 目标版本', '%s / %s' % (c.get('product_code') or '-', c.get('target_version') or '-')),
+                ('测试迭代', '%s（第 %s 轮）' % (r['name'], r.get('iteration_no') or '-')),
+                ('软件版本 / 硬件', '%s / %s' % (order.get('software_version') or r.get('version_no') or '-', order.get('hw_sn') or '-')),
+                ('测试经理 / 报告人', '%s / %s' % (order.get('test_manager') or '-', D.my_name())),
+                ('迭代状态 / 完成时间', '%s / %s' % (r['status'], r.get('completed_at') or '-')),
+                ('测试结论', r.get('conclusion') or '未填写')]),
+        ('h1', '一、测试概况'),
+        ('p', '本轮共纳入需求 %d 条、用例 %d 条；已执行 %d 条，未执行 %d 条，执行进度 %s%%。'
+              '通过 %d 条、不通过 %d 条、阻塞 %d 条，执行通过率 %s%%。'
+              % (stats['reqs'], stats['case_total'], stats['executed'], stats['notrun'], stats['progress'],
+                 stats['pass'], stats['fail'], stats['blocked'], stats['rate'])),
+        ('table', ['指标', '数量'], [['纳入用例', stats['case_total']], ['已执行', stats['executed']],
+                                     ['未执行', stats['notrun']], ['通过', stats['pass']],
+                                     ['不通过', stats['fail']], ['阻塞', stats['blocked']],
+                                     ['未关闭缺陷', stats['defects']]], [4600, 4700]),
+        ('h1', '二、测试范围与执行明细'),
+    ]
+    detail = []
+    for cs in cases:
+        e = execs.get(cs['id']) or {}
+        detail.append([cs['req_code'] or '-', cs['code'], cs['title'], cs.get('priority') or '',
+                       labels.get(e.get('result') or 'notrun', '未执行'), e.get('executor') or '',
+                       (e.get('actual') or '')[:160]])
+    blocks.append(('table', ['需求', '用例编号', '用例标题', '优先级', '结果', '执行人', '实际结果'], detail,
+                   [1300, 1100, 2600, 900, 700, 900, 1800]))
+    blocks.append(('h1', '三、缺陷清单'))
+    blocks.append(('table', ['序号', '缺陷描述', '状态', '登记人', '登记时间'],
+                   [[i + 1, (d['description'] or '')[:200], d['status'], d['created_by'], d['created_at']]
+                    for i, d in enumerate(defects[:200])], [600, 5400, 900, 1100, 1300]))
+    if len(defects) > 200:
+        blocks.append(('small', '缺陷较多，本报告仅列出前 200 条，完整清单请到缺陷库导出。'))
+    blocks.append(('h1', '四、遗留风险与结论'))
+    blocks.append(('bullet', [
+        '未关闭缺陷 %d 条，请在发布前确认是否可以带缺陷发布。' % stats['defects'] if stats['defects'] else '无未关闭缺陷。',
+        '未执行用例 %d 条，发布前需补齐或确认豁免。' % stats['notrun'] if stats['notrun'] else '全部用例已执行。',
+        '测试结论：%s。' % (r.get('conclusion') or '未填写'),
+    ]))
+    blocks.append(('small', '说明：本报告由「部门测试」插件按当前数据实时生成，数据口径与页面一致。'))
+    data = DOCX.build('%s 测试报告' % (r.get('version_no') or r['name']), blocks)
+    name = '测试报告_%s_%s.docx' % (c.get('product_code') or 'QT',
+                                   (r.get('version_no') or 'round%s' % rid).replace('/', '-'))
+    return send_file(io.BytesIO(data), as_attachment=True, download_name=name,
+                     mimetype='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+
+
+@blueprint.route('/campaigns/<int:cid>/report.docx')
+def campaign_report_docx(cid):
+    c = _campaign_or_404(cid)
+    if not c:
+        flash('任务不存在', 'error')
+        return redirect(url_for('quality_testing.campaigns'))
+    stats = D.campaign_stats(cid)
+    rounds = D.q('SELECT * FROM %s WHERE campaign_id=? ORDER BY iteration_no, id' % D.t('qt_rounds'), (cid,))
+    round_rows, total = [], {'case': 0, 'pass': 0, 'fail': 0, 'blocked': 0, 'notrun': 0, 'defects': 0}
+    for r in rounds:
+        st = D.round_stats(r['id'])
+        round_rows.append([r['name'], r.get('version_no') or '-', r['status'], st['case_total'], st['pass'],
+                           st['fail'], st['blocked'], st['notrun'], '%s%%' % st['rate'],
+                           r.get('conclusion') or '-'])
+        for k in ('case', 'pass', 'fail', 'blocked', 'notrun', 'defects'):
+            total[k] += st['case_total' if k == 'case' else k]
+    reqs = D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NULL ORDER BY code, id'
+               % D.t('qt_requirements'), (cid,))
+    execs = _latest_exec(cid)
+    cases = D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NULL' % D.t('qt_cases'), (cid,))
+    by_req = {}
+    for cs in cases:
+        by_req.setdefault(cs.get('requirement_id') or 0, []).append(cs)
+    req_rows = []
+    for rq in reqs:
+        rcs = by_req.get(rq['id'], [])
+        res = {'pass': 0, 'fail': 0, 'blocked': 0, 'notrun': 0}
+        for cs in rcs:
+            e = execs.get(cs['id']) or {}
+            res[e.get('result') or 'notrun'] += 1
+        req_rows.append([rq['code'], rq['title'], rq.get('req_type') or rq.get('source') or '-', rq.get('module') or '-',
+                         len(rcs), res['pass'], res['fail'], res['blocked'], res['notrun']])
+    defects = D.q('SELECT * FROM %s WHERE campaign_id=? ORDER BY id' % D.t('qt_defects'), (cid,))
+    blocks = [
+        ('title', '%s 测试总结报告' % c['name']),
+        ('subtitle', '%s · 部门测试 · 导出时间 %s' % (c.get('product_code') or '-', D.now())),
+        ('kv', [('转测任务', c['name']), ('产品 / 目标版本', '%s / %s' % (c.get('product_code') or '-', c.get('target_version') or '-')),
+                ('负责人 / 登记人', '%s / %s' % (c.get('owner') or '-', c.get('created_by') or '-')),
+                ('迭代数 / 已完成', '%d / %d' % (stats['rounds'], stats['done_rounds'])),
+                ('需求 / 用例', '%d / %d' % (stats['reqs'], stats['cases'])),
+                ('未关闭缺陷', stats['open_defects'])]),
+        ('h1', '一、迭代执行总览'),
+        ('table', ['迭代', '版本', '状态', '用例', '通过', '不通过', '阻塞', '未执行', '通过率', '结论'],
+         round_rows, [1700, 1000, 800, 700, 700, 750, 700, 750, 750, 1450]),
+        ('h1', '二、需求覆盖与执行结果'),
+        ('table', ['需求编号', '需求标题', '类型/来源', '模块', '用例', '通过', '不通过', '阻塞', '未执行'],
+         req_rows, [1100, 3600, 1300, 1100, 700, 600, 700, 600, 700]),
+        ('h1', '三、缺陷汇总'),
+        ('p', '任务下共登记缺陷 %d 条，其中未关闭 %d 条。' % (len(defects), stats['open_defects'])),
+        ('table', ['序号', '缺陷描述', '状态', '来源版本', '登记人', '登记时间'],
+         [[i + 1, (d['description'] or '')[:180], d['status'],
+           D.scalar('SELECT version_no FROM %s WHERE id=?' % D.t('qt_rounds'), (d.get('round_id') or 0,)) or '-',
+           d['created_by'], d['created_at']] for i, d in enumerate(defects[:200])],
+         [600, 4600, 900, 1200, 900, 1300]),
+        ('h1', '四、结论与风险'),
+        ('bullet', [
+            '累计用例 %d 条，通过 %d 条，不通过 %d 条，阻塞 %d 条。' % (total['case'], total['pass'], total['fail'], total['blocked']),
+            '未关闭缺陷 %d 条；发布前需确认遗留缺陷的处理意见。' % stats['open_defects'],
+            '完成迭代 %d / %d，未完成迭代需说明原因与后续计划。' % (stats['done_rounds'], stats['rounds']),
+        ]),
+        ('small', '说明：本报告由「部门测试」插件按当前数据实时生成；单轮详细证据请使用迭代页的「导出 Word 报告」。'),
+    ]
+    data = DOCX.build('%s 测试总结报告' % c['name'], blocks)
+    name = '测试总结_%s_%s.docx' % (c.get('product_code') or 'QT', datetime.now().strftime('%Y%m%d'))
+    return send_file(io.BytesIO(data), as_attachment=True, download_name=name,
+                     mimetype='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+
+
+# ==================== 使用反馈 ====================
+@blueprint.route('/feedbacks')
+def feedbacks():
+    status = request.args.get('status') or ''
+    cid = request.args.get('campaign') or ''
+    sql = ('SELECT f.*, c.name AS campaign_name FROM %s f LEFT JOIN %s c ON c.id=f.campaign_id WHERE 1=1'
+           % (D.t('qt_feedbacks'), D.t('qt_campaigns')))
+    args = []
+    if status:
+        sql += ' AND f.status=?'
+        args.append(status)
+    if cid:
+        sql += ' AND f.campaign_id=?'
+        args.append(cid)
+    rows = D.q(sql + ' ORDER BY CASE f.status WHEN "待处理" THEN 0 ELSE 1 END, f.id DESC LIMIT 300', args)
+    counts = {'待处理': D.scalar('SELECT COUNT(*) FROM %s WHERE status="待处理"' % D.t('qt_feedbacks')),
+              '已处理': D.scalar('SELECT COUNT(*) FROM %s WHERE status="已处理"' % D.t('qt_feedbacks'))}
+    counts['all'] = counts['待处理'] + counts['已处理']
+    camps = D.q('SELECT id, name FROM %s ORDER BY id DESC' % D.t('qt_campaigns'))
+    return render_template('qt_feedbacks.html', **_ctx(page='feedbacks', rows=rows, counts=counts, status=status,
+                                                       cid=cid, camps=camps, categories=FEEDBACK_CATEGORIES))
+
+
+@blueprint.route('/feedbacks/new', methods=['POST'])
+def feedback_new():
+    content = (request.form.get('content') or '').strip()
+    if not content:
+        flash('请填写反馈内容', 'error')
+        return redirect(request.referrer or url_for('quality_testing.feedbacks'))
+    category = (request.form.get('category') or FEEDBACK_CATEGORIES[0]).strip()
+    if category not in FEEDBACK_CATEGORIES:
+        category = FEEDBACK_CATEGORIES[0]
+    cid = int(request.form.get('campaign_id') or 0)
+    rid = int(request.form.get('round_id') or 0)
+    D.run('INSERT INTO %s(campaign_id, round_id, category, content, page_path, contact, status, created_by, created_at, updated_at) '
+          'VALUES (?,?,?,?,?,?,"待处理",?,?,?)' % D.t('qt_feedbacks'),
+          (cid, rid, category, content[:4000], (request.form.get('page_path') or '')[:200],
+           (request.form.get('contact') or '')[:100], D.my_name(), D.now(), D.now()))
+    flash('反馈已提交，测试管理员会在「使用反馈」里处理', 'success')
+    return redirect(request.referrer or url_for('quality_testing.feedbacks'))
+
+
+def _feedback_or_404(fid):
+    return D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_feedbacks'), (fid,))
+
+
+@blueprint.route('/feedbacks/<int:fid>/update', methods=['POST'])
+def feedback_update(fid):
+    f = _feedback_or_404(fid)
+    if not f:
+        flash('反馈不存在', 'error')
+        return redirect(url_for('quality_testing.feedbacks'))
+    if not D.is_admin():
+        return _deny('只有测试管理员可以回复或关闭反馈')
+    status = (request.form.get('status') or f['status']).strip()
+    if status not in FEEDBACK_STATUS:
+        status = f['status']
+    reply = (request.form.get('reply') or f.get('reply') or '').strip()
+    D.run('UPDATE %s SET status=?, reply=?, replied_by=?, replied_at=?, updated_at=? WHERE id=?'
+          % D.t('qt_feedbacks'), (status, reply, D.my_name(), D.now(), D.now(), fid))
+    flash('反馈已更新', 'success')
+    return redirect(url_for('quality_testing.feedbacks'))
+
+
+@blueprint.route('/feedbacks/<int:fid>/delete', methods=['POST'])
+def feedback_delete(fid):
+    f = _feedback_or_404(fid)
+    if not f:
+        return redirect(url_for('quality_testing.feedbacks'))
+    if not D.is_admin() and f.get('created_by') not in (D.me(), D.my_name()):
+        return _deny('只能删除自己提交的反馈')
+    D.run('DELETE FROM %s WHERE id=?' % D.t('qt_feedbacks'), (fid,))
+    flash('反馈已删除', 'success')
+    return redirect(url_for('quality_testing.feedbacks'))
+
+
+@blueprint.route('/feedbacks/<int:fid>/to-defect', methods=['POST'])
+def feedback_to_defect(fid):
+    f = _feedback_or_404(fid)
+    if not f:
+        return redirect(url_for('quality_testing.feedbacks'))
+    if not (D.is_admin() or D.role() == 'user'):
+        return _deny('访客不能转缺陷')
+    cid = f.get('campaign_id') or 0
+    if cid:
+        c = _campaign_or_404(cid)
+        if not c or not D.can_edit(c):
+            return _deny('只能转到自己有编辑权限的任务')
+    D.run('INSERT INTO %s(campaign_id, round_id, requirement_id, case_id, description, zentao_url, status, created_by, '
+          'created_at, updated_at) VALUES (?,?,0,0,?,"","待定位",?,?,?)' % D.t('qt_defects'),
+          (cid, f.get('round_id') or 0, '【来自反馈】' + (f['content'] or '')[:1000], D.my_name(), D.now(), D.now()))
+    D.run('UPDATE %s SET status="已处理", reply=?, replied_by=?, replied_at=?, updated_at=? WHERE id=?'
+          % D.t('qt_feedbacks'),
+          ((f.get('reply') or '') + ('\n' if f.get('reply') else '') + '已转为缺陷登记', D.my_name(), D.now(), D.now(), fid))
+    flash('已转为缺陷（状态：待定位），可到缺陷库补充禅道链接', 'success')
+    return redirect(url_for('quality_testing.feedbacks'))
 
 
 # ==================== 兼容：批次详情 ====================

@@ -7,7 +7,10 @@
   <div class="qt-head">
     <div>
       <h1>缺陷库</h1>
-      <p>执行不通过或阻塞时自动登记；支持补充禅道链接、修改状态。状态改为「已解决」后，对应执行记录同步。</p>
+      <p>执行不通过或阻塞时自动登记；支持补充禅道链接、修改状态、批量改状态与批量删除。状态改为「已解决」后，对应执行记录同步。</p>
+    </div>
+    <div class="qt-head-actions">
+      <a class="qt-btn" href="{{ url_for('quality_testing.bug_export', campaign=cid, status=status) }}">导出缺陷</a>
     </div>
   </div>
 
@@ -32,12 +35,21 @@
       </form>
 
       {% if rows %}
+      {% if qt_can_edit %}
+      <form id="bug-bulk" class="qt-bulkbar" method="post" action="{{ url_for('quality_testing.bug_bulk') }}">
+        <b>批量</b><span>共 {{ total }} 条，本页 {{ rows|length }} 条；只处理有权修改的缺陷</span>
+        <select class="qt-select" name="status"><option value="">改状态为…</option>{% for s in ['待定位','待修复','已解决'] %}<option>{{ s }}</option>{% endfor %}</select>
+        <button class="qt-btn qt-btn-sm" name="action" value="status">批量改状态</button>
+        <button class="qt-btn qt-btn-sm qt-btn-danger" name="action" value="delete" onclick="return confirm('删除所选缺陷？执行自动生成的缺陷会被静音，后续同步不再重建。')">批量删除</button>
+      </form>
+      {% endif %}
       <div class="qt-table-wrap">
         <table class="qt-table">
-          <thead><tr><th>缺陷</th><th>来源</th><th>状态</th><th>登记</th><th></th></tr></thead>
+          <thead><tr>{% if qt_can_edit %}<th style="width:26px"><input type="checkbox" class="qt-chk" onclick="document.querySelectorAll('.chk-bug').forEach(c=>c.checked=this.checked)"></th>{% endif %}<th>缺陷</th><th>来源</th><th>状态</th><th>登记</th><th></th></tr></thead>
           <tbody>
           {% for d in rows %}
             <tr>
+              {% if qt_can_edit %}<td><input type="checkbox" class="qt-chk chk-bug" name="ids" value="{{ d.id }}" form="bug-bulk"></td>{% endif %}
               <td style="max-width:420px">
                 <div class="qt-strong" style="font-weight:500">{{ d.description }}</div>
                 {% if d.zentao_url %}<a href="{{ d.zentao_url }}" target="_blank" rel="noopener" class="qt-small">禅道链接</a>{% endif %}
@@ -74,6 +86,16 @@
           </tbody>
         </table>
       </div>
+      {% if pages > 1 %}
+      <div class="qt-pager">
+        <span>第 {{ cur }} / {{ pages }} 页 · 共 {{ total }} 条</span>
+        {% if cur > 1 %}<a href="{{ url_for('quality_testing.bugs', campaign=cid, status=status, q=q, page=cur-1) }}">上一页</a>{% endif %}
+        {% for p in range(1, pages + 1) if (p <= 2 or p >= pages - 1 or (p - cur)|abs <= 1) %}
+          {% if p == cur %}<span class="on">{{ p }}</span>{% else %}<a href="{{ url_for('quality_testing.bugs', campaign=cid, status=status, q=q, page=p) }}">{{ p }}</a>{% endif %}
+        {% endfor %}
+        {% if cur < pages %}<a href="{{ url_for('quality_testing.bugs', campaign=cid, status=status, q=q, page=cur+1) }}">下一页</a>{% endif %}
+      </div>
+      {% endif %}
       {% else %}<div class="qt-empty">没有缺陷。执行失败时会自动生成。</div>{% endif %}
     </div>
 
