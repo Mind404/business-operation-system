@@ -569,14 +569,25 @@ def register_plugin_guard(app):
 
 
 def log_operation(module, action, detail, operator='系统'):
-    """统一操作日志入口（全系统共用，失败静默不影响业务）"""
+    """统一操作日志入口（全系统共用，失败静默不影响业务）。
+
+    审计日志必须落平台主库，不能走 get_db()：上传/目录插件的 get_db() 会路由到
+    插件自己的库，那里没有 operation_logs，导致插件业务动作静默丢失审计记录。
+    """
+    con = None
     try:
-        db = get_db()
-        db.execute('INSERT INTO operation_logs (module, action, detail, operator) VALUES (?,?,?,?)',
-                   (module, action, detail, operator))
-        db.commit()
+        con = sqlite3.connect(current_app.config['DATABASE'], timeout=5.0)
+        con.execute('INSERT INTO operation_logs (module, action, detail, operator) VALUES (?,?,?,?)',
+                    (module, action, detail, operator))
+        con.commit()
     except Exception:
         pass
+    finally:
+        try:
+            if con is not None:
+                con.close()
+        except Exception:
+            pass
 
 
 def submit_approval(plugin_id, record_type, record_id, requester_id, action, payload=None):

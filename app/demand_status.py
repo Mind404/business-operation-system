@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""需求工单状态契约（v17.2.0.0）
+"""需求工单状态契约（v17.3.0.0 · 增加业务状态视图）
 
 需求工单只负责「需求定义 → 评审 → 方案 → 验收标准 → 需求闭环确认」。
 开发、构建、冒烟、转测、测试、版本发布分别由 WBS、部门测试、版本规划承接。
@@ -117,6 +117,24 @@ STAGE_BY_STATUS = {}
 for _g in STAGE_GROUPS + [STAGE_CLOSED]:
     for _s in _g['statuses']:
         STAGE_BY_STATUS[_s] = _g
+
+
+# 列表状态视图：把内部状态和 WBS/部门测试的实时进展收敛成可点击的业务节点。
+# key 只用于列表筛选，不写回数据库；label 是用户看到的业务语言。
+WORKFLOW_VIEWS = [
+    {'key': 'all', 'label': '全部', 'hint': '当前筛选范围的全部需求'},
+    {'key': 'review_reject', 'label': '评审不做', 'hint': '评审结论为不做，已按评审驳回关闭'},
+    {'key': 'reviewing', 'label': '正在评审', 'hint': '等待需求确认人给出做/不做结论'},
+    {'key': 'scheme', 'label': '待制定方案', 'hint': '评审已通过，等待方案负责人写方案与验收标准'},
+    {'key': 'version', 'label': '待排版本', 'hint': '方案已锁定，等待版本规划纳入版本'},
+    {'key': 'developing', 'label': '正在开发', 'hint': '已进入交付，WBS 还有未完成任务'},
+    {'key': 'testing', 'label': '正在测试', 'hint': '已转测或在部门测试执行中'},
+    {'key': 'confirm', 'label': '待闭环', 'hint': '测试完成，等待需求提出人/确认人闭环'},
+    {'key': 'closed', 'label': '已闭环', 'hint': '已发布，或按人工/版本规划关闭'},
+    {'key': 'hold', 'label': '已挂起', 'hint': '版本规划暂停，等待恢复'},
+]
+WORKFLOW_VIEW_KEYS = {v['key'] for v in WORKFLOW_VIEWS}
+WORKFLOW_VIEW_LABELS = {v['key']: v['label'] for v in WORKFLOW_VIEWS}
 
 
 # 列表/详情统一显示名：内部状态保留兼容，界面只暴露收敛后的 6 个业务状态 + 异常出口。

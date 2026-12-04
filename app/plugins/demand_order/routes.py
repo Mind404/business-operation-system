@@ -25,7 +25,7 @@ from plugin_system import create_plugin_table, get_db, get_plugin_db, log_operat
 from demand_status import (ACTIVE_STATUSES, CLOSE_SOURCE_LABELS, CLOSE_SOURCE_LOOP, CLOSE_SOURCE_MANUAL, STATUS_LABELS,
                            CLOSE_SOURCE_REVIEW, LEGACY_STATUS_MAP, NEXT_STEP, STAGE_BY_STATUS,
                            STAGE_CLOSED, STAGE_GROUPS, STATUS_CLOSED, STATUS_FLOW, STATUS_HOLD,
-                           STATUS_NEW)
+                           STATUS_NEW, WORKFLOW_VIEWS, WORKFLOW_VIEW_KEYS)
 
 from plugins.base import make_blueprint
 
@@ -514,19 +514,21 @@ def _can_view(row):
 
 
 def _can_review(row):
-    """只有当前需求确认人能评审；转交后原确认人（含管理员）立即只读。
+    """当前需求确认人可以评审；系统管理员是显式超级权限，可代评审。
 
-    提出人/登记人不能评审自己的需求；管理员也不是默认评审人，
-    需要先通过「转交需求确认人」把工单交给其他确认人。
-    仅当历史数据完全没有确认人时，管理员才做一次兜底，避免老单无人可处理。
+    业务上管理员默认不担任确认人；一旦管理员代评审，必须由路由写操作日志和时间线，
+    保留“谁在什么时间替谁做了决定”的痕迹。提出人/登记人仍不能以普通身份自审，
+    但系统管理员作为唯一超级管理员可以兜底，避免单管理员部署时流程卡死。
     """
     me = _me()
+    if _is_admin():
+        return True
     if _same_user(me, row['proposer']) or _same_user(me, row['created_by']):
         return False
     confirmer = (row['confirmer'] or row['owner'] or '').strip()
     if confirmer:
         return _same_user(me, confirmer)
-    return _is_admin()
+    return False
 
 
 def _can_transfer(row):
@@ -568,32 +570,53 @@ def _can_scheme_role(row):
 
 
 def _can_scheme_edit(row):
-    """方案与验收标准只归评审指定的负责人/参与人，且只在待方案/方案已定阶段可写。
+    """方案与验收标准默认只归评审指定的负责人/参与人，且只在待方案/方案已定阶段可写。
 
-    评审指定责任人后管理员也退为只读；正文、附件上传/删除使用同一口径。
+    系统管理员保留超级权限，可在方案责任人缺位时代写；代写会进入操作日志。
     """
     if row['status'] == STATUS_CLOSED:
         return False
-    if row['status'] not in ('待方案', '方案已定') and not _is_admin():
+    if _is_admin():
+        return True
+    if row['status'] not in ('待方案', '方案已定'):
         return False
     return _can_scheme_role(row)
 
 
-def _todo_action_for(row):
-    """列表「待我处理」与工作台待办共用的唯一动作口径。"""
+def _business_assignee(row):
+    """当前用户是否是这条需求在业务上的明确责任人（不含管理员兜底）。"""
+    me = _me()
     status = row['status'] or ''
     if status == STATUS_NEW:
-        if _can_review(row):
+        return _same_user(me, (row['confirmer'] or row['owner'] or '').strip())
+    if status in ('待方案', '方案已定'):
+        return bool(_same_user(me, row['scheme_owner']) or _in_people(me, row['scheme_participants']))
+    if status in ('待验收确认', '验收通过'):
+        return any(_same_user(me, row[k]) for k in ('proposer', 'confirmer', 'owner') if k in row.keys())
+    return False
+
+
+def _todo_action_for(row):
+    """列表「待我处理」与工作台待办共用的唯一动作口径。
+
+    管理员默认不把全量业务单塞进自己的待办；只有被明确指定为责任人时才出现。
+    管理员仍可在详情页用超级权限代操作，但会留审计记录。
+    """
+    status = row['status'] or ''
+    admin = _is_admin()
+    assigned = _business_assignee(row)
+    if status == STATUS_NEW:
+        if _can_review(row) and (not admin or assigned):
             return '评审'
-        if _can_transfer(row):
+        if _can_transfer(row) and (not admin or assigned):
             return '转交需求确认人'
         return ''
     if status in ('待方案', '方案已定'):
-        return '写方案与验收标准' if _can_scheme_edit(row) else ''
+        return '写方案与验收标准' if _can_scheme_edit(row) and (not admin or assigned) else ''
     if status == '待验收确认':
-        return '需求闭环确认' if _can_loop_confirm(row) else ''
+        return '需求闭环确认' if _can_loop_confirm(row) and (not admin or assigned) else ''
     if status == '验收通过' and not (row['version_no'] or '').strip():
-        if _is_admin() or _same_user(_me(), row['owner']):
+        if (not admin and _same_user(_me(), row['owner'])) or (admin and assigned):
             return '无版本闭环关闭'
     return ''
 
@@ -1438,6 +1461,194 @@ def _ensure_legacy_steps(row):
 
 
 
+def _test_manager_expr(con):
+    """返回 test_manager 的兼容 SELECT 片段；旧库没有 qt_transfers/round_id 时返回空串。"""
+    try:
+        tables = {r[0] for r in con.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        if 'qt_transfers' not in tables:
+            return "'' AS test_manager"
+        cols = {r[1] for r in con.execute('PRAGMA table_info(dt_batches)').fetchall()}
+        if 'round_id' not in cols:
+            return "'' AS test_manager"
+        return "(SELECT test_manager FROM qt_transfers WHERE round_id=b.round_id LIMIT 1) AS test_manager"
+    except Exception:
+        return "'' AS test_manager"
+
+
+def _workflow_maps():
+    """一次取齐 WBS 和部门测试的进展，供列表状态视图和“当前卡点”使用。
+
+    两个插件的数据都只读，不改对方库；查不到时返回空表，列表仍然可用。
+    """
+    wbs_map = {}
+    con = None
+    try:
+        con = _main_db()
+        rows = con.execute(
+            "SELECT TRIM(COALESCE(demand_no,'')) AS demand_no, status, owner "
+            "FROM wbs_tasks WHERE COALESCE(demand_no,'')<>''").fetchall()
+        for r in rows:
+            no = (r['demand_no'] or '').strip()
+            if not no:
+                continue
+            d = wbs_map.setdefault(no, {'total': 0, 'done': 0, 'pending': 0,
+                                        'pending_owners': [], 'all_owners': []})
+            d['total'] += 1
+            name = _display_name(r['owner']) or (r['owner'] or '')
+            if name and name not in d['all_owners']:
+                d['all_owners'].append(name)
+            if (r['status'] or '').strip() in ('已完成', '已取消'):
+                d['done'] += 1
+            else:
+                d['pending'] += 1
+                if name and name not in d['pending_owners']:
+                    d['pending_owners'].append(name)
+    except Exception:
+        wbs_map = {}
+    finally:
+        try:
+            if con is not None:
+                con.close()
+        except Exception:
+            pass
+
+    test_map = {}
+    con = None
+    try:
+        con = get_plugin_db('quality_testing')
+        if con is not None:
+            tm_expr = _test_manager_expr(con)
+            rows = con.execute(
+                "SELECT i.order_id, i.result, i.note, i.tested_by, i.tested_at, "
+                "b.id AS batch_id, b.batch_no, b.status AS batch_status, "
+                "b.conclusion AS batch_conclusion, b.created_by, b.completed_by, "
+                "%s, i.id AS item_id "
+                "FROM dt_items i JOIN dt_batches b ON b.id=i.batch_id "
+                "WHERE COALESCE(i.order_id,0)>0 ORDER BY i.id DESC" % tm_expr).fetchall()
+            for r in rows:
+                oid = int(r['order_id'] or 0)
+                if oid and oid not in test_map:
+                    test_map[oid] = dict(r)
+    except Exception:
+        test_map = {}
+    finally:
+        try:
+            if con is not None:
+                con.close()
+        except Exception:
+            pass
+
+    product_owner = {}
+    try:
+        for p in _product_options(active_only=False):
+            if p.get('code'):
+                product_owner[p['code']] = p.get('owner') or ''
+    except Exception:
+        pass
+    return wbs_map, test_map, product_owner
+
+
+def _workflow_node(row, maps):
+    """把一条需求投影成「当前节点 + 当前卡在谁」。
+
+    纯计算，不写库。状态节点优先级：
+    关闭/挂起 > 评审 > 方案 > 排版本 > 交付（开发/测试）> 待闭环 > 已闭环。
+    """
+    wbs_map, test_map, product_owner = maps
+    status = (row['status'] or '').strip()
+    close_source = (row['close_source'] or '').strip()
+    review_result = (row['review_result'] or '').strip()
+    no = (row['no'] or '').strip()
+    oid = row['id']
+
+    def person(value):
+        value = (value or '').strip()
+        return _display_name(value) or value if value else ''
+
+    def first(*values):
+        for v in values:
+            p = person(v)
+            if p:
+                return p
+        return ''
+
+    if status == STATUS_CLOSED:
+        if close_source == CLOSE_SOURCE_REVIEW or review_result in ('rejected', '不做', '不通过'):
+            return {'key': 'review_reject', 'label': '评审不做',
+                    'owner': first(row['reviewed_by'], row['confirmer'], row['owner']),
+                    'role': '评审人', 'action': '已按评审结论关闭'}
+        return {'key': 'closed', 'label': '已闭环',
+                'owner': first(row['accept_by'], row['reviewed_by'], row['owner']),
+                'role': '闭环确认人', 'action': '已闭环，无需处理'}
+
+    if status == STATUS_HOLD:
+        return {'key': 'hold', 'label': '已挂起', 'owner': '',
+                'role': '版本规划', 'action': '到版本规划需求池恢复'}
+
+    if status == STATUS_NEW:
+        reviewer = first(row['confirmer'], row['owner'])
+        return {'key': 'reviewing', 'label': '正在评审',
+                'owner': reviewer or '未指定', 'role': '需求确认人' if reviewer else '需求确认人未指定',
+                'action': '给出做/不做评审结论'}
+
+    if status == '待方案':
+        scheme_person = first(row['scheme_owner'], row['owner'])
+        return {'key': 'scheme', 'label': '待制定方案',
+                'owner': scheme_person or '未指定',
+                'role': '方案负责人' if scheme_person else '方案负责人未指定',
+                'action': '写方案与验收标准'}
+
+    if status == '方案已定':
+        return {'key': 'version', 'label': '待排版本',
+                'owner': first(product_owner.get((row['version_product'] or '').strip()), row['owner']),
+                'role': '版本规划负责人' if product_owner.get((row['version_product'] or '').strip()) else '版本规划',
+                'action': '纳入版本并完成排期'}
+
+    if status == '交付中':
+        w = wbs_map.get(no) if no else None
+        t = test_map.get(oid)
+        test_owner = ''
+        if t:
+            test_owner = first(t.get('tested_by'), t.get('test_manager'))
+        test_started = bool(t) and (
+            (t.get('result') or '待测试').strip() == '待测试'
+            or (t.get('batch_status') or '').strip() in ('待测试', '测试中', '进行中')
+            or bool(t.get('tested_at')))
+        # WBS 已全部完成 → 已进入转测/测试；WBS 仍有未完成 → 仍在开发。
+        wbs_done = bool(w and w['total'] and w['pending'] == 0)
+        # 部门测试已通过但需求状态还没写回时，先归到「待闭环」，避免误显示为正在开发。
+        if (t and (t.get('result') or '').strip() == '通过'
+                and (t.get('batch_status') or '').strip() in ('测试完成', '已完成')
+                and (not w or w['pending'] == 0)):
+            return {'key': 'confirm', 'label': '待闭环',
+                    'owner': first(row['proposer'], row['confirmer'], row['owner']) or '未指定',
+                    'role': '需求提出人 / 闭环确认人', 'action': '核对验收标准并确认闭环'}
+        if test_started or wbs_done:
+            return {'key': 'testing', 'label': '正在测试',
+                    'owner': test_owner or '未指定', 'role': '测试负责人' if test_owner else '测试负责人未指定',
+                    'action': '执行测试并回填结论'}
+        dev_owner = first(*(w['pending_owners'] if w and w['pending_owners'] else []))
+        dev_name = first(dev_owner, row['dev_owner'], row['owner'])
+        return {'key': 'developing', 'label': '正在开发',
+                'owner': dev_name or '未指定',
+                'role': '开发负责人' if dev_name else '开发负责人未指定',
+                'action': '完成 WBS 开发任务'}
+
+    if status in ('待验收确认', '验收通过'):
+        return {'key': 'confirm', 'label': '待闭环',
+                'owner': first(row['proposer'], row['confirmer'], row['owner']),
+                'role': '需求提出人 / 闭环确认人', 'action': '核对验收标准并确认闭环'}
+
+    if status == '已发布':
+        return {'key': 'closed', 'label': '已闭环',
+                'owner': first(row['accept_by'], row['reviewed_by'], row['owner']),
+                'role': '闭环确认人', 'action': '已闭环，无需处理'}
+
+    return {'key': 'all', 'label': STATUS_LABELS.get(status, status) or '未分类',
+            'owner': '', 'role': '', 'action': '查看详情'}
+
+
 @blueprint.route('/', strict_slashes=False)
 def index():
     db = get_db()
@@ -1448,6 +1659,9 @@ def index():
     priority = (request.args.get('priority') or '').strip()
     version = (request.args.get('version') or '').strip()
     owner = (request.args.get('owner') or '').strip()
+    wf = (request.args.get('wf') or '').strip()
+    if wf not in WORKFLOW_VIEW_KEYS:
+        wf = ''
     page = max(1, request.args.get('page', type=int) or 1)
     size = 15
 
@@ -1522,14 +1736,34 @@ def index():
     sql = 'SELECT * FROM %s' % _t(L_ORDERS)
     if where:
         sql += ' WHERE ' + ' AND '.join(where)
-    filtered_total = db.execute(sql.replace('SELECT *', 'SELECT COUNT(*) c'), tuple(args)).fetchone()['c']
-    rows = db.execute(
-        sql + (" ORDER BY CASE status WHEN '%s' THEN 1 ELSE 0 END,"
-               " CASE priority WHEN '紧急' THEN 0 WHEN '高' THEN 1 WHEN '中' THEN 2"
-               " WHEN '低' THEN 3 ELSE 4 END,"
-               " CASE WHEN COALESCE(expected_date,'')='' THEN 1 ELSE 0 END,"
-               ' expected_date ASC, id DESC LIMIT ? OFFSET ?' % STATUS_CLOSED),
-        tuple(args) + (size, (page - 1) * size)).fetchall()
+    order_sql = (" ORDER BY CASE status WHEN '%s' THEN 1 ELSE 0 END,"
+                 " CASE priority WHEN '紧急' THEN 0 WHEN '高' THEN 1 WHEN '中' THEN 2"
+                 " WHEN '低' THEN 3 ELSE 4 END,"
+                 " CASE WHEN COALESCE(expected_date,'')='' THEN 1 ELSE 0 END,"
+                 ' expected_date ASC, id DESC' % STATUS_CLOSED)
+    scope_rows = db.execute(sql + order_sql, tuple(args)).fetchall()
+
+    # 状态视图在“当前队列 + 关键词/产品/优先级/版本/负责人”范围内统计；
+    # 这样点「待我处理」再选「正在评审」，看到的就是我真正能处理的评审单。
+    maps = _workflow_maps()
+    scoped = []
+    wf_counts = {v['key']: 0 for v in WORKFLOW_VIEWS}
+    for raw in scope_rows:
+        r = dict(raw)
+        node = _workflow_node(r, maps)
+        r['node_key'] = node['key']
+        r['node_label'] = node['label']
+        r['node_owner'] = node['owner']
+        r['node_role'] = node['role']
+        r['node_action'] = node['action']
+        scoped.append(r)
+        if node['key'] in wf_counts:
+            wf_counts[node['key']] += 1
+    wf_counts['all'] = len(scoped)
+    if wf and wf != 'all':
+        scoped = [r for r in scoped if r['node_key'] == wf]
+    filtered_total = len(scoped)
+    rows = scoped[(page - 1) * size: page * size]
 
     today = date.today()
     result = []
@@ -1592,6 +1826,7 @@ def index():
                            products=products, versions=versions, owners=owners,
                            filter_product=product, filter_priority=priority,
                            filter_version=version, filter_owner=owner,
+                           filter_wf=wf, wf_views=WORKFLOW_VIEWS, wf_counts=wf_counts,
                            PRIORITIES=PRIORITIES, LEVEL_MAP=LEVEL_MAP, NEXT_STEP=NEXT_STEP)
 
 
@@ -1660,11 +1895,13 @@ def _test_info(order_id):
     """读取部门测试最近一条需求结论（跨插件只读，表不存在时返回 None）。"""
     try:
         db = get_plugin_db('quality_testing')
+        tm_expr = _test_manager_expr(db)
         r = db.execute(
             "SELECT i.result, i.note, i.tested_by, i.tested_at, b.id AS batch_id, "
-            "b.batch_no, b.status AS batch_status, b.conclusion AS batch_conclusion "
+            "b.batch_no, b.status AS batch_status, b.conclusion AS batch_conclusion, "
+            "%s "
             "FROM dt_items i JOIN dt_batches b ON b.id=i.batch_id "
-            "WHERE i.order_id=? ORDER BY i.id DESC LIMIT 1", (order_id,)).fetchone()
+            "WHERE i.order_id=? ORDER BY i.id DESC LIMIT 1" % tm_expr, (order_id,)).fetchone()
         return dict(r) if r else None
     except Exception:
         return None
@@ -1814,7 +2051,7 @@ def _quality_loop_info(row):
             'result': '', 'passed': False, 'failed': False, 'note': '',
             'tested_by': '', 'tested_at': '', 'batch_id': 0, 'batch_no': '',
             'batch_status': '', 'batch_conclusion': '', 'conclusion': '',
-            'total': 0, 'passed_n': 0, 'failed_n': 0, 'blocked_n': 0, 'owner': '',
+            'total': 0, 'passed_n': 0, 'failed_n': 0, 'blocked_n': 0, 'owner': '', 'test_manager': '',
             'summary': '未进入部门测试', 'version_no': (row['version_no'] or '').strip(),
             'product_code': (row['version_product'] or '').strip()}
     order_id = row['id']
@@ -1823,13 +2060,15 @@ def _quality_loop_info(row):
         con = get_plugin_db('quality_testing')
         if con is None:
             return info
+        tm_expr = _test_manager_expr(con)
         items = con.execute(
             "SELECT i.*, b.id AS batch_id, b.batch_no, b.status AS batch_status, "
             "b.conclusion AS batch_conclusion, b.version_no AS batch_version, "
             "b.product_code AS batch_product, b.total, b.passed AS b_passed, "
-            "b.failed AS b_failed, b.blocked AS b_blocked, b.created_by, b.completed_by "
+            "b.failed AS b_failed, b.blocked AS b_blocked, b.created_by, b.completed_by, "
+            "%s "
             "FROM dt_items i JOIN dt_batches b ON b.id=i.batch_id "
-            "WHERE i.order_id=? ORDER BY i.id DESC", (order_id,)).fetchall()
+            "WHERE i.order_id=? ORDER BY i.id DESC" % tm_expr, (order_id,)).fetchall()
         info['items'] = [dict(x) for x in items]
         if info['version_no']:
             matched = [x for x in info['items'] if (x.get('version_no') or x.get('batch_version') or '') == info['version_no']]
@@ -1867,6 +2106,7 @@ def _quality_loop_info(row):
         info['failed'] = info['result'] in ('不通过', '未通过', '阻塞')
         info['note'] = (latest.get('note') or '').strip()
         info['tested_by'] = _display_name(latest.get('tested_by')) or (latest.get('tested_by') or '')
+        info['test_manager'] = _display_name(latest.get('test_manager')) or (latest.get('test_manager') or '')
         info['tested_at'] = latest.get('tested_at') or ''
         info['batch_id'] = latest.get('batch_id') or 0
         info['batch_no'] = (latest.get('batch_no') or '').strip()
@@ -1880,7 +2120,9 @@ def _quality_loop_info(row):
             info['blocked_n'] = int(latest.get('b_blocked') or 0)
         except Exception:
             pass
-        info['owner'] = info['tested_by'] or _display_name(latest.get('completed_by')) or _display_name(latest.get('created_by'))
+        # 测试负责人优先看实际执行人，其次看转测单指定的测试经理；
+        # 批次完成人/创建人只代表“谁点了完成”，不能冒充测试负责人。
+        info['owner'] = info['tested_by'] or info['test_manager']
         info['summary'] = '%s · 本需求%s' % (info['batch_no'] or '测试批次', info['result'])
     elif info['batches']:
         b = info['batches'][0]
@@ -1888,7 +2130,7 @@ def _quality_loop_info(row):
         info['batch_no'] = (b.get('batch_no') or '').strip()
         info['batch_id'] = b.get('id') or 0
         info['batch_conclusion'] = (b.get('conclusion') or '').strip()
-        info['owner'] = _display_name(b.get('completed_by')) or _display_name(b.get('created_by'))
+        info['owner'] = _display_name(b.get('test_manager')) or ''
         info['summary'] = '%s · 批次%s（无本需求条目）' % (info['batch_no'] or '测试批次', info['batch_status'] or '未知')
     return info
 
@@ -1973,6 +2215,7 @@ def detail(order_id):
     pending = _pending_step(order_id)
     timeline = _timeline(order_id)
     loop = _loop_info(row) if tab == 'confirm' else None
+    node = _workflow_node(dict(row), _workflow_maps())
     can_loop = _can_loop_confirm(row)
     can_edit_role = _can_edit(row)
     can_edit_basic = _can_basic_edit(row)
@@ -1984,6 +2227,8 @@ def detail(order_id):
     reviewer_label = _display_name(effective_confirmer) or '未指定确认人'
     self_review = bool(effective_confirmer) and (
         _same_user(effective_confirmer, row['proposer']) or _same_user(effective_confirmer, row['created_by']))
+    admin_override_review = bool(_is_admin() and row['status'] == STATUS_NEW
+                                 and effective_confirmer and not _same_user(_me(), effective_confirmer))
     review_blocked_reason = ''
     if row['status'] == STATUS_NEW and not can_review and self_review:
         review_blocked_reason = ('未指定独立确认人，当前兜底确认人是提出人/登记人，不能自审'
@@ -1998,6 +2243,7 @@ def detail(order_id):
                            timeline=timeline, can_edit=can_edit_basic, can_edit_role=can_edit_role,
                            edit_status_locked=bool(can_edit_role and not can_edit_basic),
                            can_review=can_review, can_transfer=_can_transfer(row),
+                           admin_override_review=admin_override_review,
                            reviewer_label=reviewer_label, review_blocked_reason=review_blocked_reason,
                            transfer_users=transfer_users,
                            can_scheme_edit=scheme_editable,
@@ -2009,7 +2255,7 @@ def detail(order_id):
                            SOURCES=SOURCES, DEMAND_TYPES=DEMAND_TYPES, REVIEW_MODES=REVIEW_MODES,
                            REVIEW_MODE_MAP=REVIEW_MODE_MAP, users=_users(), is_admin=_is_admin(),
                            STATUS_CLOSED=STATUS_CLOSED, STATUS_HOLD=STATUS_HOLD,
-                           STATUS_LABELS=STATUS_LABELS, today=_today(),
+                           STATUS_LABELS=STATUS_LABELS, today=_today(), current_node=node,
                            transfer=_transfer_of(order_id), qt_base=QT_BASE_URL, test_info=_test_info(order_id),
                            can_accept=can_accept, steps=_step_records(order_id), pending_step=pending,
                            step_status_labels=STEP_STATUS_LABELS, step_action_labels=STEP_ACTION_LABELS,
@@ -2132,6 +2378,15 @@ def review(order_id):
     if row['status'] != STATUS_NEW:
         flash('只有「待评审」的需求可以评审，当前状态：%s' % row['status'], 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id))
+    confirmer = (row['confirmer'] or row['owner'] or '').strip()
+    admin_override = bool(_is_admin() and not _same_user(_me(), confirmer))
+    admin_self_review = bool(_is_admin() and (
+        _same_user(_me(), row['proposer']) or _same_user(_me(), row['created_by'])))
+    override_note = ''
+    if admin_override:
+        override_note = '；系统管理员代评审，原确认人 %s' % (_display_name(confirmer) or confirmer or '未指定')
+    elif admin_self_review:
+        override_note = '；系统管理员自审（单管理员兜底，已留审计记录）'
     # 审批后台化：若平台给「需求登记」配了审批，评审必须等审批实例完成，不能绕过。
     allowed, reason, review_gate, _ = _wf_gate('demand_order.review', row, 'demand_order.registered')
     if not allowed:
@@ -2162,8 +2417,10 @@ def review(order_id):
                    (STATUS_CLOSED, 'rejected', note, mode, priority, _my_name(), _now(), note,
                     CLOSE_SOURCE_REVIEW, _now(), order_id))
         db.commit()
-        _tl(order_id, '评审结论：不做', note)
-        log_operation('demand_order', 'review', '需求 #%s 评审驳回' % order_id, operator=_my_name())
+        _tl(order_id, '评审结论：不做', note + override_note)
+        log_operation('demand_order', 'review',
+                      '需求 #%s 评审驳回%s' % (order_id, '（管理员代评审）' if admin_override else ''),
+                      operator=_my_name())
         _wf_gate_consume(review_gate, True, '评审驳回')
         flash('已驳回并关闭该需求', 'success')
         return redirect(url_for('demand_order.detail', order_id=order_id))
@@ -2177,7 +2434,6 @@ def review(order_id):
         flash('评审通过必须指定方案输出时间', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='overview'))
     no = row['no'] or _next_no()
-    confirmer = (row['confirmer'] or row['owner'] or '').strip()
     db.execute('UPDATE %s SET no=?, status=?, review_result=?, review_note=?, review_mode=?, priority=?, level=?, '
                'confirmer=?, owner=?, scheme_owner=?, scheme_participants=?, scheme_output_date=?, '
                'reviewed_by=?, reviewed_at=?, close_reason=?, close_source=?, updated_at=? WHERE id=?'
@@ -2187,8 +2443,10 @@ def review(order_id):
     db.commit()
     _tl(order_id, '评审结论：要做', '评审方式：%s；生成工单号 %s；优先级 %s；方案负责人 %s；参与人 %s；方案输出 %s%s'
         % (mode, no, priority, _display_name(scheme_owner), participants or '—', plan_date,
-           ('；初判方案等级 %s' % level) if level else ''))
-    log_operation('demand_order', 'review', '需求 #%s 评审通过，工单 %s' % (order_id, no), operator=_my_name())
+           ('；初判方案等级 %s' % level) if level else '') + override_note)
+    log_operation('demand_order', 'review',
+                  '需求 #%s 评审通过，工单 %s%s' % (order_id, no, '（管理员代评审）' if admin_override else ''),
+                  operator=_my_name())
     _wf_gate_consume(review_gate, True, '评审通过 %s' % no)
     _wf('demand_order.review.passed', business_key=no, title=row['title'], record_id=order_id,
         context={'no': no, 'title': row['title'], 'priority': priority, 'review_mode': mode,
@@ -2336,6 +2594,7 @@ def scheme_file_delete(order_id, file_id):
 def scheme(order_id):
     _ensure_tables()
     row = _get(order_id)
+    admin_override = bool(_is_admin() and not _can_scheme_role(row))
     if not _can_scheme_edit(row):
         flash('只有方案负责人、参与人或管理员可以修改方案', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
@@ -2403,11 +2662,13 @@ def scheme(order_id):
                    (level or row['level'], '方案锁定', _form('acceptance', row['acceptance']), _now(), order_id))
     db.commit()
     if lock:
-        _tl(order_id, '方案锁定', '%s（%s），决策体：%s；测试范围：%s；自测点 %d 条、质量测试点 %d 条'
+        _tl(order_id, '方案锁定', '%s（%s），决策体：%s；测试范围：%s；自测点 %d 条、质量测试点 %d 条%s'
             % (LEVEL_MAP[level][0], level, LEVEL_MAP[level][1], scope.replace(',', ' / '),
                len([x for x in _form('self_test_points').splitlines() if x.strip()]),
-               len([x for x in _form('qa_test_points').splitlines() if x.strip()])))
-        log_operation('demand_order', 'lock', '工单 %s 方案锁定 %s' % (row['no'] or order_id, level),
+               len([x for x in _form('qa_test_points').splitlines() if x.strip()]),
+               '；系统管理员代写方案' if admin_override else ''))
+        log_operation('demand_order', 'lock', '工单 %s 方案锁定 %s%s'
+                      % (row['no'] or order_id, level, '（管理员代写）' if admin_override else ''),
                       operator=_my_name())
         _wf_gate_consume(scheme_gate, True, '方案锁定 %s' % level)
         _wf('demand_order.scheme.locked', business_key=row['no'] or 'D%d' % order_id, title=row['title'],
@@ -2415,7 +2676,8 @@ def scheme(order_id):
                                          'priority': row['priority']})
         flash('方案已锁定为 %s' % LEVEL_MAP[level][0], 'success')
     else:
-        _tl(order_id, '修改方案', '方案内容更新（未锁定）')
+        _tl(order_id, '修改方案', '方案内容更新（未锁定）%s'
+            % ('；系统管理员代写方案' if admin_override else ''))
         flash('方案已保存（未锁定）', 'success')
     return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
 

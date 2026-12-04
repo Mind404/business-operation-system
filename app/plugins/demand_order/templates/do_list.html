@@ -7,7 +7,7 @@
   <div class="dq-head">
     <div>
       <h1>需求工单</h1>
-      <p>按工作队列处理，不再铺状态按钮墙。需求只做记录、评审、方案与验收标准、需求闭环确认；开发、测试、发布在对应插件。</p>
+      <p>按工作队列处理；顶部状态视图可直接筛选评审、方案、开发、测试和闭环节点。开发、测试、发布仍以 WBS 和部门测试的实时数据为准。</p>
     </div>
     <div class="dq-head-actions">
       <a class="do-btn ghost" href="{{ url_for('demand_order.export_csv') }}">导出 CSV</a>
@@ -27,8 +27,20 @@
     </div>
   </div>
 
+  <div class="dq-wf-bar">
+    <span class="dq-wf-title">状态视图</span>
+    {% for v in wf_views %}
+    <a class="dq-wf {{ 'on' if (filter_wf == v.key or (not filter_wf and v.key == 'all')) }}"
+       href="{{ url_for('demand_order.index', queue=queue, wf=('' if v.key == 'all' else v.key), q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}"
+       title="{{ v.hint }}">
+      <span>{{ v.label }}</span><b>{{ wf_counts[v.key] }}</b>
+    </a>
+    {% endfor %}
+  </div>
+
   <form class="dq-toolbar" method="get">
     <input type="hidden" name="queue" value="{{ queue }}">
+    <input type="hidden" name="wf" value="{{ filter_wf }}">
     <input class="dq-search" name="q" value="{{ q }}" placeholder="搜工单号 / 标题 / 客户 / 描述">
     <select class="dq-select" name="product" onchange="this.form.submit()">
       <option value="">全部产品</option>
@@ -56,7 +68,7 @@
     </select>
     <button class="do-btn" type="submit">搜索</button>
     <a class="dq-reset" href="{{ url_for('demand_order.index', queue=queue) }}">重置</a>
-    <span class="dq-count-label">本队列 <b>{{ total }}</b> 条</span>
+    <span class="dq-count-label">当前筛选 <b>{{ total }}</b> 条</span>
   </form>
 
   {% if rows %}
@@ -73,15 +85,16 @@
         <thead>
           <tr>
             <th style="width:10%">需求序号</th>
-            <th style="width:17%">需求名称</th>
-            <th style="width:9%">产品名称</th>
-            <th style="width:15%">需求内容</th>
+            <th style="width:15%">需求名称</th>
+            <th style="width:8%">产品名称</th>
+            <th style="width:14%">需求内容</th>
             <th style="width:9%">预计需求时间</th>
-            <th style="width:10%">需求单位/科室</th>
-            <th style="width:8%">需求联络人</th>
-            <th style="width:7%">需求是否采纳</th>
-            <th style="width:12%">版本响应情况</th>
-            <th style="width:7%">需求是否闭环</th>
+            <th style="width:9%">需求单位/科室</th>
+            <th style="width:7%">需求联络人</th>
+            <th style="width:6%">需求是否采纳</th>
+            <th style="width:11%">版本响应情况</th>
+            <th style="width:6%">需求是否闭环</th>
+            <th style="width:12%">当前卡点 / 责任人</th>
             <th style="width:13%">备注</th>
           </tr>
         </thead>
@@ -107,6 +120,11 @@
             {% if r['response_sub'] %}<small>{{ r['response_sub'] }}</small>{% endif %}
           </td>
           <td><span class="dq-tag {{ r['closed_kind'] }}">{{ r['closed_label'] }}</span></td>
+          <td>
+            <div class="dq-node n-{{ r['node_key'] }}">{{ r['node_label'] }}</div>
+            <div class="dq-node-owner">{{ r['node_owner'] or '—' }}</div>
+            <small>{{ r['node_role'] or r['node_action'] }}</small>
+          </td>
           <td><div class="dq-remark" title="{{ r['remark_text'] }}">{{ r['remark_text'] }}</div></td>
         </tr>
         {% endfor %}
@@ -118,15 +136,15 @@
   <div class="do-pager">
     <span>第 {{ page }} / {{ pages }} 页</span>
     {% if page > 1 %}
-    <a href="{{ url_for('demand_order.index', queue=queue, q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner, page=page-1) }}">上一页</a>
+    <a href="{{ url_for('demand_order.index', queue=queue, wf=filter_wf, q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner, page=page-1) }}">上一页</a>
     {% endif %}
     {% if page < pages %}
-    <a href="{{ url_for('demand_order.index', queue=queue, q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner, page=page+1) }}">下一页</a>
+    <a href="{{ url_for('demand_order.index', queue=queue, wf=filter_wf, q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner, page=page+1) }}">下一页</a>
     {% endif %}
   </div>
   {% else %}
   <div class="do-empty">
-    {% if queue == 'todo' %}当前没有需要你处理的工单。可以切到「我提交的」「进行中」或「全部」查看。{% else %}当前队列没有符合筛选条件的工单。{% endif %}
+    {% if filter_wf %}当前状态视图没有符合条件的工单，可点「全部」回到当前队列。{% elif queue == 'todo' %}当前没有需要你处理的工单。可以切到「我提交的」「进行中」或「全部」查看。{% else %}当前队列没有符合筛选条件的工单。{% endif %}
   </div>
   {% endif %}
 
@@ -137,9 +155,16 @@
     .dq-queue.on{background:#eff6ff;border-color:#93c5fd;color:#1d4ed8}
     .dq-queue.on b{color:#1d4ed8}
     .dq-queue-note{margin-left:auto;color:#64748b;font-size:12px;max-width:520px;text-align:right}
+    .dq-wf-bar{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:0 0 12px;padding:9px 11px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px}
+    .dq-wf-title{font-size:12px;font-weight:700;color:#475467;margin-right:2px;white-space:nowrap}
+    .dq-wf{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;border:1px solid #e2e8f0;background:#fff;color:#475467;text-decoration:none;font-size:12px;white-space:nowrap}
+    .dq-wf b{font-size:12px;color:#0f172a}
+    .dq-wf:hover{border-color:#bfdbfe;color:#1d4ed8}
+    .dq-wf.on{background:#1d4ed8;border-color:#1d4ed8;color:#fff}
+    .dq-wf.on b{color:#fff}
     .dq-mini-flag{display:inline-block;margin-top:4px;padding:1px 6px;border-radius:4px;background:#fff7ed;color:#c2410c;font-size:11px}
-    /* 11 列按业务表格铺开；窄屏保留全部列，用横向滚动而不是把列藏掉。 */
-    .dq-sheet{table-layout:fixed;min-width:1280px}
+    /* 12 列按业务表格铺开；窄屏保留全部列，用横向滚动而不是把列藏掉。 */
+    .dq-sheet{table-layout:fixed;min-width:1460px}
     .dq-sheet th,.dq-sheet td{border-right:1px solid #f1f4f9;padding-left:9px;padding-right:9px;overflow:hidden}
     .dq-sheet th:last-child,.dq-sheet td:last-child{border-right:none}
     .dq-sheet tbody tr{cursor:pointer}
@@ -162,11 +187,22 @@
     .dq-response.yes{color:#047857}
     .dq-response.wait{color:#c2410c}
     .dq-response.no{color:#98a2b3}
+    .dq-node{display:inline-flex;align-items:center;padding:2px 7px;border-radius:5px;background:#f1f5f9;color:#334155;font-size:11px;font-weight:700;line-height:1.5;white-space:nowrap}
+    .dq-node.n-reviewing{background:#eff6ff;color:#1d4ed8}
+    .dq-node.n-scheme{background:#f5f3ff;color:#6d28d9}
+    .dq-node.n-version{background:#f8fafc;color:#475467}
+    .dq-node.n-developing{background:#ecfdf5;color:#047857}
+    .dq-node.n-testing{background:#fff7ed;color:#c2410c}
+    .dq-node.n-confirm{background:#fefce8;color:#a16207}
+    .dq-node.n-closed{background:#f0fdf4;color:#15803d}
+    .dq-node.n-review_reject{background:#fef2f2;color:#b42318}
+    .dq-node.n-hold{background:#f1f5f9;color:#64748b}
+    .dq-node-owner{margin-top:4px;color:#101828;font-size:11.5px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
     .dq-remark{display:-webkit-box;max-width:100%;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:#667085;font-size:11.5px;line-height:1.45}
     @media(max-width:900px){
       .dq-queue-note{display:none}
       .dq-queue{flex:1;justify-content:center}
-      .dq-sheet{min-width:1280px}
+      .dq-sheet{min-width:1460px}
     }
   </style>
   <script>

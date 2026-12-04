@@ -89,7 +89,10 @@
     <div>产品<b>{{ row['product_code'] or '—' }}</b></div>
     <div>预计需求时间<b>{{ row['expected_date'] or '—' }}</b></div>
     <div>版本<b>{% if row['version_product'] %}{{ row['version_product'] }} · {% endif %}{{ row['version_no'] or '—' }}</b></div>
-    <div>评审结论<b>{% if row['review_result'] == 'passed' %}要做（通过）{% elif row['review_result'] == 'rejected' %}不做（关闭）{% else %}—{% endif %}</b></div>
+    <div>评审结论<b>{% if row['review_result'] in ('passed', '做') %}要做（通过）{% elif row['review_result'] in ('rejected', '不做') %}不做（关闭）{% else %}—{% endif %}</b></div>
+    <div>当前卡点<b>{{ current_node.label }} · {{ current_node.owner or '未指定' }}{% if current_node.role %}<span class="do-muted" style="font-weight:400">（{{ current_node.role }}）</span>{% endif %}</b>
+      <div class="do-muted" style="font-size:11px;font-weight:400;margin-top:2px">{{ current_node.action }}</div>
+    </div>
     {% if row['status'] == STATUS_CLOSED and row['close_source'] %}
     <div>关闭来源<b>{{ close_source_labels.get(row['close_source'], row['close_source']) }}</b></div>
     {% endif %}
@@ -201,6 +204,11 @@
       <p class="do-muted" style="margin:-4px 0 12px">先看上面完整需求，再由需求确认人判断是否要做、方案等级与优先级。评审通过后，指定方案与验收标准的负责人、参与人和输出时间。</p>
       <datalist id="userlist">{% for u in users %}<option value="{{ u.username }}">{{ u.display_name }}</option>{% endfor %}</datalist>
       {% if can_review %}
+      {% if admin_override_review %}
+      <div class="do-attention" style="border-color:#bfdbfe;background:#eff6ff;margin-bottom:12px">
+        <div><b>管理员代评审</b><p>你当前不是这条需求的需求确认人。系统管理员可以代为评审，但本次操作会写入时间线和操作日志，记录原确认人及操作时间。</p></div>
+      </div>
+      {% endif %}
       <form id="reviewForm" method="post" action="{{ url_for('demand_order.review', order_id=row['id']) }}">
         <div class="do-grid">
           <div class="do-field">
@@ -266,7 +274,7 @@
         <div class="do-field"><label class="do-label">参与人</label><div class="do-readonly">{{ row['scheme_participants'] or '—' }}</div></div>
         <div class="do-field"><label class="do-label">方案输出时间</label><div class="do-readonly">{{ row['scheme_output_date'] or '评审通过时指定' }}</div></div>
       </div>
-      <p class="do-muted" style="margin:10px 0 0">{% if review_blocked_reason %}{{ review_blocked_reason }}，请转交给其他人继续评审。{% else %}当前由 {{ reviewer_label }} 评审。转交后原确认人和管理员只读，不再显示评审按钮。{% endif %}</p>
+      <p class="do-muted" style="margin:10px 0 0">{% if review_blocked_reason %}{{ review_blocked_reason }}，请转交给其他人继续评审。{% else %}当前由 {{ reviewer_label }} 评审；如需更换确认人请先转交。系统管理员保留代评审权限，代评审会留操作记录。{% endif %}</p>
       {% endif %}
       {% if can_transfer %}
       <div style="margin-top:14px;padding:12px 14px;border:1px dashed #cbd5e1;border-radius:10px;background:#f8fafc">
