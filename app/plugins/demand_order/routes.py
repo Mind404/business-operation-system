@@ -467,6 +467,17 @@ def _same_user(a, b):
     return _display_name(a) == b or _display_name(b) == a
 
 
+def _known_username(name):
+    """把账号或显示名归一成真实账号；查不到返回空串。"""
+    name = (name or '').strip()
+    if not name:
+        return ''
+    for u in _users():
+        if _same_user(name, u['username']) or _same_user(name, u['display_name']):
+            return u['username']
+    return ''
+
+
 def _can_edit(row):
     """编辑权：创建人、需求确认人、方案负责人、开发负责人、管理员；关闭后只有管理员能改。"""
     if not row:
@@ -505,6 +516,8 @@ def _can_view(row):
 def _can_review(row):
     """只有当前需求确认人能评审；转交后原确认人（含管理员）立即只读。
 
+    提出人/登记人不能评审自己的需求；管理员也不是默认评审人，
+    需要先通过「转交需求确认人」把工单交给其他确认人。
     仅当历史数据完全没有确认人时，管理员才做一次兜底，避免老单无人可处理。
     """
     me = _me()
@@ -516,6 +529,25 @@ def _can_review(row):
     return _is_admin()
 
 
+def _can_transfer(row):
+    """待评审工单的转交权：当前确认人或管理员；提出人自审时也可主动转出。"""
+    if not row or row['status'] != STATUS_NEW:
+        return False
+    if _is_admin():
+        return True
+    current = (row['confirmer'] or row['owner'] or '').strip()
+    return bool(current) and _same_user(_me(), current)
+
+
+def _can_basic_edit(row):
+    """需求定义编辑权：有编辑权且工单仍在评审/方案阶段；进入交付后仅管理员可改。"""
+    if not _can_edit(row):
+        return False
+    if _is_admin():
+        return True
+    return row['status'] in (STATUS_NEW, '待方案', '方案已定')
+
+
 def _in_people(me, text):
     """判断当前用户是否在逗号/顿号分隔的参与人清单里。"""
     for name in re.split(r'[，,、;；]', text or ''):
@@ -524,10 +556,8 @@ def _in_people(me, text):
     return False
 
 
-def _can_scheme_edit(row):
-    """方案与验收标准只归评审指定的负责人/参与人；指定后管理员也退为只读。"""
-    if row['status'] == STATUS_CLOSED:
-        return False
+def _can_scheme_role(row):
+    """方案责任人的身份权限（不含工单状态判断）。"""
     me = _me()
     if _same_user(me, row['scheme_owner']) or _in_people(me, row['scheme_participants']):
         return True
@@ -535,6 +565,37 @@ def _can_scheme_edit(row):
     if not (row['scheme_owner'] or '').strip():
         return _is_admin() or _can_edit(row)
     return False
+
+
+def _can_scheme_edit(row):
+    """方案与验收标准只归评审指定的负责人/参与人，且只在待方案/方案已定阶段可写。
+
+    评审指定责任人后管理员也退为只读；正文、附件上传/删除使用同一口径。
+    """
+    if row['status'] == STATUS_CLOSED:
+        return False
+    if row['status'] not in ('待方案', '方案已定') and not _is_admin():
+        return False
+    return _can_scheme_role(row)
+
+
+def _todo_action_for(row):
+    """列表「待我处理」与工作台待办共用的唯一动作口径。"""
+    status = row['status'] or ''
+    if status == STATUS_NEW:
+        if _can_review(row):
+            return '评审'
+        if _can_transfer(row):
+            return '转交需求确认人'
+        return ''
+    if status in ('待方案', '方案已定'):
+        return '写方案与验收标准' if _can_scheme_edit(row) else ''
+    if status == '待验收确认':
+        return '需求闭环确认' if _can_loop_confirm(row) else ''
+    if status == '验收通过' and not (row['version_no'] or '').strip():
+        if _is_admin() or _same_user(_me(), row['owner']):
+            return '无版本闭环关闭'
+    return ''
 
 
 def _tl(order_id, action, detail='', operator=None, db=None):
@@ -1421,18 +1482,13 @@ def index():
     def queue_clause(key):
         """五个队列互斥口径；待我处理按当前用户能做的动作判断。"""
         if key == 'todo':
-            if _is_admin():
-                return "status IN ('待评审','待方案','方案已定','待验收确认')", []
-            if not me_aliases:
+            # 与工作台待办共用 _todo_action_for，避免列表/工作台/接口三套接收人口径。
+            todo_rows = db.execute('SELECT * FROM %s WHERE status NOT IN (?, ?)' % _t(L_ORDERS),
+                                   (STATUS_CLOSED, '已发布')).fetchall()
+            todo_ids = [r['id'] for r in todo_rows if _todo_action_for(r)]
+            if not todo_ids:
                 return '1=0', []
-            parts = [
-                "(status='待评审' AND owner IN (%s))" % alias_marks,
-                "(status IN ('待方案','方案已定') AND (owner IN (%s) OR created_by IN (%s) OR dev_owner IN (%s)))"
-                % (alias_marks, alias_marks, alias_marks),
-                "(status='待验收确认' AND proposer IN (%s))" % alias_marks,
-            ]
-            args = list(me_aliases) * 5
-            return '(' + ' OR '.join(parts) + ')', args
+            return ('id IN (%s)' % ','.join('?' * len(todo_ids))), todo_ids
         if key == 'submitted':
             if not me_aliases:
                 return '1=0', []
@@ -1556,7 +1612,23 @@ def new():
                                    products=_product_options(), users=_users(), LEVELS=LEVELS)
         priority = _form('priority', '中')
         mode = _form('review_mode') or ('紧急需求' if priority == '紧急' else '普通需求')
-        confirmer = _form('confirmer') or _form('owner') or _my_name()
+        proposer = _form('proposer') or _my_name()
+        confirmer = _known_username(_form('confirmer'))
+        if not _form('confirmer'):
+            flash('必须指定需求确认人，不能默认由登记人自己确认', 'error')
+            return render_template('do_form.html', row=None, SOURCES=SOURCES, PRIORITIES=PRIORITIES,
+                                   DEMAND_TYPES=DEMAND_TYPES, REVIEW_MODES=REVIEW_MODES, data=request.form,
+                                   products=_product_options(), users=_users(), LEVELS=LEVELS)
+        if not confirmer:
+            flash('需求确认人不在人员档案中，请从下拉名单选择', 'error')
+            return render_template('do_form.html', row=None, SOURCES=SOURCES, PRIORITIES=PRIORITIES,
+                                   DEMAND_TYPES=DEMAND_TYPES, REVIEW_MODES=REVIEW_MODES, data=request.form,
+                                   products=_product_options(), users=_users(), LEVELS=LEVELS)
+        if _same_user(confirmer, proposer) or _same_user(confirmer, _me()):
+            flash('需求确认人不能是提出人/登记人本人（禁止自审），请指定其他人', 'error')
+            return render_template('do_form.html', row=None, SOURCES=SOURCES, PRIORITIES=PRIORITIES,
+                                   DEMAND_TYPES=DEMAND_TYPES, REVIEW_MODES=REVIEW_MODES, data=request.form,
+                                   products=_product_options(), users=_users(), LEVELS=LEVELS)
         db = get_db()
         cur = db.execute(
             'INSERT INTO %s (title, source, source_ref, product_code, customer_name, contact_name, demand_type, priority, '
@@ -1566,7 +1638,7 @@ def new():
             'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % _t(L_ORDERS),
             (title, _form('source'), _form('source_ref'), _form('product_code'), _form('customer_name'),
              _form('contact_name'), _form('demand_type'), priority, _form('description'),
-             _form('acceptance'), _form('remark'), _form('proposer') or _my_name(),
+             _form('acceptance'), _form('remark'), proposer,
              _form('raised_at', _today()), _form('expected_date'), mode, confirmer, '', '', '', '',
              _form('lead_group'), _form('dev_group'), _form('complete_date'), '',
              _form('level'), _form('level_source', '登记时初判'), STATUS_NEW, _me(), _now(), _now()))
@@ -1902,9 +1974,17 @@ def detail(order_id):
     timeline = _timeline(order_id)
     loop = _loop_info(row) if tab == 'confirm' else None
     can_loop = _can_loop_confirm(row)
+    can_edit_role = _can_edit(row)
+    can_edit_basic = _can_basic_edit(row)
+    scheme_role_ok = _can_scheme_role(row)
+    scheme_editable = _can_scheme_edit(row)
     return render_template('do_detail.html', row=row, tab=tab, default_tab=default_tab, scheme=scheme,
-                           timeline=timeline, can_edit=_can_edit(row), can_review=_can_review(row),
-                           can_scheme_edit=_can_scheme_edit(row), scheme_files=_scheme_files(order_id),
+                           timeline=timeline, can_edit=can_edit_basic, can_edit_role=can_edit_role,
+                           edit_status_locked=bool(can_edit_role and not can_edit_basic),
+                           can_review=_can_review(row), can_transfer=_can_transfer(row),
+                           can_scheme_edit=scheme_editable,
+                           scheme_status_locked=bool(scheme_role_ok and not scheme_editable),
+                           scheme_files=_scheme_files(order_id),
                            confirmer_logs=[t for t in timeline if t['action'] == '转交需求确认人'],
                            next_action=NEXT_ACTION.get(row['status']), ADVANCE=ADVANCE,
                            LEVELS=LEVELS, LEVEL_MAP=LEVEL_MAP, PRIORITIES=PRIORITIES,
@@ -1922,7 +2002,8 @@ def detail(order_id):
                            close_source_labels=CLOSE_SOURCE_LABELS,
                            loop=loop, can_loop=can_loop,
                            urge_logs=[t for t in timeline if t['action'] == '催办'],
-                           can_close=(not (row['version_no'] or '').strip()
+                           can_close=(row['status'] not in (STATUS_CLOSED, '已发布')
+                                       and not (row['version_no'] or '').strip()
                                        and (_is_admin() or _same_user(_me(), row['owner']))))
 
 
@@ -1992,13 +2073,19 @@ def transfer_confirmer(order_id):
     if not (_is_admin() or (_same_user(_me(), current))):
         flash('只有当前需求确认人或管理员可以转交', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id))
-    new_confirmer = _form('new_confirmer')
+    new_confirmer = _known_username(_form('new_confirmer'))
     note = _form('transfer_note')
-    if not new_confirmer:
+    if not _form('new_confirmer'):
         flash('请填写转交后的需求确认人', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='overview'))
+    if not new_confirmer:
+        flash('转交对象不在人员档案中，请从下拉名单选择', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='overview'))
     if _same_user(new_confirmer, current):
         flash('转交对象不能是当前确认人', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='overview'))
+    if _same_user(new_confirmer, row['proposer']) or _same_user(new_confirmer, row['created_by']):
+        flash('提出人/登记人不能担任需求确认人（禁止自审），请选择其他人', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='overview'))
     db = get_db()
     db.execute('UPDATE %s SET confirmer=?, updated_at=? WHERE id=?' % _t(L_ORDERS),
@@ -2019,7 +2106,10 @@ def review(order_id):
     _ensure_tables()
     row = _get(order_id)
     if not _can_review(row):
-        flash('只有需求确认人或管理员可以评审这张需求', 'error')
+        if _same_user(_me(), row['proposer']) or _same_user(_me(), row['created_by']):
+            flash('提出人/登记人不能评审自己的需求，请先转交给其他确认人', 'error')
+        else:
+            flash('只有当前需求确认人可以评审这张需求；如需更换确认人，请先转交', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id))
     if row['status'] != STATUS_NEW:
         flash('只有「待评审」的需求可以评审，当前状态：%s' % row['status'], 'error')
@@ -2145,7 +2235,7 @@ def scheme_upload(order_id):
     _ensure_tables()
     row = _get(order_id)
     if not _can_scheme_edit(row):
-        flash('只有方案负责人、参与人或管理员可以上传方案附件', 'error')
+        flash('当前工单状态或账号权限不允许上传方案附件（仅待方案/方案已定阶段，方案负责人/参与人可写）', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
     field = _form('field')
     if field not in SCHEME_FILE_FIELDS:
@@ -2204,7 +2294,7 @@ def scheme_file_delete(order_id, file_id):
     _ensure_tables()
     row = _get(order_id)
     if not _can_scheme_edit(row):
-        flash('只有方案负责人、参与人或管理员可以删除方案附件', 'error')
+        flash('当前工单状态或账号权限不允许删除方案附件（仅待方案/方案已定阶段，方案负责人/参与人可写）', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
     db = get_db()
     f = db.execute('SELECT * FROM %s WHERE id=? AND order_id=?' % _t(L_FILES), (file_id, order_id)).fetchone()
@@ -2331,8 +2421,8 @@ def close(order_id):
     if not (_is_admin() or _same_user(_me(), row['owner'])):
         flash('只有牵头人或管理员可以关闭工单', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id))
-    if row['status'] == STATUS_CLOSED:
-        flash('工单已关闭', 'error')
+    if row['status'] in (STATUS_CLOSED, '已发布'):
+        flash('工单已闭环，不能重复关闭', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id))
     version_no = (row['version_no'] or '').strip()
     if version_no:
@@ -2980,7 +3070,7 @@ def export_csv():
 
 # ---------------------------------------------------------------- 工作台待办契约
 def my_todos(db, username):
-    """待我处理的需求工单：待评审、待写方案、待需求闭环确认。"""
+    """待我处理的需求工单：与列表 todo 队列共用 _todo_action_for 口径。"""
     u = (username or '').strip()
     if not u:
         return []
@@ -2990,28 +3080,15 @@ def my_todos(db, username):
         from plugin_system import get_plugin_db
         _db = get_plugin_db(PID) or db
         _ensure_tables()
-        rows = _db.execute('SELECT * FROM %s WHERE status NOT IN (?, ?) ORDER BY id DESC LIMIT 60'
+        rows = _db.execute('SELECT * FROM %s WHERE status NOT IN (?, ?) ORDER BY id DESC'
                            % _t(L_ORDERS), (STATUS_CLOSED, '已发布')).fetchall()
     except Exception:
         return []
-    me_alias = {u, _display_name(u)}
     todos = []
     for r in rows:
         status = r['status'] or ''
-        who = ''
-        if status == STATUS_NEW:
-            if not any(x in me_alias for x in (r['owner'], r['created_by'])):
-                continue
-            who = '评审'
-        elif status == '待方案':
-            if not any(x in me_alias for x in (r['owner'], r['created_by'])):
-                continue
-            who = '写方案与验收标准'
-        elif status == '待验收确认':
-            if not any(x in me_alias for x in (r['owner'], r['proposer'], r['created_by'])):
-                continue
-            who = '需求闭环确认'
-        else:
+        who = _todo_action_for(r)
+        if not who:
             continue
         due = (r['complete_date'] or r['expected_date'] or '')
         days = None
@@ -3036,7 +3113,8 @@ def my_todos(db, username):
             'level': level,
             'url': '/demand_orders/%d?tab=%s' % (
                 r['id'],
-                'overview' if status == STATUS_NEW else ('scheme' if status == '待方案' else 'confirm')),
+                'overview' if status == STATUS_NEW else
+                ('scheme' if status in ('待方案', '方案已定') else 'confirm')),
         })
     order = {'overdue': 0, 'soon': 1, 'near': 2, 'later': 3, 'none': 4}
     todos.sort(key=lambda x: (order.get(x['level'], 9), x['days_left'] if x['days_left'] is not None else 9999))
