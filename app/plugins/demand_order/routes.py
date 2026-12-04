@@ -1976,6 +1976,12 @@ def scheme(order_id):
     if lock and not _form('dev_plan'):
         flash('锁定方案前必须填写实现方案', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+    if lock and not _form('self_test_points'):
+        flash('锁定方案前必须填写开发自测点', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+    if lock and not _form('qa_test_points'):
+        flash('锁定方案前必须填写测试要点', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
     if lock and not (_form('acceptance') or row['acceptance'] or '').strip():
         flash('锁定方案前必须写清验收标准（需求人按这个标准确认）', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
