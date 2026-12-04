@@ -9,7 +9,7 @@ manifest = {
     'icon': '📋',
     'group': '业务插件',
     'core': False,
-    'version': '17.1.4.0',
+    'version': '17.1.5.0',
     'description': '共享信息列表：用 Univer 表格承载跨部门共享信息、清单和轻量台账（公式/样式/合并单元格/筛选/多工作表），快照落库、版本轮询同步、乐观锁防覆盖',
     'endpoint': 'univer_sheet.index',
     'url_prefix': '/univer',

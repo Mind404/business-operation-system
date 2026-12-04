@@ -1643,7 +1643,6 @@ def detail(order_id):
                            STATUS_CLOSED=STATUS_CLOSED, STATUS_HOLD=STATUS_HOLD,
                            STATUS_LABELS=STATUS_LABELS, today=_today(),
                            transfer=_transfer_of(order_id), qt_base=QT_BASE_URL, test_info=_test_info(order_id),
-                           wbs_tasks=_wbs_task_list(row), wbs_projects=_wbs_project_list(),
                            can_accept=can_accept, steps=_step_records(order_id), pending_step=pending,
                            step_status_labels=STEP_STATUS_LABELS, step_action_labels=STEP_ACTION_LABELS,
                            step_payload_labels=STEP_PAYLOAD_LABELS,
