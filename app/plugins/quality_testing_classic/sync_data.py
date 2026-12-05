@@ -73,13 +73,15 @@ def _user_id(con, name, default):
 
 
 def _clear_classic(con):
+    # 只清理由 pull 重建的业务表；report_drafts/campaign_reports/release_notes/
+    # defect_deletions/app_settings 在当前原生库没有对应字段，保留避免同步丢数据。
     tables = [
         "execution_attachments", "case_reviewers", "case_review_logs",
         "iteration_case_exclusions", "iteration_cases", "iteration_requirements",
-        "test_executions", "transfer_orders", "test_reports", "report_drafts",
-        "defects", "defect_deletions", "release_artifacts", "campaign_reports",
-        "release_note_drafts", "release_notes", "test_cases", "test_points",
-        "requirement_items", "rounds", "campaigns", "feedbacks", "app_settings",
+        "test_executions", "transfer_orders", "test_reports",
+        "defects", "release_artifacts",
+        "test_cases", "test_points", "requirement_items", "rounds", "campaigns",
+        "feedbacks",
     ]
     for t in tables:
         try:
@@ -134,7 +136,8 @@ def pull_from_current():
                 "owner_id,status,created_by,created_at,archived_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
                 (r["id"], r["name"], r["description"] or "", r["target_version"] or "",
                  r["plan_release_date"] or "", _user_id(oc, r["owner"], admin),
-                 r["status"] or "active", admin, r["created_at"] or _now(), r["archived_at"]))
+                 r["status"] or "active", _user_id(oc, r["created_by"], admin),
+                 r["created_at"] or _now(), r["archived_at"]))
         stats["campaigns"] = len(camps)
 
         rounds = cc.execute("SELECT * FROM qt_rounds ORDER BY id").fetchall()
@@ -142,7 +145,8 @@ def pull_from_current():
             oc.execute(
                 "INSERT INTO rounds(id,name,description,created_by,created_at,campaign_id,"
                 "iteration_no,version_no,is_release,start_date,end_date) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                (r["id"], r["name"], r["description"] or "", admin, r["created_at"] or _now(),
+                (r["id"], r["name"], r["description"] or "",
+                 _user_id(oc, r["created_by"], admin), r["created_at"] or _now(),
                  r["campaign_id"], r["iteration_no"] or 0, r["version_no"] or "",
                  1 if r["is_release"] else 0, r["start_date"] or "", r["end_date"] or ""))
         stats["rounds"] = len(rounds)
@@ -270,14 +274,28 @@ def pull_from_current():
 
         notes = cc.execute("SELECT * FROM qt_release_note_drafts ORDER BY id").fetchall()
         for r in notes:
-            oc.execute(
-                "INSERT INTO release_note_drafts(id,campaign_id,version_type,release_scope,overview,"
-                "optimizations,incompatibles,known_issues,upgrade_notes,acquire_info,support_info,"
-                "updated_by,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (r["id"], r["campaign_id"], r["version_type"] or "正式版",
-                 r["release_scope"] or "", r["overview"] or "", "", r["incompatibles"] or "",
-                 "", r["upgrade_notes"] or "", "", r["support_info"] or "", admin,
-                 r["updated_at"] or _now()))
+            # 经典版还有 optimizations/known_issues/acquire_info 三个原生库没有的字段，
+            # 按 campaign 更新共享字段，保留经典版已有内容，避免同步覆盖丢字。
+            old = oc.execute("SELECT id FROM release_note_drafts WHERE campaign_id=? "
+                             "ORDER BY id LIMIT 1", (r["campaign_id"],)).fetchone()
+            if old:
+                oc.execute(
+                    "UPDATE release_note_drafts SET version_type=?,release_scope=?,overview=?,"
+                    "incompatibles=?,upgrade_notes=?,support_info=?,updated_by=?,updated_at=? "
+                    "WHERE id=?",
+                    (r["version_type"] or "正式版", r["release_scope"] or "",
+                     r["overview"] or "", r["incompatibles"] or "",
+                     r["upgrade_notes"] or "", r["support_info"] or "", admin,
+                     r["updated_at"] or _now(), old["id"]))
+            else:
+                oc.execute(
+                    "INSERT INTO release_note_drafts(campaign_id,version_type,release_scope,overview,"
+                    "optimizations,incompatibles,known_issues,upgrade_notes,acquire_info,support_info,"
+                    "updated_by,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (r["campaign_id"], r["version_type"] or "正式版",
+                     r["release_scope"] or "", r["overview"] or "", "",
+                     r["incompatibles"] or "", "", r["upgrade_notes"] or "", "",
+                     r["support_info"] or "", admin, r["updated_at"] or _now()))
         stats["release_note_drafts"] = len(notes)
 
         fbs = cc.execute("SELECT * FROM qt_feedbacks ORDER BY id").fetchall()
@@ -286,8 +304,10 @@ def pull_from_current():
                 "INSERT INTO feedbacks(id,category,content,page_path,contact,status,reply,"
                 "created_by,replied_by,replied_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 (r["id"], r["category"] or "使用问题", r["content"] or "", r["page_path"] or "",
-                 r["contact"] or "", r["status"] or "待处理", r["reply"] or "", admin,
-                 admin if r["replied_by"] else None, r["replied_at"], r["created_at"] or _now()))
+                 r["contact"] or "", r["status"] or "待处理", r["reply"] or "",
+                 _user_id(oc, r["created_by"], admin),
+                 _user_id(oc, r["replied_by"], admin) if r["replied_by"] else None,
+                 r["replied_at"], r["created_at"] or _now()))
         stats["feedbacks"] = len(fbs)
 
         # 用例会签 / 评审流水：当前按姓名存，经典版按 user_id 存
@@ -548,6 +568,10 @@ def push_to_current():
         except Exception as e:
             stats["contract_warning"] = f"业务数据已同步，但批次投影重建失败：{e}"
 
+        stats["dt_batches"] = _one(cc, "SELECT COUNT(*) FROM dt_batches") or 0
+        stats["dt_items"] = _one(cc, "SELECT COUNT(*) FROM dt_items") or 0
+        stats["reports"] = _one(cc, "SELECT COUNT(*) FROM qt_reports") or 0
+        stats["transfers"] = _one(cc, "SELECT COUNT(*) FROM qt_transfers") or 0
         stats["campaigns"] = len(camps)
         return stats
     finally:

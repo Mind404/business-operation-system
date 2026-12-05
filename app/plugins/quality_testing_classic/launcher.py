@@ -7,6 +7,7 @@
 import atexit
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -31,6 +32,7 @@ RUNTIME_PATH = RUNTIME_DIR / "classic-runtime.json"
 
 _lock = threading.Lock()
 _proc = None
+_pid = None
 _port = None
 
 
@@ -42,22 +44,28 @@ def _port_open(port: int) -> bool:
         return False
 
 
-def _is_classic(port: int) -> bool:
-    """确认端口上跑的是本经典版、且用的是本平台库，避免误用其他服务/其他副本。"""
+def _classic_info(port: int):
+    """返回本经典版实例信息；端口不是本平台库的经典版时返回 None。"""
     try:
         with urllib.request.urlopen(
                 f"http://{settings.HOST}:{port}/api/health", timeout=1.5) as r:
             info = json.loads(r.read(4096).decode("utf-8", "ignore"))
-        return (info.get("app") == "quality_testing_classic"
+        if (info.get("app") == "quality_testing_classic"
                 and os.path.abspath(str(info.get("db") or ""))
-                == os.path.abspath(str(DB_PATH)))
+                == os.path.abspath(str(DB_PATH))):
+            return info
     except Exception:
-        return False
+        pass
+    return None
+
+
+def _is_classic(port: int) -> bool:
+    return _classic_info(port) is not None
 
 
 def _remember(port: int):
     try:
-        RUNTIME_PATH.write_text(json.dumps({"port": port, "pid": _proc.pid if _proc else 0}),
+        RUNTIME_PATH.write_text(json.dumps({"port": port, "pid": _pid or 0}),
                                 encoding="utf-8")
     except Exception:
         pass
@@ -90,7 +98,7 @@ def _log_tail(lines: int = 12) -> str:
 
 def ensure_started(timeout: float = 25.0) -> int:
     """返回可用端口；已在运行则直接复用。"""
-    global _proc, _port
+    global _proc, _pid, _port
     with _lock:
         # 平台热重载/重启后子进程可能还在：只复用确认是本经典版的端口
         if _port and _port_open(_port) and _is_classic(_port):
@@ -98,8 +106,12 @@ def ensure_started(timeout: float = 25.0) -> int:
         try:
             saved = json.loads(RUNTIME_PATH.read_text(encoding="utf-8"))
             saved_port = int(saved.get("port") or 0)
-            if saved_port and _port_open(saved_port) and _is_classic(saved_port):
+            info = _classic_info(saved_port) if saved_port else None
+            # pid 必须与端口上实例自报的一致，避免杀掉被系统复用的旧 pid
+            if info and int(info.get("pid") or 0) == int(saved.get("pid") or 0):
                 _port = saved_port
+                _pid = int(info.get("pid") or 0)
+                _proc = None
                 return saved_port
         except Exception:
             pass
@@ -122,6 +134,7 @@ def ensure_started(timeout: float = 25.0) -> int:
         if os.name == "nt":
             kwargs["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
         _proc = subprocess.Popen(cmd, **kwargs)
+        _pid = _proc.pid
         _port = port
         _remember(port)
         deadline = time.time() + timeout
@@ -139,8 +152,9 @@ def current_port():
 
 
 def stop():
-    global _proc, _port
+    global _proc, _pid, _port
     with _lock:
+        port = _port
         if _proc and _proc.poll() is None:
             try:
                 _proc.terminate()
@@ -150,7 +164,17 @@ def stop():
                     _proc.kill()
                 except Exception:
                     pass
+        elif _pid:
+            # 平台重启后复用的子进程没有 Popen 句柄，按自报 pid 结束，防止重复拉进程/双写
+            try:
+                os.kill(_pid, signal.SIGTERM)
+            except Exception:
+                pass
+            deadline = time.time() + 5
+            while time.time() < deadline and port and _port_open(port):
+                time.sleep(0.2)
         _proc = None
+        _pid = None
         _port = None
         try:
             RUNTIME_PATH.unlink()

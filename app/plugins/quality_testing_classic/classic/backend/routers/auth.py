@@ -35,12 +35,20 @@ def platform_sso(data: PlatformSsoIn, x_platform_key: str = Header(""),
     if not username:
         raise HTTPException(status_code=400, detail="用户名不能为空")
     user = db.query(User).filter(User.username == username).first()
+    mapped_role = PLATFORM_ROLE_MAP.get(data.role, "user")
     if user is None:
         user = User(username=username,
                     display_name=data.display_name.strip() or username,
                     password_hash=hash_password(secrets.token_hex(16)),
-                    role=PLATFORM_ROLE_MAP.get(data.role, "user"), active=True)
+                    role=mapped_role, active=True)
         db.add(user)
+        db.commit()
+        db.refresh(user)
+    else:
+        # 平台是账号与权限的唯一来源：老库同名账号不能凭历史角色越权
+        user.display_name = data.display_name.strip() or user.display_name or username
+        user.role = mapped_role
+        user.active = True
         db.commit()
         db.refresh(user)
     if not user.active:

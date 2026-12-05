@@ -63,7 +63,7 @@ def startup():
 def health():
     """运行实例标识：平台启动器用它确认端口上是不是同一个库的经典版。"""
     return {"app": "quality_testing_classic",
-            "db": os.path.abspath(DB_PATH)}
+            "db": os.path.abspath(DB_PATH), "pid": os.getpid()}
 
 
 # 生产模式：托管前端构建产物 dist（先于 404 兜底注册）
