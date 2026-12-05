@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
-from database import init_db
+from database import init_db, DB_PATH
 from routers import (auth, rounds, analytics, campaigns, quality,
                      templates, feedback, whitepaper, user_lookup)
 
@@ -57,6 +57,13 @@ class NoCacheStaticFiles(StaticFiles):
 @app.on_event("startup")
 def startup():
     init_db()
+
+
+@app.get("/api/health")
+def health():
+    """运行实例标识：平台启动器用它确认端口上是不是同一个库的经典版。"""
+    return {"app": "quality_testing_classic",
+            "db": os.path.abspath(DB_PATH)}
 
 
 # 生产模式：托管前端构建产物 dist（先于 404 兜底注册）

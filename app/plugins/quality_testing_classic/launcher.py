@@ -43,11 +43,14 @@ def _port_open(port: int) -> bool:
 
 
 def _is_classic(port: int) -> bool:
-    """确认端口上跑的是本经典版，避免误用其他服务。"""
+    """确认端口上跑的是本经典版、且用的是本平台库，避免误用其他服务/其他副本。"""
     try:
-        with urllib.request.urlopen(f"http://{settings.HOST}:{port}/", timeout=1.2) as r:
-            head = r.read(4096).decode("utf-8", "ignore")
-        return "版本测试系统" in head or "/assets/" in head
+        with urllib.request.urlopen(
+                f"http://{settings.HOST}:{port}/api/health", timeout=1.5) as r:
+            info = json.loads(r.read(4096).decode("utf-8", "ignore"))
+        return (info.get("app") == "quality_testing_classic"
+                and os.path.abspath(str(info.get("db") or ""))
+                == os.path.abspath(str(DB_PATH)))
     except Exception:
         return False
 
