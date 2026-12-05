@@ -125,9 +125,10 @@ def ensure_started(timeout: float = 25.0) -> int:
         env["QT_CLASSIC_UPLOAD_DIR"] = str(UPLOAD_DIR)
         env["PYTHONPATH"] = _pythonpath()
         env["PYTHONUNBUFFERED"] = "1"
-        cmd = [sys.executable, "-m", "uvicorn", "main:app",
-               "--host", settings.HOST, "--port", str(port),
-               "--log-level", "warning"]
+        # 便携包是 embeddable Python（isolated 模式），-m uvicorn 不会读取
+        # PYTHONPATH；统一走 run_server.py，由它显式注入 vendor 后再启动。
+        cmd = [sys.executable, str(BACKEND_DIR / "run_server.py"),
+               "--host", settings.HOST, "--port", str(port)]
         log = open(LOG_PATH, "a", encoding="utf-8", buffering=1)
         kwargs = {"cwd": str(BACKEND_DIR), "env": env,
                   "stdout": log, "stderr": subprocess.STDOUT}
