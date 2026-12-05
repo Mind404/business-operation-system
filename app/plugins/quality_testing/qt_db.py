@@ -184,6 +184,7 @@ TABLES = [
         basic_features TEXT DEFAULT '',
         basic_feature_req_ids TEXT DEFAULT '',
         focus_points TEXT DEFAULT '',
+        sections_json TEXT DEFAULT '',
         updated_by TEXT DEFAULT '',
         updated_at TEXT)'''),
     ('qt_reports', '''CREATE TABLE IF NOT EXISTS qt_reports (
@@ -222,6 +223,43 @@ TABLES = [
         exec_id INTEGER PRIMARY KEY,
         created_by TEXT DEFAULT '',
         created_at TEXT)'''),
+    ('qt_defect_mute_rules', '''CREATE TABLE IF NOT EXISTS qt_defect_mute_rules (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        campaign_id INTEGER NOT NULL,
+        description TEXT NOT NULL,
+        round_id INTEGER DEFAULT 0,
+        created_by TEXT DEFAULT '',
+        created_at TEXT,
+        UNIQUE(campaign_id, description))'''),
+    ('qt_campaign_reports', '''CREATE TABLE IF NOT EXISTS qt_campaign_reports (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        campaign_id INTEGER NOT NULL,
+        title TEXT DEFAULT '',
+        file_name TEXT DEFAULT '',
+        stored_name TEXT DEFAULT '',
+        artifact_id INTEGER DEFAULT 0,
+        size INTEGER DEFAULT 0,
+        generated_by TEXT DEFAULT '',
+        generated_at TEXT)'''),
+    ('qt_release_notes', '''CREATE TABLE IF NOT EXISTS qt_release_notes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        campaign_id INTEGER NOT NULL,
+        title TEXT DEFAULT '',
+        file_name TEXT DEFAULT '',
+        stored_name TEXT DEFAULT '',
+        artifact_id INTEGER DEFAULT 0,
+        size INTEGER DEFAULT 0,
+        generated_by TEXT DEFAULT '',
+        generated_at TEXT)'''),
+    ('qt_legacy_map', '''CREATE TABLE IF NOT EXISTS qt_legacy_map (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source_db TEXT DEFAULT '',
+        source_table TEXT DEFAULT '',
+        legacy_id TEXT DEFAULT '',
+        target_table TEXT DEFAULT '',
+        target_id INTEGER DEFAULT 0,
+        created_at TEXT,
+        UNIQUE(source_db, source_table, legacy_id))'''),
     ('qt_members', '''CREATE TABLE IF NOT EXISTS qt_members (
         username TEXT PRIMARY KEY,
         display_name TEXT DEFAULT '',
@@ -360,7 +398,10 @@ def ensure():
             ('idx_dt_items_batch', 'dt_items', 'batch_id'),
             ('idx_dt_batches_round', 'dt_batches', 'round_id'),
             ('idx_qt_artifacts_camp', 'qt_artifacts', 'campaign_id, round_id'),
-            ('idx_qt_feedbacks_status', 'qt_feedbacks', 'status, campaign_id')):
+            ('idx_qt_feedbacks_status', 'qt_feedbacks', 'status, campaign_id'),
+            ('idx_qt_campaign_reports', 'qt_campaign_reports', 'campaign_id'),
+            ('idx_qt_release_notes', 'qt_release_notes', 'campaign_id'),
+            ('idx_qt_legacy_map', 'qt_legacy_map', 'source_db, source_table, legacy_id')):
         try:
             con.execute('CREATE INDEX IF NOT EXISTS %s ON %s(%s)' % (name, _T[table], cols))
         except Exception:
@@ -381,6 +422,12 @@ def ensure():
                 con.execute('ALTER TABLE %s ADD COLUMN %s %s' % (_T['qt_rounds'], name, ddl))
             except Exception:
                 pass
+    have = {r[1] for r in con.execute('PRAGMA table_info(%s)' % _T['qt_transfers'])}
+    if 'sections_json' not in have:
+        try:
+            con.execute('ALTER TABLE %s ADD COLUMN sections_json TEXT DEFAULT ""' % _T['qt_transfers'])
+        except Exception:
+            pass
     con.commit()
     return _T
 
@@ -475,7 +522,13 @@ def can_view():
     return bool(me()) and role() in ('admin', 'user', 'guest')
 
 
+def can_edit_library():
+    """共享资产库编辑权：管理员/研发可编辑，访客只读（与经典版 require_library 一致）。"""
+    return role() in ('admin', 'user')
+
+
 def can_edit(campaign=None, round_row=None):
+    """任务编辑权；传入 round_row 时把「迭代创建人」也算进来。"""
     r = role()
     if campaign and campaign.get('status') == 'archived':
         return False
@@ -485,10 +538,65 @@ def can_edit(campaign=None, round_row=None):
         return False
     if round_row is not None and not campaign:
         campaign = one('SELECT * FROM %s WHERE id=?' % t('qt_campaigns'), (round_row['campaign_id'],))
+    mine = {me(), my_name()}
+    if round_row is not None and round_row.get('created_by') in mine:
+        return True
     if not campaign:
         return True
-    mine = {me(), my_name()}
     return (campaign.get('created_by') in mine) or (campaign.get('owner') in mine)
+
+
+def can_edit_round(round_row):
+    if not round_row:
+        return False
+    campaign = one('SELECT * FROM %s WHERE id=?' % t('qt_campaigns'), (round_row['campaign_id'],))
+    return can_edit(campaign, round_row=round_row)
+
+
+def task_requirement_ids(cid):
+    """任务资产口径：任务自建需求 + 各迭代转测单/手工引用到的共享需求。"""
+    ids = {x['id'] for x in q('SELECT id FROM %s WHERE campaign_id=? AND deleted_at IS NULL'
+                              % t('qt_requirements'), (cid,))}
+    for r in q('SELECT id FROM %s WHERE campaign_id=?' % t('qt_rounds'), (cid,)):
+        ids |= scope_requirement_ids(r['id'])
+    return ids
+
+
+def task_case_ids(cid):
+    ids = {x['id'] for x in q('SELECT id FROM %s WHERE campaign_id=? AND deleted_at IS NULL'
+                              % t('qt_cases'), (cid,))}
+    for r in q('SELECT id FROM %s WHERE campaign_id=?' % t('qt_rounds'), (cid,)):
+        ids |= effective_case_ids(r['id'])
+    return ids
+
+
+def task_requirements(cid):
+    ids = task_requirement_ids(cid)
+    if not ids:
+        return []
+    marks = ','.join('?' * len(ids))
+    return q('SELECT * FROM %s WHERE deleted_at IS NULL AND id IN (%s) ORDER BY id'
+             % (t('qt_requirements'), marks), tuple(ids))
+
+
+def task_points(cid):
+    ids = task_requirement_ids(cid)
+    own = 'campaign_id=?'
+    if not ids:
+        return q('SELECT * FROM %s WHERE deleted_at IS NULL AND campaign_id=? ORDER BY requirement_id, id'
+                 % t('qt_points'), (cid,))
+    marks = ','.join('?' * len(ids))
+    return q('SELECT * FROM %s WHERE deleted_at IS NULL AND (campaign_id=? OR requirement_id IN (%s)) '
+             'ORDER BY requirement_id, id' % (t('qt_points'), marks), (cid,) + tuple(ids))
+
+
+def task_cases(cid):
+    ids = task_case_ids(cid)
+    if not ids:
+        return []
+    marks = ','.join('?' * len(ids))
+    return q('SELECT * FROM %s WHERE deleted_at IS NULL AND id IN (%s) ORDER BY requirement_id, id'
+             % (t('qt_cases'), marks), tuple(ids))
 
 
 def members():
@@ -504,10 +612,54 @@ def upsert_member(username, display_name, qt_role):
         (username, display_name or '', qt_role, now()))
 
 
+# ---------------- 缺陷删除墓碑 ----------------
+def defect_no(d):
+    did = d if isinstance(d, int) else (d.get('id') if d else 0)
+    return 'BUG-%04d' % int(did or 0)
+
+
+def defect_is_muted(cid, description, exec_id=0):
+    if cid and description and one('SELECT 1 FROM %s WHERE campaign_id=? AND description=?'
+                                   % t('qt_defect_mute_rules'), (cid, description)):
+        return True
+    if exec_id and one('SELECT 1 FROM %s WHERE exec_id=?' % t('qt_defect_mutes'), (exec_id,)):
+        return True
+    return False
+
+
+def mute_defect(cid, description, round_id=0, exec_id=0):
+    if cid and description:
+        run('INSERT OR IGNORE INTO %s(campaign_id, description, round_id, created_by, created_at) '
+            'VALUES (?,?,?,?,?)' % t('qt_defect_mute_rules'), (cid, description, round_id or 0, my_name(), now()))
+    if exec_id:
+        run('INSERT OR REPLACE INTO %s(exec_id, created_by, created_at) VALUES (?,?,?)'
+            % t('qt_defect_mutes'), (exec_id, me(), now()))
+
+
+def clear_defect_mute(cid, description='', exec_id=0):
+    if cid and description:
+        run('DELETE FROM %s WHERE campaign_id=? AND description=?' % t('qt_defect_mute_rules'),
+            (cid, description))
+    if exec_id:
+        run('DELETE FROM %s WHERE exec_id=?' % t('qt_defect_mutes'), (exec_id,))
+
+
+def clear_mutes_for_exec(exec_id):
+    e = one('SELECT * FROM %s WHERE id=?' % t('qt_executions'), (exec_id,))
+    rows = q('SELECT * FROM %s WHERE exec_id=?' % t('qt_defects'), (exec_id,))
+    for d in rows:
+        if d.get('campaign_id') and d.get('description'):
+            run('DELETE FROM %s WHERE campaign_id=? AND description=?' % t('qt_defect_mute_rules'),
+                (d['campaign_id'], d['description']))
+    run('DELETE FROM %s WHERE exec_id=?' % t('qt_defect_mutes'), (exec_id,))
+    return e
+
+
 # ---------------- 转测任务 / 迭代 ----------------
 def campaign_stats(cid):
-    reqs = scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=? AND deleted_at IS NULL' % t('qt_requirements'), (cid,))
-    cases = scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=? AND deleted_at IS NULL' % t('qt_cases'), (cid,))
+    # 与任务页/总览/报告统一：任务自建 + 迭代引用的共享资产，跨任务按 id 去重
+    reqs = len(task_requirement_ids(cid))
+    cases = len(task_case_ids(cid))
     rounds = scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=?' % t('qt_rounds'), (cid,))
     defects = scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=? AND status!="已解决"' % t('qt_defects'), (cid,))
     done = scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=? AND status IN ("已完成","已归档")' % t('qt_rounds'), (cid,))
@@ -636,11 +788,23 @@ def transfer_of(rid):
 
 def regression_links(r):
     o = transfer_of(r['id'])
-    nos = [str(x).strip() for x in jloads(o.get('regression_defect_nos'), []) if str(x).strip()]
-    if not nos:
+    raw = [str(x).strip() for x in jloads(o.get('regression_defect_nos'), []) if str(x).strip()]
+    if not raw:
         return set(), set()
-    marks = ','.join('?' * len(nos))
-    rows = q('SELECT requirement_id, case_id FROM %s WHERE description IN (%s)' % (t('qt_defects'), marks), nos)
+    ids, descs = [], []
+    for x in raw:
+        m = re.match(r'^BUG-(\d+)$', x, re.I)
+        if m:
+            ids.append(int(m.group(1)))
+        else:
+            descs.append(x)
+    rows = []
+    if ids:
+        rows += q('SELECT requirement_id, case_id FROM %s WHERE id IN (%s)'
+                  % (t('qt_defects'), ','.join('?' * len(ids))), tuple(ids))
+    if descs:
+        rows += q('SELECT requirement_id, case_id FROM %s WHERE description IN (%s)'
+                  % (t('qt_defects'), ','.join('?' * len(descs))), tuple(descs))
     req_ids = {x['requirement_id'] for x in rows if x['requirement_id']}
     case_ids = {x['case_id'] for x in rows if x['case_id']}
     for c in q('SELECT id, requirement_id, point_id FROM %s WHERE id IN (%s)' % (t('qt_cases'), ','.join('?' * len(case_ids))), tuple(case_ids)) if case_ids else []:
@@ -664,7 +828,7 @@ def scope_source_map(rid):
     for row in q('SELECT requirement_id FROM %s WHERE round_id=?' % t('qt_iter_reqs'), (rid,)):
         m.setdefault(int(row['requirement_id']), 'manual')
     r = one('SELECT campaign_id FROM %s WHERE id=?' % t('qt_rounds'), (rid,)) or {}
-    alive = {x['id'] for x in q('SELECT id FROM %s WHERE campaign_id=? AND deleted_at IS NULL'
+    alive = {x['id'] for x in q('SELECT id FROM %s WHERE deleted_at IS NULL AND (campaign_id=? OR campaign_id=0)'
                                 % t('qt_requirements'), (r.get('campaign_id') or 0,))}
     return {k: v for k, v in m.items() if k in alive}
 

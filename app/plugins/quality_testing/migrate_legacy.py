@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""旧「版本测试系统」app.db → 平台「部门测试」插件 数据迁移。
+"""旧「版本测试系统」app.db → 平台「部门测试」插件 数据迁移（旧骨架，已由 convert_legacy.py 取代）。
+
+正式迁移请使用同目录 convert_legacy.py；它覆盖经典版共享资产、报告历史、评审日志、
+转测单分域文本、缺陷墓碑，并带源库只读校验、目标库快照和回退。本文件仅保留作历史参考。
 
 用法（在 app 目录下执行，先停服或确保没人写旧库）：
     python3 plugins/quality_testing/migrate_legacy.py /path/to/backend/app.db --dry-run

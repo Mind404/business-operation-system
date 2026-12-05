@@ -196,9 +196,10 @@
         <tbody>
         {% for r in reqs %}
           <tr>
-            {% if can_edit %}<td><input type="checkbox" class="qt-chk chk-req" name="ids" value="{{ r.id }}" form="bulk-req"></td>{% endif %}
+            {% if can_edit and not r.is_shared %}<td><input type="checkbox" class="qt-chk chk-req" name="ids" value="{{ r.id }}" form="bulk-req"></td>{% elif can_edit %}<td></td>{% endif %}
             <td class="qt-mono">{{ r.code }}</td>
-            <td><div class="qt-strong">{{ r.title }}</div>
+            <td><div class="qt-strong">{{ r.title }}{% if r.is_shared %} <span class="qt-tag t-green" style="font-size:10px">共享引用</span>{% endif %}</div>
+              {% if r.is_shared %}<div class="qt-small qt-muted">资产归属共享库，编辑请到「测试资产」；此处删除只移出本任务范围</div>{% endif %}
               {% if r.acceptance %}<div class="qt-small qt-muted">验收：{{ r.acceptance[:60] }}{% if r.acceptance|length > 60 %}…{% endif %}</div>{% endif %}
             </td>
             <td><span class="qt-tag {{ 't-red' if r.priority == '高' else ('t-amber' if r.priority == '中' else 't-gray') }}">{{ r.priority }}</span></td>
@@ -215,7 +216,7 @@
               {% endif %}
             </td>
           </tr>
-          {% if can_edit %}
+          {% if can_edit and not r.is_shared %}
           <tr id="req-{{ r.id }}"><td colspan="{{ 10 if can_edit else 9 }}" style="padding:0 10px 10px">
             <details>
               <summary class="qt-small qt-muted" style="cursor:pointer">编辑这条需求</summary>
@@ -288,21 +289,21 @@
         <tbody>
         {% for p in points %}
           <tr>
-            {% if can_edit %}<td><input type="checkbox" class="qt-chk chk-point" name="ids" value="{{ p.id }}" form="bulk-point"></td>{% endif %}
+            {% if can_edit and p.campaign_id %}<td><input type="checkbox" class="qt-chk chk-point" name="ids" value="{{ p.id }}" form="bulk-point"></td>{% elif can_edit %}<td></td>{% endif %}
             <td class="qt-mono">{{ p.code }}</td>
-            <td class="qt-strong">{{ p.title }}</td>
+            <td class="qt-strong">{{ p.title }}{% if not p.campaign_id %} <span class="qt-tag t-green" style="font-size:10px">共享</span>{% endif %}</td>
             <td>{{ p.req_code or '-' }} {{ p.req_title or '' }}</td>
             <td>{{ p.design_method or '-' }}</td>
             <td class="qt-small">{{ (p.expected or '-')[:40] }}</td>
             <td class="qt-right">
-              {% if can_edit %}
+              {% if can_edit and p.campaign_id %}
               <form method="post" action="{{ url_for('quality_testing.item_delete', cid=c.id, kind='point', item_id=p.id) }}" style="display:inline" onsubmit="return confirm('移入回收站？其下用例一并移入。')">
                 <button class="qt-btn qt-btn-sm qt-btn-danger">删除</button>
               </form>
               {% endif %}
             </td>
           </tr>
-          {% if can_edit %}
+          {% if can_edit and p.campaign_id %}
           <tr id="point-{{ p.id }}"><td colspan="7" style="padding:0 10px 10px">
             <details><summary class="qt-small qt-muted" style="cursor:pointer">编辑测试点</summary>
               <form method="post" action="{{ url_for('quality_testing.point_update', cid=c.id, point_id=p.id) }}" class="qt-mt">
@@ -391,9 +392,9 @@
         <tbody>
         {% for cs in cases %}
           <tr>
-            {% if can_edit %}<td><input type="checkbox" class="qt-chk chk-case" name="ids" value="{{ cs.id }}" form="bulk-case"></td>{% endif %}
+            {% if can_edit and cs.campaign_id %}<td><input type="checkbox" class="qt-chk chk-case" name="ids" value="{{ cs.id }}" form="bulk-case"></td>{% elif can_edit %}<td></td>{% endif %}
             <td class="qt-mono">{{ cs.code }}{% if cs.ref_code %}<div class="qt-small qt-muted">{{ cs.ref_code }}</div>{% endif %}</td>
-            <td><div class="qt-strong">{{ cs.title }}</div>
+            <td><div class="qt-strong">{{ cs.title }}{% if not cs.campaign_id %} <span class="qt-tag t-green" style="font-size:10px">共享</span>{% endif %}</div>
               {% if cs.steps %}<div class="qt-small qt-muted">步骤：{{ cs.steps[:48] }}{% if cs.steps|length > 48 %}…{% endif %}</div>{% endif %}</td>
             <td>{{ cs.req_code or '-' }}</td>
             <td>{{ cs.priority }}</td>
@@ -407,14 +408,14 @@
               {% if can_edit %}
               <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.case_review_page', cid=c.id, case_id=cs.id) }}">评审</a>
               <form method="post" action="{{ url_for('quality_testing.item_delete', cid=c.id, kind='case', item_id=cs.id) }}" style="display:inline" onsubmit="return confirm('移入回收站？')">
-                <button class="qt-btn qt-btn-sm qt-btn-danger">删除</button>
+                <button class="qt-btn qt-btn-sm qt-btn-danger">{% if cs.campaign_id %}删除{% else %}移出{% endif %}</button>
               </form>
               {% else %}
               <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.case_review_page', cid=c.id, case_id=cs.id) }}">查看评审</a>
               {% endif %}
             </td>
           </tr>
-          {% if can_edit %}
+          {% if can_edit and cs.campaign_id %}
           <tr id="case-{{ cs.id }}"><td colspan="{{ 8 if can_edit else 7 }}" style="padding:0 10px 10px">
             <details><summary class="qt-small qt-muted" style="cursor:pointer">查看 / 编辑用例</summary>
               <form method="post" action="{{ url_for('quality_testing.case_update', cid=c.id, case_id=cs.id) }}" class="qt-mt">
@@ -556,6 +557,42 @@
     </div>
     {% endif %}
   </div>
+  {% if report_history or release_note_history %}
+  <div class="qt-grid qt-grid-2" style="margin-bottom:12px">
+    <div class="qt-card">
+      <h3>总体报告历史 <span class="qt-tag t-gray">{{ report_history|length }}</span></h3>
+      <p class="qt-help">每次生成都保留独立产物，不再同名覆盖；旧版本可直接下载追溯。</p>
+      {% if report_history %}
+      <div class="qt-table-wrap" style="max-height:260px;overflow:auto">
+        <table class="qt-table"><thead><tr><th>标题</th><th>生成人</th><th>生成时间</th><th>大小</th><th></th></tr></thead><tbody>
+        {% for h in report_history %}<tr>
+          <td class="qt-small">{{ h.title }}</td><td class="qt-small">{{ h.generated_by }}</td>
+          <td class="qt-small qt-muted">{{ h.generated_at }}</td>
+          <td class="qt-small">{{ ((h.size or 0) / 1024)|round(1) }} KB</td>
+          <td class="qt-right"><a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.artifact_download', aid=h.artifact_id) }}">下载</a></td>
+        </tr>{% endfor %}
+        </tbody></table>
+      </div>
+      {% else %}<div class="qt-empty">还没有总体报告历史。</div>{% endif %}
+    </div>
+    <div class="qt-card">
+      <h3>发布说明历史 <span class="qt-tag t-gray">{{ release_note_history|length }}</span></h3>
+      <p class="qt-help">每次生成 HTML/Word 发布说明都会留档，避免同名覆盖导致旧版本丢失。</p>
+      {% if release_note_history %}
+      <div class="qt-table-wrap" style="max-height:260px;overflow:auto">
+        <table class="qt-table"><thead><tr><th>标题</th><th>生成人</th><th>生成时间</th><th>大小</th><th></th></tr></thead><tbody>
+        {% for h in release_note_history %}<tr>
+          <td class="qt-small">{{ h.title }}</td><td class="qt-small">{{ h.generated_by }}</td>
+          <td class="qt-small qt-muted">{{ h.generated_at }}</td>
+          <td class="qt-small">{{ ((h.size or 0) / 1024)|round(1) }} KB</td>
+          <td class="qt-right"><a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.artifact_download', aid=h.artifact_id) }}">下载</a></td>
+        </tr>{% endfor %}
+        </tbody></table>
+      </div>
+      {% else %}<div class="qt-empty">还没有发布说明历史。</div>{% endif %}
+    </div>
+  </div>
+  {% endif %}
   <div class="qt-grid qt-grid-main">
     <div class="qt-card">
       <div class="qt-card-hd">

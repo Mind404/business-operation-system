@@ -1,4 +1,30 @@
 {% extends "base.html" %}
+{% block styles %}
+<style>
+.qt-order-title{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.qt-domain-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:6px 0 10px}
+.qt-domain-card{border:1px solid #e4e7ed;border-top:3px solid #409eff;border-radius:8px;background:#fafbfc;padding:8px 9px;min-width:0}
+.qt-domain-card.tone-green{border-top-color:#16a34a}.qt-domain-card.tone-orange{border-top-color:#ea8a1f}.qt-domain-card.tone-gray{border-top-color:#c0c4cc;background:#f7f8fa}
+.qt-domain-head{display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none}
+.qt-domain-arrow{display:inline-block;width:13px;color:#909399;transform:rotate(90deg);transition:transform .15s}.qt-domain-card.collapsed .qt-domain-arrow{transform:rotate(0)}
+.qt-domain-dot{width:8px;height:8px;border-radius:50%;background:#409eff;flex:none}.tone-green .qt-domain-dot{background:#16a34a}.tone-orange .qt-domain-dot{background:#ea8a1f}.tone-gray .qt-domain-dot{background:#c0c4cc}
+.qt-domain-name{font-size:13px;font-weight:600}.qt-domain-count{min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#eef2f7;color:#606266;font-size:12px;line-height:18px;text-align:center}
+.qt-domain-add{margin-left:auto;padding:2px 7px!important;font-size:11px!important}
+.qt-domain-card.collapsed .qt-domain-body{display:none}.qt-domain-tip{margin:4px 0 6px}.qt-domain-items{display:flex;flex-direction:column;gap:6px}
+.qt-domain-item{display:flex;align-items:flex-start;gap:5px}.qt-domain-idx{width:18px;height:18px;margin-top:4px;border-radius:50%;background:#fff;border:1px solid #dcdfe6;color:#909399;font-size:11px;line-height:16px;text-align:center;flex:none}
+.qt-domain-input{padding:4px 7px!important;font-size:12px!important;line-height:18px!important;min-height:28px;resize:vertical;flex:1}
+.qt-domain-del{border:0;background:transparent;color:#c0392b;font-size:18px;line-height:20px;cursor:pointer;padding:2px 3px;flex:none}
+.qt-domain-ro{flex:1;white-space:pre-wrap;word-break:break-word;font-size:12px;color:#4b5563;padding:3px 0}
+.qt-domain-empty{padding:4px 0 2px 2px}
+.qt-req-picker{margin-top:8px;border-top:1px dashed #e5e7eb;padding-top:7px}.qt-req-picker summary{cursor:pointer;font-size:12px;color:#4b5563}
+.qt-req-search,.qt-defect-search{margin:7px 0;max-width:420px}
+.qt-req-groups,.qt-defect-list{max-height:260px;overflow:auto;display:flex;flex-direction:column;gap:6px}
+.qt-req-group{border:1px solid #eef0f3;border-radius:6px;padding:6px 8px;background:#fcfdff}.qt-req-group-title{font-size:12px;font-weight:600;color:#374151;margin-bottom:4px}
+.qt-req-item,.qt-defect-item{display:flex;align-items:flex-start;gap:5px;font-size:12px;line-height:18px;padding:2px 0}
+.qt-req-item input,.qt-defect-item input{margin-top:3px}
+@media(max-width:1100px){.qt-domain-grid{grid-template-columns:1fr}}
+</style>
+{% endblock %}
 {% block title %}部门测试 · {{ c.name }} {{ r.version_no or r.name }}{% endblock %}
 {% block page_title %}部门测试 · 迭代{% endblock %}
 {% block content %}
@@ -107,7 +133,7 @@
   <div class="qt-grid qt-grid-main">
     <div class="qt-card">
       <div class="qt-card-hd"><h3>转测单</h3><a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.order_export', rid=r.id) }}">导出转测单</a></div>
-      {% if can_edit %}
+      {% if can_order %}
       <form method="post" action="{{ url_for('quality_testing.order_save', rid=r.id) }}">
         <div class="qt-form-row three">
           <div class="qt-field"><label>软件版本</label><input class="qt-input" name="software_version" value="{{ order.software_version or r.version_no }}"></div>
@@ -119,40 +145,87 @@
           <div class="qt-field"><label>测试经理</label><input class="qt-input" name="test_manager" value="{{ order.test_manager or qt_me }}"></div>
         </div>
 
-        <div class="qt-field">
-          <label>新增设计（勾选本迭代要覆盖的需求，可多选）</label>
-          <div class="qt-note" style="max-height:180px;overflow:auto">
-            {% for req in reqs %}
-            <label class="qt-check"><input type="checkbox" name="new_feature_req_ids" value="{{ req.id }}" {{ 'checked' if req.id in order.new_ids }}>
-              <span><b class="qt-mono">{{ req.code }}</b> {{ req.title }}</span></label>
-            {% else %}<span class="qt-muted">任务还没有需求，先去任务页导入。</span>{% endfor %}
+        {% set domains = order_domains %}
+        {% set ungrouped = order_ungrouped %}
+        {% for prefix, label, field, req_name, selected_key in [
+            ('new', '新增设计', 'new_features', 'new_feature_req_ids', 'new_ids'),
+            ('regression', '回归缺陷', 'regression_defects', None, None),
+            ('basic', '基线功能', 'basic_features', 'basic_feature_req_ids', 'base_ids'),
+            ('focus', '重点关注', 'focus_points', None, None)] %}
+        {% set sec = order_sections[field] %}
+        <div class="qt-field qt-order-block">
+          <div class="qt-order-title">
+            <label>{{ label }}</label>
+            <span class="qt-small qt-muted">按协议栈 / 物理层 / 平台分域录入；Enter 新增下一条，条目可折叠、可删</span>
           </div>
-          <input class="qt-input qt-mt" name="new_features" value="" placeholder="补充说明（选填，会和勾选项合并成转测单文本）">
-        </div>
-
-        <div class="qt-field">
-          <label>基线功能（回归覆盖的需求）</label>
-          <div class="qt-note" style="max-height:150px;overflow:auto">
-            {% for req in reqs %}
-            <label class="qt-check"><input type="checkbox" name="basic_feature_req_ids" value="{{ req.id }}" {{ 'checked' if req.id in order.base_ids }}>
-              <span><b class="qt-mono">{{ req.code }}</b> {{ req.title }}</span></label>
-            {% else %}<span class="qt-muted">暂无需求。</span>{% endfor %}
+          <div class="qt-domain-grid">
+            {% for domain in domains + ([ungrouped] if sec[ungrouped] else []) %}
+            {% set key = order_domain_keys[domain] %}
+            <section class="qt-domain-card {{ 'tone-blue' if domain == '协议栈' else ('tone-green' if domain == '物理层' else ('tone-orange' if domain == '平台' else 'tone-gray')) }}" data-domain="{{ domain }}" data-name="{{ prefix }}_{{ key }}">
+              <header class="qt-domain-head" onclick="qtToggleDomain(this)">
+                <span class="qt-domain-arrow">›</span><span class="qt-domain-dot"></span>
+                <span class="qt-domain-name">{{ domain }}</span>
+                <span class="qt-domain-count">{{ sec[domain]|length }}</span>
+                {% if can_order and domain != ungrouped %}<button type="button" class="qt-btn qt-btn-sm qt-domain-add" onclick="event.stopPropagation();qtAddDomainItem(this)">＋ 条目</button>{% endif %}
+              </header>
+              <div class="qt-domain-body">
+                {% if domain == ungrouped %}<p class="qt-small qt-muted qt-domain-tip">改造前的历史内容，可逐条复制到对应领域后删除</p>{% endif %}
+                <div class="qt-domain-items">
+                  {% for item in sec[domain] %}
+                  <div class="qt-domain-item">
+                    <span class="qt-domain-idx">{{ loop.index }}</span>
+                    {% if can_order %}
+                    <textarea class="qt-textarea qt-domain-input" name="{{ prefix }}_{{ key }}" rows="1" placeholder="填写一条内容">{{ item }}</textarea>
+                    <button type="button" class="qt-domain-del" title="删除本条" onclick="qtRemoveDomainItem(this)">×</button>
+                    {% else %}
+                    <div class="qt-domain-ro">{{ item }}</div>
+                    {% endif %}
+                  </div>
+                  {% endfor %}
+                </div>
+                <div class="qt-small qt-muted qt-domain-empty" {% if sec[domain] %}style="display:none"{% endif %}>暂无条目</div>
+              </div>
+            </section>
+            {% endfor %}
           </div>
-          <input class="qt-input qt-mt" name="basic_features" value="" placeholder="补充说明（选填）">
-        </div>
 
-        <div class="qt-field">
-          <label>回归缺陷（勾选要回归验证的缺陷）</label>
-          <div class="qt-note" style="max-height:150px;overflow:auto">
-            {% for d in all_defects %}
-            <label class="qt-check"><input type="checkbox" name="regression_defects" value="{{ d.description }}" {{ 'checked' if d.description in order.defect_nos }}>
-              <span>{{ d.description[:60] }}{% if d.description|length > 60 %}…{% endif %} <span class="qt-tag t-gray">{{ d.status }}</span></span></label>
-            {% else %}<span class="qt-muted">任务还没有缺陷。</span>{% endfor %}
-          </div>
-          <input class="qt-input qt-mt" name="regression_defects_text" value="" placeholder="补充说明（选填）">
-        </div>
+          {% if req_name %}
+          <details class="qt-req-picker">
+            <summary>按模块选择需求（可搜索多选，已选 {{ order[selected_key]|length }} 条）</summary>
+            <input class="qt-input qt-req-search" placeholder="搜索需求编号 / 标题 / 模块" oninput="qtFilterReqGroups(this)">
+            <div class="qt-req-groups">
+              {% for g in req_groups %}
+              <div class="qt-req-group" data-text="{{ g.module }} {% for r in g.reqs %}{{ r.code }} {{ r.title }} {% endfor %}">
+                <div class="qt-req-group-title">{{ g.module }} <span class="qt-muted">{{ g.reqs|length }}</span></div>
+                {% for req in g.reqs %}
+                <label class="qt-check qt-req-item">
+                  <input type="checkbox" name="{{ req_name }}" value="{{ req.id }}" {{ 'checked' if req.id in order[selected_key] }}>
+                  <span><b class="qt-mono">{{ req.code }}</b> {{ req.title }}{% if not req.campaign_id %}<span class="qt-tag t-gray" style="margin-left:4px">共享</span>{% endif %}</span>
+                </label>
+                {% endfor %}
+              </div>
+              {% endfor %}
+            </div>
+          </details>
+          {% endif %}
 
-        <div class="qt-field"><label>重点关注</label><textarea class="qt-textarea" name="focus_points">{{ order.focus_points or '' }}</textarea></div>
+          {% if prefix == 'regression' %}
+          <details class="qt-req-picker">
+            <summary>选择回归缺陷（按 BUG 编号，已选 {{ order.defect_nos|length }} 条）</summary>
+            <input class="qt-input qt-defect-search" placeholder="搜索 BUG 编号 / 缺陷描述" oninput="qtFilterDefects(this)">
+            <div class="qt-defect-list">
+              {% for d in all_defects %}
+              <label class="qt-check qt-defect-item" data-text="{{ d.defect_no }} {{ d.description }} {{ d.status }}">
+                <input type="checkbox" name="regression_defects" value="{{ d.defect_no }}" {{ 'checked' if d.defect_no in order.defect_nos }}>
+                <span><b class="qt-mono">{{ d.defect_no }}</b> {{ d.description[:70] }}{% if d.description|length > 70 %}…{% endif %} <span class="qt-tag t-gray">{{ d.status }}</span></span>
+              </label>
+              {% else %}<span class="qt-muted">任务还没有缺陷。</span>{% endfor %}
+            </div>
+          </details>
+          {% endif %}
+        </div>
+        {% endfor %}
+
         <button class="qt-btn qt-btn-primary">保存转测单并刷新范围</button>
       </form>
       {% else %}
@@ -641,5 +714,72 @@ function qtSave(el, caseId) {
     })
     .catch(function () { sel.style.opacity = 1; alert('保存失败，请刷新后重试'); });
 }
+
+function qtUpdateDomain(card) {
+  var items = card.querySelectorAll('.qt-domain-item');
+  card.querySelector('.qt-domain-count').textContent = items.length;
+  var empty = card.querySelector('.qt-domain-empty');
+  if (empty) empty.style.display = items.length ? 'none' : '';
+  items.forEach(function (row, i) { row.querySelector('.qt-domain-idx').textContent = i + 1; });
+}
+function qtToggleDomain(header) {
+  var card = header.closest('.qt-domain-card');
+  card.classList.toggle('collapsed');
+}
+function qtInsertDomainItem(card, afterRow) {
+  var list = card.querySelector('.qt-domain-items');
+  var row = document.createElement('div');
+  row.className = 'qt-domain-item';
+  row.innerHTML = '<span class="qt-domain-idx"></span><textarea class="qt-textarea qt-domain-input" rows="1" placeholder="填写一条内容"></textarea><button type="button" class="qt-domain-del" title="删除本条" onclick="qtRemoveDomainItem(this)">×</button>';
+  row.querySelector('textarea').name = card.getAttribute('data-name');
+  if (afterRow && afterRow.nextSibling) list.insertBefore(row, afterRow.nextSibling);
+  else list.appendChild(row);
+  qtUpdateDomain(card);
+  var ta = row.querySelector('textarea');
+  ta.addEventListener('keydown', qtDomainKeydown);
+  ta.focus();
+}
+function qtAddDomainItem(btn) {
+  var card = btn.closest('.qt-domain-card');
+  qtInsertDomainItem(card, null);
+}
+function qtRemoveDomainItem(btn) {
+  var card = btn.closest('.qt-domain-card');
+  var row = btn.closest('.qt-domain-item');
+  row.remove();
+  qtUpdateDomain(card);
+}
+function qtDomainKeydown(e) {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    var card = e.target.closest('.qt-domain-card');
+    var row = e.target.closest('.qt-domain-item');
+    if (card) qtInsertDomainItem(card, row);
+  }
+}
+function qtFilterReqGroups(input) {
+  var kw = (input.value || '').trim().toLowerCase();
+  var box = input.parentElement;
+  box.querySelectorAll('.qt-req-group').forEach(function (g) {
+    var groupText = (g.getAttribute('data-text') || '').toLowerCase();
+    var visible = 0;
+    g.querySelectorAll('.qt-req-item').forEach(function (item) {
+      var hit = !kw || (item.textContent || '').toLowerCase().indexOf(kw) >= 0 || groupText.indexOf(kw) >= 0;
+      item.style.display = hit ? '' : 'none';
+      if (hit) visible++;
+    });
+    g.style.display = visible ? '' : 'none';
+  });
+}
+function qtFilterDefects(input) {
+  var kw = (input.value || '').trim().toLowerCase();
+  input.parentElement.querySelectorAll('.qt-defect-item').forEach(function (item) {
+    var hit = !kw || (item.getAttribute('data-text') || '').toLowerCase().indexOf(kw) >= 0;
+    item.style.display = hit ? '' : 'none';
+  });
+}
+document.querySelectorAll('.qt-domain-input').forEach(function (ta) {
+  ta.addEventListener('keydown', qtDomainKeydown);
+});
 </script>
 {% endblock %}
