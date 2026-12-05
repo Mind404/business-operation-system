@@ -1,0 +1,8 @@
+fastapi==0.143.1
+uvicorn[standard]==0.54.0
+sqlalchemy==2.1.4
+openpyxl==3.1.5
+python-docx==1.2.0
+pyjwt==2.15.1
+python-multipart==0.0.32
+python-dotenv==1.2.4

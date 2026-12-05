@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>部门测试·经典版 - 业务运转系统</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#eef2f7;font-family:-apple-system,"Microsoft YaHei",sans-serif;}
+  .bar{height:52px;display:flex;align-items:center;gap:12px;padding:0 16px;box-sizing:border-box;
+       background:#1f2d4d;color:#e8edf6;position:sticky;top:0;z-index:20;}
+  .bar .back{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:6px;
+             background:#3b6fd4;color:#fff;text-decoration:none;font-size:13px;font-weight:600;}
+  .bar .title{font-size:14px;font-weight:600;white-space:nowrap;}
+  .bar .tag{font-size:11px;color:#9fb0cc;border:1px solid #3b4a68;border-radius:10px;padding:2px 8px;}
+  .bar .spacer{flex:1;}
+  .bar button,.bar a.opt{border:0;background:rgba(255,255,255,.10);color:#dce6f6;font-size:12px;
+       padding:7px 11px;border-radius:6px;cursor:pointer;text-decoration:none;}
+  .bar button:hover,.bar a.opt:hover{background:rgba(255,255,255,.20);}
+  .bar button.primary{background:#2f6fde;}
+  .bar button:disabled{opacity:.5;cursor:not-allowed;}
+  iframe{display:block;width:100%;height:calc(100vh - 52px);border:0;background:#fff;}
+  .err{max-width:820px;margin:60px auto;padding:24px 28px;background:#fff7f7;border:1px solid #fecaca;
+       border-radius:10px;color:#991b1b;font-size:13px;line-height:1.8;white-space:pre-wrap;}
+  .err h3{margin:0 0 10px;font-size:17px;}
+  .toast{position:fixed;right:18px;bottom:18px;z-index:30;max-width:520px;padding:12px 16px;
+         background:#111827;color:#fff;border-radius:8px;font-size:13px;display:none;line-height:1.6;}
+</style>
+</head>
+<body>
+  <div class="bar">
+    <a class="back" href="/">← 返回平台</a>
+    <span class="title">🧪 部门测试·经典版</span>
+    <span class="tag">旧 Gitee 完整业务</span>
+    <span class="spacer"></span>
+    {% if current_role == 'platform_admin' %}
+    <button id="pullBtn" title="用当前原生部门测试的数据覆盖经典版">从当前插件导入</button>
+    <button id="pushBtn" class="primary" title="用经典版数据覆盖当前原生部门测试">同步回当前插件</button>
+    {% endif %}
+    <a class="opt" href="{{ url_for('quality_testing_classic.entry') }}" target="_blank" rel="noopener">新窗口打开 ↗</a>
+  </div>
+  {% if error %}
+  <div class="err">
+    <h3>经典版未能启动</h3>
+    <div>{{ error }}</div>
+    <p>请检查 <code>plugins/quality_testing_classic/classic/backend/classic-server.log</code>，
+       或确认 8010-8021 端口未被其他程序占用。</p>
+  </div>
+  {% else %}
+  <iframe id="frame" src="{{ url_for('quality_testing_classic.entry') }}"
+          title="部门测试·经典版" allow="clipboard-write"></iframe>
+  {% endif %}
+  <div class="toast" id="toast"></div>
+<script>
+(function () {
+  var toast = document.getElementById('toast');
+  function show(msg, ms) {
+    toast.textContent = msg; toast.style.display = 'block';
+    clearTimeout(show._t); show._t = setTimeout(function () { toast.style.display = 'none'; }, ms || 5000);
+  }
+  async function post(url, btn, confirmText) {
+    if (!confirm(confirmText)) return;
+    btn.disabled = true; var old = btn.textContent; btn.textContent = '处理中…';
+    try {
+      var r = await fetch(url, {method: 'POST'});
+      var d = await r.json().catch(function () { return {}; });
+      show(d.msg || (r.ok ? '完成' : ('失败：HTTP ' + r.status)), 7000);
+      if (r.ok && url.indexOf('/pull') >= 0) {
+        var f = document.getElementById('frame');
+        if (f) { f.src = f.src; }
+      }
+    } catch (e) {
+      show('请求失败：' + e, 7000);
+    } finally {
+      btn.disabled = false; btn.textContent = old;
+    }
+  }
+  var pull = document.getElementById('pullBtn');
+  if (pull) pull.onclick = function () {
+    post('/quality_testing_classic/sync/pull', pull,
+      '将用“当前部门测试”的数据覆盖经典版业务数据（用户与登录态保留）。确定继续？');
+  };
+  var push = document.getElementById('pushBtn');
+  if (push) push.onclick = function () {
+    post('/quality_testing_classic/sync/push', push,
+      '将用“经典版”的数据覆盖当前部门测试业务数据，并重建平台批次投影。确定继续？');
+  };
+})();
+</script>
+</body>
+</html>

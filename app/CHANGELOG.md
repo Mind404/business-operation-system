@@ -1,3 +1,15 @@
+## v17.6.0.0 部门测试经典版并行接入（2026-12-05）
+
+本版把旧 Gitee「版本测试系统」完整内置为独立插件 `quality_testing_classic`，与现有原生 `quality_testing` 并行；版本规划保持 v17.4.2.0 原设计。
+
+- 原样内置旧 FastAPI + Vue3 项目：任务、迭代、转测单、需求、测试点、用例、会签评审、执行、附件、缺陷、报告、发布说明、白皮书、反馈、标准模板等页面和接口保持旧版实现与字段。
+- 只裁三类：用户管理/独立登录/改密、系统备份、旧 Admin 系统管理页；账号由平台 SSO 签发，评审人下拉保留只读用户候选接口。
+- 平台导航新增「部门测试·经典版」全屏入口，服务端用平台会话换经典版 JWT 后 302 进入；另提供新窗口打开、返回平台。
+- 经典版运行时库放 `app/data/quality_testing_classic.db`，附件放 `app/uploads/quality_testing_classic/`，随平台启动备份与附件包一起备份/恢复。
+- 新增双库显式同步：当前原生部门测试 → 经典版（pull）、经典版 → 当前原生部门测试（push），仅平台管理员可操作；保留原 ID，附件按存储名复制，push 后重建 `dt_batches/dt_items` 投影。
+- Windows 便携包内置 Python 3.11 版 `fastapi/uvicorn/pydantic_core/sqlalchemy/lxml` 等依赖到 `classic/vendor`，由启动器在 Windows 下注入 PYTHONPATH。
+- 版本号：平台与 `quality_testing` 升至 17.6.0.0；`quality_testing_classic` 为 1.0.0；`version_plan` 不变。
+
 ## v17.4.3.0 部门测试旧 Gitee 功能还原（2026-12-05）
 
 本版只改「部门测试」插件；「版本规划管理」保持 v17.4.2.0 原设计，不包含 v17.5 的发布评审改动。

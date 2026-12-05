@@ -4,3 +4,10 @@ __pycache__/
 secret.key
 backups/
 *.log
+app/uploads/
+node_modules/
+app/plugins/quality_testing_classic/classic/vendor/
+app/plugins/quality_testing_classic/classic/data/classic-runtime.json
+
+app/plugins/quality_testing_classic/classic/backend/.secret_key
+app/plugins/quality_testing_classic/classic/backend/.platform_sso_key
