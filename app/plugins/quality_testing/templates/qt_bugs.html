@@ -50,7 +50,7 @@
       <b>批量</b><span>共 {{ total }} 条，本页 {{ rows|length }} 条；只处理有权修改的缺陷</span>
       <select class="qt-select" name="status"><option value="">改状态为…</option>{% for s in ['待定位','待修复','已解决'] %}<option>{{ s }}</option>{% endfor %}</select>
       <button class="qt-btn qt-btn-sm" name="action" value="status">批量改状态</button>
-      <button class="qt-btn qt-btn-sm qt-btn-danger" name="action" value="delete" onclick="return confirm('删除所选缺陷？执行自动生成的缺陷会被静音，后续同步不再重建。')">批量删除</button>
+      {% if qt_admin %}<button class="qt-btn qt-btn-sm qt-btn-danger" name="action" value="delete" onclick="return confirm('删除所选缺陷？执行自动生成的缺陷会被静音，后续同步不再重建。')">批量删除</button>{% endif %}
       <details style="flex-basis:100%;margin-top:6px">
         <summary class="qt-small" style="cursor:pointer">批量编辑描述 / 禅道 / 关联（留空或「不修改」则保持原值）</summary>
         <div class="qt-form-row three qt-mt">
@@ -101,6 +101,7 @@
             <td class="qt-small">{{ d.version_no or '—' }}</td>
             <td>{% if d.exec_result %}<span class="qt-tag {{ 't-green' if d.exec_result == 'pass' else 't-red' }}">{{ d.exec_result|upper }}</span>{% else %}<span class="qt-muted">—</span>{% endif %}</td>
             <td>
+              {% if qt_can_edit %}
               <form method="post" action="{{ url_for('quality_testing.bug_update', bid=d.id) }}">
                 <select class="qt-select" name="status" style="padding:4px 8px;font-size:12px;min-width:96px" onchange="this.form.submit()">
                   {% for s in ['待定位', '待修复', '已解决'] %}<option value="{{ s }}" {{ 'selected' if d.status == s }}>{{ s }}</option>{% endfor %}
@@ -108,22 +109,19 @@
                 <input type="hidden" name="description" value="{{ d.description }}">
                 <input type="hidden" name="zentao_url" value="{{ d.zentao_url or '' }}">
               </form>
+              {% else %}
+              <span class="qt-tag {{ 't-green' if d.status == '已解决' else ('t-red' if d.status == '待修复' else 't-amber') }}">{{ d.status }}</span>
+              {% endif %}
             </td>
             <td class="qt-right nowrap">
-              <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.bugs', campaign=cid, round=rid_filter, status=status, q=q, page=cur, edit=d.id) }}">完整编辑</a>
-              <details><summary class="qt-small" style="cursor:pointer">快捷编辑</summary>
-                <form method="post" action="{{ url_for('quality_testing.bug_update', bid=d.id) }}" style="min-width:260px;text-align:left">
-                  <textarea class="qt-textarea" name="description" rows="3">{{ d.description }}</textarea>
-                  <input class="qt-input qt-mt" name="zentao_url" value="{{ d.zentao_url or '' }}" placeholder="禅道链接">
-                  <select class="qt-select qt-mt" name="status">
-                    {% for s in ['待定位', '待修复', '已解决'] %}<option value="{{ s }}" {{ 'selected' if d.status == s }}>{{ s }}</option>{% endfor %}
-                  </select>
-                  <button class="qt-btn qt-btn-sm qt-btn-primary qt-mt">保存</button>
-                </form>
-              </details>
+              {% if qt_can_edit %}
+              <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.bugs', campaign=cid, round=rid_filter, status=status, q=q, page=cur, edit=d.id) }}">编辑</a>
+              {% endif %}
+              {% if qt_admin %}
               <form method="post" action="{{ url_for('quality_testing.bug_delete', bid=d.id) }}" onsubmit="return confirm('删除这条缺陷？')">
                 <button class="qt-btn qt-btn-sm qt-btn-danger">删除</button>
               </form>
+              {% endif %}
             </td>
           </tr>
         {% endfor %}
@@ -197,10 +195,15 @@
     <h3>＋ 手工登记缺陷</h3>
     <form method="post" action="{{ url_for('quality_testing.bug_new') }}">
       <div class="qt-field"><label>所属任务</label>
-        <select class="qt-select" name="campaign_id" onchange="location.href='{{ url_for('quality_testing.bugs') }}?campaign='+this.value">
-          <option value="0">不指定</option>
-          {% for cm in camps %}<option value="{{ cm.id }}" {{ 'selected' if cid == cm.id|string }}>{{ cm.name }}</option>{% endfor %}
-        </select>
+        {% if cid %}
+        <input type="hidden" name="campaign_id" value="{{ cid }}">
+        <input class="qt-input" value="{% for cm in camps %}{% if cid == cm.id|string %}{{ cm.name }}{% endif %}{% endfor %}" disabled>
+        <div class="qt-help">要挂到其他任务，请先用上方筛选切换任务；这里不再自动刷新，避免丢掉已填内容。</div>
+        {% else %}
+        <input type="hidden" name="campaign_id" value="0">
+        <input class="qt-input" value="不指定（独立缺陷）" disabled>
+        <div class="qt-help">先用上方筛选一个任务，才能关联迭代、需求、测试点和用例。</div>
+        {% endif %}
       </div>
       {% if cid %}
       <div class="qt-form-row three">

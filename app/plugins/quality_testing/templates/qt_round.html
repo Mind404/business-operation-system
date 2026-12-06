@@ -22,6 +22,7 @@
 .qt-req-group{border:1px solid #eef0f3;border-radius:6px;padding:6px 8px;background:#fcfdff}.qt-req-group-title{font-size:12px;font-weight:600;color:#374151;margin-bottom:4px}
 .qt-req-item,.qt-defect-item{display:flex;align-items:flex-start;gap:5px;font-size:12px;line-height:18px;padding:2px 0}
 .qt-req-item input,.qt-defect-item input{margin-top:3px}
+.qt-selected-bar{display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin:0 0 7px;padding:5px 8px;background:#f8fafc;border:1px dashed #dbe2ea;border-radius:6px}
 @media(max-width:1100px){.qt-domain-grid{grid-template-columns:1fr}}
 </style>
 {% endblock %}
@@ -156,8 +157,21 @@
         <div class="qt-field qt-order-block">
           <div class="qt-order-title">
             <label>{{ label }}</label>
-            <span class="qt-small qt-muted">按协议栈 / 物理层 / 平台分域录入；Enter 新增下一条，条目可折叠、可删</span>
+            <span class="qt-small qt-muted">按协议栈 / 物理层 / 平台分域录入说明；Enter 新增下一条，条目可折叠、可删</span>
           </div>
+          <div class="qt-small qt-muted" style="margin:-2px 0 6px">下方“选择需求/缺陷”只决定测试范围，不会自动写进上面的分域说明。两边各填各的，互不污染。</div>
+          {% if req_name and order[selected_key] %}
+          <div class="qt-selected-bar">
+            <span class="qt-small qt-muted">已选范围（{{ order[selected_key]|length }}）：</span>
+            {% for x in order_reqs %}{% if x.id in order[selected_key] %}<span class="qt-tag t-blue">{{ x.code }}</span>{% endif %}{% endfor %}
+          </div>
+          {% endif %}
+          {% if prefix == 'regression' and order.defect_nos %}
+          <div class="qt-selected-bar">
+            <span class="qt-small qt-muted">已选回归缺陷（{{ order.defect_nos|length }}）：</span>
+            {% for d in all_defects %}{% if d.defect_no in order.defect_nos %}<span class="qt-tag t-red">{{ d.defect_no }}</span>{% endif %}{% endfor %}
+          </div>
+          {% endif %}
           <div class="qt-domain-grid">
             {% for domain in domains + ([ungrouped] if sec[ungrouped] else []) %}
             {% set key = order_domain_keys[domain] %}
@@ -245,13 +259,19 @@
         <h3>迭代设置</h3>
         {% if can_edit %}
         <form method="post" action="{{ url_for('quality_testing.round_update', rid=r.id) }}">
-          <div class="qt-field"><label>迭代目标</label><input class="qt-input" name="name" value="{{ r.name }}"></div>
-          <div class="qt-field"><label>版本号</label><input class="qt-input" name="version_no" value="{{ r.version_no }}"></div>
+          <div class="qt-field"><label>迭代版本号 <span class="qt-muted">（必填，任务内唯一）</span></label><input class="qt-input" name="version_no" required value="{{ r.version_no }}" placeholder="如 V2.1.3"></div>
+          <div class="qt-field"><label>迭代目标</label><input class="qt-input" name="name" value="{{ r.name }}" placeholder="如 遗留问题修复，准备发布"></div>
           <div class="qt-form-row">
             <div class="qt-field"><label>开始</label><input class="qt-input" type="date" name="start_date" value="{{ r.start_date }}"></div>
             <div class="qt-field"><label>结束</label><input class="qt-input" type="date" name="end_date" value="{{ r.end_date }}"></div>
           </div>
-          <label class="qt-check"><input type="checkbox" name="is_release" value="1" {{ 'checked' if r.is_release }}> 发布版本</label>
+          <div class="qt-field qt-mt">
+            <label>发布日期状态</label>
+            <div class="qt-help">
+              {% if r.is_release %}<span class="qt-tag t-purple">已标记发布</span>{% else %}<span class="qt-tag t-gray">未标记发布</span>{% endif %}
+              发布 / 取消发布请回任务工作台操作，避免在这里勾选后以为已经发布。
+            </div>
+          </div>
           <div class="qt-field qt-mt"><label>说明</label><textarea class="qt-textarea" name="description">{{ r.description }}</textarea></div>
           <button class="qt-btn qt-btn-sm">保存设置</button>
         </form>
@@ -402,6 +422,27 @@
     </div>
   </div>
 
+  {% if shared_reqs %}
+  <div class="qt-card">
+    <h3>从公共资产库引用需求</h3>
+    <div class="qt-help qt-mb">公共资产库里的需求不在任务内复制，引用后进入本迭代测试范围，也会出现在任务工作台。编辑仍在「公共资产库」。</div>
+    <div class="qt-table-wrap qt-scroll" style="max-height:260px">
+      <table class="qt-table">
+        <thead><tr><th>编号</th><th>需求</th><th>类别</th><th>模块</th><th>操作</th></tr></thead>
+        <tbody>
+        {% for req in shared_reqs %}
+          <tr><td class="qt-mono">{{ req.code }}</td><td>{{ req.title }}</td><td>{{ req.source or '—' }}</td><td>{{ req.module or '—' }}</td>
+            <td>{% if can_edit %}
+              <form method="post" action="{{ url_for('quality_testing.req_toggle', rid=r.id, req_id=req.id) }}" style="display:inline">
+                <button class="qt-btn qt-btn-sm">引用到本迭代</button>
+              </form>{% endif %}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
   {% elif tab == 'exec' %}
   <div class="qt-card">
     <div class="qt-card-hd">
@@ -462,7 +503,7 @@
     {% if cases %}
     <div class="qt-table-wrap">
       <table class="qt-table">
-        <thead><tr>{% if can_edit %}<th style="width:28px"><input type="checkbox" class="qt-chk" onclick="document.querySelectorAll('.chk-exec').forEach(c=>c.checked=this.checked)"></th>{% endif %}<th style="width:190px">用例</th><th>需求</th><th style="width:120px">结果</th><th style="width:210px">实际结果 / 缺陷</th><th style="width:120px">执行人 / 日期</th><th style="width:150px">附件</th><th></th></tr></thead>
+        <thead><tr>{% if can_edit %}<th style="width:28px"><input type="checkbox" class="qt-chk" onclick="document.querySelectorAll('.chk-exec').forEach(c=>c.checked=this.checked)"></th>{% endif %}<th style="width:190px">用例</th><th>需求</th><th style="width:110px">结果</th><th style="width:280px">实际结果 / 缺陷</th><th style="width:110px">执行人 / 日期</th><th style="width:150px">附件</th><th style="width:66px"></th></tr></thead>
         <tbody>
         {% for cs in cases %}
           <tr data-case="{{ cs.id }}">
@@ -472,7 +513,7 @@
             <td class="qt-small">{{ cs.req_code or '-' }}<div class="qt-muted">{{ (cs.req_title or '')[:18] }}</div></td>
             <td>
               {% if can_edit %}
-              <select class="qt-select" style="padding:5px 8px;font-size:12px" onchange="qtSave(this, {{ cs.id }})">
+              <select class="qt-select qt-exec-result" name="result" style="padding:5px 8px;font-size:12px" onchange="qtMarkDirty(this)">
                 {% for k, v in [('notrun','未执行'),('pass','通过'),('fail','不通过'),('blocked','阻塞')] %}
                 <option value="{{ k }}" {{ 'selected' if cs.result == k }}>{{ v }}</option>{% endfor %}
               </select>
@@ -482,11 +523,13 @@
             </td>
             <td>
               {% if can_edit %}
-              <input class="qt-input" style="font-size:12px;padding:5px 8px" placeholder="实际结果" value="{{ cs.exec.actual }}" onchange="qtSave(this, {{ cs.id }})">
-              <input class="qt-input qt-mt" style="font-size:12px;padding:5px 8px" placeholder="缺陷描述或禅道链接" value="{{ cs.exec.bug_no }}" onchange="qtSave(this, {{ cs.id }})">
+              <input class="qt-input" name="actual" style="font-size:12px;padding:5px 8px" placeholder="实际结果" value="{{ cs.exec.actual }}" oninput="qtMarkDirty(this)">
+              <input class="qt-input qt-mt" name="bug_no" style="font-size:12px;padding:5px 8px" placeholder="缺陷描述（不通过/阻塞时填写）" value="{{ cs.exec.bug_no }}" oninput="qtMarkDirty(this)">
+              <input class="qt-input qt-mt" name="remark" style="font-size:12px;padding:5px 8px" placeholder="禅道链接或备注（可选）" value="{{ cs.exec.remark }}" oninput="qtMarkDirty(this)">
               {% else %}
               <div class="qt-small">{{ cs.exec.actual or '-' }}</div>
               {% if cs.exec.bug_no %}<div class="qt-small">{{ cs.exec.bug_no }}</div>{% endif %}
+              {% if cs.exec.remark %}<div class="qt-small qt-muted">{{ cs.exec.remark }}</div>{% endif %}
               {% endif %}
             </td>
             <td class="qt-small">{{ cs.exec.executor or '-' }}<div class="qt-muted">{{ cs.exec.exec_date or '' }}</div></td>
@@ -509,6 +552,10 @@
               {% endif %}
             </td>
             <td class="qt-right">
+              {% if can_edit %}
+              <button type="button" class="qt-btn qt-btn-sm qt-btn-primary" onclick="qtSave(this, {{ cs.id }})">保存</button>
+              <div class="qt-small qt-muted qt-exec-state" style="margin-top:3px">已保存</div>
+              {% endif %}
               {% if cs.exec.id and cs.exec.id in (defects|map(attribute='exec_id')|list) %}
               <a class="qt-tag t-red" href="{{ url_for('quality_testing.bugs', campaign=c.id) }}">缺陷</a>
               {% endif %}
@@ -693,26 +740,42 @@
 </div>
 
 <script>
+function qtMarkDirty(el) {
+  var tr = el.closest('tr');
+  if (!tr) return;
+  var state = tr.querySelector('.qt-exec-state');
+  if (state) { state.textContent = '未保存'; state.style.color = '#b45309'; }
+}
 function qtSave(el, caseId) {
   var tr = el.closest('tr');
+  var btn = el.tagName === 'BUTTON' ? el : null;
+  if (btn) { btn.disabled = true; btn.textContent = '保存中'; }
   var data = new FormData();
   data.append('case_id', caseId);
-  data.append('result', tr.querySelector('select').value);
-  var inputs = tr.querySelectorAll('input.qt-input');
-  data.append('actual', inputs[0] ? inputs[0].value : '');
-  data.append('bug_no', inputs[1] ? inputs[1].value : '');
-  var sel = tr.querySelector('select');
-  sel.style.opacity = .5;
+  data.append('result', tr.querySelector('[name=result]').value);
+  data.append('actual', tr.querySelector('[name=actual]').value);
+  data.append('bug_no', tr.querySelector('[name=bug_no]').value);
+  data.append('remark', tr.querySelector('[name=remark]').value);
   fetch('{{ url_for("quality_testing.exec_save", rid=r.id) }}', {method: 'POST', body: data, headers: {'X-Requested-With': 'XMLHttpRequest'}})
     .then(function (r) { return r.json(); })
     .then(function (j) {
-      sel.style.opacity = 1;
-      if (!j.ok) { alert(j.msg || '保存失败'); return; }
-      sel.className = 'qt-select';
+      if (btn) { btn.disabled = false; btn.textContent = '保存'; }
+      var state = tr.querySelector('.qt-exec-state');
+      if (!j.ok) {
+        if (state) { state.textContent = '保存失败'; state.style.color = '#dc2626'; }
+        alert(j.msg || '保存失败');
+        return;
+      }
+      if (state) { state.textContent = '已保存 ' + new Date().toLocaleTimeString(); state.style.color = '#15803d'; }
       tr.style.background = '#f3fbf6';
-      setTimeout(function () { tr.style.background = ''; }, 600);
+      setTimeout(function () { tr.style.background = ''; }, 700);
     })
-    .catch(function () { sel.style.opacity = 1; alert('保存失败，请刷新后重试'); });
+    .catch(function () {
+      if (btn) { btn.disabled = false; btn.textContent = '保存'; }
+      var state = tr.querySelector('.qt-exec-state');
+      if (state) { state.textContent = '保存失败'; state.style.color = '#dc2626'; }
+      alert('保存失败，请刷新后重试');
+    });
 }
 
 function qtUpdateDomain(card) {

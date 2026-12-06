@@ -130,8 +130,8 @@
       <div class="qt-card">
         <h3>＋ 新建迭代</h3>
         <form method="post" action="{{ url_for('quality_testing.round_new', cid=c.id) }}">
-          <div class="qt-field"><label>迭代目标 *</label><input class="qt-input" name="name" required placeholder="如：3.4.0 首轮转测"></div>
-          <div class="qt-field"><label>迭代版本号</label><input class="qt-input" name="version_no" value="{{ c.target_version }}" placeholder="3.4.0"></div>
+          <div class="qt-field"><label>迭代版本号 * <span class="qt-muted">（任务内唯一）</span></label><input class="qt-input" name="version_no" required value="{{ c.target_version }}" placeholder="如 V2.1.3"></div>
+          <div class="qt-field"><label>迭代目标</label><input class="qt-input" name="name" placeholder="如：首轮转测 / 遗留问题修复，准备发布"></div>
           <div class="qt-form-row">
             <div class="qt-field"><label>开始</label><input class="qt-input" type="date" name="start_date"></div>
             <div class="qt-field"><label>结束</label><input class="qt-input" type="date" name="end_date"></div>
@@ -181,9 +181,11 @@
     {% if can_edit %}
     <form id="bulk-req" class="qt-bulkbar" method="post" action="{{ url_for('quality_testing.bulk_items', cid=c.id, kind='requirement') }}">
       <b>批量</b><span>已勾选行统一处理，未填字段不覆盖</span>
-      <select class="qt-select" name="priority"><option value="">优先级（不改）</option><option>高</option><option>中</option><option>低</option></select>
-      <input class="qt-input" name="req_type" placeholder="需求类型" style="width:110px">
-      <input class="qt-input" name="module" placeholder="模块" style="width:110px">
+      <select class="qt-select" name="priority"><option value="">优先级（不改）</option>{% for x in req_priorities %}<option>{{ x }}</option>{% endfor %}</select>
+      <select class="qt-select" name="req_type"><option value="">需求类型（不改）</option>{% for x in req_types %}<option>{{ x }}</option>{% endfor %}</select>
+      <select class="qt-select" name="source"><option value="">需求类别（不改）</option>{% for x in req_sources %}<option>{{ x }}</option>{% endfor %}</select>
+      <select class="qt-select" name="system_type"><option value="">体制（不改）</option>{% for x in req_system_types %}<option>{{ x }}</option>{% endfor %}</select>
+      <select class="qt-select" name="module"><option value="">模块（不改）</option>{% for x in req_modules %}<option>{{ x }}</option>{% endfor %}</select>
       <input class="qt-input" name="tester" placeholder="测试负责人" style="width:110px">
       <button class="qt-btn qt-btn-sm" name="action" value="update">批量修改</button>
       <button class="qt-btn qt-btn-sm" name="action" value="copy" onclick="return confirm('复制所选需求及其测试点/用例？')">批量复制</button>
@@ -198,8 +200,8 @@
           <tr>
             {% if can_edit and not r.is_shared %}<td><input type="checkbox" class="qt-chk chk-req" name="ids" value="{{ r.id }}" form="bulk-req"></td>{% elif can_edit %}<td></td>{% endif %}
             <td class="qt-mono">{{ r.code }}</td>
-            <td><div class="qt-strong">{{ r.title }}{% if r.is_shared %} <span class="qt-tag t-green" style="font-size:10px">共享引用</span>{% endif %}</div>
-              {% if r.is_shared %}<div class="qt-small qt-muted">资产归属共享库，编辑请到「测试资产」；此处删除只移出本任务范围</div>{% endif %}
+            <td><div class="qt-strong">{{ r.title }}{% if r.is_shared %} <span class="qt-tag t-green" style="font-size:10px">引用公共资产</span>{% endif %}</div>
+              {% if r.is_shared %}<div class="qt-small qt-muted">资产归属公共资产库，编辑请到「测试资产」；此处只移出本任务，不影响公共资产</div>{% endif %}
               {% if r.acceptance %}<div class="qt-small qt-muted">验收：{{ r.acceptance[:60] }}{% if r.acceptance|length > 60 %}…{% endif %}</div>{% endif %}
             </td>
             <td><span class="qt-tag {{ 't-red' if r.priority == '高' else ('t-amber' if r.priority == '中' else 't-gray') }}">{{ r.priority }}</span></td>
@@ -209,9 +211,13 @@
             <td class="num">{{ r.cases }}</td>
             <td class="qt-mono qt-small">{{ r.demand_no or '未关联' }}</td>
             <td class="qt-right nowrap">
+              {% if r.is_shared %}
+              <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.library_item_edit', kind='requirement', item_id=r.id) }}">编辑公共资产</a>
+              {% endif %}
               {% if can_edit %}
-              <form method="post" action="{{ url_for('quality_testing.item_delete', cid=c.id, kind='requirement', item_id=r.id) }}" style="display:inline" onsubmit="return confirm('移入回收站？')">
-                <button class="qt-btn qt-btn-sm qt-btn-danger">删除</button>
+              <form method="post" action="{{ url_for('quality_testing.item_delete', cid=c.id, kind='requirement', item_id=r.id) }}" style="display:inline"
+                    onsubmit="return confirm('{{ '只把这条公共需求移出本任务，不会删除公共资产库里的需求。继续？' if r.is_shared else '移入回收站？' }}')">
+                <button class="qt-btn qt-btn-sm qt-btn-danger">{{ '移出任务' if r.is_shared else '删除' }}</button>
               </form>
               {% endif %}
             </td>
@@ -222,18 +228,22 @@
               <summary class="qt-small qt-muted" style="cursor:pointer">编辑这条需求</summary>
               <form method="post" action="{{ url_for('quality_testing.requirement_update', cid=c.id, req_id=r.id) }}" class="qt-mt">
                 <div class="qt-form-row three">
-                  <div class="qt-field"><label>标题</label><input class="qt-input" name="title" value="{{ r.title }}"></div>
-                  <div class="qt-field"><label>优先级</label><input class="qt-input" name="priority" value="{{ r.priority }}"></div>
+                  <div class="qt-field"><label>标题 *</label><input class="qt-input" name="title" required value="{{ r.title }}"></div>
+                  <div class="qt-field"><label>优先级 *</label><select class="qt-select" name="priority" required>{% for x in req_priorities %}<option value="{{ x }}" {{ 'selected' if r.priority == x }}>{{ x }}</option>{% endfor %}</select></div>
                   <div class="qt-field"><label>平台工单号</label><input class="qt-input" name="demand_no" value="{{ r.demand_no }}" placeholder="DO-..."></div>
                 </div>
                 <div class="qt-form-row three">
-                  <div class="qt-field"><label>类别</label><input class="qt-input" name="source" value="{{ r.source }}"></div>
-                  <div class="qt-field"><label>模块</label><input class="qt-input" name="module" value="{{ r.module }}"></div>
-                  <div class="qt-field"><label>体制</label><input class="qt-input" name="system_type" value="{{ r.system_type }}"></div>
+                  <div class="qt-field"><label>需求类别 *</label><select class="qt-select" name="source" required><option value="">请选择</option>{% for x in req_sources %}<option value="{{ x }}" {{ 'selected' if r.source == x }}>{{ x }}</option>{% endfor %}</select></div>
+                  <div class="qt-field"><label>需求类型 *</label><select class="qt-select" name="req_type" required><option value="">请选择</option>{% for x in req_types %}<option value="{{ x }}" {{ 'selected' if r.req_type == x }}>{{ x }}</option>{% endfor %}</select></div>
+                  <div class="qt-field"><label>体制类型 *</label><select class="qt-select" name="system_type" required><option value="">请选择</option>{% for x in req_system_types %}<option value="{{ x }}" {{ 'selected' if r.system_type == x }}>{{ x }}</option>{% endfor %}</select></div>
+                </div>
+                <div class="qt-form-row three">
+                  <div class="qt-field"><label>所属模块 *</label><select class="qt-select" name="module" required><option value="">请选择</option>{% for x in req_modules %}<option value="{{ x }}" {{ 'selected' if r.module == x }}>{{ x }}</option>{% endfor %}</select></div>
+                  <div class="qt-field"><label>研发负责人</label><input class="qt-input" name="developer" value="{{ r.developer }}" placeholder="可选"></div>
+                  <div class="qt-field"><label>测试负责人</label><input class="qt-input" name="tester" value="{{ r.tester }}" placeholder="可选"></div>
                 </div>
                 <div class="qt-field"><label>验收标准</label><textarea class="qt-textarea" name="acceptance">{{ r.acceptance }}</textarea></div>
                 <div class="qt-field"><label>需求描述</label><textarea class="qt-textarea" name="description">{{ r.description }}</textarea></div>
-                <input type="hidden" name="req_type" value="{{ r.req_type }}"><input type="hidden" name="developer" value="{{ r.developer }}"><input type="hidden" name="tester" value="{{ r.tester }}">
                 <button class="qt-btn qt-btn-sm qt-btn-primary">保存</button>
               </form>
             </details>
@@ -250,15 +260,22 @@
     <h3>＋ 新增需求</h3>
     <form method="post" action="{{ url_for('quality_testing.requirement_new', cid=c.id) }}">
       <div class="qt-form-row three">
-        <div class="qt-field"><label>需求标题 *</label><input class="qt-input" name="title" required></div>
-        <div class="qt-field"><label>编号（留空自动生成）</label><input class="qt-input" name="code" placeholder="REQ-001"></div>
-        <div class="qt-field"><label>优先级</label><input class="qt-input" name="priority" value="中"></div>
+        <div class="qt-field"><label>需求标题 *</label><input class="qt-input" name="title" required placeholder="一句话说清要做什么"></div>
+        <div class="qt-field"><label>优先级 *</label><select class="qt-select" name="priority" required>{% for x in req_priorities %}<option value="{{ x }}" {{ 'selected' if x == '中' }}>{{ x }}</option>{% endfor %}</select></div>
+        <div class="qt-field"><label>平台工单号</label><input class="qt-input" name="demand_no" placeholder="DO-...，可选"></div>
       </div>
       <div class="qt-form-row three">
-        <div class="qt-field"><label>类别</label><input class="qt-input" name="source" placeholder="新增设计 / 回归缺陷 / 基线功能"></div>
-        <div class="qt-field"><label>模块</label><input class="qt-input" name="module"></div>
-        <div class="qt-field"><label>验收标准</label><input class="qt-input" name="acceptance"></div>
+        <div class="qt-field"><label>需求类别 *</label><select class="qt-select" name="source" required><option value="">请选择</option>{% for x in req_sources %}<option>{{ x }}</option>{% endfor %}</select></div>
+        <div class="qt-field"><label>需求类型 *</label><select class="qt-select" name="req_type" required><option value="">请选择</option>{% for x in req_types %}<option>{{ x }}</option>{% endfor %}</select></div>
+        <div class="qt-field"><label>体制类型 *</label><select class="qt-select" name="system_type" required><option value="">请选择</option>{% for x in req_system_types %}<option>{{ x }}</option>{% endfor %}</select></div>
       </div>
+      <div class="qt-form-row three">
+        <div class="qt-field"><label>所属模块 *</label><select class="qt-select" name="module" required><option value="">请选择</option>{% for x in req_modules %}<option>{{ x }}</option>{% endfor %}</select></div>
+        <div class="qt-field"><label>研发负责人</label><input class="qt-input" name="developer" placeholder="可选"></div>
+        <div class="qt-field"><label>测试负责人</label><input class="qt-input" name="tester" placeholder="可选"></div>
+      </div>
+      <div class="qt-field"><label>验收标准</label><input class="qt-input" name="acceptance" placeholder="可验证的验收条件，可选"></div>
+      <div class="qt-field"><label>需求描述</label><textarea class="qt-textarea" name="description" placeholder="背景、范围、约束，可选"></textarea></div>
       <button class="qt-btn qt-btn-primary">新增</button>
     </form>
   </div>
@@ -277,7 +294,7 @@
     {% if can_edit %}
     <form id="bulk-point" class="qt-bulkbar" method="post" action="{{ url_for('quality_testing.bulk_items', cid=c.id, kind='point') }}">
       <b>批量</b><span>未填字段不覆盖</span>
-      <input class="qt-input" name="design_method" placeholder="设计方法" style="width:150px">
+      <select class="qt-select" name="design_method" style="width:180px"><option value="">设计方法（不改）</option>{% for x in design_methods %}<option>{{ x }}</option>{% endfor %}</select>
       <button class="qt-btn qt-btn-sm" name="action" value="update">批量修改</button>
       <button class="qt-btn qt-btn-sm" name="action" value="copy" onclick="return confirm('复制所选测试点及其用例？')">批量复制</button>
       <button class="qt-btn qt-btn-sm qt-btn-danger" name="action" value="delete" onclick="return confirm('把所选测试点移入回收站？其下用例一并移入。')">批量删除</button>
@@ -291,11 +308,14 @@
           <tr>
             {% if can_edit and p.campaign_id %}<td><input type="checkbox" class="qt-chk chk-point" name="ids" value="{{ p.id }}" form="bulk-point"></td>{% elif can_edit %}<td></td>{% endif %}
             <td class="qt-mono">{{ p.code }}</td>
-            <td class="qt-strong">{{ p.title }}{% if not p.campaign_id %} <span class="qt-tag t-green" style="font-size:10px">共享</span>{% endif %}</td>
+            <td class="qt-strong">{{ p.title }}{% if not p.campaign_id %} <span class="qt-tag t-green" style="font-size:10px">引用公共资产</span>{% endif %}</td>
             <td>{{ p.req_code or '-' }} {{ p.req_title or '' }}</td>
             <td>{{ p.design_method or '-' }}</td>
             <td class="qt-small">{{ (p.expected or '-')[:40] }}</td>
-            <td class="qt-right">
+            <td class="qt-right nowrap">
+              {% if not p.campaign_id %}
+              <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.library_item_edit', kind='point', item_id=p.id) }}">编辑公共资产</a>
+              {% endif %}
               {% if can_edit and p.campaign_id %}
               <form method="post" action="{{ url_for('quality_testing.item_delete', cid=c.id, kind='point', item_id=p.id) }}" style="display:inline" onsubmit="return confirm('移入回收站？其下用例一并移入。')">
                 <button class="qt-btn qt-btn-sm qt-btn-danger">删除</button>
@@ -311,16 +331,20 @@
                   <div class="qt-field"><label>所属需求</label>
                     <select class="qt-select" name="requirement_id">
                       <option value="0">不挂需求</option>
-                      {% for r in reqs %}<option value="{{ r.id }}" {{ 'selected' if p.requirement_id == r.id }}>{{ r.code }} {{ r.title }}</option>{% endfor %}
+                      {% for r in reqs %}<option value="{{ r.id }}" {{ 'selected' if p.requirement_id == r.id }}>{{ r.code }} {{ r.title }}{% if not r.campaign_id %}（公共）{% endif %}</option>{% endfor %}
                     </select>
                   </div>
                   <div class="qt-field"><label>测试点描述 *</label><input class="qt-input" name="title" value="{{ p.title }}" required></div>
-                  <div class="qt-field"><label>设计方法</label><input class="qt-input" name="design_method" value="{{ p.design_method or '' }}"></div>
+                  <div class="qt-field"><label>设计方法</label>
+                    <select class="qt-select" name="design_method">
+                      <option value="">请选择</option>
+                      {% for x in design_methods %}<option value="{{ x }}" {{ 'selected' if p.design_method == x }}>{{ x }}</option>{% endfor %}
+                      {% if p.design_method and p.design_method not in design_methods %}<option value="{{ p.design_method }}" selected>{{ p.design_method }}（历史值）</option>{% endif %}
+                    </select>
+                  </div>
                 </div>
-                <div class="qt-form-row">
-                  <div class="qt-field"><label>编号</label><input class="qt-input" name="code" value="{{ p.code }}"></div>
-                  <div class="qt-field"><label>预期结果</label><input class="qt-input" name="expected" value="{{ p.expected or '' }}"></div>
-                </div>
+                <div class="qt-field"><label>预期结果</label><textarea class="qt-textarea" name="expected">{{ p.expected or '' }}</textarea></div>
+                <div class="qt-small qt-muted" style="margin-bottom:6px">编号 {{ p.code }} 由系统生成，不可修改。</div>
                 <button class="qt-btn qt-btn-primary">保存测试点</button>
               </form>
             </details>
@@ -340,13 +364,19 @@
         <div class="qt-field"><label>所属需求</label>
           <select class="qt-select" name="requirement_id">
             <option value="0">不挂需求</option>
-            {% for r in reqs %}<option value="{{ r.id }}">{{ r.code }} {{ r.title }}</option>{% endfor %}
+            {% for r in reqs %}<option value="{{ r.id }}">{{ r.code }} {{ r.title }}{% if not r.campaign_id %}（公共）{% endif %}</option>{% endfor %}
           </select>
         </div>
         <div class="qt-field"><label>测试点描述 *</label><input class="qt-input" name="title" required></div>
-        <div class="qt-field"><label>设计方法</label><input class="qt-input" name="design_method" placeholder="等价类 / 边界值 / 异常分析"></div>
+        <div class="qt-field"><label>设计方法</label>
+          <select class="qt-select" name="design_method">
+            <option value="">请选择</option>
+            {% for x in design_methods %}<option>{{ x }}</option>{% endfor %}
+          </select>
+        </div>
       </div>
       <div class="qt-field"><label>预期结果</label><input class="qt-input" name="expected"></div>
+      <div class="qt-small qt-muted" style="margin-bottom:6px">编号由系统生成，不用手填。</div>
       <button class="qt-btn qt-btn-primary">新增</button>
     </form>
   </div>
@@ -365,10 +395,9 @@
     {% if can_edit %}
     <form id="bulk-case" class="qt-bulkbar" method="post" action="{{ url_for('quality_testing.bulk_items', cid=c.id, kind='case') }}">
       <b>批量</b><span>未填字段不覆盖</span>
-      <select class="qt-select" name="priority"><option value="">优先级（不改）</option><option>高</option><option>中</option><option>低</option></select>
-      <input class="qt-input" name="case_type" placeholder="用例类型" style="width:100px">
-      <input class="qt-input" name="test_env" placeholder="测试环境" style="width:100px">
-      <select class="qt-select" name="review_status"><option value="">评审（不改）</option><option value="draft">草稿</option><option value="reviewing">评审中</option><option value="approved">已通过</option><option value="rejected">已打回</option></select>
+      <select class="qt-select" name="priority"><option value="">优先级（不改）</option>{% for x in req_priorities %}<option>{{ x }}</option>{% endfor %}</select>
+      <select class="qt-select" name="case_type"><option value="">用例类型（不改）</option>{% for x in case_types %}<option>{{ x }}</option>{% endfor %}</select>
+      <select class="qt-select" name="test_env"><option value="">测试环境（不改）</option>{% for x in test_envs %}<option>{{ x }}</option>{% endfor %}</select>
       <button class="qt-btn qt-btn-sm" name="action" value="update">批量修改</button>
       <button class="qt-btn qt-btn-sm" name="action" value="copy" onclick="return confirm('复制所选用例？副本为草稿。')">批量复制</button>
       <button class="qt-btn qt-btn-sm qt-btn-danger" name="action" value="delete" onclick="return confirm('把所选用例移入回收站？')">批量删除</button>
@@ -394,7 +423,7 @@
           <tr>
             {% if can_edit and cs.campaign_id %}<td><input type="checkbox" class="qt-chk chk-case" name="ids" value="{{ cs.id }}" form="bulk-case"></td>{% elif can_edit %}<td></td>{% endif %}
             <td class="qt-mono">{{ cs.code }}{% if cs.ref_code %}<div class="qt-small qt-muted">{{ cs.ref_code }}</div>{% endif %}</td>
-            <td><div class="qt-strong">{{ cs.title }}{% if not cs.campaign_id %} <span class="qt-tag t-green" style="font-size:10px">共享</span>{% endif %}</div>
+            <td><div class="qt-strong">{{ cs.title }}{% if not cs.campaign_id %} <span class="qt-tag t-green" style="font-size:10px">引用公共资产</span>{% endif %}</div>
               {% if cs.steps %}<div class="qt-small qt-muted">步骤：{{ cs.steps[:48] }}{% if cs.steps|length > 48 %}…{% endif %}</div>{% endif %}</td>
             <td>{{ cs.req_code or '-' }}</td>
             <td>{{ cs.priority }}</td>
@@ -405,13 +434,16 @@
               {% if cs.reviewer_total %}<div class="qt-small qt-muted">{{ cs.reviewer_total - cs.reviewer_pending }}/{{ cs.reviewer_total }} 人已评</div>{% endif %}
             </td>
             <td class="qt-right nowrap">
-              {% if can_edit %}
+              {% if not cs.campaign_id %}
+              <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.library_item_edit', kind='case', item_id=cs.id) }}">编辑公共资产</a>
+              {% elif can_edit %}
               <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.case_review_page', cid=c.id, case_id=cs.id) }}">评审</a>
-              <form method="post" action="{{ url_for('quality_testing.item_delete', cid=c.id, kind='case', item_id=cs.id) }}" style="display:inline" onsubmit="return confirm('移入回收站？')">
-                <button class="qt-btn qt-btn-sm qt-btn-danger">{% if cs.campaign_id %}删除{% else %}移出{% endif %}</button>
+              {% endif %}
+              {% if can_edit %}
+              <form method="post" action="{{ url_for('quality_testing.item_delete', cid=c.id, kind='case', item_id=cs.id) }}" style="display:inline"
+                    onsubmit="return confirm('{{ '只把这条公共用例移出本任务，不会删除公共资产库里的用例。继续？' if not cs.campaign_id else '移入回收站？' }}')">
+                <button class="qt-btn qt-btn-sm qt-btn-danger">{% if cs.campaign_id %}删除{% else %}移出任务{% endif %}</button>
               </form>
-              {% else %}
-              <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.case_review_page', cid=c.id, case_id=cs.id) }}">查看评审</a>
               {% endif %}
             </td>
           </tr>
@@ -420,11 +452,11 @@
             <details><summary class="qt-small qt-muted" style="cursor:pointer">查看 / 编辑用例</summary>
               <form method="post" action="{{ url_for('quality_testing.case_update', cid=c.id, case_id=cs.id) }}" class="qt-mt">
                 <div class="qt-form-row three">
-                  <div class="qt-field"><label>标题</label><input class="qt-input" name="title" value="{{ cs.title }}"></div>
+                  <div class="qt-field"><label>标题 *</label><input class="qt-input" name="title" required value="{{ cs.title }}"></div>
                   <div class="qt-field"><label>关联需求</label>
                     <select class="qt-select" name="requirement_id">
                       <option value="0">不挂需求</option>
-                      {% for r in reqs %}<option value="{{ r.id }}" {{ 'selected' if cs.requirement_id == r.id }}>{{ r.code }} {{ r.title }}</option>{% endfor %}
+                      {% for r in reqs %}<option value="{{ r.id }}" {{ 'selected' if cs.requirement_id == r.id }}>{{ r.code }} {{ r.title }}{% if not r.campaign_id %}（公共）{% endif %}</option>{% endfor %}
                     </select>
                   </div>
                   <div class="qt-field"><label>关联测试点</label>
@@ -435,13 +467,17 @@
                   </div>
                 </div>
                 <div class="qt-form-row three">
-                  <div class="qt-field"><label>第三方编号</label><input class="qt-input" name="ref_code" value="{{ cs.ref_code }}"></div>
-                  <div class="qt-field"><label>优先级</label><input class="qt-input" name="priority" value="{{ cs.priority }}"></div>
-                  <div class="qt-field"><label>类型 / 环境</label><div class="qt-inline"><input class="qt-input" name="case_type" value="{{ cs.case_type }}" placeholder="手动/自动化"><input class="qt-input" name="test_env" value="{{ cs.test_env }}" placeholder="内场/外场"></div></div>
+                  <div class="qt-field"><label>第三方用例编号</label><input class="qt-input" name="ref_code" value="{{ cs.ref_code }}" placeholder="外部系统编号，可选"></div>
+                  <div class="qt-field"><label>优先级 *</label><select class="qt-select" name="priority" required>{% for x in req_priorities %}<option value="{{ x }}" {{ 'selected' if cs.priority == x }}>{{ x }}</option>{% endfor %}</select></div>
+                  <div class="qt-field"><label>用例类型 *</label><select class="qt-select" name="case_type" required><option value="">请选择</option>{% for x in case_types %}<option value="{{ x }}" {{ 'selected' if cs.case_type == x }}>{{ x }}</option>{% endfor %}</select></div>
                 </div>
-                <div class="qt-field"><label>前置条件</label><input class="qt-input" name="precondition" value="{{ cs.precondition }}"></div>
+                <div class="qt-form-row three">
+                  <div class="qt-field"><label>测试环境 *</label><select class="qt-select" name="test_env" required><option value="">请选择</option>{% for x in test_envs %}<option value="{{ x }}" {{ 'selected' if cs.test_env == x }}>{{ x }}</option>{% endfor %}</select></div>
+                  <div class="qt-field" style="grid-column:span 2"><label>前置条件</label><input class="qt-input" name="precondition" value="{{ cs.precondition }}"></div>
+                </div>
                 <div class="qt-field"><label>步骤</label><textarea class="qt-textarea" name="steps">{{ cs.steps }}</textarea></div>
                 <div class="qt-field"><label>预期结果</label><textarea class="qt-textarea" name="expected">{{ cs.expected }}</textarea></div>
+                <div class="qt-small qt-muted" style="margin-bottom:6px">编号 {{ cs.code }} 由系统生成，不可修改。</div>
                 <button class="qt-btn qt-btn-sm qt-btn-primary">保存</button>
               </form>
             </details>
@@ -458,25 +494,30 @@
     <h3>＋ 新增用例</h3>
     <form method="post" action="{{ url_for('quality_testing.case_new', cid=c.id) }}">
       <div class="qt-form-row three">
-        <div class="qt-field"><label>标题 *</label><input class="qt-input" name="title" required></div>
+        <div class="qt-field"><label>标题 *</label><input class="qt-input" name="title" required placeholder="一句话说清验证什么"></div>
         <div class="qt-field"><label>关联需求</label>
-          <select class="qt-select" name="requirement_id"><option value="0">不挂需求</option>
-            {% for r in reqs %}<option value="{{ r.id }}">{{ r.code }} {{ r.title }}</option>{% endfor %}
+          <select class="qt-select" name="requirement_id" id="qtNewCaseReq" onchange="qtFilterNewCasePoints()"><option value="0">不挂需求</option>
+            {% for r in reqs %}<option value="{{ r.id }}">{{ r.code }} {{ r.title }}{% if not r.campaign_id %}（公共）{% endif %}</option>{% endfor %}
           </select>
         </div>
         <div class="qt-field"><label>关联测试点</label>
-          <select class="qt-select" name="point_id"><option value="0">不挂测试点</option>
-            {% for p in points %}<option value="{{ p.id }}">{{ p.code }} {{ p.title }}</option>{% endfor %}
+          <select class="qt-select" name="point_id" id="qtNewCasePoint"><option value="0" data-req="0">不挂测试点</option>
+            {% for p in points %}<option value="{{ p.id }}" data-req="{{ p.requirement_id or 0 }}">{{ p.code }} {{ p.title }}</option>{% endfor %}
           </select>
         </div>
       </div>
       <div class="qt-form-row three">
-        <div class="qt-field"><label>优先级</label><input class="qt-input" name="priority" value="中"></div>
-        <div class="qt-field"><label>类型</label><input class="qt-input" name="case_type" placeholder="手动/自动化"></div>
-        <div class="qt-field"><label>环境</label><input class="qt-input" name="test_env" placeholder="内场/外场"></div>
+        <div class="qt-field"><label>第三方用例编号</label><input class="qt-input" name="ref_code" placeholder="外部系统编号，可选"></div>
+        <div class="qt-field"><label>优先级 *</label><select class="qt-select" name="priority" required>{% for x in req_priorities %}<option value="{{ x }}" {{ 'selected' if x == '中' }}>{{ x }}</option>{% endfor %}</select></div>
+        <div class="qt-field"><label>用例类型 *</label><select class="qt-select" name="case_type" required><option value="">请选择</option>{% for x in case_types %}<option>{{ x }}</option>{% endfor %}</select></div>
+      </div>
+      <div class="qt-form-row three">
+        <div class="qt-field"><label>测试环境 *</label><select class="qt-select" name="test_env" required><option value="">请选择</option>{% for x in test_envs %}<option>{{ x }}</option>{% endfor %}</select></div>
+        <div class="qt-field" style="grid-column:span 2"><label>前置条件</label><input class="qt-input" name="precondition" placeholder="可选"></div>
       </div>
       <div class="qt-field"><label>步骤</label><textarea class="qt-textarea" name="steps" placeholder="1. ...&#10;2. ..."></textarea></div>
       <div class="qt-field"><label>预期结果</label><textarea class="qt-textarea" name="expected"></textarea></div>
+      <div class="qt-small qt-muted" style="margin-bottom:6px">编号由系统生成，不用手填。</div>
       <button class="qt-btn qt-btn-primary">新增</button>
     </form>
   </div>
@@ -691,4 +732,18 @@
   </div>
   {% endif %}
 </div>
+<script>
+function qtFilterNewCasePoints(){
+  var req = document.getElementById('qtNewCaseReq');
+  var point = document.getElementById('qtNewCasePoint');
+  if(!req || !point) return;
+  var rid = req.value;
+  Array.prototype.forEach.call(point.options, function(opt){
+    if(opt.value === '0'){ opt.hidden = false; return; }
+    opt.hidden = !!(rid && rid !== '0' && opt.getAttribute('data-req') !== rid);
+  });
+  if(point.selectedOptions.length && point.selectedOptions[0].hidden){ point.value = '0'; }
+}
+document.addEventListener('DOMContentLoaded', qtFilterNewCasePoints);
+</script>
 {% endblock %}

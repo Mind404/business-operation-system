@@ -33,6 +33,17 @@ FEEDBACK_CATEGORIES = ['使用问题', '优化建议', '数据错误', '其他']
 FEEDBACK_STATUS = ['待处理', '已处理']
 MAX_ARTIFACT_SIZE = 200 * 1024 * 1024
 
+# 与经典版保持一致的受控词典。任务页、公共资产库、编辑页、筛选器统一从这里取，
+# 避免同一个业务字段在不同页面出现不同叫法或自由文本。
+REQ_PRIORITIES = ['高', '中', '低']
+REQ_TYPES = ['功能', '性能']
+REQ_SOURCES = ['新增设计', '回归缺陷', '基线功能']
+REQ_SYSTEM_TYPES = ['移动通信', '物联网']
+REQ_MODULES = ['协议栈', '物理层', '平台']
+DESIGN_METHODS = ['等价类+边界值', '判定表+因果图', '正交试验法', '场景法', '错误推测', '探索性测试']
+CASE_TYPES = ['手动', '自动化']
+TEST_ENVS = ['内场', '外场']
+
 
 @blueprint.before_request
 def _boot():
@@ -47,6 +58,14 @@ def _ctx(**kw):
         'qt_admin': D.is_admin(),
         'qt_can_edit': D.role() in ('admin', 'user'),
         'today': D.today(),
+        'req_priorities': REQ_PRIORITIES,
+        'req_types': REQ_TYPES,
+        'req_sources': REQ_SOURCES,
+        'req_system_types': REQ_SYSTEM_TYPES,
+        'req_modules': REQ_MODULES,
+        'design_methods': DESIGN_METHODS,
+        'case_types': CASE_TYPES,
+        'test_envs': TEST_ENVS,
     }
     ctx.update(kw)
     return ctx
@@ -62,6 +81,43 @@ def _round_or_404(rid):
         return None
     r['campaign'] = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (r['campaign_id'],)) or {}
     return r
+
+
+def _task_req_ids(cid):
+    return set(D.task_requirement_ids(cid))
+
+
+def _task_point_ids(cid):
+    return {x['id'] for x in D.task_points(cid)}
+
+
+def _task_case_ids(cid):
+    return set(D.task_case_ids(cid))
+
+
+def _round_version_exists(cid, version_no, exclude_rid=0):
+    if not version_no:
+        return False
+    row = D.one('SELECT id FROM %s WHERE campaign_id=? AND version_no=? AND id!=?'
+                % D.t('qt_rounds'), (cid, version_no, exclude_rid or 0))
+    return bool(row)
+
+
+def _option_value(raw, allowed, default=''):
+    """受控字段落库前统一清洗；历史自由文本仍允许保存，但新页面只提供固定选项。"""
+    value = (raw or '').strip()
+    if value and allowed and value not in allowed:
+        # 兼容旧数据/外部系统传入的自由文本，不强行清空，避免编辑旧记录时丢字段。
+        return value
+    return value or default
+
+
+def _missing_req_field(f):
+    for key, label in (('source', '需求类别'), ('req_type', '需求类型'),
+                       ('system_type', '体制类型'), ('module', '所属模块')):
+        if not (f.get(key) or '').strip():
+            return label
+    return ''
 
 
 ORDER_DOMAINS = ['协议栈', '物理层', '平台']
@@ -149,6 +205,50 @@ def _group_requirements(reqs):
             return len(ORDER_DOMAINS) + 1
         return len(ORDER_DOMAINS)
     return [{'module': k, 'reqs': groups[k]} for k in sorted(groups, key=lambda x: (rank(x), x))]
+
+
+def _order_selected_reqs(order, key):
+    ids = []
+    for x in D.jloads(order.get(key), []):
+        try:
+            ids.append(int(x))
+        except Exception:
+            pass
+    if not ids:
+        return []
+    marks = ','.join('?' * len(ids))
+    return D.q('SELECT * FROM %s WHERE id IN (%s) AND deleted_at IS NULL ORDER BY code, id'
+               % (D.t('qt_requirements'), marks), tuple(ids))
+
+
+def _order_selected_defects(order, cid):
+    ids = []
+    for x in D.jloads(order.get('regression_defect_nos'), []):
+        m = re.match(r'^BUG-(\d+)$', str(x or '').strip(), re.I)
+        if m:
+            ids.append(int(m.group(1)))
+    if not ids or not cid:
+        return []
+    marks = ','.join('?' * len(ids))
+    return D.q('SELECT * FROM %s WHERE campaign_id=? AND id IN (%s) ORDER BY id'
+               % (D.t('qt_defects'), marks), (cid,) + tuple(ids))
+
+
+def _order_block_display(order, cid, field, req_key=None):
+    """转测单导出/报告口径：已选需求或缺陷 + 分域说明，两者分开展示。"""
+    lines = []
+    selected = _order_selected_reqs(order, req_key) if req_key else []
+    if selected:
+        lines.append('已选需求：' + '；'.join('%s %s' % (r.get('code') or '', r.get('title') or '') for r in selected))
+    if field == 'regression_defects':
+        defects = _order_selected_defects(order, cid)
+        if defects:
+            lines.append('已选缺陷：' + '；'.join('%s %s' % (D.defect_no(d), (d.get('description') or '')[:80]) for d in defects))
+    sections = _load_order_sections(order)
+    for domain in ORDER_DOMAINS + [ORDER_UNGROUPED]:
+        for item in sections.get(field, {}).get(domain, []):
+            lines.append('%s：%s' % (domain, item))
+    return '\n'.join(lines) or '无'
 
 
 def _sync_campaign(cid):
@@ -453,21 +553,23 @@ def round_new(cid):
         return redirect(url_for('quality_testing.campaigns'))
     if not D.can_edit(c):
         return _deny()
-    name = (request.form.get('name') or '').strip()
-    if not name:
-        flash('请填写迭代目标', 'error')
-        return redirect(url_for('quality_testing.campaign_detail', cid=cid))
+    version_no = D.normalize_version(request.form.get('version_no') or '')
+    if not version_no:
+        flash('请填写迭代版本号；它是本迭代在任务内的唯一标识', 'error')
+        return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='rounds'))
+    if _round_version_exists(cid, version_no):
+        flash('版本号 %s 已存在于本任务，请换一个版本号' % version_no, 'error')
+        return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='rounds'))
+    name = (request.form.get('name') or '').strip() or version_no
     n = D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=?' % D.t('qt_rounds'), (cid,)) + 1
     rid = D.run('INSERT INTO %s(campaign_id, name, description, iteration_no, version_no, is_release, start_date, '
                 'end_date, status, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,"准备中",?,?,?)'
                 % D.t('qt_rounds'),
-                (cid, name, (request.form.get('description') or '').strip(), n,
-                 D.normalize_version(request.form.get('version_no') or '') or (c.get('target_version') or ''),
-                 0,
+                (cid, name, (request.form.get('description') or '').strip(), n, version_no, 0,
                  (request.form.get('start_date') or '').strip(), (request.form.get('end_date') or '').strip(),
                  D.me(), D.now(), D.now()))
     D.sync_round(rid)
-    flash('迭代已创建，去「转测单」勾选新增设计与基线功能，测试范围会自动生成', 'success')
+    flash('迭代 %s 已创建，去「转测单」勾选新增设计与基线功能，测试范围会自动生成' % version_no, 'success')
     return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
 
 
@@ -483,8 +585,10 @@ def round_detail(rid):
     scope_map = D.scope_source_map(rid)
     source_label = {'new_feature': '新增设计', 'baseline': '基线功能', 'defect': '回归缺陷', 'manual': '手工增补'}
     reqs = D.task_requirements(c['id'])
+    req_ids_in_task = {x['id'] for x in reqs}
     order_reqs = D.q('SELECT * FROM %s WHERE deleted_at IS NULL AND (campaign_id=? OR campaign_id=0) ORDER BY id'
                      % D.t('qt_requirements'), (c['id'],))
+    shared_reqs = [x for x in order_reqs if not x['campaign_id'] and x['id'] not in req_ids_in_task]
     req_map = {x['id']: x for x in order_reqs}
     exec_rows = D.q('SELECT * FROM %s WHERE round_id=?' % D.t('qt_executions'), (rid,))
     execs = {x['case_id']: x for x in exec_rows}
@@ -582,6 +686,7 @@ def round_detail(rid):
         d['defect_no'] = D.defect_no(d)
     return render_template('qt_round.html', **_ctx(page='campaigns', r=r, c=c, stats=stats, tab=tab,
                                                    scope_reqs=scope_reqs, reqs=reqs, order_reqs=order_reqs,
+                                                   shared_reqs=shared_reqs,
                                                    req_groups=req_groups, order_sections=order_sections, cases=cases,
                                                    cases_all=cases_all, addable_cases=addable_cases,
                                                    points=points, filter_options=filter_options,
@@ -606,11 +711,18 @@ def round_update(rid):
         return redirect(url_for('quality_testing.index'))
     if not D.can_edit_round(r) or r['status'] == '已归档':
         return _deny()
+    version_no = D.normalize_version(request.form.get('version_no') or '')
+    if not version_no:
+        flash('迭代版本号不能为空', 'error')
+        return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
+    if _round_version_exists(r['campaign_id'], version_no, exclude_rid=rid):
+        flash('版本号 %s 已被本任务其他迭代占用，请换一个版本号' % version_no, 'error')
+        return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
+    name = (request.form.get('name') or '').strip() or version_no
     # 发布 / 取消发布走独立入口（任务页「标记发布 / 取消发布」），编辑迭代不再隐式改变发布状态
     D.run('UPDATE %s SET name=?, description=?, version_no=?, start_date=?, end_date=?, updated_at=? WHERE id=?'
           % D.t('qt_rounds'),
-          ((request.form.get('name') or r['name']).strip(), (request.form.get('description') or '').strip(),
-           D.normalize_version(request.form.get('version_no') or ''),
+          (name, (request.form.get('description') or '').strip(), version_no,
            (request.form.get('start_date') or '').strip(), (request.form.get('end_date') or '').strip(), D.now(), rid))
     D.sync_round(rid)
     flash('迭代信息已保存', 'success')
@@ -718,25 +830,9 @@ def order_save(rid):
         'basic_features': _read_order_sections_from_form('basic'),
         'focus_points': _read_order_sections_from_form('focus'),
     }
-    for i in new_ids:
-        req = req_ids[i]
-        _append_unique(sections['new_features'][ORDER_UNGROUPED],
-                       '%s %s' % (req.get('code') or '', req.get('title') or ''))
-    for i in base_ids:
-        req = req_ids[i]
-        _append_unique(sections['basic_features'][ORDER_UNGROUPED],
-                       '%s %s' % (req.get('code') or '', req.get('title') or ''))
-    for d in defect_rows:
-        _append_unique(sections['regression_defects'][ORDER_UNGROUPED],
-                       d.get('description') or D.defect_no(d))
-
-    # 手工补充说明也保留到未分领域，避免旧习惯丢内容
-    for field, manual in (('new_features', f.get('new_features')),
-                          ('basic_features', f.get('basic_features')),
-                          ('regression_defects', f.get('regression_defects_text')),
-                          ('focus_points', f.get('focus_points'))):
-        for line in (manual or '').splitlines():
-            _append_unique(sections[field][ORDER_UNGROUPED], line)
+    # 已选需求/缺陷只保存在 *_ids / *_nos 里，不再自动混入「未分领域」文本。
+    # 这样“选择范围”和“分域说明”是两条清晰的线：勾选不会产生看不见的文本，
+    # 用户删掉文本也不会在下次保存时被系统重新塞回来。
 
     texts = {field: _serialize_order_sections(sections[field]) for _, _, field in ORDER_BLOCKS}
     existing = D.transfer_of(rid)
@@ -775,7 +871,16 @@ def order_export(rid):
     for k, v in base:
         rows.append([k, v or ''])
     for _, label, field in ORDER_BLOCKS:
-        any_item = False
+        req_key = {'new_features': 'new_feature_req_ids',
+                   'basic_features': 'basic_feature_req_ids'}.get(field)
+        selected = _order_selected_reqs(o, req_key) if req_key else []
+        for req in selected:
+            rows.append(['%s / 已选需求' % label, '%s %s' % (req.get('code') or '', req.get('title') or '')])
+        if field == 'regression_defects':
+            for d in _order_selected_defects(o, r['campaign_id']):
+                rows.append(['%s / 已选缺陷' % label, '%s %s' % (D.defect_no(d), (d.get('description') or '')[:200])])
+                any_item = True
+        any_item = bool(selected) or (field == 'regression_defects' and bool(_order_selected_defects(o, r['campaign_id'])))
         for domain in ORDER_DOMAINS + [ORDER_UNGROUPED]:
             for item in sections.get(field, {}).get(domain, []):
                 if item:
@@ -826,7 +931,7 @@ def exec_save(rid):
         exec_id = D.run('INSERT INTO %s(round_id, case_id, result, actual, executor, exec_date, bug_no, defect_status, remark, updated_at) '
                         'VALUES (?,?,?,?,?,?,?,?,?,?)' % D.t('qt_executions'),
                         (rid, case_id, result, actual, executor, edate, bug_no, dstatus, remark, D.now()))
-    _sync_defect(exec_id, r, case, result, bug_no, dstatus)
+    _sync_defect(exec_id, r, case, result, bug_no, dstatus, remark)
     D.recompute_round_status(rid)
     D.sync_round(rid)
     st = D.round_stats(rid)
@@ -834,7 +939,7 @@ def exec_save(rid):
                     'stats': st, 'exec_id': exec_id})
 
 
-def _sync_defect(exec_id, r, case, result, bug_no, dstatus):
+def _sync_defect(exec_id, r, case, result, bug_no, dstatus, zentao_url=''):
     auto = D.one('SELECT * FROM %s WHERE exec_id=?' % D.t('qt_defects'), (exec_id,))
     want = result in ('fail', 'blocked') and bool(bug_no)
     if not want:
@@ -842,7 +947,8 @@ def _sync_defect(exec_id, r, case, result, bug_no, dstatus):
             D.run('UPDATE %s SET status="已解决", updated_at=? WHERE id=?' % D.t('qt_defects'), (D.now(), auto['id']))
         D.clear_mutes_for_exec(exec_id)
         return
-    url = bug_no if re.match(r'^https?://', bug_no) else ''
+    url = zentao_url if re.match(r'^https?://', zentao_url or '') else (
+        bug_no if re.match(r'^https?://', bug_no or '') else '')
     if not auto and D.defect_is_muted(r['campaign_id'], bug_no, exec_id):
         return
     if auto:
@@ -969,10 +1075,11 @@ def req_toggle(rid, req_id):
     r = _round_or_404(rid)
     if not r or not D.can_edit_round(r) or r['status'] in ('已完成', '已归档'):
         return _deny('迭代已完成或已归档，先改回「测试中」再调整需求范围')
-    req = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=? AND deleted_at IS NULL'
+    # 任务自建需求，或公共资产库里被本迭代引用的共享需求
+    req = D.one('SELECT * FROM %s WHERE id=? AND (campaign_id=? OR campaign_id=0) AND deleted_at IS NULL'
                 % D.t('qt_requirements'), (req_id, r['campaign_id']))
     if not req:
-        return _deny('需求不在本任务内')
+        return _deny('需求不在本任务内，也不在公共资产库')
     exists = D.one('SELECT id FROM %s WHERE round_id=? AND requirement_id=?' % D.t('qt_iter_reqs'), (rid, req_id))
     if exists:
         D.run('DELETE FROM %s WHERE id=?' % D.t('qt_iter_reqs'), (exists['id'],))
@@ -1195,6 +1302,10 @@ def requirement_new(cid):
     if not title:
         flash('需求标题必填', 'error')
         return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='reqs'))
+    missing = _missing_req_field(request.form)
+    if missing:
+        flash('%s必填，请用下拉选项选择' % missing, 'error')
+        return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='reqs'))
     demand_no = (request.form.get('demand_no') or '').strip()
     rid_new = D.run('INSERT INTO %s(campaign_id, code, title, description, priority, req_type, source, system_type, module, '
                     'developer, tester, acceptance, demand_no, created_at, updated_at) '
@@ -1229,6 +1340,10 @@ def requirement_update(cid, req_id):
     f = request.form
     if not (f.get('title') or '').strip():
         flash('需求标题不能为空', 'error')
+        return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='reqs'))
+    missing = _missing_req_field(f)
+    if missing:
+        flash('%s必填，请用下拉选项选择' % missing, 'error')
         return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='reqs'))
     D.run('UPDATE %s SET title=?, description=?, priority=?, req_type=?, source=?, system_type=?, module=?, '
           'developer=?, tester=?, acceptance=?, demand_no=?, updated_at=? WHERE id=? AND campaign_id=?'
@@ -1285,13 +1400,13 @@ def item_delete(cid, kind, item_id):
                             ids = [x for x in ids if x != item_id]
                             D.run('UPDATE %s SET %s=? WHERE id=?' % (D.t('qt_transfers'), col),
                                   (json.dumps(ids), tr['id']))
-            flash('已把共享需求移出本任务范围；共享资产库中的原资产保留', 'success')
+            flash('已把共享需求移出本任务范围；公共资产库中的原资产保留', 'success')
         elif kind == 'case':
             for rid in rids:
                 D.run('DELETE FROM %s WHERE round_id=? AND case_id=?' % D.t('qt_iter_cases'), (rid, item_id))
-            flash('已把共享用例移出本任务范围；共享资产库中的原资产保留', 'success')
+            flash('已把共享用例移出本任务范围；公共资产库中的原资产保留', 'success')
         else:
-            flash('共享测试点通过需求范围引用，不能单独移出；请到共享资产库删除或在需求下调整', 'warning')
+            flash('共享测试点通过需求范围引用，不能单独移出；请到公共资产库删除或在需求下调整', 'warning')
             return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='points'))
         for rid in rids:
             D.sync_round(rid)
@@ -1318,7 +1433,7 @@ def item_restore(cid, kind, item_id):
         return redirect(url_for('quality_testing.library_trash'))
     if cid == 0:
         if not D.can_edit_library():
-            return _deny('访客只能查看共享资产库')
+            return _deny('访客只能查看公共资产库')
         D.run('UPDATE %s SET deleted_at=NULL, deleted_by="" WHERE id=? AND campaign_id=0' % D.t(table), (item_id,))
         flash('共享资产已恢复', 'success')
         return redirect(url_for('quality_testing.library_trash', campaign='0'))
@@ -1342,13 +1457,12 @@ def point_new(cid):
         flash('测试点描述必填', 'error')
         return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='points'))
     req_id = int(request.form.get('requirement_id') or 0)
-    if req_id and not D.one('SELECT 1 FROM %s WHERE id=? AND campaign_id=? AND deleted_at IS NULL' % D.t('qt_requirements'), (req_id, cid)):
-        flash('关联需求不属于本任务', 'error')
+    if req_id and req_id not in _task_req_ids(cid):
+        flash('关联需求不在本任务范围内', 'error')
         return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='points'))
     D.run('INSERT INTO %s(campaign_id, code, requirement_id, title, design_method, expected, created_at, updated_at) '
           'VALUES (?,?,?,?,?,?,?,?)' % D.t('qt_points'),
-          (cid, (request.form.get('code') or '').strip() or D.next_code('point'),
-           req_id, title,
+          (cid, D.next_code('point'), req_id, title,
            (request.form.get('design_method') or '').strip(), (request.form.get('expected') or '').strip(),
            D.now(), D.now()))
     _sync_campaign(cid)
@@ -1370,15 +1484,13 @@ def point_update(cid, point_id):
         flash('测试点描述必填', 'error')
         return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='points'))
     req_id = int(request.form.get('requirement_id') or 0)
-    if req_id and not D.one('SELECT 1 FROM %s WHERE id=? AND campaign_id=? AND deleted_at IS NULL'
-                            % D.t('qt_requirements'), (req_id, cid)):
-        flash('关联需求不属于本任务', 'error')
+    if req_id and req_id not in _task_req_ids(cid):
+        flash('关联需求不在本任务范围内', 'error')
         return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='points'))
-    D.run('UPDATE %s SET code=?, requirement_id=?, title=?, design_method=?, expected=?, updated_at=? '
+    D.run('UPDATE %s SET requirement_id=?, title=?, design_method=?, expected=?, updated_at=? '
           'WHERE id=? AND campaign_id=?' % D.t('qt_points'),
-          ((request.form.get('code') or '').strip() or point['code'], req_id, title,
-           (request.form.get('design_method') or '').strip(), (request.form.get('expected') or '').strip(),
-           D.now(), point_id, cid))
+          (req_id, title, (request.form.get('design_method') or '').strip(),
+           (request.form.get('expected') or '').strip(), D.now(), point_id, cid))
     _sync_campaign(cid)
     flash('测试点已更新', 'success')
     return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='points'))
@@ -1395,12 +1507,12 @@ def case_new(cid):
         return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='cases'))
     req_id = int(request.form.get('requirement_id') or 0)
     point_id = int(request.form.get('point_id') or 0)
-    if req_id and not D.one('SELECT 1 FROM %s WHERE id=? AND campaign_id=? AND deleted_at IS NULL' % D.t('qt_requirements'), (req_id, cid)):
-        flash('关联需求不属于本任务', 'error')
+    if req_id and req_id not in _task_req_ids(cid):
+        flash('关联需求不在本任务范围内', 'error')
         return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='cases'))
-    point = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=? AND deleted_at IS NULL' % D.t('qt_points'), (point_id, cid)) if point_id else None
-    if point_id and not point:
-        flash('关联测试点不属于本任务', 'error')
+    point = D.one('SELECT * FROM %s WHERE id=? AND deleted_at IS NULL' % D.t('qt_points'), (point_id,)) if point_id else None
+    if point_id and point_id not in _task_point_ids(cid):
+        flash('关联测试点不在本任务范围内', 'error')
         return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='cases'))
     if point and req_id and point.get('requirement_id') and int(point['requirement_id']) != req_id:
         flash('测试点不属于所选需求，请让两者保持一致', 'error')
@@ -1408,8 +1520,7 @@ def case_new(cid):
     D.run('INSERT INTO %s(campaign_id, code, ref_code, title, requirement_id, point_id, priority, case_type, test_env, '
           'precondition, steps, expected, review_status, created_at, updated_at) '
           'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,"draft",?,?)' % D.t('qt_cases'),
-          (cid, (request.form.get('code') or '').strip() or D.next_code('case'),
-           (request.form.get('ref_code') or '').strip(), title, req_id,
+          (cid, D.next_code('case'), (request.form.get('ref_code') or '').strip(), title, req_id,
            point_id, (request.form.get('priority') or '中').strip(),
            (request.form.get('case_type') or '').strip(), (request.form.get('test_env') or '').strip(),
            (request.form.get('precondition') or '').strip(), (request.form.get('steps') or '').strip(),
@@ -1430,11 +1541,11 @@ def case_update(cid, case_id):
         return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='cases'))
     req_id = int(f.get('requirement_id') or 0)
     point_id = int(f.get('point_id') or 0)
-    if req_id and not D.one('SELECT 1 FROM %s WHERE id=? AND campaign_id=? AND deleted_at IS NULL' % D.t('qt_requirements'), (req_id, cid)):
-        return _deny('关联需求不属于本任务')
-    point = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=? AND deleted_at IS NULL' % D.t('qt_points'), (point_id, cid)) if point_id else None
-    if point_id and not point:
-        return _deny('关联测试点不属于本任务')
+    if req_id and req_id not in _task_req_ids(cid):
+        return _deny('关联需求不在本任务范围内')
+    point = D.one('SELECT * FROM %s WHERE id=? AND deleted_at IS NULL' % D.t('qt_points'), (point_id,)) if point_id else None
+    if point_id and point_id not in _task_point_ids(cid):
+        return _deny('关联测试点不在本任务范围内')
     if point and req_id and point.get('requirement_id') and int(point['requirement_id']) != req_id:
         return _deny('测试点不属于所选需求，请让两者保持一致')
     D.run('UPDATE %s SET title=?, ref_code=?, requirement_id=?, point_id=?, priority=?, case_type=?, test_env=?, '
@@ -2312,7 +2423,7 @@ def library():
         rows = D.q('SELECT x.*, c.name AS campaign_name ' + base +
                    ' ORDER BY x.id DESC LIMIT %d OFFSET %d' % (per, (page - 1) * per), args)
         for x in rows:
-            x['campaign_name'] = x.get('campaign_name') or '共享资产库'
+            x['campaign_name'] = x.get('campaign_name') or '公共资产库'
             x['points_rows'] = D.q('SELECT * FROM %s WHERE requirement_id=? AND deleted_at IS NULL ORDER BY id'
                                    % D.t('qt_points'), (x['id'],))
             x['cases_rows'] = D.q('SELECT cs.*, p.title AS point_title FROM %s cs LEFT JOIN %s p ON p.id=cs.point_id '
@@ -2334,7 +2445,7 @@ def library():
                    'rq.source AS req_source ' + base +
                    ' ORDER BY x.id DESC LIMIT %d OFFSET %d' % (per, (page - 1) * per), args)
         for x in rows:
-            x['campaign_name'] = x.get('campaign_name') or '共享资产库'
+            x['campaign_name'] = x.get('campaign_name') or '公共资产库'
     else:
         base = ('FROM %s x LEFT JOIN %s c ON c.id=x.campaign_id LEFT JOIN %s rq ON rq.id=x.requirement_id '
                 'LEFT JOIN %s p ON p.id=x.point_id WHERE %s'
@@ -2352,7 +2463,7 @@ def library():
                          % (D.t('qt_case_reviewers'), ','.join('?' * len(ids))), tuple(ids)):
                 rv.setdefault(r['case_id'], []).append(r)
         for x in rows:
-            x['campaign_name'] = x.get('campaign_name') or '共享资产库'
+            x['campaign_name'] = x.get('campaign_name') or '公共资产库'
             rs = rv.get(x['id'], [])
             x['reviewers_text'] = '、'.join('%s:%s' % (r['reviewer'], {'pending': '待评', 'approved': '通过', 'rejected': '打回'}.get(r['decision'], r['decision']))
                                           for r in rs)
@@ -2395,7 +2506,7 @@ def library_trash():
                    'WHERE x.deleted_at IS NOT NULL %s ORDER BY x.deleted_at DESC LIMIT 300'
                    % (D.t(table), D.t('qt_campaigns'), cond), args)
         for x in rows:
-            x['campaign_name'] = x.get('campaign_name') or '共享资产库'
+            x['campaign_name'] = x.get('campaign_name') or '公共资产库'
         sections.append({'kind': kind, 'label': label, 'rows': rows})
     camps = D.q('SELECT id, name, product_code, target_version FROM %s ORDER BY id DESC' % D.t('qt_campaigns'))
     return render_template('qt_library_trash.html', **_ctx(page='library', sections=sections, cid=cid, camps=camps,
@@ -2406,15 +2517,19 @@ def library_trash():
 @blueprint.route('/library/new/<kind>', methods=['POST'])
 def library_new(kind):
     if not D.can_edit_library():
-        return _deny('访客只能查看共享资产库')
+        return _deny('访客只能查看公共资产库')
     f = request.form
     if kind == 'requirement':
         title = (f.get('title') or '').strip()
         if not title:
             flash('需求标题必填', 'error')
             return redirect(url_for('quality_testing.library', kind='requirements'))
+        missing = _missing_req_field(f)
+        if missing:
+            flash('%s必填，请用下拉选项选择' % missing, 'error')
+            return redirect(url_for('quality_testing.library', kind='requirements'))
         _upsert_requirement(0, {
-            'code': f.get('code'), 'title': title, 'description': f.get('description'),
+            'code': D.next_code('requirement'), 'title': title, 'description': f.get('description'),
             'priority': f.get('priority') or '中', 'req_type': f.get('req_type'), 'source': f.get('source'),
             'system_type': f.get('system_type'), 'module': f.get('module'), 'developer': f.get('developer'),
             'tester': f.get('tester'), 'acceptance': f.get('acceptance')})
@@ -2432,8 +2547,8 @@ def library_new(kind):
             return redirect(url_for('quality_testing.library', kind='points'))
         D.run('INSERT INTO %s(campaign_id, code, requirement_id, title, design_method, expected, created_at, updated_at) '
               'VALUES (0,?,?,?,?,?,?,?)' % D.t('qt_points'),
-              ((f.get('code') or '').strip() or D.next_code('point'), req_id, title,
-               (f.get('design_method') or '').strip(), (f.get('expected') or '').strip(), D.now(), D.now()))
+              (D.next_code('point'), req_id, title, (f.get('design_method') or '').strip(),
+               (f.get('expected') or '').strip(), D.now(), D.now()))
         flash('共享测试点已新增', 'success')
         return redirect(url_for('quality_testing.library', kind='points', campaign='0'))
     if kind == 'case':
@@ -2451,10 +2566,16 @@ def library_new(kind):
                                   % D.t('qt_points'), (point_id,)):
             flash('共享用例只能挂共享测试点', 'error')
             return redirect(url_for('quality_testing.library', kind='cases'))
+        point = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_points'), (point_id,)) if point_id else None
+        if point and req_id and point.get('requirement_id') and int(point['requirement_id']) != req_id:
+            flash('测试点不属于所选需求，请让两者保持一致', 'error')
+            return redirect(url_for('quality_testing.library', kind='cases'))
+        if point and not req_id:
+            req_id = int(point.get('requirement_id') or 0)
         D.run('INSERT INTO %s(campaign_id, code, ref_code, title, requirement_id, point_id, priority, case_type, '
               'test_env, precondition, steps, expected, review_status, created_at, updated_at) '
               'VALUES (0,?,?,?,?,?,?,?,?,?,?,?,"draft",?,?)' % D.t('qt_cases'),
-              ((f.get('code') or '').strip() or D.next_code('case'), (f.get('ref_code') or '').strip(), title,
+              (D.next_code('case'), (f.get('ref_code') or '').strip(), title,
                req_id, point_id, (f.get('priority') or '中').strip(), (f.get('case_type') or '').strip(),
                (f.get('test_env') or '').strip(), (f.get('precondition') or '').strip(),
                (f.get('steps') or '').strip(), (f.get('expected') or '').strip(), D.now(), D.now()))
@@ -2467,7 +2588,7 @@ def library_new(kind):
 @blueprint.route('/library/import/<kind>', methods=['POST'])
 def library_import(kind):
     if not D.can_edit_library():
-        return _deny('访客只能查看共享资产库')
+        return _deny('访客只能查看公共资产库')
     fs = request.files.get('file')
     if not fs or not fs.filename:
         flash('请选择 Excel 文件', 'error')
@@ -2500,7 +2621,7 @@ def library_import(kind):
 @blueprint.route('/library/bulk/<kind>', methods=['POST'])
 def library_bulk(kind):
     if not D.can_edit_library():
-        return _deny('访客只能查看共享资产库')
+        return _deny('访客只能查看公共资产库')
     table = {'requirement': 'qt_requirements', 'point': 'qt_points', 'case': 'qt_cases'}.get(kind)
     if not table:
         flash('批量对象类型不合法', 'error')
@@ -2594,33 +2715,92 @@ def library_item_delete(kind, item_id):
 @blueprint.route('/library/<kind>/<int:item_id>/update', methods=['POST'])
 def library_item_update(kind, item_id):
     if not D.can_edit_library():
-        return _deny('访客只能查看共享资产库')
+        return _deny('访客只能查看公共资产库')
     table = {'requirement': 'qt_requirements', 'point': 'qt_points', 'case': 'qt_cases'}.get(kind)
     if not table:
         flash('资产类型不合法', 'error')
         return redirect(url_for('quality_testing.library'))
+    row = D.one('SELECT * FROM %s WHERE id=? AND deleted_at IS NULL' % D.t(table), (item_id,))
+    if not row:
+        flash('资产不存在或已删除', 'error')
+        return redirect(url_for('quality_testing.library'))
+    cid = int(row.get('campaign_id') or 0)
     allowed = {
         'requirement': ['title', 'description', 'priority', 'req_type', 'source', 'system_type', 'module',
                         'developer', 'tester', 'acceptance'],
-        'point': ['title', 'design_method', 'expected'],
-        'case': ['title', 'priority', 'case_type', 'test_env', 'precondition', 'steps', 'expected'],
+        'point': ['title', 'requirement_id', 'design_method', 'expected'],
+        'case': ['title', 'requirement_id', 'point_id', 'ref_code', 'priority', 'case_type', 'test_env',
+                 'precondition', 'steps', 'expected'],
     }[kind]
     f = request.form
-    fields = [x for x in allowed if x in f]
-    if not fields:
+    payload = {x: (f.get(x) or '').strip() for x in allowed if x in f}
+    if not payload:
         flash('没有可保存的字段', 'error')
         return redirect(request.referrer or url_for('quality_testing.library'))
-    sets = ', '.join('%s=?' % x for x in fields) + ', updated_at=?'
+    if not payload.get('title', row.get('title') or '').strip():
+        flash('标题不能为空', 'error')
+        return redirect(request.referrer or url_for('quality_testing.library'))
+    if kind in ('point', 'case') and 'requirement_id' in payload:
+        req_id = int(payload['requirement_id'] or 0)
+        payload['requirement_id'] = req_id
+        if req_id:
+            req = D.one('SELECT * FROM %s WHERE id=? AND deleted_at IS NULL' % D.t('qt_requirements'), (req_id,))
+            if not req or int(req.get('campaign_id') or 0) != cid:
+                flash('关联需求必须与当前资产同属一个范围（公共库或同一任务）', 'error')
+                return redirect(request.referrer or url_for('quality_testing.library'))
+    if kind == 'case':
+        if 'point_id' in payload:
+            point_id = int(payload['point_id'] or 0)
+            payload['point_id'] = point_id
+            if point_id:
+                point = D.one('SELECT * FROM %s WHERE id=? AND deleted_at IS NULL' % D.t('qt_points'), (point_id,))
+                if not point or int(point.get('campaign_id') or 0) != cid:
+                    flash('关联测试点必须与当前用例同属一个范围', 'error')
+                    return redirect(request.referrer or url_for('quality_testing.library'))
+                req_id = int(payload.get('requirement_id') or 0)
+                if req_id and point.get('requirement_id') and int(point['requirement_id']) != req_id:
+                    flash('测试点不属于所选需求，请让两者保持一致', 'error')
+                    return redirect(request.referrer or url_for('quality_testing.library'))
+                if not req_id and point.get('requirement_id'):
+                    payload['requirement_id'] = int(point['requirement_id'])
+    sets = ', '.join('%s=?' % x for x in payload) + ', updated_at=?'
     D.run('UPDATE %s SET %s WHERE id=? AND deleted_at IS NULL' % (D.t(table), sets),
-          tuple((f.get(x) or '').strip() for x in fields) + (D.now(), item_id))
+          tuple(payload[x] for x in payload) + (D.now(), item_id))
+    if cid:
+        _sync_campaign(cid)
     flash('已保存', 'success')
+    nxt = (request.form.get('next') or '').strip()
+    if nxt.startswith('/') and not nxt.startswith('//'):
+        return redirect(nxt)
     return redirect(request.referrer or url_for('quality_testing.library'))
+
+
+@blueprint.route('/library/<kind>/<int:item_id>/edit', methods=['GET', 'POST'])
+def library_item_edit(kind, item_id):
+    if not D.can_edit_library():
+        return _deny('访客只能查看公共资产库')
+    table = {'requirement': 'qt_requirements', 'point': 'qt_points', 'case': 'qt_cases'}.get(kind)
+    if not table:
+        flash('资产类型不合法', 'error')
+        return redirect(url_for('quality_testing.library'))
+    row = D.one('SELECT * FROM %s WHERE id=? AND deleted_at IS NULL' % D.t(table), (item_id,))
+    if not row:
+        flash('资产不存在或已删除', 'error')
+        return redirect(url_for('quality_testing.library'))
+    cid = int(row.get('campaign_id') or 0)
+    reqs = D.q('SELECT * FROM %s WHERE deleted_at IS NULL AND campaign_id=? ORDER BY code, id'
+               % D.t('qt_requirements'), (cid,))
+    points = D.q('SELECT * FROM %s WHERE deleted_at IS NULL AND campaign_id=? ORDER BY requirement_id, id'
+                 % D.t('qt_points'), (cid,))
+    campaign = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (cid,)) if cid else None
+    return render_template('qt_library_edit.html', **_ctx(page='library', kind=kind, item=row, shared=not cid,
+                                                          campaign=campaign, reqs=reqs, points=points))
 
 
 @blueprint.route('/library/<kind>/<int:item_id>/restore', methods=['POST'])
 def library_item_restore(kind, item_id):
     if not D.can_edit_library():
-        return _deny('访客只能查看共享资产库')
+        return _deny('访客只能查看公共资产库')
     table = {'requirement': 'qt_requirements', 'point': 'qt_points', 'case': 'qt_cases'}.get(kind)
     if not table:
         return redirect(url_for('quality_testing.library'))
@@ -2658,7 +2838,7 @@ def library_export():
                    'LEFT JOIN %s p ON p.id=x.point_id WHERE %s ORDER BY x.id'
                    % (D.t('qt_cases'), D.t('qt_campaigns'), D.t('qt_requirements'), D.t('qt_points'), where), args)
         header = ['编号', '用例标题', '任务', '需求', '测试点', '优先级', '类型', '环境', '评审状态', '步骤', '预期']
-        data = [[x['code'], x['title'], x.get('campaign_name') or '共享资产库', x.get('req_code') or '',
+        data = [[x['code'], x['title'], x.get('campaign_name') or '公共资产库', x.get('req_code') or '',
                  x.get('point_title') or '', x.get('priority') or '', x.get('case_type') or '',
                  x.get('test_env') or '', x.get('review_status') or '', x.get('steps') or '',
                  x.get('expected') or ''] for x in rows]
@@ -2669,7 +2849,7 @@ def library_export():
                    'WHERE %s ORDER BY x.id'
                    % (D.t('qt_points'), D.t('qt_campaigns'), D.t('qt_requirements'), where), args)
         header = ['编号', '测试点', '任务', '需求', '设计方法', '预期']
-        data = [[x['code'], x['title'], x.get('campaign_name') or '共享资产库',
+        data = [[x['code'], x['title'], x.get('campaign_name') or '公共资产库',
                  (x.get('req_code') or '') + ' ' + (x.get('req_title') or ''),
                  x.get('design_method') or '', x.get('expected') or ''] for x in rows]
         name = '测试资产_测试点.csv'
@@ -2680,7 +2860,7 @@ def library_export():
                    'FROM %s x LEFT JOIN %s c ON c.id=x.campaign_id WHERE %s ORDER BY x.id'
                    % (D.t('qt_points'), D.t('qt_cases'), D.t('qt_requirements'), D.t('qt_campaigns'), where), args)
         header = ['编号', '需求标题', '任务', '优先级', '类别', '模块', '测试点', '用例', '验收标准', '描述']
-        data = [[x['code'], x['title'], x.get('campaign_name') or '共享资产库', x.get('priority') or '',
+        data = [[x['code'], x['title'], x.get('campaign_name') or '公共资产库', x.get('priority') or '',
                  x.get('source') or '', x.get('module') or '', x.get('points') or 0, x.get('cases') or 0,
                  x.get('acceptance') or '', x.get('description') or ''] for x in rows]
         name = '测试资产_需求.csv'
@@ -3188,7 +3368,7 @@ def trace_export(cid):
 BULK_FIELDS = {
     'requirement': ['priority', 'req_type', 'source', 'system_type', 'module', 'developer', 'tester'],
     'point': ['design_method', 'expected'],
-    'case': ['priority', 'case_type', 'test_env', 'review_status'],
+    'case': ['priority', 'case_type', 'test_env'],
 }
 
 
@@ -3613,10 +3793,10 @@ def _round_report_blocks(r, c, stats, cases, execs, defects, order, form):
                 ('编写 / 审核 / 批准', '%s / %s / %s' % (form.get('writer') or '-', form.get('reviewer') or '-', form.get('approver') or '-')),
                 ('迭代状态 / 完成时间', '%s / %s' % (r['status'], r.get('completed_at') or '-'))]),
         ('h1', '二、测试范围'),
-        ('kv', [('新增设计', order.get('new_features') or '无'),
-                ('回归缺陷', order.get('regression_defects') or '无'),
-                ('基线功能', order.get('baseline_features') or order.get('basic_features') or '无'),
-                ('重点关注', order.get('focus_points') or '无')]),
+        ('kv', [('新增设计', _order_block_display(order, c['id'], 'new_features', 'new_feature_req_ids')),
+                ('回归缺陷', _order_block_display(order, c['id'], 'regression_defects')),
+                ('基线功能', _order_block_display(order, c['id'], 'basic_features', 'basic_feature_req_ids')),
+                ('重点关注', _order_block_display(order, c['id'], 'focus_points'))]),
         ('h1', '三、用例执行明细'),
         ('table', ['用例编号', '用例标题', '优先级', '用例类型', '测试环境', '测试结果', '执行人', '执行日期', '缺陷编号', '实际结果'],
          detail, [900, 2100, 700, 800, 800, 700, 800, 800, 800, 1200]),
