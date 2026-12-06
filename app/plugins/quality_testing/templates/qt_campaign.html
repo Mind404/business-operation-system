@@ -644,7 +644,7 @@
           <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.artifact_bundle', cid=c.id) }}">打包下载全部</a>
         </div>
       </div>
-      <p class="qt-help">发布版本包、测试报告、原始数据、日志截图都可以按任务 / 迭代归档；单文件上限 200MB，打包下载会附带产物清单。</p>
+      <p class="qt-help">测试报告、原始数据、日志截图可以按任务 / 迭代归档；被测软件包请到迭代「转测单」上传，系统会自动生成转测包编号并绑定版本。单文件上限 200MB，打包下载会附带产物清单。</p>
       {% if artifacts %}
       <div class="qt-table-wrap qt-scroll">
         <table class="qt-table">
@@ -654,6 +654,7 @@
             <tr>
               <td><span class="qt-tag t-blue">{{ a.category }}</span></td>
               <td><div class="qt-strong">{{ a.title }}</div>
+                {% if a.bundle_no %}<div class="qt-small qt-muted">转测包 <span class="qt-mono">{{ a.bundle_no }}</span>{% if a.sha256 %} · 指纹 {{ a.sha256[:12] }}…{% endif %}</div>{% endif %}
                 {% if a.note %}<div class="qt-small qt-muted">{{ a.note }}</div>{% endif %}</td>
               <td class="qt-small">{{ (a.size / 1048576)|round(2) }} MB</td>
               <td class="qt-small">{{ a.round_name or '任务级' }}{% if a.round_version %} {{ a.round_version }}{% endif %}</td>
@@ -682,7 +683,7 @@
         <div class="qt-field"><label>文件（可多选）</label><input type="file" name="files" multiple required style="font-size:12px"></div>
         <div class="qt-form-row three">
           <div class="qt-field"><label>类别</label>
-            <select class="qt-select" name="category">{% for x in artifact_categories %}<option>{{ x }}</option>{% endfor %}</select>
+            <select class="qt-select" name="category">{% for x in artifact_categories %}{% if x != '发布版本包' %}<option>{{ x }}</option>{% endif %}{% endfor %}</select>
           </div>
           <div class="qt-field"><label>所属迭代</label>
             <select class="qt-select" name="round_id"><option value="0">任务级（不挂迭代）</option>

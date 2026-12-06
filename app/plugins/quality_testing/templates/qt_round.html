@@ -23,6 +23,13 @@
 .qt-req-item,.qt-defect-item{display:flex;align-items:flex-start;gap:5px;font-size:12px;line-height:18px;padding:2px 0}
 .qt-req-item input,.qt-defect-item input{margin-top:3px}
 .qt-selected-bar{display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin:0 0 7px;padding:5px 8px;background:#f8fafc;border:1px dashed #dbe2ea;border-radius:6px}
+.qt-bundle-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:6px 0 12px}
+.qt-bundle-summary>div{background:#f8fafc;border:1px solid #edf0f4;border-radius:7px;padding:8px 10px;min-width:0}
+.qt-bundle-summary b{display:block;margin-top:3px;font-size:13px;word-break:break-all}
+.qt-bundle-summary .qt-mono{font-size:12px}
+.qt-readonly{padding:8px 11px;border:1px solid #e4e7ed;border-radius:6px;background:#f7f8fa;min-height:38px;display:flex;align-items:center;gap:8px;font-weight:600}
+.qt-bundle-history td,.qt-bundle-history th{font-size:12px}
+@media(max-width:900px){.qt-bundle-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:1100px){.qt-domain-grid{grid-template-columns:1fr}}
 </style>
 {% endblock %}
@@ -79,7 +86,7 @@
   </div>
 
   <div class="qt-steps">
-    <a class="{{ 'on' if tab == 'order' }}" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='order') }}"><b>1</b><span>转测单</span><em>{{ '已填写' if order else '待填写' }} · 软件包 {{ vfiles|length }}</em></a>
+    <a class="{{ 'on' if tab == 'order' }}" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='order') }}"><b>1</b><span>转测单</span><em>{{ '已填写' if order else '待填写' }} · 转测包 {{ 1 if bundle else 0 }} · 文件 {{ bundle_files|length if bundle else vfiles|length }}</em></a>
     <a class="{{ 'on' if tab == 'scope' }}" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='scope') }}"><b>2</b><span>测试范围</span><em>{{ stats.reqs }} 项需求 · {{ stats.points }} 个测试点</em></a>
     <a class="{{ 'on' if tab == 'exec' }}" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='exec') }}"><b>3</b><span>用例执行</span><em>{{ stats.executed }}/{{ stats.case_total }} 已执行</em></a>
     <a class="{{ 'on' if tab == 'reports' }}" href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='reports') }}"><b>4</b><span>测试报告</span><em>{{ reports|length }} 份报告</em></a>
@@ -94,52 +101,128 @@
   </div>
 
   {% if tab == 'order' %}
+  {% set bundle_ok = bundle and bundle.status == '有效' %}
+  {% set legacy_order = order and (order.software_version or order.download_url) %}
+  {% set can_save_order = bundle_ok or (not bundle and (legacy_order or vfiles)) %}
   <div class="qt-card" style="margin-bottom:12px">
     <div class="qt-card-hd">
-      <h3>软件版本文件 <span class="qt-tag t-blue">{{ vfiles|length }}</span></h3>
-      <span class="qt-sub">转测时把被测软件包放这里，测试、复测和归档都从这里取</span>
+      <h3>本轮转测包
+        {% if bundle %}<span class="qt-tag {{ 't-green' if bundle.status == '有效' else 't-gray' }}">{{ bundle.status }}</span>{% endif %}
+      </h3>
+      <span class="qt-sub">上传即自动生成编号；版本从当前迭代继承；文件指纹自动计算</span>
     </div>
-    <div class="qt-grid qt-grid-main">
-      <div>
-        {% if vfiles %}
-        <table class="qt-table">
-          <thead><tr><th>文件</th><th>大小</th><th>上传人</th><th>时间</th><th></th></tr></thead>
-          <tbody>
-          {% for a in vfiles %}
-            <tr><td><div class="qt-strong">{{ a.title }}</div>{% if a.note %}<div class="qt-small qt-muted">{{ a.note }}</div>{% endif %}</td>
-              <td class="qt-small">{{ (a.size / 1048576)|round(2) }} MB</td><td class="qt-small">{{ a.uploaded_by }}</td>
-              <td class="qt-small">{{ a.uploaded_at }}</td>
-              <td class="qt-right nowrap"><a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.artifact_download', aid=a.id) }}">下载</a>
-              {% if can_edit %}<form method="post" action="{{ url_for('quality_testing.artifact_delete', aid=a.id) }}" style="display:inline" onsubmit="return confirm('删除这个软件版本文件？')"><button class="qt-btn qt-btn-sm qt-btn-danger">删除</button></form>{% endif %}</td></tr>
-          {% endfor %}
-          </tbody>
-        </table>
-        {% else %}<div class="qt-empty">还没有上传软件版本文件。转测前请先上传被测包（zip/rar/7z/tar 等）。</div>{% endif %}
-      </div>
-      {% if can_edit %}
+    {% if bundle %}
+    <div class="qt-bundle-summary">
+      <div><span class="qt-small qt-muted">系统编号</span><b class="qt-mono">{{ bundle.bundle_no }}</b></div>
+      <div><span class="qt-small qt-muted">业务版本</span><b>{{ bundle.version_no or r.version_no or '-' }}</b></div>
+      <div><span class="qt-small qt-muted">主包指纹</span><b class="qt-mono" title="{{ bundle_primary.sha256 if bundle_primary else '' }}">{{ (bundle_primary.sha256 or '-')[:16] }}{% if bundle_primary and bundle_primary.sha256|length > 16 %}…{% endif %}</b></div>
+      <div><span class="qt-small qt-muted">文件</span><b>{{ bundle_files|length }} 个{% if bundle.external_link %} · 外部包{% endif %}</b></div>
+    </div>
+    {% if bundle.status != '有效' %}<div class="qt-note" style="border-color:#f3d19e;background:#fdf6ec;color:#b88230">当前最新包已被替代，不能再用它保存转测单；请新建一个转测包。</div>{% endif %}
+    {% if bundle_files %}
+    <div class="qt-table-wrap qt-scroll">
+      <table class="qt-table">
+        <thead><tr><th>角色</th><th>文件</th><th>大小</th><th>指纹</th><th>上传人</th><th>时间</th><th></th></tr></thead>
+        <tbody>
+        {% for a in bundle_files %}
+          <tr>
+            <td>{% if a.is_primary %}<span class="qt-tag t-green">主包</span>{% else %}<span class="qt-tag t-gray">{{ a.file_role or '配套文件' }}</span>{% endif %}</td>
+            <td><div class="qt-strong">{{ a.title }}</div>{% if a.note %}<div class="qt-small qt-muted">{{ a.note }}</div>{% endif %}</td>
+            <td class="qt-small">{{ (a.size / 1048576)|round(2) }} MB</td>
+            <td class="qt-small qt-mono" title="{{ a.sha256 or '' }}">{{ (a.sha256 or '-')[:16] }}{% if a.sha256 and a.sha256|length > 16 %}…{% endif %}</td>
+            <td class="qt-small">{{ a.uploaded_by }}</td>
+            <td class="qt-small">{{ a.uploaded_at }}</td>
+            <td class="qt-right nowrap">
+              <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.artifact_download', aid=a.id) }}">下载</a>
+              {% if can_edit and not a.is_primary %}
+              <form method="post" action="{{ url_for('quality_testing.artifact_primary', aid=a.id) }}" style="display:inline">
+                <button class="qt-btn qt-btn-sm">设为主包</button>
+              </form>
+              {% endif %}
+              {% if can_edit %}
+              <form method="post" action="{{ url_for('quality_testing.artifact_delete', aid=a.id) }}" style="display:inline" onsubmit="return confirm('删除这个文件？如果它是主包，系统会自动把另一个文件设为主包。')">
+                <button class="qt-btn qt-btn-sm qt-btn-danger">删除</button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% elif bundle.external_link %}
+    <div class="qt-note">外部包：<a href="{{ bundle.external_link }}" target="_blank" rel="noopener">{{ bundle.external_link }}</a>。系统未托管文件，无法自动计算指纹；拿到文件后请用下方“追加文件”补传。</div>
+    {% else %}
+    <div class="qt-empty">这个转测包还没有文件。请追加文件，或删除后重新上传。</div>
+    {% endif %}
+    {% if bundle_history|length > 1 %}
+    <details class="qt-mt qt-bundle-history">
+      <summary class="qt-small">历史转测包 {{ bundle_history|length }} 个（旧包保留，不会删除）</summary>
+      <table class="qt-table qt-mt">
+        <thead><tr><th>编号</th><th>版本</th><th>状态</th><th>创建人</th><th>创建时间</th><th>被谁替代</th></tr></thead>
+        <tbody>
+        {% for b in bundle_history %}
+          <tr><td class="qt-mono">{{ b.bundle_no }}</td><td>{{ b.version_no or '-' }}</td>
+            <td><span class="qt-tag {{ 't-green' if b.status == '有效' else 't-gray' }}">{{ b.status }}</span></td>
+            <td>{{ b.created_by }}</td><td class="qt-small">{{ b.created_at }}</td>
+            <td class="qt-small">{% if b.superseded_by %}#{{ b.superseded_by }}{% else %}-{% endif %}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </details>
+    {% endif %}
+    {% elif legacy_order %}
+    <div class="qt-note" style="border-color:#f3d19e;background:#fdf6ec;color:#b88230">这是 v17.8.0.0 之前的历史转测单，只有手填版本/链接，还没有绑定转测包。仍可保存，但无法形成“版本—文件—指纹”追溯；建议在下方补传本轮被测文件。</div>
+    {% elif vfiles %}
+    <div class="qt-note">检测到 {{ vfiles|length }} 个历史版本包。保存转测单时系统会自动补登记成转测包；也可以直接在下方重新上传，生成新的系统编号。</div>
+    {% else %}
+    <div class="qt-empty">本轮还没有转测包。上传被测文件后，系统会自动生成编号并绑定转测单。</div>
+    {% endif %}
+    {% if can_edit %}
+    <div class="qt-grid qt-grid-main qt-mt">
       <div>
         <form method="post" action="{{ url_for('quality_testing.artifact_upload', cid=c.id) }}" enctype="multipart/form-data">
           <input type="hidden" name="category" value="发布版本包">
           <input type="hidden" name="round_id" value="{{ r.id }}">
           <input type="hidden" name="next" value="{{ url_for('quality_testing.round_detail', rid=r.id, tab='order') }}">
-          <div class="qt-field"><label>上传被测软件包（可多选）</label><input type="file" name="files" multiple required style="font-size:12px"></div>
-          <div class="qt-field"><label>说明</label><input class="qt-input" name="note" placeholder="如 V2.1.3 转测包 / 补丁包"></div>
-          <button class="qt-btn qt-btn-primary">上传软件版本文件</button>
+          {% if bundle_ok %}
+          <div class="qt-field"><label>上传方式</label>
+            <select class="qt-select" name="bundle_mode" id="qtBundleMode" onchange="qtBundleModeChange()">
+              <option value="new">新建转测包（替代当前包）</option>
+              <option value="append">追加文件到当前包 {{ bundle.bundle_no }}</option>
+            </select>
+            <input type="hidden" name="bundle_id" value="{{ bundle.id }}">
+          </div>
+          {% else %}
+          <input type="hidden" name="bundle_mode" value="new">
+          {% endif %}
+          <div class="qt-field"><label>被测文件（可多选）</label><input type="file" name="files" multiple style="font-size:12px"></div>
+          <div class="qt-field" id="qtExternalWrap"><label>外部获取链接（没有文件时填）</label><input class="qt-input" name="external_link" placeholder="https://...；只登记编号/外链时使用"></div>
+          <div class="qt-field"><label>说明</label><input class="qt-input" name="note" placeholder="如 首轮转测包 / 补丁包 / 配置与测试数据"></div>
+          <button class="qt-btn qt-btn-primary">上传并生成转测包</button>
         </form>
-        <div class="qt-note qt-mt">单文件上限 200MB；版本包会同步出现在任务「发布产物」中。</div>
+        <div class="qt-note qt-mt">系统自动生成 <span class="qt-mono">QT-产品代号-日期-序号</span>；版本自动取当前迭代 <b>{{ r.version_no or '-' }}</b>；文件指纹自动计算。单文件上限 200MB。</div>
       </div>
-      {% endif %}
+      <div class="qt-note">
+        <b>这一版怎么用</b><br>
+        1. 新建迭代时只填一次版本号；<br>
+        2. 在这里上传本轮被测文件，系统自动编号并绑定本轮；<br>
+        3. 转测单不再手填版本，直接引用这个转测包；<br>
+        4. 同一版本重新打包时选“新建转测包”，旧包自动标为“已被替代”，保留追溯。
+      </div>
     </div>
+    {% endif %}
   </div>
   <div class="qt-grid qt-grid-main">
     <div class="qt-card">
       <div class="qt-card-hd"><h3>转测单</h3><a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.order_export', rid=r.id) }}">导出转测单</a></div>
       {% if can_order %}
+      {% if not can_save_order %}<div class="qt-note" style="border-color:#f3d19e;background:#fdf6ec;color:#b88230">{% if bundle %}当前转测包已被替代，不能保存转测单；请先新建一个有效转测包。{% elif legacy_order %}历史转测单未绑定转测包，仍可保存但不会形成追溯；建议先上传本轮被测文件。{% else %}请先上传本轮被测文件。没有转测包时，转测单不能保存。{% endif %}</div>{% endif %}
       <form method="post" action="{{ url_for('quality_testing.order_save', rid=r.id) }}">
         <div class="qt-form-row three">
-          <div class="qt-field"><label>软件版本</label><input class="qt-input" name="software_version" value="{{ order.software_version or r.version_no }}"></div>
+          <div class="qt-field"><label>软件版本</label><div class="qt-readonly">{{ bundle.version_no if bundle_ok else (order.software_version if legacy_order else r.version_no) or '-' }}<span class="qt-small qt-muted">来自本轮转测包</span></div></div>
           <div class="qt-field"><label>硬件型号</label><input class="qt-input" name="hw_sn" value="{{ order.hw_sn or '' }}" placeholder="如 SAM302"></div>
-          <div class="qt-field"><label>获取链接</label><input class="qt-input" name="download_url" value="{{ order.download_url or '' }}"></div>
+          <div class="qt-field"><label>获取链接</label><input class="qt-input" name="download_url" value="{{ order.download_url or (bundle.external_link if bundle else '') }}"></div>
         </div>
         <div class="qt-form-row">
           <div class="qt-field"><label>产品经理</label><input class="qt-input" name="product_manager" value="{{ order.product_manager or '' }}"></div>
@@ -240,11 +323,14 @@
         </div>
         {% endfor %}
 
-        <button class="qt-btn qt-btn-primary">保存转测单并刷新范围</button>
+        <button class="qt-btn qt-btn-primary" {{ 'disabled' if not can_save_order }}>保存转测单并刷新范围</button>
+        {% if not can_save_order %}<span class="qt-small qt-muted">先上传本轮被测文件，系统生成转测包后才能保存。</span>{% endif %}
       </form>
       {% else %}
       <div class="qt-help" style="line-height:2">
-        软件版本：{{ order.software_version or r.version_no or '-' }}<br>
+        转测包：{{ bundle.bundle_no if bundle else '-' }}<br>
+        软件版本：{{ order.software_version or (bundle.version_no if bundle else '') or r.version_no or '-' }}<br>
+        主包指纹：{{ bundle_primary.sha256 if bundle_primary else '-' }}<br>
         硬件型号：{{ order.hw_sn or '-' }}<br>
         新增设计：{{ order.new_features or '-' }}<br>
         基线功能：{{ order.basic_features or '-' }}<br>
@@ -740,6 +826,15 @@
 </div>
 
 <script>
+function qtBundleModeChange() {
+  var mode = document.getElementById('qtBundleMode');
+  var ext = document.getElementById('qtExternalWrap');
+  if (!mode || !ext) return;
+  var append = mode.value === 'append';
+  ext.style.display = append ? 'none' : '';
+  var input = ext.querySelector('input');
+  if (append && input) input.value = '';
+}
 function qtMarkDirty(el) {
   var tr = el.closest('tr');
   if (!tr) return;

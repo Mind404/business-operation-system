@@ -268,15 +268,34 @@ TABLES = [
     ('qt_settings', '''CREATE TABLE IF NOT EXISTS qt_settings (
         key TEXT PRIMARY KEY,
         value TEXT DEFAULT '')'''),
+    ('qt_transfer_bundles', '''CREATE TABLE IF NOT EXISTS qt_transfer_bundles (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        bundle_no TEXT NOT NULL UNIQUE,
+        campaign_id INTEGER NOT NULL,
+        round_id INTEGER NOT NULL,
+        version_no TEXT DEFAULT '',
+        status TEXT DEFAULT '有效',
+        primary_artifact_id INTEGER DEFAULT 0,
+        external_link TEXT DEFAULT '',
+        external_note TEXT DEFAULT '',
+        note TEXT DEFAULT '',
+        created_by TEXT DEFAULT '',
+        created_at TEXT,
+        superseded_at TEXT,
+        superseded_by INTEGER DEFAULT 0)'''),
     ('qt_artifacts', '''CREATE TABLE IF NOT EXISTS qt_artifacts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         campaign_id INTEGER NOT NULL,
         round_id INTEGER DEFAULT 0,
+        bundle_id INTEGER DEFAULT 0,
         category TEXT DEFAULT '发布版本包',
         title TEXT DEFAULT '',
         file_name TEXT DEFAULT '',
         stored_name TEXT DEFAULT '',
         size INTEGER DEFAULT 0,
+        sha256 TEXT DEFAULT '',
+        is_primary INTEGER DEFAULT 0,
+        file_role TEXT DEFAULT '',
         note TEXT DEFAULT '',
         uploaded_by TEXT DEFAULT '',
         uploaded_at TEXT)'''),
@@ -398,6 +417,8 @@ def ensure():
             ('idx_dt_items_batch', 'dt_items', 'batch_id'),
             ('idx_dt_batches_round', 'dt_batches', 'round_id'),
             ('idx_qt_artifacts_camp', 'qt_artifacts', 'campaign_id, round_id'),
+            ('idx_qt_bundles_round', 'qt_transfer_bundles', 'round_id, status'),
+            ('idx_qt_artifacts_bundle', 'qt_artifacts', 'bundle_id'),
             ('idx_qt_feedbacks_status', 'qt_feedbacks', 'status, campaign_id'),
             ('idx_qt_campaign_reports', 'qt_campaign_reports', 'campaign_id'),
             ('idx_qt_release_notes', 'qt_release_notes', 'campaign_id'),
@@ -423,11 +444,20 @@ def ensure():
             except Exception:
                 pass
     have = {r[1] for r in con.execute('PRAGMA table_info(%s)' % _T['qt_transfers'])}
-    if 'sections_json' not in have:
-        try:
-            con.execute('ALTER TABLE %s ADD COLUMN sections_json TEXT DEFAULT ""' % _T['qt_transfers'])
-        except Exception:
-            pass
+    for name, ddl in (('sections_json', 'TEXT DEFAULT ""'), ('bundle_id', 'INTEGER DEFAULT 0')):
+        if name not in have:
+            try:
+                con.execute('ALTER TABLE %s ADD COLUMN %s %s' % (_T['qt_transfers'], name, ddl))
+            except Exception:
+                pass
+    have = {r[1] for r in con.execute('PRAGMA table_info(%s)' % _T['qt_artifacts'])}
+    for name, ddl in (('bundle_id', 'INTEGER DEFAULT 0'), ('sha256', 'TEXT DEFAULT ""'),
+                      ('is_primary', 'INTEGER DEFAULT 0'), ('file_role', 'TEXT DEFAULT ""')):
+        if name not in have:
+            try:
+                con.execute('ALTER TABLE %s ADD COLUMN %s %s' % (_T['qt_artifacts'], name, ddl))
+            except Exception:
+                pass
     con.commit()
     return _T
 
@@ -784,6 +814,47 @@ def campaign_round_rows(cid=None, status=''):
 def transfer_of(rid):
     row = one('SELECT * FROM %s WHERE round_id=?' % t('qt_transfers'), (rid,))
     return row or {}
+
+
+# ---------------- 转测包（被测文件） ----------------
+BUNDLE_STATUS = ['有效', '已被替代']
+
+
+def bundle_by_id(bid):
+    if not bid:
+        return None
+    return one('SELECT * FROM %s WHERE id=?' % t('qt_transfer_bundles'), (bid,))
+
+
+def active_bundle(rid):
+    """本轮当前有效的转测包；无有效包时返回最近一条，便于展示历史失效包。"""
+    row = one('SELECT * FROM %s WHERE round_id=? AND status="有效" ORDER BY id DESC LIMIT 1'
+              % t('qt_transfer_bundles'), (rid,))
+    if row:
+        return row
+    return one('SELECT * FROM %s WHERE round_id=? ORDER BY id DESC LIMIT 1'
+               % t('qt_transfer_bundles'), (rid,))
+
+
+def bundle_files(bid):
+    if not bid:
+        return []
+    return q('SELECT * FROM %s WHERE bundle_id=? ORDER BY is_primary DESC, id'
+             % t('qt_artifacts'), (bid,))
+
+
+def next_bundle_no(cid):
+    """系统生成可读编号：QT-产品代号-日期-序号。编号只生成一次，之后不再改。"""
+    camp = one('SELECT * FROM %s WHERE id=?' % t('qt_campaigns'), (cid,)) or {}
+    prefix = re.sub(r'[^A-Za-z0-9]', '', (camp.get('product_code') or '')).upper()[:10]
+    if not prefix:
+        prefix = 'T%s' % cid
+    base = 'QT-%s-%s-' % (prefix, datetime.now().strftime('%Y%m%d'))
+    seq = scalar('SELECT COUNT(*) FROM %s WHERE bundle_no LIKE ?' % t('qt_transfer_bundles'),
+                 (base + '%',)) + 1
+    while one('SELECT 1 FROM %s WHERE bundle_no=?' % t('qt_transfer_bundles'), (base + '%03d' % seq,)):
+        seq += 1
+    return base + '%03d' % seq
 
 
 def regression_links(r):

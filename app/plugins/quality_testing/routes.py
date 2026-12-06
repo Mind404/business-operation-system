@@ -6,11 +6,13 @@
 """
 import io
 import csv
+import hashlib
 import json
 import os
 import re
 import sqlite3
 import tempfile
+import uuid
 import zipfile
 from datetime import datetime
 
@@ -477,9 +479,11 @@ def campaign_detail(cid):
         'cases': D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC' % D.t('qt_cases'), (cid,)),
     }
     stats = D.campaign_stats(cid)
-    artifacts = D.q('SELECT a.*, r.name AS round_name, r.version_no AS round_version FROM %s a '
-                    'LEFT JOIN %s r ON r.id=a.round_id WHERE a.campaign_id=? ORDER BY a.id DESC'
-                    % (D.t('qt_artifacts'), D.t('qt_rounds')), (cid,))
+    artifacts = D.q('SELECT a.*, r.name AS round_name, r.version_no AS round_version, '
+                    'b.bundle_no AS bundle_no, b.status AS bundle_status FROM %s a '
+                    'LEFT JOIN %s r ON r.id=a.round_id LEFT JOIN %s b ON b.id=a.bundle_id '
+                    'WHERE a.campaign_id=? ORDER BY a.id DESC'
+                    % (D.t('qt_artifacts'), D.t('qt_rounds'), D.t('qt_transfer_bundles')), (cid,))
     feedback_count = D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=? AND status="待处理"' % D.t('qt_feedbacks'), (cid,))
     review_users = _platform_users()
     return render_template('qt_campaign.html', **_ctx(page='campaigns', c=c, rounds=rounds, reqs=reqs,
@@ -680,6 +684,12 @@ def round_detail(rid):
     req_groups = _group_requirements(order_reqs)
     reports = D.q('SELECT * FROM %s WHERE round_id=? ORDER BY id DESC' % D.t('qt_reports'), (rid,))
     artifacts = D.q('SELECT * FROM %s WHERE round_id=? ORDER BY id DESC' % D.t('qt_artifacts'), (rid,))
+    bundle = D.bundle_by_id(order.get('bundle_id')) or D.active_bundle(rid)
+    bundle_files = D.bundle_files(bundle['id']) if bundle else []
+    bundle_history = D.q('SELECT * FROM %s WHERE round_id=? ORDER BY id DESC'
+                         % D.t('qt_transfer_bundles'), (rid,))
+    bundle_primary = next((x for x in bundle_files if x.get('is_primary')),
+                          bundle_files[0] if bundle_files else None)
     defects = D.q('SELECT * FROM %s WHERE round_id=? ORDER BY id DESC' % D.t('qt_defects'), (rid,))
     all_defects = D.q('SELECT * FROM %s WHERE campaign_id=? ORDER BY id DESC' % D.t('qt_defects'), (c['id'],))
     for d in all_defects:
@@ -691,6 +701,8 @@ def round_detail(rid):
                                                    cases_all=cases_all, addable_cases=addable_cases,
                                                    points=points, filter_options=filter_options,
                                                    order=order, reports=reports, defects=defects,
+                                                   bundle=bundle, bundle_files=bundle_files,
+                                                   bundle_history=bundle_history, bundle_primary=bundle_primary,
                                                    order_domains=ORDER_DOMAINS, order_ungrouped=ORDER_UNGROUPED,
                                                    order_domain_keys=ORDER_DOMAIN_KEYS,
                                                    all_defects=all_defects, artifacts=artifacts,
@@ -718,6 +730,13 @@ def round_update(rid):
     if _round_version_exists(r['campaign_id'], version_no, exclude_rid=rid):
         flash('版本号 %s 已被本任务其他迭代占用，请换一个版本号' % version_no, 'error')
         return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
+    old_bundle = D.active_bundle(rid)
+    if old_bundle and (old_bundle.get('version_no') or '') != version_no:
+        if D.transfer_of(rid):
+            flash('本轮已保存转测单并绑定转测包，版本号不能直接改；如确需改版本，请新建迭代或先删除本轮重来', 'error')
+            return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
+        D.run('UPDATE %s SET version_no=? WHERE id=?' % D.t('qt_transfer_bundles'),
+              (version_no, old_bundle['id']))
     name = (request.form.get('name') or '').strip() or version_no
     # 发布 / 取消发布走独立入口（任务页「标记发布 / 取消发布」），编辑迭代不再隐式改变发布状态
     D.run('UPDATE %s SET name=?, description=?, version_no=?, start_date=?, end_date=?, updated_at=? WHERE id=?'
@@ -804,6 +823,37 @@ def order_save(rid):
     if not D.can_view() or r['status'] == '已归档':
         return _deny('迭代已归档，转测单只读')
     f = request.form
+    existing = D.transfer_of(rid)
+    bundle = _round_bundle_for_order(rid)
+    legacy_order = False
+    if not bundle:
+        # 存量兼容：v17.8.0.0 及更早的转测单只有手填版本/链接，没有转测包。
+        # 新迭代没有历史转测单，仍然必须上传包；历史单允许保存但明确提示未绑定。
+        if existing and ((existing.get('software_version') or '').strip() or (existing.get('download_url') or '').strip()):
+            legacy_order = True
+        else:
+            flash('请先上传本轮被测文件，系统生成转测包后再保存转测单；没有包的转测单不能提交', 'error')
+            return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
+    if bundle and bundle.get('status') != '有效':
+        flash('本轮转测包已被替代，请先上传新包，或在页面选择当前有效包', 'error')
+        return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
+    bundle_files = D.bundle_files(bundle['id']) if bundle else []
+    if bundle and not bundle_files and not (bundle.get('external_link') or '').strip():
+        flash('转测包 %s 没有文件也没有外部链接，请重新上传' % bundle['bundle_no'], 'error')
+        return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
+    if bundle and bundle_files:
+        primary = next((x for x in bundle_files if x.get('is_primary')), bundle_files[0])
+        path = _artifact_path(primary)
+        if not os.path.exists(path):
+            flash('转测包 %s 的主包文件已丢失，不能保存转测单；请重新上传' % bundle['bundle_no'], 'error')
+            return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
+        if not (primary.get('sha256') or '').strip():
+            sha = _sha256_path(path)
+            D.run('UPDATE %s SET sha256=? WHERE id=?' % D.t('qt_artifacts'), (sha, primary['id']))
+            primary['sha256'] = sha
+    software_version = ((bundle.get('version_no') if bundle else '') or r['version_no'] or (f.get('software_version') or '')).strip()
+    download_url = (f.get('download_url') or '').strip() or ((bundle.get('external_link') if bundle else '') or '').strip()
+    bundle_id = int(bundle['id']) if bundle else 0
     req_ids = {x['id']: x for x in D.q(
         'SELECT * FROM %s WHERE deleted_at IS NULL AND (campaign_id=? OR campaign_id=0)'
         % D.t('qt_requirements'), (r['campaign_id'],))}
@@ -835,25 +885,28 @@ def order_save(rid):
     # 用户删掉文本也不会在下次保存时被系统重新塞回来。
 
     texts = {field: _serialize_order_sections(sections[field]) for _, _, field in ORDER_BLOCKS}
-    existing = D.transfer_of(rid)
-    values = (rid, (f.get('software_version') or '').strip(), (f.get('hw_sn') or '').strip(),
-              (f.get('download_url') or '').strip(), (f.get('product_manager') or '').strip(),
+    values = (rid, bundle_id, software_version, (f.get('hw_sn') or '').strip(),
+              download_url, (f.get('product_manager') or '').strip(),
               (f.get('test_manager') or '').strip(), texts['new_features'],
               json.dumps(new_ids), texts['regression_defects'], json.dumps(bug_nos),
               texts['basic_features'], json.dumps(base_ids),
               texts['focus_points'], json.dumps(sections, ensure_ascii=False), D.my_name(), D.now())
     if existing:
-        D.run('UPDATE %s SET software_version=?, hw_sn=?, download_url=?, product_manager=?, test_manager=?, '
+        D.run('UPDATE %s SET bundle_id=?, software_version=?, hw_sn=?, download_url=?, product_manager=?, test_manager=?, '
               'new_features=?, new_feature_req_ids=?, regression_defects=?, regression_defect_nos=?, '
               'basic_features=?, basic_feature_req_ids=?, focus_points=?, sections_json=?, updated_by=?, updated_at=? WHERE round_id=?'
               % D.t('qt_transfers'), values[1:] + (rid,))
     else:
-        D.run('INSERT INTO %s(round_id, software_version, hw_sn, download_url, product_manager, test_manager, '
+        D.run('INSERT INTO %s(round_id, bundle_id, software_version, hw_sn, download_url, product_manager, test_manager, '
               'new_features, new_feature_req_ids, regression_defects, regression_defect_nos, basic_features, '
               'basic_feature_req_ids, focus_points, sections_json, updated_by, updated_at) '
-              'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % D.t('qt_transfers'), values)
+              'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % D.t('qt_transfers'), values)
     D.sync_round(rid)
-    flash('转测单已保存，测试范围按「新增设计 + 基线功能 + 回归缺陷」自动刷新', 'success')
+    if legacy_order:
+        flash('历史转测单已保存，但它还没有绑定转测包，无法形成“版本—文件—指纹”追溯；请尽快在转测单页上传本轮被测文件', 'warning')
+    else:
+        flash('转测单已保存并绑定转测包 %s（版本 %s），测试范围按「新增设计 + 基线功能 + 回归缺陷」自动刷新'
+              % (bundle['bundle_no'], software_version or '-'), 'success')
     return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
 
 
@@ -864,12 +917,24 @@ def order_export(rid):
         return redirect(url_for('quality_testing.index'))
     o = D.transfer_of(rid)
     sections = _load_order_sections(o)
+    bundle = D.bundle_by_id(o.get('bundle_id')) or D.active_bundle(rid)
+    bundle_files = D.bundle_files(bundle['id']) if bundle else []
+    primary = next((x for x in bundle_files if x.get('is_primary')), bundle_files[0] if bundle_files else None)
     rows = []
-    base = [('软件版本', o.get('software_version') or r['version_no']), ('硬件型号', o.get('hw_sn')),
-            ('获取链接', o.get('download_url')), ('产品经理', o.get('product_manager')),
-            ('测试经理', o.get('test_manager'))]
+    base = [('转测包编号', bundle.get('bundle_no') if bundle else ''),
+            ('被测文件', primary.get('file_name') if primary else (bundle.get('external_link') if bundle else '')),
+            ('文件指纹', primary.get('sha256') if primary else ''),
+            ('软件版本', o.get('software_version') or (bundle.get('version_no') if bundle else '') or r['version_no']),
+            ('硬件型号', o.get('hw_sn')), ('获取链接', o.get('download_url') or (bundle.get('external_link') if bundle else '')),
+            ('产品经理', o.get('product_manager')), ('测试经理', o.get('test_manager'))]
     for k, v in base:
         rows.append([k, v or ''])
+    support_files = [x for x in bundle_files if not primary or x['id'] != primary['id']]
+    for idx, x in enumerate(support_files, 1):
+        digest = (x.get('sha256') or '')[:12]
+        rows.append(['转测包配套文件 %d' % idx,
+                     '%s%s' % (x.get('file_name') or x.get('title') or '',
+                               (' · SHA256 %s…' % digest) if digest else '')])
     for _, label, field in ORDER_BLOCKS:
         req_key = {'new_features': 'new_feature_req_ids',
                    'basic_features': 'basic_feature_req_ids'}.get(field)
@@ -3107,6 +3172,85 @@ def whitepaper_download():
 
 
 # ==================== 测试产物归档 ====================
+def _sha256_path(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _bind_transfer_bundle(rid, bid):
+    """转测单已存在时立即跟随新包，避免上传后还要手动回填。"""
+    if D.transfer_of(rid):
+        b = D.bundle_by_id(bid) or {}
+        D.run('UPDATE %s SET bundle_id=?, software_version=?, updated_at=? WHERE round_id=?'
+              % D.t('qt_transfers'), (bid, b.get('version_no') or '', D.now(), rid))
+
+
+def _supersede_bundles(rid, keep_bid):
+    rows = D.q('SELECT id FROM %s WHERE round_id=? AND status="有效" AND id!=?'
+               % D.t('qt_transfer_bundles'), (rid, keep_bid))
+    for x in rows:
+        D.run('UPDATE %s SET status="已被替代", superseded_at=?, superseded_by=? WHERE id=?'
+              % D.t('qt_transfer_bundles'), (D.now(), keep_bid, x['id']))
+
+
+def _new_bundle(cid, rid, version_no, note='', external_link=''):
+    bid = 0
+    for attempt in range(5):
+        try:
+            bid = D.run('INSERT INTO %s(bundle_no, campaign_id, round_id, version_no, status, external_link, external_note, note, created_by, created_at) '
+                        'VALUES (?,?,?,?,"有效",?,?,?,?,?)' % D.t('qt_transfer_bundles'),
+                        (D.next_bundle_no(cid), cid, rid, version_no or '', external_link, '', note,
+                         D.my_name(), D.now()))
+            break
+        except sqlite3.IntegrityError:
+            # 并发上传撞到同一个流水号：回滚后重新取号，最多重试 5 次。
+            D.db().rollback()
+            if attempt == 4:
+                raise
+    _supersede_bundles(rid, bid)
+    _bind_transfer_bundle(rid, bid)
+    return D.bundle_by_id(bid)
+
+
+def _bundle_from_existing_artifacts(rid):
+    """兼容 v17.8.0.0 及更早的存量数据：把本轮已有的版本包补登记成一个转测包。"""
+    r = _round_or_404(rid)
+    if not r:
+        return None
+    rows = D.q('SELECT * FROM %s WHERE round_id=? AND category="发布版本包" AND (bundle_id=0 OR bundle_id IS NULL) ORDER BY id'
+               % D.t('qt_artifacts'), (rid,))
+    if not rows:
+        return None
+    b = _new_bundle(r['campaign_id'], rid, r['version_no'] or '', note='由历史版本包自动补登记')
+    for i, a in enumerate(rows):
+        path = _artifact_path(dict(a))
+        sha = a.get('sha256') or ''
+        if not sha and os.path.exists(path):
+            try:
+                sha = _sha256_path(path)
+            except OSError:
+                sha = ''
+        D.run('UPDATE %s SET bundle_id=?, sha256=?, is_primary=?, file_role=? WHERE id=?'
+              % D.t('qt_artifacts'), (b['id'], sha, 1 if i == 0 else 0,
+                                      '主包' if i == 0 else '配套文件', a['id']))
+        if i == 0:
+            D.run('UPDATE %s SET primary_artifact_id=? WHERE id=?' % D.t('qt_transfer_bundles'),
+                  (a['id'], b['id']))
+    _bind_transfer_bundle(rid, b['id'])
+    return D.bundle_by_id(b['id'])
+
+
+def _round_bundle_for_order(rid):
+    """转测单只认一个本轮有效包；没有就尝试从历史产物补登记。"""
+    b = D.active_bundle(rid)
+    if b and b.get('status') == '有效':
+        return b
+    return _bundle_from_existing_artifacts(rid)
+
+
 def _artifact_root():
     return os.path.join(_upload_root(), 'artifacts')
 
@@ -3124,9 +3268,6 @@ def artifact_upload(cid):
     if not c or not D.can_edit(c):
         return _deny()
     files = [f for f in (request.files.getlist('file') + request.files.getlist('files')) if f and f.filename]
-    if not files:
-        flash('请选择要归档的产物文件', 'error')
-        return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='artifacts'))
     try:
         rid = int(request.form.get('round_id') or 0)
     except (TypeError, ValueError):
@@ -3138,27 +3279,124 @@ def artifact_upload(cid):
     if category not in ARTIFACT_CATEGORIES:
         category = ARTIFACT_CATEGORIES[0]
     note = (request.form.get('note') or '').strip()
-    folder = os.path.join(_artifact_root(), str(cid), str(rid)) if rid else os.path.join(_artifact_root(), str(cid))
-    os.makedirs(folder, exist_ok=True)
-    saved = skipped = 0
+    external_link = (request.form.get('external_link') or '').strip()
+
+    # 被测文件必须挂在具体迭代下：系统才能自动继承版本、生成转测包编号并绑定转测单。
+    if category == '发布版本包' and not rid:
+        flash('被测文件必须挂到具体迭代：请进入迭代的「转测单」上传，系统会自动生成转测包编号', 'error')
+        return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='artifacts'))
+    if category == '发布版本包' and external_link and not re.match(r'^https?://', external_link, re.I):
+        flash('外部获取链接必须以 http:// 或 https:// 开头', 'error')
+        return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
+
+    if not files and not (category == '发布版本包' and external_link):
+        flash('请选择要归档的产物文件', 'error')
+        return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='artifacts'))
+
+    valid, skipped = [], 0
     for fs in files:
         if _size(fs) > MAX_ARTIFACT_SIZE:
             skipped += 1
-            continue
+        else:
+            valid.append(fs)
+
+    bundle = None
+    if category == '发布版本包':
+        r = _round_or_404(rid)
+        mode = (request.form.get('bundle_mode') or 'new').strip()
+        if mode == 'append':
+            try:
+                bid = int(request.form.get('bundle_id') or 0)
+            except (TypeError, ValueError):
+                bid = 0
+            bundle = D.bundle_by_id(bid)
+            if not bundle or bundle.get('round_id') != rid or bundle.get('status') != '有效':
+                flash('要追加的转测包不存在、不属于本迭代，或已被替代；请新建一个转测包', 'error')
+                return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
+            if not valid:
+                flash('追加文件不能为空，或文件超过 200MB', 'error')
+                return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
+        else:
+            if not valid and not external_link:
+                flash('请选择被测文件，或填写外部获取链接', 'error')
+                return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
+            bundle = _new_bundle(cid, rid, r['version_no'] or '', note, external_link)
+            if not valid:
+                flash('已登记外部转测包 %s：版本 %s，未托管文件，链接 %s'
+                      % (bundle['bundle_no'], bundle['version_no'] or '-', external_link), 'success')
+                next_url = (request.form.get('next') or '').strip()
+                if next_url.startswith('/') and not next_url.startswith('//'):
+                    return redirect(next_url)
+                return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
+    else:
+        folder = os.path.join(_artifact_root(), str(cid), str(rid)) if rid else os.path.join(_artifact_root(), str(cid))
+        os.makedirs(folder, exist_ok=True)
+
+    saved = 0
+    if bundle:
+        folder = os.path.join(_artifact_root(), str(cid), str(rid))
+    os.makedirs(folder, exist_ok=True)
+    for fs in valid:
         seq = D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=?' % D.t('qt_artifacts'), (cid,)) + 1
         ext = os.path.splitext(fs.filename)[1][:16]
-        stored = '%s_%s%s' % (datetime.now().strftime('%Y%m%d%H%M%S'), seq, ext)
+        stored = '%s_%s_%s%s' % (datetime.now().strftime('%Y%m%d%H%M%S'), seq, uuid.uuid4().hex[:6], ext)
         path = os.path.join(folder, stored)
         fs.save(path)
-        D.run('INSERT INTO %s(campaign_id, round_id, category, title, file_name, stored_name, size, note, uploaded_by, uploaded_at) '
-              'VALUES (?,?,?,?,?,?,?,?,?,?)' % D.t('qt_artifacts'),
-              (cid, rid, category, fs.filename, fs.filename, stored, os.path.getsize(path), note, D.my_name(), D.now()))
+        sha = _sha256_path(path)
+        if bundle:
+            has_primary = D.scalar('SELECT COUNT(*) FROM %s WHERE bundle_id=? AND is_primary=1'
+                                   % D.t('qt_artifacts'), (bundle['id'],))
+            is_primary = 0 if has_primary else 1
+            role = '主包' if is_primary else '配套文件'
+            aid = D.run('INSERT INTO %s(campaign_id, round_id, bundle_id, category, title, file_name, stored_name, '
+                        'size, sha256, is_primary, file_role, note, uploaded_by, uploaded_at) '
+                        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % D.t('qt_artifacts'),
+                        (cid, rid, bundle['id'], category, fs.filename, fs.filename, stored,
+                         os.path.getsize(path), sha, is_primary, role, note, D.my_name(), D.now()))
+            if is_primary:
+                D.run('UPDATE %s SET primary_artifact_id=? WHERE id=?' % D.t('qt_transfer_bundles'),
+                      (aid, bundle['id']))
+            _bind_transfer_bundle(rid, bundle['id'])
+        else:
+            D.run('INSERT INTO %s(campaign_id, round_id, category, title, file_name, stored_name, size, note, uploaded_by, uploaded_at) '
+                  'VALUES (?,?,?,?,?,?,?,?,?,?)' % D.t('qt_artifacts'),
+                  (cid, rid, category, fs.filename, fs.filename, stored, os.path.getsize(path), note, D.my_name(), D.now()))
         saved += 1
-    flash('产物已归档 %d 个%s' % (saved, ('，%d 个超过 200MB 已跳过' % skipped) if skipped else ''), 'success')
+
+    if bundle:
+        flash('转测包 %s 已%s：版本 %s，%d 个文件%s'
+              % (bundle['bundle_no'], '追加' if (request.form.get('bundle_mode') or '') == 'append' else '生成',
+                 bundle['version_no'] or '-', saved, ('，%d 个超过 200MB 已跳过' % skipped) if skipped else ''),
+              'success')
+    else:
+        flash('产物已归档 %d 个%s' % (saved, ('，%d 个超过 200MB 已跳过' % skipped) if skipped else ''), 'success')
     next_url = (request.form.get('next') or '').strip()
     if next_url.startswith('/') and not next_url.startswith('//'):
         return redirect(next_url)
+    if rid and category == '发布版本包':
+        return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
     return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='artifacts'))
+
+
+@blueprint.route('/artifacts/<int:aid>/primary', methods=['POST'])
+def artifact_primary(aid):
+    a = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_artifacts'), (aid,))
+    if not a or not a.get('bundle_id'):
+        flash('这个文件不属于任何转测包', 'error')
+        return redirect(url_for('quality_testing.campaigns'))
+    c = _campaign_or_404(a['campaign_id'])
+    if not c or not D.can_edit(c):
+        return _deny()
+    D.run('UPDATE %s SET is_primary=0, file_role="配套文件" WHERE bundle_id=?' % D.t('qt_artifacts'),
+          (a['bundle_id'],))
+    D.run('UPDATE %s SET is_primary=1, file_role="主包" WHERE id=?' % D.t('qt_artifacts'), (aid,))
+    D.run('UPDATE %s SET primary_artifact_id=? WHERE id=?' % D.t('qt_transfer_bundles'),
+          (aid, a['bundle_id']))
+    flash('已把「%s」设为该转测包的主包' % (a.get('title') or a.get('file_name')), 'success')
+    rid = int(a.get('round_id') or 0)
+    if rid:
+        return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
+    return redirect(url_for('quality_testing.campaign_detail', cid=a['campaign_id'], tab='artifacts'))
 
 
 @blueprint.route('/artifacts/<int:aid>/download')
@@ -3183,6 +3421,7 @@ def artifact_delete(aid):
     c = _campaign_or_404(a['campaign_id'])
     if not c or not D.can_edit(c):
         return _deny()
+    bundle_id = int(a.get('bundle_id') or 0)
     try:
         path = _artifact_path(a)
         if os.path.exists(path):
@@ -3190,7 +3429,24 @@ def artifact_delete(aid):
     except OSError:
         pass
     D.run('DELETE FROM %s WHERE id=?' % D.t('qt_artifacts'), (aid,))
+    if bundle_id:
+        b = D.bundle_by_id(bundle_id)
+        left = D.bundle_files(bundle_id)
+        if not left:
+            D.run('DELETE FROM %s WHERE id=?' % D.t('qt_transfer_bundles'), (bundle_id,))
+            D.run('UPDATE %s SET bundle_id=0, updated_at=? WHERE bundle_id=?' % D.t('qt_transfers'),
+                  (D.now(), bundle_id))
+        else:
+            if a.get('is_primary') or (b and int(b.get('primary_artifact_id') or 0) == aid):
+                D.run('UPDATE %s SET is_primary=0, file_role="配套文件" WHERE bundle_id=?' % D.t('qt_artifacts'),
+                      (bundle_id,))
+                D.run('UPDATE %s SET is_primary=1, file_role="主包" WHERE id=?' % D.t('qt_artifacts'),
+                      (left[0]['id'],))
+                D.run('UPDATE %s SET primary_artifact_id=? WHERE id=?' % D.t('qt_transfer_bundles'),
+                      (left[0]['id'], bundle_id))
     flash('产物已删除', 'success')
+    if a.get('round_id'):
+        return redirect(url_for('quality_testing.round_detail', rid=a['round_id'], tab='order'))
     return redirect(url_for('quality_testing.campaign_detail', cid=a['campaign_id'], tab='artifacts'))
 
 
@@ -3626,6 +3882,7 @@ def round_delete(rid):
     D.run('DELETE FROM %s WHERE round_id=?' % D.t('qt_defects'), (rid,))
     D.run('DELETE FROM %s WHERE round_id=?' % D.t('qt_reports'), (rid,))
     D.run('DELETE FROM %s WHERE round_id=?' % D.t('qt_artifacts'), (rid,))
+    D.run('DELETE FROM %s WHERE round_id=?' % D.t('qt_transfer_bundles'), (rid,))
     D.run('DELETE FROM %s WHERE round_id=?' % D.t('qt_transfers'), (rid,))
     D.run('DELETE FROM %s WHERE round_id=?' % D.t('qt_iter_reqs'), (rid,))
     D.run('DELETE FROM %s WHERE round_id=?' % D.t('qt_iter_cases'), (rid,))
@@ -3688,7 +3945,7 @@ def campaign_delete(cid):
             D.run('DELETE FROM %s WHERE %s IN (%s)' % (D.t(table), col, marks), rargs)
     D.run('DELETE FROM %s WHERE campaign_id=?' % D.t('qt_requirements'), (cid,))
     D.run('DELETE FROM %s WHERE campaign_id=?' % D.t('qt_points'), (cid,))
-    for table in ('qt_rounds', 'qt_cases', 'qt_defects', 'qt_artifacts', 'qt_feedbacks',
+    for table in ('qt_rounds', 'qt_cases', 'qt_defects', 'qt_artifacts', 'qt_transfer_bundles', 'qt_feedbacks',
                       'qt_release_note_drafts'):
         D.run('DELETE FROM %s WHERE campaign_id=?' % D.t(table), (cid,))
     D.run('DELETE FROM %s WHERE id=?' % D.t('qt_campaigns'), (cid,))
@@ -3781,6 +4038,10 @@ def _round_report_blocks(r, c, stats, cases, execs, defects, order, form):
                        '、'.join(D.defect_no(d['id']) for d in def_by_exec.get(e.get('id'), [])) or '-',
                        (e.get('actual') or '')[:180]])
     conclusion = form.get('conclusion') or r.get('conclusion') or '未填写'
+    bundle = D.bundle_by_id(order.get('bundle_id')) or D.active_bundle(r['id'])
+    bundle_files = D.bundle_files(bundle['id']) if bundle else []
+    bundle_primary = next((x for x in bundle_files if x.get('is_primary')),
+                          bundle_files[0] if bundle_files else None)
     blocks = [
         ('title', form.get('report_title') or ('%s %s 测试报告' % (c.get('product_code') or '', r['version_no'] or r['name']))),
         ('subtitle', '%s · 部门测试 · 生成时间 %s' % (c['name'], D.now())),
@@ -3788,7 +4049,10 @@ def _round_report_blocks(r, c, stats, cases, execs, defects, order, form):
         ('kv', [('产品名称 / 所属任务', '%s / %s' % (form.get('product_name') or c.get('product_code') or '-', c['name'])),
                 ('转测任务 / 目标版本', '%s / %s' % (c['name'], c.get('target_version') or '-')),
                 ('测试迭代 / 迭代周期', '%s（第 %s 轮） / %s ~ %s' % (r['name'], r.get('iteration_no') or '-', r.get('start_date') or '—', r.get('end_date') or '—')),
-                ('软件版本 / 硬件', '%s / %s' % (order.get('software_version') or r.get('version_no') or '-', order.get('hw_sn') or '-')),
+                ('转测包编号 / 版本', '%s / %s' % ((bundle or {}).get('bundle_no') or '-', order.get('software_version') or r.get('version_no') or '-')),
+                ('被测文件 / 指纹', '%s / %s' % ((bundle_primary or {}).get('file_name') or (bundle or {}).get('external_link') or '-',
+                                              (bundle_primary or {}).get('sha256') or '-')),
+                ('硬件型号', order.get('hw_sn') or '-'),
                 ('测试环境', form.get('env_desc') or '-'),
                 ('编写 / 审核 / 批准', '%s / %s / %s' % (form.get('writer') or '-', form.get('reviewer') or '-', form.get('approver') or '-')),
                 ('迭代状态 / 完成时间', '%s / %s' % (r['status'], r.get('completed_at') or '-'))]),
