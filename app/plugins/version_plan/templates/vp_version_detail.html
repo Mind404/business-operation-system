@@ -140,23 +140,23 @@
 
 <div class="vp-card">
   <div class="vp-card-hd">
-    <h3 style="margin:0">📌 本版需求（{{ demands|length }}）</h3>
-    <span class="vp-muted">完成 = 验收通过 / 已发布</span>
+    <h3 style="margin:0">📌 本版需求（{{ demand_total }}）</h3>
+    <span class="vp-muted">当前进行 {{ demands|length }} · 已完成 {{ done_demands|length }}（已完成默认折叠）</span>
   </div>
   {% if demands %}
   <div class="vp-table-wrap" style="max-height:none">
-    <table class="vp-table">
-      <thead><tr><th>工单</th><th>标题</th><th>客户</th><th>优先级</th><th>状态</th><th>负责人</th><th>承诺完成</th>{% if v['status'] == '规划中' %}<th></th>{% endif %}</tr></thead>
+    <table class="vp-table vp-version-demands">
+      <thead><tr><th style="width:120px">工单</th><th>需求标题 + 摘要</th><th style="width:150px">产品 / 来源</th><th style="width:58px">优先级</th><th style="width:130px">状态 / 资料</th><th style="width:90px">负责人</th><th style="width:116px">期望 / 承诺</th>{% if v['status'] == '规划中' and can_manage %}<th style="width:62px"></th>{% endif %}</tr></thead>
       <tbody>
       {% for d in demands %}
         <tr>
-          <td><a class="vp-code" href="{{ url_for('demand_order.detail', order_id=d['id']) }}">{{ d['no'] or ('#' ~ d['id']) }}</a></td>
-          <td><b>{{ d['title'] }}</b>{% if d['level'] %} <span class="vp-tag">{{ d['level'] }}</span>{% endif %}</td>
-          <td>{{ d['customer_name'] or '-' }}</td>
+          <td><a class="vp-code" href="{{ url_for('demand_order.detail', order_id=d['id'], return_to=request.full_path) }}" data-vp-return="1">{{ d['no'] or ('#' ~ d['id']) }}</a>{% if d.plan_state %}<div class="vp-muted" style="margin-top:3px">{{ d.plan_state }}</div>{% endif %}</td>
+          <td><b>{{ d['title'] }}</b>{% if d['level'] %} <span class="vp-tag">{{ d['level'] }}</span>{% endif %}{% if d['description'] %}<div class="vp-pool-summary" title="{{ d['description'] }}">{{ d['description'] }}</div>{% endif %}</td>
+          <td>{{ d['product_code'] or '-' }}<div class="vp-muted">{{ d['customer_name'] or d['source_ref'] or d['source'] or '-' }}</div></td>
           <td>{{ d['priority'] or '-' }}</td>
-          <td><span class="vp-tag {{ 't-done' if d['status'] in ORDER_DONE else '' }}">{{ d['status'] }}</span></td>
-          <td>{{ d['owner'] or '-' }}</td>
-          <td>{{ d['complete_date'] or '-' }}</td>
+          <td><span class="vp-tag {{ 't-done' if d['status'] in ORDER_DONE else '' }}">{{ d['status'] }}</span>{% if d['missing'] %}<div class="vp-missing" style="margin-top:3px">缺 {{ d['missing']|join('、') }}</div>{% else %}<div class="vp-ok" style="margin-top:3px">✓ 资料齐</div>{% endif %}</td>
+          <td>{{ d['owner'] or d['scheme_owner'] or '-' }}</td>
+          <td><div class="vp-date">{{ d['expected_date'] or '-' }}</div><div class="vp-muted">承诺 {{ d['complete_date'] or '-' }}</div></td>
           {% if v['status'] == '规划中' and can_manage %}
           <td>
             <form method="post" action="{{ url_for('version_plan.version_remove_demand', no=v['version_no'], product=v['product_code']) }}" style="margin:0">
@@ -170,7 +170,19 @@
       </tbody>
     </table>
   </div>
-  {% else %}<div class="vp-empty">本版还没有需求。</div>{% endif %}
+  {% else %}<div class="vp-empty">本版没有进行中的需求。{% if done_demands %}已完成 {{ done_demands|length }} 条，见下方折叠。{% endif %}</div>{% endif %}
+
+  {% if done_demands %}
+  <details class="vp-history-fold">
+    <summary>已完成 {{ done_demands|length }} 条 <span>验收通过 / 已发布 / 已关闭，默认收起</span></summary>
+    <div class="vp-table-wrap" style="max-height:360px;margin-top:8px">
+      <table class="vp-table vp-history-table">
+        <thead><tr><th style="width:120px">工单</th><th>需求</th><th style="width:90px">负责人</th><th style="width:100px">状态</th><th style="width:110px">承诺完成</th></tr></thead>
+        <tbody>{% for d in done_demands %}<tr><td><a class="vp-code" href="{{ url_for('demand_order.detail', order_id=d['id'], return_to=request.full_path) }}" data-vp-return="1">{{ d['no'] }}</a></td><td>{{ d['title'] }}</td><td>{{ d['owner'] or '-' }}</td><td>{{ d['status'] }}</td><td>{{ d['complete_date'] or '-' }}</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+  </details>
+  {% endif %}
 
   {% if v['status'] == '规划中' and can_manage %}
   <form method="post" action="{{ url_for('version_plan.version_add_demand', no=v['version_no'], product=v['product_code']) }}" style="margin:14px 0 0">
@@ -262,4 +274,22 @@
     </fieldset>
   </form>
 </div>
+<script>
+document.querySelectorAll('a[data-vp-return]').forEach(function(a) {
+  a.addEventListener('click', function() {
+    try { sessionStorage.setItem('vp_version_return', JSON.stringify({url: location.pathname + location.search, y: window.scrollY})); } catch (e) {}
+  });
+});
+(function restoreVersionScroll() {
+  try {
+    var raw = sessionStorage.getItem('vp_version_return');
+    if (!raw) return;
+    var info = JSON.parse(raw);
+    if (info.url === location.pathname + location.search) {
+      window.scrollTo(0, info.y || 0);
+      sessionStorage.removeItem('vp_version_return');
+    }
+  } catch (e) {}
+})();
+</script>
 {% endblock %}

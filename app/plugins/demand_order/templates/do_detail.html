@@ -36,12 +36,14 @@
 <div class="do-wrap">
   <div class="do-head">
     <div>
-      <h1 style="font-size:17px;color:#64748b;margin-bottom:8px">
-        <a href="{{ url_for('demand_order.index') }}" style="color:#64748b;text-decoration:none">← 需求工单</a>
+      <h1 style="font-size:17px;color:#64748b;margin-bottom:4px">
+        <a href="{{ back_url }}" style="color:#64748b;text-decoration:none">{{ back_label }}</a>
       </h1>
+      <div style="font-size:11px;color:#98a2b3;margin-bottom:8px">{{ back_breadcrumb }} / {{ row['no'] or '未编号' }}</div>
       <h1>{{ row['title'] }}</h1>
       <p><span class="do-no">{{ row['no'] or '未编号（评审通过后生成）' }}</span>
         <span class="do-pill s-{{ row['status'] }}" style="margin-left:8px">{{ STATUS_LABELS.get(row['status'], row['status']) }}</span>
+        {% if plan_meta %}<span class="do-pill" style="margin-left:6px" title="规划归属由需求状态、版本和资料完整度自动计算">规划：{{ plan_meta.plan_bucket }}{% if plan_meta.plan_reason %} · {{ plan_meta.plan_reason }}{% endif %}</span>{% endif %}
         {% if row['version_no'] %}<span class="do-pill" style="margin-left:6px">{{ row['version_product'] or '' }} · {{ row['version_no'] }}</span>{% endif %}
       </p>
     </div>
@@ -87,7 +89,11 @@
     <div>需求确认人<b>{{ row['confirmer'] or row['owner'] or '—' }}</b></div>
     <div>方案负责人<b>{% if row['scheme_owner'] %}{{ row['scheme_owner'] }}{% elif row['status'] == '待评审' %}待评审指定{% else %}{{ row['owner'] or '—' }}{% endif %}</b></div>
     <div>产品<b>{{ row['product_code'] or '—' }}</b></div>
+    <div>客户 / 来源<b>{{ row['customer_name'] or row['source_ref'] or row['source'] or '—' }}</b></div>
     <div>预计需求时间<b>{{ row['expected_date'] or '—' }}</b></div>
+    <div>承诺完成<b>{{ row['complete_date'] or '—' }}</b></div>
+    <div>规划归属<b>{{ plan_meta.plan_bucket }}{% if plan_meta.plan_reason %} · {{ plan_meta.plan_reason }}{% endif %}</b></div>
+    <div>资料完整度<b>{% if plan_meta.plan_missing %}缺 {{ plan_meta.plan_missing|join('、') }}{% else %}齐全{% endif %}</b></div>
     <div>版本<b>{% if row['version_product'] %}{{ row['version_product'] }} · {% endif %}{{ row['version_no'] or '—' }}</b></div>
     <div>评审结论<b>{% if row['review_result'] in ('passed', '做') %}要做（通过）{% elif row['review_result'] in ('rejected', '不做') %}不做（关闭）{% else %}—{% endif %}</b></div>
     <div>当前卡点<b>{{ current_node.label }} · {{ current_node.owner or '未指定' }}{% if current_node.role %}<span class="do-muted" style="font-weight:400">（{{ current_node.role }}）</span>{% endif %}</b>
@@ -112,10 +118,10 @@
   {% endif %}
 
   <div class="do-tabs">
-    <a class="do-tab {{ 'on' if tab=='overview' }}" href="?tab=overview">概览</a>
-    <a class="do-tab {{ 'on' if tab=='scheme' }}" href="?tab=scheme">方案与验收</a>
-    <a class="do-tab {{ 'on' if tab=='confirm' }}" href="?tab=confirm">需求闭环确认</a>
-    <a class="do-tab {{ 'on' if tab=='records' }}" href="?tab=records">历史明细</a>
+    <a class="do-tab {{ 'on' if tab=='overview' }}" href="?tab=overview{% if request.args.get('return_to') %}&return_to={{ request.args.get('return_to')|urlencode }}{% endif %}">概览</a>
+    <a class="do-tab {{ 'on' if tab=='scheme' }}" href="?tab=scheme{% if request.args.get('return_to') %}&return_to={{ request.args.get('return_to')|urlencode }}{% endif %}">方案与验收</a>
+    <a class="do-tab {{ 'on' if tab=='confirm' }}" href="?tab=confirm{% if request.args.get('return_to') %}&return_to={{ request.args.get('return_to')|urlencode }}{% endif %}">需求闭环确认</a>
+    <a class="do-tab {{ 'on' if tab=='records' }}" href="?tab=records{% if request.args.get('return_to') %}&return_to={{ request.args.get('return_to')|urlencode }}{% endif %}">历史明细</a>
   </div>
 
   {% if tab == 'overview' %}

@@ -17,6 +17,7 @@ import re
 import sqlite3
 import uuid
 from datetime import date, datetime, timedelta
+from urllib.parse import parse_qs, unquote, urlsplit, urlunparse
 
 from flask import (Response, abort, flash, redirect, render_template,
                    request, send_from_directory, session, url_for)
@@ -25,7 +26,9 @@ from plugin_system import create_plugin_table, get_db, get_plugin_db, log_operat
 from demand_status import (ACTIVE_STATUSES, CLOSE_SOURCE_LABELS, CLOSE_SOURCE_LOOP, CLOSE_SOURCE_MANUAL, STATUS_LABELS,
                            CLOSE_SOURCE_REVIEW, LEGACY_STATUS_MAP, NEXT_STEP, STAGE_BY_STATUS,
                            STAGE_CLOSED, STAGE_GROUPS, STATUS_CLOSED, STATUS_FLOW, STATUS_HOLD,
-                           STATUS_NEW, WORKFLOW_VIEWS, WORKFLOW_VIEW_KEYS)
+                           STATUS_NEW, WORKFLOW_VIEWS, WORKFLOW_VIEW_KEYS,
+                           PLAN_BUCKETS, PLAN_BUCKET_HINTS, PLAN_BUCKET_TAG, PLAN_EXCLUDED,
+                           missing_plan_fields, plan_bucket_info)
 
 from plugins.base import make_blueprint
 
@@ -373,6 +376,41 @@ def _product_options(active_only=True):
                 con.close()
         except Exception:
             pass
+
+
+
+def _version_status_lookup():
+    """版本号 -> 版本状态，供规划视角把已发布/归档降级为历史。"""
+    con = None
+    try:
+        con = get_plugin_db('version_plan')
+        if con is None:
+            return {}
+        rows = con.execute('SELECT version_no, product_code, status FROM version_plan_versions').fetchall()
+        return {(r['version_no'] or '', r['product_code'] or ''): (r['status'] or '') for r in rows}
+    except Exception:
+        return {}
+    finally:
+        try:
+            if con is not None:
+                con.close()
+        except Exception:
+            pass
+
+def _plan_meta(row, version_status_map=None):
+    """把需求工单映射成与版本规划需求池一致的规划归属。"""
+    version_status_map = version_status_map or {}
+    key = ((row.get('version_no') or '').strip(),
+           (row.get('version_product') or row.get('product_code') or '').strip())
+    missing = missing_plan_fields(row)
+    info = plan_bucket_info(row, None, version_status=version_status_map.get(key, ''), missing=missing)
+    return {
+        'plan_bucket': info.get('bucket') or PLAN_EXCLUDED,
+        'plan_reason': info.get('reason') or ('不纳入规划' if info.get('excluded') else ''),
+        'plan_history': bool(info.get('history')),
+        'plan_excluded': bool(info.get('excluded')),
+        'plan_missing': missing,
+    }
 
 
 def _demand_table_view(row, product_names=None):
@@ -1662,6 +1700,13 @@ def index():
     wf = (request.args.get('wf') or '').strip()
     if wf not in WORKFLOW_VIEW_KEYS:
         wf = ''
+    # 双轴视图：stage=业务阶段（默认）；plan=规划归属（与版本规划需求池同一映射）
+    view = (request.args.get('view') or 'stage').strip()
+    if view not in ('stage', 'plan'):
+        view = 'stage'
+    plan_filter = (request.args.get('pb') or '').strip()
+    if plan_filter and plan_filter not in PLAN_BUCKETS + ['不纳入规划']:
+        plan_filter = ''
     page = max(1, request.args.get('page', type=int) or 1)
     size = 15
 
@@ -1672,6 +1717,9 @@ def index():
         queue = {'all': 'all', 'closed': 'closed'}.get((request.args.get('stage') or '').strip(), '')
     if queue not in ('todo', 'submitted', 'active', 'closed', 'all'):
         queue = 'todo'
+    # 规划视角看的是全部规划归属，不受“待我处理/进行中”限制。
+    if view == 'plan':
+        queue = 'all'
 
     base_where, base_args = [], []
     if q:
@@ -1762,6 +1810,28 @@ def index():
     wf_counts['all'] = len(scoped)
     if wf and wf != 'all':
         scoped = [r for r in scoped if r['node_key'] == wf]
+
+    # 规划视角与版本规划需求池共用同一套映射；plan_meta 也挂在业务阶段视图上，
+    # 让每行业务状态旁都能看到一个只读的规划归属标签。
+    vstatus = _version_status_lookup()
+    plan_counts = {s: 0 for s in PLAN_BUCKETS}
+    plan_history_rows, plan_excluded_rows = [], []
+    for r in scoped:
+        r.update(_plan_meta(r, vstatus))
+        if r['plan_excluded']:
+            plan_excluded_rows.append(r)
+        elif r['plan_history']:
+            plan_history_rows.append(r)
+        elif r['plan_bucket'] in plan_counts:
+            plan_counts[r['plan_bucket']] += 1
+
+    if view == 'plan':
+        if plan_filter == PLAN_EXCLUDED:
+            scoped = plan_excluded_rows
+        else:
+            scoped = [r for r in scoped if not r['plan_history'] and not r['plan_excluded']]
+            if plan_filter:
+                scoped = [r for r in scoped if r['plan_bucket'] == plan_filter]
     filtered_total = len(scoped)
     rows = scoped[(page - 1) * size: page * size]
 
@@ -1827,7 +1897,14 @@ def index():
                            filter_product=product, filter_priority=priority,
                            filter_version=version, filter_owner=owner,
                            filter_wf=wf, wf_views=WORKFLOW_VIEWS, wf_counts=wf_counts,
-                           PRIORITIES=PRIORITIES, LEVEL_MAP=LEVEL_MAP, NEXT_STEP=NEXT_STEP)
+                           PRIORITIES=PRIORITIES, LEVEL_MAP=LEVEL_MAP, NEXT_STEP=NEXT_STEP,
+                           view=view, plan_filter=plan_filter, plan_counts=plan_counts,
+                           plan_buckets=PLAN_BUCKETS, plan_bucket_hints=PLAN_BUCKET_HINTS,
+                           plan_bucket_tags=PLAN_BUCKET_TAG, plan_excluded_label=PLAN_EXCLUDED,
+                           plan_history_rows=plan_history_rows,
+                           plan_excluded_rows=plan_excluded_rows,
+                           plan_history_count=len(plan_history_rows),
+                           plan_excluded_count=len(plan_excluded_rows))
 
 
 @blueprint.route('/new', methods=['GET', 'POST'])
@@ -2190,6 +2267,41 @@ def detail_by_no(no):
     return redirect(url_for('demand_order.detail', order_id=row['id']))
 
 
+def _safe_return_to(raw):
+    """只允许回站内版本规划页面，避免开放重定向。"""
+    raw = (raw or '').strip()
+    if not raw.startswith('/version_plan/'):
+        return ''
+    if raw.startswith('//') or '\\' in raw or '\n' in raw or '\r' in raw:
+        return ''
+    p = urlsplit(raw)
+    if p.scheme or p.netloc:
+        return ''
+    decoded_path = unquote(p.path)
+    if '..' in decoded_path.split('/') or not decoded_path.startswith('/version_plan/'):
+        return ''
+    return urlunparse(('', '', p.path, '', p.query, ''))
+
+
+def _return_context(raw):
+    back = _safe_return_to(raw)
+    if not back:
+        return {'back_url': url_for('demand_order.index'), 'back_label': '← 返回需求工单',
+                'back_breadcrumb': '需求工单'}
+    path = urlsplit(back).path
+    if path.startswith('/version_plan/pool'):
+        state = (parse_qs(urlsplit(back).query).get('state') or ['需求池'])[0] or '需求池'
+        return {'back_url': back, 'back_label': '← 返回需求池 · %s' % state,
+                'back_breadcrumb': '版本规划管理 / 需求池 / %s' % state}
+    if path.startswith('/version_plan/versions/'):
+        parts = [x for x in path.strip('/').split('/') if x]
+        no = parts[2] if len(parts) >= 3 else ''
+        return {'back_url': back, 'back_label': '← 返回版本 %s' % no,
+                'back_breadcrumb': '版本规划管理 / 版本 %s' % no}
+    return {'back_url': back, 'back_label': '← 返回版本规划',
+            'back_breadcrumb': '版本规划管理'}
+
+
 @blueprint.route('/<int:order_id>')
 def detail(order_id):
     _ensure_tables()
@@ -2239,6 +2351,8 @@ def detail(order_id):
                       if not _same_user(u['username'], row['proposer'])
                       and not _same_user(u['username'], row['created_by'])
                       and not _same_user(u['username'], effective_confirmer)]
+    back_ctx = _return_context(request.args.get('return_to'))
+    plan_meta = _plan_meta(dict(row), _version_status_lookup())
     return render_template('do_detail.html', row=row, tab=tab, default_tab=default_tab, scheme=scheme,
                            timeline=timeline, can_edit=can_edit_basic, can_edit_role=can_edit_role,
                            edit_status_locked=bool(can_edit_role and not can_edit_basic),
@@ -2268,7 +2382,10 @@ def detail(order_id):
                            urge_logs=[t for t in timeline if t['action'] == '催办'],
                            can_close=(row['status'] not in (STATUS_CLOSED, '已发布')
                                        and not (row['version_no'] or '').strip()
-                                       and (_is_admin() or _same_user(_me(), row['owner']))))
+                                       and (_is_admin() or _same_user(_me(), row['owner']))),
+                           back_url=back_ctx['back_url'], back_label=back_ctx['back_label'],
+                           back_breadcrumb=back_ctx['back_breadcrumb'],
+                           plan_meta=plan_meta, plan_bucket_tags=PLAN_BUCKET_TAG)
 
 
 # ---------------------------------------------------------------- 编辑（分区块、分权限）

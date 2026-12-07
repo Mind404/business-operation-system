@@ -49,11 +49,14 @@ def copy_demo(demo_src, app_dir):
         shutil.copy2(p, os.path.join(app_dir, name))
     data_dir = os.path.join(app_dir, 'data')
     os.makedirs(data_dir, exist_ok=True)
-    for name in ('demand_order.db', 'version_plan.db', 'quality_testing.db', 'univer_sheet.db'):
-        p = os.path.join(demo_src, 'data', name)
-        if os.path.isfile(p):
-            shutil.copy2(p, os.path.join(data_dir, name))
-    up = os.path.join(demo_src, 'data', 'quality_testing_uploads')
+    # 演示包必须把演示库里全部业务 DB 一起带上，避免出现菜单在、数据空的半套演示。
+    src_data = os.path.join(demo_src, 'data')
+    if os.path.isdir(src_data):
+        for name in sorted(os.listdir(src_data)):
+            p = os.path.join(src_data, name)
+            if os.path.isfile(p) and name.endswith('.db'):
+                shutil.copy2(p, os.path.join(data_dir, name))
+    up = os.path.join(src_data, 'quality_testing_uploads')
     if os.path.isdir(up):
         shutil.copytree(up, os.path.join(app_dir, 'data', 'quality_testing_uploads'), dirs_exist_ok=True)
 
@@ -108,14 +111,13 @@ def readme(version, demo):
         '【默认账号】admin / admin123（首次登录后请改密）',
         '',
         '【本版变化】',
-        '1. 本版只改部门测试插件；版本规划管理保持 v17.4.2.0 设计，未带入任何 v17.5 版本规划改动。',
-        '2. 恢复迭代级用例范围单条/批量增补与移出，移出只影响本次迭代，不删除所属需求。',
-        '3. 恢复执行记录勾选批量标记，以及结果/需求/测试点/优先级/用例类型/环境多维筛选。',
-        '4. 恢复缺陷 BUG 编号、迭代筛选、需求/测试点/用例完整关联与批量编辑；关联迭代+用例时自动生成失败执行记录。',
-        '5. 恢复显式「标记发布 / 取消发布」门禁，发布后自动归档总体报告、发布说明、迭代报告与执行附件。',
-        '6. 恢复发布说明旧口径（新增功能/优化项/问题修复/版本获取/技术支持/附录发布记录）。',
-        '7. 恢复用例列表批量提交会签评审，评审人身份不被管理员代评改写。',
-        '8. 恢复设置页标准模板、系统白皮书、部门测试数据包导出与平台全量备份入口。',
+        '1. 需求工单与版本规划需求池统一状态字典和「规划归属」映射，两处不再各写一套状态。',
+        '2. 需求池支持列表 / 看板切换；固定 5 列，不做拖拽；已发布/已归档灰色折叠，不占当前排期数量。',
+        '3. 待过滤按待评审、待立项、资料不全、漏排期给出处；规划池可纳入版本、挂起、不做；挂起和不做必须填写原因。',
+        '4. 需求工单新增「业务阶段 / 规划视角」切换，业务阶段每行显示只读规划归属标签；规划视角不改变业务状态机。',
+        '5. 从需求池或版本详情进入需求工单会带返回上下文，返回后恢复筛选、分页、视图和滚动位置。',
+        '6. 需求池与版本详情补充需求摘要、来源、方案负责人、期望/承诺日期、资料完整度；版本已完成需求默认折叠。',
+        '7. 本次不改部门测试业务逻辑；平台与部门测试版本升至 v%s。' % version,
         '',
         '【数据】%s' % ('含脱敏演示数据，可直接登录体验。' if demo else
                           '首次启动自动创建空库，不携带任何演示账号或业务数据。'),
@@ -126,7 +128,8 @@ def readme(version, demo):
 
 
 def make_zip(root, zip_path):
-    with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+    with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED, compresslevel=9,
+                         strict_timestamps=False) as z:
         for dirpath, dirnames, filenames in os.walk(root):
             dirnames[:] = [d for d in dirnames if d not in ZIP_EXCLUDE_DIRS]
             for f in filenames:

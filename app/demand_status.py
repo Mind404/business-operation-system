@@ -166,3 +166,123 @@ NEXT_STEP = {
 def normalize_status(status):
     """把旧状态归一化为 v17 状态；未知状态原样返回。"""
     return LEGACY_STATUS_MAP.get((status or '').strip(), status)
+
+# ---------------------------------------------------------------- 规划归属（版本规划 5 桶）
+# 需求工单是唯一状态源；这里只做「需求状态 -> 规划归属」的派生，不写库。
+# 需求工单页与版本规划需求池页必须共用本函数，禁止各写一套。
+PLAN_BUCKETS = ['待过滤', '规划池', '已排期', '挂起', '不做']
+PLAN_EXCLUDED = '不纳入规划'
+PLAN_BUCKET_TAG = {'待过滤': 't-wait', '规划池': 't-pool', '已排期': 't-plan',
+                   '挂起': 't-hold', '不做': 't-no', PLAN_EXCLUDED: 't-no'}
+PLAN_BUCKET_HINTS = {
+    '待过滤': '待评审 / 待立项 / 资料不全 / 漏排期',
+    '规划池': '方案已定、资料齐全、尚未排期',
+    '已排期': '已写入具体产品 + 版本号',
+    '挂起': '版本规划暂停，保留原因',
+    '不做': '版本规划明确不做，可恢复',
+}
+PLAN_BUCKET_REASON_LABELS = {
+    '待评审': '待评审',
+    '待立项': '待立项',
+    '资料不全': '资料不全',
+    '漏排期': '漏排期',
+    '可排期': '可排期',
+    '已排期': '已排期',
+    '已发布历史': '已发布 / 已归档',
+    '版本规划不做': '版本规划不做',
+    '需求挂起': '需求挂起',
+    '版本异常': '版本异常',
+    '不纳入规划': '不纳入规划',
+}
+
+
+def _row_get(row, key, default=''):
+    """兼容 dict / sqlite3.Row 的取值。"""
+    if row is None:
+        return default
+    try:
+        value = row[key]
+    except Exception:
+        return default
+    return default if value is None else value
+
+
+
+def missing_plan_fields(order):
+    """规划池准入资料；需求工单页、版本规划页共用同一口径。"""
+    missing = []
+    if not (_row_get(order, 'product_code') or '').strip():
+        missing.append('产品')
+    if not ((_row_get(order, 'customer_name') or '').strip()
+            or (_row_get(order, 'source_ref') or '').strip()
+            or (_row_get(order, 'source') or '').strip()):
+        missing.append('需求来源')
+    if not (_row_get(order, 'description') or '').strip():
+        missing.append('业务价值')
+    if not (_row_get(order, 'acceptance') or '').strip():
+        missing.append('验收标准')
+    return missing
+
+def plan_bucket_info(order, plan_record=None, version_status='', missing=None):
+    """把需求工单状态派生为版本规划 5 桶。
+
+    返回 dict：
+      bucket: 待过滤 / 规划池 / 已排期 / 挂起 / 不做；'' 表示不进入规划视图
+      reason: 展示用原因（待评审、待立项、资料不全、漏排期、已发布历史...）
+      history: 是否已发布/已归档历史
+      excluded: 是否属于「不纳入规划」（评审驳回、人工关闭、闭环关闭等）
+      status: 原始需求状态
+    """
+    status = (_row_get(order, 'status') or '').strip()
+    close_source = (_row_get(order, 'close_source') or '').strip()
+    version_no = (_row_get(order, 'version_no') or '').strip()
+    record_state = (_row_get(plan_record, 'state') or '').strip()
+    missing = list(missing or [])
+
+    # 版本规划自己的两个处置，优先级最高；但「不做」只认版本规划关闭。
+    if record_state == '不做' or close_source == CLOSE_SOURCE_VERSION:
+        return {'bucket': '不做', 'reason': '版本规划不做', 'history': False,
+                'excluded': False, 'status': status}
+    if status == STATUS_HOLD:
+        return {'bucket': '挂起', 'reason': '需求挂起', 'history': False,
+                'excluded': False, 'status': status}
+
+    # 评审驳回、人工关闭、闭环关闭等：不属于「不做」，也不进入规划 5 桶。
+    if status == STATUS_CLOSED:
+        return {'bucket': '', 'reason': '不纳入规划', 'history': True,
+                'excluded': True, 'status': status}
+
+    # 已写入版本号：已排期；版本已发布/归档的降级为灰色历史。
+    # 已发布但没有版本号属于历史脏数据，仍放在“已排期·版本异常”，避免历史需求消失。
+    if version_no or status == '已发布':
+        is_history = version_status in ('已发布', '已归档') or status == '已发布'
+        if not version_no:
+            reason = '版本异常'
+        elif is_history:
+            reason = '已发布历史'
+        else:
+            reason = '已排期'
+        return {'bucket': '已排期', 'reason': reason, 'history': bool(is_history),
+                'excluded': False, 'status': status,
+                'version_missing': not bool(version_no)}
+
+    # 方案锁定前：待过滤。
+    if status in PRE_PLAN_STATUSES:
+        return {'bucket': '待过滤', 'reason': '待评审' if status == STATUS_NEW else '待立项',
+                'history': False, 'excluded': False, 'status': status}
+
+    # 方案已定：资料齐全才进规划池；缺资料退回待过滤并标明原因。
+    if status in PLANNING_READY_STATUSES:
+        if missing:
+            return {'bucket': '待过滤', 'reason': '资料不全', 'history': False,
+                    'excluded': False, 'status': status, 'missing': missing}
+        return {'bucket': '规划池', 'reason': '可排期', 'history': False,
+                'excluded': False, 'status': status}
+
+    # 已经进入交付/验收但还没有版本号：这是漏排期风险，仍归待过滤。
+    if status in RISK_PLANNABLE_STATUSES or status == '已发布':
+        return {'bucket': '待过滤', 'reason': '漏排期', 'history': False,
+                'excluded': False, 'status': status}
+
+    return {'bucket': '', 'reason': '不纳入规划', 'history': False,
+            'excluded': False, 'status': status}

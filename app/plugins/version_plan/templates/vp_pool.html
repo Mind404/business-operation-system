@@ -5,7 +5,7 @@
 <div class="vp-page-head">
   <div>
     <h1>📋 需求池</h1>
-    <p>需求池只做“看和指路”。待评审 / 待确认优先级 / 待方案锁定留在「待过滤」；方案已锁定、任务分解中、资料齐全、未排期才进「规划池」。规划池是只读候选，不在本页排期、挂起或标记不做。</p>
+    <p>需求状态只认需求工单；本页只做规划归属和规划处置。待过滤里的原因标签会告诉你该去评审、补方案、补资料还是补排期。</p>
   </div>
   <div class="vp-head-actions">
     <a class="vp-btn vp-btn-primary" href="{{ url_for('version_plan.version_new', product=product) if product else url_for('version_plan.version_new') }}">＋ 去新建版本</a>
@@ -18,106 +18,139 @@
 {% include 'vp_nav.html' with context %}
 
 <div class="vp-kpis vp-kpis-five">
-  <div class="vp-kpi amber"><div class="k-label">待过滤</div><div class="k-num">{{ counts['待过滤'] }}</div><div class="k-sub">待评审 / 待确认优先级 / 待方案锁定</div></div>
-  <div class="vp-kpi"><div class="k-label">规划池</div><div class="k-num">{{ counts['规划池'] }}</div><div class="k-sub">方案已锁定 / 任务分解中，未排期</div></div>
-  <div class="vp-kpi purple"><div class="k-label">已排期</div><div class="k-num">{{ counts['已排期'] }}</div><div class="k-sub">已挂到具体版本</div></div>
-  <div class="vp-kpi green"><div class="k-label">挂起</div><div class="k-num">{{ counts['挂起'] }}</div><div class="k-sub">暂停，保留原因</div></div>
-  <div class="vp-kpi"><div class="k-label">不做</div><div class="k-num">{{ counts['不做'] }}</div><div class="k-sub">版本规划不做，可恢复</div></div>
+  {% for s in PLAN_STATES %}
+  <a class="vp-kpi {{ 'amber' if s == '待过滤' else ('purple' if s == '已排期' else ('green' if s == '挂起' else '')) }}"
+     href="{{ url_for('version_plan.pool', state=s, product=product, q=q, view=view) }}">
+    <div class="k-label">{{ s }}</div>
+    <div class="k-num">{{ counts[s] }}</div>
+    <div class="k-sub">{{ PLAN_BUCKET_HINTS.get(s, '') }}{% if s == '已排期' and history_counts['已排期'] %} · 另有历史 {{ history_counts['已排期'] }}{% endif %}</div>
+  </a>
+  {% endfor %}
 </div>
 
 <form method="get" class="vp-toolbar">
   <input type="hidden" name="state" value="{{ state }}">
+  <input type="hidden" name="view" value="{{ view }}">
+  <div class="vp-view-switch">
+    <a class="{{ 'on' if view == 'list' }}" href="{{ url_for('version_plan.pool', state=state, product=product, q=q, view='list') }}">列表</a>
+    <a class="{{ 'on' if view == 'board' }}" href="{{ url_for('version_plan.pool', state=state, product=product, q=q, view='board') }}">看板</a>
+  </div>
   <select class="vp-select" name="product" style="max-width:220px" onchange="this.form.submit()">
     <option value="">全部产品</option>
     {% for p in products %}<option value="{{ p['code'] }}" {{ 'selected' if product == p['code'] }}>{{ p['name'] }}{% if p['owner'] %} · {{ p['owner'] }}{% endif %}</option>{% endfor %}
   </select>
   <input class="vp-input" name="q" value="{{ q }}" placeholder="搜索工单号、标题、客户或来源" style="max-width:280px">
   <button class="vp-btn vp-btn-primary" type="submit">筛选</button>
-  {% if product or q %}<a class="vp-btn" href="{{ url_for('version_plan.pool', state=state) }}">清除</a>{% endif %}
-  <span class="vp-muted" style="margin-left:auto">共 {{ total }} 条 · 第 {{ page }}/{{ pages }} 页</span>
+  {% if product or q %}<a class="vp-btn" href="{{ url_for('version_plan.pool', state=state, view=view) }}">清除</a>{% endif %}
+  <span class="vp-muted" style="margin-left:auto">
+    {% if view == 'board' %}当前看板 {{ total }} 条{% else %}共 {{ total }} 条 · 第 {{ page }}/{{ pages }} 页{% endif %}
+  </span>
 </form>
 
+{% if view == 'list' %}
 <div class="vp-tabs">
   {% for s in PLAN_STATES %}
-  <a class="vp-tab {{ 'on' if state == s }}" href="{{ url_for('version_plan.pool', state=s, product=product, q=q) }}">{{ s }}</a>
+  <a class="vp-tab {{ 'on' if state == s }}" href="{{ url_for('version_plan.pool', state=s, product=product, q=q, view='list') }}">{{ s }} <span class="vp-tab-count">{{ counts[s] }}</span></a>
   {% endfor %}
+  <a class="vp-tab vp-tab-excluded {{ 'on' if state == PLAN_EXCLUDED }}" href="{{ url_for('version_plan.pool', state=PLAN_EXCLUDED, product=product, q=q, view='list') }}">不纳入规划 <span class="vp-tab-count">{{ excluded_count }}</span></a>
 </div>
 
 {% if state == '待过滤' %}
-<div class="vp-note">这里只做“看和指路”：待评审的去需求工单评审，待确认优先级的去确认，待方案锁定的去补方案。方案没锁定之前不进入规划池。</div>
+<div class="vp-note">待过滤分为四类：<b>待评审</b>去需求工单评审，<b>待立项</b>去写方案，<b>资料不全</b>回需求工单补产品/来源/价值/验收，<b>漏排期</b>是已经交付或验收但还没有版本号，属于规划风险。</div>
 {% elif state == '规划池' %}
-<div class="vp-note">进入规划池的条件：已过评审、优先级已确认、方案已锁定或任务分解中、资料齐全、未排期。规划池只读；要排期请点「＋ 去新建版本」，排期不在本页发生。</div>
+<div class="vp-note">规划池 = 方案已定、资料齐全、尚未排期。这里可以做三件事：纳入版本、挂起、标记不做。挂起和不做都必须填写原因。</div>
 {% elif state == '挂起' %}
-<div class="vp-note">这里只保留历史挂起记录，原因可查、可恢复。恢复后按原状态回到待过滤或规划池；开发中且无版本号的会进入新建版本页的补排期风险。</div>
+<div class="vp-note">挂起会同步写回需求工单状态。恢复后按原状态回到待过滤或规划池；已排期需求不能直接挂起。</div>
 {% elif state == '不做' %}
-<div class="vp-note">这里只显示历史「版本规划不做」记录，关闭原因可查、可恢复。评审驳回、需求工单人工关闭不在本页显示，请到需求工单查看。</div>
+<div class="vp-note">这里只显示「版本规划不做」的关闭记录。评审驳回、人工关闭、闭环关闭在「不纳入规划」中，不属于不做。</div>
 {% elif state == '已排期' %}
-<div class="vp-note">已排期 = 已写入具体产品 + 版本号。要换版本，先到版本详情移出，再重新排期。</div>
+<div class="vp-note">已排期 = 已写入具体产品 + 版本号。已发布/已归档的需求灰色折叠在下方，不计入当前排期数量。</div>
+{% elif state == PLAN_EXCLUDED %}
+<div class="vp-note">不纳入规划 = 评审驳回、人工关闭、闭环关闭等，不属于版本规划的「不做」。需要恢复请到需求工单重新评审或处理。</div>
 {% endif %}
 
 <div class="vp-card">
   {% if rows %}
-  {% set show_ops = state != '规划池' %}
+  {% set show_ops = state != PLAN_EXCLUDED %}
   <div class="vp-table-wrap">
     <table class="vp-table vp-table-pool">
       <thead><tr>
-        <th style="width:112px">工单</th>
-        <th>需求</th>
-        <th style="width:84px">产品</th>
+        <th style="width:120px">工单</th>
+        <th>需求（含内容摘要）</th>
+        <th style="width:86px">产品</th>
         <th style="width:58px">优先级</th>
-        <th style="width:126px">状态 / 资料</th>
-        {% if show_ops %}<th style="width:172px">操作</th>{% endif %}
+        <th style="width:132px">规划归属 / 原因</th>
+        <th style="width:116px">版本</th>
+        <th style="width:92px">负责人</th>
+        <th style="width:120px">期望 / 承诺</th>
+        <th style="width:100px">资料</th>
+        {% if show_ops %}<th style="width:168px">操作</th>{% endif %}
       </tr></thead>
       <tbody>
       {% for d in rows %}
-        <tr>
+        <tr class="{{ 'vp-row-history' if d.plan_history else '' }}">
           <td>
-            <a class="vp-code" href="{{ url_for('demand_order.detail', order_id=d['id']) }}">{{ d['no'] or ('#' ~ d['id']) }}</a>
-            <div class="vp-muted" style="margin-top:3px">{{ d['plan_state'] }}</div>
+            <a class="vp-code" href="{{ url_for('demand_order.detail', order_id=d['id'], return_to=request.full_path) }}" data-vp-return="1">{{ d['no'] or ('#' ~ d['id']) }}</a>
+            <div class="vp-muted" style="margin-top:3px">{{ d['status'] }}</div>
           </td>
           <td>
-            <b><a class="vp-title-link" href="{{ url_for('demand_order.detail', order_id=d['id']) }}">{{ d['title'] }}</a></b>
+            <b><a class="vp-title-link" href="{{ url_for('demand_order.detail', order_id=d['id'], return_to=request.full_path) }}" data-vp-return="1">{{ d['title'] }}</a></b>
+            {% if d['description'] %}<div class="vp-pool-summary" title="{{ d['description'] }}">{{ d['description'] }}</div>{% endif %}
             {% if d['plan_note'] or d['close_reason'] %}<div class="vp-pool-note">原因：{{ d['plan_note'] or d['close_reason'] }}</div>{% endif %}
-            {% if d['plan_state'] == '不做' and d['plan_source'] %}<div class="vp-muted" style="margin-top:3px">关闭来源：{{ close_source_labels.get(d['plan_source'], d['plan_source']) }}</div>{% endif %}
-            <div class="vp-muted" style="margin-top:3px">{{ d['customer_name'] or d['source_ref'] or d['source'] or '-' }} · {{ d['demand_type'] or '未分类' }}{% if d['expected_date'] %} · 期望 {{ d['expected_date'] }}{% endif %}<span class="vp-meta-narrow"> · {{ d['product_code'] or '未选产品' }} · {{ d['priority'] or '中' }} · {{ d['status'] }}</span><span class="vp-meta-narrow2"> · {% if d['missing'] %}缺 {{ d['missing']|join('、') }}{% else %}资料齐全{% endif %}</span></div>
-            <div class="vp-detail-link"><a href="{{ url_for('demand_order.detail', order_id=d['id'], tab='scheme') }}">查看详情 · 方案 / 时间线 ›</a></div>
+            {% if d['plan_source'] %}<div class="vp-muted" style="margin-top:3px">关闭来源：{{ close_source_labels.get(d['plan_source'], d['plan_source']) }}</div>{% endif %}
+            <div class="vp-muted" style="margin-top:3px">{{ d['customer_name'] or d['source_ref'] or d['source'] or '-' }} · {{ d['demand_type'] or '未分类' }}{% if d['expected_date'] %} · 期望 {{ d['expected_date'] }}{% endif %}</div>
+            <div class="vp-detail-link"><a href="{{ url_for('demand_order.detail', order_id=d['id'], tab='scheme', return_to=request.full_path) }}" data-vp-return="1">查看详情 · 方案 / 时间线 ›</a></div>
           </td>
           <td>{{ d['product_code'] or '未选产品' }}</td>
           <td><span class="vp-tag {{ 't-red' if d['priority'] == '紧急' else ('t-wait' if d['priority'] == '高' else '') }}">{{ d['priority'] or '中' }}</span></td>
           <td>
-            <span class="vp-tag">{{ d['status'] }}</span>
-            <div style="margin-top:4px">
-            {% if d['missing'] %}
-              <span class="vp-missing">缺 {{ d['missing']|join('、') }}</span>
-            {% else %}
-              <span class="vp-ok">✓ 资料齐全</span>
-            {% endif %}
-            </div>
+            <span class="vp-tag {{ PLAN_STATE_TAG.get(d.plan_state, '') }}">{{ d.plan_state }}</span>
+            {% if d.plan_reason %}<div class="vp-reason">{{ d.plan_reason }}</div>{% endif %}
+          </td>
+          <td>
+            {% if d['version_no'] %}
+              <a class="vp-code" href="{{ url_for('version_plan.version_detail', no=d['version_no'], product=d['version_product'] or d['product_code']) }}">{{ d['version_no'] }}</a>
+              {% if d['version_product'] %}<div class="vp-muted">{{ d['version_product'] }}</div>{% endif %}
+            {% else %}<span class="vp-muted">—</span>{% endif %}
+          </td>
+          <td>{{ d['owner'] or d['scheme_owner'] or '—' }}</td>
+          <td>
+            <div class="vp-date">{{ d['expected_date'] or '—' }}</div>
+            <div class="vp-muted">承诺 {{ d['complete_date'] or '—' }}</div>
+          </td>
+          <td>
+            {% if d['missing'] %}<span class="vp-missing">缺 {{ d['missing']|join('、') }}</span>
+            {% else %}<span class="vp-ok">✓ 齐全</span>{% endif %}
           </td>
           {% if show_ops %}
           <td>
-            {% if d['plan_state'] == '待过滤' %}
-              {% if d['status'] == '待评审' %}
-                <a class="vp-btn vp-btn-sm" href="{{ url_for('demand_order.detail', order_id=d['id']) }}">去评审</a>
-              {% elif d['status'] == '待优先级确认' %}
-                <a class="vp-btn vp-btn-sm" href="{{ url_for('demand_order.detail', order_id=d['id']) }}">去确认优先级</a>
+            {% if d.plan_state == '待过滤' %}
+              {% if d.plan_reason == '待评审' %}
+                <a class="vp-btn vp-btn-sm" href="{{ url_for('demand_order.detail', order_id=d['id'], return_to=request.full_path) }}" data-vp-return="1">去评审</a>
+              {% elif d.plan_reason == '待立项' %}
+                <a class="vp-btn vp-btn-sm" href="{{ url_for('demand_order.detail', order_id=d['id'], tab='scheme', return_to=request.full_path) }}" data-vp-return="1">去补方案</a>
+              {% elif d.plan_reason == '资料不全' %}
+                <a class="vp-btn vp-btn-sm vp-btn-warn" href="{{ url_for('demand_order.detail', order_id=d['id'], tab='overview', return_to=request.full_path) }}" data-vp-return="1">去补资料</a>
               {% else %}
-                {% if d['missing'] %}
-                  <a class="vp-btn vp-btn-sm vp-btn-warn" href="{{ url_for('demand_order.detail', order_id=d['id'], tab='overview') }}">去补资料</a>
-                {% else %}
-                  <a class="vp-btn vp-btn-sm vp-btn-warn" href="{{ url_for('demand_order.detail', order_id=d['id'], tab='scheme') }}">去锁定方案</a>
-                {% endif %}
+                <a class="vp-btn vp-btn-sm vp-btn-warn" href="{{ url_for('demand_order.detail', order_id=d['id'], tab='overview', return_to=request.full_path) }}" data-vp-return="1">去补排期</a>
               {% endif %}
-            {% elif d['plan_state'] == '已排期' %}
-              <a class="vp-btn vp-btn-sm" href="{{ url_for('version_plan.version_detail', no=d['version_no'], product=d['version_product'] or d['product_code']) }}">查看 {{ d['version_no'] }}</a>
-            {% elif d['plan_state'] == '挂起' %}
-              <button class="vp-btn vp-btn-sm vp-btn-primary" type="button" onclick="document.getElementById('resume-{{ d['id'] }}').submit()">恢复</button>
-              <form id="resume-{{ d['id'] }}" method="post" action="{{ url_for('version_plan.pool_resume', order_id=d['id']) }}" style="display:none"></form>
-            {% elif d['plan_state'] == '不做' and d['plan_prior'] %}
-              <button class="vp-btn vp-btn-sm vp-btn-primary" type="button" onclick="document.getElementById('resume-{{ d['id'] }}').submit()">恢复</button>
-              <form id="resume-{{ d['id'] }}" method="post" action="{{ url_for('version_plan.pool_resume', order_id=d['id']) }}" style="display:none"></form>
+            {% elif d.plan_state == '规划池' %}
+              <a class="vp-btn vp-btn-sm vp-btn-primary" href="{{ url_for('version_plan.version_new', product=d['product_code']) }}">纳入版本</a>
+              <button class="vp-btn vp-btn-sm" type="button" onclick="openPoolAction('hold', {{ d['id'] }}, '{{ d['title']|e }}')">挂起</button>
+              <button class="vp-btn vp-btn-sm vp-btn-danger" type="button" onclick="openPoolAction('drop', {{ d['id'] }}, '{{ d['title']|e }}')">不做</button>
+            {% elif d.plan_state == '挂起' %}
+              <form method="post" action="{{ url_for('version_plan.pool_resume', order_id=d['id']) }}" style="display:inline"><button class="vp-btn vp-btn-sm vp-btn-primary" type="submit">恢复</button></form>
+            {% elif d.plan_state == '不做' and d.plan_prior %}
+              <form method="post" action="{{ url_for('version_plan.pool_resume', order_id=d['id']) }}" style="display:inline"><button class="vp-btn vp-btn-sm vp-btn-primary" type="submit">恢复</button></form>
+            {% elif d.plan_state == '已排期' %}
+              <a class="vp-btn vp-btn-sm" href="{{ url_for('version_plan.version_detail', no=d['version_no'], product=d['version_product'] or d['product_code']) }}">查看版本</a>
+              {% if d['version_no'] and not d.plan_history %}
+              <form method="post" action="{{ url_for('version_plan.pool_remove_version', order_id=d['id']) }}" style="display:inline" onsubmit="return confirm('把这条需求从版本 {{ d['version_no'] }} 移出？')">
+                <button class="vp-btn vp-btn-sm vp-btn-danger" type="submit">移出</button>
+              </form>
+              {% endif %}
             {% else %}
-              <span class="vp-muted">无操作</span>
+              <span class="vp-muted">只读</span>
             {% endif %}
           </td>
           {% endif %}
@@ -129,9 +162,9 @@
 
   {% if pages > 1 %}
   <div class="vp-pager">
-    {% if page > 1 %}<a class="vp-btn vp-btn-sm" href="{{ url_for('version_plan.pool', state=state, product=product, q=q, page=page-1) }}">上一页</a>{% endif %}
+    {% if page > 1 %}<a class="vp-btn vp-btn-sm" href="{{ url_for('version_plan.pool', state=state, product=product, q=q, view=view, page=page-1) }}">上一页</a>{% endif %}
     <span>第 {{ page }} / {{ pages }} 页</span>
-    {% if page < pages %}<a class="vp-btn vp-btn-sm" href="{{ url_for('version_plan.pool', state=state, product=product, q=q, page=page+1) }}">下一页</a>{% endif %}
+    {% if page < pages %}<a class="vp-btn vp-btn-sm" href="{{ url_for('version_plan.pool', state=state, product=product, q=q, view=view, page=page+1) }}">下一页</a>{% endif %}
   </div>
   {% endif %}
 
@@ -143,8 +176,151 @@
     {% if state == '规划池' %}<a class="vp-btn" href="{{ url_for('version_plan.pool', state='待过滤') }}">去看待过滤</a>{% endif %}
   </div>
   {% endif %}
+
+  {% if state == '已排期' and history_rows %}
+  <details class="vp-history-fold">
+    <summary>已发布 / 已归档 · {{ history_counts['已排期'] }} 条 <span>默认折叠，不计入当前排期</span></summary>
+    <div class="vp-table-wrap" style="margin-top:8px">
+      <table class="vp-table vp-table-pool vp-history-table">
+        <thead><tr><th style="width:120px">工单</th><th>需求</th><th style="width:86px">产品</th><th style="width:58px">优先级</th><th style="width:132px">规划归属</th><th style="width:116px">版本</th><th style="width:92px">负责人</th><th style="width:100px">状态</th></tr></thead>
+        <tbody>
+        {% for d in history_rows %}
+          <tr>
+            <td><a class="vp-code" href="{{ url_for('demand_order.detail', order_id=d['id'], return_to=request.full_path) }}" data-vp-return="1">{{ d['no'] or ('#' ~ d['id']) }}</a></td>
+            <td><b>{{ d['title'] }}</b>{% if d['description'] %}<div class="vp-pool-summary">{{ d['description'] }}</div>{% endif %}</td>
+            <td>{{ d['product_code'] or '—' }}</td>
+            <td>{{ d['priority'] or '—' }}</td>
+            <td><span class="vp-tag t-done">已发布 / 归档</span></td>
+            <td>{{ d['version_no'] or '版本异常' }}</td>
+            <td>{{ d['owner'] or '—' }}</td>
+            <td>{{ d['status'] }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </details>
+  {% endif %}
 </div>
+
+{% if state != PLAN_EXCLUDED and excluded_count %}
+<div class="vp-excluded-line">
+  <a href="{{ url_for('version_plan.pool', state=PLAN_EXCLUDED, product=product, q=q, view='list') }}">不纳入规划 · {{ excluded_count }} 条（评审驳回 / 人工关闭 / 闭环关闭）›</a>
+</div>
+{% endif %}
+
+{% else %}
+{# ---------------- 看板 ---------------- #}
+<div class="vp-board vp-board-five">
+  {% for s in PLAN_STATES %}
+  <section class="vp-col">
+    <div class="vp-col-hd">
+      <b>{{ s }}</b>
+      <span class="cnt">{{ counts[s] }}</span>
+    </div>
+    {% for d in rows if d.plan_state == s %}
+    <article class="vp-kan">
+      <div class="vp-kan-top">
+        <a class="vp-code" href="{{ url_for('demand_order.detail', order_id=d['id'], return_to=request.full_path) }}" data-vp-return="1">{{ d['no'] or ('#' ~ d['id']) }}</a>
+        <span class="vp-tag {{ 't-red' if d['priority'] == '紧急' else ('t-wait' if d['priority'] == '高' else '') }}">{{ d['priority'] or '中' }}</span>
+        <span class="cust">{{ d['product_code'] or '未选产品' }}</span>
+      </div>
+      <p title="{{ d['description'] }}">{{ d['title'] }}{% if d['description'] %}<br><span class="vp-kan-desc">{{ d['description'] }}</span>{% endif %}</p>
+      <div class="vp-kan-foot">
+        <span class="vp-tag {{ PLAN_STATE_TAG.get(s, '') }}">{{ d.plan_reason or s }}</span>
+        {% if d['version_no'] %}<span class="vp-tag t-plan">{{ d['version_no'] }}</span>{% endif %}
+        {% if d['owner'] %}<span class="vp-muted">{{ d['owner'] }}</span>{% endif %}
+        {% if d['expected_date'] %}<span class="vp-muted">{{ d['expected_date'] }}</span>{% endif %}
+        {% if d['missing'] %}<span class="vp-missing">缺 {{ d['missing']|join('、') }}</span>{% else %}<span class="vp-ok">资料齐</span>{% endif %}
+      </div>
+      {% if s == '规划池' %}
+      <div class="vp-kan-actions">
+        <a class="vp-btn vp-btn-sm" href="{{ url_for('version_plan.version_new', product=d['product_code']) }}">纳入版本</a>
+        <button class="vp-btn vp-btn-sm" type="button" onclick="openPoolAction('hold', {{ d['id'] }}, '{{ d['title']|e }}')">挂起</button>
+        <button class="vp-btn vp-btn-sm vp-btn-danger" type="button" onclick="openPoolAction('drop', {{ d['id'] }}, '{{ d['title']|e }}')">不做</button>
+      </div>
+      {% elif s == '挂起' %}
+      <div class="vp-kan-actions"><form method="post" action="{{ url_for('version_plan.pool_resume', order_id=d['id']) }}" style="display:inline"><button class="vp-btn vp-btn-sm" type="submit">恢复</button></form></div>
+      {% elif s == '不做' and d.plan_prior %}
+      <div class="vp-kan-actions"><form method="post" action="{{ url_for('version_plan.pool_resume', order_id=d['id']) }}" style="display:inline"><button class="vp-btn vp-btn-sm" type="submit">恢复</button></form></div>
+      {% elif s == '已排期' and d['version_no'] %}
+      <div class="vp-kan-actions"><a class="vp-btn vp-btn-sm" href="{{ url_for('version_plan.version_detail', no=d['version_no'], product=d['version_product'] or d['product_code']) }}">查看版本</a></div>
+      {% endif %}
+    </article>
+    {% else %}
+    <div class="vp-col-empty">暂无需求</div>
+    {% endfor %}
+    {% if s == '已排期' and history_rows %}
+    <details class="vp-history-fold vp-history-in-col">
+      <summary>已发布 / 归档 · {{ history_counts['已排期'] }} 条</summary>
+      {% for d in history_rows %}
+      <a class="vp-kan vp-kan-history" href="{{ url_for('demand_order.detail', order_id=d['id'], return_to=request.full_path) }}" data-vp-return="1">
+        <div class="vp-kan-top"><span class="vp-code">{{ d['no'] }}</span><span class="cust">{{ d['version_no'] or '版本异常' }}</span></div>
+        <p>{{ d['title'] }}</p>
+      </a>
+      {% endfor %}
+    </details>
+    {% endif %}
+  </section>
+  {% endfor %}
+</div>
+{% if excluded_count %}
+<div class="vp-excluded-line">
+  <a href="{{ url_for('version_plan.pool', state=PLAN_EXCLUDED, product=product, q=q, view='list') }}">不纳入规划 · {{ excluded_count }} 条（评审驳回 / 人工关闭 / 闭环关闭）›</a>
+</div>
+{% endif %}
+{% endif %}
+
+<div id="poolAction" class="vp-modal" aria-hidden="true">
+  <div class="vp-modal-box">
+    <div class="vp-modal-hd"><b id="poolActionTitle">规划处置</b><button type="button" onclick="closePoolAction()">×</button></div>
+    <p id="poolActionHint" class="vp-muted"></p>
+    <form id="poolActionForm" method="post">
+      <label class="vp-label">原因 <span class="req">*</span></label>
+      <textarea class="vp-textarea" name="reason" id="poolActionReason" required placeholder="写清为什么挂起 / 不做，后续恢复和复盘要看"></textarea>
+      <div class="vp-modal-actions">
+        <button class="vp-btn" type="button" onclick="closePoolAction()">取消</button>
+        <button class="vp-btn vp-btn-primary" type="submit" id="poolActionSubmit">确认</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+function openPoolAction(kind, id, title) {
+  var box = document.getElementById('poolAction');
+  var form = document.getElementById('poolActionForm');
+  form.action = '/version_plan/pool/' + id + '/' + (kind === 'hold' ? 'hold' : 'drop');
+  document.getElementById('poolActionTitle').textContent = (kind === 'hold' ? '挂起' : '标记不做') + '：' + title;
+  document.getElementById('poolActionHint').textContent = kind === 'hold'
+    ? '挂起会同步需求工单状态；恢复后回到挂起前的状态。'
+    : '标记不做会关闭需求工单，关闭来源记为「版本规划不做」，可在「不做」中恢复。';
+  document.getElementById('poolActionSubmit').className = 'vp-btn ' + (kind === 'hold' ? 'vp-btn-primary' : 'vp-btn-danger');
+  document.getElementById('poolActionReason').value = '';
+  box.classList.add('on');
+  box.setAttribute('aria-hidden', 'false');
+  setTimeout(function(){ document.getElementById('poolActionReason').focus(); }, 50);
+}
+function closePoolAction() {
+  var box = document.getElementById('poolAction');
+  box.classList.remove('on');
+  box.setAttribute('aria-hidden', 'true');
+}
+document.querySelectorAll('a[data-vp-return]').forEach(function(a) {
+  a.addEventListener('click', function() {
+    try { sessionStorage.setItem('vp_pool_return', JSON.stringify({url: location.pathname + location.search, y: window.scrollY})); } catch (e) {}
+  });
+});
+(function restorePoolScroll() {
+  try {
+    var raw = sessionStorage.getItem('vp_pool_return');
+    if (!raw) return;
+    var info = JSON.parse(raw);
+    if (info.url === location.pathname + location.search) {
+      window.scrollTo(0, info.y || 0);
+      sessionStorage.removeItem('vp_pool_return');
+    }
+  } catch (e) {}
+})();
+</script>
 {% endblock %}
-</content>
-</invoke>
-</tool_call>

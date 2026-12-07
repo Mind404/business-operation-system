@@ -10,11 +10,16 @@
       <p>按工作队列处理；顶部状态视图可直接筛选评审、方案、开发、测试和闭环节点。开发、测试、发布仍以 WBS 和部门测试的实时数据为准。</p>
     </div>
     <div class="dq-head-actions">
+      <div class="dq-view-switch">
+        <a class="{{ 'on' if view != 'plan' }}" href="{{ url_for('demand_order.index', view='stage', queue=queue, q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}">业务阶段</a>
+        <a class="{{ 'on' if view == 'plan' }}" href="{{ url_for('demand_order.index', view='plan', q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}">规划视角</a>
+      </div>
       <a class="do-btn ghost" href="{{ url_for('demand_order.export_csv') }}">导出 CSV</a>
       <a class="do-btn primary" href="{{ url_for('demand_order.new') }}">＋ 登记需求</a>
     </div>
   </div>
 
+  {% if view != 'plan' %}
   <div class="dq-queue-bar">
     {% for key, label, num in [('todo','待我处理',stats.todo),('submitted','我提交的',stats.submitted),('active','进行中',stats.active),('closed','已闭环',stats.closed),('all','全部',stats.total)] %}
     <a class="dq-queue {{ 'on' if queue == key }}"
@@ -38,9 +43,13 @@
     {% endfor %}
   </div>
 
+  {% endif %}
+
   <form class="dq-toolbar" method="get">
     <input type="hidden" name="queue" value="{{ queue }}">
     <input type="hidden" name="wf" value="{{ filter_wf }}">
+    <input type="hidden" name="view" value="{{ view }}">
+    {% if view == 'plan' %}<input type="hidden" name="pb" value="{{ plan_filter }}">{% endif %}
     <input class="dq-search" name="q" value="{{ q }}" placeholder="搜工单号 / 标题 / 客户 / 描述">
     <select class="dq-select" name="product" onchange="this.form.submit()">
       <option value="">全部产品</option>
@@ -71,6 +80,91 @@
     <span class="dq-count-label">当前筛选 <b>{{ total }}</b> 条</span>
   </form>
 
+  {% if view == 'plan' %}
+  <div class="dq-plan-tabs">
+    <a class="dq-plan-tab {{ 'on' if not plan_filter }}" href="{{ url_for('demand_order.index', view='plan', q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}">全部 <b>{{ plan_counts.values()|sum }}</b></a>
+    {% for s in plan_buckets %}
+    <a class="dq-plan-tab {{ 'on' if plan_filter == s }}" href="{{ url_for('demand_order.index', view='plan', pb=s, q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}">{{ s }} <b>{{ plan_counts[s] }}</b></a>
+    {% endfor %}
+    <a class="dq-plan-tab dq-plan-excluded {{ 'on' if plan_filter == plan_excluded_label }}" href="{{ url_for('demand_order.index', view='plan', pb=plan_excluded_label, q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}">不纳入规划 <b>{{ plan_excluded_count }}</b></a>
+  </div>
+  <div class="dq-plan-note">
+    {% if plan_filter == plan_excluded_label %}不纳入规划 = 评审驳回、人工关闭、闭环关闭，不属于版本规划的「不做」。
+    {% elif plan_filter == '待过滤' %}待过滤按原因分为：待评审、待立项、资料不全、漏排期。点工单进详情处理。
+    {% elif plan_filter == '规划池' %}规划池 = 方案已定、资料齐全、未排期；挂起/不做请回版本规划需求池操作。
+    {% elif plan_filter == '已排期' %}已排期 = 已写入版本号；已发布/归档在下方灰色折叠。
+    {% else %}每行业务状态旁展示只读「规划归属」；这里只做查看和指路，不直接改需求状态。{% endif %}
+  </div>
+
+  {% if rows %}
+  <div class="dq-table-card">
+    <div class="dq-table-head"><div><b>规划视图</b><span>按版本规划的 5 个桶查看需求，不改变需求业务状态</span></div><span class="dq-table-note">点击工单进详情</span></div>
+    <div class="dq-table-wrap">
+      <table class="dq-table dq-plan-table">
+        <thead><tr>
+          <th style="width:9%">工单</th>
+          <th style="width:22%">需求标题 + 内容摘要</th>
+          <th style="width:8%">产品</th>
+          <th style="width:6%">优先级</th>
+          <th style="width:12%">规划归属 / 原因</th>
+          <th style="width:10%">版本</th>
+          <th style="width:8%">负责人</th>
+          <th style="width:10%">期望 / 承诺</th>
+          <th style="width:9%">资料</th>
+          <th style="width:7%">操作</th>
+        </tr></thead>
+        <tbody>
+        {% for r in rows %}
+        <tr>
+          <td><a class="dq-no dq-plan-link" href="{{ url_for('demand_order.detail', order_id=r['id'], return_to=request.full_path) }}" data-dq-return="1">{{ r['no'] or ('#' ~ r['id']) }}</a><div class="dq-plan-status">{{ r['status'] }}</div></td>
+          <td><a class="dq-name" href="{{ url_for('demand_order.detail', order_id=r['id'], return_to=request.full_path) }}" data-dq-return="1">{{ r['title'] }}</a>{% if r['description'] %}<div class="dq-plan-desc">{{ r['description'] }}</div>{% endif %}</td>
+          <td><div class="dq-product">{{ r['product_code'] or '未选产品' }}</div></td>
+          <td><span class="dq-tag {{ 'no' if r['priority'] == '紧急' else ('pending' if r['priority'] == '高' else '') }}">{{ r['priority'] or '中' }}</span></td>
+          <td><span class="dq-plan-badge {{ r['plan_bucket']|replace('待过滤','wait')|replace('规划池','pool')|replace('已排期','plan')|replace('挂起','hold')|replace('不做','no')|replace('不纳入规划','no') }}">{{ r['plan_bucket'] }}</span>{% if r['plan_reason'] %}<div class="dq-plan-reason">{{ r['plan_reason'] }}</div>{% endif %}</td>
+          <td>{% if r['version_no'] %}<a class="dq-plan-link" href="{{ url_for('version_plan.version_detail', no=r['version_no'], product=r['version_product'] or r['product_code']) }}">{{ r['version_no'] }}</a>{% else %}<span class="dq-muted">—</span>{% endif %}</td>
+          <td>{{ r['owner'] or r['scheme_owner'] or '—' }}</td>
+          <td><div>{{ r['expected_date'] or '—' }}</div><div class="dq-plan-status">承诺 {{ r['complete_date'] or '—' }}</div></td>
+          <td>{% if r['plan_missing'] %}<span class="dq-missing">缺 {{ r['plan_missing']|join('、') }}</span>{% else %}<span class="dq-ok">✓ 齐</span>{% endif %}</td>
+          <td>
+            {% if r['plan_excluded'] %}<span class="dq-muted">只读</span>
+            {% elif r['plan_bucket'] == '规划池' %}<a class="dq-plan-link" href="{{ url_for('version_plan.pool', state='规划池', product=r['product_code']) }}">去排期</a>
+            {% elif r['plan_bucket'] == '已排期' %}<a class="dq-plan-link" href="{{ url_for('version_plan.version_detail', no=r['version_no'], product=r['version_product'] or r['product_code']) }}">看版本</a>
+            {% elif r['plan_bucket'] == '待过滤' %}<a class="dq-plan-link" href="{{ url_for('demand_order.detail', order_id=r['id'], return_to=request.full_path) }}" data-dq-return="1">去处理</a>
+            {% else %}<span class="dq-muted">—</span>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="do-pager">
+    <span>第 {{ page }} / {{ pages }} 页</span>
+    {% if page > 1 %}<a href="{{ url_for('demand_order.index', view='plan', pb=plan_filter, q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner, page=page-1) }}">上一页</a>{% endif %}
+    {% if page < pages %}<a href="{{ url_for('demand_order.index', view='plan', pb=plan_filter, q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner, page=page+1) }}">下一页</a>{% endif %}
+  </div>
+  {% else %}
+  <div class="do-empty">当前规划视图没有符合条件的需求。{% if plan_filter %}可点「全部」查看其他桶。{% endif %}</div>
+  {% endif %}
+
+  {% if plan_history_count %}
+  <details class="dq-plan-history">
+    <summary>已发布 / 已归档 · {{ plan_history_count }} 条 <span>默认折叠，不计入当前排期</span></summary>
+    <div class="dq-table-wrap" style="margin-top:8px">
+      <table class="dq-table dq-plan-table dq-plan-history-table">
+        <thead><tr><th style="width:12%">工单</th><th>需求</th><th style="width:8%">产品</th><th style="width:10%">版本</th><th style="width:8%">负责人</th><th style="width:8%">状态</th></tr></thead>
+        <tbody>{% for r in plan_history_rows %}<tr><td><a class="dq-plan-link" href="{{ url_for('demand_order.detail', order_id=r['id'], return_to=request.full_path) }}" data-dq-return="1">{{ r['no'] }}</a></td><td>{{ r['title'] }}</td><td>{{ r['product_code'] or '—' }}</td><td>{{ r['version_no'] or '版本异常' }}</td><td>{{ r['owner'] or '—' }}</td><td>{{ r['status'] }}</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+  </details>
+  {% endif %}
+
+  {% if plan_excluded_count and plan_filter != plan_excluded_label %}
+  <div class="dq-plan-excluded-line"><a href="{{ url_for('demand_order.index', view='plan', pb=plan_excluded_label, q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}">不纳入规划 · {{ plan_excluded_count }} 条（评审驳回 / 人工关闭 / 闭环关闭）›</a></div>
+  {% endif %}
+  {% endif %}
+
+  {% if view != 'plan' %}
   {% if rows %}
   <div class="dq-table-card">
     <div class="dq-table-head">
@@ -101,7 +195,7 @@
         <tbody>
         {% for r in rows %}
         <tr class="dq-row" data-href="{{ url_for('demand_order.detail', order_id=r['id']) }}" tabindex="0" title="点击整行查看详情">
-          <td><span class="dq-no">{{ r['no'] or '待编号' }}</span></td>
+          <td><span class="dq-no">{{ r['no'] or '待编号' }}</span>{% if r['plan_bucket'] %}<span class="dq-plan-badge dq-plan-mini {{ r['plan_bucket']|replace('待过滤','wait')|replace('规划池','pool')|replace('已排期','plan')|replace('挂起','hold')|replace('不做','no')|replace('不纳入规划','no') }}" title="规划归属：{{ r['plan_bucket'] }}{% if r['plan_reason'] %} · {{ r['plan_reason'] }}{% endif %}">{{ r['plan_bucket'] }}</span>{% endif %}</td>
           <td><a class="dq-name" href="{{ url_for('demand_order.detail', order_id=r['id']) }}">{{ r['title'] }}</a></td>
           <td>
             <div class="dq-product">{{ r['product_name'] }}</div>
@@ -146,6 +240,7 @@
   <div class="do-empty">
     {% if filter_wf %}当前状态视图没有符合条件的工单，可点「全部」回到当前队列。{% elif queue == 'todo' %}当前没有需要你处理的工单。可以切到「我提交的」「进行中」或「全部」查看。{% else %}当前队列没有符合筛选条件的工单。{% endif %}
   </div>
+  {% endif %}
   {% endif %}
 
   <style>
@@ -199,6 +294,40 @@
     .dq-node.n-hold{background:#f1f5f9;color:#64748b}
     .dq-node-owner{margin-top:4px;color:#101828;font-size:11.5px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
     .dq-remark{display:-webkit-box;max-width:100%;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:#667085;font-size:11.5px;line-height:1.45}
+    .dq-view-switch{display:inline-flex;padding:3px;border:1px solid #e2e8f0;background:#f1f5f9;border-radius:9px}
+    .dq-view-switch a{padding:5px 12px;border-radius:7px;color:#64748b;text-decoration:none;font-size:12px;white-space:nowrap}
+    .dq-view-switch a.on{background:#fff;color:#0f172a;font-weight:700;box-shadow:0 1px 3px rgba(15,23,42,.08)}
+    .dq-plan-tabs{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin:0 0 10px;padding:7px 8px;border:1px solid #e2e8f0;border-radius:10px;background:#fff}
+    .dq-plan-tab{display:inline-flex;align-items:center;gap:5px;padding:6px 11px;border-radius:7px;color:#475467;text-decoration:none;font-size:12px;white-space:nowrap}
+    .dq-plan-tab b{font-size:11px;color:#64748b;background:#f1f5f9;border-radius:999px;padding:1px 6px}
+    .dq-plan-tab:hover{background:#f8fafc;color:#1d4ed8}
+    .dq-plan-tab.on{background:#eff6ff;color:#1d4ed8;font-weight:700}
+    .dq-plan-tab.on b{background:#dbeafe;color:#1d4ed8}
+    .dq-plan-excluded{margin-left:auto;color:#94a3b8}
+    .dq-plan-note{margin:0 0 10px;padding:8px 11px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;color:#64748b;font-size:12px;line-height:1.55}
+    .dq-plan-table{min-width:1180px;table-layout:fixed}
+    .dq-plan-table th,.dq-plan-table td{padding:9px 8px;border-right:1px solid #f1f4f9;vertical-align:top}
+    .dq-plan-table th:last-child,.dq-plan-table td:last-child{border-right:none}
+    .dq-plan-link{color:#1d4ed8;text-decoration:none;font-size:11.5px;overflow-wrap:anywhere}
+    .dq-plan-link:hover{text-decoration:underline}
+    .dq-plan-status{margin-top:3px;color:#98a2b3;font-size:10.5px;line-height:1.4}
+    .dq-plan-desc{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-top:3px;color:#667085;font-size:11px;line-height:1.45}
+    .dq-plan-badge{display:inline-block;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:650;white-space:nowrap;background:#f1f5f9;color:#64748b}
+    .dq-plan-badge.wait{background:#fff7ed;color:#c2410c}.dq-plan-badge.pool{background:#eff6ff;color:#1d4ed8}
+    .dq-plan-badge.plan{background:#f5f3ff;color:#6d28d9}.dq-plan-badge.hold{background:#fef3e2;color:#9a5a13}.dq-plan-badge.no{background:#f1f5f9;color:#64748b}
+    .dq-plan-mini{margin-top:4px;display:block;text-align:center;max-width:100%}
+    .dq-plan-reason{margin-top:3px;color:#94a3b8;font-size:10px;line-height:1.4}
+    .dq-missing{display:inline-block;padding:1px 5px;border-radius:4px;background:#fff7ed;color:#c2410c;font-size:10px}
+    .dq-ok{color:#047857;font-size:10.5px;font-weight:700}
+    .dq-muted{color:#98a2b3;font-size:11px}
+    .dq-plan-history{margin-top:12px;border:1px dashed #dbe4f0;border-radius:10px;background:#fbfcfe}
+    .dq-plan-history summary{cursor:pointer;padding:9px 12px;color:#64748b;font-size:12px;font-weight:650;list-style:none}
+    .dq-plan-history summary::-webkit-details-marker{display:none}
+    .dq-plan-history summary::before{content:"▸ ";color:#94a3b8}.dq-plan-history[open] summary::before{content:"▾ "}
+    .dq-plan-history summary span{margin-left:7px;color:#98a2b3;font-size:10.5px;font-weight:400}
+    .dq-plan-history-table td{color:#8a97aa;font-size:11.5px}
+    .dq-plan-excluded-line{margin-top:10px;padding:8px 12px;border:1px dashed #dfe6f1;border-radius:9px;background:#fafbfd;font-size:11.5px}
+    .dq-plan-excluded-line a{color:#7b8aa2;text-decoration:none}.dq-plan-excluded-line a:hover{text-decoration:underline}
     @media(max-width:900px){
       .dq-queue-note{display:none}
       .dq-queue{flex:1;justify-content:center}
@@ -216,6 +345,22 @@
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
       });
     });
+    document.querySelectorAll('a[data-dq-return]').forEach(function (a) {
+      a.addEventListener('click', function () {
+        try { sessionStorage.setItem('dq_list_return', JSON.stringify({url: location.pathname + location.search, y: window.scrollY})); } catch (e) {}
+      });
+    });
+    (function restoreDqScroll() {
+      try {
+        var raw = sessionStorage.getItem('dq_list_return');
+        if (!raw) return;
+        var info = JSON.parse(raw);
+        if (info.url === location.pathname + location.search) {
+          window.scrollTo(0, info.y || 0);
+          sessionStorage.removeItem('dq_list_return');
+        }
+      } catch (e) {}
+    })();
   </script>
 </div>
 {% endblock %}
