@@ -15,6 +15,7 @@ import tempfile
 import uuid
 import zipfile
 from datetime import datetime
+from urllib.parse import quote
 
 from flask import (current_app, flash, jsonify, redirect, render_template,
                    request, send_file, send_from_directory, url_for)
@@ -1021,12 +1022,12 @@ def _sync_defect(exec_id, r, case, result, bug_no, dstatus, zentao_url=''):
     if not auto and D.defect_is_muted(r['campaign_id'], bug_no, exec_id):
         return
     if auto:
-        D.run('UPDATE %s SET description=?, zentao_url=?, status=?, case_id=?, requirement_id=?, updated_at=? WHERE id=?'
+        D.run('UPDATE %s SET bug_no=?, description="", zentao_url=?, status=?, case_id=?, requirement_id=?, updated_at=? WHERE id=?'
               % D.t('qt_defects'),
               (bug_no, url, dstatus, case['id'], case['requirement_id'] or 0, D.now(), auto['id']))
     else:
-        D.run('INSERT INTO %s(campaign_id, round_id, requirement_id, case_id, point_id, description, zentao_url, status, '
-              'exec_id, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,"自动",?,?)' % D.t('qt_defects'),
+        D.run('INSERT INTO %s(campaign_id, round_id, requirement_id, case_id, point_id, bug_no, description, zentao_url, status, '
+              'exec_id, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,"",?,?,?,"自动",?,?)' % D.t('qt_defects'),
               (r['campaign_id'], r['id'], case['requirement_id'] or 0, case['id'], case['point_id'] or 0,
                bug_no, url, dstatus, exec_id, D.now(), D.now()))
 
@@ -1699,6 +1700,9 @@ def case_review(cid, case_id):
         if not reviewers:
             flash('请至少选择一名评审人', 'error')
             return redirect(url_for('quality_testing.case_review_page', cid=cid, case_id=case_id))
+        if D.me() in reviewers:
+            flash('不能把自己选为会签评审人，请选择其他同事', 'error')
+            return redirect(url_for('quality_testing.case_review_page', cid=cid, case_id=case_id))
         D.run('DELETE FROM %s WHERE case_id=?' % D.t('qt_case_reviewers'), (case_id,))
         for rv in reviewers:
             D.run('INSERT INTO %s(case_id, reviewer, decision, remark, created_at) VALUES (?,?,?,?,?)'
@@ -2183,8 +2187,9 @@ def bugs():
         base += ' AND d.status=?'
         args.append(status)
     if q:
-        base += ' AND (d.description LIKE ? OR d.zentao_url LIKE ? OR cs.title LIKE ? OR cs.code LIKE ? OR r.title LIKE ?)'
-        args += ['%' + q + '%'] * 5
+        base += (' AND (d.description LIKE ? OR COALESCE(d.bug_no,\'\') LIKE ? OR d.zentao_url LIKE ? '
+                 'OR cs.title LIKE ? OR cs.code LIKE ? OR r.title LIKE ?)')
+        args += ['%' + q + '%'] * 6
     total = D.scalar('SELECT COUNT(*) ' + base, args)
     pages = max((total + per - 1) // per, 1)
     page = min(page, pages)
@@ -2325,8 +2330,8 @@ def bug_export():
         sql += ' AND d.status=?'
         args.append(status)
     rows = D.q(sql + ' ORDER BY d.id DESC', args)
-    data = _excel().build_sheet(['缺陷编号', '任务', '版本', '用例', '关联需求', '关联测试点', '缺陷描述', '禅道链接', '状态', '登记人', '登记时间', '更新时间'],
-                         [[_defect_no(d), d['campaign_name'] or '', d['version_no'] or '',
+    data = _excel().build_sheet(['平台编号', '缺陷编号', '任务', '版本', '用例', '关联需求', '关联测试点', '缺陷描述', '禅道链接', '状态', '登记人', '登记时间', '更新时间'],
+                         [[_defect_no(d), d.get('bug_no') or '', d['campaign_name'] or '', d['version_no'] or '',
                            ((d['case_code'] + ' ' if d['case_code'] else '') + (d['case_title'] or '')).strip(),
                            ((d['req_code'] + ' ' if d['req_code'] else '') + (d['req_title'] or '')).strip(),
                            ((d['point_code'] + ' ' if d['point_code'] else '') + (d['point_title'] or '')).strip(),
@@ -2481,7 +2486,7 @@ def library():
         page = max(int(request.args.get('page') or 1), 1)
     except (TypeError, ValueError):
         page = 1
-    per = 80
+    per = 40
     camps = D.q('SELECT id, name, product_code, target_version FROM %s ORDER BY id DESC' % D.t('qt_campaigns'))
     if kind == 'requirements':
         base = ('FROM %s x LEFT JOIN %s c ON c.id=x.campaign_id WHERE %s'
@@ -2491,19 +2496,34 @@ def library():
         page = min(page, pages)
         rows = D.q('SELECT x.*, c.name AS campaign_name ' + base +
                    ' ORDER BY x.id DESC LIMIT %d OFFSET %d' % (per, (page - 1) * per), args)
+        ids = [x['id'] for x in rows]
+        point_counts, case_counts, approved_counts, reviewers = {}, {}, {}, {}
+        if ids:
+            marks = ','.join('?' * len(ids))
+            for r in D.q('SELECT requirement_id, COUNT(*) AS c FROM %s '
+                         'WHERE deleted_at IS NULL AND requirement_id IN (%s) GROUP BY requirement_id'
+                         % (D.t('qt_points'), marks), tuple(ids)):
+                point_counts[r['requirement_id']] = r['c']
+            case_rows = D.q('SELECT id, requirement_id, review_status FROM %s '
+                            'WHERE deleted_at IS NULL AND requirement_id IN (%s)'
+                            % (D.t('qt_cases'), marks), tuple(ids))
+            case_ids = [r['id'] for r in case_rows]
+            for r in case_rows:
+                case_counts[r['requirement_id']] = case_counts.get(r['requirement_id'], 0) + 1
+                if r.get('review_status') == 'approved':
+                    approved_counts[r['requirement_id']] = approved_counts.get(r['requirement_id'], 0) + 1
+            if case_ids:
+                cmarks = ','.join('?' * len(case_ids))
+                for rv in D.q('SELECT case_id, reviewer FROM %s WHERE case_id IN (%s)'
+                              % (D.t('qt_case_reviewers'), cmarks), tuple(case_ids)):
+                    reviewers.setdefault(rv['case_id'], set()).add(rv['reviewer'])
         for x in rows:
             x['campaign_name'] = x.get('campaign_name') or '公共资产库'
-            x['points_rows'] = D.q('SELECT * FROM %s WHERE requirement_id=? AND deleted_at IS NULL ORDER BY id'
-                                   % D.t('qt_points'), (x['id'],))
-            x['cases_rows'] = D.q('SELECT cs.*, p.title AS point_title FROM %s cs LEFT JOIN %s p ON p.id=cs.point_id '
-                                  'WHERE cs.requirement_id=? AND cs.deleted_at IS NULL ORDER BY cs.id'
-                                  % (D.t('qt_cases'), D.t('qt_points')), (x['id'],))
-            x['point_count'] = len(x['points_rows'])
-            x['case_count'] = len(x['cases_rows'])
-            x['approved_count'] = sum(1 for c in x['cases_rows'] if c.get('review_status') == 'approved')
-            x['review_names'] = '、'.join(sorted({r['reviewer'] for c in x['cases_rows']
-                                                  for r in D.q('SELECT reviewer FROM %s WHERE case_id=?'
-                                                               % D.t('qt_case_reviewers'), (c['id'],))}))
+            x['point_count'] = point_counts.get(x['id'], 0)
+            x['case_count'] = case_counts.get(x['id'], 0)
+            x['approved_count'] = approved_counts.get(x['id'], 0)
+            cids = [r['id'] for r in case_rows if r['requirement_id'] == x['id']] if ids else []
+            x['review_names'] = '、'.join(sorted({n for cid in cids for n in reviewers.get(cid, set())}))
     elif kind == 'points':
         base = ('FROM %s x LEFT JOIN %s c ON c.id=x.campaign_id LEFT JOIN %s rq ON rq.id=x.requirement_id WHERE %s'
                 % (D.t('qt_points'), D.t('qt_campaigns'), D.t('qt_requirements'), ' AND '.join(where)))
@@ -2561,6 +2581,23 @@ def library():
                                                     shared_reqs=D.q('SELECT id, code, title FROM %s WHERE campaign_id=0 AND deleted_at IS NULL ORDER BY id DESC LIMIT 500' % D.t('qt_requirements')),
                                                     shared_points=D.q('SELECT p.id, p.code, p.title, r.code AS req_code FROM %s p LEFT JOIN %s r ON r.id=p.requirement_id WHERE p.campaign_id=0 AND p.deleted_at IS NULL ORDER BY p.id DESC LIMIT 500' % (D.t('qt_points'), D.t('qt_requirements'))),
                                                     users=_platform_users()))
+
+
+@blueprint.route('/library/requirement/<int:rid>/children')
+def library_requirement_children(rid):
+    """按需加载需求下的测试点/用例，避免资产首页一次性渲染全部嵌套表。"""
+    if not D.can_view():
+        return jsonify({'ok': False, 'msg': '无权查看'}), 403
+    req = D.one('SELECT id, code, title FROM %s WHERE id=? AND deleted_at IS NULL' % D.t('qt_requirements'), (rid,))
+    if not req:
+        return jsonify({'ok': False, 'msg': '需求不存在'}), 404
+    points = D.q('SELECT id, code, title, design_method, expected FROM %s '
+                 'WHERE requirement_id=? AND deleted_at IS NULL ORDER BY id' % D.t('qt_points'), (rid,))
+    cases = D.q('SELECT cs.id, cs.code, cs.title, cs.priority, cs.case_type, cs.test_env, cs.review_status, '
+                'p.title AS point_title FROM %s cs LEFT JOIN %s p ON p.id=cs.point_id '
+                'WHERE cs.requirement_id=? AND cs.deleted_at IS NULL ORDER BY cs.id'
+                % (D.t('qt_cases'), D.t('qt_points')), (rid,))
+    return jsonify({'ok': True, 'points': points, 'cases': cases})
 
 
 @blueprint.route('/library/trash')
@@ -3067,16 +3104,19 @@ def analytics():
 # ==================== 设置 ====================
 @blueprint.route('/settings')
 def settings():
-    from app import get_db as main_db
-    try:
-        users = [dict(r) for r in main_db().execute(
-            'SELECT username, display_name, role, department FROM users WHERE COALESCE(deleted,0)=0 ORDER BY id').fetchall()]
-    except Exception:
-        users = []
-    mem = {m['username']: m for m in D.members()}
-    for u in users:
-        u['qt_role'] = (mem.get(u['username']) or {}).get('qt_role') or ('admin' if u['role'] in ('admin', 'platform_admin') else 'user')
-        u['qt_display'] = (mem.get(u['username']) or {}).get('display_name') or u['display_name']
+    # v17.8.3.2：成员名单只对能改角色的人下发，普通测试员/访客不再拿到全量账号。
+    users = []
+    if D.is_admin():
+        from app import get_db as main_db
+        try:
+            users = [dict(r) for r in main_db().execute(
+                'SELECT username, display_name, role, department FROM users WHERE COALESCE(deleted,0)=0 ORDER BY id').fetchall()]
+        except Exception:
+            users = []
+        mem = {m['username']: m for m in D.members()}
+        for u in users:
+            u['qt_role'] = (mem.get(u['username']) or {}).get('qt_role') or ('admin' if u['role'] in ('admin', 'platform_admin') else 'user')
+            u['qt_display'] = (mem.get(u['username']) or {}).get('display_name') or u['display_name']
     migrations = D.q('SELECT * FROM %s ORDER BY id DESC LIMIT 20' % D.t('qt_migrations'))
     stats = {
         'campaigns': D.scalar('SELECT COUNT(*) FROM %s' % D.t('qt_campaigns')),
@@ -4738,3 +4778,87 @@ def openapi_rows():
     keep = allowed[logical]
     return jsonify({'table': logical, 'fields': fields, 'rows': [{k: r.get(k) for k in keep} for r in rows],
                     'total': total, 'limit': limit, 'offset': offset})
+
+
+# ---------------------------------------------------------------- 全局搜索契约
+def global_search(q, username):
+    """质量任务/缺陷搜索；访客也按只读口径可搜，无查看权时返回空。"""
+    q = (q or '').strip()
+    if len(q) < 2 or not D.can_view():
+        return []
+    D.ensure()
+    like = '%' + q + '%'
+    out = []
+    try:
+        for c in D.q('SELECT id,name,product_code,target_version,status,owner FROM %s '
+                     'WHERE name LIKE ? OR product_code LIKE ? OR target_version LIKE ? '
+                     'OR description LIKE ? ORDER BY id DESC LIMIT 6' % D.t('qt_campaigns'),
+                     (like, like, like, like)):
+            out.append({
+                'type': '测试任务',
+                'title': c['name'] or ('任务 #%s' % c['id']),
+                'subtitle': ' · '.join(x for x in (
+                    c.get('product_code') or '', c.get('target_version') or '',
+                    c.get('status') or '', ('负责人 ' + c.get('owner')) if c.get('owner') else '') if x),
+                'url': '/quality_testing/campaigns/%d' % c['id'],
+            })
+    except Exception:
+        pass
+    try:
+        for d in D.q('SELECT id,bug_no,description,status FROM %s '
+                     'WHERE COALESCE(bug_no,"") LIKE ? OR description LIKE ? '
+                     'ORDER BY id DESC LIMIT 4' % D.t('qt_defects'), (like, like)):
+            out.append({
+                'type': '缺陷',
+                'title': (d.get('bug_no') or d.get('description') or ('BUG-%04d' % d['id'])),
+                'subtitle': '状态：%s%s' % (d.get('status') or '—',
+                                          (' · ' + (d.get('description') or '')[:50]) if d.get('description') else ''),
+                'url': '/quality_testing/bugs?q=%s' % quote(d.get('bug_no') or d.get('description') or '', safe=''),
+            })
+    except Exception:
+        pass
+    return out
+
+
+# ---------------------------------------------------------------- 工作台待办契约
+def my_todos(db, username):
+    """待我会签的测试用例。"""
+    u = (username or '').strip()
+    if not u:
+        return []
+    aliases = {u}
+    try:
+        r = db.execute('SELECT display_name FROM users WHERE username=?', (u,)).fetchone()
+        if r and r['display_name']:
+            aliases.add(r['display_name'])
+    except Exception:
+        pass
+    try:
+        D.ensure()
+        marks = ','.join('?' * len(aliases))
+        rows = D.q(
+            'SELECT cr.case_id, cs.code, cs.title, cs.campaign_id, cs.review_status, '
+            '       c.name AS campaign_name, c.product_code, c.target_version '
+            'FROM %s cr JOIN %s cs ON cs.id=cr.case_id '
+            'LEFT JOIN %s c ON c.id=cs.campaign_id '
+            'WHERE cr.decision=? AND cr.reviewer IN (%s) '
+            'ORDER BY cr.id' % (D.t('qt_case_reviewers'), D.t('qt_cases'), D.t('qt_campaigns'), marks),
+            ('pending',) + tuple(aliases))
+    except Exception:
+        return []
+    out = []
+    for r in rows:
+        out.append({
+            'id': r['case_id'],
+            'title': '用例 %s %s' % (r.get('code') or '', r.get('title') or ''),
+            'project': '部门测试 · %s' % (r.get('campaign_name') or ''),
+            'code': r.get('code') or '',
+            'action': '用例会签',
+            'status': r.get('review_status') or '',
+            'todo': '用例会签',
+            'due': '',
+            'days_left': None,
+            'level': 'none',
+            'url': '/quality_testing/campaigns/%d/cases/%d/review' % (r['campaign_id'] or 0, r['case_id']),
+        })
+    return out

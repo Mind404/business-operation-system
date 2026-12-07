@@ -117,7 +117,7 @@
         {% for r in rows %}
         <tr>
           <td><a class="dq-no dq-plan-link" href="{{ url_for('demand_order.detail', order_id=r['id'], return_to=request.full_path) }}" data-dq-return="1">{{ r['no'] or ('#' ~ r['id']) }}</a><div class="dq-plan-status">{{ r['status'] }}</div></td>
-          <td><a class="dq-name" href="{{ url_for('demand_order.detail', order_id=r['id'], return_to=request.full_path) }}" data-dq-return="1">{{ r['title'] }}</a>{% if r['description'] %}<div class="dq-plan-desc">{{ r['description'] }}</div>{% endif %}</td>
+          <td data-col="title"><a class="dq-name" href="{{ url_for('demand_order.detail', order_id=r['id'], return_to=request.full_path) }}" data-dq-return="1">{{ r['title'] }}</a>{% if r['description'] %}<div class="dq-plan-desc">{{ r['description'] }}</div>{% endif %}</td>
           <td><div class="dq-product">{{ r['product_code'] or '未选产品' }}</div></td>
           <td><span class="dq-tag {{ 'no' if r['priority'] == '紧急' else ('pending' if r['priority'] == '高' else '') }}">{{ r['priority'] or '中' }}</span></td>
           <td><span class="dq-plan-badge {{ r['plan_bucket']|replace('待过滤','wait')|replace('规划池','pool')|replace('已排期','plan')|replace('挂起','hold')|replace('不做','no')|replace('不纳入规划','no') }}">{{ r['plan_bucket'] }}</span>{% if r['plan_reason'] %}<div class="dq-plan-reason">{{ r['plan_reason'] }}</div>{% endif %}</td>
@@ -172,54 +172,66 @@
         <b>工单列表</b>
         <span>按优先级和预计需求时间排序，点击整行查看或处理</span>
       </div>
-      <span class="dq-table-note">点击整行进入详情</span>
+      <div class="dq-table-tools">
+        <span class="dq-table-note">点击整行进入详情 · 表格可左右滚动查看全部列</span>
+        <details class="dq-col-settings">
+          <summary>列设置</summary>
+          <div class="dq-col-menu">
+            {% for k, label in [('no','需求序号'),('title','需求名称'),('product','产品名称'),('desc','需求内容'),('expected','预计需求时间'),('customer','需求单位/科室'),('contact','需求联络人'),('adopted','需求是否采纳'),('response','版本响应情况'),('closed','需求是否闭环'),('node','当前卡点 / 责任人'),('remark','备注')] %}
+            <label><input type="checkbox" data-col-toggle="{{ k }}" checked> {{ label }}</label>
+            {% endfor %}
+            <button type="button" class="dq-col-reset" onclick="dqResetCols()">恢复默认</button>
+            <div class="dq-col-hint">窄屏默认收起内容、单位、联络人、备注四列；设置会记在本机。</div>
+          </div>
+        </details>
+      </div>
     </div>
     <div class="dq-table-wrap">
       <table class="dq-table dq-sheet">
         <thead>
           <tr>
-            <th style="width:10%">需求序号</th>
-            <th style="width:15%">需求名称</th>
-            <th style="width:8%">产品名称</th>
-            <th style="width:14%">需求内容</th>
-            <th style="width:9%">预计需求时间</th>
-            <th style="width:9%">需求单位/科室</th>
-            <th style="width:7%">需求联络人</th>
-            <th style="width:6%">需求是否采纳</th>
-            <th style="width:11%">版本响应情况</th>
-            <th style="width:6%">需求是否闭环</th>
-            <th style="width:12%">当前卡点 / 责任人</th>
-            <th style="width:13%">备注</th>
+            <th style="width:10%" data-col="no">需求序号</th>
+            <th style="width:15%" data-col="title">需求名称</th>
+            <th style="width:8%" data-col="product">产品名称</th>
+            <th style="width:14%" data-col="desc">需求内容</th>
+            <th style="width:9%" data-col="expected">预计需求时间</th>
+            <th style="width:9%" data-col="customer">需求单位/科室</th>
+            <th style="width:7%" data-col="contact">需求联络人</th>
+            <th style="width:6%" data-col="adopted">需求是否采纳</th>
+            <th style="width:11%" data-col="response">版本响应情况</th>
+            <th style="width:6%" data-col="closed">需求是否闭环</th>
+            <th style="width:12%" data-col="node">当前卡点 / 责任人</th>
+            <th style="width:13%" data-col="remark">备注</th>
           </tr>
         </thead>
         <tbody>
         {% for r in rows %}
         <tr class="dq-row" data-href="{{ url_for('demand_order.detail', order_id=r['id']) }}" tabindex="0" title="点击整行查看详情">
-          <td><span class="dq-no">{{ r['no'] or '待编号' }}</span>{% if r['plan_bucket'] %}<span class="dq-plan-badge dq-plan-mini {{ r['plan_bucket']|replace('待过滤','wait')|replace('规划池','pool')|replace('已排期','plan')|replace('挂起','hold')|replace('不做','no')|replace('不纳入规划','no') }}" title="规划归属：{{ r['plan_bucket'] }}{% if r['plan_reason'] %} · {{ r['plan_reason'] }}{% endif %}">{{ r['plan_bucket'] }}</span>{% endif %}</td>
-          <td><a class="dq-name" href="{{ url_for('demand_order.detail', order_id=r['id']) }}">{{ r['title'] }}</a></td>
-          <td>
+          <td data-col="no"><span class="dq-no">{{ r['no'] or '待编号' }}</span>{% if r['plan_bucket'] %}<span class="dq-plan-badge dq-plan-mini {{ r['plan_bucket']|replace('待过滤','wait')|replace('规划池','pool')|replace('已排期','plan')|replace('挂起','hold')|replace('不做','no')|replace('不纳入规划','no') }}" title="规划归属：{{ r['plan_bucket'] }}{% if r['plan_reason'] %} · {{ r['plan_reason'] }}{% endif %}">{{ r['plan_bucket'] }}</span>{% endif %}</td>
+          <td data-col="title"><a class="dq-name" href="{{ url_for('demand_order.detail', order_id=r['id']) }}">{{ r['title'] }}</a></td>
+          <td data-col="product">
             <div class="dq-product">{{ r['product_name'] }}</div>
             {% if r['product_code'] %}<small>{{ r['product_code'] }}</small>{% endif %}
           </td>
-          <td><div class="dq-desc">{{ r['description'] or '—' }}</div></td>
-          <td>
+          <td data-col="desc"><div class="dq-desc">{{ r['description'] or '—' }}</div></td>
+          <td data-col="expected">
             <div class="dq-date {{ r['due_state'] }}">{{ r['expected_date'] or '—' }}</div>
             {% if r['due_text'] %}<small>{{ r['due_text'] }}</small>{% endif %}
           </td>
-          <td><div class="dq-wrap-cell">{{ r['customer_name'] or '—' }}</div></td>
-          <td><div class="dq-wrap-cell">{{ r['contact_name'] }}</div></td>
-          <td><span class="dq-tag {{ r['adopt_kind'] }}">{{ r['adopted_label'] }}</span></td>
-          <td>
+          <td data-col="customer"><div class="dq-wrap-cell">{{ r['customer_name'] or '—' }}</div></td>
+          <td data-col="contact"><div class="dq-wrap-cell">{{ r['contact_name'] }}</div></td>
+          <td data-col="adopted"><span class="dq-tag {{ r['adopt_kind'] }}">{{ r['adopted_label'] }}</span></td>
+          <td data-col="response">
             <div class="dq-response {{ r['response_kind'] }}">{{ r['response_main'] }}</div>
             {% if r['response_sub'] %}<small>{{ r['response_sub'] }}</small>{% endif %}
           </td>
-          <td><span class="dq-tag {{ r['closed_kind'] }}">{{ r['closed_label'] }}</span></td>
-          <td>
+          <td data-col="closed"><span class="dq-tag {{ r['closed_kind'] }}">{{ r['closed_label'] }}</span></td>
+          <td data-col="node">
             <div class="dq-node n-{{ r['node_key'] }}">{{ r['node_label'] }}</div>
             <div class="dq-node-owner">{{ r['node_owner'] or '—' }}</div>
             <small>{{ r['node_role'] or r['node_action'] }}</small>
           </td>
-          <td><div class="dq-remark" title="{{ r['remark_text'] }}">{{ r['remark_text'] }}</div></td>
+          <td data-col="remark"><div class="dq-remark" title="{{ r['remark_text'] }}">{{ r['remark_text'] }}</div></td>
         </tr>
         {% endfor %}
         </tbody>
@@ -259,7 +271,25 @@
     .dq-wf.on b{color:#fff}
     .dq-mini-flag{display:inline-block;margin-top:4px;padding:1px 6px;border-radius:4px;background:#fff7ed;color:#c2410c;font-size:11px}
     /* 12 列按业务表格铺开；窄屏保留全部列，用横向滚动而不是把列藏掉。 */
+    .dq-table-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end}
+    .dq-col-settings{position:relative}
+    .dq-col-settings>summary{list-style:none;cursor:pointer;border:1px solid #d7deea;background:#fff;border-radius:7px;padding:4px 10px;font-size:12px;color:#475569}
+    .dq-col-settings>summary::-webkit-details-marker{display:none}
+    .dq-col-menu{position:absolute;right:0;top:30px;z-index:30;background:#fff;border:1px solid #dfe6f1;border-radius:10px;box-shadow:0 10px 26px rgba(15,23,42,.12);padding:10px 12px;width:230px;display:grid;grid-template-columns:1fr 1fr;gap:6px 10px}
+    .dq-col-menu label{font-size:12px;color:#475569;display:flex;align-items:center;gap:5px;white-space:nowrap}
+    .dq-col-reset{grid-column:1/-1;margin-top:3px;border:1px solid #d7deea;background:#f8fafc;border-radius:6px;padding:4px;font-size:12px;cursor:pointer}
+    .dq-col-hint{grid-column:1/-1;color:#94a3b8;font-size:11px;line-height:1.5}
+    .dq-sheet .dq-col-hidden{display:none!important}
+    .dq-sheet.dq-cols-compact{min-width:1080px}
     .dq-sheet{table-layout:fixed;min-width:1460px}
+    .dq-table-wrap{max-height:calc(100vh - 480px);min-height:300px;scrollbar-color:#c7d2e4 #eef3fb;scrollbar-width:thin}
+    .dq-table-wrap::-webkit-scrollbar{width:10px;height:10px}
+    .dq-table-wrap::-webkit-scrollbar-thumb{background:#c7d2e4;border-radius:6px}
+    .dq-table-wrap::-webkit-scrollbar-track{background:#eef3fb}
+    .dq-sheet thead th{position:sticky;top:0;z-index:2;background:#fafcff}
+    .dq-sheet th:first-child,.dq-sheet td:first-child{position:sticky;left:0;z-index:1;background:#fff;
+      box-shadow:8px 0 10px -10px rgba(15,23,42,.3)}
+    .dq-sheet thead th:first-child{z-index:3}
     .dq-sheet th,.dq-sheet td{border-right:1px solid #f1f4f9;padding-left:9px;padding-right:9px;overflow:hidden}
     .dq-sheet th:last-child,.dq-sheet td:last-child{border-right:none}
     .dq-sheet tbody tr{cursor:pointer}
@@ -361,6 +391,41 @@
         }
       } catch (e) {}
     })();
-  </script>
+
+(function () {
+  var KEY = 'dq_cols_v1';
+  var DEFAULT_NARROW = ['desc', 'customer', 'contact', 'remark'];
+  function read() {
+    try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { return null; }
+  }
+  function apply(hidden) {
+    var table = document.querySelector('.dq-sheet');
+    if (!table) return;
+    var all = Array.prototype.map.call(document.querySelectorAll('[data-col-toggle]'), function (x) { return x.getAttribute('data-col-toggle'); });
+    hidden = (hidden || []).filter(function (k) { return all.indexOf(k) >= 0; });
+    all.forEach(function (k) {
+      var on = hidden.indexOf(k) < 0;
+      table.querySelectorAll('[data-col="' + k + '"]').forEach(function (el) { el.classList.toggle('dq-col-hidden', !on); });
+      var box = document.querySelector('[data-col-toggle="' + k + '"]');
+      if (box) box.checked = on;
+    });
+    table.classList.toggle('dq-cols-compact', hidden.length >= 3);
+  }
+  function current() {
+    return Array.prototype.filter.call(document.querySelectorAll('[data-col-toggle]'), function (x) { return !x.checked; })
+      .map(function (x) { return x.getAttribute('data-col-toggle'); });
+  }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(current())); } catch (e) {} }
+  document.querySelectorAll('[data-col-toggle]').forEach(function (box) {
+    box.addEventListener('change', function () { apply(current()); save(); });
+  });
+  var saved = read();
+  apply(saved || (window.innerWidth < 1500 ? DEFAULT_NARROW : []));
+  window.dqResetCols = function () {
+    try { localStorage.removeItem(KEY); } catch (e) {}
+    apply(window.innerWidth < 1500 ? DEFAULT_NARROW : []);
+  };
+})();
+</script>
 </div>
 {% endblock %}

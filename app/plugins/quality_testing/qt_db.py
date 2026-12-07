@@ -212,6 +212,7 @@ TABLES = [
         requirement_id INTEGER DEFAULT 0,
         case_id INTEGER DEFAULT 0,
         point_id INTEGER DEFAULT 0,
+        bug_no TEXT DEFAULT '',
         description TEXT DEFAULT '',
         zentao_url TEXT DEFAULT '',
         status TEXT DEFAULT '待修复',
@@ -323,6 +324,7 @@ TABLES = [
 
 # dt_* 平台契约表所需补充列（老库可能没有）
 DT_EXTRA = {
+    'qt_defects': [('bug_no', 'TEXT DEFAULT ""')],
     'dt_batches': [('round_id', 'INTEGER DEFAULT 0'), ('campaign_id', 'INTEGER DEFAULT 0'),
                    ('report_url', 'TEXT DEFAULT ""'), ('source', 'TEXT DEFAULT ""')],
     'dt_items': [('requirement_id', 'INTEGER DEFAULT 0'), ('demand_no', 'TEXT DEFAULT ""'),
@@ -435,6 +437,13 @@ def ensure():
                     con.execute('ALTER TABLE %s ADD COLUMN %s %s' % (_T[logical], name, ddl))
                 except Exception:
                     pass
+    # v17.8.3.2：缺陷记录拆分 bug_no 与人类可读描述。历史自动缺陷把编号存在 description，
+    # 这里一次性迁到 bug_no，description 留给真正的现象/复现步骤。
+    try:
+        con.execute("UPDATE %s SET bug_no=description, description='' "
+                    "WHERE COALESCE(bug_no,'')='' AND COALESCE(description,'')<>'' AND created_by='自动'" % _T['qt_defects'])
+    except Exception:
+        pass
     # 已完成迭代冻结用例集：完成后新增用例不得倒灌进历史迭代
     have = {r[1] for r in con.execute('PRAGMA table_info(%s)' % _T['qt_rounds'])}
     for name, ddl in (('case_snapshot', 'TEXT DEFAULT ""'), ('report_form', 'TEXT DEFAULT ""')):
@@ -678,9 +687,10 @@ def clear_mutes_for_exec(exec_id):
     e = one('SELECT * FROM %s WHERE id=?' % t('qt_executions'), (exec_id,))
     rows = q('SELECT * FROM %s WHERE exec_id=?' % t('qt_defects'), (exec_id,))
     for d in rows:
-        if d.get('campaign_id') and d.get('description'):
+        key = d.get('bug_no') or d.get('description')
+        if d.get('campaign_id') and key:
             run('DELETE FROM %s WHERE campaign_id=? AND description=?' % t('qt_defect_mute_rules'),
-                (d['campaign_id'], d['description']))
+                (d['campaign_id'], key))
     run('DELETE FROM %s WHERE exec_id=?' % t('qt_defect_mutes'), (exec_id,))
     return e
 

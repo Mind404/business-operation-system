@@ -84,9 +84,9 @@
         <th class="vp-col-plan" style="width:96px">规划归属 / 原因</th>
         <th style="width:80px">版本</th>
         <th style="width:60px">负责人</th>
-        <th style="width:80px">期望 / 承诺</th>
-        <th style="width:64px">资料</th>
-        {% if show_ops %}<th style="width:150px">操作</th>{% endif %}
+        <th style="width:80px" class="vp-col-expected">期望 / 承诺</th>
+        <th style="width:64px" class="vp-col-data">资料</th>
+        {% if show_ops %}<th style="width:128px" class="vp-col-ops">操作</th>{% endif %}
       </tr></thead>
       <tbody>
       {% for d in rows %}
@@ -97,8 +97,13 @@
           </td>
           <td class="vp-col-req-name">
             <b><a class="vp-title-link" href="{{ url_for('demand_order.detail', order_id=d['id'], return_to=request.full_path) }}" data-vp-return="1">{{ d['title'] }}</a></b>
-            <div class="vp-muted" style="margin-top:3px">{{ d['customer_name'] or d['source_ref'] or d['source'] or '-' }} · {{ d['demand_type'] or '未分类' }}{% if d['expected_date'] %} · 期望 {{ d['expected_date'] }}{% endif %}</div>
-            <div class="vp-detail-link"><a href="{{ url_for('demand_order.detail', order_id=d['id'], tab='scheme', return_to=request.full_path) }}" data-vp-return="1">查看详情 · 方案 / 时间线 ›</a></div>
+            <div class="vp-meta-tags">
+              <span class="vp-meta-chip" title="客户/来源">{{ d['customer_name'] or d['source_ref'] or d['source'] or '未填客户' }}</span>
+              <span class="vp-meta-chip">{{ d['demand_type'] or '未分类' }}</span>
+              {% if d['priority'] %}<span class="vp-meta-chip vp-prio-chip {{ 'is-urgent' if d['priority'] == '紧急' else ('is-high' if d['priority'] == '高' else '') }}">{{ d['priority'] }}</span>{% endif %}
+              {% if d['expected_date'] %}<span class="vp-meta-chip" title="期望日期">期望 {{ d['expected_date'] }}</span>{% endif %}
+            </div>
+            <div class="vp-detail-link"><a href="{{ url_for('demand_order.detail', order_id=d['id'], tab='scheme', return_to=request.full_path) }}" data-vp-return="1">方案 / 时间线 ›</a></div>
           </td>
           <td class="vp-col-req-desc">
             {% if d['description'] %}<div class="vp-cell-text" title="{{ d['description'] }}">{{ d['description'] }}</div>{% else %}<span class="vp-muted">—</span>{% endif %}
@@ -110,7 +115,7 @@
           <td class="vp-col-priority"><span class="vp-tag {{ 't-red' if d['priority'] == '紧急' else ('t-wait' if d['priority'] == '高' else '') }}">{{ d['priority'] or '中' }}</span></td>
           <td class="vp-col-plan">
             <span class="vp-tag {{ PLAN_STATE_TAG.get(d.plan_state, '') }}">{{ d.plan_state }}</span>
-            {% if d.plan_reason %}<div class="vp-reason">{{ d.plan_reason }}</div>{% endif %}
+            {% if d.plan_reason and d.plan_reason != d.plan_state %}<div class="vp-reason">{{ d.plan_reason }}</div>{% endif %}
             {% if d.plan_note or d.close_reason %}<div class="vp-pool-note">原因：{{ d.plan_note or d.close_reason }}</div>{% endif %}
             {% if d.plan_source %}<div class="vp-muted" style="margin-top:3px">关闭来源：{{ close_source_labels.get(d.plan_source, d.plan_source) }}</div>{% endif %}
           </td>
@@ -121,16 +126,16 @@
             {% else %}<span class="vp-muted">—</span>{% endif %}
           </td>
           <td>{{ d['owner'] or d['scheme_owner'] or '—' }}</td>
-          <td>
+          <td class="vp-col-expected">
             <div class="vp-date">{{ d['expected_date'] or '—' }}</div>
             <div class="vp-muted">承诺 {{ d['complete_date'] or '—' }}</div>
           </td>
-          <td>
+          <td class="vp-col-data">
             {% if d['missing'] %}<span class="vp-missing">缺 {{ d['missing']|join('、') }}</span>
             {% else %}<span class="vp-ok">✓ 齐全</span>{% endif %}
           </td>
           {% if show_ops %}
-          <td>
+          <td class="vp-col-ops">
             {% if d.plan_state == '待过滤' %}
               {% if d.plan_reason == '待评审' %}
                 <a class="vp-btn vp-btn-sm" href="{{ url_for('demand_order.detail', order_id=d['id'], return_to=request.full_path) }}" data-vp-return="1">去评审</a>

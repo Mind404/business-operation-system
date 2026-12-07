@@ -461,8 +461,23 @@ def version_delivery():
     grouped = {}
     for t in tasks:
         grouped.setdefault(t['group_key'], []).append(t)
+    # v17.8.3.2：按「版本组」分页，避免 18 个版本 / 210 行一次性铺开；
+    # 同一版本不会被拆到两页，筛选逻辑保持不变。
+    try:
+        page = max(int(request.args.get('page') or 1), 1)
+    except (TypeError, ValueError):
+        page = 1
+    page_size = 6
+    all_keys = list(grouped.keys())
+    total_versions = len(all_keys)
+    total_tasks = len(tasks)
+    pages = max((total_versions + page_size - 1) // page_size, 1)
+    page = min(page, pages)
+    page_keys = all_keys[(page - 1) * page_size: page * page_size]
+    page_grouped = {k: grouped[k] for k in page_keys}
+    page_tasks = [t for k in page_keys for t in grouped[k]]
     stats = {}
-    for key, items in grouped.items():
+    for key, items in page_grouped.items():
         stats[key] = {
             'total': len(items),
             'done': sum(1 for x in items if x.get('status') == '已完成' or (x.get('progress') or 0) >= 100),
@@ -473,7 +488,9 @@ def version_delivery():
     return render_template('wbs_version_delivery.html', active='wbs', versions=all_versions,
                            current_version=ver, current_product=product,
                            current_key=('%s|%s' % (product, ver)) if ver else '',
-                           tasks=tasks, grouped=grouped, stats=stats)
+                           tasks=page_tasks, grouped=page_grouped, stats=stats,
+                           page=page, pages=pages, total_versions=total_versions,
+                           total_tasks=total_tasks, page_size=page_size)
 
 
 @blueprint.route('/wbs', strict_slashes=False)
@@ -630,7 +647,10 @@ def wbs_project_approve(pid):
         flash('只有管理员可以审批项目。', 'error')
         return redirect(url_for('wbs.wbs_projects'))
     db = get_db()
-    action = request.form.get('action','')
+    action = (request.form.get('action') or '').strip()
+    if action not in ('approve', 'reject'):
+        flash('审批动作无效：必须明确选择「通过」或「驳回」，本次未修改项目状态。', 'error')
+        return redirect(url_for('wbs.wbs_projects'))
     status = '已通过' if action == 'approve' else '已驳回'
     db.execute('UPDATE wbs_projects SET approval_status=?, updated_at=datetime("now","localtime") WHERE id=?', (status, pid))
     db.commit()
@@ -1740,7 +1760,9 @@ def wbs_project_tasks_approve(pid):
     if session.get('user_role') not in ('admin', 'platform_admin'):
         return jsonify({'ok': False, 'msg': '无权限'}), 403
     db = get_db()
-    action = request.form.get('action','')
+    action = (request.form.get('action') or '').strip()
+    if action not in ('approve', 'reject'):
+        return jsonify({'ok': False, 'msg': '审批动作无效：必须传 action=approve 或 action=reject'}), 400
     status = '已通过' if action == 'approve' else '已驳回'
     cur = db.execute('UPDATE wbs_tasks SET approval_status=? WHERE project_id=? AND approval_status=?',
                      (status, pid, '待审批'))
@@ -2144,3 +2166,34 @@ def _send_bytes(content, filename):
     tmp.write(content); tmp.close()
     return send_file(tmp.name, as_attachment=True, download_name=filename,
                      mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+
+# ---------------------------------------------------------------- 全局搜索契约
+def global_search(q, username):
+    """WBS 项目/任务搜索；WBS 对全员只读，不额外按负责人过滤。"""
+    from flask import url_for
+    db = get_db()
+    like = '%' + (q or '').strip() + '%'
+    out = []
+    try:
+        for p in db.execute(
+                'SELECT id,name,owner,status FROM wbs_projects '
+                'WHERE name LIKE ? OR owner LIKE ? OR description LIKE ? '
+                'ORDER BY id DESC LIMIT 6', (like, like, like)):
+            out.append({'type': 'WBS 项目', 'title': p['name'] or ('项目 #%s' % p['id']),
+                        'subtitle': '负责人：%s · %s' % (p['owner'] or '—', p['status'] or ''),
+                        'url': '/wbs/%d' % p['id']})
+    except Exception:
+        pass
+    try:
+        for t in db.execute(
+                'SELECT id,project_id,name,wbs_code,owner,status FROM wbs_tasks '
+                'WHERE name LIKE ? OR wbs_code LIKE ? OR owner LIKE ? '
+                'ORDER BY id DESC LIMIT 6', (like, like, like)):
+            out.append({'type': 'WBS 任务',
+                        'title': '%s %s' % (t['wbs_code'] or '', t['name'] or ''),
+                        'subtitle': '负责人：%s · %s' % (t['owner'] or '—', t['status'] or ''),
+                        'url': '/wbs/%d?task_highlight=%d' % (t['project_id'], t['id'])})
+    except Exception:
+        pass
+    return out

@@ -243,3 +243,12 @@
 .qt-ellipsis { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 
+
+/* v17.8.3.2 迭代列表窄屏：操作列吸右，避免 1366 下“进入/标记发布”被裁 */
+.qt-table .qt-ops { position: sticky; right: 0; z-index: 2; background: #fff;
+  box-shadow: -9px 0 10px -9px rgba(15, 23, 42, .28); }
+.qt-table thead .qt-ops { z-index: 3; background: #fafcff; }
+.qt-table tbody tr:hover .qt-ops { background: #fafdff; }
+@media (max-width: 1440px) {
+  .qt-table .qt-ops { width: 120px !important; }
+}

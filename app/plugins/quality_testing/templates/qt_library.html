@@ -10,7 +10,13 @@
 .qt-filter-panel label{font-size:12px;color:#6b7280}
 .qt-filter-panel .qt-input,.qt-filter-panel .qt-select{width:100%;padding:6px 8px!important;font-size:12px!important}
 .qt-filter-actions{display:flex;gap:6px;align-items:center;grid-column:span 2}
-.qt-lib-bulk{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px;background:#f8fafc;border:1px dashed #dbe2ea;border-radius:8px;margin:10px 0}
+.qt-bulk-details{margin:10px 0}
+.qt-bulk-details>summary{cursor:pointer;display:flex;align-items:center;gap:10px;padding:8px 11px;background:#f8fafc;border:1px dashed #dbe2ea;border-radius:8px;font-size:13px;color:#334155;list-style:none}
+.qt-bulk-details>summary::-webkit-details-marker{display:none}
+.qt-bulk-details>summary:before{content:"▸";color:#64748b}
+.qt-bulk-details[open]>summary:before{content:"▾"}
+.qt-bulk-details>summary .qt-bulk-count{margin-left:auto;color:#64748b;font-size:12px}
+.qt-lib-bulk{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px;background:#f8fafc;border:1px dashed #dbe2ea;border-radius:8px;margin-top:6px}
 .qt-lib-bulk .qt-select,.qt-lib-bulk .qt-input{padding:5px 8px!important;font-size:12px!important}
 .qt-lib-bulk .qt-input{max-width:120px}
 .qt-req-list{display:flex;flex-direction:column;gap:8px}
@@ -219,6 +225,8 @@
     {% endif %}
 
     <form id="libBulk" method="post" action="{{ url_for('quality_testing.library_bulk', kind='requirement' if kind == 'requirements' else ('point' if kind == 'points' else 'case')) }}">
+    <details class="qt-bulk-details" id="libBulkBox">
+    <summary>批量操作 <span class="qt-small qt-muted">先勾选本页资产，再展开选择动作</span><span class="qt-bulk-count" id="libSelCount">已选 0 条</span></summary>
     <div class="qt-lib-bulk">
       <strong class="qt-small">批量操作</strong>
       <label class="qt-small"><input type="checkbox" onclick="qtLibCheckAll(this)"> 全选本页</label>
@@ -256,6 +264,7 @@
       <button class="qt-btn qt-btn-sm" onclick="return confirm('执行批量操作？留空字段不会覆盖原值；删除和复制不可撤销。')">执行</button>
       <span class="qt-small qt-muted">先选动作，再填对应字段</span>
     </div>
+    </details>
     </form>
 
     {% if rows %}
@@ -317,22 +326,10 @@
               </details>
             </div>
           </div>
-          <details class="qt-req-detail">
+          <details class="qt-req-detail qt-req-children" data-req-id="{{ x.id }}">
             <summary>展开需求 × 测试点联表（{{ x.point_count }} 个测试点 / {{ x.case_count }} 条用例）</summary>
             <div class="qt-subtable">
-              {% if x.points_rows %}
-              <div class="sec">测试点</div>
-              <table><thead><tr><th style="width:80px">编号</th><th>测试点</th><th>设计方法</th><th>预期</th></tr></thead><tbody>
-                {% for p in x.points_rows %}<tr><td class="qt-mono">{{ p.code }}</td><td>{{ p.title }}</td><td>{{ p.design_method or '-' }}</td><td>{{ p.expected or '-' }}</td></tr>{% endfor %}
-              </tbody></table>
-              {% endif %}
-              {% if x.cases_rows %}
-              <div class="sec">用例</div>
-              <table><thead><tr><th style="width:80px">编号</th><th>用例</th><th>测试点</th><th>优先级</th><th>类型</th><th>环境</th><th>评审</th></tr></thead><tbody>
-                {% for cs in x.cases_rows %}<tr><td class="qt-mono">{{ cs.code }}</td><td>{{ cs.title }}</td><td>{{ cs.point_title or '-' }}</td><td>{{ cs.priority or '-' }}</td><td>{{ cs.case_type or '-' }}</td><td>{{ cs.test_env or '-' }}</td><td>{{ {'draft':'草稿','reviewing':'评审中','approved':'已通过','rejected':'已打回'}.get(cs.review_status, cs.review_status or '草稿') }}</td></tr>{% endfor %}
-              </tbody></table>
-              {% endif %}
-              {% if not x.points_rows and not x.cases_rows %}<div class="qt-small qt-muted">暂无测试点和用例，可在任务页引用本需求后补充。</div>{% endif %}
+              <div class="qt-small qt-muted">展开后加载明细…</div>
             </div>
           </details>
         </div>
@@ -421,11 +418,85 @@
   </div>
 </div>
 <script>
+function qtLibUpdateCount() {
+  var n = document.querySelectorAll('input[name="ids"][form="libBulk"]:checked').length;
+  var el = document.getElementById('libSelCount');
+  if (el) el.textContent = '已选 ' + n + ' 条';
+  return n;
+}
 function qtLibCheckAll(box) {
   document.querySelectorAll('input[name="ids"][form="libBulk"]').forEach(function (x) { x.checked = box.checked; });
+  qtLibUpdateCount();
 }
+document.addEventListener('change', function (e) {
+  if (e.target && e.target.matches('input[name="ids"][form="libBulk"]')) {
+    if (e.target.checked) {
+      var box = document.getElementById('libBulkBox');
+      if (box) box.open = true;
+    }
+    qtLibUpdateCount();
+  }
+});
+function qtEsc(v) {
+  return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+function qtRenderReqChildren(box, data) {
+  var h = '';
+  if (data.points && data.points.length) {
+    h += '<div class="sec">测试点</div><table><thead><tr><th style="width:80px">编号</th><th>测试点</th><th>设计方法</th><th>预期</th></tr></thead><tbody>';
+    data.points.forEach(function(p) {
+      h += '<tr><td class="qt-mono">' + qtEsc(p.code) + '</td><td>' + qtEsc(p.title) + '</td><td>' +
+           qtEsc(p.design_method || '-') + '</td><td>' + qtEsc(p.expected || '-') + '</td></tr>';
+    });
+    h += '</tbody></table>';
+  }
+  if (data.cases && data.cases.length) {
+    var st = {'draft':'草稿','reviewing':'评审中','approved':'已通过','rejected':'已打回'};
+    h += '<div class="sec">用例</div><table><thead><tr><th style="width:80px">编号</th><th>用例</th><th>测试点</th><th>优先级</th><th>类型</th><th>环境</th><th>评审</th></tr></thead><tbody>';
+    data.cases.forEach(function(c) {
+      h += '<tr><td class="qt-mono">' + qtEsc(c.code) + '</td><td>' + qtEsc(c.title) + '</td><td>' +
+           qtEsc(c.point_title || '-') + '</td><td>' + qtEsc(c.priority || '-') + '</td><td>' +
+           qtEsc(c.case_type || '-') + '</td><td>' + qtEsc(c.test_env || '-') + '</td><td>' +
+           qtEsc(st[c.review_status] || c.review_status || '草稿') + '</td></tr>';
+    });
+    h += '</tbody></table>';
+  }
+  if (!h) h = '<div class="qt-small qt-muted">暂无测试点和用例，可在任务页引用本需求后补充。</div>';
+  box.innerHTML = h;
+}
+function qtLoadReqChildren(details) {
+  if (details.getAttribute('data-loaded') === '1') return;
+  var id = details.getAttribute('data-req-id');
+  var box = details.querySelector('.qt-subtable');
+  if (!id || !box) return;
+  details.setAttribute('data-loaded', 'loading');
+  fetch('/quality_testing/library/requirement/' + id + '/children')
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      if (!d.ok) throw new Error(d.msg || '加载失败');
+      qtRenderReqChildren(box, d);
+      details.setAttribute('data-loaded', '1');
+    })
+    .catch(function(e) {
+      box.innerHTML = '<div class="qt-small qt-muted">加载失败：' + qtEsc(e.message) + '</div>';
+      details.setAttribute('data-loaded', '0');
+    });
+}
+document.addEventListener('DOMContentLoaded', function() {
+  document.querySelectorAll('details.qt-req-children').forEach(function(d) {
+    d.addEventListener('toggle', function() { if (d.open) qtLoadReqChildren(d); });
+  });
+});
 function qtLibToggleAll(open) {
-  document.querySelectorAll('.qt-req-row details.qt-req-detail').forEach(function (d) { d.open = !!open; });
+  document.querySelectorAll('.qt-req-row details.qt-req-children').forEach(function (d) {
+    d.open = !!open;
+    if (open) qtLoadReqChildren(d);
+  });
+  document.querySelectorAll('.qt-req-row details.qt-req-detail:not(.qt-req-children)').forEach(function (d) {
+    d.open = !!open;
+  });
 }
 function qtLibBulkAction(sel) {
   var update = document.getElementById('libBulkUpdate');
@@ -436,6 +507,7 @@ function qtLibBulkAction(sel) {
 document.addEventListener('DOMContentLoaded', function(){
   var sel = document.getElementById('libBulkAction');
   if (sel) qtLibBulkAction(sel);
+  qtLibUpdateCount();
 });
 </script>
 {% endblock %}

@@ -96,6 +96,7 @@ DDL = [
         merge_deadline TEXT DEFAULT '',
         contact TEXT DEFAULT '',
         note TEXT DEFAULT '',
+        product_code TEXT DEFAULT '',
         created_at TEXT,
         updated_at TEXT)''' ),
     (L_VERSIONS, '''CREATE TABLE IF NOT EXISTS version_plan_versions (
@@ -162,8 +163,25 @@ def _ensure():
         if logical in _T:
             continue
         _T[logical] = create_plugin_table(PID, logical, ddl)
+    _migrate_customers_product()
     _migrate_release_review()
     _migrate_pool_hold()
+
+
+def _migrate_customers_product():
+    """v17.8.3.2：客户表 product_code 在旧库/新库可能缺列。
+
+    种子数据和多产品客户矩阵都按 product_code 归属；缺列会让新建客户直接 500。
+    幂等补列，已有数据 product_code 为空，页面按“未归属产品”展示。
+    """
+    try:
+        con = get_plugin_db(PID)
+        cols = {r['name'] for r in con.execute('PRAGMA table_info(%s)' % _t(L_CUSTOMERS)).fetchall()}
+        if 'product_code' not in cols:
+            con.execute('ALTER TABLE %s ADD COLUMN product_code TEXT DEFAULT \'\'' % _t(L_CUSTOMERS))
+            con.commit()
+    except Exception:
+        pass
 
 
 _RELEASE_COLUMNS = [
@@ -647,7 +665,8 @@ def _pool_orders(product='', keyword='', state=''):
 @blueprint.route('/version_plan/pool')
 def pool():
     _ensure()
-    state = (request.args.get('state') or '规划池').strip()
+    state_arg = (request.args.get('state') or '').strip()
+    state = state_arg or '规划池'
     if state not in PLAN_STATES + [PLAN_EXCLUDED]:
         state = '规划池'
     view = (request.args.get('view') or 'list').strip()
@@ -668,6 +687,13 @@ def pool():
     active, history, excluded = data['active'], data['history'], data['excluded']
     counts = data['counts']
     history_counts = data['history_counts']
+    # v17.8.3.2：默认落在“规划池”时，如果当前没有规划池需求，自动落到第一个有数的桶，
+    # 避免首次进入需求池看到空页（数据里常见：全部已排期、待过滤有遗留）。
+    if not state_arg and not counts.get(state):
+        for _s in PLAN_STATES:
+            if counts.get(_s):
+                state = _s
+                break
     if view == 'board':
         rows = active
         page, pages, total = 1, 1, len(active)
@@ -1300,8 +1326,8 @@ def version_release_submit(no):
     if not reviewer:
         flash('请选择发布评审人', 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
-    if reviewer == _me():
-        flash('发布评审人不能是提交人本人，请选择其他同事', 'error')
+    if reviewer in _me_aliases():
+        flash('发布评审人不能是提交人本人（账号或姓名均不可），请选择其他同事', 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     note = _form('note')
     db = get_db()
@@ -1603,3 +1629,109 @@ def archive():
 def vp_css():
     path = os.path.join(os.path.dirname(__file__), 'static', 'vp.css')
     return Response(open(path, encoding='utf-8').read(), mimetype='text/css')
+
+
+# ---------------------------------------------------------------- 全局搜索契约
+def global_search(q, username):
+    """版本/产品搜索；版本页本身对登录用户可见。"""
+    q = (q or '').strip()
+    if len(q) < 2:
+        return []
+    from urllib.parse import quote
+    db = get_plugin_db(PID) or get_db()
+    _ensure()
+    like = '%' + q + '%'
+    out = []
+    try:
+        try:
+            for v in db.execute(
+                    'SELECT version_no,product_code,status,modules,target_customers FROM %s '
+                    'WHERE version_no LIKE ? OR product_code LIKE ? OR modules LIKE ? OR target_customers LIKE ? '
+                    'ORDER BY id DESC LIMIT 8' % _t(L_VERSIONS), (like, like, like, like)):
+                out.append({
+                    'type': '版本',
+                    'title': '%s · %s' % (v['product_code'] or '未指定产品', v['version_no'] or ''),
+                    'subtitle': '状态：%s%s' % (v['status'] or '—',
+                                              (' · 模块 ' + v['modules'][:40]) if v['modules'] else ''),
+                    'url': '/version_plan/versions/%s?product=%s' % (
+                        quote(v['version_no'] or ''), quote(v['product_code'] or '')),
+                })
+        except Exception:
+            pass
+        try:
+            for p in db.execute(
+                    'SELECT code,name,owner,status FROM %s WHERE code LIKE ? OR name LIKE ? OR owner LIKE ? '
+                    'ORDER BY code LIMIT 5' % _t(L_PRODUCTS), (like, like, like)):
+                out.append({
+                    'type': '产品',
+                    'title': '%s · %s' % (p['code'] or '', p['name'] or ''),
+                    'subtitle': '负责人：%s · %s' % (p['owner'] or '—', p['status'] or ''),
+                    'url': '/version_plan/versions?product=%s' % quote(p['code'] or ''),
+                })
+        except Exception:
+            pass
+    finally:
+        try:
+            db.close()
+        except Exception:
+            pass
+    return out
+
+
+# ---------------------------------------------------------------- 工作台待办契约
+def my_todos(db, username):
+    """待我评审的版本发布评审。"""
+    u = (username or '').strip()
+    if not u:
+        return []
+    aliases = {u}
+    try:
+        r = db.execute('SELECT display_name FROM users WHERE username=?', (u,)).fetchone()
+        if r and r['display_name']:
+            aliases.add(r['display_name'])
+    except Exception:
+        pass
+    pdb = get_plugin_db(PID) or db
+    if not pdb:
+        return []
+    try:
+        _ensure()
+        marks = ','.join('?' * len(aliases))
+        rows = pdb.execute(
+            'SELECT version_no,product_code,status,release_date,release_reviewer '
+            'FROM %s WHERE release_review_status=? AND release_reviewer IN (%s) '
+            'ORDER BY release_date, id' % (_t(L_VERSIONS), marks),
+            ('待评审',) + tuple(aliases)).fetchall()
+    except Exception:
+        return []
+    finally:
+        if pdb is not db:
+            try:
+                pdb.close()
+            except Exception:
+                pass
+    out = []
+    today = date.today()
+    for v in rows:
+        due = v['release_date'] or ''
+        days = None
+        if due:
+            try:
+                days = (datetime.strptime(due, '%Y-%m-%d').date() - today).days
+            except Exception:
+                days = None
+        level = 'none' if days is None else ('overdue' if days < 0 else ('soon' if days <= 3 else ('near' if days <= 7 else 'later')))
+        out.append({
+            'id': '%s|%s' % (v['product_code'] or '', v['version_no'] or ''),
+            'title': '版本 %s 发布评审' % (v['version_no'] or ''),
+            'project': '版本规划%s' % ((' · ' + v['product_code']) if v['product_code'] else ''),
+            'code': v['version_no'] or '',
+            'action': '评审发布',
+            'status': v['status'] or '',
+            'todo': '发布评审',
+            'due': due,
+            'days_left': days,
+            'level': level,
+            'url': '/version_plan/versions/%s?product=%s' % (v['version_no'] or '', v['product_code'] or ''),
+        })
+    return out

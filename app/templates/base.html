@@ -140,7 +140,7 @@
                 <h2>{% block page_title %}{% endblock %}</h2>
                 <div class="global-search-container">
                     <span class="global-search-icon">🔍</span>
-                    <input type="text" class="global-search-input" id="globalSearchInput" placeholder="全局搜索：WBS项目、任务..." oninput="handleGlobalSearch(this.value)" onfocus="handleGlobalSearch(this.value)">
+                    <input type="text" class="global-search-input" id="globalSearchInput" placeholder="全局搜索：WBS、需求、版本、测试、共享表格..." oninput="handleGlobalSearch(this.value)" onfocus="handleGlobalSearch(this.value)">
                     <div class="global-search-results" id="globalSearchResults"></div>
                 </div>
                 <div class="header-actions">
@@ -528,6 +528,11 @@
                             }
                             groups[item.type].push(item);
                         });
+                        function escHtml(v) {
+                            return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+                                return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+                            });
+                        }
                         var typeNames = {
                             'requirement': '📋 需求',
                             'bug': '🐛 Bug',
@@ -536,16 +541,24 @@
                             'device': '📱 设备',
                             'product': '📦 产品',
                             'version': '📦 软件版本',
-                            'order': '🏭 生产订单'
+                            'order': '🏭 生产订单',
+                            'WBS 项目': '🗂️ WBS 项目',
+                            'WBS 任务': '🗓️ WBS 任务',
+                            '需求工单': '🧾 需求工单',
+                            '版本': '📦 版本',
+                            '产品': '🧩 产品',
+                            '测试任务': '🧪 测试任务',
+                            '缺陷': '🐞 缺陷',
+                            '共享信息列表': '📋 共享信息列表'
                         };
                         for (var type in groups) {
                             html += '<div class="search-result-group">';
                             html += '<div class="search-result-group-title">' + (typeNames[type] || type) + ' (' + groups[type].length + ')</div>';
                             groups[type].slice(0, 5).forEach(function(item) {
                                 html += '<div class="search-result-item" onclick="window.location.href=\'' + item.url + '\'">';
-                                html += item.title;
+                                html += escHtml(item.title);
                                 if (item.subtitle) {
-                                    html += '<span class="result-type">' + item.subtitle + '</span>';
+                                    html += '<span class="result-type">' + escHtml(item.subtitle) + '</span>';
                                 }
                                 html += '</div>';
                             });

@@ -84,12 +84,13 @@
     {% endif %}
     <div class="qt-table-wrap">
       <table class="qt-table" style="table-layout:fixed;min-width:1080px">
-        <thead><tr>{% if qt_can_edit %}<th style="width:28px"><input type="checkbox" class="qt-chk" onclick="document.querySelectorAll('.chk-bug').forEach(c=>c.checked=this.checked)"></th>{% endif %}<th style="width:62px">编号</th><th style="width:238px">缺陷描述</th><th style="width:140px">关联需求</th><th style="width:124px">关联测试点</th><th style="width:140px">关联用例</th><th style="width:54px">版本</th><th style="width:66px">结果</th><th style="width:92px">状态</th><th style="width:76px">操作</th></tr></thead>
+        <thead><tr>{% if qt_can_edit %}<th style="width:28px"><input type="checkbox" class="qt-chk" onclick="document.querySelectorAll('.chk-bug').forEach(c=>c.checked=this.checked)"></th>{% endif %}<th style="width:62px">平台编号</th><th style="width:90px">缺陷编号</th><th style="width:238px">缺陷描述</th><th style="width:140px">关联需求</th><th style="width:124px">关联测试点</th><th style="width:140px">关联用例</th><th style="width:54px">版本</th><th style="width:66px">结果</th><th style="width:92px">状态</th><th style="width:76px">操作</th></tr></thead>
         <tbody>
         {% for d in rows %}
           <tr>
             {% if qt_can_edit %}<td><input type="checkbox" class="qt-chk chk-bug" name="ids" value="{{ d.id }}" form="bug-bulk"></td>{% endif %}
             <td class="qt-mono">{{ d.defect_no or ('#%s'|format(d.id)) }}</td>
+            <td class="qt-mono qt-small">{{ d.bug_no or '—' }}</td>
             <td>
               <div class="qt-strong" style="font-weight:500">{{ d.description }}</div>
               {% if d.zentao_url %}<a href="{{ d.zentao_url }}" target="_blank" rel="noopener" class="qt-small">禅道链接</a>{% endif %}

@@ -44,7 +44,7 @@
     <div class="qt-card qt-kpi k-blue"><div class="lab">用例库</div><div class="val">{{ progress.case_total }}</div><div class="hint">跨迭代去重</div></div>
     <div class="qt-card qt-kpi"><div class="lab">执行记录</div><div class="val">{{ progress.execution_total }}</div><div class="hint">含历史轮次</div></div>
     <div class="qt-card qt-kpi k-amber"><div class="lab">执行率</div><div class="val">{{ progress.exec_rate }}<small>%</small></div><div class="hint">{{ progress.executed_case_count }}/{{ progress.case_total }}</div></div>
-    <div class="qt-card qt-kpi k-green"><div class="lab">总通过率</div><div class="val">{{ progress.pass_rate }}<small>%</small></div><div class="hint">按最近一次执行</div></div>
+    <div class="qt-card qt-kpi k-green"><div class="lab">总通过率</div><div class="val">{{ progress.pass_rate }}<small>%</small></div><div class="hint">每条用例取最近一次执行（跨迭代去重）</div></div>
     <div class="qt-card qt-kpi k-red"><div class="lab">发现缺陷</div><div class="val">{{ stats.open_defects }}</div><div class="hint">未关闭</div></div>
   </div>
 
@@ -76,8 +76,8 @@
         {% endfor %}
       </div>
       <div class="qt-table-wrap">
-        <table class="qt-table" style="table-layout:fixed;min-width:1060px">
-          <thead><tr><th style="width:180px">迭代版本 / 迭代目标</th><th style="width:130px">起止时间</th><th class="num" style="width:64px">覆盖需求</th><th class="num" style="width:58px">测试点</th><th class="num" style="width:64px">继承用例</th><th class="num" style="width:54px">执行数</th><th style="width:64px">执行率</th><th style="width:100px">通过率</th><th style="width:70px">五阶段</th><th style="width:58px">状态</th><th style="width:70px">测试报告</th><th style="width:136px">操作</th></tr></thead>
+        <table class="qt-table" style="table-layout:fixed;min-width:1020px">
+          <thead><tr><th style="width:180px">迭代版本 / 迭代目标</th><th style="width:130px">起止时间</th><th class="num" style="width:64px">覆盖需求</th><th class="num" style="width:58px">测试点</th><th class="num" style="width:64px">继承用例</th><th class="num" style="width:54px">执行数</th><th style="width:64px">执行率</th><th style="width:100px">通过率</th><th style="width:70px">五阶段</th><th style="width:58px">状态</th><th style="width:70px">测试报告</th><th style="width:136px" class="qt-ops">操作</th></tr></thead>
           <tbody>
           {% for r in rounds %}
             <tr>
@@ -97,7 +97,7 @@
               <td title="阶段 {{ r.stage }}/5"><span class="qt-stages">{% for i in range(5) %}<i class="{{ 'done' if i < r.stage }}"></i>{% endfor %}</span></td>
               <td><span class="qt-tag {{ 't-blue' if r.status == '测试中' else ('t-green' if r.status in ('已完成','已归档') else 't-gray') }}">{{ r.status }}</span></td>
               <td>{% if r.report_count %}<a href="{{ url_for('quality_testing.round_detail', rid=r.id, tab='reports') }}" title="{{ r.report_title }}">查看报告</a>{% else %}<span class="qt-muted">—</span>{% endif %}</td>
-              <td class="qt-right nowrap">
+              <td class="qt-right nowrap qt-ops">
                 <a class="qt-btn qt-btn-sm qt-btn-primary" href="{{ url_for('quality_testing.round_detail', rid=r.id) }}">进入</a>
                 {% if can_edit and r.status not in ('已完成', '已归档') %}
                   {% if r.is_release %}

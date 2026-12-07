@@ -987,6 +987,14 @@ def admin_plugins():
     plugins = plugin_system.get_plugins_admin()
     # v12.4.5 表一致性报告（登记 vs 实际建表，冲突/未登记告警红字显示）
     integrity_warnings, integrity_infos = plugin_system.check_plugin_tables_integrity()
+    # v17.8.3.2：历史库可能残留已卸载插件的 table 登记，插件目录/清单都不在了就不再红字告警，
+    # 否则管理页会把“已删除插件的历史映射”误报成“当前插件缺表”。
+    _active_pids = {p['id'] for p in plugins}
+    def _warning_is_active(w):
+        if w.startswith('插件「') and '」' in w:
+            return w.split('「', 1)[1].split('」', 1)[0] in _active_pids
+        return True
+    integrity_warnings = [w for w in integrity_warnings if _warning_is_active(w)]
     # v12.1.2 待重启生效提示：上传安装的插件在重启系统前，蓝图未注册（Flask 限制），导航/入口暂不出现
     registered = set(current_app.view_functions.keys())
     pending = [p for p in plugins if p.get('install_type') in ('upload', 'dir')
@@ -2683,6 +2691,8 @@ def index():
         'wbs_projects_active': db.execute("SELECT COUNT(*) FROM wbs_projects WHERE status IN ('进行中','规划中')").fetchone()[0],
         'wbs_projects_done': db.execute("SELECT COUNT(*) FROM wbs_projects WHERE status='已完成'").fetchone()[0],
         'wbs_tasks_total': db.execute('SELECT COUNT(*) FROM wbs_tasks').fetchone()[0],
+        # v17.8.3.2：原名 wbs_tasks_pending 实为“待审批任务”，新键语义明确；旧键保留兼容。
+        'wbs_tasks_pending_approval': db.execute("SELECT COUNT(*) FROM wbs_tasks WHERE approval_status='待审批'").fetchone()[0],
         'wbs_tasks_pending': db.execute("SELECT COUNT(*) FROM wbs_tasks WHERE approval_status='待审批'").fetchone()[0],
         'wbs_tasks_active': db.execute("SELECT COUNT(*) FROM wbs_tasks WHERE status IN ('进行中','待开始') AND approval_status='已通过'").fetchone()[0],
         'wbs_tasks_done': db.execute("SELECT COUNT(*) FROM wbs_tasks WHERE status='已完成'").fetchone()[0],
@@ -2897,42 +2907,22 @@ def api_stats():
     return jsonify({
         'wbs_projects': db.execute('SELECT COUNT(*) FROM wbs_projects').fetchone()[0],
         'wbs_tasks': db.execute('SELECT COUNT(*) FROM wbs_tasks').fetchone()[0],
+        'wbs_tasks_pending_approval': db.execute("SELECT COUNT(*) FROM wbs_tasks WHERE approval_status='待审批'").fetchone()[0],
+        # 兼容旧调用方；语义同 pending_approval，不是“未开始任务”。
         'wbs_tasks_pending': db.execute("SELECT COUNT(*) FROM wbs_tasks WHERE approval_status='待审批'").fetchone()[0],
     })
 
 @app.route('/api/global-search')
 def api_global_search():
-    """全局搜索API（v10.5.0 只保留 WBS）：搜索 WBS 项目与任务"""
+    """全局搜索API：按插件契约聚合 WBS/需求/版本/质量/共享表格，插件各自做权限过滤。"""
     q = request.args.get('q', '').strip()
     if len(q) < 2:
         return jsonify({'success': False, 'results': []})
-    db = get_db()
-    results = []
-    like = f'%{q}%'
-    # 搜索 WBS 项目
     try:
-        projs = db.execute('SELECT id, name, owner, status FROM wbs_projects WHERE name LIKE ? OR owner LIKE ? OR description LIKE ? LIMIT 10', (like, like, like)).fetchall()
-        for p in projs:
-            results.append({
-                'type': 'wbs项目',
-                'title': p['name'],
-                'subtitle': '负责人：' + (p['owner'] or '') + ' · ' + (p['status'] or ''),
-                'url': '/wbs/' + str(p['id'])
-            })
+        results = plugin_system.collect_global_search(q, session.get('username', ''), per_plugin=5)
     except Exception as e:
-        print(f'[全局搜索] WBS项目查询异常: {e}')
-    # 搜索 WBS 任务
-    try:
-        tasks = db.execute('SELECT id, project_id, name, wbs_code, owner, status FROM wbs_tasks WHERE name LIKE ? OR wbs_code LIKE ? OR owner LIKE ? LIMIT 10', (like, like, like)).fetchall()
-        for t in tasks:
-            results.append({
-                'type': 'wbs任务',
-                'title': (t['wbs_code'] or '') + ' ' + t['name'],
-                'subtitle': '负责人：' + (t['owner'] or '') + ' · ' + (t['status'] or ''),
-                'url': '/wbs/' + str(t['project_id'])
-            })
-    except Exception as e:
-        print(f'[全局搜索] WBS任务查询异常: {e}')
+        print(f'[全局搜索] 聚合异常: {e}')
+        results = []
     # v12.2.0：ensure_ascii=False，前端/调试直接可见中文
     return jsonify({'success': True, 'results': results[:20]})
 

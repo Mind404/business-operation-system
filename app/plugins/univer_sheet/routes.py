@@ -777,3 +777,29 @@ def _summary_for_ai(db, max_chars=6000):
 
 # 插件规范：blueprint 别名（插件加载器要求）
 blueprint = bp
+
+
+# ---------------------------------------------------------------- 全局搜索契约
+def global_search(q, username):
+    """共享信息列表搜索（房间名称/说明/创建人）。"""
+    q = (q or '').strip()
+    if len(q) < 2:
+        return []
+    _init_tables()
+    like = '%' + q + '%'
+    out = []
+    try:
+        for r in get_db().execute(
+                'SELECT id,name,description,created_by,updated_at FROM univer_rooms '
+                'WHERE deleted=0 AND (name LIKE ? OR description LIKE ? OR created_by LIKE ?) '
+                'ORDER BY COALESCE(updated_at,created_at) DESC LIMIT 6', (like, like, like)):
+            out.append({
+                'type': '共享信息列表',
+                'title': r['name'] or ('表格 #%s' % r['id']),
+                'subtitle': ' · '.join(x for x in ((r['description'] or '')[:60],
+                                                   ('创建人 ' + (r['created_by'] or '')) if r['created_by'] else '') if x),
+                'url': '/univer/%d/' % r['id'],
+            })
+    except Exception:
+        pass
+    return out

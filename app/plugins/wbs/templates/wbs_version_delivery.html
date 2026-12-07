@@ -20,6 +20,10 @@
 .wvd-input,.wvd-select{height:34px;padding:0 9px;border:1px solid #d0d7e5;border-radius:7px;background:#fff;font-size:13px}
 .wvd-btn{display:inline-flex;align-items:center;height:34px;padding:0 13px;border:1px solid #d0d7e5;border-radius:7px;background:#f8fafc;color:#334155;text-decoration:none;font-size:13px}
 .wvd-empty{padding:30px;text-align:center;color:#94a3b8;border:1px dashed #d8e0ec;border-radius:10px;background:#fbfcff}
+.wvd-pager{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:4px 0 14px;color:#64748b;font-size:12px}
+.wvd-pager .links{display:flex;gap:6px;align-items:center}
+.wvd-pager a,.wvd-pager span.cur{display:inline-flex;align-items:center;height:30px;padding:0 11px;border:1px solid #d0d7e5;border-radius:7px;background:#fff;color:#334155;text-decoration:none}
+.wvd-pager span.cur{background:#eef2ff;border-color:#c7d2fe;color:#3730a3}
 </style>
 <div class="wvd">
   <div class="wvd-head">
@@ -41,7 +45,18 @@
     </div>
   </div>
 
-  {% if not tasks %}
+  {% if total_versions %}
+  <div class="wvd-pager">
+    <div>共 {{ total_versions }} 个版本 / {{ total_tasks }} 条任务，每页 {{ page_size }} 个版本，当前第 {{ page }} / {{ pages }} 页</div>
+    <div class="links">
+      {% if page > 1 %}<a href="{{ url_for('wbs.version_delivery', page=page-1) ~ ('&version=' ~ (current_key|urlencode) if current_key else '') }}">← 上一页</a>{% endif %}
+      <span class="cur">{{ page }} / {{ pages }}</span>
+      {% if page < pages %}<a href="{{ url_for('wbs.version_delivery', page=page+1) ~ ('&version=' ~ (current_key|urlencode) if current_key else '') }}">下一页 →</a>{% endif %}
+    </div>
+  </div>
+  {% endif %}
+
+  {% if not total_tasks %}
   <div class="wvd-empty">还没有关联版本的 WBS 任务。去项目详情 → 新建任务，任务类型选「构建 / 冒烟 / 转测准备 / 开发实现」，并填关联版本。</div>
   {% endif %}
 
@@ -77,5 +92,15 @@
     </table>
   </div>
   {% endfor %}
+
+  {% if pages > 1 %}
+  <div class="wvd-pager" style="justify-content:flex-end">
+    <div class="links">
+      {% if page > 1 %}<a href="{{ url_for('wbs.version_delivery', page=page-1) ~ ('&version=' ~ (current_key|urlencode) if current_key else '') }}">← 上一页</a>{% endif %}
+      <span class="cur">{{ page }} / {{ pages }}</span>
+      {% if page < pages %}<a href="{{ url_for('wbs.version_delivery', page=page+1) ~ ('&version=' ~ (current_key|urlencode) if current_key else '') }}">下一页 →</a>{% endif %}
+    </div>
+  </div>
+  {% endif %}
 </div>
 {% endblock %}

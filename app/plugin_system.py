@@ -160,7 +160,12 @@ def _db_for_plugin_id(plugin_id):
         conn = sqlite3.connect(pdb, timeout=5.0)
         conn.row_factory = sqlite3.Row
         conn.execute('PRAGMA foreign_keys = ON')
-        # WAL 模式已持久化在库文件头，不要每请求重设 journal_mode（需独占写锁，恢复/备份时易触发 I/O 冲突）
+        # v17.8.3.2：新库默认 delete 日志，首次连接时切到 WAL 并持久化；已是 WAL 不重复加锁。
+        try:
+            if (conn.execute('PRAGMA journal_mode').fetchone() or [''])[0].lower() != 'wal':
+                conn.execute('PRAGMA journal_mode=WAL')
+        except Exception:
+            pass
         conn.execute('PRAGMA busy_timeout = 5000')
         conn.execute('PRAGMA synchronous = NORMAL')
         setattr(g, key, conn)
@@ -192,6 +197,11 @@ def get_plugin_db(plugin_id):
     conn = sqlite3.connect(pdb, timeout=30.0)
     conn.row_factory = sqlite3.Row
     conn.execute('PRAGMA foreign_keys = ON')
+    try:
+        if (conn.execute('PRAGMA journal_mode').fetchone() or [''])[0].lower() != 'wal':
+            conn.execute('PRAGMA journal_mode=WAL')
+    except Exception:
+        pass
     conn.execute('PRAGMA busy_timeout = 30000')
     conn.execute('PRAGMA synchronous = NORMAL')
     return conn
@@ -265,6 +275,38 @@ def init_plugin_tables():
     except Exception as e:
         print(f'[插件类型纠正] 跳过: {e}')
 
+    # v17.8.3.2：注册表字段漂移修复——以代码 manifest 为唯一真源，刷新版本/来源/数据模式等
+    # 元数据，只保留平台管理字段 enabled/install_type。旧库可能没有这些扩展列，按实际列存在性更新。
+    try:
+        _cols = {r[1] for r in db.execute('PRAGMA table_info(plugin_registry)').fetchall()}
+        _meta_cols = {'version', 'compatible_platform', 'source', 'data_mode', 'manifest_json',
+                      'permissions_json', 'gates_json', 'quota_json', 'owner_json', 'health_json', 'provider'}
+        if _cols & _meta_cols:
+            for pid, man in manifests.items():
+                core = bool(man.get('core'))
+                data = man.get('data') or {}
+                data_mode = data.get('mode') or ('main_db_prefix' if (core or pid in ('wbs',)) else 'own_db')
+                vals = {
+                    'version': man.get('version') or '',
+                    'compatible_platform': man.get('compatible_platform') or '',
+                    'source': man.get('source') or ('builtin' if core else 'external'),
+                    'data_mode': data_mode,
+                    'manifest_json': json.dumps(man, ensure_ascii=False, sort_keys=True),
+                    'permissions_json': json.dumps(man.get('permissions') or {'data_scopes': [], 'features': [], 'objects': {}}, ensure_ascii=False),
+                    'gates_json': json.dumps((man.get('workflow') or {}).get('gates') or [], ensure_ascii=False),
+                    'quota_json': json.dumps(man.get('quota') or {}, ensure_ascii=False),
+                    'owner_json': json.dumps(man.get('owner') or {}, ensure_ascii=False),
+                    'health_json': json.dumps(man.get('health') or {}, ensure_ascii=False),
+                    'provider': man.get('provider') or '',
+                }
+                cols = [k for k in vals if k in _cols]
+                if not cols:
+                    continue
+                db.execute('UPDATE plugin_registry SET %s WHERE id=?' % ', '.join('%s=?' % k for k in cols),
+                           tuple(vals[k] for k in cols) + (pid,))
+    except Exception as e:
+        print(f'[插件注册表] 元数据同步跳过: {e}')
+
     # v10.5.0：清理已下线的注册与订阅记录（静态表+目录中都不存在的插件，如已卸载/删除的插件包）
     static_ids = [p['id'] for p in PLUGINS]
     manifest_ids = list(_manifest_map().keys())
@@ -273,6 +315,37 @@ def init_plugin_tables():
     db.execute(f'DELETE FROM plugin_registry WHERE id NOT IN ({placeholders})', valid_ids)
     db.execute(f'DELETE FROM user_plugins WHERE plugin_id NOT IN ({placeholders})', valid_ids)
     db.commit()
+    # v17.8.3.2：孤岛数据库隔离。已卸载插件的库/0 字节 stray 不再留在 data/ 根目录，
+    # 否则备份页会把它们当“当前插件库”恢复。移动到 _orphan_backup_日期/，可逆、不删数据。
+    try:
+        import shutil
+        from datetime import datetime as _dt
+        _data_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+        if os.path.isdir(_data_dir):
+            _valid = set(valid_ids) | {'business'}
+            _dest = os.path.join(_data_dir, '_orphan_backup_%s' % _dt.now().strftime('%Y%m%d'))
+            for _f in sorted(os.listdir(_data_dir)):
+                if not _f.endswith('.db'):
+                    continue
+                _src = os.path.join(_data_dir, _f)
+                if not os.path.isfile(_src):
+                    continue
+                _pid = _f[:-3]
+                try:
+                    _size = os.path.getsize(_src)
+                except OSError:
+                    continue
+                _stray_main = _pid in ('business', 'platform') and _size == 0
+                if _pid in _valid and not _stray_main:
+                    continue
+                os.makedirs(_dest, exist_ok=True)
+                _dst = os.path.join(_dest, _f)
+                if os.path.exists(_dst):
+                    _dst = os.path.join(_dest, '%s_%s' % (_dt.now().strftime('%H%M%S'), _f))
+                shutil.move(_src, _dst)
+                print(f'[孤岛库隔离] {_f} -> {os.path.relpath(_dst, _data_dir)}')
+    except Exception as e:
+        print(f'[孤岛库隔离] 跳过: {e}')
     _invalidate_upload_cache()  # v12.7.0：registry 可能已变化，失效 upload ids 缓存
 
 
@@ -400,6 +473,66 @@ def collect_my_todos(db, username):
             'items': _wf_items,
         })
     return groups
+
+
+def collect_global_search(q, username, per_plugin=5):
+    """v17.8.3.2：跨插件全局搜索。
+
+    契约：插件在 plugins/<id>/routes.py 提供 global_search(q, username) -> list[dict]，
+    每项至少含 type/title/subtitle/url；插件自行做权限过滤，单个插件异常不影响其它插件。
+    """
+    q = (q or '').strip()
+    if len(q) < 2:
+        return []
+    groups = []
+    import importlib
+    try:
+        enabled = _enabled_ids()
+    except Exception:
+        enabled = set()
+    candidates = [{'id': p.get('id'), 'name': p.get('name'), 'icon': p.get('icon')}
+                  for p in PLUGINS if not p.get('core')]
+    try:
+        _con = sqlite3.connect(current_app.config['DATABASE'], timeout=3.0)
+        _con.row_factory = sqlite3.Row
+        _rows = _con.execute('SELECT id, name, icon FROM plugin_registry WHERE enabled=1').fetchall()
+        _con.close()
+        _static = {c['id'] for c in candidates}
+        for r in _rows:
+            if r['id'] in _static or r['id'] in ('profile', 'workbench'):
+                continue
+            candidates.append({'id': r['id'], 'name': r['name'], 'icon': r['icon']})
+    except Exception:
+        pass
+    for p in candidates:
+        pid = p.get('id')
+        if not pid or (enabled and pid not in enabled):
+            continue
+        try:
+            mod = importlib.import_module('plugins.%s.routes' % pid)
+            fn = getattr(mod, 'global_search', None)
+            if not callable(fn):
+                continue
+            items = fn(q, username) or []
+        except Exception:
+            continue
+        for item in items[:per_plugin]:
+            if not isinstance(item, dict) or not item.get('url'):
+                continue
+            item = dict(item)
+            item.setdefault('plugin_id', pid)
+            item.setdefault('plugin_name', p.get('name') or pid)
+            item.setdefault('icon', p.get('icon') or '')
+            groups.append(item)
+    # 同一 URL 去重，按插件顺序稳定输出
+    seen, out = set(), []
+    for item in groups:
+        key = item.get('url')
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(item)
+    return out
 
 
 def _workflow_todos(db, username):

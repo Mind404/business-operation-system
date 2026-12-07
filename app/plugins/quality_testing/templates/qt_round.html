@@ -312,9 +312,9 @@
             <input class="qt-input qt-defect-search" placeholder="搜索 BUG 编号 / 缺陷描述" oninput="qtFilterDefects(this)">
             <div class="qt-defect-list">
               {% for d in all_defects %}
-              <label class="qt-check qt-defect-item" data-text="{{ d.defect_no }} {{ d.description }} {{ d.status }}">
+              <label class="qt-check qt-defect-item" data-text="{{ d.defect_no }} {{ d.bug_no }} {{ d.description }} {{ d.status }}">
                 <input type="checkbox" name="regression_defects" value="{{ d.defect_no }}" {{ 'checked' if d.defect_no in order.defect_nos }}>
-                <span><b class="qt-mono">{{ d.defect_no }}</b> {{ d.description[:70] }}{% if d.description|length > 70 %}…{% endif %} <span class="qt-tag t-gray">{{ d.status }}</span></span>
+                <span><b class="qt-mono">{{ d.bug_no or d.defect_no }}</b> {{ d.description[:70] }}{% if d.description|length > 70 %}…{% endif %} <span class="qt-tag t-gray">{{ d.status }}</span></span>
               </label>
               {% else %}<span class="qt-muted">任务还没有缺陷。</span>{% endfor %}
             </div>

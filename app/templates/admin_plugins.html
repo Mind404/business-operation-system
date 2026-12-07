@@ -108,10 +108,12 @@
                         {% if p.table_map %}
                             {% for m in p.table_map %}
                             <div style="margin-bottom:3px;">
+                                {% if m.actual == m.logical %}
+                                <span style="display:inline-block;background:#eef2ff;color:#3730a3;padding:1px 6px;border-radius:4px;">{{ m.logical }}</span>
+                                {% else %}
                                 <span style="display:inline-block;background:#eef2ff;color:#3730a3;padding:1px 6px;border-radius:4px;">{{ m.logical }}</span>
                                 <span style="color:#9ca3af;">→</span>
                                 <span style="display:inline-block;background:#f3f4f6;padding:1px 6px;border-radius:4px;">{{ m.actual }}</span>
-                                {% if m.actual != m.logical %}
                                 <span style="background:#fef3c7;color:#92400e;padding:1px 6px;border-radius:4px;font-size:11px;" title="原表名已被其他插件占用，平台已自动分配此实际表名">自动分配</span>
                                 {% endif %}
                             </div>

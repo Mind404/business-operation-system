@@ -30,21 +30,11 @@
     <div class="qt-card">
       <h3>执行结果分布</h3>
       <div class="qt-chart">{{ donut|safe }}</div>
-      <div class="qt-legend">
-        <span><i style="background:#0f9d58"></i>通过 {{ agg.get('pass', 0) }}</span>
-        <span><i style="background:#dc2626"></i>不通过 {{ agg.get('fail', 0) }}</span>
-        <span><i style="background:#f59e0b"></i>阻塞 {{ agg.get('blocked', 0) }}</span>
-      </div>
       <div class="qt-small qt-muted">已执行 {{ total }} 条 · 通过率 {{ rate }}%</div>
     </div>
     <div class="qt-card">
       <h3>缺陷状态</h3>
       <div class="qt-chart">{{ defect_donut|safe }}</div>
-      <div class="qt-legend">
-        <span><i style="background:#7c3aed"></i>待定位 {{ dagg.get('待定位', 0) }}</span>
-        <span><i style="background:#dc2626"></i>待修复 {{ dagg.get('待修复', 0) }}</span>
-        <span><i style="background:#0f9d58"></i>已解决 {{ dagg.get('已解决', 0) }}</span>
-      </div>
     </div>
     <div class="qt-card">
       <h3>关键指标</h3>

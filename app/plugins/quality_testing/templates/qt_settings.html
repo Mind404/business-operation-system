@@ -18,12 +18,12 @@
     <div class="qt-card qt-kpi k-red"><div class="lab">缺陷</div><div class="val">{{ stats.defects }}</div><div class="hint">执行记录 {{ stats.execs }}</div></div>
   </div>
 
+  {% if qt_admin %}
   <div class="qt-card">
     <div class="qt-card-hd">
       <h3>成员与角色</h3>
       <span class="qt-sub">平台管理员固定为测试管理员</span>
     </div>
-    {% if qt_admin %}
     <form method="post" action="{{ url_for('quality_testing.settings_members') }}">
       <div class="qt-table-wrap qt-scroll" style="max-height:460px">
         <table class="qt-table">
@@ -56,10 +56,8 @@
       <button class="qt-btn qt-btn-primary qt-mt">保存成员角色</button>
     </form>
     <div class="qt-help qt-mt">测试员：能看全部任务，只能改自己创建 / 负责的任务内的数据；只读访客：全站只读。</div>
-    {% else %}
-    <div class="qt-note">只有测试管理员可以调整成员角色。</div>
-    {% endif %}
   </div>
+  {% endif %}
 
   <div class="qt-grid qt-grid-2">
     <div class="qt-card">

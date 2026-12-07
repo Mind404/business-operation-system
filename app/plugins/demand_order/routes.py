@@ -817,6 +817,15 @@ def _current_scheme(order_id):
 SCHEME_FILE_FIELDS = {'dev_plan': '实现方案', 'self_test_points': '开发自测点', 'qa_test_points': '测试要点'}
 
 
+def _safe_original_name(name):
+    """附件原始名只保留文件名本体，去掉路径、换行和引号，避免下载头被污染。"""
+    name = os.path.basename(str(name or '').replace('\\', '/')).strip()
+    name = re.sub(r'[\r\n"]', '', name)
+    if name in ('.', '..'):
+        name = ''
+    return name[:200] or '附件'
+
+
 def _scheme_files(order_id):
     rows = get_db().execute('SELECT * FROM %s WHERE order_id=? ORDER BY id DESC' % _t(L_FILES),
                             (order_id,)).fetchall()
@@ -2478,7 +2487,10 @@ def transfer_confirmer(order_id):
     log_operation('demand_order', 'transfer_confirmer',
                   '需求 #%s 确认人转交给 %s' % (order_id, new_confirmer), operator=_my_name())
     flash('已转交给 %s，等待其评审' % _display_name(new_confirmer), 'success')
-    return redirect(url_for('demand_order.detail', order_id=order_id, tab='overview'))
+    # 转交后原确认人可能已不在可见范围；若仍跳详情会得到 403，改为回需求列表保留成功提示。
+    if _can_view(_get(order_id)):
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='overview'))
+    return redirect(url_for('demand_order.index'))
 
 
 # ---------------------------------------------------------------- 评审
@@ -2655,9 +2667,13 @@ def scheme_upload(order_id):
             os.remove(os.path.join(UPLOAD_ROOT, rel))
             flash('附件「%s」超过 20MB，已跳过' % f.filename, 'error')
             continue
+        if size == 0:
+            os.remove(os.path.join(UPLOAD_ROOT, rel))
+            flash('附件「%s」是空文件，已跳过' % f.filename, 'error')
+            continue
         db.execute('INSERT INTO %s (order_id, field, filename, original_name, size, uploaded_by, uploaded_at) '
                    'VALUES (?,?,?,?,?,?,?)' % _t(L_FILES),
-                   (order_id, field, rel, f.filename[:200], size, _my_name(), _now()))
+                   (order_id, field, rel, _safe_original_name(f.filename), size, _my_name(), _now()))
         saved += 1
     db.commit()
     if saved:
@@ -2679,7 +2695,8 @@ def scheme_file(order_id, file_id):
     if not f:
         abort(404)
     return send_from_directory(UPLOAD_ROOT, f['filename'], as_attachment=True,
-                               download_name=f['original_name'] or os.path.basename(f['filename']))
+                               download_name=_safe_original_name(f['original_name'])
+                               or os.path.basename(f['filename']))
 
 
 @blueprint.route('/<int:order_id>/scheme/file/<int:file_id>/delete', methods=['POST'])
@@ -3516,3 +3533,40 @@ def my_todos(db, username):
     order = {'overdue': 0, 'soon': 1, 'near': 2, 'later': 3, 'none': 4}
     todos.sort(key=lambda x: (order.get(x['level'], 9), x['days_left'] if x['days_left'] is not None else 9999))
     return todos
+
+
+# ---------------------------------------------------------------- 全局搜索契约
+def global_search(q, username):
+    """需求工单搜索：先按关键字召回，再用 _can_view 做关系人/产品负责人过滤。"""
+    q = (q or '').strip()
+    if len(q) < 2:
+        return []
+    db = get_plugin_db(PID) or get_db()
+    _ensure_tables()
+    like = '%' + q + '%'
+    try:
+        rows = db.execute(
+            'SELECT * FROM %s WHERE no LIKE ? OR title LIKE ? OR customer_name LIKE ? '
+            'OR description LIKE ? ORDER BY id DESC LIMIT 40' % _t(L_ORDERS),
+            (like, like, like, like)).fetchall()
+    finally:
+        try:
+            db.close()
+        except Exception:
+            pass
+    out = []
+    for r in rows:
+        if not _can_view(r):
+            continue
+        out.append({
+            'type': '需求工单',
+            'title': '%s %s' % (r['no'] or ('#' + str(r['id'])), r['title'] or ''),
+            'subtitle': ' · '.join(x for x in (
+                r['product_code'] or '', r['status'] or '',
+                ('负责人 ' + (r['owner'] or r['scheme_owner'] or '')) if (r['owner'] or r['scheme_owner']) else ''
+            ) if x),
+            'url': '/demand_orders/%d' % r['id'],
+        })
+        if len(out) >= 8:
+            break
+    return out
