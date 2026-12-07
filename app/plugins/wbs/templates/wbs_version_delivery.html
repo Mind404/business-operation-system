@@ -29,7 +29,7 @@
   <div class="wvd-head">
     <div>
       <h1>🗂️ 版本交付任务</h1>
-      <p>按「项目默认版本 + 任务指定版本」汇总 WBS 交付任务：开发实现、构建、冒烟、转测准备。主列表和序号仍在项目详情里维护。</p>
+      <p>按具体任务关联的版本汇总 WBS 交付任务：需求跟随、开发实现、构建、冒烟、转测准备。主列表和序号仍在项目详情里维护。</p>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <a class="wvd-btn" href="{{ url_for('wbs.wbs_projects') }}">← 返回项目列表</a>
@@ -45,6 +45,62 @@
     </div>
   </div>
 
+  {% if chain %}
+  {% set can_transfer = chain.transfer_ready and version_status in ('开发中', '测试中') %}
+  <div class="wvd-card" style="border-color:#c7d2fe;background:linear-gradient(180deg,#fbfcff,#fff)">
+    <h2 style="justify-content:space-between;flex-wrap:wrap">
+      <span>🚀 {{ current_product or '未指定产品' }} · {{ current_version }} 转测门禁</span>
+      <span class="wvd-tag {{ 'ok' if can_transfer else 'wait' }}">{{ ('已转测 · 可同步需求' if chain.test_state.latest else '已具备转测条件') if can_transfer else ('版本状态不可转测' if chain.transfer_ready else '还有未闭环项') }}</span>
+    </h2>
+    <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0">
+      <div style="border:1px solid #e5eaf2;border-radius:9px;padding:10px 12px;background:#fff">
+        <div style="font-size:11px;color:#64748b">需求范围</div>
+        <div style="font-size:22px;font-weight:700;color:#0f172a;margin:3px 0">{{ chain.demand_state.total }}</div>
+        <div style="font-size:11px;color:#64748b">已验收 {{ chain.demand_state.accepted }} · {{ chain.demand_state.percent }}%</div>
+      </div>
+      <div style="border:1px solid #e5eaf2;border-radius:9px;padding:10px 12px;background:#fff">
+        <div style="font-size:11px;color:#64748b">WBS 执行任务</div>
+        <div style="font-size:22px;font-weight:700;color:#0f172a;margin:3px 0">{{ chain.wbs.done }}/{{ chain.wbs.total }}</div>
+        <div style="font-size:11px;color:#64748b">完成 {{ chain.wbs.percent }}% · 待审批 {{ chain.wbs.pending_approval }}</div>
+      </div>
+      <div style="border:1px solid #e5eaf2;border-radius:9px;padding:10px 12px;background:#fff">
+        <div style="font-size:11px;color:#64748b">部门测试批次</div>
+        <div style="font-size:22px;font-weight:700;color:#0f172a;margin:3px 0">{{ chain.test_state.total }}</div>
+        <div style="font-size:11px;color:#64748b">已完成 {{ chain.test_state.done }}{% if chain.test_state.latest %} · 最新 {{ chain.test_state.latest.status }}{% endif %}</div>
+      </div>
+      <div style="border:1px solid #e5eaf2;border-radius:9px;padding:10px 12px;background:#fff">
+        <div style="font-size:11px;color:#64748b">版本状态</div>
+        <div style="font-size:18px;font-weight:700;color:#0f172a;margin:6px 0 2px">{{ version_status or '未知' }}</div>
+        <div style="font-size:11px;color:#64748b">转测后自动进入「测试中」</div>
+      </div>
+    </div>
+    {% if can_transfer %}
+    <form method="post" action="{{ url_for('wbs.wbs_version_transfer') }}" onsubmit="return confirm('{{ '确认同步需求到部门测试？系统会复用当前测试任务与迭代，不会重复创建批次。' if chain.test_state.latest else '确认发起版本转测？系统会创建/复用部门测试任务与迭代，带入 ' ~ chain.demand_state.total ~ ' 条需求，并把版本流转到测试中。' }}');" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <input type="hidden" name="product" value="{{ current_product }}">
+      <input type="hidden" name="version" value="{{ current_version }}">
+      <button class="wvd-btn" type="submit" style="background:#2563eb;border-color:#2563eb;color:#fff;font-weight:600">{{ '同步需求到部门测试' if chain.test_state.latest else '发起版本转测 → 部门测试' }}</button>
+      <span style="font-size:12px;color:#64748b">{% if chain.test_state.latest %}再次发起会复用当前测试任务与迭代，只同步新增需求；不会重复创建批次。{% else %}门禁：{{ chain.demand_state.total }} 条需求都有 WBS 任务，且执行任务全部完成。{% endif %}</span>
+    </form>
+    {% elif chain.transfer_ready %}
+    <div style="padding:10px 12px;border:1px solid #fde68a;background:#fffbeb;border-radius:8px;color:#92400e;font-size:13px">
+      版本当前是「{{ version_status or '未知' }}」，只有「开发中 / 测试中」可以发起转测；请先在版本详情里推进版本状态。
+    </div>
+    {% else %}
+    <div style="padding:10px 12px;border:1px solid #fde68a;background:#fffbeb;border-radius:8px;color:#92400e;font-size:13px">
+      <b>还不能转测：</b>{{ chain.transfer_blocker }}
+      {% if chain.no_wbs %}<div style="font-size:12px;margin-top:4px">缺 WBS 任务：{{ chain.no_wbs[:6]|join('、') }}{{ ' 等' if chain.no_wbs|length > 6 }}</div>{% endif %}
+      {% if chain.unfinished %}<div style="font-size:12px;margin-top:4px">未完成：{% for u in chain.unfinished[:5] %}{{ u.no }}（{{ u.pending }} 个任务）{{ '、' if not loop.last }}{% endfor %}</div>{% endif %}
+    </div>
+    {% endif %}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      <a class="wvd-btn" href="{{ url_for('version_plan.version_detail', no=current_version, product=current_product) }}">打开版本详情总控台 →</a>
+      {% if chain.test_state.latest and chain.test_state.latest.round_id %}
+      <a class="wvd-btn" href="{{ url_for('quality_testing.round_detail', rid=chain.test_state.latest.round_id, tab='order') }}">打开部门测试迭代 →</a>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+
   {% if total_versions %}
   <div class="wvd-pager">
     <div>共 {{ total_versions }} 个版本 / {{ total_tasks }} 条任务，每页 {{ page_size }} 个版本，当前第 {{ page }} / {{ pages }} 页</div>
@@ -57,7 +113,7 @@
   {% endif %}
 
   {% if not total_tasks %}
-  <div class="wvd-empty">还没有可汇总的 WBS 任务。先在 WBS 计划里给项目设置默认版本，或在项目详情 → 新建任务时单独选择版本；任务类型建议选「开发实现 / 构建 / 冒烟 / 转测准备」。</div>
+  <div class="wvd-empty">还没有可汇总的 WBS 任务。先在项目详情 → 新建任务时选择“跟随来源需求”或“指定版本”；需求类任务建议从“从版本导入需求”批量生成父任务，任务类型选「开发实现 / 构建 / 冒烟 / 转测准备」。</div>
   {% endif %}
 
   {% for key, items in grouped.items() %}
@@ -77,7 +133,7 @@
       <tr>
         <td><span class="wvd-code">{{ t.wbs_code }}</span></td>
         <td><a href="{{ url_for('wbs.wbs_project_detail', pid=t.project_id) }}?task_highlight={{ t.id }}" style="color:#1f2937;text-decoration:none">{{ t.name }}</a>
-          {% if t.version_inherited %}<span style="color:#94a3b8;font-size:11px;margin-left:6px;">继承项目版本</span>{% endif %}
+          {% if t.version_inherited %}<span style="color:#94a3b8;font-size:11px;margin-left:6px;">跟随需求</span>{% endif %}
           {% if t.deliverable %}<div style="color:#94a3b8;font-size:12px;margin-top:3px">{{ t.deliverable }}</div>{% endif %}
         </td>
         <td>{% if t.task_type %}<span class="wvd-tag">{{ t.task_type }}</span>{% else %}—{% endif %}</td>

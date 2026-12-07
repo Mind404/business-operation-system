@@ -31,7 +31,7 @@
     <h1 style="margin:0;font-size:22px;">🗓️ {{ p.name }}</h1>
     <p style="color:#666;font-size:13px;margin:6px 0 0;">
         负责人：{{ p.owner_disp or '-' }} · 参与人：{{ p.participants_disp or '-' }} · {{ p.start_date or '' }} ~ {{ p.end_date or '' }}
-        · 默认版本：{% if p.version_no %}<b style="color:#3730a3;">{{ p.version_product or '未指定产品' }} · {{ p.version_no }}</b>{% else %}<span style="color:#b45309;">未设置</span>{% endif %}
+        · 版本口径：<b style="color:#3730a3;">按具体任务关联</b>
         {% if p.description %}<br>{{ p.description }}{% endif %}
     </p>
 </div>
@@ -55,6 +55,7 @@
         {% endif %}
         {% if can_import %}
         <button type="button" class="wbs-tb-btn" onclick="tryImport()">导入Excel</button>
+        <a class="wbs-tb-btn" href="{{ url_for('wbs.wbs_import_version', pid=p.id) }}" style="background:#eef6ff;border-color:#bcd7ff;color:#1d4ed8;">从版本导入需求</a>
         {% endif %}
         <a class="wbs-tb-btn" href="{{ url_for('wbs.wbs_template') }}">下载模板</a>
         <a class="wbs-tb-btn" href="{{ url_for('wbs.wbs_export', pid=p.id) }}">导出Excel</a>
@@ -231,7 +232,7 @@
             <td style="padding:7px 6px;border:1px solid #d0d7e5;font-size:12px;">
                 {% if t.version_no_display %}
                 <div style="color:#3730a3;font-weight:500;">{{ t.version_product_display or '未指定产品' }} · {{ t.version_no_display }}</div>
-                <div style="color:#94a3b8;font-size:11px;margin-top:2px;">{% if t.version_inherited %}继承项目{% else %}任务指定{% endif %}</div>
+                <div style="color:#94a3b8;font-size:11px;margin-top:2px;">{% if t.version_inherited %}跟随需求{% else %}任务指定{% endif %}</div>
                 {% elif t.version_mode == 'none' %}
                 <span style="color:#b45309;">不关联</span>
                 {% else %}
@@ -413,13 +414,13 @@
                 <div style="flex:1;">
                     <label style="font-size:12px;color:#475569;">关联版本</label>
                     <select id="nt_version" style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;background:#fff;">
-                        <option value="" data-mode="inherit" selected>跟随项目默认{% if p.version_no %}（{{ p.version_product or '未指定产品' }} · {{ p.version_no }}）{% else %}（项目未设置）{% endif %}</option>
-                        <option value="__none__" data-mode="none">不关联版本</option>
+                        <option value="" data-mode="demand" selected>跟随来源需求（填了需求单号自动取版本）</option>
+                        <option value="__none__" data-mode="none">不关联版本（管理/支持类任务）</option>
                         {% for v in versions %}
                         <option value="{{ v.version_no }}" data-product="{{ v.product_code }}" data-mode="explicit" {{ 'disabled' if v.readonly }}>{{ v.product_code or '未指定产品' }} · {{ v.version_no }}（{{ v.status }}{{ ' · 只读' if v.readonly }}）</option>
                         {% endfor %}
                     </select>
-                    <div style="font-size:11px;color:#94a3b8;margin-top:3px;">默认继承项目版本；需要单独归到别的版本时再手动选择。</div>
+                    <div style="font-size:11px;color:#94a3b8;margin-top:3px;">默认跟随需求工单上的版本；没有来源需求、又确实属于某个版本时，再手动指定。</div>
                 </div>
             </div>
             <div style="margin-top:12px;">
@@ -904,12 +905,12 @@ function submitNewTask(){
     fd.append('remark', val('nt_remark'));
     fd.append('task_type', val('nt_task_type'));
     var verEl = document.getElementById('nt_version');
-    var verMode = 'inherit';
+    var verMode = 'demand';
     var verValue = '';
     var verProduct = '';
     if (verEl) {
         var opt = verEl.options[verEl.selectedIndex];
-        verMode = (opt && opt.getAttribute('data-mode')) || (verEl.value === '__none__' ? 'none' : (verEl.value ? 'explicit' : 'inherit'));
+        verMode = (opt && opt.getAttribute('data-mode')) || (verEl.value === '__none__' ? 'none' : (verEl.value ? 'explicit' : 'demand'));
         if (verMode === 'explicit') {
             verValue = verEl.value;
             verProduct = opt ? (opt.getAttribute('data-product') || '') : '';

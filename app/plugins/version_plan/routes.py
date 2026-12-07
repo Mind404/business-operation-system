@@ -24,6 +24,7 @@ from demand_status import (CLOSE_SOURCE_LABELS, CLOSE_SOURCE_VERSION, DONE_STATU
                            PLAN_BUCKET_HINTS, PLAN_BUCKETS, PLAN_BUCKET_TAG, PLAN_EXCLUDED,
                            PLANNING_READY_STATUSES, PRE_PLAN_STATUSES, RISK_PLANNABLE_STATUSES,
                            STATUS_CLOSED, STATUS_HOLD, missing_plan_fields, plan_bucket_info)
+from version_chain import version_snapshot
 
 blueprint = make_blueprint('version_plan', __name__)
 
@@ -1117,6 +1118,7 @@ def version_detail(no):
     risk_count = sum(1 for d in unplanned if d.get('risk'))
     test_batches = _test_batches(no, product)
     release_blockers = _release_blockers(v)[0] if v['status'] in ('测试中', '待发布评审') else []
+    chain = version_snapshot(no, product)
     return render_template('vp_version_detail.html', active='versions', v=v, demands=active_demands,
                            done_demands=done_demands, demand_total=len(demands),
                            release=release, unplanned=unplanned, products=_product_map(),
@@ -1124,7 +1126,7 @@ def version_detail(no):
                            ORDER_DONE=ORDER_DONE, risk_count=risk_count,
                            is_admin=_is_admin(), test_batches=test_batches,
                            release_blockers=release_blockers, review_users=_review_users(),
-                           can_manage=_can_manage_version(v), today=_today())
+                           can_manage=_can_manage_version(v), today=_today(), chain=chain)
 
 
 @blueprint.route('/version_plan/versions/<no>/demand/add', methods=['POST'])

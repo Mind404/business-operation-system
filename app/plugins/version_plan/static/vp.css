@@ -463,3 +463,31 @@
   .vp-table-pool .vp-col-plan { width: 86px !important; }
   .vp-table-pool .vp-col-ops { width: 110px !important; }
 }
+
+/* ---------- v17.8.7 全链路总控台 ---------- */
+.vp-chain-card { border-color: #c7d2fe; background: linear-gradient(180deg, #fbfcff 0%, #fff 55%); }
+.vp-chain { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.vp-chain-step { display: block; text-decoration: none; color: inherit; border: 1px solid var(--vp-line);
+  border-radius: 11px; padding: 11px 12px; background: #fff; transition: border-color .15s, box-shadow .15s, transform .05s; }
+.vp-chain-step:hover { border-color: #b9cdf6; box-shadow: 0 5px 16px rgba(47,107,255,.10); }
+.vp-chain-step:active { transform: translateY(1px); }
+.vp-chain-step.ok { border-color: #bfe7d2; background: #f8fdfb; }
+.vp-chain-step.doing { border-color: #c7d2fe; background: #fbfcff; }
+.vp-chain-step.blocked { border-color: #fde2b8; background: #fffdf7; }
+.cs-top { display: flex; align-items: center; gap: 6px; }
+.cs-no { width: 18px; height: 18px; border-radius: 50%; background: var(--vp-blue-soft); color: var(--vp-blue);
+  font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.cs-name { font-size: 12px; color: var(--vp-ink-2); font-weight: 600; }
+.cs-pct { margin-left: auto; font-size: 11px; color: var(--vp-ink-3); font-variant-numeric: tabular-nums; }
+.cs-main { margin-top: 7px; font-size: 15px; font-weight: 650; color: var(--vp-ink); }
+.cs-sub { margin-top: 3px; font-size: 11px; color: var(--vp-ink-3); min-height: 15px; }
+.cs-bar { height: 5px; border-radius: 4px; background: #edf1f8; overflow: hidden; margin-top: 9px; }
+.cs-bar i { display: block; height: 100%; border-radius: 4px; background: var(--vp-blue); }
+.vp-chain-step.ok .cs-bar i { background: var(--vp-green); }
+.vp-chain-step.blocked .cs-bar i { background: var(--vp-amber); }
+.vp-chain-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 13px; }
+.vp-chain-block { flex: 1; min-width: 260px; padding: 8px 11px; border: 1px solid #fde68a; border-radius: 8px;
+  background: #fffbeb; color: #92400e; font-size: 12.5px; }
+.vp-chain-ok { flex: 1; min-width: 260px; color: var(--vp-green); font-size: 12.5px; }
+@media (max-width: 1180px) { .vp-chain { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 680px) { .vp-chain { grid-template-columns: 1fr; } }

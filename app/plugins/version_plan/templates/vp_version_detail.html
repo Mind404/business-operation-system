@@ -54,8 +54,70 @@
   {% if v['unfreeze_log'] %}<pre class="vp-pre" style="max-height:120px;margin-top:10px">{{ v['unfreeze_log'] }}</pre>{% endif %}
 </div>
 
+{% if chain %}
+<div class="vp-card vp-chain-card">
+  <div class="vp-card-hd">
+    <h3 style="margin:0">🧭 全链路总控台</h3>
+    <span class="vp-muted">需求范围 → WBS 任务 → 部门测试 → 发布评审</span>
+  </div>
+  <div class="vp-chain">
+    <a class="vp-chain-step {{ 'ok' if chain.demand_state.total and chain.demand_state.accepted == chain.demand_state.total else 'doing' }}" href="#version-demands">
+      <div class="cs-top"><span class="cs-no">1</span><span class="cs-name">需求范围</span><span class="cs-pct">{{ chain.demand_state.percent }}%</span></div>
+      <div class="cs-main">{{ chain.demand_state.total }} 条需求</div>
+      <div class="cs-sub">已验收 {{ chain.demand_state.accepted }} · 已发布 {{ chain.demand_state.published }}</div>
+      <div class="cs-bar"><i style="width:{{ chain.demand_state.percent }}%"></i></div>
+    </a>
+    <a class="vp-chain-step {{ 'ok' if chain.wbs.total and chain.wbs.pending == 0 and chain.wbs.pending_approval == 0 else ('doing' if chain.wbs.total else 'blocked') }}"
+       href="{{ url_for('wbs.version_delivery', version=v['version_no'], product=v['product_code']) }}">
+      <div class="cs-top"><span class="cs-no">2</span><span class="cs-name">WBS 任务</span><span class="cs-pct">{{ chain.wbs.percent }}%</span></div>
+      <div class="cs-main">{{ chain.wbs.done }}/{{ chain.wbs.total }} 个执行任务</div>
+      <div class="cs-sub">未完成 {{ chain.wbs.pending }} · 待审批 {{ chain.wbs.pending_approval }}</div>
+      <div class="cs-bar"><i style="width:{{ chain.wbs.percent }}%"></i></div>
+    </a>
+    <a class="vp-chain-step {{ 'ok' if chain.test_state.done else ('doing' if chain.test_state.total else 'blocked') }}"
+       href="{% if chain.test_state.latest and chain.test_state.latest.round_id %}{{ url_for('quality_testing.round_detail', rid=chain.test_state.latest.round_id, tab='order') }}{% else %}{{ url_for('quality_testing.index') }}{% endif %}">
+      <div class="cs-top"><span class="cs-no">3</span><span class="cs-name">部门测试</span><span class="cs-pct">{{ chain.test_state.percent }}%</span></div>
+      <div class="cs-main">{{ chain.test_state.done }}/{{ chain.test_state.total }} 个批次完成</div>
+      <div class="cs-sub">{% if chain.test_state.latest %}{{ chain.test_state.latest.batch_no }} · {{ chain.test_state.latest.status }}{% else %}还没有测试批次{% endif %}</div>
+      <div class="cs-bar"><i style="width:{{ chain.test_state.percent }}%"></i></div>
+    </a>
+    <a class="vp-chain-step {{ 'ok' if v['status'] == '已发布' else ('doing' if v['status'] in ('测试中','待发布评审') else 'blocked') }}" href="#release-review">
+      <div class="cs-top"><span class="cs-no">4</span><span class="cs-name">发布评审</span><span class="cs-pct">{{ v['status'] }}</span></div>
+      <div class="cs-main">{% if v['status'] == '已发布' %}已发布{% elif v['status'] == '待发布评审' %}等待评审{% elif v['status'] == '测试中' %}测试完成后提交{% else %}未到评审阶段{% endif %}</div>
+      <div class="cs-sub">{% if release_blockers %}{{ release_blockers|length }} 个未闭环项{% else %}门禁项已满足{% endif %}</div>
+      <div class="cs-bar"><i style="width:{{ 100 if v['status'] == '已发布' else (60 if v['status'] in ('测试中','待发布评审') else 15) }}%"></i></div>
+    </a>
+  </div>
+  <div class="vp-chain-foot">
+    {% if chain.transfer_ready %}
+      {% if v['status'] == '开发中' %}
+      <form method="post" action="{{ url_for('wbs.wbs_version_transfer') }}" style="margin:0" onsubmit="return confirm('确认发起版本转测？系统会创建/复用部门测试任务与迭代，带入 {{ chain.demand_state.total }} 条需求，并把版本流转到测试中。');">
+        <input type="hidden" name="product" value="{{ v['product_code'] }}">
+        <input type="hidden" name="version" value="{{ v['version_no'] }}">
+        <button class="vp-btn vp-btn-primary" type="submit">发起版本转测 → 部门测试</button>
+      </form>
+      {% elif v['status'] == '测试中' and not chain.test_state.total %}
+      <form method="post" action="{{ url_for('wbs.wbs_version_transfer') }}" style="margin:0" onsubmit="return confirm('确认补齐部门测试承接？');">
+        <input type="hidden" name="product" value="{{ v['product_code'] }}">
+        <input type="hidden" name="version" value="{{ v['version_no'] }}">
+        <button class="vp-btn" type="submit">补齐部门测试承接</button>
+      </form>
+      {% else %}
+      <span class="vp-chain-ok">WBS 已全部完成，部门测试已承接。</span>
+      {% endif %}
+    {% else %}
+    <div class="vp-chain-block"><b>当前卡点：</b>{{ chain.transfer_blocker }}
+      {% if chain.no_wbs %}<span class="vp-muted"> · 缺 WBS 任务 {{ chain.no_wbs|length }} 条</span>{% endif %}
+      {% if chain.unfinished %}<span class="vp-muted"> · 未完成需求 {{ chain.unfinished|length }} 条</span>{% endif %}
+    </div>
+    {% endif %}
+    <a class="vp-btn" href="{{ url_for('wbs.version_delivery', version=v['version_no'], product=v['product_code']) }}">查看 WBS 版本交付 →</a>
+  </div>
+</div>
+{% endif %}
+
 {% if v['status'] in ('测试中', '待发布评审') %}
-<div class="vp-card" style="border-color:#c7d2fe;background:#fbfcff">
+<div class="vp-card" id="release-review" style="border-color:#c7d2fe;background:#fbfcff">
   <div class="vp-card-hd">
     <h3 style="margin:0">🚦 发布评审</h3>
     <span class="vp-muted">
@@ -138,7 +200,7 @@
   {% endif %}
 </div>
 
-<div class="vp-card">
+<div class="vp-card" id="version-demands">
   <div class="vp-card-hd">
     <h3 style="margin:0">📌 本版需求（{{ demand_total }}）</h3>
     <span class="vp-muted">当前进行 {{ demands|length }} · 已完成 {{ done_demands|length }}（已完成默认折叠）</span>

@@ -1,0 +1,404 @@
+# -*- coding: utf-8 -*-
+"""v17.8.7 版本全链路服务。
+
+一条版本主线：
+需求工单（登记/评审/方案） -> 版本规划（需求范围） -> WBS（需求展开成父任务）
+-> 部门测试（转测单/被测文件/执行/缺陷） -> 版本发布评审。
+
+这里只放跨插件读取和“WBS 发起转测”这一段的落库逻辑，路由层负责权限和跳转。
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime
+
+from flask import current_app
+from plugin_system import get_plugin_db
+
+
+def _now():
+    return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+
+
+def _main_db():
+    con = sqlite3.connect(current_app.config['DATABASE'], timeout=5.0)
+    con.row_factory = sqlite3.Row
+    con.execute('PRAGMA busy_timeout = 5000')
+    return con
+
+
+def _rows(cur):
+    return [dict(r) for r in cur.fetchall()]
+
+
+def _chunks(items, n=800):
+    items = list(items)
+    for i in range(0, len(items), n):
+        yield items[i:i + n]
+
+
+def _demand_db():
+    try:
+        return get_plugin_db('demand_order')
+    except Exception:
+        return None
+
+
+def demands_of_version(version_no, product_code='', include_closed=False):
+    """版本范围内的需求工单。默认排除“已关闭/评审不做”的需求。"""
+    con = _demand_db()
+    if con is None or not (version_no or '').strip():
+        return []
+    sql = ('SELECT id, no, title, description, acceptance, status, review_result, priority, '
+           'demand_type, source, product_code, lead_group, dev_group, dev_owner, '
+           'version_no, version_product, expected_date, created_at '
+           'FROM demand_order_orders WHERE version_no=?')
+    params = [version_no.strip()]
+    if (product_code or '').strip():
+        sql += " AND (COALESCE(version_product,'')='' OR version_product=?)"
+        params.append(product_code.strip())
+    sql += ' ORDER BY id'
+    rows = _rows(con.execute(sql, tuple(params)))
+    if include_closed:
+        return rows
+    closed_status = {'已关闭'}
+    closed_review = {'不做', '不通过', '驳回', '已拒绝'}
+    return [r for r in rows
+            if (r.get('status') or '') not in closed_status
+            and (r.get('review_result') or '') not in closed_review]
+
+
+def demand_version_map(demand_nos):
+    """按需求单号取它当前所在的版本，供 WBS 任务“跟随需求”使用。"""
+    nos = [x for x in dict.fromkeys(demand_nos or []) if x]
+    if not nos:
+        return {}
+    con = _demand_db()
+    if con is None:
+        return {}
+    out = {}
+    for part in _chunks(nos):
+        marks = ','.join('?' * len(part))
+        rows = con.execute(
+            'SELECT no, version_no, version_product FROM demand_order_orders WHERE no IN (%s)' % marks,
+            tuple(part)).fetchall()
+        for r in rows:
+            out[r['no']] = {'version_no': r['version_no'] or '',
+                            'version_product': r['version_product'] or ''}
+    return out
+
+
+def wbs_tasks_of_demands(demand_nos):
+    """按需求单号取 WBS 任务。返回全部层级，调用方自行决定父/叶口径。"""
+    nos = [x for x in dict.fromkeys(demand_nos or []) if x]
+    if not nos:
+        return []
+    con = _main_db()
+    try:
+        out = []
+        for part in _chunks(nos):
+            marks = ','.join('?' * len(part))
+            rows = con.execute(
+                'SELECT id, project_id, wbs_code, parent_id, name, owner, status, progress, '
+                'approval_status, demand_no, version_no, version_product, COALESCE(version_mode,"demand") AS version_mode '
+                'FROM wbs_tasks WHERE demand_no IN (%s) ORDER BY project_id, sort_order, id' % marks,
+                tuple(part)).fetchall()
+            out.extend(dict(r) for r in rows)
+        return out
+    finally:
+        con.close()
+
+
+def wbs_summary(demand_nos):
+    """版本 WBS 进度：按“叶子任务”统计，父任务只是汇总，避免重复计数。"""
+    tasks = wbs_tasks_of_demands(demand_nos)
+    parents = {t['id'] for t in tasks if any(x.get('parent_id') == t['id'] for x in tasks)}
+    leaves = [t for t in tasks if t['id'] not in parents]
+    done_status = {'已完成', '已取消'}
+    by_demand = {}
+    for t in leaves:
+        d = by_demand.setdefault(t.get('demand_no') or '', {'total': 0, 'done': 0, 'pending': 0,
+                                                            'pending_approval': 0, 'owners': []})
+        d['total'] += 1
+        if (t.get('status') or '') in done_status:
+            d['done'] += 1
+        else:
+            d['pending'] += 1
+            if t.get('owner') and t['owner'] not in d['owners']:
+                d['owners'].append(t['owner'])
+        if (t.get('approval_status') or '已通过') == '待审批':
+            d['pending_approval'] += 1
+    total = len(leaves)
+    done = sum(1 for t in leaves if (t.get('status') or '') in done_status)
+    return {
+        'tasks': leaves,
+        'all_tasks': tasks,
+        'total': total,
+        'done': done,
+        'pending': total - done,
+        'percent': int(round(done * 100.0 / total)) if total else 0,
+        'by_demand': by_demand,
+        'pending_approval': sum(1 for t in leaves if (t.get('approval_status') or '已通过') == '待审批'),
+    }
+
+
+def test_batches_of_version(version_no, product_code=''):
+    try:
+        con = get_plugin_db('quality_testing')
+        rows = con.execute(
+            'SELECT id, batch_no, name, version_no, product_code, status, total, passed, failed, '
+            'blocked, conclusion, created_at, completed_at, round_id, campaign_id '
+            'FROM dt_batches WHERE version_no=? AND COALESCE(product_code,"")=? ORDER BY id DESC',
+            (version_no or '', product_code or '')).fetchall()
+        return [dict(r) for r in rows]
+    except Exception:
+        return []
+
+
+def version_snapshot(version_no, product_code=''):
+    """版本详情总控台用的四段快照。只读，不改数据。"""
+    demands = demands_of_version(version_no, product_code)
+    wbs = wbs_summary([d['no'] for d in demands])
+    batches = test_batches_of_version(version_no, product_code)
+    done_batches = [b for b in batches if (b.get('status') or '') in ('测试完成', '已完成')]
+    accepted = [d for d in demands if (d.get('status') or '') in ('验收通过', '已发布')]
+    published = [d for d in demands if (d.get('status') or '') == '已发布']
+    demand_state = {
+        'total': len(demands),
+        'accepted': len(accepted),
+        'published': len(published),
+        'percent': int(round(len(accepted) * 100.0 / len(demands))) if demands else 0,
+    }
+    no_wbs = [d['no'] for d in demands if (wbs['by_demand'].get(d['no']) or {}).get('total', 0) == 0]
+    unfinished = []
+    for d in demands:
+        s = wbs['by_demand'].get(d['no']) or {}
+        if s.get('pending', 0):
+            unfinished.append({'no': d['no'], 'title': d['title'], 'pending': s.get('pending', 0),
+                               'owners': s.get('owners') or []})
+    test_state = {
+        'total': len(batches),
+        'done': len(done_batches),
+        'percent': int(round(len(done_batches) * 100.0 / len(batches))) if batches else 0,
+        'latest': batches[0] if batches else None,
+        'done_batches': done_batches,
+    }
+    transfer_ready = bool(demands) and not no_wbs and not unfinished and not wbs['pending_approval']
+    if not demands:
+        transfer_blocker = '版本里还没有需求，先在版本规划里加入需求'
+    elif no_wbs:
+        transfer_blocker = '%d 条需求还没有 WBS 交付任务' % len(no_wbs)
+    elif wbs['pending_approval']:
+        transfer_blocker = '%d 个 WBS 执行任务还在待审批' % wbs['pending_approval']
+    elif unfinished:
+        transfer_blocker = '%d 条需求还有 %d 个 WBS 任务未完成' % (
+            len(unfinished), sum(x['pending'] for x in unfinished))
+    else:
+        transfer_blocker = ''
+    return {
+        'demands': demands,
+        'demand_state': demand_state,
+        'wbs': wbs,
+        'no_wbs': no_wbs,
+        'unfinished': unfinished,
+        'test_state': test_state,
+        'transfer_ready': transfer_ready,
+        'transfer_blocker': transfer_blocker,
+    }
+
+
+def _ensure_campaign(version_no, product_code, operator):
+    """一个产品+版本尽量只用一个测试任务；归档的测试任务不复用。"""
+    Q = _qt()
+    rows = Q.q('SELECT * FROM %s WHERE COALESCE(product_code,"")=? AND COALESCE(target_version,"")=? '
+               'AND COALESCE(archived_at,"")="" ORDER BY id DESC'
+               % Q.t('qt_campaigns'), (product_code or '', version_no or ''))
+    if rows:
+        return dict(rows[0]), False
+    name = '%s · %s 版本转测' % (product_code or '产品', version_no)
+    cid = Q.run('INSERT INTO %s(name, product_code, target_version, owner, description, plan_release_date, '
+                'status, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)'
+                % Q.t('qt_campaigns'),
+                (name, product_code or '', version_no, operator, '由 WBS 版本交付发起转测自动创建',
+                 '', '进行中', operator, _now(), _now()))
+    return dict(Q.one('SELECT * FROM %s WHERE id=?' % Q.t('qt_campaigns'), (cid,))), True
+
+
+def _ensure_round(cid, version_no, operator):
+    Q = _qt()
+    rows = Q.q('SELECT * FROM %s WHERE campaign_id=? AND COALESCE(version_no,"")=? ORDER BY id DESC'
+               % Q.t('qt_rounds'), (cid, version_no or ''))
+    if rows:
+        r = dict(rows[0])
+        if (r.get('status') or '') in ('已完成', '已归档'):
+            raise ValueError('该版本在这个测试任务里已经完成过测试；如需补测，请先在部门测试里新建补测迭代')
+        return r, False
+    no = (Q.one('SELECT COALESCE(MAX(iteration_no),0)+1 AS n FROM %s WHERE campaign_id=?' % Q.t('qt_rounds'),
+                (cid,)) or {}).get('n') or 1
+    rid = Q.run('INSERT INTO %s(campaign_id, name, description, iteration_no, version_no, is_release, '
+                'start_date, end_date, status, created_by, created_at, updated_at) '
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)' % Q.t('qt_rounds'),
+                (cid, '%s 转测' % version_no, '由 WBS 版本交付发起转测自动创建', no, version_no, 1,
+                 '', '', '准备中', operator, _now(), _now()))
+    return dict(Q.one('SELECT * FROM %s WHERE id=?' % Q.t('qt_rounds'), (rid,))), True
+
+
+def _ensure_requirements(cid, demands, operator):
+    Q = _qt()
+    ids = []
+    for d in demands:
+        demand_no = (d.get('no') or '').strip()
+        if not demand_no:
+            continue
+        row = Q.one('SELECT * FROM %s WHERE campaign_id=? AND demand_no=? AND deleted_at IS NULL'
+                    % Q.t('qt_requirements'), (cid, demand_no))
+        req_type = '性能' if '性能' in (d.get('demand_type') or '') else '功能'
+        module = (d.get('lead_group') or d.get('dev_group') or d.get('product_code') or '未分模块').strip()
+        values = {
+            'title': d.get('title') or demand_no,
+            'description': d.get('description') or '',
+            'priority': d.get('priority') or '',
+            'req_type': req_type,
+            'source': (d.get('source') or '需求工单').strip(),
+            'system_type': '移动通信',
+            'module': module,
+            'developer': d.get('dev_owner') or '',
+            'acceptance': d.get('acceptance') or '',
+            'demand_id': int(d.get('id') or 0),
+        }
+        if row:
+            rid = row['id']
+            Q.run('UPDATE %s SET title=?, description=?, priority=?, req_type=?, source=?, system_type=?, '
+                  'module=?, developer=?, acceptance=?, demand_id=?, updated_at=? WHERE id=?'
+                  % Q.t('qt_requirements'),
+                  (values['title'], values['description'], values['priority'], values['req_type'],
+                   values['source'], values['system_type'], values['module'], values['developer'],
+                   values['acceptance'], values['demand_id'], _now(), rid))
+        else:
+            code = demand_no
+            rid = Q.run('INSERT INTO %s(campaign_id, code, title, description, priority, req_type, source, '
+                        'system_type, module, developer, tester, acceptance, demand_no, demand_id, created_at, updated_at) '
+                        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % Q.t('qt_requirements'),
+                        (cid, code, values['title'], values['description'], values['priority'],
+                         values['req_type'], values['source'], values['system_type'], values['module'],
+                         values['developer'], '', values['acceptance'], demand_no, values['demand_id'],
+                         _now(), _now()))
+        ids.append(int(rid))
+    return ids
+
+
+def _ensure_bundle(cid, rid, version_no, operator):
+    Q = _qt()
+    row = Q.one('SELECT * FROM %s WHERE round_id=? AND status="有效" ORDER BY id DESC'
+                % Q.t('qt_transfer_bundles'), (rid,))
+    if row:
+        return dict(row), False
+    bid = Q.run('INSERT INTO %s(bundle_no, campaign_id, round_id, version_no, status, external_link, '
+                'external_note, note, created_by, created_at) VALUES (?,?,?,?,"有效","","",?,?,?)'
+                % Q.t('qt_transfer_bundles'),
+                (Q.next_bundle_no(cid), cid, rid, version_no,
+                 '由 WBS 版本交付发起转测自动创建；请在部门测试上传被测文件', operator, _now()))
+    return dict(Q.one('SELECT * FROM %s WHERE id=?' % Q.t('qt_transfer_bundles'), (bid,))), True
+
+
+def _ensure_transfer(rid, req_ids, bundle_id, version_no, operator):
+    Q = _qt()
+    old = Q.transfer_of(rid) or {}
+    merged = list(dict.fromkeys([int(x) for x in (json.loads(old.get('new_feature_req_ids') or '[]') if old else [])] + req_ids))
+    lines = ['需求工单自动带入，共 %d 条：' % len(merged)]
+    reqs = Q.q('SELECT code, title FROM %s WHERE id IN (%s)' % (Q.t('qt_requirements'), ','.join('?' * len(merged))),
+               tuple(merged)) if merged else []
+    lines += ['- %s %s' % (r['code'], r['title']) for r in reqs[:20]]
+    if len(reqs) > 20:
+        lines.append('- 其余 %d 条见测试范围' % (len(reqs) - 20))
+    if old:
+        Q.run('UPDATE %s SET bundle_id=?, software_version=?, new_features=?, new_feature_req_ids=?, updated_by=?, updated_at=? '
+              'WHERE round_id=?' % Q.t('qt_transfers'),
+              (bundle_id, version_no, '\n'.join(lines), json.dumps(merged), operator, _now(), rid))
+    else:
+        Q.run('INSERT INTO %s(round_id, bundle_id, software_version, hw_sn, download_url, product_manager, test_manager, '
+              'new_features, new_feature_req_ids, regression_defects, regression_defect_nos, basic_features, '
+              'basic_feature_req_ids, focus_points, sections_json, updated_by, updated_at) '
+              'VALUES (?,?,?,"","","","",?,?,"","","","","","",?,?)' % Q.t('qt_transfers'),
+              (rid, bundle_id, version_no, '\n'.join(lines), json.dumps(merged), operator, _now()))
+    return merged
+
+
+def _bind_round_requirements(rid, req_ids):
+    Q = _qt()
+    for rid_req in req_ids:
+        exists = Q.one('SELECT id FROM %s WHERE round_id=? AND requirement_id=?' % Q.t('qt_iter_reqs'),
+                       (rid, rid_req))
+        if not exists:
+            Q.run('INSERT INTO %s(round_id, requirement_id, covered, updated_at) VALUES (?,?,0,?)'
+                  % Q.t('qt_iter_reqs'), (rid, rid_req, _now()))
+
+
+def _qt():
+    from plugins.quality_testing import qt_db as Q
+    return Q
+
+
+def create_version_transfer(version_no, product_code, operator, confirm=False):
+    """WBS 发起版本转测。返回 dict；confirm=False 只做门禁和预览，不落库。"""
+    version_no = (version_no or '').strip()
+    product_code = (product_code or '').strip()
+    if not version_no:
+        raise ValueError('请选择要转测的版本')
+    snap = version_snapshot(version_no, product_code)
+    if not snap['transfer_ready']:
+        raise ValueError(snap['transfer_blocker'] or '版本还不满足转测条件')
+    vcon = get_plugin_db('version_plan')
+    try:
+        v = vcon.execute('SELECT * FROM version_plan_versions WHERE version_no=? AND COALESCE(product_code,"")=?',
+                         (version_no, product_code)).fetchone()
+    except Exception:
+        v = None
+    if v is None:
+        raise ValueError('版本规划里找不到 %s · %s' % (product_code or '未指定产品', version_no))
+    v = dict(v)
+    if (v.get('status') or '') not in ('开发中', '测试中'):
+        raise ValueError('版本当前是「%s」，先流转到「开发中」再发起转测' % (v.get('status') or '未知'))
+    if not confirm:
+        return {'preview': True, 'snapshot': snap, 'version': v}
+
+    Q = _qt()
+    campaign, created_campaign = _ensure_campaign(version_no, product_code, operator)
+    rid_row, created_round = _ensure_round(campaign['id'], version_no, operator)
+    req_ids = _ensure_requirements(campaign['id'], snap['demands'], operator)
+    if not req_ids:
+        raise ValueError('没有把任何需求带入部门测试')
+    bundle, created_bundle = _ensure_bundle(campaign['id'], rid_row['id'], version_no, operator)
+    merged = _ensure_transfer(rid_row['id'], req_ids, bundle['id'], version_no, operator)
+    _bind_round_requirements(rid_row['id'], merged)
+    Q.sync_round(rid_row['id'])
+
+    batch = Q.one('SELECT * FROM %s WHERE round_id=? ORDER BY id DESC' % Q.t('dt_batches'),
+                  (rid_row['id'],))
+    status_changed = False
+    if (v.get('status') or '') == '开发中':
+        vcon.execute('UPDATE version_plan_versions SET status=?, updated_at=? WHERE id=?',
+                     ('测试中', _now(), v['id']))
+        try:
+            vcon.execute('INSERT INTO version_plan_logs(obj_type, obj_no, action, detail, operator, created_at) '
+                         'VALUES (?,?,?,?,?,?)',
+                         ('version', version_no, '发起版本转测',
+                          'WBS 交棒部门测试：%s / 批次 %s' % (campaign['name'], (batch or {}).get('batch_no') or ''),
+                          operator, _now()))
+        except Exception:
+            pass
+        status_changed = True
+    vcon.commit()
+    return {
+        'preview': False,
+        'snapshot': snap,
+        'campaign': campaign,
+        'round': dict(Q.one('SELECT * FROM %s WHERE id=?' % Q.t('qt_rounds'), (rid_row['id'],))),
+        'bundle': bundle,
+        'batch': dict(batch) if batch else None,
+        'created_campaign': created_campaign,
+        'created_round': created_round,
+        'created_bundle': created_bundle,
+        'status_changed': status_changed,
+    }

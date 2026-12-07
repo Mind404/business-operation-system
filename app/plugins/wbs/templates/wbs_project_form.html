@@ -30,30 +30,10 @@
                   style="width:100%;padding:10px 12px;border:1px solid #d0d5dd;border-radius:6px;font-size:14px;box-sizing:border-box;resize:vertical;">{{ p.description if p else '' }}</textarea>
     </div>
 
-    <!-- 默认版本：计划级版本，项目内任务默认继承 -->
-    <div style="margin-bottom:20px;padding:14px 16px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;">
-        <label style="display:block;font-size:13px;color:#334155;margin-bottom:6px;font-weight:600;">默认版本 <span style="font-weight:400;color:#94a3b8;">（可选）</span></label>
-        {% if can_change_version %}
-        <select name="version_ref" style="width:100%;padding:10px 12px;border:1px solid #d0d5dd;border-radius:6px;font-size:14px;box-sizing:border-box;background:#fff;">
-            <option value="">不设置默认版本</option>
-            {% for v in versions %}
-            <option value="{{ v.product_code }}|{{ v.version_no }}"
-                {{ 'selected' if p and (p.version_no or '') == v.version_no and (p.version_product or '') == (v.product_code or '') }}
-                {{ 'disabled' if v.readonly and not (p and (p.version_no or '') == v.version_no and (p.version_product or '') == (v.product_code or '')) }}>
-                {{ v.product_code or '未指定产品' }} · {{ v.version_no }}（{{ v.status }}{{ ' · 只读' if v.readonly }}）
-            </option>
-            {% endfor %}
-        </select>
-        <div style="font-size:12px;color:#64748b;margin-top:6px;">
-            项目内新建任务默认跟随这个版本；任务里仍可单独改成别的版本。已发布/已归档版本只能保留，不能作为新计划默认版本。
-        </div>
-        {% if not versions %}<div style="font-size:12px;color:#b45309;margin-top:6px;">版本规划里还没有可用版本，可以先保存项目，之后在“编辑项目”里补。</div>{% endif %}
-        {% else %}
-        <div style="padding:9px 11px;background:#fff;border:1px solid #e5e7eb;border-radius:6px;font-size:13px;color:#374151;">
-            {% if p and p.version_no %}{{ p.version_product or '未指定产品' }} · {{ p.version_no }}{% else %}未设置{% endif %}
-        </div>
-        <div style="font-size:12px;color:#b45309;margin-top:6px;">默认版本只允许管理员或项目负责人调整</div>
-        {% endif %}
+    <!-- v17.8.7：计划不再绑定默认版本，版本在具体任务上关联 -->
+    <div style="margin-bottom:20px;padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;">
+        <div style="font-size:13px;color:#334155;font-weight:600;">版本口径：按具体任务关联</div>
+        <div style="font-size:12px;color:#64748b;margin-top:4px;">计划只负责分工和时间；任务可以“跟随来源需求 / 指定版本 / 不关联”。版本规划里的需求可以批量导入本项目，生成需求交付父任务。</div>
     </div>
 
     <!-- 负责人 + 参与人：两列 -->

@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}从版本导入需求 · {{ p.name }}{% endblock %}
+{% block content %}
+<style>
+  .vimp-wrap{max-width:1100px;margin:0 auto;}
+  .vimp-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:16px;}
+  .vimp-head h1{margin:0;font-size:21px;color:#0f172a;}
+  .vimp-head p{margin:6px 0 0;color:#64748b;font-size:13px;}
+  .vimp-card{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:18px;margin-bottom:14px;box-shadow:0 1px 2px rgba(16,24,40,.04);}
+  .vimp-label{display:block;font-size:12px;color:#475569;font-weight:600;margin-bottom:6px;}
+  .vimp-select{width:100%;padding:10px 12px;border:1px solid #cbd5e1;border-radius:7px;font-size:14px;background:#fff;box-sizing:border-box;}
+  .vimp-btn{display:inline-flex;align-items:center;justify-content:center;height:34px;padding:0 16px;border-radius:7px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-size:13px;text-decoration:none;cursor:pointer;}
+  .vimp-btn.primary{background:#2563eb;border-color:#2563eb;color:#fff;font-weight:600;}
+  .vimp-btn.primary:disabled{background:#93c5fd;border-color:#93c5fd;cursor:not-allowed;}
+  .vimp-flow{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:12px;color:#64748b;margin-top:10px;}
+  .vimp-flow b{color:#1d4ed8;}
+  .vimp-table{width:100%;border-collapse:collapse;font-size:13px;}
+  .vimp-table th{text-align:left;background:#f8fafc;color:#475569;font-weight:600;padding:9px 10px;border-bottom:1px solid #e2e8f0;}
+  .vimp-table td{padding:9px 10px;border-bottom:1px solid #eef2f7;vertical-align:top;}
+  .vimp-tag{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;background:#eef2ff;color:#3730a3;}
+  .vimp-tag.ok{background:#ecfdf5;color:#047857;}
+  .vimp-empty{padding:26px;text-align:center;color:#94a3b8;font-size:13px;}
+  .vimp-note{font-size:12px;color:#64748b;line-height:1.8;margin:0;}
+</style>
+<div class="vimp-wrap">
+  <div class="vimp-head">
+    <div>
+      <h1>从版本导入需求</h1>
+      <p>{{ p.name }} · 一条需求生成一个“需求交付”父任务，子任务由负责人在项目里继续拆。</p>
+    </div>
+    <a class="vimp-btn" href="{{ url_for('wbs.wbs_project_detail', pid=p.id) }}">← 返回项目</a>
+  </div>
+
+  <div class="vimp-card">
+    <form method="get" action="{{ url_for('wbs.wbs_import_version', pid=p.id) }}">
+      <label class="vimp-label" for="version_pick">选择产品与版本</label>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <select class="vimp-select" id="version_pick" name="version" style="flex:1;min-width:320px;">
+          <option value="">请选择版本</option>
+          {% for v in versions %}
+          <option value="{{ v.product_code }}|{{ v.version_no }}"
+            {{ 'selected' if selected_version == v.version_no and selected_product == v.product_code }}>
+            {{ v.product_code or '未指定产品' }} · {{ v.version_no }}（{{ v.status }} · {{ v.demand_count }} 条需求）
+          </option>
+          {% endfor %}
+        </select>
+        <button class="vimp-btn" type="submit">预览需求</button>
+      </div>
+      <div class="vimp-flow"><b>版本规划</b> → 选择需求范围 → <b>WBS 父任务</b> → 负责人拆子任务 → 完成后发起转测</div>
+    </form>
+  </div>
+
+  {% if selected_version %}
+  <div class="vimp-card">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;">
+      <div>
+        <div style="font-size:15px;font-weight:650;color:#0f172a;">{{ selected_product or '未指定产品' }} · {{ selected_version }}</div>
+        <div style="font-size:12px;color:#64748b;margin-top:3px;">共 {{ preview|length }} 条需求；已在本项目 {{ existing_count }} 条有需求单号的任务</div>
+      </div>
+      <form method="post" action="{{ url_for('wbs.wbs_import_version', pid=p.id) }}" onsubmit="return confirm('确认把这个版本的需求批量展开成父任务？已存在的需求会自动跳过。');">
+        <input type="hidden" name="version_ref" value="{{ selected_product }}|{{ selected_version }}">
+        <button class="vimp-btn primary" type="submit" {{ 'disabled' if not preview }}>导入为父任务</button>
+      </form>
+    </div>
+    <div style="overflow:auto;">
+      <table class="vimp-table">
+        <thead><tr><th style="width:150px;">需求单号</th><th>需求标题</th><th style="width:110px;">负责人</th><th style="width:100px;">优先级</th><th style="width:90px;">项目内</th></tr></thead>
+        <tbody>
+        {% for d in preview %}
+          <tr>
+            <td><b style="color:#1d4ed8;">{{ d.no }}</b></td>
+            <td>{{ d.title }}{% if d.description %}<div style="font-size:12px;color:#94a3b8;margin-top:3px;">{{ (d.description or '')[:80] }}{{ '…' if (d.description or '')|length > 80 }}</div>{% endif %}</td>
+            <td>{{ d.dev_owner or '未指定' }}</td>
+            <td>{{ d.priority or '-' }}</td>
+            <td>{% if d.already %}<span class="vimp-tag ok">已存在</span>{% else %}<span class="vimp-tag">待导入</span>{% endif %}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="5" class="vimp-empty">这个版本下没有可导入的需求。</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% else %}
+  <div class="vimp-card">
+    <div class="vimp-empty">先选一个版本，预览这个版本范围内的需求。</div>
+  </div>
+  {% endif %}
+
+  <div class="vimp-card">
+    <p class="vimp-note">
+      导入规则：只导入未关闭、未标记“不做/不通过”的需求；同一项目里已经存在相同需求单号时自动跳过，不会重复生成。<br>
+      生成的父任务默认“跟随来源需求”取版本；父任务编号使用项目根级流水号，后续可在任务下按 1.1、1.2 继续拆子任务。
+    </p>
+  </div>
+</div>
+{% endblock %}

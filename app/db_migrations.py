@@ -87,7 +87,7 @@ def init_wbs_tables():
         remark TEXT,
         version_no TEXT DEFAULT '',
         version_product TEXT DEFAULT '',
-        version_mode TEXT DEFAULT 'inherit',
+        version_mode TEXT DEFAULT 'demand',
         task_type TEXT DEFAULT '',
         demand_no TEXT DEFAULT '',
         FOREIGN KEY (project_id) REFERENCES wbs_projects(id) ON DELETE CASCADE)''')
@@ -177,6 +177,7 @@ MIGRATIONS = [
     (15, 'v17: wbs_tasks 版本关联与交付任务类型', None),
     (16, 'v17.1.4: 修正自动任务 WBS 编号并回填需求单号', None),
     (17, 'v17.8.6: WBS 项目默认版本与任务继承', None),
+    (18, 'v17.8.7: WBS 任务级版本与版本全链路', None),
 ]
 
 
@@ -339,6 +340,30 @@ def run_migrations():
                 if len(versions) == 1:
                     db.execute('UPDATE wbs_projects SET version_no=?, version_product=? WHERE id=?',
                                (versions[0]['version_no'], versions[0]['version_product'], proj['id']))
+        elif ver == 18:
+            # v17.8.7：版本不再继承计划，改成任务级三选一：
+            # demand=跟随来源需求 / explicit=任务指定 / none=不关联。
+            try:
+                db.execute("ALTER TABLE wbs_tasks ADD COLUMN version_mode TEXT DEFAULT 'demand'")
+            except sqlite3.OperationalError:
+                pass
+            db.execute("UPDATE wbs_tasks SET version_mode='explicit' "
+                       "WHERE COALESCE(version_no,'')<>'' AND COALESCE(version_mode,'inherit') IN ('','inherit')")
+            db.execute("UPDATE wbs_tasks SET version_mode='demand' "
+                       "WHERE COALESCE(version_mode,'inherit') IN ('','inherit') "
+                       "AND COALESCE(demand_no,'')<>''")
+            db.execute("UPDATE wbs_tasks SET version_mode='none' "
+                       "WHERE COALESCE(version_mode,'inherit') IN ('','inherit') "
+                       "AND COALESCE(demand_no,'')='' AND COALESCE(version_no,'')=''")
+            # 新增列时默认值会把 V13 老任务填成 demand；没有需求单号的“跟随需求”
+            # 无法解析出版本，按任务自身信息回填为 explicit / none，避免页面误显示。
+            db.execute("UPDATE wbs_tasks SET version_mode='explicit' "
+                       "WHERE version_mode='demand' AND COALESCE(demand_no,'')='' "
+                       "AND COALESCE(version_no,'')<>''")
+            db.execute("UPDATE wbs_tasks SET version_mode='none' "
+                       "WHERE version_mode='demand' AND COALESCE(demand_no,'')='' "
+                       "AND COALESCE(version_no,'')=''")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_wbs_tasks_demand_no ON wbs_tasks(demand_no)")
         _set_version(db, ver, note)
     # v12.5.11：无条件清洗存量日期格式
     _clean_wbs_date_format(db)

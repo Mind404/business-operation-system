@@ -952,16 +952,9 @@ def _create_wbs_tasks(row, pid, tasks):
             raise RuntimeError('WBS 项目 #%s 不存在' % pid)
         if (proj['approval_status'] or '已通过') != '已通过':
             raise RuntimeError('WBS 项目「%s」还没通过审核，先让管理员批项目' % proj['name'])
-        # v17.8.6：项目设了默认版本就继承项目；否则自动带需求单版本，避免分解出的任务游离在版本交付之外。
-        proj_ver = (proj['version_no'] or '').strip()
-        demand_ver = (row['version_no'] or '').strip()
-        demand_product = (row['version_product'] or '').strip()
-        if proj_ver:
-            task_version_no, task_version_product, task_version_mode = '', '', 'inherit'
-        elif demand_ver:
-            task_version_no, task_version_product, task_version_mode = demand_ver, demand_product, 'explicit'
-        else:
-            task_version_no, task_version_product, task_version_mode = '', '', 'inherit'
+        # v17.8.7：计划不再设默认版本；需求分解出的任务一律“跟随来源需求”，
+        # 由需求工单上的版本决定它们出现在哪个版本交付里。
+        task_version_no, task_version_product, task_version_mode = '', '', 'demand'
         codes = [t['wbs_code'] for t in con.execute(
             'SELECT wbs_code FROM wbs_tasks WHERE project_id=?', (pid,)).fetchall()]
         existing = set(codes)
