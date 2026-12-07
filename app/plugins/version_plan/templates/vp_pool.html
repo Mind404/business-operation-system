@@ -75,16 +75,18 @@
   <div class="vp-table-wrap">
     <table class="vp-table vp-table-pool">
       <thead><tr>
-        <th style="width:120px">工单</th>
-        <th>需求（含内容摘要）</th>
-        <th style="width:86px">产品</th>
-        <th style="width:58px">优先级</th>
-        <th style="width:132px">规划归属 / 原因</th>
-        <th style="width:116px">版本</th>
-        <th style="width:92px">负责人</th>
-        <th style="width:120px">期望 / 承诺</th>
-        <th style="width:100px">资料</th>
-        {% if show_ops %}<th style="width:168px">操作</th>{% endif %}
+        <th style="width:112px">工单</th>
+        <th class="vp-col-req-name" style="width:156px">需求名称</th>
+        <th class="vp-col-req-desc" style="width:206px">需求描述</th>
+        <th class="vp-col-req-accept" style="width:186px">验收标准</th>
+        <th class="vp-col-product" style="width:50px">产品</th>
+        <th class="vp-col-priority" style="width:56px">优先级</th>
+        <th class="vp-col-plan" style="width:96px">规划归属 / 原因</th>
+        <th style="width:80px">版本</th>
+        <th style="width:60px">负责人</th>
+        <th style="width:80px">期望 / 承诺</th>
+        <th style="width:64px">资料</th>
+        {% if show_ops %}<th style="width:150px">操作</th>{% endif %}
       </tr></thead>
       <tbody>
       {% for d in rows %}
@@ -93,19 +95,24 @@
             <a class="vp-code" href="{{ url_for('demand_order.detail', order_id=d['id'], return_to=request.full_path) }}" data-vp-return="1">{{ d['no'] or ('#' ~ d['id']) }}</a>
             <div class="vp-muted" style="margin-top:3px">{{ d['status'] }}</div>
           </td>
-          <td>
+          <td class="vp-col-req-name">
             <b><a class="vp-title-link" href="{{ url_for('demand_order.detail', order_id=d['id'], return_to=request.full_path) }}" data-vp-return="1">{{ d['title'] }}</a></b>
-            {% if d['description'] %}<div class="vp-pool-summary" title="{{ d['description'] }}">{{ d['description'] }}</div>{% endif %}
-            {% if d['plan_note'] or d['close_reason'] %}<div class="vp-pool-note">原因：{{ d['plan_note'] or d['close_reason'] }}</div>{% endif %}
-            {% if d['plan_source'] %}<div class="vp-muted" style="margin-top:3px">关闭来源：{{ close_source_labels.get(d['plan_source'], d['plan_source']) }}</div>{% endif %}
             <div class="vp-muted" style="margin-top:3px">{{ d['customer_name'] or d['source_ref'] or d['source'] or '-' }} · {{ d['demand_type'] or '未分类' }}{% if d['expected_date'] %} · 期望 {{ d['expected_date'] }}{% endif %}</div>
             <div class="vp-detail-link"><a href="{{ url_for('demand_order.detail', order_id=d['id'], tab='scheme', return_to=request.full_path) }}" data-vp-return="1">查看详情 · 方案 / 时间线 ›</a></div>
           </td>
-          <td>{{ d['product_code'] or '未选产品' }}</td>
-          <td><span class="vp-tag {{ 't-red' if d['priority'] == '紧急' else ('t-wait' if d['priority'] == '高' else '') }}">{{ d['priority'] or '中' }}</span></td>
-          <td>
+          <td class="vp-col-req-desc">
+            {% if d['description'] %}<div class="vp-cell-text" title="{{ d['description'] }}">{{ d['description'] }}</div>{% else %}<span class="vp-muted">—</span>{% endif %}
+          </td>
+          <td class="vp-col-req-accept">
+            {% if d['acceptance'] %}<div class="vp-cell-text" title="{{ d['acceptance'] }}">{{ d['acceptance'] }}</div>{% else %}<span class="vp-muted">—</span>{% endif %}
+          </td>
+          <td class="vp-col-product">{{ d['product_code'] or '未选产品' }}</td>
+          <td class="vp-col-priority"><span class="vp-tag {{ 't-red' if d['priority'] == '紧急' else ('t-wait' if d['priority'] == '高' else '') }}">{{ d['priority'] or '中' }}</span></td>
+          <td class="vp-col-plan">
             <span class="vp-tag {{ PLAN_STATE_TAG.get(d.plan_state, '') }}">{{ d.plan_state }}</span>
             {% if d.plan_reason %}<div class="vp-reason">{{ d.plan_reason }}</div>{% endif %}
+            {% if d.plan_note or d.close_reason %}<div class="vp-pool-note">原因：{{ d.plan_note or d.close_reason }}</div>{% endif %}
+            {% if d.plan_source %}<div class="vp-muted" style="margin-top:3px">关闭来源：{{ close_source_labels.get(d.plan_source, d.plan_source) }}</div>{% endif %}
           </td>
           <td>
             {% if d['version_no'] %}
