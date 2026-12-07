@@ -72,6 +72,7 @@ def init_wbs_tables():
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT, description TEXT, owner TEXT, participants TEXT,
         start_date TEXT, end_date TEXT, status TEXT DEFAULT '进行中',
+        version_no TEXT DEFAULT '', version_product TEXT DEFAULT '',
         created_at TEXT, updated_at TEXT)''')
     db.execute('''CREATE TABLE IF NOT EXISTS wbs_tasks (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -86,6 +87,7 @@ def init_wbs_tables():
         remark TEXT,
         version_no TEXT DEFAULT '',
         version_product TEXT DEFAULT '',
+        version_mode TEXT DEFAULT 'inherit',
         task_type TEXT DEFAULT '',
         demand_no TEXT DEFAULT '',
         FOREIGN KEY (project_id) REFERENCES wbs_projects(id) ON DELETE CASCADE)''')
@@ -174,6 +176,7 @@ MIGRATIONS = [
     # v15: v17 WBS 版本关联 —— 任务表补版本、任务类型、需求单号（11-14 已被历史迁移占用，必须递增）
     (15, 'v17: wbs_tasks 版本关联与交付任务类型', None),
     (16, 'v17.1.4: 修正自动任务 WBS 编号并回填需求单号', None),
+    (17, 'v17.8.6: WBS 项目默认版本与任务继承', None),
 ]
 
 
@@ -311,6 +314,31 @@ def run_migrations():
                     pass
         elif ver == 16:
             _migrate_v16_wbs_demand_tasks(db)
+        elif ver == 17:
+            # v17.8.6：计划级默认版本 + 任务继承。
+            # 项目上保存默认产品/版本；任务用 version_mode 标记 inherit/explicit/none，
+            # 老任务凡已填版本的一律视为 explicit，保持原有归属不变。
+            for col, ddl in [('version_no', "TEXT DEFAULT ''"),
+                             ('version_product', "TEXT DEFAULT ''")]:
+                try:
+                    db.execute(f'ALTER TABLE wbs_projects ADD COLUMN {col} {ddl}')
+                except sqlite3.OperationalError:
+                    pass
+            try:
+                db.execute("ALTER TABLE wbs_tasks ADD COLUMN version_mode TEXT DEFAULT 'inherit'")
+            except sqlite3.OperationalError:
+                pass
+            db.execute("UPDATE wbs_tasks SET version_mode='explicit' "
+                       "WHERE COALESCE(version_no,'')<>'' AND COALESCE(version_mode,'inherit')='inherit'")
+            # 老项目若全部任务只指向同一个版本，回填项目默认版本，避免升级后项目仍显示“未关联”。
+            for proj in db.execute('SELECT id FROM wbs_projects').fetchall():
+                versions = db.execute(
+                    "SELECT DISTINCT version_no, COALESCE(version_product,'') AS version_product "
+                    "FROM wbs_tasks WHERE project_id=? AND COALESCE(version_no,'')<>''",
+                    (proj['id'],)).fetchall()
+                if len(versions) == 1:
+                    db.execute('UPDATE wbs_projects SET version_no=?, version_product=? WHERE id=?',
+                               (versions[0]['version_no'], versions[0]['version_product'], proj['id']))
         _set_version(db, ver, note)
     # v12.5.11：无条件清洗存量日期格式
     _clean_wbs_date_format(db)

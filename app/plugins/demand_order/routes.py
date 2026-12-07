@@ -946,11 +946,22 @@ def _create_wbs_tasks(row, pid, tasks):
     base = (row['no'] or ('D%d' % row['id']))
     con = _main_db()
     try:
-        proj = con.execute('SELECT id, name, approval_status FROM wbs_projects WHERE id=?', (pid,)).fetchone()
+        proj = con.execute('SELECT id, name, approval_status, version_no, version_product '
+                           'FROM wbs_projects WHERE id=?', (pid,)).fetchone()
         if not proj:
             raise RuntimeError('WBS 项目 #%s 不存在' % pid)
         if (proj['approval_status'] or '已通过') != '已通过':
             raise RuntimeError('WBS 项目「%s」还没通过审核，先让管理员批项目' % proj['name'])
+        # v17.8.6：项目设了默认版本就继承项目；否则自动带需求单版本，避免分解出的任务游离在版本交付之外。
+        proj_ver = (proj['version_no'] or '').strip()
+        demand_ver = (row['version_no'] or '').strip()
+        demand_product = (row['version_product'] or '').strip()
+        if proj_ver:
+            task_version_no, task_version_product, task_version_mode = '', '', 'inherit'
+        elif demand_ver:
+            task_version_no, task_version_product, task_version_mode = demand_ver, demand_product, 'explicit'
+        else:
+            task_version_no, task_version_product, task_version_mode = '', '', 'inherit'
         codes = [t['wbs_code'] for t in con.execute(
             'SELECT wbs_code FROM wbs_tasks WHERE project_id=?', (pid,)).fetchall()]
         existing = set(codes)
@@ -991,19 +1002,23 @@ def _create_wbs_tasks(row, pid, tasks):
         parent_name = ('需求交付 · %s' % (row['title'] or base))[:120]
         cur = con.execute('''INSERT INTO wbs_tasks
             (project_id, wbs_code, parent_id, name, work_content, owner, plan_start, plan_end,
-             deliverable, priority, status, progress, approval_status, demand_no, task_type)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+             deliverable, priority, status, progress, approval_status, demand_no, task_type,
+             version_no, version_product, version_mode)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
             (proj['id'], parent_code, 0, parent_name,
              '来源需求工单 %s；共 %d 条交付任务' % (base, len(prepared)),
              '', min(starts) if starts else '', max(ends) if ends else '',
-             '', 'P2中', '未开始', 0, '已通过', base, '需求交付'))
+             '', 'P2中', '未开始', 0, '已通过', base, '需求交付',
+             task_version_no, task_version_product, task_version_mode))
         parent_id = cur.lastrowid
         con.executemany('''INSERT INTO wbs_tasks
             (project_id, wbs_code, parent_id, name, work_content, owner, plan_start, plan_end,
-             deliverable, priority, status, progress, approval_status, demand_no, task_type)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+             deliverable, priority, status, progress, approval_status, demand_no, task_type,
+             version_no, version_product, version_mode)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
             [(proj['id'], code, parent_id, name, work, owner, start, end,
-              deliverable, 'P2中', '未开始', 0, '待审批', base, '需求交付')
+              deliverable, 'P2中', '未开始', 0, '待审批', base, '需求交付',
+              task_version_no, task_version_product, task_version_mode)
              for (code, name, work, owner, start, end, deliverable) in prepared])
         con.commit()
         return len(prepared), (proj['name'] or '')

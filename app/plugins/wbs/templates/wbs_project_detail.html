@@ -31,6 +31,7 @@
     <h1 style="margin:0;font-size:22px;">🗓️ {{ p.name }}</h1>
     <p style="color:#666;font-size:13px;margin:6px 0 0;">
         负责人：{{ p.owner_disp or '-' }} · 参与人：{{ p.participants_disp or '-' }} · {{ p.start_date or '' }} ~ {{ p.end_date or '' }}
+        · 默认版本：{% if p.version_no %}<b style="color:#3730a3;">{{ p.version_product or '未指定产品' }} · {{ p.version_no }}</b>{% else %}<span style="color:#b45309;">未设置</span>{% endif %}
         {% if p.description %}<br>{{ p.description }}{% endif %}
     </p>
 </div>
@@ -183,11 +184,12 @@
 
 <!-- WBS表格 -->
 <div id="wbsWrap" style="overflow-x:auto;padding-bottom:96px;">
-<table id="wbsTable" style="width:100%;min-width:1440px;border-collapse:collapse;font-size:13px;background:#fff;border:1px solid #d0d7e5;table-layout:fixed;">
+<table id="wbsTable" style="width:100%;min-width:1560px;border-collapse:collapse;font-size:13px;background:#fff;border:1px solid #d0d7e5;table-layout:fixed;">
     <thead>
         <tr style="background:#2b579a;color:#fff;">
             <th style="padding:9px 6px;border:1px solid #d0d7e5;width:60px;">WBS</th>
             <th style="padding:9px 6px;border:1px solid #d0d7e5;width:160px;">阶段/任务</th>
+            <th style="padding:9px 6px;border:1px solid #d0d7e5;width:110px;">版本</th>
             <th style="padding:9px 6px;border:1px solid #d0d7e5;min-width:120px;">工作内容</th>
             <th style="padding:9px 6px;border:1px solid #d0d7e5;width:80px;">负责人</th>
             <th style="padding:9px 6px;border:1px solid #d0d7e5;width:100px;">协作/支撑</th>
@@ -219,12 +221,21 @@
                 {% if current_role in ('admin','platform_admin') %}
                 <span class="cell" data-field="name" data-tid="{{ t.id }}">{{ t.name }}</span>
                 {% else %}{{ t.name }}{% endif %}
-                {% if t.task_type or t.version_no %}
+                {% if t.task_type or t.version_no_display or t.demand_no %}
                 <div style="margin-top:3px;font-size:11px;color:#64748b;">
                   {% if t.task_type %}<span style="background:#eef2ff;color:#3730a3;padding:1px 6px;border-radius:4px;">{{ t.task_type }}</span>{% endif %}
-                  {% if t.version_no %}<span style="margin-left:4px;">版本 {{ t.version_no }}</span>{% endif %}
                   {% if t.demand_no %}<a href="{{ url_for('demand_order.detail_by_no', no=t.demand_no) }}" style="margin-left:4px;color:#1d4ed8;text-decoration:none;">{{ t.demand_no }}</a>{% endif %}
                 </div>
+                {% endif %}
+            </td>
+            <td style="padding:7px 6px;border:1px solid #d0d7e5;font-size:12px;">
+                {% if t.version_no_display %}
+                <div style="color:#3730a3;font-weight:500;">{{ t.version_product_display or '未指定产品' }} · {{ t.version_no_display }}</div>
+                <div style="color:#94a3b8;font-size:11px;margin-top:2px;">{% if t.version_inherited %}继承项目{% else %}任务指定{% endif %}</div>
+                {% elif t.version_mode == 'none' %}
+                <span style="color:#b45309;">不关联</span>
+                {% else %}
+                <span style="color:#cbd5e1;">—</span>
                 {% endif %}
             </td>
             <td style="padding:7px 6px;border:1px solid #d0d7e5;">
@@ -391,6 +402,8 @@
                     <label style="font-size:12px;color:#475569;">任务类型</label>
                     <select id="nt_task_type" style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;background:#fff;">
                         <option value="">普通任务</option>
+                        <option value="需求交付">需求交付</option>
+                        <option value="方案确认">方案确认</option>
                         <option value="开发实现">开发实现</option>
                         <option value="构建">构建</option>
                         <option value="冒烟">冒烟</option>
@@ -400,11 +413,13 @@
                 <div style="flex:1;">
                     <label style="font-size:12px;color:#475569;">关联版本</label>
                     <select id="nt_version" style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;background:#fff;">
-                        <option value="">不关联版本</option>
+                        <option value="" data-mode="inherit" selected>跟随项目默认{% if p.version_no %}（{{ p.version_product or '未指定产品' }} · {{ p.version_no }}）{% else %}（项目未设置）{% endif %}</option>
+                        <option value="__none__" data-mode="none">不关联版本</option>
                         {% for v in versions %}
-                        <option value="{{ v.version_no }}" data-product="{{ v.product_code }}" {{ 'disabled' if v.readonly }}>{{ v.product_code or '未指定产品' }} · {{ v.version_no }}（{{ v.status }}{{ ' · 只读' if v.readonly }}）</option>
+                        <option value="{{ v.version_no }}" data-product="{{ v.product_code }}" data-mode="explicit" {{ 'disabled' if v.readonly }}>{{ v.product_code or '未指定产品' }} · {{ v.version_no }}（{{ v.status }}{{ ' · 只读' if v.readonly }}）</option>
                         {% endfor %}
                     </select>
+                    <div style="font-size:11px;color:#94a3b8;margin-top:3px;">默认继承项目版本；需要单独归到别的版本时再手动选择。</div>
                 </div>
             </div>
             <div style="margin-top:12px;">
@@ -889,10 +904,20 @@ function submitNewTask(){
     fd.append('remark', val('nt_remark'));
     fd.append('task_type', val('nt_task_type'));
     var verEl = document.getElementById('nt_version');
-    fd.append('version_no', verEl ? verEl.value : '');
-    if (verEl && verEl.selectedIndex > 0) {
-        fd.append('version_product', verEl.options[verEl.selectedIndex].getAttribute('data-product') || '');
+    var verMode = 'inherit';
+    var verValue = '';
+    var verProduct = '';
+    if (verEl) {
+        var opt = verEl.options[verEl.selectedIndex];
+        verMode = (opt && opt.getAttribute('data-mode')) || (verEl.value === '__none__' ? 'none' : (verEl.value ? 'explicit' : 'inherit'));
+        if (verMode === 'explicit') {
+            verValue = verEl.value;
+            verProduct = opt ? (opt.getAttribute('data-product') || '') : '';
+        }
     }
+    fd.append('version_mode', verMode);
+    fd.append('version_no', verValue);
+    fd.append('version_product', verProduct);
     fd.append('demand_no', val('nt_demand'));
     fetch('/wbs/' + PID + '/task/quickadd', { method: 'POST', body: fd })
         .then(r => r.json())

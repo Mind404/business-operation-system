@@ -29,7 +29,7 @@
   <div class="wvd-head">
     <div>
       <h1>🗂️ 版本交付任务</h1>
-      <p>WBS 里关联了版本的任务汇总：开发实现、构建、冒烟、转测准备。主列表和序号仍在项目详情里维护。</p>
+      <p>按「项目默认版本 + 任务指定版本」汇总 WBS 交付任务：开发实现、构建、冒烟、转测准备。主列表和序号仍在项目详情里维护。</p>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <a class="wvd-btn" href="{{ url_for('wbs.wbs_projects') }}">← 返回项目列表</a>
@@ -57,7 +57,7 @@
   {% endif %}
 
   {% if not total_tasks %}
-  <div class="wvd-empty">还没有关联版本的 WBS 任务。去项目详情 → 新建任务，任务类型选「构建 / 冒烟 / 转测准备 / 开发实现」，并填关联版本。</div>
+  <div class="wvd-empty">还没有可汇总的 WBS 任务。先在 WBS 计划里给项目设置默认版本，或在项目详情 → 新建任务时单独选择版本；任务类型建议选「开发实现 / 构建 / 冒烟 / 转测准备」。</div>
   {% endif %}
 
   {% for key, items in grouped.items() %}
@@ -77,6 +77,7 @@
       <tr>
         <td><span class="wvd-code">{{ t.wbs_code }}</span></td>
         <td><a href="{{ url_for('wbs.wbs_project_detail', pid=t.project_id) }}?task_highlight={{ t.id }}" style="color:#1f2937;text-decoration:none">{{ t.name }}</a>
+          {% if t.version_inherited %}<span style="color:#94a3b8;font-size:11px;margin-left:6px;">继承项目版本</span>{% endif %}
           {% if t.deliverable %}<div style="color:#94a3b8;font-size:12px;margin-top:3px">{{ t.deliverable }}</div>{% endif %}
         </td>
         <td>{% if t.task_type %}<span class="wvd-tag">{{ t.task_type }}</span>{% else %}—{% endif %}</td>

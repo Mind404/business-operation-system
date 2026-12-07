@@ -439,24 +439,39 @@ def version_delivery():
         product, ver = raw.split('|', 1)
         product, ver = product.strip(), ver.strip()
     all_versions = _version_options()
-    sql = ('''SELECT t.*, p.name AS project_name FROM wbs_tasks t
+    sql = ('''SELECT * FROM (
+           SELECT t.*, p.name AS project_name,
+                  p.version_no AS project_version_no,
+                  p.version_product AS project_version_product,
+                  CASE WHEN COALESCE(t.version_mode,'inherit')='none' THEN ''
+                       WHEN COALESCE(t.version_mode,'inherit')='explicit'
+                            THEN COALESCE(t.version_no,'')
+                       ELSE COALESCE(p.version_no,'') END AS eff_version_no,
+                  CASE WHEN COALESCE(t.version_mode,'inherit')='none' THEN ''
+                       WHEN COALESCE(t.version_mode,'inherit')='explicit'
+                            THEN COALESCE(t.version_product,'')
+                       ELSE COALESCE(p.version_product,'') END AS eff_version_product
+           FROM wbs_tasks t
            LEFT JOIN wbs_projects p ON p.id = t.project_id
-           WHERE COALESCE(t.version_no,'')<>'' ''')
+           ) WHERE COALESCE(eff_version_no,'')<>'' ''')
     args = []
     if ver:
-        sql += ' AND t.version_no=? '
+        sql += ' AND eff_version_no=? '
         args.append(ver)
         if product:
-            sql += " AND COALESCE(t.version_product,'')=? "
+            sql += " AND COALESCE(eff_version_product,'')=? "
             args.append(product)
-    sql += ' ORDER BY t.version_no DESC, t.project_id, t.sort_order, t.id'
+    sql += ' ORDER BY eff_version_no DESC, project_id, sort_order, id'
     rows = db.execute(sql, tuple(args)).fetchall()
     tasks = []
     for r in rows:
         d = dict(r)
         d['owner_disp'] = _resolve_display(d.get('owner') or '')
-        d['group_key'] = '%s|%s' % ((d.get('version_product') or '').strip(),
-                                   (d.get('version_no') or '').strip())
+        d['version_no'] = (d.get('eff_version_no') or '').strip()
+        d['version_product'] = (d.get('eff_version_product') or '').strip()
+        mode = (d.get('version_mode') or 'inherit').strip()
+        d['version_inherited'] = (mode == 'inherit' and bool(d['version_no']))
+        d['group_key'] = '%s|%s' % (d['version_product'], d['version_no'])
         tasks.append(d)
     grouped = {}
     for t in tasks:
@@ -552,8 +567,20 @@ def wbs_project_add():
     db = get_db()
     admins = db.execute("SELECT username, display_name FROM users WHERE role IN ('admin','platform_admin') AND is_active=1 ORDER BY username").fetchall()
     users = _all_active_users(db)
+    versions = _version_options()
     if request.method == 'POST':
         now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        version_ref = (request.form.get('version_ref') or '').strip()
+        version_product, version_no = '', ''
+        if '|' in version_ref:
+            version_product, version_no = [x.strip() for x in version_ref.split('|', 1)]
+        elif version_ref:
+            version_no = version_ref
+        if version_no:
+            verr = _check_version_ref(version_no, version_product)
+            if verr:
+                flash(verr, 'error')
+                return redirect(url_for('wbs.wbs_project_add'))
         is_admin = session.get('user_role') in ('admin', 'platform_admin')
         approval_status = '已通过' if is_admin else '待审批'
         approver = '' if is_admin else (request.form.get('approver') or '').strip()
@@ -572,11 +599,12 @@ def wbs_project_add():
                     return redirect(url_for('wbs.wbs_projects'))
         owner = ','.join(request.form.getlist('owner'))
         participants = ','.join(request.form.getlist('participants'))
-        db.execute('''INSERT INTO wbs_projects (name, description, owner, participants, start_date, end_date, status, approver, approval_status, created_at, updated_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?)''',
+        db.execute('''INSERT INTO wbs_projects (name, description, owner, participants, start_date, end_date, status, approver, approval_status, version_no, version_product, created_at, updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
             (request.form.get('name',''), request.form.get('description',''), owner, participants,
              request.form.get('start_date',''), request.form.get('end_date',''),
-             request.form.get('status','进行中'), approver, approval_status, now, now))
+             request.form.get('status','进行中'), approver, approval_status,
+             version_no, version_product, now, now))
         pid = db.execute('SELECT last_insert_rowid()').fetchone()[0]
         db.commit()
         log_operation('WBS', '新建项目', request.form.get('name',''), session.get('username','admin'))
@@ -586,6 +614,7 @@ def wbs_project_add():
             flash('项目已提交，等待管理员审批通过后才能导入任务。', 'success')
             return redirect(url_for('wbs.wbs_projects'))
     return render_template('wbs_project_form.html', p=None, admins=admins, users=users,
+                           versions=versions, can_change_version=True,
                            can_change_members=True,
                            owner_sel=[], part_sel=[])
 
@@ -601,6 +630,16 @@ def wbs_project_edit(pid):
         flash(msg, 'error')
         return redirect(url_for('wbs.wbs_projects'))
     users = _all_active_users(db)
+    versions = _version_options()
+    # 项目引用的历史版本可能已超出下拉的 200 条上限；补一条只读回显，避免保存时被静默清空。
+    cur_ver_no = (p['version_no'] or '').strip()
+    cur_ver_product = (p['version_product'] or '').strip()
+    if cur_ver_no and not any((v['version_no'] or '') == cur_ver_no
+                              and (v['product_code'] or '') == cur_ver_product for v in versions):
+        versions.insert(0, {'version_no': cur_ver_no, 'product_code': cur_ver_product,
+                            'status': '历史版本', 'readonly': True})
+    is_admin = session.get('user_role') in ('admin', 'platform_admin')
+    can_change_version = is_admin or _wbs_is_project_owner(db, pid)
     if request.method == 'POST':
         now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
         # v13.0.0.35：项目名必填、日期必须真实且结束不早于开始，避免脏数据破坏预警与统计
@@ -608,6 +647,21 @@ def wbs_project_edit(pid):
         if not name:
             flash('项目名称不能为空', 'error')
             return redirect(url_for('wbs.wbs_project_edit', pid=pid))
+        version_no = (p['version_no'] or '').strip()
+        version_product = (p['version_product'] or '').strip()
+        if can_change_version:
+            version_ref = (request.form.get('version_ref') or '').strip()
+            new_no, new_product = '', ''
+            if '|' in version_ref:
+                new_product, new_no = [x.strip() for x in version_ref.split('|', 1)]
+            elif version_ref:
+                new_no = version_ref
+            if (new_no, new_product) != (version_no, version_product) and new_no:
+                verr = _check_version_ref(new_no, new_product)
+                if verr:
+                    flash(verr, 'error')
+                    return redirect(url_for('wbs.wbs_project_edit', pid=pid))
+            version_no, version_product = new_no, new_product
         start_date = (request.form.get('start_date') or '').strip()
         end_date = (request.form.get('end_date') or '').strip()
         for f, v in (('开始日期', start_date), ('结束日期', end_date)):
@@ -620,7 +674,7 @@ def wbs_project_edit(pid):
         if start_date and end_date and end_date < start_date:
             flash('结束日期不能早于开始日期', 'error')
             return redirect(url_for('wbs.wbs_project_edit', pid=pid))
-        if session.get('user_role') in ('admin', 'platform_admin'):
+        if is_admin:
             owner = ','.join(request.form.getlist('owner')) or (p['owner'] or '')
             participants = ','.join(request.form.getlist('participants')) or (p['participants'] or '')
         else:
@@ -628,17 +682,18 @@ def wbs_project_edit(pid):
             owner = p['owner'] or ''
             participants = p['participants'] or ''
         db.execute('''UPDATE wbs_projects SET name=?, description=?, owner=?, participants=?,
-            start_date=?, end_date=?, updated_at=? WHERE id=?''',
+            start_date=?, end_date=?, version_no=?, version_product=?, updated_at=? WHERE id=?''',
             (name, request.form.get('description',p['description']),
              owner, participants, start_date, end_date,
-             now, pid))
+             version_no, version_product, now, pid))
         db.commit()
         return redirect(url_for('wbs.wbs_project_detail', pid=pid))
     owner_sel = [n.strip() for n in (p['owner'] or '').replace('，', ',').split(',') if n.strip()]
     part_sel = [n.strip() for n in (p['participants'] or '').replace('，', ',').split(',') if n.strip()]
     return render_template('wbs_project_form.html', p=p, admins=[],
-                           users=users, owner_sel=owner_sel, part_sel=part_sel,
-                           can_change_members=session.get('user_role') in ('admin', 'platform_admin'))
+                           users=users, versions=versions, can_change_version=can_change_version,
+                           owner_sel=owner_sel, part_sel=part_sel,
+                           can_change_members=is_admin)
 
 
 @blueprint.route('/wbs/<int:pid>/approve', methods=['POST'])
@@ -798,6 +853,12 @@ def wbs_project_detail(pid):
     tasks = sorted(tasks, key=lambda t: (_natural_key(t['wbs_code'] or ''), t['id']))
     # v13.0.0.13：任务负责人显示名（v13 起 owner 存 username，展示统一转人名）
     tasks = [_with_owner_disp(t) for t in tasks]
+    for x in tasks:
+        eff_no, eff_product = _effective_task_version(x, p)
+        x['version_no_display'] = eff_no
+        x['version_product_display'] = eff_product
+        x['version_inherited'] = ((x.get('version_mode') or 'inherit') == 'inherit'
+                                  and bool(eff_no))
     # v13.0.0.30：标出「有子任务的行」，这类行的进度由子任务自动汇总，页面不再给可拖的进度条
     _pids = set(x['parent_id'] for x in tasks if x['parent_id'])
     for x in tasks:
@@ -852,6 +913,27 @@ def wbs_project_detail(pid):
                            attach_mb=attach_mb, attach_count=attach_count,
                            pick_users=pick_users, pick_users_json=pick_users_json,
                            versions=_version_options())
+
+
+def _project_version(db, pid):
+    """返回项目默认版本（产品, 版本号），项目不存在或未设置时返回空串。"""
+    try:
+        row = db.execute('SELECT version_no, version_product FROM wbs_projects WHERE id=?', (pid,)).fetchone()
+    except Exception:
+        return '', ''
+    if not row:
+        return '', ''
+    return (row['version_no'] or '').strip(), (row['version_product'] or '').strip()
+
+
+def _effective_task_version(task, project):
+    """任务最终生效版本：none=明确不挂；explicit=任务指定；inherit=跟随项目默认。"""
+    mode = (task.get('version_mode') or 'inherit').strip()
+    if mode == 'none':
+        return '', ''
+    if mode == 'explicit':
+        return (task.get('version_no') or '').strip(), (task.get('version_product') or '').strip()
+    return (project.get('version_no') or '').strip(), (project.get('version_product') or '').strip()
 
 
 def _check_version_ref(no, product):
@@ -1039,23 +1121,32 @@ def wbs_task_add(pid):
     task_type = (request.form.get('task_type') or '').strip()
     version_no = (request.form.get('version_no') or '').strip()
     version_product = (request.form.get('version_product') or '').strip()
+    version_mode = (request.form.get('version_mode') or '').strip()
+    if version_mode not in ('inherit', 'explicit', 'none'):
+        version_mode = 'explicit' if version_no else 'inherit'
+    if version_mode == 'explicit':
+        if not version_no:
+            version_mode = 'inherit'
+        else:
+            verr = _check_version_ref(version_no, version_product)
+            if verr:
+                flash(verr, 'error')
+                return redirect(url_for('wbs.wbs_project_detail', pid=pid))
+    else:
+        version_no, version_product = '', ''
     demand_no = (request.form.get('demand_no') or '').strip()
-    verr = _check_version_ref(version_no, version_product)
-    if verr:
-        flash(verr, 'error')
-        return redirect(url_for('wbs.wbs_project_detail', pid=pid))
     db.execute('''INSERT INTO wbs_tasks
         (project_id, wbs_code, parent_id, name, work_content, owner, collaborators,
          plan_start, plan_end, deliverable, priority, attachment_path, status, progress,
-         version_no, version_product, task_type, demand_no)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+         version_no, version_product, version_mode, task_type, demand_no)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
         (pid, code, parent_id, name,
          request.form.get('work_content',''), _to_username(request.form.get('owner','')),
          request.form.get('collaborators',''),
          start_date, end_date,
          request.form.get('deliverable',''), request.form.get('priority','P2中'),
          attach, request.form.get('status','未开始'), progress,
-         version_no, version_product, task_type, demand_no))
+         version_no, version_product, version_mode, task_type, demand_no))
     db.commit()
     # v16.0.8.2：新建父任务后，把此前因父编号不存在而落在根级的同编号子任务接回来
     if _reconcile_task_links(db, pid):
@@ -1441,12 +1532,19 @@ def wbs_task_inline(tid):
         return jsonify({'ok': False, 'msg': '仅项目负责人、参与人员或管理员可修改'}), 403
     if field not in allowed:
         return jsonify({'ok': False, 'msg': '无权限修改此字段'}), 403
+    version_extra = {}
     if field in ('version_no', 'version_product'):
-        new_no = value if field == 'version_no' else (t['version_no'] or '')
-        new_product = value if field == 'version_product' else (t['version_product'] or '')
-        verr = _check_version_ref((new_no or '').strip(), (new_product or '').strip())
-        if verr:
-            return jsonify({'ok': False, 'msg': verr}), 400
+        value = (value or '').strip()
+        new_no = value if field == 'version_no' else (t['version_no'] or '').strip()
+        new_product = value if field == 'version_product' else (t['version_product'] or '').strip()
+        if not new_no:
+            value = ''
+            version_extra = {'version_product': '', 'version_mode': 'inherit'}
+        else:
+            verr = _check_version_ref(new_no, new_product)
+            if verr:
+                return jsonify({'ok': False, 'msg': verr}), 400
+            version_extra = {'version_mode': 'explicit'}
     if field == 'progress':
         try:
             value = max(0, min(100, int(value)))
@@ -1478,6 +1576,7 @@ def wbs_task_inline(tid):
     old_value = t[field]
     # v13.0.0.29：状态与进度双向联动，避免出现「未开始 30%」「已完成 60%」这类自相矛盾的行
     extra = {}
+    extra.update(version_extra)
     if field == 'progress':
         v = int(value)
         if v >= 100:
@@ -1726,21 +1825,30 @@ def wbs_task_quickadd(pid):
     task_type = (request.form.get('task_type') or '').strip()
     version_no = (request.form.get('version_no') or '').strip()
     version_product = (request.form.get('version_product') or '').strip()
+    version_mode = (request.form.get('version_mode') or '').strip()
+    if version_mode not in ('inherit', 'explicit', 'none'):
+        version_mode = 'explicit' if version_no else 'inherit'
+    if version_mode == 'explicit':
+        if not version_no:
+            version_mode = 'inherit'
+        else:
+            verr = _check_version_ref(version_no, version_product)
+            if verr:
+                return jsonify({'ok': False, 'msg': verr}), 400
+    else:
+        version_no, version_product = '', ''
     demand_no = (request.form.get('demand_no') or '').strip()
-    verr = _check_version_ref(version_no, version_product)
-    if verr:
-        return jsonify({'ok': False, 'msg': verr}), 400
     db.execute('''INSERT INTO wbs_tasks
         (project_id, wbs_code, parent_id, name, work_content, owner, collaborators,
          plan_start, plan_end, deliverable, status, progress, approval_status, remark,
-         version_no, version_product, task_type, demand_no)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+         version_no, version_product, version_mode, task_type, demand_no)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
         (pid, code, parent_id, name,
          request.form.get('work_content',''), _to_username(request.form.get('owner','')),
          request.form.get('collaborators',''), request.form.get('plan_start',''),
          request.form.get('plan_end',''), request.form.get('deliverable',''),
          '未开始', 0, approval, request.form.get('remark',''),
-         version_no, version_product, task_type, demand_no))
+         version_no, version_product, version_mode, task_type, demand_no))
     new_id = db.execute('SELECT last_insert_rowid()').fetchone()[0]
     db.commit()
     # v16.0.8.2：先建 2.6、后建 2 时，自动把 2.6 挂到新建的 2 下面
