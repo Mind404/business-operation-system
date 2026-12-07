@@ -23,19 +23,45 @@ from datetime import datetime, timedelta
 
 from flask import current_app, has_request_context, session
 
-try:
-    from SpiffWorkflow.bpmn import BpmnWorkflow
-    from SpiffWorkflow.bpmn.parser import BpmnParser
-    from SpiffWorkflow.bpmn.serializer.workflow import BpmnWorkflowSerializer
-    from SpiffWorkflow.task import TaskState
-    SPIFF_AVAILABLE = True
-except Exception as _spiff_err:  # pragma: no cover - 启动时给出可读提示
-    BpmnWorkflow = None
-    BpmnParser = None
-    BpmnWorkflowSerializer = None
-    TaskState = None
-    SPIFF_AVAILABLE = False
-    _SPIFF_ERROR = str(_spiff_err)
+# v17.8.3.0 启动加速：SpiffWorkflow 会连带导入 numpy，冷启动约 1-2 秒。
+# 平台登录、需求池、版本规划等页面并不需要流程引擎，改为首次真正发起/推进审批时再加载。
+BpmnWorkflow = None
+BpmnParser = None
+BpmnWorkflowSerializer = None
+TaskState = None
+SPIFF_AVAILABLE = None
+_SPIFF_ERROR = ''
+_SPIFF_LOCK = threading.Lock()
+
+
+def ensure_spiff():
+    """按需加载流程引擎；未安装时给出可读错误，不影响平台其他模块启动。"""
+    global BpmnWorkflow, BpmnParser, BpmnWorkflowSerializer, TaskState
+    global SPIFF_AVAILABLE, _SPIFF_ERROR
+    if SPIFF_AVAILABLE is True:
+        return True
+    if SPIFF_AVAILABLE is False:
+        raise RuntimeError('SpiffWorkflow 未安装：%s' % _SPIFF_ERROR)
+    with _SPIFF_LOCK:
+        if SPIFF_AVAILABLE is True:
+            return True
+        if SPIFF_AVAILABLE is False:
+            raise RuntimeError('SpiffWorkflow 未安装：%s' % _SPIFF_ERROR)
+        try:
+            from SpiffWorkflow.bpmn import BpmnWorkflow as _BpmnWorkflow
+            from SpiffWorkflow.bpmn.parser import BpmnParser as _BpmnParser
+            from SpiffWorkflow.bpmn.serializer.workflow import BpmnWorkflowSerializer as _Serializer
+            from SpiffWorkflow.task import TaskState as _TaskState
+            BpmnWorkflow = _BpmnWorkflow
+            BpmnParser = _BpmnParser
+            BpmnWorkflowSerializer = _Serializer
+            TaskState = _TaskState
+            SPIFF_AVAILABLE = True
+            return True
+        except Exception as _spiff_err:  # pragma: no cover
+            _SPIFF_ERROR = str(_spiff_err)
+            SPIFF_AVAILABLE = False
+            raise RuntimeError('SpiffWorkflow 未安装：%s' % _SPIFF_ERROR)
 
 BPMN_NS = 'http://www.omg.org/spec/BPMN/20100524/MODEL'
 XSI_NS = 'http://www.w3.org/2001/XMLSchema-instance'
@@ -2000,8 +2026,7 @@ def save_definition(db, def_key, name, definition, actor='系统', category='通
 
 
 def seed_defaults(db):
-    if not SPIFF_AVAILABLE:
-        return
+    # 默认流程只写定义，不执行 BPMN；不需要为了初始化而加载 SpiffWorkflow。
     existing = {(r['def_key'] if hasattr(r, 'keys') else r[0])
                 for r in db.execute('SELECT def_key FROM wf_definitions').fetchall()}
     defaults = [
@@ -2101,12 +2126,12 @@ def _seed_gate_bindings(db):
 # ============================================================
 
 def _serializer():
-    if not SPIFF_AVAILABLE:
-        raise RuntimeError('SpiffWorkflow 未安装：%s' % _SPIFF_ERROR)
+    ensure_spiff()
     return BpmnWorkflowSerializer()
 
 
 def _workflow_from_version(ver, context, instance_id):
+    ensure_spiff()
     process_id, xml = _build_bpmn(json.loads(ver['graph_json']))
     parser = BpmnParser()
     parser.add_bpmn_str(xml.encode('utf-8'))
@@ -2487,6 +2512,7 @@ def _definition_node(definition, node_id):
 
 
 def _ready_tasks(wf):
+    ensure_spiff()
     return [t for t in wf.get_tasks() if t.state == TaskState.READY]
 
 
@@ -2568,8 +2594,7 @@ def _queue_event(db, instance_id, event_type, payload):
 def start_instance(db, def_key, plugin_id='platform', record_type='', record_id='', business_key='',
                    title='', context=None, initiator_id=None, initiator_name='', version=None,
                    event_key='', rule=None):
-    if not SPIFF_AVAILABLE:
-        raise RuntimeError('SpiffWorkflow 未安装：%s' % _SPIFF_ERROR)
+    ensure_spiff()
     init_tables(db)
     seed_defaults(db)
     row, ver = get_current_version(db, def_key)

@@ -23,7 +23,11 @@ from plugin_system import get_plugin_db
 from plugins.quality_testing import qt_charts as charts
 from plugins.quality_testing import qt_db as D
 from plugins.quality_testing import qt_docx as DOCX
-from plugins.quality_testing import qt_excel as X
+# v17.8.3.0 启动加速：openpyxl 冷启动会连带加载大量工作表/图表模块，
+# 部门测试普通页面并不需要 Excel；改成真正导入/导出/解析报告时再加载。
+def _excel():
+    from plugins.quality_testing import qt_excel
+    return qt_excel
 from plugins.base import make_blueprint
 
 blueprint = make_blueprint('quality_testing', __name__, url_prefix='/quality_testing')
@@ -954,7 +958,7 @@ def order_export(rid):
         if not any_item:
             legacy = (o.get(field) or '').strip()
             rows.append([label, legacy or '无'])
-    data = X.build_sheet(['领域 / 字段', '内容'], rows, '转测单')
+    data = _excel().build_sheet(['领域 / 字段', '内容'], rows, '转测单')
     name = '转测单_%s_%s.xlsx' % (r['campaign'].get('product_code') or 'QT',
                                  (r['version_no'] or 'round%s' % rid).replace('/', '-'))
     return send_file(io.BytesIO(data), as_attachment=True, download_name=name,
@@ -1287,14 +1291,14 @@ def report_parse(rid):
     if len(data) > 30 * 1024 * 1024:
         flash('报告文件不能超过 30MB', 'error')
         return redirect(url_for('quality_testing.round_detail', rid=rid, tab='reports'))
-    fmt, rows = X.parse_report(fs.filename, data)
+    fmt, rows = _excel().parse_report(fs.filename, data)
     case_ids = D.effective_case_ids(rid)
     cases = []
     if case_ids:
         marks = ','.join('?' * len(case_ids))
         cases = D.q('SELECT id, code, ref_code, title FROM %s WHERE id IN (%s) AND deleted_at IS NULL'
                     % (D.t('qt_cases'), marks), tuple(case_ids))
-    matched = X.match_cases(rows, cases)
+    matched = _excel().match_cases(rows, cases)
     summary = {'format': fmt, 'total': len(matched),
                'matched': sum(1 for x in matched if x['match_id'] and int(x.get('match_score') or 0) >= 60),
                'low': sum(1 for x in matched if x['match_id'] and int(x.get('match_score') or 0) < 60),
@@ -1741,7 +1745,7 @@ def template(kind):
     if kind not in ('requirements', 'test-points', 'req-points', 'test-cases'):
         flash('模板类型不合法', 'error')
         return redirect(url_for('quality_testing.index'))
-    data = X.build_template(kind)
+    data = _excel().build_template(kind)
     names = {'requirements': '需求导入模板', 'test-points': '测试点导入模板',
              'req-points': '需求与测试点合并导入模板', 'test-cases': '用例导入模板'}
     return send_file(io.BytesIO(data), as_attachment=True, download_name=names[kind] + '.xlsx',
@@ -1828,7 +1832,7 @@ def _upsert_requirement(cid, item):
 
 def _import_requirements(cid, data):
     created = updated = skipped = 0
-    for item in X.parse_requirements(data):
+    for item in _excel().parse_requirements(data):
         if not (item.get('code') or item.get('title')):
             skipped += 1
             continue
@@ -1840,7 +1844,7 @@ def _import_requirements(cid, data):
 
 def _import_points(cid, data):
     created = updated = skipped = 0
-    for item in X.parse_test_points(data):
+    for item in _excel().parse_test_points(data):
         title = (item.get('title') or '').strip()
         if not title:
             skipped += 1
@@ -1872,7 +1876,7 @@ def _import_points(cid, data):
 
 def _import_req_points(cid, data):
     created = updated = skipped = 0
-    for item in X.parse_req_points(data):
+    for item in _excel().parse_req_points(data):
         if not (item.get('req_code') or item.get('req_title')):
             skipped += 1
             continue
@@ -1902,7 +1906,7 @@ def _import_req_points(cid, data):
 
 def _import_cases(cid, data):
     created = updated = skipped = 0
-    for item in X.parse_test_cases(data):
+    for item in _excel().parse_test_cases(data):
         title = (item.get('title') or '').strip()
         if not title:
             skipped += 1
@@ -1950,7 +1954,7 @@ def export_kind(cid, kind):
         return redirect(url_for('quality_testing.campaigns'))
     if kind == 'requirements':
         rows = D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NULL ORDER BY id' % D.t('qt_requirements'), (cid,))
-        data = X.build_sheet(X.REQUIREMENT_COLUMNS,
+        data = _excel().build_sheet(_excel().REQUIREMENT_COLUMNS,
                              [[r['code'], r['title'], r['description'], r['priority'], r['req_type'], r['module'],
                                r['acceptance'], r['source'], r['system_type']] for r in rows], '需求')
         name = '需求导出.xlsx'
@@ -1959,7 +1963,7 @@ def export_kind(cid, kind):
                    'r.req_type, r.source, r.system_type, r.module, r.developer, r.tester FROM %s p LEFT JOIN %s r '
                    'ON r.id=p.requirement_id WHERE p.campaign_id=? AND p.deleted_at IS NULL ORDER BY p.requirement_id, p.id'
                    % (D.t('qt_points'), D.t('qt_requirements')), (cid,))
-        data = X.build_sheet(X.REQ_POINT_COLUMNS,
+        data = _excel().build_sheet(_excel().REQ_POINT_COLUMNS,
                              [[r['req_code'], r['req_title'], r['description'] or '', r['acceptance'] or '', r['priority'] or '',
                                r['req_type'] or '', r['source'] or '', r['system_type'] or '', r['module'] or '',
                                r['developer'] or '', r['tester'] or '', r['code'], r['title'], r['design_method'] or '']
@@ -1969,7 +1973,7 @@ def export_kind(cid, kind):
         rows = D.q('SELECT cs.*, r.title AS req_title, p.title AS point_title FROM %s cs LEFT JOIN %s r ON r.id=cs.requirement_id '
                    'LEFT JOIN %s p ON p.id=cs.point_id WHERE cs.campaign_id=? AND cs.deleted_at IS NULL ORDER BY cs.id'
                    % (D.t('qt_cases'), D.t('qt_requirements'), D.t('qt_points')), (cid,))
-        data = X.build_sheet(X.CASE_COLUMNS,
+        data = _excel().build_sheet(_excel().CASE_COLUMNS,
                              [[r['code'], r['title'], r['req_title'] or '', r['point_title'] or '', r['priority'],
                                r['case_type'], r['test_env'], r['precondition'], r['steps'], r['expected'], r['ref_code']]
                               for r in rows], '用例')
@@ -1999,7 +2003,7 @@ def export_executions(rid):
                          D.RESULT_LABEL.get(e.get('result') or 'notrun', '未执行'),
                          e.get('executor') or '', e.get('exec_date') or '', (e.get('actual') or '')[:500],
                          e.get('bug_no') or '', e.get('remark') or ''])
-    data = X.build_sheet(['需求编号', '需求标题', '用例编号', '用例标题', '优先级', '结果', '执行人', '执行日期', '实际结果', '缺陷', '备注'],
+    data = _excel().build_sheet(['需求编号', '需求标题', '用例编号', '用例标题', '优先级', '结果', '执行人', '执行日期', '实际结果', '缺陷', '备注'],
                          rows, '执行结果')
     name = '执行结果_%s_%s.xlsx' % (r['campaign'].get('product_code') or 'QT', (r['version_no'] or rid))
     return send_file(io.BytesIO(data), as_attachment=True, download_name=name,
@@ -2321,7 +2325,7 @@ def bug_export():
         sql += ' AND d.status=?'
         args.append(status)
     rows = D.q(sql + ' ORDER BY d.id DESC', args)
-    data = X.build_sheet(['缺陷编号', '任务', '版本', '用例', '关联需求', '关联测试点', '缺陷描述', '禅道链接', '状态', '登记人', '登记时间', '更新时间'],
+    data = _excel().build_sheet(['缺陷编号', '任务', '版本', '用例', '关联需求', '关联测试点', '缺陷描述', '禅道链接', '状态', '登记人', '登记时间', '更新时间'],
                          [[_defect_no(d), d['campaign_name'] or '', d['version_no'] or '',
                            ((d['case_code'] + ' ' if d['case_code'] else '') + (d['case_title'] or '')).strip(),
                            ((d['req_code'] + ' ' if d['req_code'] else '') + (d['req_title'] or '')).strip(),
@@ -3603,7 +3607,7 @@ def trace_export(cid):
         rid = 0
     rows, _ = _trace_data(cid, rid, bool(request.args.get('gap')))
     labels = {'pass': '通过', 'fail': '不通过', 'blocked': '阻塞', 'notrun': '未执行'}
-    data = X.build_sheet(
+    data = _excel().build_sheet(
         ['需求编号', '需求标题', '需求类型', '模块', '测试点', '设计方法', '用例编号', '用例标题', '用例类型', '测试环境',
          '优先级', '最近结果', '执行人', '执行日期', '缺陷', '备注'],
         [[(x['req'] or {}).get('code') or '', (x['req'] or {}).get('title') or '',

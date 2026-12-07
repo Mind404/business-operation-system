@@ -1370,7 +1370,7 @@ def _make_files_pack(bdir, ts, tag='备份', made=None, skipped=None):
         return None
     pz = os.path.join(bdir, 'files_%s_%s.zip' % (tag, ts))
     n = 0
-    with zipfile.ZipFile(pz, 'w', zipfile.ZIP_DEFLATED) as z:
+    with zipfile.ZipFile(pz, 'w', zipfile.ZIP_DEFLATED, compresslevel=1, strict_timestamps=False) as z:
         for rel, fp in items:
             try:
                 z.write(fp, rel)
@@ -3066,6 +3066,23 @@ def _save_db_backup(src, bdir, prefix, tag, ts, made, skipped, force=False):
     return dst
 
 
+def _heavy_backup_due(bdir, interval_hours=24):
+    """后台完整备份（插件包+附件）每天最多跑一次，避免每次双击都扫 1400+ 文件。"""
+    marker = os.path.join(bdir, '.heavy.done')
+    try:
+        return (time.time() - os.path.getmtime(marker)) >= interval_hours * 3600
+    except OSError:
+        return True
+
+
+def _mark_heavy_backup_done(bdir):
+    try:
+        with open(os.path.join(bdir, '.heavy.done'), 'w', encoding='utf-8') as f:
+            f.write(time.strftime('%Y-%m-%d %H:%M:%S'))
+    except Exception:
+        pass
+
+
 def perform_backup(label='启动', only=None, heavy=True):
     """数据备份核心（v12.1.2 启动自动备份 / v12.7.1 管理页手动备份共用）：
     主库 + 全部插件独立库（v12.7.0 方案B）→ backups/，各库各保留最近 7 份。
@@ -3091,7 +3108,9 @@ def perform_backup(label='启动', only=None, heavy=True):
     # v13.0.0.34：附件有变化时，即使数据库一个字节都没变也强制生成一套完整的新备份组。
     # 否则会出现"这一组只有附件包、没有主库"的残缺组，迁移时选最新一组反而恢复不了数据。
     files_changed = False
-    if only is None:
+    # v17.8.3.0 启动加速：只有真正要生成附件包（heavy）时才扫描 uploads。
+    # 轻量启动备份以前也会遍历全部附件做签名，附件多时仅这一项就能拖慢数秒。
+    if heavy and only is None:
         try:
             _sig = _files_pack_sig()
             _prev = ''
@@ -3191,7 +3210,8 @@ def perform_backup(label='启动', only=None, heavy=True):
                 else:
                     pz = os.path.join(bdir, f'pluginpack_{tag}_{ts}.zip')
                     n_pack = 0
-                    with zipfile.ZipFile(pz, 'w', zipfile.ZIP_DEFLATED) as z:
+                    # 备份包不是分发件：压缩级别 1 足够，CPU 占用约为默认级别的 1/4。
+                    with zipfile.ZipFile(pz, 'w', zipfile.ZIP_DEFLATED, compresslevel=1, strict_timestamps=False) as z:
                         for pid in pack_ids:
                             pdir = os.path.join(app_root, 'plugins', pid)
                             if not os.path.isdir(pdir):
@@ -3287,18 +3307,26 @@ def perform_backup(label='启动', only=None, heavy=True):
 
 
 if __name__ == '__main__':
+    _startup_t0 = time.perf_counter()
+
+    def _startup_stage(name):
+        print(f'[启动计时] {name}: {time.perf_counter() - _startup_t0:.2f}s', flush=True)
+
     # ============================================================
     # v12.1.2 数据防护：启动时自动全库备份（保留最近 7 份）
     # v17.8.1.2：启动阶段只备份数据库（秒级）；13MB 级插件包/附件移到服务启动后后台打包，
     # 避免首次启动长时间无输出被误判为“卡死”。
+    # v17.8.3.0：轻量备份不再遍历 uploads；表一致性校验、插件包/附件备份全部移到服务就绪后，
+    # 保证“双击 → 登录页”这条路径只做必要初始化。
     # ============================================================
-    print('[启动] 正在做数据库启动备份，约 2-5 秒；插件包与附件将在后台打包...', flush=True)
+    print('[启动] 正在做数据库启动备份（通常 1 秒内）；插件包/附件与自检将在登录页出现后后台执行...', flush=True)
     try:
         ok, msg, _ = perform_backup('启动', heavy=False)
         if ok:
             print(f'[数据防护] 数据库启动备份完成：{msg}', flush=True)
     except Exception as e:
         print(f'[数据防护] 数据库启动备份失败（不影响启动）: {e}', flush=True)
+    _startup_stage('数据库启动备份')
     # 初始化数据库（CREATE TABLE IF NOT EXISTS，兼容旧数据库）
     init_db()
     # v12.2.0 密码哈希化迁移：存量明文密码原地升级为哈希（幂等）
@@ -3345,16 +3373,10 @@ if __name__ == '__main__':
                 print('[自检] 校验异常：%s' % e)
             print('[自检] 完成。若仍有告警，请把上面内容截图给技术同学。')
             sys.exit(0)
-        # v12.4.5 插件表一致性校验：登记 vs 实际建表（冲突/未登记告警打印到启动日志）
-        try:
-            _warns, _infos = plugin_system.check_plugin_tables_integrity()
-            # 只在启动台打印真正会影响业务的告警；“未登记提示”留给 --selfcheck 诊断，
-            # 否则平台内核表会逐张刷屏，普通用户会误以为启动出错。
-            for w in _warns:
-                print(f'[插件表校验·警告] {w}')
-        except Exception as e:
-            print(f'[插件表校验] 执行异常（不影响启动）: {e}')
+        # v17.8.3.0：表一致性校验改为服务就绪后后台执行，不再挡在登录页前面。
+    _startup_stage('插件建表与自愈')
     host, port, debug, https_mode = get_config()
+    _startup_stage('配置读取')
 
     # v13.0.0.1 端口占用自动顺延：避免"新版没起来、浏览器还在看旧的"这种假故障
     def _port_free(p):
@@ -3403,6 +3425,7 @@ if __name__ == '__main__':
     # 浏览器会先报“无法访问”，用户误以为启动失败。改为轮询端口，就绪后再打开。
     try:
         import threading, webbrowser, socket, time as _time
+        _server_ready = threading.Event()
 
         def _open_browser_when_ready():
             scheme = 'https' if https_mode else 'http'
@@ -3416,26 +3439,47 @@ if __name__ == '__main__':
             else:
                 print(f'[提示] 等待服务就绪超时，请手动访问 {scheme}://127.0.0.1:{port}', flush=True)
                 return
+            _server_ready.set()
+            print(f'[启动计时] 服务已就绪: {time.perf_counter() - _startup_t0:.2f}s', flush=True)
             try:
                 webbrowser.open('%s://127.0.0.1:%d' % (scheme, port))
             except Exception:
                 pass
 
         threading.Thread(target=_open_browser_when_ready, daemon=True).start()
-    except Exception:
-        pass
-    # v17.8.1.2：插件包/附件体积大（实测 13MB+），放到服务启动后再打包，不阻塞用户登录。
-    try:
-        def _background_heavy_backup():
-            _time.sleep(3)
+
+        # v17.8.3.0：服务真的能连上之后再做维护，避免和登录页抢磁盘/CPU。
+        # 1) 表一致性校验（只读诊断，不再挡启动）；2) 完整备份每天最多一次。
+        def _background_startup_tasks():
+            _server_ready.wait(timeout=120)
+            _time.sleep(2)
+            try:
+                with app.app_context():
+                    _warns, _infos = plugin_system.check_plugin_tables_integrity()
+                    _pdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'plugins')
+                    for w in _warns:
+                        # 历史库里可能留着已卸载插件的登记表；插件目录都不在了就不再刷警告。
+                        if w.startswith('插件「') and '」' in w:
+                            _pid = w.split('「', 1)[1].split('」', 1)[0]
+                            if not os.path.isdir(os.path.join(_pdir, _pid)):
+                                continue
+                        print(f'[插件表校验·警告] {w}', flush=True)
+            except Exception as e:
+                print(f'[插件表校验] 执行异常（不影响启动）: {e}', flush=True)
+            _time.sleep(18)
+            bdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'backups')
+            if not _heavy_backup_due(bdir):
+                print('[数据防护] 今天已完成完整备份，本次跳过插件包/附件打包。', flush=True)
+                return
             try:
                 ok, msg, _ = perform_backup('启动', heavy=True)
                 if ok:
+                    _mark_heavy_backup_done(bdir)
                     print(f'[数据防护] 后台完整备份完成：{msg}', flush=True)
             except Exception as e:
                 print(f'[数据防护] 后台完整备份失败（不影响使用）: {e}', flush=True)
 
-        threading.Thread(target=_background_heavy_backup, daemon=True).start()
+        threading.Thread(target=_background_startup_tasks, daemon=True).start()
     except Exception:
         pass
     if https_mode:
