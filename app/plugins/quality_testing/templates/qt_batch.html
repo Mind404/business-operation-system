@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% block title %}部门测试 · 批次 {{ b.batch_no }}{% endblock %}
-{% block page_title %}部门测试 · 批次{% endblock %}
+{% block title %}部门测试管理 · 批次 {{ b.batch_no }}{% endblock %}
+{% block page_title %}部门测试管理 · 批次{% endblock %}
 {% block content %}
 {% include 'qt_nav.html' %}
 <div class="qt-wrap">
   <div class="qt-head">
     <div>
-      <div class="qt-small qt-muted"><a href="{{ url_for('quality_testing.index') }}" style="color:inherit">部门测试</a> / 历史批次</div>
+      <div class="qt-small qt-muted"><a href="{{ url_for('quality_testing.index') }}" style="color:inherit">部门测试管理</a> / 历史批次</div>
       <h1>{{ b.batch_no }} {{ b.name }}
         <span class="qt-tag {{ 't-green' if b.status in ('测试完成','已完成') else ('t-gray' if b.status == '已作废' else 't-blue') }}">{{ b.status }}</span>
       </h1>

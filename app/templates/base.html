@@ -29,14 +29,15 @@
         /* 跨页切换：用浏览器原生 View Transition 做旧页→新页交叉淡化，
            替换掉原先"整页重画"时那一帧白底 */
         @view-transition { navigation: auto; }
-        ::view-transition-old(root) { animation: vtOut .09s ease-out both; }
-        ::view-transition-new(root) { animation: vtIn .12s ease-out both; }
-        @keyframes vtOut { from { opacity: 1 } to { opacity: .30 } }
-        @keyframes vtIn { from { opacity: .30 } to { opacity: 1 } }
+        /* v17.8.5.0：切换动效压到 60ms 级别，保留衔接感但不给点击增加可感知等待 */
+        ::view-transition-old(root) { animation: vtOut .045s ease-out both; }
+        ::view-transition-new(root) { animation: vtIn .065s ease-out both; }
+        @keyframes vtOut { from { opacity: 1 } to { opacity: .55 } }
+        @keyframes vtIn { from { opacity: .55 } to { opacity: 1 } }
         /* 不支持 View Transition 的浏览器（老内核）退回轻淡入 */
         @supports not (view-transition-name: root) {
-            @keyframes pageIn { from { opacity: .9 } to { opacity: 1 } }
-            body { animation: pageIn .10s ease-out; }
+            @keyframes pageIn { from { opacity: .92 } to { opacity: 1 } }
+            body { animation: pageIn .06s ease-out; }
         }
         @media (prefers-reduced-motion: reduce) {
             ::view-transition-old(root), ::view-transition-new(root) { animation: none }
@@ -45,7 +46,7 @@
     </style>
     <!-- v12.7.10.16：鼠标悬停/按下导航时，浏览器预渲染目标页，点击后直接切换（省掉整页等待） -->
     <script type="speculationrules">
-    {"prerender":[{"where":{"href_matches":["/","/wbs/*","/univer/*","/version_plan/*","/plugin-shell/*","/profile"]},"eagerness":"moderate"}]}
+    {"prerender":[{"where":{"href_matches":["/","/wbs/*","/demand_orders/*","/quality_testing/*","/univer/*","/version_plan/*","/plugin-shell/*","/profile"]},"eagerness":"moderate"}]}
     </script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     {% block styles %}{% endblock %}

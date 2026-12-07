@@ -394,11 +394,7 @@ def inject_nav_context():
 def _plugin_enabled(pid):
     """读取插件启用状态（缺省视为启用）"""
     try:
-        db = get_db()
-        row = db.execute('SELECT enabled FROM plugin_registry WHERE id=?', (pid,)).fetchone()
-        if row is None:
-            return True
-        return bool(row['enabled'])
+        return _plugin_enabled_map().get(pid, True)
     except Exception:
         return True
 
@@ -673,17 +669,14 @@ def register_plugin_guard(app):
             return None
         # v12.7.10.22 修复：插件已卸载时注册记录已删除，旧的 blueprint 还在进程里，
         # 原来会继续执行并因数据表/目录缺失抛 500。这里先判存在性，给出友好提示。
-        _exists = True
-        try:
-            _row = get_db().execute('SELECT enabled FROM plugin_registry WHERE id=?', (pid,)).fetchone()
-            _exists = _row is not None
-        except Exception:
-            _exists = True
+        # v17.8.5.0：存在性与启停状态共用本请求已读取的插件状态表，避免重复查库。
+        _status = _plugin_enabled_map()
+        _exists = (not _status) or (pid in _status)  # 空表视为读取失败，不做误判
         if not _exists:
             flash(f'插件「{pid}」已卸载（业务数据表保留），重启系统后彻底移除', 'error')
             return redirect(url_for('index'))
         # v12.1.0 平台级停用拦截
-        if not _plugin_enabled(pid):
+        if not _status.get(pid, True):
             flash(f'插件「{pid}」已被平台停用', 'error')
             return redirect(url_for('index'))
         # 登录校验
@@ -978,17 +971,34 @@ def plugin_is_external(pid):
     return pid in _shell_plugin_ids()
 
 
-def _enabled_ids():
-    # v12.7.10.14：上传插件请求内 get_db() 会被路由到插件独立库，
-    # 系统表 plugin_registry 必须走主库独立短连接，否则 no such table。
+def _plugin_enabled_map():
+    """当前请求内读取一次插件启停状态。
+
+    路由守卫、导航上下文、待办聚合都会判断插件是否启用；原来每个调用点各开一次
+    主库连接。请求级缓存把同一次页面请求里的重复查询收敛为一次，停用/启用操作
+    仍会在下一次请求立即生效。
+    """
+    cache = getattr(g, '_plugin_enabled_map_cache', None) if has_request_context() else None
+    if cache is not None:
+        return cache
+    status = {}
     try:
         con = sqlite3.connect(current_app.config['DATABASE'], timeout=3.0)
         con.row_factory = sqlite3.Row
         rows = con.execute('SELECT id, enabled FROM plugin_registry').fetchall()
         con.close()
+        status = {r['id']: bool(r['enabled']) for r in rows}
     except Exception:
-        return set()
-    return {r['id'] for r in rows if r['enabled']}
+        status = {}
+    if has_request_context():
+        g._plugin_enabled_map_cache = status
+    return status
+
+
+def _enabled_ids():
+    # v12.7.10.14：上传插件请求内 get_db() 会被路由到插件独立库，
+    # 系统表 plugin_registry 必须走主库独立短连接，否则 no such table。
+    return {pid for pid, enabled in _plugin_enabled_map().items() if enabled}
 
 
 def get_plugins_admin():

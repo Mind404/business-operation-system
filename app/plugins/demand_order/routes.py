@@ -19,8 +19,24 @@ import uuid
 from datetime import date, datetime, timedelta
 from urllib.parse import parse_qs, unquote, urlsplit, urlunparse
 
-from flask import (Response, abort, flash, redirect, render_template,
-                   request, send_from_directory, session, url_for)
+from flask import (Response, abort, flash, g, has_request_context, redirect,
+                   render_template, request, send_from_directory, session, url_for)
+
+
+def _request_cache():
+    """请求级小缓存：同一页面内用户、产品、待办判定只查一次。
+
+    需求列表会为每条工单反复解析负责人显示名；没有请求级缓存时，120 条演示数据
+    会放大成近千次 users 查询，是页面卡顿的主因。缓存只在单次请求内生效，不跨请求
+    持有业务数据，因此不会出现管理员改名后长期不刷新的问题。
+    """
+    if not has_request_context():
+        return None
+    cache = getattr(g, '_demand_request_cache', None)
+    if cache is None:
+        cache = {}
+        g._demand_request_cache = cache
+    return cache
 
 from plugin_system import create_plugin_table, get_db, get_plugin_db, log_operation
 from demand_status import (ACTIVE_STATUSES, CLOSE_SOURCE_LABELS, CLOSE_SOURCE_LOOP, CLOSE_SOURCE_MANUAL, STATUS_LABELS,
@@ -331,33 +347,57 @@ def _is_admin():
 
 def _users():
     # users 表在主库；本插件是独立库，用 get_db() 会永远查空（v16.0.6.0 修正）
+    cache = _request_cache()
+    if cache is not None and 'users' in cache:
+        return cache['users']
     con = None
+    rows = []
     try:
         con = _main_db()
-        rows = con.execute("SELECT username, display_name, role FROM users "
-                           "WHERE is_active=1 AND COALESCE(deleted,0)=0 ORDER BY username").fetchall()
-        return [{'username': r['username'] or '', 'display_name': r['display_name'] or '',
-                 'role': r['role'] or 'user'} for r in rows]
+        raw = con.execute("SELECT username, display_name, role FROM users "
+                          "WHERE is_active=1 AND COALESCE(deleted,0)=0 ORDER BY username").fetchall()
+        rows = [{'username': r['username'] or '', 'display_name': r['display_name'] or '',
+                 'role': r['role'] or 'user'} for r in raw]
     except Exception:
-        return []
+        rows = []
     finally:
         try:
             if con is not None:
                 con.close()
         except Exception:
             pass
+    if cache is not None:
+        cache['users'] = rows
+        cache['user_names'] = {u['username']: (u['display_name'] or u['username'])
+                               for u in rows if u['username']}
+    return rows
 
 
 def _display_name(username):
+    username = (username or '').strip()
+    if not username:
+        return ''
+    cache = _request_cache()
+    if cache is not None:
+        names = cache.get('user_names')
+        if names is None:
+            _users()
+            names = cache.get('user_names') or {}
+        return names.get(username, username)
     for u in _users():
-        if u['username'] == (username or ''):
+        if u['username'] == username:
             return u['display_name'] or u['username']
-    return username or ''
+    return username
 
 
 def _product_options(active_only=True):
     """产品档案以版本规划插件为准，需求工单不再自由文本造产品。"""
+    cache = _request_cache()
+    cache_key = 'products_active' if active_only else 'products_all'
+    if cache is not None and cache_key in cache:
+        return cache[cache_key]
     con = None
+    rows = []
     try:
         from plugin_system import get_plugin_db
         con = get_plugin_db('version_plan')
@@ -367,7 +407,7 @@ def _product_options(active_only=True):
         if active_only:
             sql += " WHERE COALESCE(status,'启用')='启用'"
         sql += ' ORDER BY code'
-        return [dict(r) for r in con.execute(sql).fetchall()]
+        rows = [dict(r) for r in con.execute(sql).fetchall()]
     except Exception:
         return []
     finally:
@@ -376,6 +416,9 @@ def _product_options(active_only=True):
                 con.close()
         except Exception:
             pass
+    if cache is not None:
+        cache[cache_key] = rows
+    return rows
 
 
 
@@ -639,24 +682,35 @@ def _todo_action_for(row):
 
     管理员默认不把全量业务单塞进自己的待办；只有被明确指定为责任人时才出现。
     管理员仍可在详情页用超级权限代操作，但会留审计记录。
+
+    单次请求内按工单 id 缓存：列表页先用同一批工单算「待我处理」计数，再算当前页
+    每行动作；不缓存会把同一行的权限判断重复做两遍。
     """
+    cache = _request_cache()
+    cache_key = None
+    if cache is not None:
+        cache_key = ('todo_action', row['id'])
+        if cache_key in cache:
+            return cache[cache_key]
     status = row['status'] or ''
     admin = _is_admin()
     assigned = _business_assignee(row)
+    action = ''
     if status == STATUS_NEW:
         if _can_review(row) and (not admin or assigned):
-            return '评审'
-        if _can_transfer(row) and (not admin or assigned):
-            return '转交需求确认人'
-        return ''
-    if status in ('待方案', '方案已定'):
-        return '写方案与验收标准' if _can_scheme_edit(row) and (not admin or assigned) else ''
-    if status == '待验收确认':
-        return '需求闭环确认' if _can_loop_confirm(row) and (not admin or assigned) else ''
-    if status == '验收通过' and not (row['version_no'] or '').strip():
+            action = '评审'
+        elif _can_transfer(row) and (not admin or assigned):
+            action = '转交需求确认人'
+    elif status in ('待方案', '方案已定'):
+        action = '写方案与验收标准' if _can_scheme_edit(row) and (not admin or assigned) else ''
+    elif status == '待验收确认':
+        action = '需求闭环确认' if _can_loop_confirm(row) and (not admin or assigned) else ''
+    elif status == '验收通过' and not (row['version_no'] or '').strip():
         if (not admin and _same_user(_me(), row['owner'])) or (admin and assigned):
-            return '无版本闭环关闭'
-    return ''
+            action = '无版本闭环关闭'
+    if cache is not None:
+        cache[cache_key] = action
+    return action
 
 
 def _tl(order_id, action, detail='', operator=None, db=None):
@@ -1719,13 +1773,14 @@ def index():
     page = max(1, request.args.get('page', type=int) or 1)
     size = 15
 
-    # v17.1 收敛：需求列表是工作队列，不再铺阶段卡和状态按钮墙。
+    # v17.8.5.0：需求工单的默认入口改为宏观总览；进入列表时默认展示「全部」，
+    # 不再先落在常见的「待我处理 0」空队列。只有显式传 queue 才按指定队列过滤。
     queue = (request.args.get('queue') or '').strip()
     # 兼容旧链接：stage=all/closed 不再渲染阶段卡，但可以直接落到对应工作队列。
     if not queue:
-        queue = {'all': 'all', 'closed': 'closed'}.get((request.args.get('stage') or '').strip(), '')
+        queue = {'all': 'all', 'closed': 'closed'}.get((request.args.get('stage') or '').strip(), 'all')
     if queue not in ('todo', 'submitted', 'active', 'closed', 'all'):
-        queue = 'todo'
+        queue = 'all'
     # 规划视角看的是全部规划归属，不受“待我处理/进行中”限制。
     if view == 'plan':
         queue = 'all'

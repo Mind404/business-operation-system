@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% block title %}需求工单 · 业务运转系统{% endblock %}
+{% block title %}需求工单管理 · 业务运转系统{% endblock %}
 {% block content %}
 {% include 'do_css.html' %}
 <div class="dq-wrap">
 
   <div class="dq-head">
     <div>
-      <h1>需求工单</h1>
+      <h1>需求工单管理</h1>
       <p>按工作队列处理；顶部状态视图可直接筛选评审、方案、开发、测试和闭环节点。开发、测试、发布仍以 WBS 和部门测试的实时数据为准。</p>
     </div>
     <div class="dq-head-actions">
@@ -22,7 +22,7 @@
 
   {% if view != 'plan' %}
   <div class="dq-queue-bar">
-    {% for key, label, num in [('todo','待我处理',stats.todo),('submitted','我提交的',stats.submitted),('active','进行中',stats.active),('closed','已闭环',stats.closed),('all','全部',stats.total)] %}
+    {% for key, label, num in [('all','全部',stats.total),('todo','待我处理',stats.todo),('submitted','我提交的',stats.submitted),('active','进行中',stats.active),('closed','已闭环',stats.closed)] %}
     <a class="dq-queue {{ 'on' if queue == key }}"
        href="{{ url_for('demand_order.index', queue=key, q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}">
       <span>{{ label }}</span><b>{{ num }}</b>

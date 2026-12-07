@@ -322,11 +322,11 @@ NAV_ADMIN_ITEMS = [
     {'id': 'admin_ai',       'name': 'AI 智能分析',  'icon': '🤖', 'endpoint': 'ai_admin.index', 'nav_path': '/admin/ai'},
 ]
 
-# v17.8.4.1：左侧导航默认顺序显式固定，不再依赖插件目录扫描/压缩包解压顺序。
+# v17.8.5.0：左侧导航默认顺序显式固定，不再依赖插件目录扫描/压缩包解压顺序。
 # 未保存过 nav_order 或管理员重置导航时，都按这一份顺序渲染；未知新插件排在已知项之后。
 # 导航默认布局的版本标记。旧版本保存过 nav_order 但没有这个标记的，视为旧布局，
-# 升级到 v17.8.4.1 后一次性回落到新的默认顺序；用户在本版重新拖拽保存后才会继续优先。
-NAV_ORDER_REV = '2026-12-07-nav-v1'
+# 升级到 v17.8.5.0 后一次性回落到新的默认顺序；用户在本版重新拖拽保存后才会继续优先。
+NAV_ORDER_REV = '2026-12-07-nav-v2'
 NAV_DEFAULT_ORDER = [
     'workbench',
     'wbs',
@@ -347,11 +347,12 @@ _NAV_KEY_RE = re.compile(r'^[a-z0-9_-]{1,40}$')
 def _nav_order():
     try:
         db = get_db()
-        row = db.execute("SELECT v FROM ui_prefs WHERE k='nav_order'").fetchone()
-        rev = db.execute("SELECT v FROM ui_prefs WHERE k='nav_order_rev'").fetchone()
+        rows = db.execute("SELECT k, v FROM ui_prefs WHERE k IN ('nav_order','nav_order_rev')").fetchall()
+        prefs = {r['k']: r['v'] for r in rows}
         # 旧版本保存的顺序没有 rev 标记，升级后忽略一次，避免盖住新默认布局。
-        if row and row['v'] and rev and rev['v'] == NAV_ORDER_REV:
-            data = json.loads(row['v'])
+        # v17.8.5.0：rev 再升一版，清理 17.8.4.1 中可能保存过的旧布局。
+        if prefs.get('nav_order') and prefs.get('nav_order_rev') == NAV_ORDER_REV:
+            data = json.loads(prefs['nav_order'])
             return [k for k in data if isinstance(k, str) and _NAV_KEY_RE.match(k)]
     except Exception:
         pass

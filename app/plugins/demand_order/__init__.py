@@ -16,14 +16,14 @@ from .routes import blueprint  # noqa: F401
 
 manifest = {
     'id': 'demand_order',
-    'name': '需求工单',
+    'name': '需求工单管理',
     'icon': '🧾',
     'group': '业务插件',
     'core': False,
-    'version': '17.8.4.1',
+    'version': '17.8.5.0',
     'min_role': 'user',
     'description': '需求工单只做需求定义与确认：全员登记→评审做/不做→方案与验收标准锁定→需求闭环确认→已发布/已关闭；开发、构建、冒烟、转测在 WBS，测试在部门测试，发布在版本规划',
-    'endpoint': 'demand_order.index',
+    'endpoint': 'demand_order.overview',
     'url_prefix': '/demand_orders',
     'source': 'external',
     'data': {'mode': 'own_db'},
@@ -36,7 +36,7 @@ manifest = {
         'demand_order_attachments',
     ],
     'menu': [
-        {'name': '需求工单', 'endpoint': 'demand_order.index', 'icon': '🧾'},
+        {'name': '需求工单管理', 'endpoint': 'demand_order.overview', 'icon': '🧾'},
     ],
     'workflow': {
         'events': [

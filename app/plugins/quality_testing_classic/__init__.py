@@ -15,7 +15,7 @@ from .routes import blueprint
 
 manifest = {
     'id': 'quality_testing_classic',
-    'name': '部门测试·经典版',
+    'name': '部门测试管理·经典版',
     'icon': '🧪',
     'group': '业务插件',
     'core': False,
