@@ -202,6 +202,8 @@
             <td class="qt-mono">{{ r.code }}</td>
             <td><div class="qt-strong">{{ r.title }}{% if r.is_shared %} <span class="qt-tag t-green" style="font-size:10px">引用公共资产</span>{% endif %}</div>
               {% if r.is_shared %}<div class="qt-small qt-muted">资产归属公共资产库，编辑请到「测试资产」；此处只移出本任务，不影响公共资产</div>{% endif %}
+              {% if r.dev_plan %}<div class="qt-small qt-muted">实现：{{ r.dev_plan[:60] }}{% if r.dev_plan|length > 60 %}…{% endif %}</div>{% endif %}
+              {% if r.change_scope %}<div class="qt-small qt-muted">变更：{{ r.change_scope[:50] }}{% if r.change_scope|length > 50 %}…{% endif %}</div>{% endif %}
               {% if r.acceptance %}<div class="qt-small qt-muted">验收：{{ r.acceptance[:60] }}{% if r.acceptance|length > 60 %}…{% endif %}</div>{% endif %}
             </td>
             <td><span class="qt-tag {{ 't-red' if r.priority == '高' else ('t-amber' if r.priority == '中' else 't-gray') }}">{{ r.priority }}</span></td>

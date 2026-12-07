@@ -76,6 +76,8 @@ TABLES = [
         developer TEXT DEFAULT '',
         tester TEXT DEFAULT '',
         acceptance TEXT DEFAULT '',
+        dev_plan TEXT DEFAULT '',
+        change_scope TEXT DEFAULT '',
         demand_no TEXT DEFAULT '',
         demand_id INTEGER DEFAULT 0,
         deleted_at TEXT,
@@ -108,6 +110,10 @@ TABLES = [
         precondition TEXT DEFAULT '',
         steps TEXT DEFAULT '',
         expected TEXT DEFAULT '',
+        design_method TEXT DEFAULT '',
+        design_status TEXT DEFAULT 'draft',
+        demand_no TEXT DEFAULT '',
+        demand_id INTEGER DEFAULT 0,
         review_status TEXT DEFAULT 'draft',
         final_reviewed_at TEXT,
         deleted_at TEXT,
@@ -325,6 +331,9 @@ TABLES = [
 # dt_* 平台契约表所需补充列（老库可能没有）
 DT_EXTRA = {
     'qt_defects': [('bug_no', 'TEXT DEFAULT ""')],
+    'qt_requirements': [('dev_plan', 'TEXT DEFAULT ""'), ('change_scope', 'TEXT DEFAULT ""')],
+    'qt_cases': [('design_method', 'TEXT DEFAULT ""'), ('design_status', 'TEXT DEFAULT "draft"'),
+                 ('demand_no', 'TEXT DEFAULT ""'), ('demand_id', 'INTEGER DEFAULT 0')],
     'dt_batches': [('round_id', 'INTEGER DEFAULT 0'), ('campaign_id', 'INTEGER DEFAULT 0'),
                    ('report_url', 'TEXT DEFAULT ""'), ('source', 'TEXT DEFAULT ""')],
     'dt_items': [('requirement_id', 'INTEGER DEFAULT 0'), ('demand_no', 'TEXT DEFAULT ""'),
@@ -1138,7 +1147,8 @@ def _set_demand_status(order_id, status, note):
     con = _demand_db()
     if con is None or not order_id:
         return False
-    rank = {'待评审': 0, '待方案': 1, '方案已定': 2, '交付中': 3, '待验收确认': 4, '验收通过': 5, '已发布': 6, '已关闭': 9}
+    rank = {'待评审': 0, '待方案': 1, '待测试方案': 2, '方案已定': 3, '交付中': 4,
+            '待验收确认': 5, '验收通过': 6, '已发布': 7, '已关闭': 9}
     try:
         row = con.execute('SELECT status FROM demand_order_orders WHERE id=?', (order_id,)).fetchone()
         allow_reopen = bool(row) and status == '交付中' and row['status'] == '待验收确认'

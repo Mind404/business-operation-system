@@ -208,13 +208,18 @@
   {% if demands %}
   <div class="vp-table-wrap" style="max-height:none">
     <table class="vp-table vp-version-demands">
-      <thead><tr><th style="width:120px">工单</th><th>需求标题 + 摘要</th><th style="width:150px">产品 / 来源</th><th style="width:58px">优先级</th><th style="width:130px">状态 / 资料</th><th style="width:90px">负责人</th><th style="width:116px">期望 / 承诺</th>{% if v['status'] == '规划中' and can_manage %}<th style="width:62px"></th>{% endif %}</tr></thead>
+      <thead><tr><th style="width:120px">工单</th><th>需求标题 + 摘要</th><th style="width:150px">产品 / 来源</th><th style="width:190px">实现方案 / 测试用例</th><th style="width:58px">优先级</th><th style="width:130px">状态 / 资料</th><th style="width:90px">负责人</th><th style="width:116px">期望 / 承诺</th>{% if v['status'] == '规划中' and can_manage %}<th style="width:62px"></th>{% endif %}</tr></thead>
       <tbody>
       {% for d in demands %}
         <tr>
           <td><a class="vp-code" href="{{ url_for('demand_order.detail', order_id=d['id'], return_to=request.full_path) }}" data-vp-return="1">{{ d['no'] or ('#' ~ d['id']) }}</a>{% if d.plan_state %}<div class="vp-muted" style="margin-top:3px">{{ d.plan_state }}</div>{% endif %}</td>
           <td><b>{{ d['title'] }}</b>{% if d['level'] %} <span class="vp-tag">{{ d['level'] }}</span>{% endif %}{% if d['description'] %}<div class="vp-pool-summary" title="{{ d['description'] }}">{{ d['description'] }}</div>{% endif %}</td>
           <td>{{ d['product_code'] or '-' }}<div class="vp-muted">{{ d['customer_name'] or d['source_ref'] or d['source'] or '-' }}</div></td>
+          <td>
+            {% if d.dev_plan %}<div class="vp-pool-summary" title="{{ d.dev_plan }}">方案：{{ d.dev_plan[:46] }}{% if d.dev_plan|length > 46 %}…{% endif %}</div>{% else %}<div class="vp-muted">方案：未同步</div>{% endif %}
+            <div class="vp-muted" style="margin-top:3px">用例 {{ d.test_case_count }} 条{% if d.test_case_locked %} · <span class="vp-ok">已锁定</span>{% endif %}</div>
+            <a class="vp-code" href="{{ url_for('demand_order.detail', order_id=d['id'], tab='test_design', return_to=request.full_path) }}" data-vp-return="1" style="font-size:11px">查看测试方案</a>
+          </td>
           <td>{{ d['priority'] or '-' }}</td>
           <td><span class="vp-tag {{ 't-done' if d['status'] in ORDER_DONE else '' }}">{{ d['status'] }}</span>{% if d['missing'] %}<div class="vp-missing" style="margin-top:3px">缺 {{ d['missing']|join('、') }}</div>{% else %}<div class="vp-ok" style="margin-top:3px">✓ 资料齐</div>{% endif %}</td>
           <td>{{ d['owner'] or d['scheme_owner'] or '-' }}</td>

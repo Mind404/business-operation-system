@@ -8,27 +8,32 @@
 """
 
 STATUS_NEW = '待评审'
+STATUS_TEST_PLAN = '待测试方案'
 STATUS_HOLD = '挂起'
 STATUS_CLOSED = '已关闭'
 
 # 需求工单状态：一条需求从进入到关闭，最多经过这几个节点。
 STATUS_FLOW = [
-    '待评审', '待方案', '方案已定', '交付中',
+    '待评审', '待方案', STATUS_TEST_PLAN, '方案已定', '交付中',
     '待验收确认', '验收通过', '已发布', STATUS_HOLD, '已关闭',
 ]
 
 # 仍在流程里的状态（不含关闭）；挂起也占一个位置，但不能继续推进。
-ACTIVE_STATUSES = ['待评审', '待方案', '方案已定', '交付中', '待验收确认', '验收通过', STATUS_HOLD]
+ACTIVE_STATUSES = ['待评审', '待方案', STATUS_TEST_PLAN, '方案已定', '交付中',
+                   '待验收确认', '验收通过', STATUS_HOLD]
 # 需求人已确认、可进入版本发布的状态
 CONFIRMED_STATUSES = ['验收通过', '已发布']
 # 版本规划可以纳入/已纳入的需求状态（方案已定后即可排版本）
 PLANNABLE_STATUSES = ['方案已定', '交付中', '待验收确认', '验收通过', '已发布']
 # 已交付完成，不再参与新版本
 DONE_STATUSES = ['已发布']
-OPEN_STATUSES = ['待评审', '待方案', '方案已定', '交付中', '待验收确认', '验收通过']
+OPEN_STATUSES = ['待评审', '待方案', STATUS_TEST_PLAN, '方案已定', '交付中',
+                  '待验收确认', '验收通过']
 
 # 方案锁定前的状态，统一留在需求池「待处理」，不提前进入版本候选。
-PRE_PLAN_STATUSES = ['待评审', '待方案']
+# 待测试方案：实现方案已锁定，但测试用例/测试方法还没由测试方案确认人锁定，
+# 版本规划不能提前纳入，避免把没测试方案的版本需求拉进版本。
+PRE_PLAN_STATUSES = ['待评审', '待方案', STATUS_TEST_PLAN]
 # 正常版本候选：方案已定
 PLANNING_READY_STATUSES = ['方案已定']
 NORMAL_PLANNABLE_STATUSES = list(PLANNING_READY_STATUSES)
@@ -70,9 +75,9 @@ CLOSE_SOURCE_LABELS = {
 STAGE_GROUPS = [
     {
         'key': 'pending', 'no': '01', 'name': '待处理', 'short': '评审 / 方案',
-        'statuses': ['待评审', '待方案'],
-        'desc': '需求刚进来，先完成评审，再补齐实现方案和验收标准。',
-        'next': '完成评审 · 指定方案 · 写清验收标准',
+        'statuses': ['待评审', '待方案', STATUS_TEST_PLAN],
+        'desc': '需求刚进来，先完成评审，再补齐实现方案、验收标准和测试方案。',
+        'next': '完成评审 · 指定方案 · 锁定测试方案',
     },
     {
         'key': 'scheme', 'no': '02', 'name': '方案已定', 'short': '等待排版本 / 已排版本',
@@ -126,6 +131,7 @@ WORKFLOW_VIEWS = [
     {'key': 'review_reject', 'label': '评审不做', 'hint': '评审结论为不做，已按评审驳回关闭'},
     {'key': 'reviewing', 'label': '正在评审', 'hint': '等待需求确认人给出做/不做结论'},
     {'key': 'scheme', 'label': '待制定方案', 'hint': '评审已通过，等待方案负责人写方案与验收标准'},
+    {'key': 'test_design', 'label': '待测试方案', 'hint': '方案已锁定，等待测试方案确认人编写并锁定测试用例'},
     {'key': 'version', 'label': '待排版本', 'hint': '方案已锁定，等待版本规划纳入版本'},
     {'key': 'developing', 'label': '正在开发', 'hint': '已进入交付，WBS 还有未完成任务'},
     {'key': 'testing', 'label': '正在测试', 'hint': '已转测或在部门测试执行中'},
@@ -141,6 +147,7 @@ WORKFLOW_VIEW_LABELS = {v['key']: v['label'] for v in WORKFLOW_VIEWS}
 STATUS_LABELS = {
     '待评审': '待评审',
     '待方案': '已立项',
+    STATUS_TEST_PLAN: '待测试方案',
     '方案已定': '待排版本',
     '交付中': '交付中',
     '待验收确认': '待确认',
@@ -153,6 +160,7 @@ STATUS_LABELS = {
 NEXT_STEP = {
     '待评审': {'label': '去评审', 'tab': 'overview', 'kind': 'primary'},
     '待方案': {'label': '写方案', 'tab': 'scheme', 'kind': 'primary'},
+    STATUS_TEST_PLAN: {'label': '做测试方案', 'tab': 'test_design', 'kind': 'primary'},
     '方案已定': {'label': '去排版本', 'tab': 'scheme', 'kind': 'primary'},
     '交付中': {'label': '查看交付', 'tab': 'records', 'kind': 'normal'},
     '待验收确认': {'label': '去闭环确认', 'tab': 'confirm', 'kind': 'primary'},
@@ -268,7 +276,8 @@ def plan_bucket_info(order, plan_record=None, version_status='', missing=None):
 
     # 方案锁定前：待过滤。
     if status in PRE_PLAN_STATUSES:
-        return {'bucket': '待过滤', 'reason': '待评审' if status == STATUS_NEW else '待立项',
+        reason = '待评审' if status == STATUS_NEW else ('待测试方案' if status == STATUS_TEST_PLAN else '待立项')
+        return {'bucket': '待过滤', 'reason': reason,
                 'history': False, 'excluded': False, 'status': status}
 
     # 方案已定：资料齐全才进规划池；缺资料退回待过滤并标明原因。

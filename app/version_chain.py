@@ -45,14 +45,33 @@ def _demand_db():
         return None
 
 
+def _ensure_cross_plugin_schema():
+    """版本页可能先于需求工单/部门测试被打开：先补齐本版新增列，避免老库 500。"""
+    try:
+        from plugins.demand_order import routes as demand_routes
+        demand_routes._ensure_tables()
+    except Exception:
+        pass
+    try:
+        from test_design import ensure as ensure_test_design
+        ensure_test_design()
+    except Exception:
+        pass
+
+
 def demands_of_version(version_no, product_code='', include_closed=False):
     """版本范围内的需求工单。默认排除“已关闭/评审不做”的需求。"""
+    _ensure_cross_plugin_schema()
     con = _demand_db()
     if con is None or not (version_no or '').strip():
         return []
     sql = ('SELECT id, no, title, description, acceptance, status, review_result, priority, '
            'demand_type, source, product_code, lead_group, dev_group, dev_owner, '
-           'version_no, version_product, expected_date, created_at '
+           'version_no, version_product, expected_date, created_at, '
+           '(SELECT s.dev_plan FROM demand_order_schemes s WHERE s.order_id=demand_order_orders.id '
+           ' AND s.is_current=1 ORDER BY s.id DESC LIMIT 1) AS dev_plan, '
+           '(SELECT s.change_scope FROM demand_order_schemes s WHERE s.order_id=demand_order_orders.id '
+           ' AND s.is_current=1 ORDER BY s.id DESC LIMIT 1) AS change_scope '
            'FROM demand_order_orders WHERE version_no=?')
     params = [version_no.strip()]
     if (product_code or '').strip():
@@ -265,25 +284,29 @@ def _ensure_requirements(cid, demands, operator):
             'module': module,
             'developer': d.get('dev_owner') or '',
             'acceptance': d.get('acceptance') or '',
+            'dev_plan': d.get('dev_plan') or '',
+            'change_scope': d.get('change_scope') or '',
             'demand_id': int(d.get('id') or 0),
         }
         if row:
             rid = row['id']
             Q.run('UPDATE %s SET title=?, description=?, priority=?, req_type=?, source=?, system_type=?, '
-                  'module=?, developer=?, acceptance=?, demand_id=?, updated_at=? WHERE id=?'
+                  'module=?, developer=?, acceptance=?, dev_plan=?, change_scope=?, demand_id=?, updated_at=? WHERE id=?'
                   % Q.t('qt_requirements'),
                   (values['title'], values['description'], values['priority'], values['req_type'],
                    values['source'], values['system_type'], values['module'], values['developer'],
-                   values['acceptance'], values['demand_id'], _now(), rid))
+                   values['acceptance'], values['dev_plan'], values['change_scope'],
+                   values['demand_id'], _now(), rid))
         else:
             code = demand_no
             rid = Q.run('INSERT INTO %s(campaign_id, code, title, description, priority, req_type, source, '
-                        'system_type, module, developer, tester, acceptance, demand_no, demand_id, created_at, updated_at) '
-                        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % Q.t('qt_requirements'),
+                        'system_type, module, developer, tester, acceptance, dev_plan, change_scope, demand_no, '
+                        'demand_id, created_at, updated_at) '
+                        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % Q.t('qt_requirements'),
                         (cid, code, values['title'], values['description'], values['priority'],
                          values['req_type'], values['source'], values['system_type'], values['module'],
-                         values['developer'], '', values['acceptance'], demand_no, values['demand_id'],
-                         _now(), _now()))
+                         values['developer'], '', values['acceptance'], values['dev_plan'],
+                         values['change_scope'], demand_no, values['demand_id'], _now(), _now()))
         ids.append(int(rid))
     return ids
 
@@ -369,6 +392,14 @@ def create_version_transfer(version_no, product_code, operator, confirm=False):
     req_ids = _ensure_requirements(campaign['id'], snap['demands'], operator)
     if not req_ids:
         raise ValueError('没有把任何需求带入部门测试')
+    # 需求工单测试方案里录入的用例，转测时复制成该版本测试任务的快照。
+    # 这是跨插件同步而不是二次录入：部门测试直接拿到同一批用例。
+    try:
+        from test_design import copy_to_campaign
+        for demand, req_id in zip(snap['demands'], req_ids):
+            copy_to_campaign(demand, campaign['id'], req_id, operator)
+    except Exception as exc:
+        raise ValueError('测试用例同步到部门测试失败：%s' % exc)
     bundle, created_bundle = _ensure_bundle(campaign['id'], rid_row['id'], version_no, operator)
     merged = _ensure_transfer(rid_row['id'], req_ids, bundle['id'], version_no, operator)
     _bind_round_requirements(rid_row['id'], merged)

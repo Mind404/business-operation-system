@@ -67,7 +67,7 @@ ORDER_PLANNABLE = list(PLANNABLE_STATUSES)
 ORDER_NORMAL = list(NORMAL_PLANNABLE_STATUSES)
 ORDER_RISK = list(RISK_PLANNABLE_STATUSES)
 # v17 需求状态已收口；老池子里的「开发中/构建/转测/入库」统一回到「交付中」。
-V17_ORDER_STATUSES = {'待评审', '待优先级确认', '待方案', '方案已定', '交付中',
+V17_ORDER_STATUSES = {'待评审', '待优先级确认', '待方案', '待测试方案', '方案已定', '交付中',
                       '待验收确认', '验收通过', '已发布', '已关闭'}
 
 
@@ -1106,6 +1106,18 @@ def version_detail(no):
             flash('已保存', 'success')
         return redirect(url_for('version_plan.version_detail', no=no, product=product))
     demands = _orders_of_version(no, product)
+    try:
+        import test_design
+        for d in demands:
+            summary = test_design.summary_for(d)
+            d['dev_plan'] = summary.get('dev_plan') or ''
+            d['test_case_count'] = summary.get('case_count') or 0
+            d['test_case_locked'] = summary.get('locked')
+    except Exception:
+        for d in demands:
+            d.setdefault('dev_plan', '')
+            d.setdefault('test_case_count', 0)
+            d.setdefault('test_case_locked', False)
     for d in demands:
         d['missing'] = _demand_gate(d)
         d['plan_state'] = plan_bucket_info(d, version_status=v['status'],

@@ -43,6 +43,7 @@
 .do-pill.p-中{background:#eff6ff;color:#1d4ed8;}
 .do-pill.p-低{background:#f1f5f9;color:#64748b;}
 .do-pill.s-待评审{background:#fff7ed;color:#c2410c;}
+.do-pill.s-待测试方案{background:#eff6ff;color:#1d4ed8;}
 .do-pill.s-待方案锁定{background:#fef9c3;color:#a16207;}
 .do-pill.s-方案已锁定{background:#ecfdf5;color:#047857;}
 .do-pill.s-任务分解中{background:#e0f2fe;color:#0369a1;}
@@ -315,4 +316,27 @@
 .loop-action-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;}
 .loop-urge-log{margin-top:14px;padding-top:12px;border-top:1px dashed #e2e8f0;}
 @media (max-width:900px){.loop-checks,.loop-meta,.loop-meta.compact{grid-template-columns:1fr;}.loop-source-head{flex-direction:column;}.loop-urge-input{width:120px;}}
+
+/* v17.8.8.0 测试方案 */
+.do-tab-count{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;margin-left:4px;border-radius:9px;background:#e0e7ff;color:#3730a3;font-size:10px;font-weight:700;}
+.do-flow-note{margin:0 0 12px;padding:9px 12px;border:1px solid #dbeafe;background:#f8fbff;border-radius:8px;color:#475569;font-size:12.5px;line-height:1.65;}
+.do-flow-note b{display:block;color:#1e3a8a;font-size:12px;margin-bottom:2px;}
+.do-test-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:0 0 14px;}
+.do-test-kpi{padding:11px 13px;border:1px solid #e8edf5;border-radius:10px;background:#fbfcff;}
+.do-test-kpi b{display:block;font-size:20px;color:#0f172a;line-height:1.15;}
+.do-test-kpi span{display:block;margin-top:3px;color:#64748b;font-size:11.5px;}
+.do-case-table{width:100%;border-collapse:collapse;font-size:12.5px;}
+.do-case-table th{text-align:left;color:#64748b;font-weight:600;font-size:11.5px;padding:8px;border-bottom:1px solid #eef2f7;white-space:nowrap;}
+.do-case-table td{padding:10px 8px;border-bottom:1px solid #f1f5f9;vertical-align:top;}
+.do-case-table tr:hover td{background:#fbfcff;}
+.do-case-title{font-weight:600;color:#0f172a;line-height:1.45;}
+.do-case-sub{margin-top:3px;color:#64748b;font-size:11.5px;line-height:1.45;}
+.do-case-status{display:inline-block;padding:2px 7px;border-radius:6px;font-size:11px;background:#f1f5f9;color:#64748b;white-space:nowrap;}
+.do-case-status.locked{background:#ecfdf5;color:#047857;}
+.do-case-table details summary{cursor:pointer;color:#3730a3;font-size:11.5px;white-space:nowrap;}
+.do-pre{margin:6px 0 0;padding:8px 10px;background:#f8fafc;border:1px solid #eef2f7;border-radius:6px;font-size:11.5px;line-height:1.6;color:#334155;white-space:pre-wrap;word-break:break-word;max-width:420px;}
+.do-case-actions{display:flex;gap:6px;flex-wrap:wrap;}
+.do-case-form{background:#fbfcff;border:1px solid #dbeafe;border-radius:10px;padding:14px;}
+.do-case-form .do-grid{grid-template-columns:repeat(3,1fr);}
+@media (max-width:900px){.do-test-kpis{grid-template-columns:repeat(2,1fr);}.do-case-form .do-grid{grid-template-columns:1fr;}}
 </style>

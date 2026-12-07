@@ -42,10 +42,11 @@ from plugin_system import create_plugin_table, get_db, get_plugin_db, log_operat
 from demand_status import (ACTIVE_STATUSES, CLOSE_SOURCE_LABELS, CLOSE_SOURCE_LOOP, CLOSE_SOURCE_MANUAL, STATUS_LABELS,
                            CLOSE_SOURCE_REVIEW, LEGACY_STATUS_MAP, NEXT_STEP, STAGE_BY_STATUS,
                            STAGE_CLOSED, STAGE_GROUPS, STATUS_CLOSED, STATUS_FLOW, STATUS_HOLD,
-                           STATUS_NEW, WORKFLOW_VIEWS, WORKFLOW_VIEW_KEYS,
+                           STATUS_NEW, STATUS_TEST_PLAN, WORKFLOW_VIEWS, WORKFLOW_VIEW_KEYS,
                            PLAN_BUCKETS, PLAN_BUCKET_HINTS, PLAN_BUCKET_TAG, PLAN_EXCLUDED,
                            missing_plan_fields, plan_bucket_info)
 
+import test_design
 from plugins.base import make_blueprint
 
 blueprint = make_blueprint('demand_order', __name__, url_prefix='/demand_orders')
@@ -68,6 +69,11 @@ LEVELS = [('L1', 'L1 模块内', '资源组自决议'),
           ('L2', 'L2 团队内', '项目组自决议'),
           ('L3', 'L3 项目组', '组织专项会议')]
 LEVEL_MAP = {k: (label, decider) for k, label, decider in LEVELS}
+
+# 测试方案：用例类型/环境/优先级。与部门测试的用例库口径保持一致，避免转测后二次翻译。
+TEST_CASE_PRIORITIES = ['高', '中', '低']
+TEST_CASE_TYPES = ['功能', '接口', '异常', '边界', '性能', '安全', '回归', '兼容性']
+TEST_ENVS = ['实验室', '模拟环境', '现网', '客户环境', '其他']
 
 # 状态机：流程图上的节点名，一步都不多；共享契约见 app/demand_status.py
 # v16.0.6.0 顺序修订：评审出正式单 → 优先级最终确认 → 方案锁定 → 任务分解（落 WBS）
@@ -118,6 +124,11 @@ DDL = [
         scheme_owner TEXT DEFAULT '',
         scheme_participants TEXT DEFAULT '',
         scheme_output_date TEXT DEFAULT '',
+        test_plan_owner TEXT DEFAULT '',
+        test_plan_participants TEXT DEFAULT '',
+        test_plan_output_date TEXT DEFAULT '',
+        test_plan_locked_by TEXT DEFAULT '',
+        test_plan_locked_at TEXT DEFAULT '',
         lead_group TEXT DEFAULT '',
         dev_group TEXT DEFAULT '',
         dev_owner TEXT DEFAULT '',
@@ -176,6 +187,11 @@ DDL = [
         test_date TEXT DEFAULT '',
         test_scope TEXT DEFAULT '',
         test_plan_note TEXT DEFAULT '',
+        test_plan_owner TEXT DEFAULT '',
+        test_plan_participants TEXT DEFAULT '',
+        test_plan_output_date TEXT DEFAULT '',
+        test_plan_locked_by TEXT DEFAULT '',
+        test_plan_locked_at TEXT DEFAULT '',
         note TEXT DEFAULT '',
         is_current INTEGER DEFAULT 1,
         locked_by TEXT DEFAULT '',
@@ -262,6 +278,11 @@ _NEW_COLUMNS = {
                ('scheme_owner', "TEXT DEFAULT ''"),
                ('scheme_participants', "TEXT DEFAULT ''"),
                ('scheme_output_date', "TEXT DEFAULT ''"),
+               ('test_plan_owner', "TEXT DEFAULT ''"),
+               ('test_plan_participants', "TEXT DEFAULT ''"),
+               ('test_plan_output_date', "TEXT DEFAULT ''"),
+               ('test_plan_locked_by', "TEXT DEFAULT ''"),
+               ('test_plan_locked_at', "TEXT DEFAULT ''"),
                ('priority_confirmed_by', "TEXT DEFAULT ''"),
                ('priority_confirmed_at', "TEXT DEFAULT ''"),
                ('priority_note', "TEXT DEFAULT ''"),
@@ -283,7 +304,12 @@ _NEW_COLUMNS = {
                ('dev_start_note', "TEXT DEFAULT ''"),
                ('ready_test_note', "TEXT DEFAULT ''")],
     L_SCHEMES: [('test_scope', "TEXT DEFAULT ''"),
-                ('test_plan_note', "TEXT DEFAULT ''")],
+                ('test_plan_note', "TEXT DEFAULT ''"),
+                ('test_plan_owner', "TEXT DEFAULT ''"),
+                ('test_plan_participants', "TEXT DEFAULT ''"),
+                ('test_plan_output_date', "TEXT DEFAULT ''"),
+                ('test_plan_locked_by', "TEXT DEFAULT ''"),
+                ('test_plan_locked_at', "TEXT DEFAULT ''")],
     L_TRANSFERS: [('superseded', 'INTEGER DEFAULT 0')],
 }
 
@@ -490,6 +516,8 @@ def _demand_table_view(row, product_names=None):
         response_main, response_sub, response_kind = '已响应', ('%s %s · %s' % (vp, row['version_no'], status_label)).strip(), 'yes'
     elif status in ('交付中', '待验收确认'):
         response_main, response_sub, response_kind = '版本缺失', '需补版本后继续', 'no'
+    elif status == STATUS_TEST_PLAN:
+        response_main, response_sub, response_kind = '待响应', '待锁定测试方案', 'wait'
     elif status == '方案已定':
         response_main, response_sub, response_kind = '待响应', '待版本规划排期', 'wait'
     elif status == '待方案':
@@ -581,9 +609,11 @@ def _can_view(row):
     me = _me()
     keys = row.keys() if hasattr(row, 'keys') else ()
     if any(_same_user(me, row[k]) for k in ('created_by', 'confirmer', 'owner', 'scheme_owner',
-                                             'dev_owner', 'proposer') if k in keys):
+                                             'dev_owner', 'proposer', 'test_plan_owner') if k in keys):
         return True
     if _in_people(me, row['scheme_participants'] if 'scheme_participants' in keys else ''):
+        return True
+    if _in_people(me, row['test_plan_participants'] if 'test_plan_participants' in keys else ''):
         return True
     product_code = (row['product_code'] or '').strip()
     if not product_code:
@@ -628,7 +658,7 @@ def _can_basic_edit(row):
         return False
     if _is_admin():
         return True
-    return row['status'] in (STATUS_NEW, '待方案', '方案已定')
+    return row['status'] in (STATUS_NEW, '待方案', STATUS_TEST_PLAN, '方案已定')
 
 
 def _in_people(me, text):
@@ -659,9 +689,26 @@ def _can_scheme_edit(row):
         return False
     if _is_admin():
         return True
-    if row['status'] not in ('待方案', '方案已定'):
+    if row['status'] != '待方案':
         return False
     return _can_scheme_role(row)
+
+
+def _can_test_design_role(row):
+    """测试方案确认人身份权限（不含状态判断）。"""
+    me = _me()
+    return bool(_same_user(me, row['test_plan_owner']) or _in_people(me, row['test_plan_participants']))
+
+
+def _can_test_design_edit(row):
+    """测试方案只在「待测试方案」阶段，由测试方案确认人/参与人或管理员编写。"""
+    if row['status'] == STATUS_CLOSED:
+        return False
+    if _is_admin():
+        return True
+    if row['status'] != STATUS_TEST_PLAN:
+        return False
+    return _can_test_design_role(row)
 
 
 def _business_assignee(row):
@@ -670,7 +717,10 @@ def _business_assignee(row):
     status = row['status'] or ''
     if status == STATUS_NEW:
         return _same_user(me, (row['confirmer'] or row['owner'] or '').strip())
-    if status in ('待方案', '方案已定'):
+    if status in ('待方案', STATUS_TEST_PLAN, '方案已定'):
+        if status == STATUS_TEST_PLAN:
+            return bool(_same_user(me, row['test_plan_owner'])
+                        or _in_people(me, row['test_plan_participants']))
         return bool(_same_user(me, row['scheme_owner']) or _in_people(me, row['scheme_participants']))
     if status in ('待验收确认', '验收通过'):
         return any(_same_user(me, row[k]) for k in ('proposer', 'confirmer', 'owner') if k in row.keys())
@@ -701,8 +751,10 @@ def _todo_action_for(row):
             action = '评审'
         elif _can_transfer(row) and (not admin or assigned):
             action = '转交需求确认人'
-    elif status in ('待方案', '方案已定'):
+    elif status in ('待方案',):
         action = '写方案与验收标准' if _can_scheme_edit(row) and (not admin or assigned) else ''
+    elif status == STATUS_TEST_PLAN:
+        action = '编写并锁定测试方案' if _can_test_design_edit(row) and (not admin or assigned) else ''
     elif status == '待验收确认':
         action = '需求闭环确认' if _can_loop_confirm(row) and (not admin or assigned) else ''
     elif status == '验收通过' and not (row['version_no'] or '').strip():
@@ -895,7 +947,10 @@ def _timeline(order_id):
 
 
 def _form(name, default=''):
-    return (request.form.get(name) or default).strip()
+    value = request.form.get(name)
+    if value is None:
+        value = default
+    return (value or '').strip()
 
 
 def _int(name, default=0):
@@ -1707,6 +1762,13 @@ def _workflow_node(row, maps):
                 'owner': scheme_person or '未指定',
                 'role': '方案负责人' if scheme_person else '方案负责人未指定',
                 'action': '写方案与验收标准'}
+
+    if status == STATUS_TEST_PLAN:
+        person = first(row['test_plan_owner'], row['scheme_owner'])
+        return {'key': 'test_design', 'label': '待测试方案',
+                'owner': person or '未指定',
+                'role': '测试方案确认人' if row['test_plan_owner'] else '测试方案确认人未指定',
+                'action': '编写测试用例与测试方法并锁定'}
 
     if status == '方案已定':
         return {'key': 'version', 'label': '待排版本',
@@ -2585,7 +2647,7 @@ def detail(order_id):
         abort(403)
     _ensure_legacy_steps(row)
     default_tab = {
-        '待评审': 'overview', '待方案': 'scheme', '方案已定': 'scheme',
+        '待评审': 'overview', '待方案': 'scheme', STATUS_TEST_PLAN: 'test_design', '方案已定': 'scheme',
         '交付中': 'confirm', '待验收确认': 'confirm', '验收通过': 'confirm',
         '已发布': 'records', STATUS_HOLD: 'overview', STATUS_CLOSED: 'overview',
     }.get(row['status'], 'overview')
@@ -2596,7 +2658,7 @@ def detail(order_id):
                       and (_is_admin() or _same_user(me, row['proposer'])))
     if tab in ('dev', 'build', 'delivery'):
         tab = 'confirm'
-    if tab not in ('overview', 'scheme', 'confirm', 'records'):
+    if tab not in ('overview', 'scheme', 'test_design', 'confirm', 'records'):
         tab = default_tab
     scheme = _current_scheme(order_id)
     pending = _pending_step(order_id)
@@ -2608,6 +2670,11 @@ def detail(order_id):
     can_edit_basic = _can_basic_edit(row)
     scheme_role_ok = _can_scheme_role(row)
     scheme_editable = _can_scheme_edit(row)
+    test_design_editable = _can_test_design_edit(row)
+    test_cases = test_design.cases_for(dict(row))
+    test_summary = test_design.summary_for(dict(row))
+    edit_case_id = int(request.args.get('edit_case') or 0) if test_design_editable else 0
+    edit_case = next((c for c in test_cases if int(c['id']) == edit_case_id), None)
     can_review = _can_review(row)
     confirmer_raw = (row['confirmer'] or '').strip()
     effective_confirmer = confirmer_raw or (row['owner'] or '').strip()
@@ -2638,6 +2705,12 @@ def detail(order_id):
                            can_scheme_edit=scheme_editable,
                            scheme_status_locked=bool(scheme_role_ok and not scheme_editable),
                            scheme_files=_scheme_files(order_id),
+                           can_test_design_edit=test_design_editable,
+                           test_design_role_ok=_can_test_design_role(row),
+                           test_cases=test_cases, test_summary=test_summary,
+                           edit_case=edit_case, edit_case_id=edit_case_id,
+                           test_case_types=TEST_CASE_TYPES, test_envs=TEST_ENVS,
+                           test_priorities=TEST_CASE_PRIORITIES,
                            confirmer_logs=[t for t in timeline if t['action'] == '转交需求确认人'],
                            next_action=NEXT_ACTION.get(row['status']), ADVANCE=ADVANCE,
                            LEVELS=LEVELS, LEVEL_MAP=LEVEL_MAP, PRIORITIES=PRIORITIES,
@@ -2689,7 +2762,7 @@ def edit(order_id):
     if section == 'basic' and not _product_valid(_form('product_code')):
         flash('产品必须从版本规划的产品档案中选择；如档案里没有，请先在版本规划新增产品', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='overview'))
-    if section == 'basic' and row['status'] not in (STATUS_NEW, '待方案', '方案已定') \
+    if section == 'basic' and row['status'] not in (STATUS_NEW, '待方案', STATUS_TEST_PLAN, '方案已定') \
             and not _is_admin():
         flash('工单已进入「%s」，基本信息只有管理员能改' % row['status'], 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id))
@@ -2712,6 +2785,13 @@ def edit(order_id):
         _tl(order_id, '修改', '；'.join(changed[:4]) + ('…' if len(changed) > 4 else ''))
     log_operation('demand_order', 'edit', '工单 #%s 修改 %s 区 %d 项' % (order_id, section, len(changed)),
                   operator=_my_name())
+    # 已进入测试方案的需求，需求信息变更要回写到部门测试公共资产库，保持同一份数据。
+    try:
+        updated = dict(_get(order_id))
+        if test_design.requirement_for(updated):
+            test_design.sync_demand_requirement(updated)
+    except Exception:
+        pass
     flash('已保存', 'success')
     tab = {'basic': 'overview', 'owner': 'overview', 'dev': 'dev'}.get(section, 'overview')
     return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
@@ -2906,7 +2986,7 @@ def scheme_upload(order_id):
     _ensure_tables()
     row = _get(order_id)
     if not _can_scheme_edit(row):
-        flash('当前工单状态或账号权限不允许上传方案附件（仅待方案/方案已定阶段，方案负责人/参与人可写）', 'error')
+        flash('当前工单状态或账号权限不允许上传方案附件（仅待方案阶段，方案负责人/参与人可写）', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
     field = _form('field')
     if field not in SCHEME_FILE_FIELDS:
@@ -2970,7 +3050,7 @@ def scheme_file_delete(order_id, file_id):
     _ensure_tables()
     row = _get(order_id)
     if not _can_scheme_edit(row):
-        flash('当前工单状态或账号权限不允许删除方案附件（仅待方案/方案已定阶段，方案负责人/参与人可写）', 'error')
+        flash('当前工单状态或账号权限不允许删除方案附件（仅待方案阶段，方案负责人/参与人可写）', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
     db = get_db()
     f = db.execute('SELECT * FROM %s WHERE id=? AND order_id=?' % _t(L_FILES), (file_id, order_id)).fetchone()
@@ -2989,7 +3069,7 @@ def scheme_file_delete(order_id, file_id):
     return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
 
 
-# ---------------------------------------------------------------- 方案锁定
+# ---------------------------------------------------------------- 方案锁定 + 指派测试方案确认人
 @blueprint.route('/<int:order_id>/scheme', methods=['POST'])
 def scheme(order_id):
     _ensure_tables()
@@ -2998,14 +3078,23 @@ def scheme(order_id):
     if not _can_scheme_edit(row):
         flash('只有方案负责人、参与人或管理员可以修改方案', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
-    if row['status'] not in ('待方案', '方案已定', STATUS_CLOSED) and not _is_admin():
+    if row['status'] not in ('待方案', STATUS_TEST_PLAN, '方案已定', STATUS_CLOSED) and not _is_admin():
         flash('当前状态「%s」不能修改方案' % row['status'], 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+    if not _is_admin() and row['status'] != '待方案':
+        flash('方案已锁定；如需修改请由管理员在测试方案锁定前处理', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+    if _form('lock') and row['status'] != '待方案':
+        flash('当前工单已进入「%s」，不能重复锁定方案' % row['status'], 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
     level = _form('level')
     if level and level not in LEVEL_MAP:
         flash('方案等级只能是 L1/L2/L3', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
     lock = _form('lock') == '1'
+    test_plan_owner = _known_username(_form('test_plan_owner'))
+    test_plan_participants = _form('test_plan_participants')
+    test_plan_output_date = _form('test_plan_output_date')
     if lock and not (row['product_code'] or '').strip():
         flash('锁定方案前必须指定产品；请先在「基本信息」里补产品，否则版本候选永远看不到这条需求', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
@@ -3018,12 +3107,20 @@ def scheme(order_id):
     if lock and not _form('self_test_points'):
         flash('锁定方案前必须填写开发自测点', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
-    if lock and not _form('qa_test_points'):
-        flash('锁定方案前必须填写测试要点', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
     if lock and not (_form('acceptance') or row['acceptance'] or '').strip():
         flash('锁定方案前必须写清验收标准（需求人按这个标准确认）', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+    if lock and not _form('test_plan_owner'):
+        flash('锁定方案前必须指定「测试方案确认人」，由其继续编写测试用例和测试方法', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+    if lock and not test_plan_owner:
+        flash('测试方案确认人不在人员档案中，请从下拉名单选择', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+    if lock and test_plan_owner:
+        forbidden = [row['scheme_owner'], row['proposer'], row['created_by']]
+        if any(_same_user(test_plan_owner, x) for x in forbidden if (x or '').strip()):
+            flash('测试方案确认人不能是方案制定人、需求提出人或登记人，请选择独立的确认人', 'error')
+            return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
     scheme_gate = ''
     if lock:
         allowed, reason, scheme_gate, _ = _wf_gate('demand_order.scheme.lock', row, 'demand_order.review.passed')
@@ -3041,45 +3138,162 @@ def scheme(order_id):
     data = (level, LEVEL_MAP.get(level, ('', ''))[1],
             _form('dev_plan'), _form('change_scope'), _form('self_test_points'), _form('qa_test_points'),
             plan_date, _form('dev_done_date'), _form('test_date'),
-            scope, _form('test_plan_note'), _form('note'))
+            scope, _form('test_plan_note'), test_plan_owner, test_plan_participants,
+            test_plan_output_date, _form('note'))
     if old and not lock:
         db.execute('UPDATE %s SET level=?, decider=?, dev_plan=?, change_scope=?, self_test_points=?, '
                    'qa_test_points=?, scheme_output_date=?, dev_done_date=?, test_date=?, test_scope=?, '
-                   'test_plan_note=?, note=? WHERE id=?'
-                   % _t(L_SCHEMES), data + (old['id'],))
+                   'test_plan_note=?, test_plan_owner=?, test_plan_participants=?, test_plan_output_date=?, '
+                   'note=? WHERE id=?' % _t(L_SCHEMES), data + (old['id'],))
     else:
         if lock:
             db.execute('UPDATE %s SET is_current=0 WHERE order_id=?' % _t(L_SCHEMES), (order_id,))
         db.execute('INSERT INTO %s (order_id, level, decider, dev_plan, change_scope, self_test_points, '
                    'qa_test_points, scheme_output_date, dev_done_date, test_date, test_scope, test_plan_note, '
-                   'note, is_current, locked_by, locked_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)' % _t(L_SCHEMES),
+                   'test_plan_owner, test_plan_participants, test_plan_output_date, note, is_current, '
+                   'locked_by, locked_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)' % _t(L_SCHEMES),
                    (order_id,) + data + ((_my_name(), _now()) if lock else ('', '')))
     if lock:
-        db.execute('UPDATE %s SET status=?, level=?, level_source=?, acceptance=?, updated_at=? WHERE id=?' % _t(L_ORDERS),
-                   ('方案已定', level, '方案锁定', _form('acceptance', row['acceptance']), _now(), order_id))
+        db.execute('UPDATE %s SET status=?, level=?, level_source=?, acceptance=?, test_plan_owner=?, '
+                   'test_plan_participants=?, test_plan_output_date=?, updated_at=? WHERE id=?' % _t(L_ORDERS),
+                   (STATUS_TEST_PLAN, level, '方案锁定', _form('acceptance', row['acceptance']),
+                    test_plan_owner, test_plan_participants, test_plan_output_date, _now(), order_id))
     else:
-        db.execute('UPDATE %s SET level=?, level_source=?, acceptance=?, updated_at=? WHERE id=?' % _t(L_ORDERS),
-                   (level or row['level'], '方案锁定', _form('acceptance', row['acceptance']), _now(), order_id))
+        reopen = row['status'] == '方案已定'
+        extra = ', status=?, test_plan_locked_by=?, test_plan_locked_at=?' if reopen else ''
+        params = (level or row['level'], '方案锁定', _form('acceptance', row['acceptance']),
+                  test_plan_owner or row['test_plan_owner'], test_plan_participants,
+                  test_plan_output_date, _now(), order_id)
+        if reopen:
+            params = params[:-1] + (STATUS_TEST_PLAN, '', '', order_id)
+        db.execute('UPDATE %s SET level=?, level_source=?, acceptance=?, test_plan_owner=?, '
+                   'test_plan_participants=?, test_plan_output_date=?, updated_at=?%s WHERE id=?' % (_t(L_ORDERS), extra),
+                   params)
+        if reopen:
+            flash('方案内容已修改，测试方案已退回「待测试方案」，请测试方案确认人复核用例后重新锁定', 'warning')
     db.commit()
+    locked_row = dict(row)
+    locked_row.update({'test_plan_owner': test_plan_owner, 'test_plan_participants': test_plan_participants,
+                       'test_plan_output_date': test_plan_output_date,
+                       'acceptance': _form('acceptance', row['acceptance'])})
+    try:
+        test_design.sync_demand_requirement(locked_row, {
+            'dev_plan': _form('dev_plan'), 'change_scope': _form('change_scope'),
+            'qa_test_points': _form('qa_test_points')})
+    except Exception as exc:
+        flash('方案已保存，但测试资产库同步失败：%s；请稍后重新保存或联系管理员' % exc, 'warning')
     if lock:
-        _tl(order_id, '方案锁定', '%s（%s），决策体：%s；测试范围：%s；自测点 %d 条、质量测试点 %d 条%s'
+        _tl(order_id, '方案锁定并指派测试方案确认人',
+            '%s（%s），决策体：%s；测试范围：%s；自测点 %d 条；测试方案确认人 %s%s'
             % (LEVEL_MAP[level][0], level, LEVEL_MAP[level][1], scope.replace(',', ' / '),
                len([x for x in _form('self_test_points').splitlines() if x.strip()]),
-               len([x for x in _form('qa_test_points').splitlines() if x.strip()]),
-               '；系统管理员代写方案' if admin_override else ''))
-        log_operation('demand_order', 'lock', '工单 %s 方案锁定 %s%s'
-                      % (row['no'] or order_id, level, '（管理员代写）' if admin_override else ''),
+               _display_name(test_plan_owner) or test_plan_owner,
+               ('；系统管理员代写方案' if admin_override else '')))
+        log_operation('demand_order', 'lock', '工单 %s 方案锁定 %s，测试方案确认人 %s%s'
+                      % (row['no'] or order_id, level, test_plan_owner,
+                         '（管理员代写）' if admin_override else ''),
                       operator=_my_name())
         _wf_gate_consume(scheme_gate, True, '方案锁定 %s' % level)
         _wf('demand_order.scheme.locked', business_key=row['no'] or 'D%d' % order_id, title=row['title'],
             record_id=order_id, context={'no': row['no'], 'level': level, 'locked_by': _my_name(),
-                                         'priority': row['priority']})
-        flash('方案已锁定为 %s' % LEVEL_MAP[level][0], 'success')
+                                         'priority': row['priority'], 'test_plan_owner': test_plan_owner})
+        flash('方案已锁定为 %s，已指派 %s 继续编写并锁定测试方案'
+              % (LEVEL_MAP[level][0], _display_name(test_plan_owner) or test_plan_owner), 'success')
     else:
         _tl(order_id, '修改方案', '方案内容更新（未锁定）%s'
             % ('；系统管理员代写方案' if admin_override else ''))
         flash('方案已保存（未锁定）', 'success')
     return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+
+
+# ---------------------------------------------------------------- 测试方案（用例与测试方法）
+@blueprint.route('/<int:order_id>/test-design/cases', methods=['POST'])
+def test_case_save(order_id):
+    _ensure_tables()
+    row = _get(order_id)
+    if row['status'] != STATUS_TEST_PLAN:
+        flash('只有「待测试方案」阶段可以编写测试用例', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    if not _can_test_design_edit(row):
+        flash('只有测试方案确认人/参与人或管理员可以编写测试用例', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    case_id = int(_form('case_id') or 0)
+    try:
+        saved_id = test_design.save_case(dict(row), request.form, actor=_my_name(), case_id=case_id)
+    except ValueError as exc:
+        flash(str(exc), 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
+                                edit_case=case_id or None))
+    _tl(order_id, '保存测试用例' if case_id else '新增测试用例', '用例 #%s：%s' % (saved_id, _form('title')))
+    log_operation('demand_order', 'test_case_save',
+                  '需求 #%s %s测试用例 #%s' % (order_id, '更新' if case_id else '新增', saved_id),
+                  operator=_my_name())
+    flash('测试用例已保存', 'success')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+
+
+@blueprint.route('/<int:order_id>/test-design/cases/<int:case_id>/delete', methods=['POST'])
+def test_case_delete(order_id, case_id):
+    _ensure_tables()
+    row = _get(order_id)
+    if row['status'] != STATUS_TEST_PLAN:
+        flash('只有「待测试方案」阶段可以删除测试用例', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    if not _can_test_design_edit(row):
+        flash('只有测试方案确认人/参与人或管理员可以删除测试用例', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    try:
+        test_design.delete_case(dict(row), case_id)
+    except ValueError as exc:
+        flash(str(exc), 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    _tl(order_id, '删除测试用例', '用例 #%s' % case_id)
+    flash('测试用例已删除', 'success')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+
+
+@blueprint.route('/<int:order_id>/test-design/lock', methods=['POST'])
+def test_design_lock(order_id):
+    _ensure_tables()
+    row = _get(order_id)
+    if row['status'] != STATUS_TEST_PLAN:
+        flash('只有「待测试方案」阶段可以锁定测试方案，当前：%s' % row['status'], 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    if not _can_test_design_edit(row):
+        flash('只有测试方案确认人/参与人或管理员可以锁定测试方案', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    cases = test_design.cases_for(dict(row))
+    if not cases:
+        flash('锁定前至少需要 1 条测试用例；请先按需求和变更点补充用例', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    bad = [c for c in cases if not (c.get('title') or '').strip()
+           or not (c.get('steps') or '').strip() or not (c.get('expected') or '').strip()]
+    if bad:
+        flash('有 %d 条用例缺少标题/步骤/预期结果，请补齐后再锁定' % len(bad), 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    no_method = [c for c in cases if not (c.get('design_method') or '').strip()]
+    if no_method:
+        flash('有 %d 条用例缺少测试方法，请补齐后再锁定' % len(no_method), 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    locked = test_design.lock_cases(dict(row))
+    if not locked:
+        flash('没有可锁定的测试用例', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    db = get_db()
+    db.execute('UPDATE %s SET status=?, test_plan_locked_by=?, test_plan_locked_at=?, updated_at=? WHERE id=?'
+               % _t(L_ORDERS), ('方案已定', _my_name(), _now(), _now(), order_id))
+    db.execute('UPDATE %s SET test_plan_locked_by=?, test_plan_locked_at=? WHERE order_id=? AND is_current=1'
+               % _t(L_SCHEMES), (_my_name(), _now(), order_id))
+    db.commit()
+    _tl(order_id, '测试方案锁定', '共 %d 条测试用例；锁定人 %s' % (locked, _my_name()))
+    log_operation('demand_order', 'test_design_lock',
+                  '工单 %s 测试方案锁定，用例 %d 条' % (row['no'] or order_id, locked),
+                  operator=_my_name())
+    _wf('demand_order.test_plan.locked', business_key=row['no'] or 'D%d' % order_id, title=row['title'],
+        record_id=order_id, context={'no': row['no'], 'locked_by': _my_name(), 'case_count': locked,
+                                     'test_plan_owner': row['test_plan_owner']})
+    flash('测试方案已锁定（%d 条用例），需求已进入版本规划候选' % locked, 'success')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
 
 
 # ---------------------------------------------------------------- 状态推进
@@ -3794,7 +4008,8 @@ def my_todos(db, username):
             'url': '/demand_orders/%d?tab=%s' % (
                 r['id'],
                 'overview' if status == STATUS_NEW else
-                ('scheme' if status in ('待方案', '方案已定') else 'confirm')),
+                ('scheme' if status in ('待方案', '方案已定') else
+                 ('test_design' if status == STATUS_TEST_PLAN else 'confirm'))),
         })
     order = {'overdue': 0, 'soon': 1, 'near': 2, 'later': 3, 'none': 4}
     todos.sort(key=lambda x: (order.get(x['level'], 9), x['days_left'] if x['days_left'] is not None else 9999))

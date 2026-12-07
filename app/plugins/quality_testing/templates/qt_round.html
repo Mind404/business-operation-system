@@ -431,7 +431,7 @@
         {% for cs in cases_all %}
           <tr data-search="{{ (cs.code or '') ~ ' ' ~ (cs.title or '') ~ ' ' ~ (cs.req_code or '') ~ ' ' ~ (cs.point_title or '') }}">
             {% if can_edit %}<td><input type="checkbox" class="qt-chk chk-scope-out" name="ids" value="{{ cs.id }}" form="scope-out-form"></td>{% endif %}
-            <td><div class="qt-strong"><span class="qt-mono">{{ cs.code }}</span> {{ cs.title }}</div><div class="qt-small qt-muted">{{ cs.priority }}{% if cs.test_env %} · {{ cs.test_env }}{% endif %}</div></td>
+            <td><div class="qt-strong"><span class="qt-mono">{{ cs.code }}</span> {{ cs.title }}</div><div class="qt-small qt-muted">{{ cs.priority }}{% if cs.test_env %} · {{ cs.test_env }}{% endif %}{% if cs.design_method %} · 方法：{{ cs.design_method }}{% endif %}</div></td>
             <td class="qt-small">{{ cs.req_code or '-' }}<div class="qt-muted">{{ (cs.req_title or '')[:24] }}</div></td>
             <td class="qt-small">{{ cs.point_code or '-' }}<div class="qt-muted">{{ (cs.point_title or '')[:24] }}</div></td>
             <td><span class="res-{{ cs.result }}">{{ {'pass':'通过','fail':'不通过','blocked':'阻塞','notrun':'未执行'}[cs.result] }}</span></td>
@@ -473,7 +473,7 @@
         {% for cs in addable_cases %}
           <tr data-search="{{ (cs.code or '') ~ ' ' ~ (cs.title or '') ~ ' ' ~ (cs.req_code or '') ~ ' ' ~ (cs.point_title or '') }}">
             {% if can_edit %}<td><input type="checkbox" class="qt-chk chk-scope-in" name="ids" value="{{ cs.id }}" form="scope-in-form"></td>{% endif %}
-            <td><div class="qt-strong"><span class="qt-mono">{{ cs.code }}</span> {{ cs.title }}</div><div class="qt-small qt-muted">{{ cs.case_type }}{% if cs.test_env %} · {{ cs.test_env }}{% endif %}</div></td>
+            <td><div class="qt-strong"><span class="qt-mono">{{ cs.code }}</span> {{ cs.title }}</div><div class="qt-small qt-muted">{{ cs.case_type }}{% if cs.test_env %} · {{ cs.test_env }}{% endif %}{% if cs.design_method %} · 方法：{{ cs.design_method }}{% endif %}</div></td>
             <td class="qt-small">{{ cs.req_code or '-' }}<div class="qt-muted">{{ (cs.req_title or '')[:24] }}</div></td>
             <td class="qt-small">{{ cs.point_code or '-' }}<div class="qt-muted">{{ (cs.point_title or '')[:24] }}</div></td>
             <td class="qt-small">{{ cs.priority }}</td>
