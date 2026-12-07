@@ -322,8 +322,11 @@ NAV_ADMIN_ITEMS = [
     {'id': 'admin_ai',       'name': 'AI 智能分析',  'icon': '🤖', 'endpoint': 'ai_admin.index', 'nav_path': '/admin/ai'},
 ]
 
-# v17.8.4.0：左侧导航默认顺序显式固定，不再依赖插件目录扫描/压缩包解压顺序。
+# v17.8.4.1：左侧导航默认顺序显式固定，不再依赖插件目录扫描/压缩包解压顺序。
 # 未保存过 nav_order 或管理员重置导航时，都按这一份顺序渲染；未知新插件排在已知项之后。
+# 导航默认布局的版本标记。旧版本保存过 nav_order 但没有这个标记的，视为旧布局，
+# 升级到 v17.8.4.1 后一次性回落到新的默认顺序；用户在本版重新拖拽保存后才会继续优先。
+NAV_ORDER_REV = '2026-12-07-nav-v1'
 NAV_DEFAULT_ORDER = [
     'workbench',
     'wbs',
@@ -343,8 +346,11 @@ _NAV_KEY_RE = re.compile(r'^[a-z0-9_-]{1,40}$')
 
 def _nav_order():
     try:
-        row = get_db().execute("SELECT v FROM ui_prefs WHERE k='nav_order'").fetchone()
-        if row and row['v']:
+        db = get_db()
+        row = db.execute("SELECT v FROM ui_prefs WHERE k='nav_order'").fetchone()
+        rev = db.execute("SELECT v FROM ui_prefs WHERE k='nav_order_rev'").fetchone()
+        # 旧版本保存的顺序没有 rev 标记，升级后忽略一次，避免盖住新默认布局。
+        if row and row['v'] and rev and rev['v'] == NAV_ORDER_REV:
             data = json.loads(row['v'])
             return [k for k in data if isinstance(k, str) and _NAV_KEY_RE.match(k)]
     except Exception:
@@ -393,9 +399,13 @@ def admin_nav_order():
     try:
         db = get_db()
         _ensure_ui_prefs(db)
+        now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
         db.execute("INSERT INTO ui_prefs (k, v, updated_at) VALUES ('nav_order', ?, ?) "
                    "ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at",
-                   (json.dumps(keys), datetime.now().strftime('%Y-%m-%d %H:%M:%S')))
+                   (json.dumps(keys), now))
+        db.execute("INSERT INTO ui_prefs (k, v, updated_at) VALUES ('nav_order_rev', ?, ?) "
+                   "ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at",
+                   (NAV_ORDER_REV, now))
         db.commit()
         return jsonify({'ok': True, 'keys': keys})
     except Exception as e:
@@ -409,7 +419,7 @@ def admin_nav_order_reset():
     try:
         db = get_db()
         _ensure_ui_prefs(db)
-        db.execute("DELETE FROM ui_prefs WHERE k='nav_order'")
+        db.execute("DELETE FROM ui_prefs WHERE k IN ('nav_order', 'nav_order_rev')")
         db.commit()
         return jsonify({'ok': True})
     except Exception as e:
@@ -551,7 +561,8 @@ def _force_static_mime(resp):
 @app.context_processor
 def inject_user():
     """所有模板可访问当前用户 + 插件导航上下文"""
-    ctx = {'current_user': session.get('user_name'), 'current_role': session.get('user_role')}
+    ctx = {'current_user': session.get('user_name'), 'current_role': session.get('user_role'),
+           'app_version': APP_VERSION}
     try:
         nav = plugin_system.inject_nav_context()
         # v12.7.10.10：导航按平台管理员保存的顺序渲染（所有用户生效）

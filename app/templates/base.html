@@ -111,6 +111,10 @@
                     <div id="navEditHint" style="display:none;font-size:11px;color:#9fb0cc;line-height:1.5;margin-top:6px;">
                         拖动左侧项目到目标位置，完成后点上方按钮保存。顺序对所有用户生效。
                     </div>
+                    <button type="button" id="navResetBtn" onclick="resetNavOrder()"
+                            style="width:100%;padding:5px 8px;font-size:12px;color:#93a4c4;background:transparent;border:1px solid rgba(255,255,255,.12);border-radius:6px;cursor:pointer;margin-top:6px;">
+                        ↺ 恢复默认顺序
+                    </button>
                     {% endif %}
                 </div>
                 {% endif %}
@@ -131,6 +135,7 @@
                     <span class="dot dot-blue"></span> WBS计划 → 任务执行 → 交付物
                     <span class="dot dot-orange"></span> 数据闭环反哺
                 </div>
+                <div style="font-size:11px;color:#7f92b5;margin-top:6px;letter-spacing:.2px;">v{{ app_version }}</div>
             </div>
         </aside>
 
@@ -623,6 +628,13 @@
                 if (!d || !d.ok) alert((d && d.msg) || '导航顺序保存失败');
             }).catch(function () { alert('导航顺序保存失败（网络异常）'); });
         }
+        window.resetNavOrder = function () {
+            if (!confirm('恢复系统默认的左侧导航顺序？当前自定义顺序会被清除。')) return;
+            fetch('/admin/nav/order/reset', {method: 'POST'}).then(function (r) { return r.json(); }).then(function (d) {
+                if (!d || !d.ok) { alert((d && d.msg) || '恢复默认顺序失败'); return; }
+                location.reload();
+            }).catch(function () { alert('恢复默认顺序失败（网络异常）'); });
+        };
         window.toggleNavEdit = function () {
             editing = !editing;
             document.querySelectorAll('.nav-menu .nav-item').forEach(function (a) {
