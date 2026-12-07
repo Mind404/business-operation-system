@@ -3290,12 +3290,13 @@ if __name__ == '__main__':
     # v12.1.2 数据防护：启动时自动全库备份（保留最近 7 份）
     # 覆盖场景：增加/卸载插件、误操作、升级异常等任何意外，均可回滚
     # ============================================================
+    print('[启动] 正在检查数据并做启动备份，首次启动约 10-30 秒，请勿关闭窗口...', flush=True)
     try:
         ok, msg, _ = perform_backup('启动')
         if ok:
-            print(f'[数据防护] 启动备份完成：{msg}')
+            print(f'[数据防护] 启动备份完成：{msg}', flush=True)
     except Exception as e:
-        print(f'[数据防护] 启动备份失败（不影响启动）: {e}')
+        print(f'[数据防护] 启动备份失败（不影响启动）: {e}', flush=True)
     # 初始化数据库（CREATE TABLE IF NOT EXISTS，兼容旧数据库）
     init_db()
     # v12.2.0 密码哈希化迁移：存量明文密码原地升级为哈希（幂等）
@@ -3395,18 +3396,30 @@ if __name__ == '__main__':
     print(f'  调试模式: {"开启(Flask开发服务器)" if debug else "关闭(waitress生产服务器)"}')
     print('  端口配置: 命令行--port > 环境变量BUSINESS_PORT > config.py > 默认5000')
     print('='*60)
-    # v12.1.0 便携版：启动后自动打开浏览器（2 秒后，等待服务就绪）
+    # v12.1.0 便携版：服务真正就绪后再自动打开浏览器。
+    # v17.8.1.1 修复：首次启动要先做数据备份，可能 20 秒以上；原来固定 2 秒打开，
+    # 浏览器会先报“无法访问”，用户误以为启动失败。改为轮询端口，就绪后再打开。
     try:
-        import threading, webbrowser
+        import threading, webbrowser, socket, time as _time
 
-        def _open_browser():
+        def _open_browser_when_ready():
+            scheme = 'https' if https_mode else 'http'
+            deadline = _time.time() + 120
+            while _time.time() < deadline:
+                try:
+                    with socket.create_connection(('127.0.0.1', port), timeout=1):
+                        break
+                except OSError:
+                    _time.sleep(0.5)
+            else:
+                print(f'[提示] 等待服务就绪超时，请手动访问 {scheme}://127.0.0.1:{port}', flush=True)
+                return
             try:
-                scheme = 'https' if https_mode else 'http'
                 webbrowser.open('%s://127.0.0.1:%d' % (scheme, port))
             except Exception:
                 pass
 
-        threading.Timer(2.0, _open_browser).start()
+        threading.Thread(target=_open_browser_when_ready, daemon=True).start()
     except Exception:
         pass
     if https_mode:
