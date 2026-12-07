@@ -3066,12 +3066,13 @@ def _save_db_backup(src, bdir, prefix, tag, ts, made, skipped, force=False):
     return dst
 
 
-def perform_backup(label='启动', only=None):
+def perform_backup(label='启动', only=None, heavy=True):
     """数据备份核心（v12.1.2 启动自动备份 / v12.7.1 管理页手动备份共用）：
     主库 + 全部插件独立库（v12.7.0 方案B）→ backups/，各库各保留最近 7 份。
 
     only：None=全量；'business'=只主库；'<插件id>'=只该插件库；'pluginpack'=只插件包快照。
          恢复某个库之前的"保护现场"只备份被覆盖的那一个库，不再把全部库都复制一遍。
+    heavy：True=同时备份插件包与附件；False=只备份数据库（启动阶段用，避免大包阻塞启动）。
     返回 (ok, msg, [本次生成的备份文件名])"""
     import shutil
     src = app.config['DATABASE']
@@ -3135,7 +3136,7 @@ def perform_backup(label='启动', only=None):
     # ---- 插件包本体快照 ----
     # v12.7.10.11：只备份库、不备份插件目录时，恢复后会出现"数据在、插件没了"。
     # v13.0.0.9：插件代码没变时不再重复打包（签名一致就跳过），避免同一个插件包无限复制。
-    if only is None or only == 'pluginpack':
+    if heavy and (only is None or only == 'pluginpack'):
         try:
             import zipfile
             import hashlib
@@ -3220,7 +3221,7 @@ def perform_backup(label='启动', only=None):
     # v13.0.0.34：备份的目标是「换台机器/新装也能把数据搬过去」，只备份库会让附件变成空壳。
     # 附件体积和库不是一个量级，所以单独一个 files_<tag>_<ts>.zip，同一 ts 归入同一备份组；
     # 文件签名没变化时跳过，避免每次启动都重新打包。
-    if only is None:
+    if heavy and only is None:
         try:
             _make_files_pack(bdir, ts, tag, made, skipped)
         except Exception as e:
@@ -3288,15 +3289,16 @@ def perform_backup(label='启动', only=None):
 if __name__ == '__main__':
     # ============================================================
     # v12.1.2 数据防护：启动时自动全库备份（保留最近 7 份）
-    # 覆盖场景：增加/卸载插件、误操作、升级异常等任何意外，均可回滚
+    # v17.8.1.2：启动阶段只备份数据库（秒级）；13MB 级插件包/附件移到服务启动后后台打包，
+    # 避免首次启动长时间无输出被误判为“卡死”。
     # ============================================================
-    print('[启动] 正在检查数据并做启动备份，首次启动约 10-30 秒，请勿关闭窗口...', flush=True)
+    print('[启动] 正在做数据库启动备份，约 2-5 秒；插件包与附件将在后台打包...', flush=True)
     try:
-        ok, msg, _ = perform_backup('启动')
+        ok, msg, _ = perform_backup('启动', heavy=False)
         if ok:
-            print(f'[数据防护] 启动备份完成：{msg}', flush=True)
+            print(f'[数据防护] 数据库启动备份完成：{msg}', flush=True)
     except Exception as e:
-        print(f'[数据防护] 启动备份失败（不影响启动）: {e}', flush=True)
+        print(f'[数据防护] 数据库启动备份失败（不影响启动）: {e}', flush=True)
     # 初始化数据库（CREATE TABLE IF NOT EXISTS，兼容旧数据库）
     init_db()
     # v12.2.0 密码哈希化迁移：存量明文密码原地升级为哈希（幂等）
@@ -3420,6 +3422,20 @@ if __name__ == '__main__':
                 pass
 
         threading.Thread(target=_open_browser_when_ready, daemon=True).start()
+    except Exception:
+        pass
+    # v17.8.1.2：插件包/附件体积大（实测 13MB+），放到服务启动后再打包，不阻塞用户登录。
+    try:
+        def _background_heavy_backup():
+            _time.sleep(3)
+            try:
+                ok, msg, _ = perform_backup('启动', heavy=True)
+                if ok:
+                    print(f'[数据防护] 后台完整备份完成：{msg}', flush=True)
+            except Exception as e:
+                print(f'[数据防护] 后台完整备份失败（不影响使用）: {e}', flush=True)
+
+        threading.Thread(target=_background_heavy_backup, daemon=True).start()
     except Exception:
         pass
     if https_mode:
