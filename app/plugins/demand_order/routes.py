@@ -1916,6 +1916,209 @@ def index():
                            plan_excluded_count=len(plan_excluded_rows))
 
 
+
+
+@blueprint.route('/overview')
+def overview():
+    """需求全景：从产品、阶段、版本响应和风险四个维度看全部需求。
+
+    列表页回答「我现在要处理什么」，本页回答「整体盘子怎么样、哪些产品/需求需要关注」。
+    只读聚合，不改变任何工单状态。
+    """
+    db = get_db()
+    _ensure_tables()
+    orders = [dict(r) for r in db.execute(
+        'SELECT id, no, title, product_code, status, priority, expected_date, '
+        'version_no, version_product, owner, scheme_owner, customer_name, '
+        'created_at, updated_at FROM %s ORDER BY id DESC' % _t(L_ORDERS)
+    ).fetchall()]
+
+    products = _product_options(active_only=False)
+    product_names = {p.get('code'): (p.get('name') or p.get('code')) for p in products}
+    product_owner = {p.get('code'): (p.get('owner') or '') for p in products}
+
+    # 产品档案里没有的历史编码也要能看到，不能因为档案被停用就从总览消失。
+    known = {p.get('code') for p in products if p.get('code')}
+    for r in orders:
+        code = (r.get('product_code') or '').strip()
+        if code and code not in known:
+            known.add(code)
+            product_names[code] = code
+            product_owner[code] = ''
+
+    stage_key = {}
+    for g in STAGE_GROUPS:
+        for st in g['statuses']:
+            stage_key[st] = g['key']
+    stage_key[STATUS_CLOSED] = 'closed'
+
+    def blank_product(code='', name=''):
+        return {
+            'code': code, 'name': name or code or '未指定产品', 'owner': product_owner.get(code, ''),
+            'total': 0, 'active': 0, 'closed': 0, 'hold': 0, 'overdue': 0,
+            'versioned': 0, 'to_plan': 0, 'risk_unversioned': 0, 'urgent': 0,
+            'stages': {g['key']: 0 for g in STAGE_GROUPS},
+            'stage_segments': [],
+        }
+
+    overall = blank_product('__all__', '全部产品')
+    overall['stages']['closed'] = 0
+    groups = {}
+    for p in products:
+        code = (p.get('code') or '').strip()
+        if code:
+            groups[code] = blank_product(code, product_names.get(code) or code)
+    if any(not (r.get('product_code') or '').strip() for r in orders):
+        groups[''] = blank_product('', '未指定产品')
+
+    today = date.today()
+    risk_ids = set()
+    for r in orders:
+        status = (r.get('status') or '').strip()
+        code = (r.get('product_code') or '').strip()
+        if code not in groups:
+            groups[code] = blank_product(code, product_names.get(code) or code)
+        g = groups[code]
+        skey = stage_key.get(status, 'closed')
+        is_active = status in ACTIVE_STATUSES
+        is_closed = status in ('已发布', STATUS_CLOSED)
+        expected = (r.get('expected_date') or '').strip()
+        overdue_days = 0
+        if expected and is_active:
+            try:
+                overdue_days = (today - datetime.strptime(expected[:10], '%Y-%m-%d').date()).days
+            except ValueError:
+                overdue_days = 0
+        overdue = 1 if overdue_days > 0 else 0
+        versioned = 1 if (r.get('version_no') or '').strip() else 0
+        risk_unversioned = 1 if status in ('交付中', '待验收确认', '验收通过') and not versioned else 0
+        to_plan = 1 if status == '方案已定' and not versioned else 0
+        urgent = 1 if is_active and (r.get('priority') or '') in ('紧急', '高') else 0
+
+        age_days = 0
+        created = (r.get('created_at') or '').strip()
+        if created and is_active:
+            try:
+                age_days = max(0, (today - datetime.strptime(created[:10], '%Y-%m-%d').date()).days)
+            except ValueError:
+                age_days = 0
+
+        r['_stage_key'] = skey
+        r['_overdue_days'] = overdue_days
+        r['_versioned'] = bool(versioned)
+        r['_risk_unversioned'] = bool(risk_unversioned)
+        r['_to_plan'] = bool(to_plan)
+        r['_age_days'] = age_days
+        r['_product_name'] = product_names.get(code) or code or '未指定产品'
+
+        for target in (overall, g):
+            target['total'] += 1
+            target['active'] += 1 if is_active else 0
+            target['closed'] += 1 if is_closed else 0
+            target['hold'] += 1 if status == STATUS_HOLD else 0
+            target['overdue'] += overdue
+            target['versioned'] += versioned
+            target['risk_unversioned'] += risk_unversioned
+            target['to_plan'] += to_plan
+            target['urgent'] += urgent
+            target['stages'][skey] = target['stages'].get(skey, 0) + 1
+
+    # 产品卡按需求量排序；空产品也保留，方便看到「这个产品还没有需求」。
+    product_rows = sorted(groups.values(), key=lambda x: (-x['total'], x['code'] or 'zzz'))
+    for p in product_rows:
+        total = p['total'] or 1
+        p['stage_segments'] = [
+            {'key': g['key'], 'label': g['name'], 'count': p['stages'].get(g['key'], 0),
+             'pct': round(p['stages'].get(g['key'], 0) * 100.0 / total, 1)}
+            for g in STAGE_GROUPS
+        ]
+        closed_n = p['stages'].get(STATUS_CLOSED, 0)
+        if closed_n:
+            p['stage_segments'].append({'key': 'closed', 'label': '已关闭', 'count': closed_n,
+                                        'pct': round(closed_n * 100.0 / total, 1)})
+        p['coverage'] = round(p['versioned'] * 100.0 / p['total'], 0) if p['total'] else 0
+        # 产品卡不只给数量，给一条最能代表当前盘子的需求，避免总览变成纯数字墙。
+        candidates = [r for r in orders
+                      if (r.get('product_code') or '').strip() == p['code'] and
+                      r.get('status') not in ('已发布', STATUS_CLOSED)]
+        rank = {'紧急': 0, '高': 1, '中': 2, '低': 3}
+        candidates.sort(key=lambda r: (-r['_overdue_days'], rank.get(r.get('priority'), 9),
+                                       r.get('expected_date') or '9999', -r['id']))
+        p['sample'] = candidates[0] if candidates else None
+    overall['stage_segments'] = []
+    overall['coverage'] = round(overall['versioned'] * 100.0 / overall['total'], 0) if overall['total'] else 0
+
+    stage_rows = []
+    for g in STAGE_GROUPS:
+        count = overall['stages'].get(g['key'], 0)
+        stage_rows.append({
+            'key': g['key'], 'name': g['name'], 'short': g['short'], 'count': count,
+            'pct': round(count * 100.0 / overall['total'], 1) if overall['total'] else 0,
+        })
+    closed_count = overall['stages'].get('closed', 0)
+    closed_row = {'key': 'closed', 'name': STAGE_CLOSED['name'], 'short': STAGE_CLOSED['short'],
+                  'count': closed_count,
+                  'pct': round(closed_count * 100.0 / overall['total'], 1) if overall['total'] else 0}
+
+    # 需要关注：逾期最优先，其次是交付/验收阶段没有版本号，再看紧急/高优。
+    attention = []
+    for r in orders:
+        tags, score, critical = [], 0, False
+        if r['_overdue_days'] > 0:
+            tags.append({'kind': 'overdue', 'text': '逾期 %d 天' % r['_overdue_days']})
+            score = max(score, 1000 + r['_overdue_days'])
+            critical = True
+        if r['_risk_unversioned']:
+            tags.append({'kind': 'risk', 'text': '交付中无版本'})
+            score = max(score, 500)
+            critical = True
+        elif r['_to_plan']:
+            tags.append({'kind': 'plan', 'text': '待排版本'})
+            score = max(score, 100)
+        status = (r.get('status') or '').strip()
+        if status == '待评审' and r['_age_days'] >= 7:
+            tags.append({'kind': 'aging', 'text': '评审停留 %d 天' % r['_age_days']})
+            score = max(score, 450)
+            critical = True
+        elif status == '待方案' and r['_age_days'] >= 14:
+            tags.append({'kind': 'aging', 'text': '方案停留 %d 天' % r['_age_days']})
+            score = max(score, 420)
+            critical = True
+        elif status in ('待验收确认', '验收通过') and r['_age_days'] >= 30:
+            tags.append({'kind': 'aging', 'text': '验收停留 %d 天' % r['_age_days']})
+            score = max(score, 400)
+            critical = True
+        if (r.get('priority') or '') in ('紧急', '高') and r.get('status') in ACTIVE_STATUSES:
+            tags.append({'kind': 'urgent', 'text': '%s优先级' % r.get('priority')})
+            score = max(score, 300)
+        if not tags:
+            continue
+        if critical:
+            risk_ids.add(r['id'])
+        r['_tags'] = tags
+        r['_risk_score'] = score
+        r['_critical'] = critical
+        attention.append(r)
+    attention.sort(key=lambda x: (-x['_risk_score'], x.get('expected_date') or '9999', -x['id']))
+    attention = attention[:10]
+    risk_total = len(risk_ids)
+
+    recent = sorted(orders, key=lambda x: ((x.get('updated_at') or ''), x.get('id') or 0), reverse=True)[:8]
+
+    stats = {
+        'total': overall['total'], 'active': overall['active'], 'closed': overall['closed'],
+        'versioned': overall['versioned'], 'overdue': overall['overdue'],
+        'risk_total': risk_total, 'pending_review': overall['stages'].get('pending', 0),
+        'coverage': overall['coverage'], 'products': len([p for p in product_rows if p['total']]),
+        'urgent': overall['urgent'],
+    }
+
+    return render_template('do_overview.html', stats=stats, products=product_rows,
+                           stage_rows=stage_rows, closed_row=closed_row,
+                           attention=attention, recent=recent, today=today,
+                           stage_groups=STAGE_GROUPS)
+
+
 @blueprint.route('/new', methods=['GET', 'POST'])
 def new():
     _ensure_tables()

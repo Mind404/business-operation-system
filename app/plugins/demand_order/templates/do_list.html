@@ -11,6 +11,7 @@
     </div>
     <div class="dq-head-actions">
       <div class="dq-view-switch">
+        <a href="{{ url_for('demand_order.overview') }}">需求总览</a>
         <a class="{{ 'on' if view != 'plan' }}" href="{{ url_for('demand_order.index', view='stage', queue=queue, q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}">业务阶段</a>
         <a class="{{ 'on' if view == 'plan' }}" href="{{ url_for('demand_order.index', view='plan', q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}">规划视角</a>
       </div>
@@ -250,7 +251,7 @@
   </div>
   {% else %}
   <div class="do-empty">
-    {% if filter_wf %}当前状态视图没有符合条件的工单，可点「全部」回到当前队列。{% elif queue == 'todo' %}当前没有需要你处理的工单。可以切到「我提交的」「进行中」或「全部」查看。{% else %}当前队列没有符合筛选条件的工单。{% endif %}
+    {% if filter_wf %}当前状态视图没有符合条件的工单，可点「全部」回到当前队列。{% elif queue == 'todo' %}当前没有需要你处理的工单。可以先看 <a href="{{ url_for('demand_order.overview') }}" style="color:#4338ca;font-weight:600;">需求总览</a>，或切到「我提交的」「进行中」「全部」查看。{% else %}当前队列没有符合筛选条件的工单。{% endif %}
   </div>
   {% endif %}
   {% endif %}
