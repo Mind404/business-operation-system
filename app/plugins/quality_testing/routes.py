@@ -2348,6 +2348,7 @@ def bug_new():
         return _deny('访客不能登记缺陷')
     f = request.form
     desc = (f.get('description') or '').strip()
+    bug_no = (f.get('bug_no') or '').strip()
     if not desc:
         flash('缺陷描述必填', 'error')
         return redirect(url_for('quality_testing.bugs'))
@@ -2370,9 +2371,9 @@ def bug_new():
         flash('该用例在此迭代已有缺陷记录（BUG-%04d），请直接编辑那一条' % conflict['id'], 'error')
         return redirect(url_for('quality_testing.bugs', campaign=cid or ''))
     zentao = _safe_url(f.get('zentao_url'))
-    bid = D.run('INSERT INTO %s(campaign_id, round_id, requirement_id, point_id, case_id, description, zentao_url, status, '
-                'exec_id, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,0,?,?,?)' % D.t('qt_defects'),
-                (cid, rid, req_id, point_id, case_id, desc, zentao, status, D.my_name(), D.now(), D.now()))
+    bid = D.run('INSERT INTO %s(campaign_id, round_id, requirement_id, point_id, case_id, bug_no, description, zentao_url, status, '
+                'exec_id, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,0,?,?,?)' % D.t('qt_defects'),
+                (cid, rid, req_id, point_id, case_id, bug_no, desc, zentao, status, D.my_name(), D.now(), D.now()))
     exec_id = _ensure_bug_exec(rid, case_id, desc, zentao, status, _defect_no(bid)) if rid and case_id else 0
     if exec_id:
         D.run('UPDATE %s SET exec_id=? WHERE id=?' % D.t('qt_defects'), (exec_id, bid))
@@ -2413,6 +2414,9 @@ def bug_update(bid):
     if err:
         flash(err, 'error')
         return redirect(url_for('quality_testing.bugs', campaign=b.get('campaign_id') or '', edit=bid))
+    if 'bug_no' in f:
+        D.run('UPDATE %s SET bug_no=?, updated_at=? WHERE id=?' % D.t('qt_defects'),
+              ((f.get('bug_no') or '').strip(), D.now(), bid))
     flash('缺陷已更新', 'success')
     return redirect(url_for('quality_testing.bugs', campaign=b.get('campaign_id') or ''))
 

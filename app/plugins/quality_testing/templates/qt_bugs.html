@@ -163,8 +163,11 @@
           <select class="qt-select" name="status">{% for s in ['待定位','待修复','已解决'] %}<option {{ 'selected' if edit_bug.status == s }}>{{ s }}</option>{% endfor %}</select>
         </div>
       </div>
+      <div class="qt-form-row two">
+        <div class="qt-field"><label>缺陷编号</label><input class="qt-input" name="bug_no" value="{{ edit_bug.bug_no or '' }}" placeholder="如 BUG-123，可留空"></div>
+        <div class="qt-field"><label>禅道链接</label><input class="qt-input" name="zentao_url" value="{{ edit_bug.zentao_url or '' }}" placeholder="http://zentao/..."></div>
+      </div>
       <div class="qt-field"><label>缺陷描述 *</label><textarea class="qt-textarea" name="description" rows="3" required>{{ edit_bug.description }}</textarea></div>
-      <div class="qt-field"><label>禅道链接</label><input class="qt-input" name="zentao_url" value="{{ edit_bug.zentao_url or '' }}" placeholder="http://zentao/..."></div>
       <div class="qt-form-row three">
         <div class="qt-field"><label>关联需求</label>
           <select class="qt-select" name="requirement_id">
@@ -233,8 +236,11 @@
       {% else %}
       <div class="qt-note qt-mb">先在上方筛选一个转测任务，才可选择所属迭代、需求、测试点、用例。</div>
       {% endif %}
+      <div class="qt-form-row two">
+        <div class="qt-field"><label>缺陷编号</label><input class="qt-input" name="bug_no" placeholder="如 BUG-123，可留空"></div>
+        <div class="qt-field"><label>禅道链接</label><input class="qt-input" name="zentao_url" placeholder="http://zentao/..."></div>
+      </div>
       <div class="qt-field"><label>缺陷描述 *</label><textarea class="qt-textarea" name="description" rows="4" required placeholder="现象 / 复现步骤 / 期望结果"></textarea></div>
-      <div class="qt-field"><label>禅道链接</label><input class="qt-input" name="zentao_url" placeholder="http://zentao/..."></div>
       <div class="qt-field"><label>初始状态</label>
         <select class="qt-select" name="status">{% for s in ['待定位', '待修复', '已解决'] %}<option>{{ s }}</option>{% endfor %}</select>
       </div>
