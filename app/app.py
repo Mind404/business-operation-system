@@ -321,6 +321,23 @@ NAV_ADMIN_ITEMS = [
     {'id': 'admin_backup',   'name': '数据备份',     'icon': '💾', 'endpoint': 'admin_backup',   'nav_path': '/admin/backup'},
     {'id': 'admin_ai',       'name': 'AI 智能分析',  'icon': '🤖', 'endpoint': 'ai_admin.index', 'nav_path': '/admin/ai'},
 ]
+
+# v17.8.4.0：左侧导航默认顺序显式固定，不再依赖插件目录扫描/压缩包解压顺序。
+# 未保存过 nav_order 或管理员重置导航时，都按这一份顺序渲染；未知新插件排在已知项之后。
+NAV_DEFAULT_ORDER = [
+    'workbench',
+    'wbs',
+    'demand_order',
+    'quality_testing',
+    'quality_testing_classic',
+    'univer_sheet',
+    'version_plan',
+    'admin_users',
+    'admin_plugins',
+    'admin_backup',
+    'admin_ai',
+    'workflow',
+]
 _NAV_KEY_RE = re.compile(r'^[a-z0-9_-]{1,40}$')
 
 
@@ -538,11 +555,11 @@ def inject_user():
     try:
         nav = plugin_system.inject_nav_context()
         # v12.7.10.10：导航按平台管理员保存的顺序渲染（所有用户生效）
-        order = _nav_order()
-        if order:
-            for key in ('nav_core', 'nav_biz', 'nav_ext'):
-                if nav.get(key):
-                    nav[key] = _apply_nav_order(nav[key], order)
+        # v17.8.4.0：没有保存顺序时使用显式默认顺序，避免不同机器/解压顺序导致导航乱序
+        order = _nav_order() or list(NAV_DEFAULT_ORDER)
+        for key in ('nav_core', 'nav_biz', 'nav_ext'):
+            if nav.get(key):
+                nav[key] = _apply_nav_order(nav[key], order)
         ctx.update(nav)
         ctx['nav_admin'] = _apply_nav_order(list(NAV_ADMIN_ITEMS), order)
         ctx['nav_order'] = order
