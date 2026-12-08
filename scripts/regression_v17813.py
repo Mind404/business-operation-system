@@ -1,0 +1,368 @@
+# -*- coding: utf-8 -*-
+"""v17.8.12.1 全场景回归：页面、数据口径、文件、双确认与任务闭环。
+
+用法：
+    python scripts/regression_v17813.py <app 目录>
+
+脚本不启动端口，使用 Flask test client；对每个核心页面做 200/302 校验，
+并直接读取 SQLite 校验跨插件数据口径。发现非 2xx 或口径不一致会以非 0 退出。
+"""
+import io
+import os
+import sqlite3
+import sys
+import traceback
+
+APP_DIR = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else '.')
+sys.path.insert(0, APP_DIR)
+os.chdir(APP_DIR)
+
+import app as A  # noqa: E402
+A.app.config['TESTING'] = True
+A.app.config['PROPAGATE_EXCEPTIONS'] = False
+C = A.app.test_client()
+
+QT = os.path.join(APP_DIR, 'data', 'quality_testing.db')
+DEM = os.path.join(APP_DIR, 'data', 'demand_order.db')
+VP = os.path.join(APP_DIR, 'data', 'version_plan.db')
+B = os.path.join(APP_DIR, 'business.db')
+
+
+def conn(path):
+    c = sqlite3.connect(path)
+    c.row_factory = sqlite3.Row
+    return c
+
+
+def rows(path, sql, params=()):
+    c = conn(path)
+    out = [dict(r) for r in c.execute(sql, params).fetchall()]
+    c.close()
+    return out
+
+
+def one(path, sql, params=()):
+    r = rows(path, sql, params)
+    return r[0] if r else None
+
+
+failures = []
+checks = 0
+
+
+def ok(cond, msg):
+    global checks
+    checks += 1
+    if not cond:
+        failures.append(msg)
+
+
+def page(path, expected=(200,), label=''):
+    global checks
+    checks += 1
+    try:
+        r = C.get(path, follow_redirects=True)
+        if r.status_code not in expected:
+            failures.append('%s %s -> %s (expected %s)' % (label or path, path, r.status_code, expected))
+        return r
+    except Exception:
+        failures.append('%s %s -> exception\n%s' % (label or path, path, traceback.format_exc()))
+        return None
+
+
+def post(path, data=None, expected=(200, 204, 302), label=''):
+    global checks
+    checks += 1
+    try:
+        r = C.post(path, data=data or {}, follow_redirects=False)
+        if r.status_code not in expected:
+            failures.append('%s %s -> %s (expected %s)' % (label or path, path, r.status_code, expected))
+        return r
+    except Exception:
+        failures.append('%s %s -> exception\n%s' % (label or path, path, traceback.format_exc()))
+        return None
+
+
+def login():
+    global checks
+    checks += 1
+    r = C.post('/login', data={'username': 'admin', 'password': 'admin123'}, follow_redirects=True)
+    if r.status_code != 200:
+        failures.append('login -> %s' % r.status_code)
+    return r
+
+
+def test_counts_and_integrity():
+    counts = {
+        'products': one(VP, 'SELECT COUNT(*) c FROM version_plan_products')['c'],
+        'versions': one(VP, 'SELECT COUNT(*) c FROM version_plan_versions')['c'],
+        'demands': one(DEM, 'SELECT COUNT(*) c FROM demand_order_orders')['c'],
+        'campaigns': one(QT, 'SELECT COUNT(*) c FROM qt_campaigns')['c'],
+        'rounds': one(QT, 'SELECT COUNT(*) c FROM qt_rounds')['c'],
+        'batches': one(QT, 'SELECT COUNT(*) c FROM dt_batches')['c'],
+        'cases': one(QT, "SELECT COUNT(*) c FROM qt_cases WHERE deleted_at IS NULL")['c'],
+        'baseline': one(QT, "SELECT COUNT(*) c FROM qt_cases WHERE deleted_at IS NULL AND case_kind='baseline'")['c'],
+        'suites': one(QT, 'SELECT COUNT(*) c FROM qt_case_suites')['c'],
+        'defects': one(QT, 'SELECT COUNT(*) c FROM qt_defects')['c'],
+        'bundles': one(QT, 'SELECT COUNT(*) c FROM qt_transfer_bundles')['c'],
+        'artifacts': one(QT, 'SELECT COUNT(*) c FROM qt_artifacts')['c'],
+        'reports': one(QT, 'SELECT COUNT(*) c FROM qt_reports')['c'],
+        'wbs_projects': one(B, 'SELECT COUNT(*) c FROM wbs_projects')['c'],
+        'wbs_tasks': one(B, 'SELECT COUNT(*) c FROM wbs_tasks')['c'],
+    }
+    for key, minimum in [('products', 8), ('versions', 24), ('demands', 150), ('campaigns', 14),
+                         ('rounds', 14), ('batches', 14), ('cases', 220), ('baseline', 100),
+                         ('suites', 6), ('defects', 30), ('bundles', 14), ('reports', 5),
+                         ('wbs_projects', 12), ('wbs_tasks', 50)]:
+        ok(counts[key] >= minimum, 'count %s=%s < %s' % (key, counts[key], minimum))
+    print('COUNTS', counts)
+
+    checks_sql = [
+        ('campaign_without_round', 'SELECT COUNT(*) c FROM qt_campaigns c LEFT JOIN qt_rounds r ON r.campaign_id=c.id WHERE r.id IS NULL'),
+        ('round_without_campaign', 'SELECT COUNT(*) c FROM qt_rounds r LEFT JOIN qt_campaigns c ON c.id=r.campaign_id WHERE c.id IS NULL'),
+        ('round_without_batch', 'SELECT COUNT(*) c FROM qt_rounds r LEFT JOIN dt_batches b ON b.round_id=r.id WHERE b.id IS NULL'),
+        ('round_case_without_case', 'SELECT COUNT(*) c FROM qt_case_suites s LEFT JOIN qt_case_suite_items i ON i.suite_id=s.id LEFT JOIN qt_cases c ON c.id=i.case_id WHERE c.id IS NULL'),
+        ('exec_without_round', 'SELECT COUNT(*) c FROM qt_executions e LEFT JOIN qt_rounds r ON r.id=e.round_id WHERE r.id IS NULL'),
+        ('defect_without_round', 'SELECT COUNT(*) c FROM qt_defects d LEFT JOIN qt_rounds r ON r.id=d.round_id WHERE r.id IS NULL'),
+        ('transfer_without_round', 'SELECT COUNT(*) c FROM qt_transfers t LEFT JOIN qt_rounds r ON r.id=t.round_id WHERE r.id IS NULL'),
+        ('artifact_without_bundle', 'SELECT COUNT(*) c FROM qt_artifacts a LEFT JOIN qt_transfer_bundles b ON b.id=a.bundle_id WHERE a.bundle_id>0 AND b.id IS NULL'),
+        ('primary_bundle_without_artifact', 'SELECT COUNT(*) c FROM qt_transfer_bundles b LEFT JOIN qt_artifacts a ON a.id=b.primary_artifact_id WHERE b.primary_artifact_id>0 AND a.id IS NULL'),
+    ]
+    for name, sql in checks_sql:
+        ok(one(QT, sql)['c'] == 0, 'orphan %s=%s' % (name, one(QT, sql)['c']))
+
+    # 每个任务都必须有可执行范围
+    camps = rows(QT, 'SELECT c.id, c.name, c.target_version, r.id rid, r.status rstatus, t.confirm_status '
+                     'FROM qt_campaigns c LEFT JOIN qt_rounds r ON r.campaign_id=c.id '
+                     'LEFT JOIN qt_transfers t ON t.round_id=r.id ORDER BY c.id')
+    for c in camps:
+        ok(bool(c['rid']), 'task %s has no round' % c['id'])
+        if c['rid']:
+            n = one(QT, 'SELECT COUNT(*) c FROM qt_iter_cases WHERE round_id=?', (c['rid'],))['c']
+            ok(n > 0, 'task %s round %s scope=%s' % (c['id'], c['rid'], n))
+
+    # 已完成轮次的转测单必须同步为已完成
+    bad = rows(QT, "SELECT r.id, r.status, t.confirm_status FROM qt_rounds r "
+                   "LEFT JOIN qt_transfers t ON t.round_id=r.id "
+                   "WHERE r.status='已完成' AND COALESCE(t.confirm_status,'')<>'已完成'")
+    ok(not bad, 'completed rounds with non-completed transfer: %s' % bad[:5])
+
+    # 执行中的轮次必须至少完成测试侧接测；待确认状态不能提前执行
+    bad = rows(QT, "SELECT r.id, r.status, t.confirm_status FROM qt_rounds r "
+                   "LEFT JOIN qt_transfers t ON t.round_id=r.id "
+                   "WHERE r.status='测试中' AND COALESCE(t.confirm_status,'') NOT IN ('已接收','已完成')")
+    ok(not bad, 'testing rounds before test accept: %s' % bad[:5])
+
+    # 待研发确认/待测试接收的轮次不能有执行记录
+    early = rows(QT, "SELECT r.id, r.status, t.confirm_status, COUNT(e.id) n FROM qt_rounds r "
+                     "LEFT JOIN qt_transfers t ON t.round_id=r.id "
+                     "LEFT JOIN qt_executions e ON e.round_id=r.id "
+                     "WHERE r.status IN ('待研发确认','待测试接收') GROUP BY r.id HAVING n>0")
+    ok(not early, 'pending rounds executed early: %s' % early[:5])
+
+    # 缺陷核心字段必须齐全（v17.8.11 新增的字段）
+    missing = one(QT, "SELECT COUNT(*) c FROM qt_defects WHERE COALESCE(severity,'')='' OR "
+                      "COALESCE(priority,'')='' OR COALESCE(defect_type,'')='' OR "
+                      "COALESCE(environment,'')='' OR COALESCE(found_version,'')='' OR "
+                      "COALESCE(reproduce_steps,'')='' OR COALESCE(expected_result,'')='' OR "
+                      "COALESCE(actual_result,'')=''")['c']
+    ok(missing == 0, 'defects missing core fields=%s' % missing)
+
+    # 基础用例可编辑/可停用，套件引用的是基础用例
+    bad_suite = one(QT, "SELECT COUNT(*) c FROM qt_case_suite_items i JOIN qt_cases c ON c.id=i.case_id "
+                        "WHERE c.case_kind<>'baseline'")['c']
+    ok(bad_suite == 0, 'suite contains non-baseline cases=%s' % bad_suite)
+
+    return counts
+
+
+def test_pages():
+    first_camp = one(QT, 'SELECT id FROM qt_campaigns ORDER BY id LIMIT 1')['id']
+    first_round = one(QT, 'SELECT id FROM qt_rounds WHERE campaign_id=? ORDER BY id LIMIT 1', (first_camp,))['id']
+    first_demand = one(DEM, 'SELECT id FROM demand_order_orders ORDER BY id LIMIT 1')['id']
+    first_version = one(VP, 'SELECT version_no FROM version_plan_versions ORDER BY id LIMIT 1')['version_no']
+    first_wbs = one(B, 'SELECT id FROM wbs_projects ORDER BY id LIMIT 1')['id']
+
+    core = [
+        ('/healthz', 200), ('/quality_testing/home', 200), ('/quality_testing/', 200),
+        ('/quality_testing/tasks', 200), ('/quality_testing/tasks/new', 200),
+        ('/quality_testing/tasks/new?product=NB2&version=4.0.0', 200),
+        ('/quality_testing/assets', 200), ('/quality_testing/assets?tab=suites', 200),
+        ('/quality_testing/assets?tab=baseline&page=3', 200),
+        ('/quality_testing/defects', 200), ('/quality_testing/defects?status=已关闭', 200),
+        ('/quality_testing/bugs', 200), ('/quality_testing/analytics', 200),
+        ('/quality_testing/library', 200), ('/quality_testing/library/trace', 200),
+        ('/quality_testing/settings', 200), ('/quality_testing/whitepaper', 200),
+        ('/quality_testing/tasks/%s?tab=transfer&rid=%s' % (first_camp, first_round), 200),
+        ('/quality_testing/tasks/%s?tab=scope&rid=%s' % (first_camp, first_round), 200),
+        ('/quality_testing/tasks/%s?tab=exec&rid=%s' % (first_camp, first_round), 200),
+        ('/quality_testing/tasks/%s?tab=defects&rid=%s' % (first_camp, first_round), 200),
+        ('/quality_testing/tasks/%s?tab=report&rid=%s' % (first_camp, first_round), 200),
+        ('/quality_testing/rounds/%s' % first_round, 200),
+        ('/quality_testing/rounds/%s/report.html' % first_round, 200),
+        ('/quality_testing/batch/%s' % one(QT, 'SELECT id FROM dt_batches WHERE round_id=?', (first_round,))['id'], 200),
+        ('/demand_orders/', 200), ('/demand_orders/overview', 200),
+        ('/demand_orders/%s' % first_demand, 200), ('/demand_orders/my', 200),
+        ('/version_plan/', 200), ('/version_plan/versions', 200),
+        ('/version_plan/versions/%s' % first_version, 200), ('/version_plan/products', 200),
+        ('/version_plan/pool', 200), ('/version_plan/report', 200),
+        ('/wbs', 200), ('/wbs/version-delivery', 200), ('/wbs/%s' % first_wbs, 200),
+        ('/workflow/', 200), ('/workflow/admin', 200), ('/workflow/guide', 200),
+        ('/admin/plugins', 200), ('/admin/users', 200), ('/admin/backup', 200),
+        ('/admin/logs/page', 200), ('/logs', 200), ('/profile', 200),
+    ]
+    for path, status in core:
+        page(path, (status,))
+    for path in ['/quality_testing/campaigns', '/quality_testing/rounds/%s' % first_round]:
+        page(path, (200,))
+    page('/quality_testing/campaigns/new', (405,))
+    post('/quality_testing/campaigns/new', expected=(302,), label='old campaign create post')
+    # 全部任务五页签
+    for c in rows(QT, 'SELECT c.id, r.id rid FROM qt_campaigns c JOIN qt_rounds r ON r.campaign_id=c.id'):
+        for tab in ('transfer', 'scope', 'exec', 'defects', 'report'):
+            page('/quality_testing/tasks/%s?tab=%s&rid=%s' % (c['id'], tab, c['rid']), (200,))
+        page('/quality_testing/campaigns/%s/trace' % c['id'], (200,), 'trace %s' % c['id'])
+    # 全部版本、需求、WBS 项目与批次
+    for v in rows(VP, 'SELECT version_no FROM version_plan_versions ORDER BY id'):
+        page('/version_plan/versions/%s' % v['version_no'], (200,), 'version %s' % v['version_no'])
+    for d in rows(DEM, 'SELECT id FROM demand_order_orders ORDER BY id LIMIT 80'):
+        page('/demand_orders/%s' % d['id'], (200,), 'demand %s' % d['id'])
+    for w in rows(B, 'SELECT id FROM wbs_projects ORDER BY id'):
+        page('/wbs/%s' % w['id'], (200,), 'wbs %s' % w['id'])
+    for b in rows(QT, 'SELECT id FROM dt_batches ORDER BY id'):
+        page('/quality_testing/batch/%s' % b['id'], (200,), 'batch %s' % b['id'])
+    # 文件下载
+    for a in rows(QT, 'SELECT id, stored_name, campaign_id, round_id FROM qt_artifacts LIMIT 40'):
+        page('/quality_testing/artifacts/%s/download' % a['id'], (200,), 'artifact %s' % a['id'])
+    # 缺陷全部可打开详情
+    for d in rows(QT, 'SELECT id, campaign_id FROM qt_defects LIMIT 50'):
+        page('/quality_testing/tasks/%s/defects/%s/edit' % (d['campaign_id'], d['id']), (200,), 'defect %s' % d['id'])
+
+
+def test_asset_edit():
+    """基础用例可新增、可停用再启用，验证可编辑闭环。"""
+    base = one(QT, "SELECT id, status FROM qt_cases WHERE case_kind='baseline' AND status='active' ORDER BY id LIMIT 1")
+    if not base:
+        ok(False, 'no active baseline case for edit test')
+        return
+    before = one(QT, 'SELECT COUNT(*) c FROM qt_cases WHERE case_kind="baseline"')['c']
+    post('/quality_testing/assets/baseline/%s/toggle' % base['id'], expected=(302,), label='baseline disable')
+    after = one(QT, 'SELECT status FROM qt_cases WHERE id=?', (base['id'],))
+    ok(after['status'] == 'disabled', 'baseline toggle disable failed: %s' % after)
+    post('/quality_testing/assets/baseline/%s/toggle' % base['id'], expected=(302,), label='baseline enable')
+    ok(one(QT, 'SELECT status FROM qt_cases WHERE id=?', (base['id'],))['status'] == 'active',
+       'baseline toggle enable failed')
+
+    payload = {
+        'title': '回归新增基础用例 · 冒烟检查', 'priority': '中', 'case_type': '手动',
+        'test_env': '内场', 'product_code': 'NB2', 'module': '全模块', 'maintainer': 'admin',
+        'status': 'active', 'design_method': '回归断言',
+        'precondition': '基线包已烧录', 'steps': '1. 上电；2. 检查业务；3. 查看日志',
+        'expected': '业务正常、日志完整',
+    }
+    post('/quality_testing/assets/baseline/save', data=payload, expected=(302,), label='baseline create')
+    ok(one(QT, 'SELECT COUNT(*) c FROM qt_cases WHERE case_kind="baseline"')['c'] == before + 1,
+       'baseline create count mismatch')
+
+
+def create_task_e2e():
+    """在 NB2 4.0.0 上跑一次真实创建、双确认、执行、缺陷、完成。"""
+    product, version = 'NB2', '4.0.0'
+    before = one(QT, 'SELECT COUNT(*) c FROM qt_campaigns')['c']
+    r = page('/quality_testing/tasks/new?product=%s&version=%s' % (product, version), (200,), 'new preview')
+    if r is not None:
+        text = r.get_data(as_text=True)
+        ok('4.0.0' in text and '已有测试任务' not in text, 'new preview did not show ready version')
+
+    data = {
+        'product': product, 'version': version,
+        'software_version_code': 'NB2-400-REG-001',
+        'owner': 'admin', 'product_manager': '张产品', 'test_manager': '王测试',
+        'plan_release_date': '2027-04-05', 'description': '回归专用：NB2 4.0.0',
+        'new_features': '安全启动、诊断链路', 'regression_defects': '上一版本遗留 1 项',
+        'basic_features': '核心业务、升级回滚、日志',
+        'focus_points': '安全启动、异常恢复',
+        'extra_items': '新增设计|安全启动校验|需覆盖签名失败\n回归缺陷|弱网重连|复测',
+        'files': (io.BytesIO(b'REG-E2E-PACKAGE'), 'NB2_4.0.0_reg.zip'),
+        'file_note': '回归专用主包',
+    }
+    rr = post('/quality_testing/tasks/new', data=data, expected=(302,), label='create task')
+    if rr is None:
+        return
+    loc = rr.headers.get('Location', '')
+    ok('/quality_testing/tasks/' in loc, 'create task did not redirect to task: %s' % loc)
+    after = one(QT, 'SELECT COUNT(*) c FROM qt_campaigns')['c']
+    ok(after == before + 1, 'campaign count not increased after create: %s -> %s' % (before, after))
+    cid = int(loc.split('/tasks/')[1].split('?')[0]) if '/tasks/' in loc else 0
+    camp = one(QT, 'SELECT * FROM qt_campaigns WHERE id=?', (cid,))
+    ok(camp and camp['target_version'] == version, 'new campaign version mismatch: %s' % camp)
+    tr = one(QT, "SELECT * FROM qt_transfers WHERE round_id=(SELECT id FROM qt_rounds WHERE campaign_id=? ORDER BY id DESC LIMIT 1)", (cid,))
+    ok(tr and tr['confirm_status'] == '待研发确认', 'new task not pending dev: %s' % (tr and tr['confirm_status']))
+    rid = tr['round_id']
+
+    # 再提交同版本，应被已有任务拦截，不能新增（不能复用已消费的文件流）
+    payload2 = {k: v for k, v in data.items() if k not in ('files', 'file_note')}
+    payload2['software_version_code'] = 'NB2-400-REG-002'
+    rr2 = post('/quality_testing/tasks/new', data=payload2, expected=(302,), label='duplicate create')
+    ok(one(QT, 'SELECT COUNT(*) c FROM qt_campaigns')['c'] == after, 'duplicate create added a campaign')
+
+    # 双确认
+    post('/quality_testing/tasks/%s/transfer/dev-confirm' % cid, expected=(302,), label='dev confirm')
+    tr = one(QT, 'SELECT * FROM qt_transfers WHERE round_id=?', (rid,))
+    ok(tr['confirm_status'] == '待测试接收', 'dev confirm status=%s' % tr['confirm_status'])
+    post('/quality_testing/tasks/%s/transfer/test-accept' % cid, expected=(302,), label='test accept')
+    tr = one(QT, 'SELECT * FROM qt_transfers WHERE round_id=?', (rid,))
+    ok(tr['confirm_status'] == '已接收', 'test accept status=%s' % tr['confirm_status'])
+
+    # 新任务的版本没有预先做定制用例时，从测试范围带入基础回归套件
+    suite = one(QT, "SELECT id FROM qt_case_suites WHERE product_code='NB2' AND status='active' ORDER BY id LIMIT 1")
+    if suite:
+        post('/quality_testing/tasks/%s/scope/suite' % cid, data={'suite_id': suite['id']},
+             expected=(302,), label='scope suite')
+    cases = rows(QT, 'SELECT case_id FROM qt_iter_cases WHERE round_id=? ORDER BY case_id', (rid,))
+    ok(len(cases) >= 8, 'new task scope too small=%s' % len(cases))
+    for x in cases:
+        post('/quality_testing/tasks/%s/exec/save' % cid,
+             data={'case_id': x['case_id'], 'result': 'pass', 'actual': '回归通过', 'remark': 'REG_E2E'},
+             expected=(302,), label='exec case %s' % x['case_id'])
+
+    # 缺陷登记与字段落库
+    req = one(QT, 'SELECT id FROM qt_requirements WHERE campaign_id=? ORDER BY id LIMIT 1', (cid,))
+    d = {
+        'description': '回归缺陷：异常恢复超时', 'severity': '严重', 'priority': 'P1',
+        'defect_type': '功能', 'assignee': '李研发', 'environment': '内场',
+        'found_version': version, 'reproduce_steps': '1. 断电；2. 重启；3. 观察恢复时间',
+        'expected_result': '30s 内恢复', 'actual_result': '42s 恢复',
+    }
+    if req:
+        d['requirement_id'] = req['id']
+    post('/quality_testing/tasks/%s/defects/add' % cid, data=d, expected=(302,), label='defect add')
+    defect = one(QT, 'SELECT * FROM qt_defects WHERE campaign_id=? ORDER BY id DESC LIMIT 1', (cid,))
+    ok(defect and defect['severity'] == '严重' and defect['expected_result'] == '30s 内恢复',
+       'new defect fields missing: %s' % defect)
+
+    post('/quality_testing/tasks/%s/complete' % cid, data={'conclusion': '通过'}, expected=(302,), label='complete')
+    rd = one(QT, 'SELECT * FROM qt_rounds WHERE id=?', (rid,))
+    ok(rd and rd['status'] == '已完成', 'round not completed: %s' % rd)
+    tr = one(QT, 'SELECT * FROM qt_transfers WHERE round_id=?', (rid,))
+    ok(tr['confirm_status'] == '已完成', 'completed transfer status=%s' % tr['confirm_status'])
+    page('/quality_testing/rounds/%s/report.html' % rid, (200,), 'new report')
+
+
+def main():
+    login()
+    test_counts_and_integrity()
+    test_pages()
+    test_asset_edit()
+    create_task_e2e()
+    print('\nCHECKS=%d FAILURES=%d' % (checks, len(failures)))
+    if failures:
+        for f in failures[:80]:
+            print('FAIL', f)
+        return 1
+    print('REGRESSION_OK')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

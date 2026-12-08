@@ -151,8 +151,8 @@ TESTING_VERSIONS = [
     ('NB2', '3.5.0', 'active', '已完成', '通过', '已完成', 1.0),
     ('NB2', '3.6.0', 'active', '测试中', '', '已接收', 0.70),
     ('GW2', '4.1.0', 'active', '已完成', '通过', '已完成', 1.0),
-    ('GW2', '4.2.0', 'active', '测试中', '', '待测试接收', 0.30),
-    ('CM5', '2.0.0', 'active', '已完成', '有条件通过', '已接收', 1.0),
+    ('GW2', '4.2.0', 'active', '测试中', '', '已接收', 0.30),
+    ('CM5', '2.0.0', 'active', '已完成', '有条件通过', '已完成', 1.0),
     # 已归档版本也保留完整测试任务，保证“已发布需求”能追溯用例与结论
     ('NB2', '3.4.0', 'archived', '已完成', '通过', '已完成', 1.0),
     ('CM5', '1.9.0', 'archived', '已完成', '通过', '已完成', 1.0),
@@ -376,7 +376,7 @@ def seed_demands():
     # 未排期需求，穿插产品与优先级
     for status, count in UNPLANNED:
         for _ in range(count):
-            prod = PRODUCTS[len(demand_rows) % 4][0]
+            prod = PRODUCTS[len(demand_rows) % len(PRODUCTS)][0]
             add(prod, status)
 
     d.commit(); d.close()
@@ -637,7 +637,8 @@ def seed_testing(demand_rows):
             })
             exec_ids.append((eid, req_id, case_id, result, d))
         for seq, cid0 in enumerate(baseline_ids[product][:4]):
-            if seq < (4 if confirm_status == '已接收' else 2):
+            # 双确认前不能执行：待研发确认/待测试接收不生成执行记录。
+            if (confirm_status == '已完成' and seq < 4) or (confirm_status == '已接收' and seq < 2):
                 insert(t, 'qt_executions', {
                     'round_id': rid, 'case_id': cid0, 'result': 'pass',
                     'actual': '基础回归通过', 'executor': '王测试', 'exec_date': '2026-12-05',
@@ -699,6 +700,17 @@ def seed_defects(campaigns, campaign_rows, req_cases):
             'verified_by': '王测试' if status in ('已关闭', '待验证') else '',
             'verified_at': NOW if status in ('已关闭', '待验证') else '',
             'reopen_count': 1 if status == '重新打开' else 0,
+            'severity': ['严重', '一般', '轻微', '致命'][bug_seq % 4],
+            'priority': ['P1', 'P2', 'P3', 'P0'][bug_seq % 4],
+            'defect_type': ['功能', '性能', '兼容性', '界面'][bug_seq % 4],
+            'assignee': '李研发',
+            'environment': ['内场', '外场', '实验室'][bug_seq % 3],
+            'found_version': ver,
+            'reproduce_steps': '1. 按 %s %s 基线准备样机；\n2. 执行异常场景；\n3. 连续观察 3 次并记录日志。'
+                                % (product, ver),
+            'expected_result': '业务连续、日志完整、失败可回滚',
+            'actual_result': desc,
+            'resolution': '已修复并复测通过' if status == '已关闭' else '',
         })
     t.commit(); t.close()
 
