@@ -9,6 +9,7 @@
 """
 import io
 import os
+import re
 import sqlite3
 import sys
 import traceback
@@ -349,11 +350,67 @@ def create_task_e2e():
     page('/quality_testing/rounds/%s/report.html' % rid, (200,), 'new report')
 
 
+def test_iteration_change_fields():
+    """迭代必须能写修改点、挂修复缺陷，并把缺陷带进转测单与测试范围。"""
+    cid = 5  # CM5 2.0.0，演示库固定任务
+    camp = one(QT, 'SELECT * FROM qt_campaigns WHERE id=?', (cid,))
+    ok(camp and camp['target_version'] == '2.0.0', 'iteration seed campaign missing')
+    before = one(QT, 'SELECT COUNT(*) c FROM qt_rounds WHERE campaign_id=?', (cid,))['c']
+    rr = post('/quality_testing/campaigns/%s/rounds/new' % cid,
+              data={'version_no': '2.0.1-REG',
+                    'name': '2.0.1 回归迭代',
+                    'description': '回归修复：低温启动失败、远程诊断通道加固',
+                    'fix_defect_ids': ['8', '22']},
+              expected=(302,), label='iteration create')
+    if rr is None:
+        return
+    loc = rr.headers.get('Location', '')
+    m = re.search(r'/rounds/(\d+)', loc)
+    ok(bool(m), 'iteration create redirect lacks round id: %s' % loc)
+    if not m:
+        return
+    rid = int(m.group(1))
+    rd = one(QT, 'SELECT * FROM qt_rounds WHERE id=?', (rid,))
+    ok(rd and rd['description'] == '回归修复：低温启动失败、远程诊断通道加固',
+       'iteration description missing: %s' % (rd and rd.get('description')))
+    fixes = rows(QT, 'SELECT defect_id FROM qt_round_fix_defects WHERE round_id=? ORDER BY defect_id', (rid,))
+    ok([x['defect_id'] for x in fixes] == [8, 22], 'iteration fix defects=%s' % fixes)
+    scoped = one(QT, 'SELECT COUNT(*) c FROM qt_iter_cases WHERE round_id=?', (rid,))['c']
+    ok(scoped > 0, 'new iteration inherited scope is empty')
+
+    pg = page('/quality_testing/tasks/%s?tab=transfer&rid=%s' % (cid, rid), (200,), 'iteration fields page')
+    if pg is not None:
+        ok('本迭代修改点' in pg.text and 'BUG-0008' in pg.text, 'iteration fields not rendered')
+    post('/quality_testing/tasks/%s/transfer/save' % cid,
+         data={'round_id': rid,'software_version_code': 'CM5-201-REG-001',
+               'hw_sn': 'CM5-SN-201', 'download_url': 'http://build.local/cm5/2.0.1',
+               'product_manager': '张产品', 'test_manager': '王测试',
+               'focus_points': '低温启动、远程诊断', 'new_features': '',
+               'regression_present': '1', 'regression_defect_ids': ['8', '22'],
+               'regression_defects': '补充：低温启动重试',
+               'basic_features': '核心链路', 'extra_items': '协议栈|新增超时控制|需回归重连'},
+         expected=(302,), label='iteration transfer save')
+    tr = one(QT, 'SELECT * FROM qt_transfers WHERE round_id=?', (rid,))
+    codes = [x for x in (tr.get('regression_defect_nos') or '').replace(' ', '').split(',') if x] if tr else []
+    ok(tr and 'BUG-0008' in tr.get('regression_defect_nos', '') and 'BUG-0022' in tr.get('regression_defect_nos', ''),
+       'iteration transfer defect codes=%s' % (tr and tr.get('regression_defect_nos')))
+    ok(tr and tr.get('software_version_code') == 'CM5-201-REG-001', 'iteration transfer code missing')
+    # 缺陷关联的用例 157 必须进入本轮范围
+    case157 = one(QT, 'SELECT 1 FROM qt_iter_cases WHERE round_id=? AND case_id=157', (rid,))
+    ok(bool(case157), 'regression defect case 157 not in iteration scope')
+    # 同任务内版本号重复必须被拦截
+    rr2 = post('/quality_testing/campaigns/%s/rounds/new' % cid,
+               data={'version_no': '2.0.1-REG', 'description': '重复版本'}, expected=(302,), label='duplicate iteration')
+    ok(one(QT, 'SELECT COUNT(*) c FROM qt_rounds WHERE campaign_id=?', (cid,))['c'] == before + 1,
+       'duplicate iteration added a round')
+
+
 def main():
     login()
     test_counts_and_integrity()
     test_pages()
     test_asset_edit()
+    test_iteration_change_fields()
     create_task_e2e()
     print('\nCHECKS=%d FAILURES=%d' % (checks, len(failures)))
     if failures:

@@ -629,11 +629,15 @@ def round_new(cid):
         flash('版本号 %s 已存在于本任务，请换一个版本号' % version_no, 'error')
         return _next_url(url_for('quality_testing.campaign_detail', cid=cid, tab='rounds'))
     name = (request.form.get('name') or '').strip() or version_no
+    description = (request.form.get('description') or '').strip()
+    if not description:
+        flash('请填写本迭代修改点：本次改了什么、为什么需要这一轮迭代', 'error')
+        return _next_url(url_for('quality_testing.campaign_detail', cid=cid, tab='rounds'))
     n = D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=?' % D.t('qt_rounds'), (cid,)) + 1
     rid = D.run('INSERT INTO %s(campaign_id, name, description, iteration_no, version_no, is_release, start_date, '
                 'end_date, status, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,"准备中",?,?,?)'
                 % D.t('qt_rounds'),
-                (cid, name, (request.form.get('description') or '').strip(), n, version_no, 0,
+                (cid, name, description, n, version_no, 0,
                  (request.form.get('start_date') or '').strip(), (request.form.get('end_date') or '').strip(),
                  D.me(), D.now(), D.now()))
     # 新迭代默认继承上一轮的版本需求范围；第一轮则继承任务需求，避免新迭代“需求为空、无法执行”。
@@ -647,8 +651,14 @@ def round_new(cid):
         if D.one('SELECT 1 FROM %s WHERE id=? AND deleted_at IS NULL' % D.t('qt_requirements'), (req_id,)):
             D.run('INSERT OR IGNORE INTO %s(round_id, requirement_id, updated_at) VALUES (?,?,?)'
                   % D.t('qt_iter_reqs'), (rid, req_id, D.now()))
+    fix_count = D.set_round_fix_defects(rid, request.form.getlist('fix_defect_ids'))
+    # 新迭代立即生成可执行范围：否则页面能看到需求，但执行页/范围用例为空。
+    for case_id in sorted(D.effective_case_ids(rid)):
+        D.run('INSERT OR IGNORE INTO %s(round_id, case_id, created_at) VALUES (?,?,?)'
+              % D.t('qt_iter_cases'), (rid, case_id, D.now()))
     D.sync_round(rid)
-    flash('迭代 %s 已创建，去「转测单」勾选新增设计与基线功能，测试范围会自动生成' % version_no, 'success')
+    flash('迭代 %s 已创建%s，去「转测单」核对修改点与回归缺陷，测试范围会自动生成'
+          % (version_no, '，已带入 %d 条修复缺陷' % fix_count if fix_count else ''), 'success')
     nxt = (request.form.get('next') or '').strip()
     if nxt.startswith('/') and not nxt.startswith('//'):
         sep = '&' if '?' in nxt else '?'
@@ -827,6 +837,8 @@ def round_update(rid):
           % D.t('qt_rounds'),
           (name, (request.form.get('description') or '').strip(), version_no,
            (request.form.get('start_date') or '').strip(), (request.form.get('end_date') or '').strip(), D.now(), rid))
+    if request.form.get('fix_present'):
+        D.set_round_fix_defects(rid, request.form.getlist('fix_defect_ids'))
     D.sync_round(rid)
     flash('迭代信息已保存', 'success')
     if (request.form.get('next') or '').strip():
@@ -4020,6 +4032,7 @@ def round_delete(rid):
     D.run('DELETE FROM %s WHERE exec_id IN (SELECT id FROM %s WHERE round_id=?)'
           % (D.t('qt_defect_mutes'), D.t('qt_executions')), (rid,))
     D.run('DELETE FROM %s WHERE round_id=?' % D.t('qt_executions'), (rid,))
+    D.run('DELETE FROM %s WHERE round_id=?' % D.t('qt_round_fix_defects'), (rid,))
     D.run('DELETE FROM %s WHERE round_id=?' % D.t('qt_defects'), (rid,))
     D.run('DELETE FROM %s WHERE round_id=?' % D.t('qt_reports'), (rid,))
     D.run('DELETE FROM %s WHERE round_id=?' % D.t('qt_artifacts'), (rid,))

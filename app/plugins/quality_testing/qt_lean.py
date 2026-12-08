@@ -299,8 +299,20 @@ def task_detail(cid):
     exec_map = _case_exec_map(r['id']) if r else {}
     exec_atts = _exec_attachment_map(r['id']) if r else {}
     defects = _task_defects(cid)
+    fix_defects = D.round_fix_defects(r['id']) if r else []
+    fix_ids = [int(x['id']) for x in fix_defects]
+    regression_selected_ids = []
+    if tr:
+        for x in D.jloads(tr.get('regression_defect_nos'), []):
+            m = re.match(r'^BUG-(\d+)$', str(x or '').strip(), re.I)
+            if m:
+                regression_selected_ids.append(int(m.group(1)))
+    if not regression_selected_ids:
+        regression_selected_ids = list(fix_ids)
     bundle, bundle_files, bundle_history, bundle_primary = _bundle_context(r['id'] if r else 0)
     round_cards = [{'row': x, 'stats': D.round_stats(x['id']),
+                    'fix_count': D.scalar('SELECT COUNT(*) FROM %s WHERE round_id=?'
+                                          % D.t('qt_round_fix_defects'), (x['id'],)),
                     'confirm': _status_of_transfer(_transfer(cid, x['id']))} for x in _rounds(cid)]
     points = D.q('SELECT p.*, r.code AS req_code, r.title AS req_title FROM %s p '
                  'LEFT JOIN %s r ON r.id=p.requirement_id WHERE p.deleted_at IS NULL '
@@ -342,6 +354,8 @@ def task_detail(cid):
         transfer=tr, confirm_status=st, status_label=status_label, accepted=accepted,
         version=version, vinfo=vinfo, snap=snap, stats=stats, task_stats=task_stats, report_count=report_count, report_rows=report_rows, reqs=reqs, base_cases=base_cases,
         exec_map=exec_map, exec_atts=exec_atts, defects=defects, defect_status=DEFECT_STATUS,
+        fix_defects=fix_defects, fix_ids=fix_ids, regression_selected_ids=regression_selected_ids,
+        scope_sources=D.scope_source_map(r['id']) if r else {},
         defect_severity=D.DEFECT_SEVERITY, defect_priority=D.DEFECT_PRIORITY, defect_type=D.DEFECT_TYPE,
         suites=suites, baseline=baseline, changes=changes, extra_text=extra_text, points=points, case_options=case_options,
         bundle=bundle, bundle_files=bundle_files, bundle_history=bundle_history, bundle_primary=bundle_primary,
@@ -377,6 +391,24 @@ def transfer_save(cid):
         flash('软件版本编号「%s」已被转测单 %s 使用，全公司不能重复' % (code, owner.get('software_version') or owner.get('id')),
               'error')
         return redirect(_task_back(cid, 'transfer'))
+    # 本迭代修复/回归缺陷：从台账多选，转成 BUG 编号存入转测单；范围推导直接复用。
+    if f.get('regression_present'):
+        defect_ids = []
+        for raw in f.getlist('regression_defect_ids'):
+            try:
+                did = int(raw)
+            except (TypeError, ValueError):
+                continue
+            if did and did not in defect_ids:
+                defect_ids.append(did)
+    else:
+        defect_ids = [int(x['id']) for x in D.round_fix_defects(r['id'])]
+    defect_rows = D.q('SELECT * FROM %s WHERE campaign_id=? AND id IN (%s)'
+                      % (D.t('qt_defects'), ','.join('?' * len(defect_ids))),
+                      (cid,) + tuple(defect_ids)) if defect_ids else []
+    bug_nos = [D.defect_no(d) for d in defect_rows]
+    D.set_round_fix_defects(r['id'], defect_ids)
+
     fields = {
         'confirm_status': CONFIRM_DEV,
         'software_version_code': code,
@@ -386,6 +418,7 @@ def transfer_save(cid):
         'test_manager': (f.get('test_manager') or '').strip() or (camp.get('owner') or ''),
         'new_features': (f.get('new_features') or '').strip(),
         'regression_defects': (f.get('regression_defects') or '').strip(),
+        'regression_defect_nos': json.dumps(bug_nos, ensure_ascii=False),
         'basic_features': (f.get('basic_features') or '').strip(),
         'focus_points': (f.get('focus_points') or '').strip(),
         'sections_json': json.dumps(_parse_sections(f.get('extra_items')), ensure_ascii=False),

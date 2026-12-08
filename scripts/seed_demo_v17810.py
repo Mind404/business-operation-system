@@ -175,7 +175,7 @@ def clear_all():
     v.commit(); v.close()
 
     t = db('data/quality_testing.db')
-    purge(t, ['qt_campaigns', 'qt_rounds', 'qt_requirements', 'qt_points', 'qt_cases',
+    purge(t, ['qt_campaigns', 'qt_rounds', 'qt_round_fix_defects', 'qt_requirements', 'qt_points', 'qt_cases',
               'qt_case_reviewers', 'qt_case_review_logs', 'qt_iter_reqs', 'qt_iter_cases',
               'qt_iter_exclusions', 'qt_executions', 'qt_exec_attachments', 'qt_transfers',
               'qt_reports', 'qt_defects', 'qt_defect_mutes', 'qt_artifacts', 'qt_feedbacks',
@@ -524,8 +524,9 @@ def seed_testing(demand_rows):
         batch_rows.append({'id': batch_id, 'product': product, 'version': ver, 'demands': demands,
                            'total': total_cases, 'passed': passed, 'failed': failed, 'conclusion': conclusion})
 
+        round_goal = '首轮转测：验证 %s %s 新增与变更需求，完成基础回归' % (product, ver)
         rid = insert(t, 'qt_rounds', {
-            'campaign_id': cid, 'name': '%s %s 首轮' % (product, ver), 'description': '版本转测首轮',
+            'campaign_id': cid, 'name': '%s %s 首轮' % (product, ver), 'description': round_goal,
             'iteration_no': 1, 'version_no': ver, 'is_release': 0,
             'start_date': vrow[6], 'end_date': vrow[7], 'status': round_status,
             'conclusion': conclusion, 'report_url': '', 'created_by': 'admin',

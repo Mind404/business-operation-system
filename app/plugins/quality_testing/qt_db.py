@@ -65,6 +65,13 @@ TABLES = [
         updated_at TEXT,
         batch_id INTEGER DEFAULT 0,
         case_snapshot TEXT DEFAULT '')'''),
+    ('qt_round_fix_defects', '''CREATE TABLE IF NOT EXISTS qt_round_fix_defects (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        round_id INTEGER NOT NULL,
+        defect_id INTEGER NOT NULL,
+        note TEXT DEFAULT '',
+        created_at TEXT,
+        UNIQUE(round_id, defect_id))'''),
     ('qt_requirements', '''CREATE TABLE IF NOT EXISTS qt_requirements (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         campaign_id INTEGER NOT NULL,
@@ -880,6 +887,38 @@ def campaign_progress(cid):
         'can_archive': not blockers,
         'archive_blockers': blockers,
     }
+
+
+def round_fix_defects(rid):
+    """本迭代声明要修复/回归的缺陷。缺陷本身仍保留原发现轮次，不覆盖 round_id。"""
+    return q('SELECT d.* FROM %s d JOIN %s x ON x.defect_id=d.id '
+             'WHERE x.round_id=? ORDER BY d.id' % (t('qt_defects'), t('qt_round_fix_defects')), (int(rid),))
+
+
+def set_round_fix_defects(rid, defect_ids):
+    """覆盖本迭代的缺陷清单；只接受当前任务内真实存在的缺陷。"""
+    rid = int(rid or 0)
+    if not rid:
+        return 0
+    run('DELETE FROM %s WHERE round_id=?' % t('qt_round_fix_defects'), (rid,))
+    ids = []
+    for raw in defect_ids or []:
+        try:
+            did = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if did and did not in ids:
+            ids.append(did)
+    if not ids:
+        return 0
+    campaign_id = scalar('SELECT campaign_id FROM %s WHERE id=?' % t('qt_rounds'), (rid,))
+    marks = ','.join('?' * len(ids))
+    valid = [x['id'] for x in q('SELECT id FROM %s WHERE campaign_id=? AND id IN (%s)'
+                                % (t('qt_defects'), marks), (campaign_id,) + tuple(ids))]
+    for did in valid:
+        run('INSERT OR IGNORE INTO %s(round_id, defect_id, created_at) VALUES (?,?,?)'
+            % t('qt_round_fix_defects'), (rid, did, now()))
+    return len(valid)
 
 
 def round_stats(rid):

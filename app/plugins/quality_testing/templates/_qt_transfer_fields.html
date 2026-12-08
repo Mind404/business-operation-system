@@ -9,7 +9,19 @@
 </div>
 <div class="qt-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-top:10px">
   <div class="qt-field"><label>新增设计</label><textarea class="qt-input" name="new_features" rows="3" {{ 'disabled' if not can_edit_transfer }}>{{ transfer.new_features or '' }}</textarea></div>
-  <div class="qt-field"><label>回归缺陷</label><textarea class="qt-input" name="regression_defects" rows="3" {{ 'disabled' if not can_edit_transfer }}>{{ transfer.regression_defects or '' }}</textarea></div>
+  <div class="qt-field">
+    <label>回归缺陷 / 本迭代修复项</label>
+    {% if defects is defined and defects %}
+      <input type="hidden" name="regression_present" value="1">
+      <select class="qt-input" name="regression_defect_ids" multiple size="4" {{ 'disabled' if not can_edit_transfer }}>
+        {% for d in defects %}<option value="{{ d.id }}" {{ 'selected' if d.id in regression_selected_ids }}>BUG-{{ '%04d'|format(d.id) }} · {{ d.status }} · {{ d.description[:52] }}</option>{% endfor %}
+      </select>
+      <textarea class="qt-input" name="regression_defects" rows="2" style="margin-top:6px" {{ 'disabled' if not can_edit_transfer }} placeholder="补充说明（可选），如：协议栈重连时序、低温启动">{{ transfer.regression_defects or '' }}</textarea>
+      <div class="qt-small qt-muted">从本任务缺陷台账多选；选中项自动进入测试范围「回归缺陷」。</div>
+    {% else %}
+      <textarea class="qt-input" name="regression_defects" rows="3" {{ 'disabled' if not can_edit_transfer }} placeholder="一行一条 BUG-xxxx 或缺陷描述">{{ transfer.regression_defects or '' }}</textarea>
+    {% endif %}
+  </div>
   <div class="qt-field"><label>基线功能</label><textarea class="qt-input" name="basic_features" rows="3" {{ 'disabled' if not can_edit_transfer }}>{{ transfer.basic_features or '' }}</textarea></div>
   <div class="qt-field"><label>临时新增区 <span class="qt-muted">一行一项：分类|内容|备注</span></label><textarea class="qt-input" name="extra_items" rows="3" placeholder="协议栈|新增远程控制指令|需回归重连" {{ 'disabled' if not can_edit_transfer }}>{{ extra_text or '' }}</textarea></div>
 </div>

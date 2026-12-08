@@ -11,7 +11,7 @@
 .qt-iter-head { display:flex; align-items:flex-start; justify-content:space-between; gap:14px; flex-wrap:wrap; }
 .qt-iter-head h3 { margin:0; font-size:18px; }
 .qt-iter-head p { margin:4px 0 0; color:#66758a; font-size:12.5px; line-height:1.6; }
-.qt-iter-strip { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:10px; margin-top:12px; }
+.qt-iter-strip { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:10px; margin-top:12px; align-items:start; }
 .qt-iter-card { display:block; position:relative; border:1px solid #dbe4ef; border-radius:12px; padding:12px 13px; background:#fff; color:#223247; text-decoration:none; transition:.16s; }
 .qt-iter-card:hover { border-color:#8fb7ee; box-shadow:0 6px 18px rgba(38,93,164,.10); transform:translateY(-1px); }
 .qt-iter-card.active { border-color:#2563eb; background:linear-gradient(180deg,#f5f9ff,#fff); box-shadow:0 0 0 3px rgba(37,99,235,.08); }
@@ -22,6 +22,11 @@
 .qt-iter-card .foot { margin-top:8px; display:flex; align-items:center; justify-content:space-between; gap:6px; }
 .qt-iter-new { border:1px dashed #a9bdd7; border-radius:12px; padding:12px; background:#fbfdff; }
 .qt-iter-new summary { cursor:pointer; font-weight:700; color:#245e9c; font-size:13px; }
+.qt-iter-new .qt-field { margin-bottom:8px; }
+.qt-iter-new .qt-field label { display:block; margin-bottom:4px; line-height:1.4; }
+.qt-iter-new .qt-input { padding:7px 9px; min-height:32px; font-size:12px; }
+.qt-iter-new .qt-small { line-height:1.45; }
+.qt-note > b { margin-right:8px; }
 .qt-iter-manage { margin-top:10px; }
 .qt-iter-manage summary { cursor:pointer; color:#5a6b80; font-size:12.5px; }
 .qt-file-grid { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr); gap:14px; }
@@ -118,12 +123,14 @@
       {% set rs = card.stats %}
       <a class="qt-iter-card {{ 'active' if round and rr.id == round.id }}" href="?tab={{ tab }}&rid={{ rr.id }}">
         <div class="ver">{{ rr.version_no or rr.name }} {% if rr.is_release %}<span class="qt-tag t-green">发布版</span>{% endif %}</div>
+        <div class="goal" title="{{ rr.description }}">{{ rr.description or '未填写本迭代修改点' }}</div>
         <div class="goal">{{ rr.name }}{% if rr.start_date or rr.end_date %} · {{ rr.start_date or '—' }} ~ {{ rr.end_date or '—' }}{% endif %}</div>
         <div class="nums">
           <span>需求 <b>{{ rs.reqs }}</b></span>
           <span>用例 <b>{{ rs.case_total }}</b></span>
           <span>测试点 <b>{{ rs.points }}</b></span>
           <span>缺陷 <b>{{ rs.defects }}</b></span>
+          <span>修复项 <b>{{ card.fix_count or 0 }}</b></span>
         </div>
         <div class="foot">
           <span class="qt-tag {{ 't-green' if rr.status in ('已完成','已归档') else ('t-blue' if rr.status=='测试中' else 't-gray') }}">{{ rr.status }}</span>
@@ -141,6 +148,13 @@
           <div class="qt-field"><label>迭代版本号 *</label><input class="qt-input" name="version_no" required placeholder="如 4.2.1"></div>
           <div class="qt-field"><label>迭代名称</label><input class="qt-input" name="name" placeholder="留空等于版本号"></div>
           <div class="qt-field"><label>起止时间</label><div class="qt-inline"><input class="qt-input" type="date" name="start_date"><input class="qt-input" type="date" name="end_date"></div></div>
+          <div class="qt-field"><label>本迭代修改点 * <span class="qt-muted" style="margin-left:4px">写清本次改什么、为什么迭代</span></label><textarea class="qt-input" name="description" rows="3" required placeholder="如：修复 2.0.0 遗留的 3 条缺陷；优化重连时序；补充低温启动回归"></textarea></div>
+          <div class="qt-field"><label>本次修复 / 回归缺陷 <span class="qt-muted" style="margin-left:4px">从本任务缺陷台账多选</span></label>
+            <select class="qt-input" name="fix_defect_ids" multiple size="4">
+              {% for d in defects %}<option value="{{ d.id }}">BUG-{{ '%04d'|format(d.id) }} · {{ d.status }} · {{ d.description[:56] }}</option>{% else %}<option value="0" disabled>本任务暂无缺陷，可先在「缺陷」页登记</option>{% endfor %}
+            </select>
+            <div class="qt-small qt-muted">按住 Ctrl 多选；选中项会自动进入转测单的回归缺陷，并影响测试范围。</div>
+          </div>
           <button class="qt-btn qt-btn-primary qt-btn-sm" style="margin-top:8px">创建迭代</button>
         </form>
       </details>
@@ -152,10 +166,17 @@
       <div class="qt-grid" style="grid-template-columns:1.2fr 1.2fr .8fr .8fr auto;gap:8px;align-items:end;margin-top:10px">
         <form method="post" action="{{ url_for('quality_testing.round_update', rid=round.id) }}" style="display:contents">
           <input type="hidden" name="next" value="{{ url_for('quality_testing.task_detail', cid=camp.id, tab='transfer', rid=round.id) }}">
+          <input type="hidden" name="fix_present" value="1">
           <div class="qt-field"><label>版本号</label><input class="qt-input" name="version_no" value="{{ round.version_no }}" required></div>
           <div class="qt-field"><label>迭代名称</label><input class="qt-input" name="name" value="{{ round.name }}"></div>
           <div class="qt-field"><label>开始</label><input class="qt-input" type="date" name="start_date" value="{{ round.start_date }}"></div>
           <div class="qt-field"><label>结束</label><input class="qt-input" type="date" name="end_date" value="{{ round.end_date }}"></div>
+          <div class="qt-field" style="grid-column:1/-1"><label>本迭代修改点</label><textarea class="qt-input" name="description" rows="2" placeholder="本次改什么、为什么迭代">{{ round.description or '' }}</textarea></div>
+          <div class="qt-field" style="grid-column:1/-1"><label>本次修复 / 回归缺陷 <span class="qt-muted" style="margin-left:4px">从本任务缺陷台账多选</span></label>
+            <select class="qt-input" name="fix_defect_ids" multiple size="4">
+              {% for d in defects %}<option value="{{ d.id }}" {{ 'selected' if d.id in fix_ids }}>BUG-{{ '%04d'|format(d.id) }} · {{ d.status }} · {{ d.description[:56] }}</option>{% endfor %}
+            </select>
+          </div>
           <button class="qt-btn" type="submit">保存迭代</button>
         </form>
         <form method="post" action="{{ url_for('quality_testing.round_delete', rid=round.id) }}" onsubmit="return confirm('删除本轮？会删除转测单、执行记录、附件、缺陷、报告和产物，关联批次标记作废。不可恢复。')">
@@ -292,6 +313,11 @@
     {% endif %}
 
     {% if round %}
+    {% if round.description or fix_defects %}
+    <div class="qt-note" style="margin-bottom:12px">
+      <b>本迭代修改点</b><span style="margin-left:8px">{{ round.description or '未填写；请在「编辑当前迭代」补充本次改什么' }}{% if fix_defects %}；修复/回归缺陷 {{ fix_defects|length }} 条：{% for d in fix_defects %}{{ '' if loop.first else '、' }}BUG-{{ '%04d'|format(d.id) }}{% endfor %}{% endif %}</span>
+    </div>
+    {% endif %}
     <form method="post" action="{{ url_for('quality_testing.transfer_save', cid=camp.id) }}">
       <input type="hidden" name="round_id" value="{{ round.id }}">
       {% include '_qt_transfer_fields.html' %}
@@ -331,7 +357,10 @@
         {% for item in reqs %}
           <tr>
             <td class="qt-strong" style="white-space:nowrap">{{ item.req.code }}</td>
-            <td>{{ item.req.title }}<div class="qt-small qt-muted">{{ item.req.module or '—' }}</div></td>
+            <td>{{ item.req.title }}
+              {% set src = scope_sources.get(item.req.id) %}
+              {% if src %}<span class="qt-tag {{ 't-blue' if src=='new_feature' else ('t-gray' if src=='baseline' else ('t-red' if src=='defect' else 't-green')) }}" style="margin-left:5px">{{ {'new_feature':'新增需求','baseline':'基线','defect':'回归缺陷','manual':'继承/人工'}.get(src, src) }}</span>{% endif %}
+              <div class="qt-small qt-muted">{{ item.req.module or '—' }}</div></td>
             <td class="qt-small">{{ item.req.dev_plan or '—' }}{% if item.req.change_scope %}<br>{{ item.req.change_scope }}{% endif %}</td>
             <td class="qt-small">{{ item.req.acceptance or '—' }}</td>
             <td class="num">{{ item.cases|length }}</td>
