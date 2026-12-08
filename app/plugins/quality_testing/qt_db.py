@@ -26,6 +26,9 @@ RESULT_FROM_DT = {'通过': 'pass', '不通过': 'fail', '阻塞': 'blocked', '�
 
 ROUND_STATUS = ['准备中', '测试中', '已完成', '已归档']
 DEFECT_STATUS = ['待定位', '待修复', '已解决']
+DEFECT_SEVERITY = ['致命', '严重', '一般', '提示']
+DEFECT_PRIORITY = ['P0', 'P1', 'P2', 'P3']
+DEFECT_TYPE = ['功能', '性能', '兼容性', '安全', '文档', '其他']
 
 TABLES = [
     ('qt_campaigns', '''CREATE TABLE IF NOT EXISTS qt_campaigns (
@@ -260,6 +263,16 @@ TABLES = [
         zentao_url TEXT DEFAULT '',
         status TEXT DEFAULT '待修复',
         exec_id INTEGER DEFAULT 0,
+        severity TEXT DEFAULT '一般',
+        priority TEXT DEFAULT 'P2',
+        defect_type TEXT DEFAULT '功能',
+        assignee TEXT DEFAULT '',
+        environment TEXT DEFAULT '',
+        found_version TEXT DEFAULT '',
+        reproduce_steps TEXT DEFAULT '',
+        expected_result TEXT DEFAULT '',
+        actual_result TEXT DEFAULT '',
+        resolution TEXT DEFAULT '',
         created_by TEXT DEFAULT '',
         created_at TEXT,
         updated_at TEXT)'''),
@@ -370,7 +383,12 @@ DT_EXTRA = {
     'qt_defects': [('bug_no', 'TEXT DEFAULT ""'),
                    ('found_round', 'INTEGER DEFAULT 0'), ('verified_round', 'INTEGER DEFAULT 0'),
                    ('verified_by', 'TEXT DEFAULT ""'), ('verified_at', 'TEXT DEFAULT ""'),
-                   ('reopen_count', 'INTEGER DEFAULT 0')],
+                   ('reopen_count', 'INTEGER DEFAULT 0'),
+                   ('severity', 'TEXT DEFAULT "一般"'), ('priority', 'TEXT DEFAULT "P2"'),
+                   ('defect_type', 'TEXT DEFAULT "功能"'), ('assignee', 'TEXT DEFAULT ""'),
+                   ('environment', 'TEXT DEFAULT ""'), ('found_version', 'TEXT DEFAULT ""'),
+                   ('reproduce_steps', 'TEXT DEFAULT ""'), ('expected_result', 'TEXT DEFAULT ""'),
+                   ('actual_result', 'TEXT DEFAULT ""'), ('resolution', 'TEXT DEFAULT ""')],
     'qt_requirements': [('dev_plan', 'TEXT DEFAULT ""'), ('change_scope', 'TEXT DEFAULT ""')],
     'qt_cases': [('design_method', 'TEXT DEFAULT ""'), ('design_status', 'TEXT DEFAULT "draft"'),
                  ('demand_no', 'TEXT DEFAULT ""'), ('demand_id', 'INTEGER DEFAULT 0'),
@@ -532,7 +550,8 @@ def ensure():
                 pass
     # v17.8.9.0：转测双确认与软件版本编号。历史转测单默认视为已接收，避免卡住存量任务。
     try:
-        con.execute("UPDATE %s SET confirm_status='已接收' WHERE COALESCE(confirm_status,'')=''" % _T['qt_transfers'])
+        con.execute("UPDATE %s SET confirm_status='已接收' WHERE COALESCE(confirm_status,'')='' "
+                    "AND COALESCE(software_version_code,'')=''" % _T['qt_transfers'])
         con.execute("UPDATE %s SET dev_confirm_by=COALESCE(NULLIF(dev_confirm_by,''),'系统迁移'), "
                     "test_accept_by=COALESCE(NULLIF(test_accept_by,''),'系统迁移') "
                     "WHERE COALESCE(confirm_status,'')='已接收'" % _T['qt_transfers'])

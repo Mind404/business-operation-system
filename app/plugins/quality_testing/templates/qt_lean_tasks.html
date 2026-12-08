@@ -19,7 +19,7 @@
             <td>{{ x.camp.product_code or '—' }}<div class="qt-small qt-muted">{{ x.camp.target_version or (x.round.version_no if x.round else '') or '未填版本' }}</div></td>
             <td>{{ x.camp.software_version_code or '历史未登记' }}</td>
             <td><span class="qt-tag {{ 't-green' if x.confirm == '已接收' else ('t-blue' if x.confirm == '待研发确认' else 't-gray') }}">{{ x.confirm }}</span></td>
-            <td>{% if x.round %}<a href="{{ url_for('quality_testing.task_detail', cid=x.camp.id, rid=x.round.id) }}">{{ x.round.name }}</a><div class="qt-small qt-muted">{{ x.round.status }}</div>{% else %}—{% endif %}</td>
+            <td>{% if x.round %}<div class="qt-small qt-muted">{{ x.round_count }} 轮迭代{% if x.release_round %} · 发布 {{ x.release_round.version_no }}{% endif %}</div><a href="{{ url_for('quality_testing.task_detail', cid=x.camp.id, rid=x.round.id) }}">{{ x.round.name }}</a><div class="qt-small qt-muted">当前 · {{ x.round.status }}</div>{% else %}—{% endif %}</td>
             <td class="num">{{ x.stats.case_total }}</td>
             <td class="num">{{ x.stats.executed }}</td>
             <td class="num">{{ x.stats.progress }}%</td>

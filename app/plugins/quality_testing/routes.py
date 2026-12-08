@@ -90,6 +90,18 @@ def _round_or_404(rid):
     return r
 
 
+def _next_url(default):
+    """仅接受站内绝对路径，防止开放重定向。"""
+    nxt = (request.form.get('next') or request.args.get('next') or '').strip()
+    if nxt.startswith('/') and not nxt.startswith('//'):
+        return redirect(nxt)
+    return redirect(default)
+
+
+def _lean_task_url(cid, rid=0, tab='transfer'):
+    return url_for('quality_testing.task_detail', cid=cid, tab=tab, rid=rid or None)
+
+
 def _task_req_ids(cid):
     return set(D.task_requirement_ids(cid))
 
@@ -528,10 +540,10 @@ def round_new(cid):
     version_no = D.normalize_version(request.form.get('version_no') or '')
     if not version_no:
         flash('请填写迭代版本号；它是本迭代在任务内的唯一标识', 'error')
-        return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='rounds'))
+        return _next_url(url_for('quality_testing.campaign_detail', cid=cid, tab='rounds'))
     if _round_version_exists(cid, version_no):
         flash('版本号 %s 已存在于本任务，请换一个版本号' % version_no, 'error')
-        return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='rounds'))
+        return _next_url(url_for('quality_testing.campaign_detail', cid=cid, tab='rounds'))
     name = (request.form.get('name') or '').strip() or version_no
     n = D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=?' % D.t('qt_rounds'), (cid,)) + 1
     rid = D.run('INSERT INTO %s(campaign_id, name, description, iteration_no, version_no, is_release, start_date, '
@@ -540,8 +552,23 @@ def round_new(cid):
                 (cid, name, (request.form.get('description') or '').strip(), n, version_no, 0,
                  (request.form.get('start_date') or '').strip(), (request.form.get('end_date') or '').strip(),
                  D.me(), D.now(), D.now()))
+    # 新迭代默认继承上一轮的版本需求范围；第一轮则继承任务需求，避免新迭代“需求为空、无法执行”。
+    prev = D.one('SELECT id FROM %s WHERE campaign_id=? AND id!=? ORDER BY id DESC LIMIT 1'
+                 % D.t('qt_rounds'), (cid, rid))
+    if prev:
+        inherit = D.scope_requirement_ids(prev['id'])
+    else:
+        inherit = {x['id'] for x in D.task_requirements(cid)}
+    for req_id in sorted(inherit):
+        if D.one('SELECT 1 FROM %s WHERE id=? AND deleted_at IS NULL' % D.t('qt_requirements'), (req_id,)):
+            D.run('INSERT OR IGNORE INTO %s(round_id, requirement_id, updated_at) VALUES (?,?,?)'
+                  % D.t('qt_iter_reqs'), (rid, req_id, D.now()))
     D.sync_round(rid)
     flash('迭代 %s 已创建，去「转测单」勾选新增设计与基线功能，测试范围会自动生成' % version_no, 'success')
+    nxt = (request.form.get('next') or '').strip()
+    if nxt.startswith('/') and not nxt.startswith('//'):
+        sep = '&' if '?' in nxt else '?'
+        return redirect(nxt + sep + 'rid=%d' % rid)
     return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
 
 
@@ -694,15 +721,15 @@ def round_update(rid):
     version_no = D.normalize_version(request.form.get('version_no') or '')
     if not version_no:
         flash('迭代版本号不能为空', 'error')
-        return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
+        return _next_url(url_for('quality_testing.round_detail', rid=rid, tab='order'))
     if _round_version_exists(r['campaign_id'], version_no, exclude_rid=rid):
         flash('版本号 %s 已被本任务其他迭代占用，请换一个版本号' % version_no, 'error')
-        return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
+        return _next_url(url_for('quality_testing.round_detail', rid=rid, tab='order'))
     old_bundle = D.active_bundle(rid)
     if old_bundle and (old_bundle.get('version_no') or '') != version_no:
         if D.transfer_of(rid):
             flash('本轮已保存转测单并绑定转测包，版本号不能直接改；如确需改版本，请新建迭代或先删除本轮重来', 'error')
-            return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
+            return _next_url(url_for('quality_testing.round_detail', rid=rid, tab='order'))
         D.run('UPDATE %s SET version_no=? WHERE id=?' % D.t('qt_transfer_bundles'),
               (version_no, old_bundle['id']))
     name = (request.form.get('name') or '').strip() or version_no
@@ -713,6 +740,8 @@ def round_update(rid):
            (request.form.get('start_date') or '').strip(), (request.form.get('end_date') or '').strip(), D.now(), rid))
     D.sync_round(rid)
     flash('迭代信息已保存', 'success')
+    if (request.form.get('next') or '').strip():
+        return _next_url(url_for('quality_testing.task_detail', cid=r['campaign_id'], tab='transfer', rid=rid))
     return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
 
 
@@ -722,20 +751,20 @@ def round_release(rid):
     r = _round_or_404(rid)
     if not r:
         return redirect(url_for('quality_testing.index'))
-    if not D.can_edit_round(r) or r['status'] in ('已完成', '已归档'):
-        return _deny('迭代已完成或已归档，先改回「测试中」再调整发布状态')
+    if not D.can_edit_round(r) or r['status'] == '已归档':
+        return _deny('迭代已归档，不能再调整发布状态')
     want = (request.form.get('release') or '').strip() == '1'
     if want:
         stats = D.round_stats(rid)
         if not stats.get('case_total'):
             flash('本迭代还没有用例，不能标记发布', 'error')
-            return redirect(url_for('quality_testing.campaign_detail', cid=r['campaign_id'], tab='rounds'))
+            return _next_url(url_for('quality_testing.campaign_detail', cid=r['campaign_id'], tab='rounds'))
         if stats.get('notrun'):
             flash('还有 %d 条用例未执行，不能标记发布' % stats['notrun'], 'error')
-            return redirect(url_for('quality_testing.campaign_detail', cid=r['campaign_id'], tab='rounds'))
+            return _next_url(url_for('quality_testing.campaign_detail', cid=r['campaign_id'], tab='rounds'))
         if not D.scalar('SELECT COUNT(*) FROM %s WHERE round_id=?' % D.t('qt_reports'), (rid,)):
             flash('本迭代还没有测试报告，不能标记发布', 'error')
-            return redirect(url_for('quality_testing.campaign_detail', cid=r['campaign_id'], tab='rounds'))
+            return _next_url(url_for('quality_testing.campaign_detail', cid=r['campaign_id'], tab='rounds'))
         # 同一任务仅一个发布版本
         D.run('UPDATE %s SET is_release=0 WHERE campaign_id=? AND id!=?' % D.t('qt_rounds'),
               (r['campaign_id'], rid))
@@ -750,6 +779,8 @@ def round_release(rid):
         D.run('UPDATE %s SET is_release=0, updated_at=? WHERE id=?' % D.t('qt_rounds'), (D.now(), rid))
         flash('已取消发布标记；任务下当前没有发布版本。', 'success')
     D.sync_round(rid)
+    if (request.form.get('next') or '').strip():
+        return _next_url(url_for('quality_testing.task_detail', cid=r['campaign_id'], tab='transfer', rid=rid))
     return redirect(url_for('quality_testing.campaign_detail', cid=r['campaign_id'], tab='rounds'))
 
 
@@ -1158,6 +1189,8 @@ def attachment_upload(rid):
                os.path.getsize(path), D.now()))
         saved += 1
     flash('附件已上传 %d 个%s' % (saved, ('，%d 个超过 30MB 已跳过' % skipped) if skipped else ''), 'success')
+    if (request.form.get('next') or '').strip():
+        return _next_url(url_for('quality_testing.round_detail', rid=rid, tab='exec'))
     return redirect(url_for('quality_testing.round_detail', rid=rid, tab='exec'))
 
 
@@ -1181,6 +1214,8 @@ def attachment_delete(aid):
             pass
     D.run('DELETE FROM %s WHERE id=?' % D.t('qt_exec_attachments'), (aid,))
     flash('附件已删除', 'success')
+    if (request.form.get('next') or '').strip():
+        return _next_url(url_for('quality_testing.round_detail', rid=a['round_id'], tab='exec'))
     return redirect(request.referrer or url_for('quality_testing.round_detail', rid=a['round_id'], tab='exec'))
 
 
@@ -3287,7 +3322,7 @@ def artifact_upload(cid):
         rid = 0
     if rid and not D.one('SELECT 1 FROM %s WHERE id=? AND campaign_id=?' % D.t('qt_rounds'), (rid, cid)):
         flash('迭代不属于当前任务', 'error')
-        return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='artifacts'))
+        return _next_url(url_for('quality_testing.campaign_detail', cid=cid, tab='artifacts'))
     category = (request.form.get('category') or ARTIFACT_CATEGORIES[0]).strip()
     if category not in ARTIFACT_CATEGORIES:
         category = ARTIFACT_CATEGORIES[0]
@@ -3297,14 +3332,14 @@ def artifact_upload(cid):
     # 被测文件必须挂在具体迭代下：系统才能自动继承版本、生成转测包编号并绑定转测单。
     if category == '发布版本包' and not rid:
         flash('被测文件必须挂到具体迭代：请进入迭代的「转测单」上传，系统会自动生成转测包编号', 'error')
-        return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='artifacts'))
+        return _next_url(url_for('quality_testing.campaign_detail', cid=cid, tab='artifacts'))
     if category == '发布版本包' and external_link and not re.match(r'^https?://', external_link, re.I):
         flash('外部获取链接必须以 http:// 或 https:// 开头', 'error')
-        return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
+        return _next_url(url_for('quality_testing.round_detail', rid=rid, tab='order'))
 
     if not files and not (category == '发布版本包' and external_link):
         flash('请选择要归档的产物文件', 'error')
-        return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='artifacts'))
+        return _next_url(url_for('quality_testing.campaign_detail', cid=cid, tab='artifacts'))
 
     valid, skipped = [], 0
     for fs in files:
@@ -3325,14 +3360,14 @@ def artifact_upload(cid):
             bundle = D.bundle_by_id(bid)
             if not bundle or bundle.get('round_id') != rid or bundle.get('status') != '有效':
                 flash('要追加的转测包不存在、不属于本迭代，或已被替代；请新建一个转测包', 'error')
-                return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
+                return _next_url(url_for('quality_testing.round_detail', rid=rid, tab='order'))
             if not valid:
                 flash('追加文件不能为空，或文件超过 200MB', 'error')
-                return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
+                return _next_url(url_for('quality_testing.round_detail', rid=rid, tab='order'))
         else:
             if not valid and not external_link:
                 flash('请选择被测文件，或填写外部获取链接', 'error')
-                return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
+                return _next_url(url_for('quality_testing.round_detail', rid=rid, tab='order'))
             bundle = _new_bundle(cid, rid, r['version_no'] or '', note, external_link)
             if not valid:
                 flash('已登记外部转测包 %s：版本 %s，未托管文件，链接 %s'
@@ -3407,6 +3442,8 @@ def artifact_primary(aid):
           (aid, a['bundle_id']))
     flash('已把「%s」设为该转测包的主包' % (a.get('title') or a.get('file_name')), 'success')
     rid = int(a.get('round_id') or 0)
+    if (request.form.get('next') or '').strip():
+        return _next_url(url_for('quality_testing.round_detail', rid=rid, tab='order') if rid else url_for('quality_testing.campaigns'))
     if rid:
         return redirect(url_for('quality_testing.round_detail', rid=rid, tab='order'))
     return redirect(url_for('quality_testing.campaign_detail', cid=a['campaign_id'], tab='artifacts'))
@@ -3458,6 +3495,8 @@ def artifact_delete(aid):
                 D.run('UPDATE %s SET primary_artifact_id=? WHERE id=?' % D.t('qt_transfer_bundles'),
                       (left[0]['id'], bundle_id))
     flash('产物已删除', 'success')
+    if (request.form.get('next') or '').strip():
+        return _next_url(url_for('quality_testing.round_detail', rid=a['round_id'], tab='order') if a.get('round_id') else url_for('quality_testing.campaigns'))
     if a.get('round_id'):
         return redirect(url_for('quality_testing.round_detail', rid=a['round_id'], tab='order'))
     return redirect(url_for('quality_testing.campaign_detail', cid=a['campaign_id'], tab='artifacts'))
@@ -3909,6 +3948,8 @@ def round_delete(rid):
     D.run('DELETE FROM %s WHERE id=?' % D.t('qt_rounds'), (rid,))
     _sync_campaign(cid)
     flash('迭代已删除%s' % ('；关联批次已标记为「已作废」' if batch_ids else ''), 'success')
+    if (request.form.get('next') or '').strip():
+        return _next_url(url_for('quality_testing.task_detail', cid=cid, tab='transfer'))
     return redirect(url_for('quality_testing.campaign_detail', cid=cid, tab='rounds'))
 
 

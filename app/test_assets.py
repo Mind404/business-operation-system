@@ -196,7 +196,7 @@ def ensure_round_scope(rid, suite_ids=None, add_case_ids=None):
                   % Q.t('qt_iter_cases'), (rid, cid, now()))
 
 
-def save_supplement(campaign_id, requirement_id, form, actor=''):
+def save_supplement(campaign_id, requirement_id, form, actor='', round_id=0):
     """任务内增补定制用例：先写回需求公共资产，再复制一份进任务并挂到当前轮次。"""
     camp = Q.one('SELECT * FROM %s WHERE id=?' % Q.t('qt_campaigns'), (int(campaign_id),))
     req = Q.one('SELECT * FROM %s WHERE id=? AND deleted_at IS NULL' % Q.t('qt_requirements'),
@@ -253,11 +253,17 @@ def save_supplement(campaign_id, requirement_id, form, actor=''):
                        payload['demand_id'], (camp.get('product_code') or ''), (req.get('module') or ''),
                        now(), now()))
     Q.refresh_case_hash(task_case)
-    rounds = Q.q('SELECT id FROM %s WHERE campaign_id=? AND status NOT IN ("已完成","已归档") '
-                 'ORDER BY id DESC LIMIT 1' % Q.t('qt_rounds'), (int(campaign_id),))
-    if rounds:
+    target_round = int(round_id or 0)
+    if target_round and Q.one('SELECT 1 FROM %s WHERE id=? AND campaign_id=?' % Q.t('qt_rounds'),
+                              (target_round, int(campaign_id))):
+        pass
+    else:
+        rounds = Q.q('SELECT id FROM %s WHERE campaign_id=? AND status NOT IN ("已完成","已归档") '
+                     'ORDER BY id DESC LIMIT 1' % Q.t('qt_rounds'), (int(campaign_id),))
+        target_round = rounds[0]['id'] if rounds else 0
+    if target_round:
         Q.run('INSERT OR IGNORE INTO %s(round_id, case_id, created_at) VALUES (?,?,?)'
-              % Q.t('qt_iter_cases'), (rounds[0]['id'], task_case, now()))
+              % Q.t('qt_iter_cases'), (target_round, task_case, now()))
     return task_case, ''
 
 
