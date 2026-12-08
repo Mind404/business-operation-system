@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}部门测试 · 缺陷{% endblock %}
+{% block page_title %}缺陷{% endblock %}
+{% block content %}
+{% include 'qt_nav.html' %}
+<div class="qt-wrap">
+  <div class="qt-head">
+    <div><h1>缺陷</h1><p>跨轮次跟进：待修复 → 修复中 → 待验证 → 已关闭；未通过可重新打开。</p></div>
+  </div>
+  <div class="qt-card">
+    <form method="get" class="qt-inline" style="margin-bottom:12px">
+      <input class="qt-input" name="q" value="{{ keyword }}" placeholder="描述 / 缺陷号" style="max-width:240px">
+      <select class="qt-input" name="status" style="max-width:150px">
+        <option value="">全部状态</option>{% for s in defect_status %}<option value="{{ s }}" {{ 'selected' if s==status }}>{{ s }}</option>{% endfor %}
+      </select>
+      <button class="qt-btn">筛选</button>
+    </form>
+    <div class="qt-table-wrap">
+      <table class="qt-table">
+        <thead><tr><th>编号</th><th>描述</th><th>任务 / 版本</th><th>需求 / 用例</th><th>状态</th><th>更新</th></tr></thead>
+        <tbody>
+        {% for d in rows %}
+          <tr>
+            <td class="qt-strong">{{ d.display_no }}</td>
+            <td>{{ d.description or '—' }}{% if d.zentao_url %}<div class="qt-small"><a href="{{ d.zentao_url }}" target="_blank">外部链接</a></div>{% endif %}</td>
+            <td>{{ d.campaign_name or '—' }}<div class="qt-small qt-muted">{{ d.target_version or '' }}</div></td>
+            <td class="qt-small">{{ d.req_code or '—' }}{% if d.case_title %} · {{ d.case_title }}{% endif %}</td>
+            <td><span class="qt-tag {{ 't-green' if d.status=='已关闭' else ('t-red' if d.status=='重新打开' else 't-amber') }}">{{ d.status }}</span></td>
+            <td><form method="post" action="{{ url_for('quality_testing.defect_status', bid=d.id) }}" class="qt-inline">
+              <select class="qt-input" name="status" style="width:100px">{% for s in defect_status %}<option value="{{ s }}" {{ 'selected' if d.status==s }}>{{ s }}</option>{% endfor %}</select>
+              <button class="qt-btn qt-btn-sm">保存</button></form></td>
+          </tr>
+        {% else %}
+          <tr><td colspan="6"><div class="qt-empty">没有符合条件的缺陷。</div></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

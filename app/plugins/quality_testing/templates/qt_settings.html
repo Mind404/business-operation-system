@@ -1,147 +1,48 @@
 {% extends "base.html" %}
-{% block title %}部门测试管理 · 设置{% endblock %}
-{% block page_title %}部门测试管理 · 设置{% endblock %}
+{% block title %}部门测试 · 设置{% endblock %}
+{% block page_title %}部门测试 · 设置{% endblock %}
 {% block content %}
 {% include 'qt_nav.html' %}
 <div class="qt-wrap">
   <div class="qt-head">
-    <div>
-      <h1>设置与数据</h1>
-      <p>账号沿用平台账号，不再单独建用户；数据与平台同库同机部署。</p>
-    </div>
+    <div><h1>设置</h1><p>账号沿用平台账号；这里只保留数据统计、同步与导出。</p></div>
   </div>
-
   <div class="qt-grid qt-grid-4">
-    <div class="qt-card qt-kpi"><div class="lab">任务</div><div class="val">{{ stats.campaigns }}</div></div>
-    <div class="qt-card qt-kpi k-purple"><div class="lab">迭代</div><div class="val">{{ stats.rounds }}</div></div>
-    <div class="qt-card qt-kpi k-green"><div class="lab">用例</div><div class="val">{{ stats.cases }}</div><div class="hint">需求 {{ stats.reqs }} / 测试点 {{ stats.points }}</div></div>
+    <div class="qt-card qt-kpi"><div class="lab">测试任务</div><div class="val">{{ stats.campaigns }}</div></div>
+    <div class="qt-card qt-kpi"><div class="lab">轮次</div><div class="val">{{ stats.rounds }}</div></div>
+    <div class="qt-card qt-kpi k-green"><div class="lab">用例</div><div class="val">{{ stats.cases }}</div><div class="hint">需求公共资产 {{ stats.reqs }}</div></div>
     <div class="qt-card qt-kpi k-red"><div class="lab">缺陷</div><div class="val">{{ stats.defects }}</div><div class="hint">执行记录 {{ stats.execs }}</div></div>
   </div>
 
-  {% if qt_admin %}
   <div class="qt-card">
-    <div class="qt-card-hd">
-      <h3>成员与角色</h3>
-      <span class="qt-sub">平台管理员固定为测试管理员</span>
-    </div>
-    <form method="post" action="{{ url_for('quality_testing.settings_members') }}">
-      <div class="qt-table-wrap qt-scroll" style="max-height:460px">
-        <table class="qt-table">
-          <thead><tr><th>平台账号</th><th>显示名</th><th>部门</th><th>平台角色</th><th>测试角色</th></tr></thead>
-          <tbody>
-          {% for u in users %}
-            <tr>
-              <td class="qt-mono">{{ u.username }}<input type="hidden" name="username" value="{{ u.username }}"></td>
-              <td><input class="qt-input" style="padding:4px 8px" name="display_{{ u.username }}" value="{{ u.qt_display or u.display_name }}"></td>
-              <td class="qt-small">{{ u.department or '-' }}</td>
-              <td><span class="qt-tag {{ 't-purple' if u.role in ('admin','platform_admin') else 't-gray' }}">{{ u.role }}</span></td>
-              <td>
-                {% if u.role in ('admin', 'platform_admin') %}
-                <span class="qt-tag t-purple">测试管理员</span>
-                {% else %}
-                <select class="qt-select" name="role_{{ u.username }}" style="padding:4px 8px;font-size:12px;min-width:110px">
-                  <option value="user" {{ 'selected' if u.qt_role == 'user' }}>测试员</option>
-                  <option value="admin" {{ 'selected' if u.qt_role == 'admin' }}>测试管理员</option>
-                  <option value="guest" {{ 'selected' if u.qt_role == 'guest' }}>只读访客</option>
-                </select>
-                {% endif %}
-              </td>
-            </tr>
-          {% else %}
-            <tr><td colspan="5"><div class="qt-empty">没有读到平台用户。请确认平台主库可访问。</div></td></tr>
-          {% endfor %}
-          </tbody>
-        </table>
-      </div>
-      <button class="qt-btn qt-btn-primary qt-mt">保存成员角色</button>
-    </form>
-    <div class="qt-help qt-mt">测试员：能看全部任务，只能改自己创建 / 负责的任务内的数据；只读访客：全站只读。</div>
-  </div>
-  {% endif %}
-
-  <div class="qt-grid qt-grid-2">
-    <div class="qt-card">
-      <h3>数据维护</h3>
-      <form method="post" action="{{ url_for('quality_testing.settings_sync') }}">
-        <button class="qt-btn" {{ 'disabled' if not qt_admin }}>全量刷新批次投影 + 重新关联需求工单</button>
-      </form>
-      <div class="qt-help qt-mt" style="line-height:1.9">
-        每次保存转测单、改用例、完成迭代都会自动刷新对应批次，一般不需要手工点。<br>
-        跨插件读取的是 <code>dt_batches</code> / <code>dt_items</code>，本插件按迭代自动派生，不再人工建批次。
-      </div>
-      <div class="qt-divider"></div>
-      <h3>部门测试数据包</h3>
-      <div class="qt-help" style="line-height:1.9">
-        导出 <code>quality_testing.db</code> + <code>quality_testing_uploads/</code>，用于单插件留档或迁移。<br>
-        平台全量备份与启动自动备份在 <a href="/admin/backup" target="_blank">平台管理 → 数据备份</a>。
-      </div>
+    <div class="qt-card-hd"><h3>数据同步与导出</h3><span class="qt-sub">平台契约表 dt_batches / dt_items 只读投影</span></div>
+    <div class="qt-inline" style="flex-wrap:wrap">
       {% if qt_admin %}
-      <a class="qt-btn" href="{{ url_for('quality_testing.settings_export') }}">导出部门测试数据包 zip</a>
-      {% else %}
-      <span class="qt-btn disabled" title="仅测试管理员可导出">导出部门测试数据包 zip</span>
+      <form method="post" action="{{ url_for('quality_testing.settings_sync') }}" onsubmit="return confirm('刷新全部任务的批次投影与需求关联？')"><button class="qt-btn">刷新批次投影</button></form>
       {% endif %}
-      <div class="qt-divider"></div>
-      <h3>备份范围</h3>
-      <div class="qt-help" style="line-height:1.9">
-        数据：<code>app/data/quality_testing.db</code><br>
-        附件：<code>app/data/quality_testing_uploads/</code>（执行截图、日志、产物）<br>
-        平台备份已包含 <code>data/*.db</code>；若需连附件一起归档，请使用上方「部门测试数据包」或平台整目录备份。
-      </div>
+      <a class="qt-btn" href="{{ url_for('quality_testing.settings_export') }}">导出测试数据包</a>
+      <a class="qt-btn" href="{{ url_for('quality_testing.assets') }}">去用例库</a>
     </div>
-
-    <div class="qt-card">
-      <h3>平台对接</h3>
-      <div class="qt-help" style="line-height:1.95">
-        <b>账号</b>：直接用平台登录会话，不再有独立登录页。<br>
-        <b>需求工单</b>：按「标题 + 版本 + 产品」自动关联；也可在需求里手填工单号。<br>
-        <b>版本规划</b>：迭代完成即把批次置「测试完成」，发布门禁据此放行。<br>
-        <b>批次投影</b>：每个迭代对应一条 <code>dt_batches</code>，明细按需求聚合到 <code>dt_items</code>。<br>
-        <b>数据开放</b>：<code>/quality_testing/__openapi/datasets</code> 与 <code>/__openapi/rows</code>，8 张表只读。
-      </div>
+    <div class="qt-note" style="margin-top:12px">
+      <b>唯一数据源</b>
+      <span>需求与方案来自需求工单；用例来自需求工单测试方案 + 本插件基础用例库；版本与 WBS 来自版本规划/WBS。本插件不再重复录入需求分析、测试点、用例设计。</span>
     </div>
   </div>
 
-  <div class="qt-card">
-    <div class="qt-card-hd">
-      <h3>标准模板与系统白皮书</h3>
-      <span class="qt-sub">恢复旧版设置页的模板下载与白皮书入口</span>
+  <div class="qt-card" style="margin-top:14px">
+    <div class="qt-card-hd"><h3>迁移记录</h3><span class="qt-sub">最近 20 条</span></div>
+    <div class="qt-table-wrap">
+      <table class="qt-table">
+        <thead><tr><th>时间</th><th>来源</th><th>动作</th><th>结果</th></tr></thead>
+        <tbody>
+        {% for m in migrations %}
+          <tr><td>{{ m.created_at }}</td><td>{{ m.source_db or '' }} / {{ m.source_table or '' }}</td><td>{{ m.action or '' }}</td><td>{{ m.note or m.status or '' }}</td></tr>
+        {% else %}
+          <tr><td colspan="4"><div class="qt-empty">没有迁移记录。</div></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
     </div>
-    <div class="qt-grid qt-grid-2">
-      <div>
-        <h3 style="font-size:14px">导入模板</h3>
-        <table class="qt-table">
-          <thead><tr><th>模板</th><th>用途与导入入口</th><th style="width:64px">下载</th></tr></thead>
-          <tbody>
-            <tr><td>需求导入模板</td><td class="qt-small">任务页 → 需求 → 导入需求</td><td><a href="{{ url_for('quality_testing.template', kind='requirements') }}">下载</a></td></tr>
-            <tr><td>测试点导入模板</td><td class="qt-small">任务页 → 测试点 → 导入测试点</td><td><a href="{{ url_for('quality_testing.template', kind='test-points') }}">下载</a></td></tr>
-            <tr><td>需求与测试点合并模板</td><td class="qt-small">任务页 → 需求/测试点 → 合并导入</td><td><a href="{{ url_for('quality_testing.template', kind='req-points') }}">下载</a></td></tr>
-            <tr><td>用例导入模板</td><td class="qt-small">任务页 → 用例 → 导入用例</td><td><a href="{{ url_for('quality_testing.template', kind='test-cases') }}">下载</a></td></tr>
-          </tbody>
-        </table>
-      </div>
-      <div>
-        <h3 style="font-size:14px">版本测试系统白皮书</h3>
-        <div class="qt-help" style="line-height:1.9">
-          旧版 Gitee 系统的完整白皮书已随插件打包，支持离线打开与下载；内容包含流程、角色、数据模型与操作说明。
-        </div>
-        <div class="qt-inline qt-mt">
-          <a class="qt-btn qt-btn-primary" href="{{ url_for('quality_testing.whitepaper') }}" target="_blank">打开白皮书</a>
-          <a class="qt-btn" href="{{ url_for('quality_testing.whitepaper_download') }}">下载 HTML</a>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <div class="qt-card">
-    <h3>迁移记录</h3>
-    {% if migrations %}
-    <table class="qt-table">
-      <thead><tr><th>时间</th><th>来源</th><th>结果</th></tr></thead>
-      <tbody>{% for m in migrations %}<tr><td class="qt-small">{{ m.created_at }}</td><td>{{ m.source }}</td><td class="qt-small">{{ m.stats }}</td></tr>{% endfor %}</tbody>
-    </table>
-    {% else %}
-    <div class="qt-help">还没有迁移记录。旧系统数据用命令行迁移脚本导入后会在这里留痕。</div>
-    {% endif %}
   </div>
 </div>
 {% endblock %}

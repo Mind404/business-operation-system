@@ -537,11 +537,12 @@ def wbs_version_transfer():
     log_operation('WBS', '发起版本转测',
                   'P%s %s 交棒部门测试，批次 %s' % (product or '-', ver, batch_no),
                   session.get('username', ''))
-    flash('已发起版本转测：部门测试任务「%s」，转测单 %s，批次 %s。请到部门测试上传被测文件并执行。'
+    flash('已提交版本转测：部门测试任务「%s」，转测单 %s，批次 %s。先由产品负责人做研发确认，再由测试负责人接测确认后才能执行。'
           % ((result.get('campaign') or {}).get('name') or ver,
              (result.get('bundle') or {}).get('bundle_no') or '-', batch_no or '-'), 'success')
     if round_id:
-        return redirect(url_for('quality_testing.round_detail', rid=round_id, tab='order'))
+        campaign_id = (result.get('campaign') or {}).get('id')
+        return redirect(url_for('quality_testing.task_detail', cid=campaign_id, tab='transfer'))
     return redirect(url_for('wbs.version_delivery', version=ver, product=product))
 
 

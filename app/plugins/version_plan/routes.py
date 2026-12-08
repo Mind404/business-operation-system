@@ -1313,6 +1313,10 @@ def _release_blockers(v):
     done_batches = [b for b in batches if (b.get('status') or '') in ('测试完成', '已完成')]
     if not done_batches:
         blockers.append('部门测试还没有已完成的批次')
+    failed_batches = [b for b in done_batches if (b.get('conclusion') or '') == '不通过']
+    if failed_batches:
+        blockers.append('测试结论为「不通过」的批次：%s，需补测或改为有条件通过'
+                        % '、'.join((b.get('batch_no') or str(b.get('id'))) for b in failed_batches[:3]))
     rel = _release_of(no, product)
     if not rel or not (rel.get('content') or '').strip():
         blockers.append('发布说明还没填内容')

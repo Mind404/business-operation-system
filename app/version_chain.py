@@ -342,9 +342,9 @@ def _ensure_transfer(rid, req_ids, bundle_id, version_no, operator):
     else:
         Q.run('INSERT INTO %s(round_id, bundle_id, software_version, hw_sn, download_url, product_manager, test_manager, '
               'new_features, new_feature_req_ids, regression_defects, regression_defect_nos, basic_features, '
-              'basic_feature_req_ids, focus_points, sections_json, updated_by, updated_at) '
-              'VALUES (?,?,?,"","","","",?,?,"","","","","","",?,?)' % Q.t('qt_transfers'),
-              (rid, bundle_id, version_no, '\n'.join(lines), json.dumps(merged), operator, _now()))
+              'basic_feature_req_ids, focus_points, sections_json, confirm_status, updated_by, updated_at) '
+              'VALUES (?,?,?,"","","","",?,?,"","","","","","",?,?,?)' % Q.t('qt_transfers'),
+              (rid, bundle_id, version_no, '\n'.join(lines), json.dumps(merged), '待研发确认', operator, _now()))
     return merged
 
 
@@ -408,18 +408,17 @@ def create_version_transfer(version_no, product_code, operator, confirm=False):
     batch = Q.one('SELECT * FROM %s WHERE round_id=? ORDER BY id DESC' % Q.t('dt_batches'),
                   (rid_row['id'],))
     status_changed = False
-    if (v.get('status') or '') == '开发中':
-        vcon.execute('UPDATE version_plan_versions SET status=?, updated_at=? WHERE id=?',
-                     ('测试中', _now(), v['id']))
-        try:
-            vcon.execute('INSERT INTO version_plan_logs(obj_type, obj_no, action, detail, operator, created_at) '
-                         'VALUES (?,?,?,?,?,?)',
-                         ('version', version_no, '发起版本转测',
-                          'WBS 交棒部门测试：%s / 批次 %s' % (campaign['name'], (batch or {}).get('batch_no') or ''),
-                          operator, _now()))
-        except Exception:
-            pass
-        status_changed = True
+    # v17.8.9.0：提交转测只生成转测单，不直接把版本改成「测试中」。
+    # 版本状态在测试负责人接测确认后由部门测试写回，保证「未接测不放行」。
+    try:
+        vcon.execute('INSERT INTO version_plan_logs(obj_type, obj_no, action, detail, operator, created_at) '
+                     'VALUES (?,?,?,?,?,?)',
+                     ('version', version_no, '提交版本转测',
+                      '已生成转测单，等待研发确认与测试接测：%s / 批次 %s'
+                      % (campaign['name'], (batch or {}).get('batch_no') or ''),
+                      operator, _now()))
+    except Exception:
+        pass
     vcon.commit()
     return {
         'preview': False,

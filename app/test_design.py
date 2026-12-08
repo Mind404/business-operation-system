@@ -139,13 +139,20 @@ def summary_for(order):
     req = requirement_for(order)
     cases = _case_rows(req['id'] if req else 0)
     locked = [c for c in cases if (c.get('design_status') or '') == 'locked']
+    refs = Q.req_links(req['id']) if req else []
+    drift = [r for r in refs if r.get('drift')]
     return {
         'requirement_id': int(req['id']) if req else 0,
         'dev_plan': (req.get('dev_plan') or '') if req else '',
+        'change_scope': (req.get('change_scope') or '') if req else '',
         'case_count': len(cases),
         'locked_count': len(locked),
-        'locked': bool(cases) and len(locked) == len(cases),
+        'locked': bool(cases or refs) and len(locked) == len(cases) and not drift,
         'cases': cases,
+        'refs': refs,
+        'ref_count': len(refs),
+        'drift': drift,
+        'case_total': len(cases) + len(refs),
     }
 
 
@@ -182,14 +189,17 @@ def save_case(order, form, actor='', case_id=0):
         Q.run('UPDATE %s SET title=?, design_method=?, priority=?, case_type=?, test_env=?, precondition=?, '
               'steps=?, expected=?, demand_no=?, demand_id=?, updated_at=? WHERE id=?'
               % Q.t('qt_cases'), fields + (demand_no, order_id, now(), int(case_id)))
+        Q.refresh_case_hash(int(case_id))
         return int(case_id)
     code = Q.next_code('case')
-    return int(Q.run('INSERT INTO %s(campaign_id, code, ref_code, title, requirement_id, point_id, priority, '
-                     'case_type, test_env, precondition, steps, expected, design_method, design_status, '
-                     'demand_no, demand_id, review_status, created_at, updated_at) '
-                     'VALUES (0,?,?,?,?,0,?,?,?,?,?,?,?,"draft",?,?,"draft",?,?)' % Q.t('qt_cases'),
-                     (code, demand_no, title, req_id, fields[2], fields[3], fields[4], fields[5],
-                      fields[6], fields[7], fields[1], demand_no, order_id, now(), now())))
+    new_id = int(Q.run('INSERT INTO %s(campaign_id, code, ref_code, title, requirement_id, point_id, priority, '
+                       'case_type, test_env, precondition, steps, expected, design_method, design_status, '
+                       'case_kind, demand_no, demand_id, review_status, created_at, updated_at) '
+                       'VALUES (0,?,?,?,?,0,?,?,?,?,?,?,?,?,"requirement",?,?,"draft",?,?)' % Q.t('qt_cases'),
+                       (code, demand_no, title, req_id, fields[2], fields[3], fields[4], fields[5],
+                        fields[6], fields[7], fields[1], demand_no, order_id, now(), now())))
+    Q.refresh_case_hash(new_id)
+    return new_id
 
 
 def delete_case(order, case_id):
@@ -218,6 +228,8 @@ def lock_cases(order):
     if ids:
         Q.run('UPDATE %s SET design_status="locked", updated_at=? WHERE id IN (%s)'
               % (Q.t('qt_cases'), ','.join('?' * len(ids))), tuple([now()] + ids))
+    for c in rows:
+        Q.refresh_case_hash(int(c['id']))
     return len(rows)
 
 
@@ -265,5 +277,30 @@ def copy_to_campaign(order, campaign_id, requirement_id, actor=''):
                c.get('expected') or '', c.get('design_method') or '',
                c.get('demand_no') or (_order_value(order, 'no', '') or ''),
                int(_order_value(order, 'id', 0) or 0), now(), now()))
+        copied += 1
+    # 引用的基础用例也复制进任务：内容按引用时点，case_kind 标 baseline_ref，便于执行与追溯。
+    for link in Q.req_links(int(shared['id'])):
+        src = Q.case_by_id(int(link['case_id']))
+        if not src:
+            continue
+        old = Q.one('SELECT id FROM %s WHERE campaign_id=? AND requirement_id=? AND deleted_at IS NULL '
+                    'AND origin_case_id=? ORDER BY id LIMIT 1' % Q.t('qt_cases'),
+                    (campaign_id, requirement_id, int(link['case_id'])))
+        if old:
+            continue
+        Q.run('INSERT INTO %s(campaign_id, code, ref_code, title, requirement_id, point_id, priority, '
+              'case_type, test_env, precondition, steps, expected, design_method, design_status, '
+              'demand_no, demand_id, review_status, case_kind, origin_case_id, content_hash, product_code, '
+              'module, created_at, updated_at) '
+              'VALUES (?,?,?,?,?,0,?,?,?,?,?,?,?,"locked",?,?,"draft","baseline_ref",?,?,?,?,?,?)'
+              % Q.t('qt_cases'),
+              (campaign_id, Q.next_code('case'), src.get('code') or '', src.get('title') or '',
+               requirement_id, src.get('priority') or '中', src.get('case_type') or '',
+               src.get('test_env') or '', src.get('precondition') or '', src.get('steps') or '',
+               src.get('expected') or '', src.get('design_method') or '',
+               src.get('demand_no') or (_order_value(order, 'no', '') or ''),
+               int(_order_value(order, 'id', 0) or 0),
+               int(link['case_id']), src.get('content_hash') or Q.case_hash(src),
+               src.get('product_code') or '', src.get('module') or '', now(), now()))
         copied += 1
     return {'points': len(point_map), 'cases': copied}

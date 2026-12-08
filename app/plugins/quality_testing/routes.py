@@ -330,44 +330,7 @@ def _size(fs):
 # ==================== 概览 ====================
 @blueprint.route('/', strict_slashes=False)
 def index():
-    camps = D.q('SELECT * FROM %s ORDER BY CASE status WHEN "active" THEN 0 ELSE 1 END, id DESC'
-                % D.t('qt_campaigns'))
-    for c in camps:
-        c['stats'] = D.campaign_stats(c['id'])
-    rounds = D.campaign_round_rows()
-    for r in rounds:
-        r['stats'] = D.round_stats(r['id'])
-    total_cases = D.scalar('SELECT COUNT(*) FROM %s WHERE deleted_at IS NULL' % D.t('qt_cases'))
-    total_reqs = D.scalar('SELECT COUNT(*) FROM %s WHERE deleted_at IS NULL' % D.t('qt_requirements'))
-    open_defects = D.scalar('SELECT COUNT(*) FROM %s WHERE status!="已解决"' % D.t('qt_defects'))
-    running = [r for r in rounds if r['status'] in ('准备中', '测试中')]
-    pending_exec = [r for r in running if (r.get('stats') or {}).get('notrun')]
-    pending_cases = sum((r.get('stats') or {}).get('notrun', 0) for r in pending_exec)
-    todos = []
-    for r in running:
-        st = r['stats']
-        if st['case_total'] == 0:
-            todos.append({'kind': 'scope', 'title': '%s %s 还没有用例进入测试范围' % (r['campaign_name'], r['version_no'] or r['name']),
-                          'url': url_for('quality_testing.round_detail', rid=r['id'], tab='scope')})
-        elif st['notrun']:
-            todos.append({'kind': 'exec', 'title': '%s %s 还有 %d 条用例未执行' % (r['campaign_name'], r['version_no'] or r['name'], st['notrun']),
-                          'url': url_for('quality_testing.round_detail', rid=r['id'], tab='exec')})
-        elif st['fail'] or st['blocked']:
-            todos.append({'kind': 'defect', 'title': '%s %s 有 %d 条失败 / %d 条阻塞待处理' % (r['campaign_name'], r['version_no'] or r['name'], st['fail'], st['blocked']),
-                          'url': url_for('quality_testing.round_detail', rid=r['id'], tab='exec')})
-    for c in camps:
-        if c['status'] == 'active' and not c['stats']['rounds']:
-            todos.append({'kind': 'round', 'title': '任务「%s」还没有迭代版本' % c['name'],
-                          'url': url_for('quality_testing.campaign_detail', cid=c['id'])})
-    defect_rows = D.q('SELECT d.*, c.name AS campaign_name FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id '
-                      'WHERE d.status!="已解决" ORDER BY d.id DESC LIMIT 6' % (D.t('qt_defects'), D.t('qt_campaigns')))
-    overview = {
-        'camps': camps, 'rounds': rounds[:8], 'total_cases': total_cases, 'total_reqs': total_reqs,
-        'running': len(running), 'pending_exec': len(pending_exec), 'pending_cases': pending_cases,
-        'open_defects': open_defects,
-        'todos': todos[:8], 'defects': defect_rows,
-    }
-    return render_template('qt_overview.html', **_ctx(page='overview', o=overview))
+    return redirect(url_for('quality_testing.home'))
 
 
 # ==================== 转测任务 ====================
@@ -2161,6 +2124,7 @@ def _apply_bug_update(b, status, description, zentao_url, cid, rid, req_id, poin
 
 @blueprint.route('/bugs')
 def bugs():
+    return redirect(url_for('quality_testing.defects'))
     cid = request.args.get('campaign') or ''
     rid_filter = request.args.get('round') or ''
     status = request.args.get('status') or ''
@@ -2482,6 +2446,7 @@ def _library_where(kind):
 
 @blueprint.route('/library')
 def library():
+    return redirect(url_for('quality_testing.assets'))
     kind = request.args.get('kind') or 'requirements'
     if kind not in ('requirements', 'points', 'cases'):
         kind = 'requirements'
@@ -4866,3 +4831,6 @@ def my_todos(db, username):
             'url': '/quality_testing/campaigns/%d/cases/%d/review' % (r['campaign_id'] or 0, r['case_id']),
         })
     return out
+
+# v17.8.9.0 精简版页面（必须放在文件末尾，避免与旧路由循环导入）
+from . import qt_lean  # noqa: E402,F401

@@ -20,11 +20,11 @@ manifest = {
     'icon': '🧪',
     'group': '业务插件',
     'core': False,
-    'version': '17.8.8.0',
+    'version': '17.8.9.0',
     'min_role': 'user',
-    'description': ('部门测试管理：转测任务 → 迭代版本 → 测试范围 → 用例执行 → 报告解析回填 → 结论写回。'
-                    '含需求池、测试点、用例库、缺陷库、质量分析与平台批次投影'),
-    'endpoint': 'quality_testing.index',
+    'description': ('部门测试管理（精简版）：转测单双确认 → 执行用例 → 缺陷跟踪 → 结论写回。'
+                    '用例分基础用例与需求定制用例，和需求工单、版本规划共用同一套数据源'),
+    'endpoint': 'quality_testing.home',
     'url_prefix': '/quality_testing',
     'source': 'external',
     'data': {'mode': 'own_db'},
@@ -35,21 +35,21 @@ manifest = {
         'qt_transfers', 'qt_reports', 'qt_defects', 'qt_defect_mutes', 'qt_members', 'qt_settings', 'qt_migrations',
         'qt_case_reviewers', 'qt_case_review_logs', 'qt_artifacts', 'qt_feedbacks',
         'qt_release_note_drafts',
+        'qt_req_case_links', 'qt_case_suites', 'qt_case_suite_items', 'qt_transfer_changes',
     ],
     'menu': [
-        {'name': '概览', 'endpoint': 'quality_testing.index', 'icon': '🏠'},
-        {'name': '测试任务', 'endpoint': 'quality_testing.campaigns', 'icon': '🧪'},
-        {'name': '用例库', 'endpoint': 'quality_testing.library', 'icon': '📚'},
-        {'name': '缺陷', 'endpoint': 'quality_testing.bugs', 'icon': '🐞'},
-        {'name': '质量分析', 'endpoint': 'quality_testing.analytics', 'icon': '📊'},
-        {'name': '设置与数据', 'endpoint': 'quality_testing.settings', 'icon': '⚙️'},
+        {'name': '质量总览', 'endpoint': 'quality_testing.home', 'icon': '🏠'},
+        {'name': '测试任务', 'endpoint': 'quality_testing.tasks', 'icon': '🧪'},
+        {'name': '用例库', 'endpoint': 'quality_testing.assets', 'icon': '📚'},
+        {'name': '缺陷', 'endpoint': 'quality_testing.defects', 'icon': '🐞'},
+        {'name': '设置', 'endpoint': 'quality_testing.settings', 'icon': '⚙️'},
     ],
     'openapi': 1,
     'data_open': {
         'ai_readable': True,
         'tables': [
             'qt_campaigns', 'qt_rounds', 'qt_requirements', 'qt_points',
-            'qt_cases', 'qt_executions', 'qt_defects', 'dt_batches',
+            'qt_cases', 'qt_req_case_links', 'qt_case_suites', 'qt_case_suite_items', 'qt_executions', 'qt_defects', 'dt_batches',
         ],
         'description': (
             'qt_campaigns 一行=一个转测任务（name 任务名，product_code 产品，target_version 目标版本，owner 负责人，'

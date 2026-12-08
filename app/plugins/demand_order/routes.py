@@ -46,6 +46,7 @@ from demand_status import (ACTIVE_STATUSES, CLOSE_SOURCE_LABELS, CLOSE_SOURCE_LO
                            PLAN_BUCKETS, PLAN_BUCKET_HINTS, PLAN_BUCKET_TAG, PLAN_EXCLUDED,
                            missing_plan_fields, plan_bucket_info)
 
+import test_assets
 import test_design
 from plugins.base import make_blueprint
 
@@ -2675,6 +2676,8 @@ def detail(order_id):
     test_summary = test_design.summary_for(dict(row))
     edit_case_id = int(request.args.get('edit_case') or 0) if test_design_editable else 0
     edit_case = next((c for c in test_cases if int(c['id']) == edit_case_id), None)
+    baseline_keyword = (request.args.get('baseline_q') or '').strip()
+    baseline_list = test_assets.Q.baseline_cases(keyword=baseline_keyword)
     can_review = _can_review(row)
     confirmer_raw = (row['confirmer'] or '').strip()
     effective_confirmer = confirmer_raw or (row['owner'] or '').strip()
@@ -2708,6 +2711,7 @@ def detail(order_id):
                            can_test_design_edit=test_design_editable,
                            test_design_role_ok=_can_test_design_role(row),
                            test_cases=test_cases, test_summary=test_summary,
+                           baseline_cases=baseline_list, baseline_keyword=baseline_keyword,
                            edit_case=edit_case, edit_case_id=edit_case_id,
                            test_case_types=TEST_CASE_TYPES, test_envs=TEST_ENVS,
                            test_priorities=TEST_CASE_PRIORITIES,
@@ -3262,22 +3266,18 @@ def test_design_lock(order_id):
     if not _can_test_design_edit(row):
         flash('只有测试方案确认人/参与人或管理员可以锁定测试方案', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
-    cases = test_design.cases_for(dict(row))
-    if not cases:
-        flash('锁定前至少需要 1 条测试用例；请先按需求和变更点补充用例', 'error')
+    summary = test_assets.plan_summary(dict(row))
+    if summary['drift']:
+        flash('有基础用例内容已更新（%s），请先复核并重新锁定' % '、'.join(
+            r['case_code'] for r in summary['drift'][:3]), 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
-    bad = [c for c in cases if not (c.get('title') or '').strip()
-           or not (c.get('steps') or '').strip() or not (c.get('expected') or '').strip()]
-    if bad:
-        flash('有 %d 条用例缺少标题/步骤/预期结果，请补齐后再锁定' % len(bad), 'error')
+    ok, msg = test_assets.lock_plan(dict(row), _my_name())
+    if not ok:
+        flash(msg, 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
-    no_method = [c for c in cases if not (c.get('design_method') or '').strip()]
-    if no_method:
-        flash('有 %d 条用例缺少测试方法，请补齐后再锁定' % len(no_method), 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
-    locked = test_design.lock_cases(dict(row))
+    locked = summary['custom_count'] + summary['ref_count']
     if not locked:
-        flash('没有可锁定的测试用例', 'error')
+        flash('锁定前至少需要 1 条定制用例或 1 条引用的基础用例', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
     db = get_db()
     db.execute('UPDATE %s SET status=?, test_plan_locked_by=?, test_plan_locked_at=?, updated_at=? WHERE id=?'
@@ -3293,6 +3293,68 @@ def test_design_lock(order_id):
         record_id=order_id, context={'no': row['no'], 'locked_by': _my_name(), 'case_count': locked,
                                      'test_plan_owner': row['test_plan_owner']})
     flash('测试方案已锁定（%d 条用例），需求已进入版本规划候选' % locked, 'success')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+
+
+@blueprint.route('/<int:order_id>/test-design/refs', methods=['POST'])
+def test_case_ref_add(order_id):
+    """引用一条基础用例：只建立关系与内容指纹，不复制内容。"""
+    _ensure_tables()
+    row = _get(order_id)
+    if row['status'] != STATUS_TEST_PLAN:
+        flash('只有「待测试方案」阶段可以引用基础用例', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    if not _can_test_design_edit(row):
+        flash('只有测试方案确认人/参与人或管理员可以引用基础用例', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    case_id = int(_form('case_id') or 0)
+    req_id = test_design.sync_demand_requirement(dict(row))
+    ok, msg = test_assets.Q.link_baseline(req_id, case_id, _my_name())
+    if ok:
+        _tl(order_id, '引用基础用例', '用例 #%s' % case_id)
+        flash('已引用基础用例，锁定方案时按当前内容记指纹', 'success')
+    else:
+        flash(msg, 'error')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+
+
+@blueprint.route('/<int:order_id>/test-design/refs/<int:case_id>/remove', methods=['POST'])
+def test_case_ref_remove(order_id, case_id):
+    _ensure_tables()
+    row = _get(order_id)
+    if row['status'] != STATUS_TEST_PLAN or not _can_test_design_edit(row):
+        flash('当前状态下不能移除引用', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    req = test_design.requirement_for(dict(row))
+    if req:
+        test_assets.Q.unlink_baseline(int(req['id']), case_id)
+        _tl(order_id, '移除基础用例引用', '用例 #%s' % case_id)
+    flash('已移除引用', 'success')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+
+
+@blueprint.route('/<int:order_id>/test-design/relock', methods=['POST'])
+def test_design_relock(order_id):
+    """基础用例内容变更后由测试方案确认人复核并重新锁定。"""
+    _ensure_tables()
+    row = _get(order_id)
+    if row['status'] not in (STATUS_TEST_PLAN, '方案已定'):
+        flash('当前状态不能重新锁定测试方案', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    if not (_is_admin() or _can_test_design_role(row)):
+        flash('只有测试方案确认人/参与人或管理员可以重新锁定', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    ok, msg = test_assets.relock_plan(dict(row), _my_name())
+    if not ok:
+        flash(msg, 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    if row['status'] == STATUS_TEST_PLAN:
+        db = get_db()
+        db.execute('UPDATE %s SET status=?, test_plan_locked_by=?, test_plan_locked_at=?, updated_at=? WHERE id=?'
+                   % _t(L_ORDERS), ('方案已定', _my_name(), _now(), _now(), order_id))
+        db.commit()
+    _tl(order_id, '复核并重新锁定测试方案', '基础用例内容已更新，按当前内容刷新引用指纹')
+    flash('测试方案已按当前用例内容重新锁定', 'success')
     return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
 
 
