@@ -8,17 +8,17 @@
     {% if wbs_on %}
     <!-- 顶部：一句话欢迎 + 今日焦点（点击跳转 WBS 插件页） -->
     <div class="hero-bar">
-        <a href="/wbs" class="hero-left" style="text-decoration:none;color:inherit;display:flex;gap:10px;align-items:baseline;">
+        <a href="/wbs" class="hero-left" style="text-decoration:none;color:inherit;display:flex;gap:10px;align-items:baseline;min-width:0;">
             <div class="hero-greeting">
                 <span class="hero-role">{{ current_user or '工作台' }}</span>
                 <span class="hero-date">{{ now_month }}月{{ now_day }}日 {{ now_week }}</span>
             </div>
-            <div class="hero-focus">WBS 计划管理 · 任务分解 · 进度跟踪 · 交付物管理 →</div>
+            <div class="hero-focus">从需求到发布：需求 → 版本 → WBS → 转测 → 发布</div>
         </a>
         <a href="/wbs" class="hero-right" style="text-decoration:none;color:inherit;">
             <div class="hero-todo-card" title="统计口径：仅审批通过的具体任务，不含阶段节点、未审批/已驳回任务">
                 <div class="hero-todo-num {% if stats.wbs_tasks_overdue > 0 %}hero-todo-num-danger{% endif %}">{{ stats.wbs_tasks_overdue }}</div>
-                <div class="hero-todo-label">逾期任务 →</div>
+                <div class="hero-todo-label">全局逾期 →</div>
             </div>
         </a>
     </div>
@@ -114,22 +114,40 @@
             <h3 class="panel-title">⚡ 常用功能</h3>
         </div>
         <div class="quick-grid">
+            <a href="{{ url_for('demand_order.new') }}" class="quick-item q-blue">
+                <span class="qi-icon">📝</span>
+                <span class="qi-text">登记需求</span>
+                <small>先登记，再评审</small>
+            </a>
+            <a href="{{ url_for('version_plan.version_new') }}" class="quick-item q-purple">
+                <span class="qi-icon">🗂️</span>
+                <span class="qi-text">新建版本</span>
+                <small>纳入需求与周期</small>
+            </a>
             {% if wbs_on %}
             <a href="{{ url_for('wbs.wbs_project_add') }}" class="quick-item q-green">
                 <span class="qi-icon">➕</span>
-                <span class="qi-text">新建项目</span>
+                <span class="qi-text">新建 WBS 计划</span>
+                <small>任务分工与交付</small>
             </a>
             {% endif %}
-            <a href="{{ url_for('profile') }}" class="quick-item q-orange">
-                <span class="qi-icon">🔑</span>
-                <span class="qi-text">修改密码</span>
+            <a href="{{ url_for('quality_testing.tasks') }}" class="quick-item q-cyan">
+                <span class="qi-icon">🧪</span>
+                <span class="qi-text">部门测试任务</span>
+                <small>转测确认与执行</small>
             </a>
             {% if current_role == 'platform_admin' %}
-            <a href="{{ url_for('admin_users') }}" class="quick-item q-purple">
+            <a href="{{ url_for('admin_users') }}" class="quick-item q-orange">
                 <span class="qi-icon">👥</span>
                 <span class="qi-text">用户管理</span>
+                <small>账号与角色</small>
             </a>
             {% endif %}
+            <a href="{{ url_for('profile') }}" class="quick-item q-gray">
+                <span class="qi-icon">🔑</span>
+                <span class="qi-text">修改密码</span>
+                <small>账号安全</small>
+            </a>
         </div>
     </div>
 
@@ -176,15 +194,15 @@
 
 /* 顶部Hero */
 .hero-bar {
-    background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 50%, #3b82f6 100%);
-    color: #fff; border-radius: 14px; padding: 20px 24px;
+    background: linear-gradient(135deg, #19357d 0%, #2455d6 58%, #3b76e8 100%);
+    color: #fff; border-radius: 12px; padding: 16px 22px;
     display: flex; justify-content: space-between; align-items: center;
-    margin-bottom: 18px; box-shadow: 0 4px 14px rgba(37,99,235,0.25);
+    margin-bottom: 14px; box-shadow: 0 3px 12px rgba(37,99,235,0.2);
 }
 .hero-greeting { display: flex; align-items: baseline; gap: 12px; margin-bottom: 6px; }
-.hero-role { font-size: 20px; font-weight: 700; }
-.hero-date { font-size: 13px; opacity: 0.85; }
-.hero-focus { font-size: 13px; opacity: 0.9; }
+.hero-role { font-size: 20px; font-weight: 700; letter-spacing: .3px; }
+.hero-date { font-size: 13px; opacity: 0.88; white-space: nowrap; }
+.hero-focus { font-size: 13px; opacity: 0.92; line-height: 1.5; }
 .hero-todo-card {
     background: rgba(255,255,255,0.18); backdrop-filter: blur(4px);
     border-radius: 12px; padding: 10px 22px; text-align: center;
@@ -197,7 +215,7 @@
 .kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 18px; }
 .kpi-card {
     background: #fff; border-radius: 12px; padding: 18px 20px;
-    box-shadow: 0 1px 4px rgba(0,0,0,0.06); position: relative; overflow: hidden;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.05); border: 1px solid #e5ebf5; position: relative; overflow: hidden;
     border-top: 3px solid; transition: transform 0.15s, box-shadow 0.15s;
 }
 .kpi-card:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(0,0,0,0.1); }
@@ -213,11 +231,11 @@
 .dash-two-col { display: grid; grid-template-columns: 1.1fr 1fr; gap: 14px; margin-bottom: 18px; }
 .dash-panel {
     background: #fff; border-radius: 12px; padding: 18px 20px;
-    box-shadow: 0 1px 4px rgba(0,0,0,0.06);
+    box-shadow: 0 1px 4px rgba(0,0,0,0.05); border: 1px solid #e5ebf5;
 }
 .panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid #f3f4f6; }
-.panel-title { font-size: 15px; font-weight: 700; color: #111827; margin: 0; }
-.panel-sub { font-size: 12px; color: #64748b; margin: -4px 0 12px; line-height: 1.7; }
+.panel-title { font-size: 16px; font-weight: 700; color: #172033; margin: 0; letter-spacing: .2px; }
+.panel-sub { font-size: 12.5px; color: #5d6d84; margin: -4px 0 12px; line-height: 1.7; }
 .panel-link { font-size: 12px; color: #2563eb; text-decoration: none; }
 .panel-link:hover { text-decoration: underline; }
 .log-export-btn { font-size: 12px; color: #fff; background: #1e3a8a; padding: 4px 12px; border-radius: 6px; text-decoration: none; }
@@ -343,8 +361,10 @@
     border: 1px solid #e5e7eb; transition: all 0.15s;
 }
 .quick-item:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
-.qi-icon { font-size: 22px; }
-.qi-text { font-size: 12px; font-weight: 600; color: #374151; }
+.qi-icon { font-size: 22px; line-height: 1; }
+.qi-text { font-size: 14px; font-weight: 700; color: #1f2d45; }
+.quick-item small { font-size: 11.5px; color: #6b7c95; margin-top: -2px; }
+.quick-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .q-blue { background: #eff6ff; border-color: #bfdbfe; }
 .q-green { background: #f0fdf4; border-color: #bbf7d0; }
 .q-orange { background: #fffbeb; border-color: #fde68a; }
@@ -352,6 +372,7 @@
 .q-red { background: #fef2f2; border-color: #fecaca; }
 .q-cyan { background: #ecfeff; border-color: #a5f3fc; }
 .q-pink { background: #fdf2f8; border-color: #fbcfe8; }
+.q-gray { background: #f8fafc; border-color: #dfe6ef; }
 
 /* 最近动态紧凑 */
 .activity-compact { display: flex; flex-direction: column; }
@@ -452,6 +473,9 @@ function todoFilter(btn, f) {
 var logState = { page: 1, size: 10, total: 0, pages: 1 };
 
 document.addEventListener('DOMContentLoaded', function () {
+    // 待办是工作台主体：默认展开“全部任务”，不用先点统计块才看得到清单。
+    var firstAll = document.querySelector('.todo-block .todo-filter.f-all');
+    if (firstAll) todoFilter(firstAll, 'all');
     var list = document.getElementById('activityList');
     if (!list) return;
     logState.total = parseInt(list.getAttribute('data-total') || '0', 10) || 0;

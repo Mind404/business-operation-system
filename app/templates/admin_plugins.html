@@ -55,14 +55,14 @@
     <!-- 插件列表 -->
     <div style="background:#fff;border-radius:12px;padding:18px 20px;box-shadow:0 1px 4px rgba(0,0,0,0.06);">
         <h3 style="margin:0 0 14px;font-size:15px;font-weight:700;">插件清单（{{ plugins|length }}）</h3>
-        <table style="width:100%;border-collapse:collapse;font-size:13px;">
+        <table style="width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed;">
             <thead>
                 <tr style="background:#f9fafb;text-align:left;">
-                    <th style="padding:8px 10px;border-bottom:1px solid #e5e7eb;">插件</th>
-                    <th style="padding:8px 10px;border-bottom:1px solid #e5e7eb;">类型</th>
-                    <th style="padding:8px 10px;border-bottom:1px solid #e5e7eb;">状态</th>
-                    <th style="padding:8px 10px;border-bottom:1px solid #e5e7eb;">数据表（登记于平台注册表）</th>
-                    <th style="padding:8px 10px;border-bottom:1px solid #e5e7eb;">操作</th>
+                    <th style="width:31%;padding:8px 10px;border-bottom:1px solid #e5e7eb;">插件</th>
+                    <th style="width:9%;padding:8px 10px;border-bottom:1px solid #e5e7eb;white-space:nowrap;">类型</th>
+                    <th style="width:7%;padding:8px 10px;border-bottom:1px solid #e5e7eb;white-space:nowrap;">状态</th>
+                    <th style="width:45%;padding:8px 10px;border-bottom:1px solid #e5e7eb;">数据表（登记于平台注册表）</th>
+                    <th style="width:8%;padding:8px 10px;border-bottom:1px solid #e5e7eb;">操作</th>
                 </tr>
             </thead>
             <tbody>
@@ -85,7 +85,7 @@
                         {% endif %}
                         {% if p.endpoint %}<div style="color:#9ca3af;font-size:11px;margin-top:2px;">入口：{{ p.endpoint }}</div>{% endif %}
                     </td>
-                    <td style="padding:10px;border-bottom:1px solid #f3f4f6;">
+                    <td style="padding:10px;border-bottom:1px solid #f3f4f6;white-space:nowrap;">
                         {% if p.install_type == 'upload' %}
                         <span style="background:#dcfce7;color:#166534;padding:2px 8px;border-radius:4px;font-size:12px;">上传安装（外部）</span>
                         {% elif p.install_type == 'dir' %}
@@ -97,7 +97,7 @@
                         <div style="color:#b45309;font-size:11px;margin-top:3px;">未在 manifest 声明来源</div>
                         {% endif %}
                     </td>
-                    <td style="padding:10px;border-bottom:1px solid #f3f4f6;">
+                    <td style="padding:10px;border-bottom:1px solid #f3f4f6;white-space:nowrap;">
                         {% if p.enabled %}
                         <span style="background:#dcfce7;color:#166534;padding:2px 8px;border-radius:4px;font-size:12px;">已启用</span>
                         {% else %}
@@ -107,7 +107,7 @@
                     <td style="padding:10px;border-bottom:1px solid #f3f4f6;color:#6b7280;font-size:12px;">
                         {% if p.table_map %}
                             {% for m in p.table_map %}
-                            <div style="margin-bottom:3px;">
+                            <span style="display:inline-block;margin:2px 4px 2px 0;">
                                 {% if m.actual == m.logical %}
                                 <span style="display:inline-block;background:#eef2ff;color:#3730a3;padding:1px 6px;border-radius:4px;">{{ m.logical }}</span>
                                 {% else %}
@@ -116,7 +116,7 @@
                                 <span style="display:inline-block;background:#f3f4f6;padding:1px 6px;border-radius:4px;">{{ m.actual }}</span>
                                 <span style="background:#fef3c7;color:#92400e;padding:1px 6px;border-radius:4px;font-size:11px;" title="原表名已被其他插件占用，平台已自动分配此实际表名">自动分配</span>
                                 {% endif %}
-                            </div>
+                            </span>
                             {% endfor %}
                         {% elif p.tables %}
                             {% for t in p.tables %}<span style="display:inline-block;background:#f3f4f6;padding:1px 6px;border-radius:4px;margin:1px 2px;">{{ t }}</span>{% endfor %}

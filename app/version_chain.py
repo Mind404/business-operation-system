@@ -66,7 +66,7 @@ def demands_of_version(version_no, product_code='', include_closed=False):
     if con is None or not (version_no or '').strip():
         return []
     sql = ('SELECT id, no, title, description, acceptance, status, review_result, priority, '
-           'demand_type, source, product_code, lead_group, dev_group, dev_owner, '
+           'demand_type, source, product_code, lead_group, dev_group, dev_owner, owner, scheme_owner, '
            'version_no, version_product, expected_date, created_at, '
            '(SELECT s.dev_plan FROM demand_order_schemes s WHERE s.order_id=demand_order_orders.id '
            ' AND s.is_current=1 ORDER BY s.id DESC LIMIT 1) AS dev_plan, '
@@ -398,6 +398,14 @@ def create_version_transfer(version_no, product_code, operator, confirm=False):
         from test_design import copy_to_campaign
         for demand, req_id in zip(snap['demands'], req_ids):
             copy_to_campaign(demand, campaign['id'], req_id, operator)
+            # v17.8.10.0：方案里的定制用例复制到测试任务后，必须同时挂进本轮范围。
+            # 否则转测单自动带了用例，执行页却“范围 0 条”，完成迭代也会被拦住。
+            for case in Q.q('SELECT id FROM %s WHERE campaign_id=? AND requirement_id=? AND deleted_at IS NULL'
+                            % Q.t('qt_cases'), (campaign['id'], req_id)):
+                if not Q.one('SELECT 1 FROM %s WHERE round_id=? AND case_id=?' % Q.t('qt_iter_cases'),
+                              (rid_row['id'], case['id'])):
+                    Q.run('INSERT INTO %s(round_id, case_id, created_at) VALUES (?,?,?)'
+                          % Q.t('qt_iter_cases'), (rid_row['id'], case['id'], _now()))
     except Exception as exc:
         raise ValueError('测试用例同步到部门测试失败：%s' % exc)
     bundle, created_bundle = _ensure_bundle(campaign['id'], rid_row['id'], version_no, operator)

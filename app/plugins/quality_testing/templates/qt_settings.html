@@ -33,10 +33,15 @@
     <div class="qt-card-hd"><h3>迁移记录</h3><span class="qt-sub">最近 20 条</span></div>
     <div class="qt-table-wrap">
       <table class="qt-table">
-        <thead><tr><th>时间</th><th>来源</th><th>动作</th><th>结果</th></tr></thead>
+        <thead><tr><th style="width:190px">时间</th><th style="width:28%">来源</th><th style="width:110px">动作</th><th>结果 / 统计</th></tr></thead>
         <tbody>
         {% for m in migrations %}
-          <tr><td>{{ m.created_at }}</td><td>{{ m.source_db or '' }} / {{ m.source_table or '' }}</td><td>{{ m.action or '' }}</td><td>{{ m.note or m.status or '' }}</td></tr>
+          <tr>
+            <td class="qt-muted">{{ m.created_at }}</td>
+            <td class="qt-strong" style="word-break:break-all">{{ m.source or '—' }}</td>
+            <td>{{ '同步导入' if m.stats else '迁移' }}</td>
+            <td class="qt-small" style="word-break:break-all">{{ m.stats or '—' }}</td>
+          </tr>
         {% else %}
           <tr><td colspan="4"><div class="qt-empty">没有迁移记录。</div></td></tr>
         {% endfor %}

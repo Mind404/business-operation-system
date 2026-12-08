@@ -240,8 +240,11 @@ def task_detail(cid):
     can_edit_transfer = _is_test_owner(camp) and st == CONFIRM_DEV
     can_exec = st == CONFIRM_OK and D.can_edit(camp) and r and r['status'] not in ('已完成', '已归档')
     can_scope = bool(D.can_edit(camp) and r and r['status'] not in ('已完成', '已归档'))
+    round_done = bool(r and r['status'] in ('已完成', '已归档'))
+    status_label = '已完成' if round_done else st
+    accepted = st in (CONFIRM_OK, '测试中', '测试完成', '已完成') or round_done
     return render_template('qt_lean_task.html', **_ctx(
-        page='tasks', camp=camp, round=r, rounds=_rounds(cid), tab=tab, transfer=tr, confirm_status=st,
+        page='tasks', camp=camp, round=r, rounds=_rounds(cid), tab=tab, transfer=tr, confirm_status=st, status_label=status_label, accepted=accepted,
         version=version, vinfo=vinfo, snap=snap, stats=stats, reqs=reqs, base_cases=base_cases, exec_map=exec_map,
         defects=defects, defect_status=DEFECT_STATUS, suites=suites, baseline=baseline, changes=changes, extra_text=extra_text,
         can_dev=can_dev, can_accept=can_accept, can_edit_transfer=can_edit_transfer, can_exec=can_exec, can_scope=can_scope,
@@ -605,6 +608,8 @@ def task_complete(cid):
         return redirect(url_for('quality_testing.task_detail', cid=cid, tab='defects'))
     D.run('UPDATE %s SET confirm_status="已完成", updated_at=? WHERE round_id=?' % D.t('dt_batches'),
           (_now(), r['id']))
+    # 轮次完成后确认状态同步收口：列表与任务页不再显示“已接收”，避免已完成任务看起来还在等接测。
+    _sync_campaign_confirm(cid, '已完成')
     flash('轮次已完成，结论：%s。可以回到版本规划提交发布评审' % (conclusion or '自动判定'), 'success')
     return redirect(url_for('quality_testing.task_detail', cid=cid, tab='defects'))
 

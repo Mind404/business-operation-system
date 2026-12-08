@@ -863,7 +863,8 @@ def campaign_progress(cid):
 
 def round_stats(rid):
     scope = scope_requirement_ids(rid)
-    case_ids = effective_case_ids(rid, scope)
+    # 轮次范围 = 需求关联用例 + 手动带入的基础回归用例；基础用例也占执行条目。
+    case_ids = effective_case_ids(rid)
     case_total = len(case_ids)
     # 只统计当前范围内的用例：移出范围/已删除用例的历史执行不能抬高完成度
     if case_ids:
@@ -1020,6 +1021,7 @@ def effective_case_ids(rid, scope_ids=None):
         marks = ','.join('?' * len(snap))
         return {x['id'] for x in q('SELECT id FROM %s WHERE deleted_at IS NULL AND id IN (%s)'
                                    % (t('qt_cases'), marks), tuple(snap))}
+    explicit_scope = scope_ids is not None
     if scope_ids is None:
         scope_ids = scope_requirement_ids(rid)
     ids = set()
@@ -1029,7 +1031,17 @@ def effective_case_ids(rid, scope_ids=None):
                                    % (t('qt_cases'), marks, t('qt_points'), marks), tuple(scope_ids) + tuple(scope_ids))}
     _, defect_cases = regression_links({'id': rid})
     ids |= defect_cases
-    ids |= {x['case_id'] for x in q('SELECT case_id FROM %s WHERE round_id=?' % t('qt_iter_cases'), (rid,))}
+    if explicit_scope:
+        # 按单条需求取用例时，只取挂在该需求（或其测试点）下的轮次用例；
+        # 不能把本轮所有增补用例都算进来，否则每个需求组会重复展示全部用例。
+        marks = ','.join('?' * len(scope_ids))
+        iter_rows = q('SELECT DISTINCT c.id FROM %s i JOIN %s c ON c.id=i.case_id '
+                      'WHERE i.round_id=? AND c.deleted_at IS NULL AND c.requirement_id IN (%s)'
+                      % (t('qt_iter_cases'), t('qt_cases'), marks),
+                      (rid,) + tuple(scope_ids))
+        ids |= {x['id'] for x in iter_rows}
+    else:
+        ids |= {x['case_id'] for x in q('SELECT case_id FROM %s WHERE round_id=?' % t('qt_iter_cases'), (rid,))}
     ids -= excluded_case_ids(rid)
     return ids
 
@@ -1151,7 +1163,8 @@ def sync_round(rid, write_back=False):
         status = '已作废'
     elif r['status'] in ('已完成', '已归档'):
         status = '测试完成'
-    elif round_stats(rid)['executed']:
+    elif r['status'] == '测试中' or round_stats(rid)['executed']:
+        # 已接测但尚未执行也要显示“测试中”，不能停在“待测试”与双确认状态矛盾。
         status = '测试中'
     else:
         status = '待测试'

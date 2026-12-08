@@ -52,10 +52,28 @@
       {% if row['status'] != STATUS_CLOSED and can_close %}
       <button class="do-btn danger" type="button" onclick="document.getElementById('closeBox').style.display='block'">关闭工单</button>
       {% elif row['status'] != STATUS_CLOSED and row['version_no'] %}
-      <span class="do-muted" style="font-size:12px">已纳入版本，请到「需求闭环确认」做闭环</span>
+      <span class="do-pill" style="background:#eef4ff;color:#1d4ed8;border-color:#c7d9ff">已纳入版本</span>
       {% endif %}
     </div>
   </div>
+
+  {% if row['status'] == '待验收确认' %}
+  <div class="do-attention" style="border-color:#f5c76b;background:#fff9ec">
+    <div>
+      <b>下一步：需求闭环确认</b>
+      <p>开发与测试已完成，请对照验收标准逐条确认；确认后进入版本发布门禁，版本发布时自动闭环。</p>
+      <a class="do-btn primary" style="margin-top:8px;display:inline-flex" href="?tab=confirm{% if request.args.get('return_to') %}&return_to={{ request.args.get('return_to')|urlencode }}{% endif %}">去需求闭环确认 →</a>
+    </div>
+  </div>
+  {% elif row['status'] == '验收通过' %}
+  <div class="do-attention" style="border-color:#86efac;background:#f0fdf4">
+    <div>
+      <b>下一步：等待版本发布</b>
+      <p>需求人已确认达成，所属版本尚未发布；版本发布评审通过后，这条需求会自动转为「已发布」，不需要再点一次闭环。</p>
+      <a class="do-btn" style="margin-top:8px;display:inline-flex" href="{{ url_for('version_plan.version_detail', no=row['version_no'], product=row['version_product']) if row['version_product'] else url_for('version_plan.versions') }}">去版本规划 →</a>
+    </div>
+  </div>
+  {% endif %}
 
   {% if row['status'] == STATUS_HOLD %}
   <div class="do-attention" style="border-color:#fcd34d;background:#fffbeb">

@@ -185,29 +185,29 @@
 
 <!-- WBS表格 -->
 <div id="wbsWrap" style="overflow-x:auto;padding-bottom:96px;">
-<table id="wbsTable" style="width:100%;min-width:1560px;border-collapse:collapse;font-size:13px;background:#fff;border:1px solid #d0d7e5;table-layout:fixed;">
+<table id="wbsTable" style="width:100%;min-width:1560px;border-collapse:collapse;font-size:13.8px;background:#fff;border:1px solid #dce6f3;table-layout:fixed;">
     <thead>
-        <tr style="background:#2b579a;color:#fff;">
-            <th style="padding:9px 6px;border:1px solid #d0d7e5;width:60px;">WBS</th>
-            <th style="padding:9px 6px;border:1px solid #d0d7e5;width:160px;">阶段/任务</th>
-            <th style="padding:9px 6px;border:1px solid #d0d7e5;width:110px;">版本</th>
+        <tr style="background:#f7faff;color:#33455f;">
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:60px;">WBS</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:160px;">阶段/任务</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:110px;">版本</th>
             <th style="padding:9px 6px;border:1px solid #d0d7e5;min-width:120px;">工作内容</th>
-            <th style="padding:9px 6px;border:1px solid #d0d7e5;width:80px;">负责人</th>
-            <th style="padding:9px 6px;border:1px solid #d0d7e5;width:100px;">协作/支撑</th>
-            <th style="padding:9px 6px;border:1px solid #d0d7e5;width:84px;">开始</th>
-            <th style="padding:9px 6px;border:1px solid #d0d7e5;width:84px;">结束</th>
-            <th style="padding:9px 6px;border:1px solid #d0d7e5;width:120px;">交付物标准</th>
-            <th style="padding:9px 6px;border:1px solid #d0d7e5;width:80px;">状态</th>
-            <th style="padding:9px 6px;border:1px solid #d0d7e5;width:150px;">进度</th>
-            <th style="padding:9px 6px;border:1px solid #d0d7e5;width:60px;">进展</th>
-            <th style="padding:9px 6px;border:1px solid #d0d7e5;width:130px;">产出物</th>
-            <th style="padding:9px 6px;border:1px solid #d0d7e5;width:180px;">备注</th>
-            {% if current_role in ('admin','platform_admin') %}<th style="padding:9px 6px;border:1px solid #d0d7e5;width:50px;">操作</th>{% endif %}
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:80px;">负责人</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:100px;">协作/支撑</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:84px;">开始</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:84px;">结束</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:120px;">交付物标准</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:80px;">状态</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:150px;">进度</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:60px;">进展</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:130px;">产出物</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:180px;">备注</th>
+            {% if current_role in ('admin','platform_admin') %}<th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:50px;">操作</th>{% endif %}
         </tr>
     </thead>
     <tbody>
     {% for t in tasks %}
-        {% set is_phase = '.' not in (t.wbs_code or '') %}
+        {% set is_phase = t.has_kids %}
         {% set depth = (t.wbs_code or '').split('.')|length - 1 %}
         {% set pad = depth * 18 %}
         <tr data-tid="{{ t.id }}" data-code="{{ t.wbs_code or '' }}" data-status="{{ t.status or '' }}"

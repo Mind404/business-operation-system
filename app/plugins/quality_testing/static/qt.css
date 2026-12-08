@@ -252,3 +252,140 @@
 @media (max-width: 1440px) {
   .qt-table .qt-ops { width: 120px !important; }
 }
+
+/* ===== v17.8.10.0 可读性与层级强化 ===== */
+.qt-wrap { font-size: 14.5px; color: #1b2940; }
+.qt-head h1 { font-size: 25px; line-height: 1.3; letter-spacing: -.35px; }
+.qt-head p { font-size: 13.5px; color: #5f7087; line-height: 1.65; margin-top: 6px; }
+.qt-nav { padding: 7px; border-radius: 13px; }
+.qt-nav a { font-size: 14px; padding: 9px 15px; color: #43536b; }
+.qt-nav a.on { font-weight: 700; box-shadow: inset 0 -2px 0 rgba(37,99,235,.25); }
+
+.qt-card { padding: 20px 22px; border-radius: 14px; border-color: #dde6f2; }
+.qt-card h3 { font-size: 16.5px; line-height: 1.4; font-weight: 700; }
+.qt-card-hd { margin-bottom: 14px; }
+.qt-card-hd .qt-sub { font-size: 13px; color: #5f7087; }
+
+.qt-kpi .lab { font-size: 13px; font-weight: 600; color: #5a6b83; }
+.qt-kpi .val { font-size: 32px; color: #10203a; }
+.qt-kpi .val small { font-size: 13px; color: #5a6b83; }
+.qt-kpi .hint { font-size: 12.5px; color: #5a6b83; line-height: 1.55; }
+
+.qt-table { font-size: 13.8px; }
+.qt-table th {
+    font-size: 13px;
+    color: #42536c;
+    font-weight: 700;
+    padding: 11px 12px;
+    background: #f7faff;
+    border-bottom: 1px solid #dce6f3;
+    letter-spacing: .15px;
+}
+.qt-table td {
+    padding: 11px 12px;
+    color: #33455f;
+    line-height: 1.55;
+    border-bottom: 1px solid #edf2f8;
+    vertical-align: middle;
+}
+.qt-table td.strong { color: #13233c; font-weight: 700; }
+.qt-table tbody tr:hover td { background: #f8fbff; }
+.qt-table .wrap2 { max-width: 440px; white-space: normal; word-break: break-word; }
+.qt-mono { font-size: 12.8px; }
+
+.qt-input, .qt-select, .qt-textarea {
+    padding: 9px 11px;
+    font-size: 14px;
+    min-height: 40px;
+    color: #1b2940;
+    border-color: #d5dfec;
+    border-radius: 9px;
+}
+.qt-textarea { min-height: 86px; }
+.qt-field { margin-bottom: 12px; }
+.qt-field label { font-size: 13px; color: #51627a; margin-bottom: 6px; line-height: 1.5; }
+.qt-field label .qt-muted { color: #7b8aa0; font-size: 12px; }
+.qt-help { font-size: 12.5px; color: #5f7087; }
+.qt-inline { gap: 10px; }
+.qt-check { font-size: 13px; color: #34455f; }
+
+.qt-tag { font-size: 12.5px; padding: 3px 8px; }
+.qt-btn { font-size: 14px; padding: 8px 14px; border-radius: 9px; }
+.qt-btn-sm { font-size: 12.5px; padding: 5px 9px; }
+.qt-tabs a { font-size: 14px; padding: 10px 15px; }
+
+.qt-note { font-size: 13.5px; line-height: 1.75; padding: 12px 14px; border-radius: 11px; }
+.qt-empty { font-size: 14px; color: #5f7087; }
+.qt-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+.qt-actions .qt-muted { font-size: 12.5px; color: #5f7087; }
+
+/* 页面级统一样式：标题区、分组标题、内容主体 */
+.qt-section-lead {
+    display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+    margin: 2px 0 12px;
+}
+.qt-section-lead b { font-size: 15px; color: #13233c; }
+.qt-section-lead span { font-size: 12.5px; color: #5f7087; }
+
+/* 转测确认流程：步骤卡片、连接关系 */
+.qt-flow {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0;
+    border: 1px solid #dde6f2;
+    border-radius: 12px;
+    overflow: hidden;
+    margin-bottom: 14px;
+    background: #fff;
+}
+.qt-flow-step {
+    position: relative;
+    padding: 14px 16px 14px 18px;
+    border-right: 1px solid #e8eff8;
+    min-height: 76px;
+}
+.qt-flow-step:last-child { border-right: 0; }
+.qt-flow-step .no {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 22px; height: 22px; border-radius: 50%;
+    background: #eef3fb; color: #64748b; font-size: 12px; font-weight: 700;
+    margin-right: 6px;
+}
+.qt-flow-step b { font-size: 14.5px; color: #1b2940; }
+.qt-flow-step small { display: block; margin-top: 7px; font-size: 12.5px; color: #5f7087; line-height: 1.55; }
+.qt-flow-step.done .no { background: #e7f6ee; color: #0f7b45; }
+.qt-flow-step.active { background: #fffaf0; }
+.qt-flow-step.active .no { background: #fff0d4; color: #a35a00; }
+.qt-flow-step.done b, .qt-flow-step.active b { color: #10203a; }
+
+/* 执行用例：按需求分组，先看主体，再看用例明细 */
+.qt-exec-table .qt-req-row td {
+    background: #f5f9ff;
+    border-top: 1px solid #dbe7f5;
+    border-bottom: 1px solid #e5edf8;
+    padding: 10px 12px;
+    color: #1b2940;
+}
+.qt-exec-table .qt-req-row .code {
+    display: inline-block; font-family: ui-monospace, Menlo, Consolas, monospace;
+    font-size: 12.5px; font-weight: 700; color: #1d4ed8; background: #eaf1ff;
+    border-radius: 6px; padding: 2px 7px; margin-right: 8px;
+}
+.qt-exec-table .qt-req-row .title { font-weight: 700; font-size: 14px; }
+.qt-exec-table .qt-req-row .meta { color: #5f7087; font-size: 12.5px; margin-left: 10px; }
+.qt-exec-table .qt-req-row .count {
+    float: right; background: #fff; border: 1px solid #dce7f5; border-radius: 999px;
+    padding: 1px 9px; color: #5f7087; font-size: 12px;
+}
+
+/* v17.8.10.0：补齐语义色与步骤完成态 */
+.qt-kpi.k-blue:before { background: var(--qt-blue); }
+.qt-flow-step.done { background: #f5fbf8; }
+.qt-flow-step.done .no { box-shadow: inset 0 0 0 1px #bfe6d2; }
+.qt-flow-step.active { box-shadow: inset 0 3px 0 #e9a23b; }
+.qt-card-hd h3 { letter-spacing: .2px; }
+.qt-note b { color: #24344d; }
+.qt-exec-table td .qt-input { min-width: 140px; }
+/* 多选基础用例：固定可见 4 行，超出滚动，避免半行被裁切 */
+select.qt-input[multiple] { height: 106px; min-height: 106px; padding: 4px 6px; line-height: 1.6; overflow-y: auto; }
+select.qt-input[multiple] option { padding: 2px 4px; }

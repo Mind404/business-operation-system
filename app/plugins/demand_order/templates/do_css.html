@@ -340,3 +340,47 @@
 .do-case-form .do-grid{grid-template-columns:repeat(3,1fr);}
 @media (max-width:900px){.do-test-kpis{grid-template-columns:repeat(2,1fr);}.do-case-form .do-grid{grid-template-columns:1fr;}}
 </style>
+<style>
+/* v17.8.10.0 需求工单可读性覆盖 */
+.do-head h1{font-size:23px;line-height:1.4;letter-spacing:-.2px;margin:6px 0 0;}
+.do-head p{font-size:13.5px;color:#51627a;display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+.do-card{padding:20px 22px;border-radius:14px;}
+.do-card h2{font-size:16.5px;margin-bottom:14px;gap:9px;}
+.do-pill{padding:4px 9px;font-size:12.5px;font-weight:600;line-height:1.35;}
+.do-label{font-size:12.5px;color:#51627a;margin-bottom:6px;font-weight:600;}
+.do-input,.do-select,.do-textarea{padding:9px 12px;font-size:14px;min-height:40px;border-color:#d5dfec;}
+.do-textarea{font-size:14px;}
+.do-btn{padding:8px 14px;font-size:13.5px;border-radius:9px;}
+.do-kv{gap:16px 20px;padding:18px 22px!important;}
+.do-kv div{font-size:13px;color:#5a6b83;line-height:1.55;}
+.do-kv b{font-size:14px;color:#172033;margin-top:4px;}
+.do-attention{border-radius:12px;padding:14px 18px;}
+.do-attention b{font-size:14.5px;}
+.do-attention p{font-size:13px;line-height:1.7;}
+.do-muted{font-size:13px;color:#5d6d84;}
+.do-table{font-size:14px;}
+.do-table th{font-size:13px;color:#43536b;padding:10px 9px;}
+.do-table td{padding:11px 9px;font-size:13.8px;}
+.do-empty{font-size:14px;padding:44px 20px;}
+.do-stats .do-stat b{font-size:24px;}
+.do-stats .do-stat span{font-size:12.5px;color:#5a6b83;}
+.do-tab{font-size:13px;padding:8px 13px;}
+.do-tab.on{font-weight:700;}
+@media (max-width:900px){.do-kv{grid-template-columns:repeat(2,1fr);}}
+
+/* v17.8.10.0：详情页主客体更清楚，避免关键责任人被标签淹没 */
+.do-kv { row-gap: 16px !important; }
+.do-kv > div { font-size: 12.5px !important; color: #5d6d84 !important; line-height: 1.5; }
+.do-kv b { display: block; margin-top: 5px; font-size: 15px !important; color: #172033 !important; font-weight: 700; line-height: 1.5; }
+.do-kv b .do-pill { font-size: 12.5px; }
+.do-kv b .do-muted { display: inline; }
+.do-head h1 { font-size: 25px !important; line-height: 1.35; margin: 6px 0 8px !important; }
+.do-head .do-no { font-size: 12.5px; }
+.do-tabs { gap: 4px; border-bottom: 1px solid #dde5f0; }
+.do-tab { padding: 9px 15px; font-size: 14px; color: #4b5c75; }
+.do-tab.on { color: #1d4ed8; font-weight: 700; background: #f5f9ff; border-radius: 8px 8px 0 0; }
+.do-attention { padding: 15px 18px !important; border-radius: 11px; }
+.do-attention b { font-size: 15.5px; color: #172033; }
+.do-attention p { font-size: 13.5px; color: #4b5c75; line-height: 1.7; margin: 6px 0 0; }
+
+</style>

@@ -1485,3 +1485,152 @@ ul, ol { list-style: none; }
 
 /* v12.5.28 人员检索过滤：隐藏项用 class 控制，避免覆盖 label 内联 display 导致复选框样式错乱 */
 .search-hide{display:none !important}
+
+/* ===== v17.8.10.0 可读性与层级统一层 =====
+   目标：正文更清楚、标题与说明分层、表格行距更舒展、状态色更可信。
+   仅覆盖字号/颜色/间距，不改业务布局。 */
+:root {
+    --ui-ink: #172033;
+    --ui-ink-2: #34445c;
+    --ui-muted: #5d6d84;
+    --ui-muted-2: #7b8aa0;
+    --ui-line: #dde5f0;
+    --ui-line-soft: #edf2f8;
+    --ui-bg: #f4f7fb;
+    --ui-brand: #2455d6;
+    --ui-brand-soft: #eef3ff;
+}
+body {
+    font-size: 15px;
+    color: var(--ui-ink);
+    background: var(--ui-bg);
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+}
+.sidebar { width: 252px; }
+.main-content { margin-left: 252px; }
+.sidebar-header { padding: 22px 18px; }
+.logo-text h1 { font-size: 16px; }
+.logo-text span { font-size: 12px; opacity: .82; }
+.nav-group-title {
+    padding: 10px 20px 6px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: .4px;
+    color: #dbe7ff;
+    opacity: .86;
+    text-transform: none;
+}
+.nav-subgroup-title { font-size: 12px; color: #dbe7ff; opacity: .86; }
+.nav-item {
+    padding: 11px 20px;
+    font-size: 14px;
+    color: rgba(255,255,255,.92);
+    line-height: 1.45;
+}
+.nav-item-top { font-size: 15px; }
+.nav-subgroup .nav-item { font-size: 13.5px; }
+.nav-item.active {
+    background: rgba(255,255,255,.16);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.08);
+}
+.nav-icon { font-size: 17px; opacity: .95; }
+.sidebar-footer { font-size: 12px; }
+.data-flow-hint { opacity: .88; line-height: 1.75; }
+
+.page-header { padding: 16px 30px; }
+.page-header h2 { font-size: 21px; letter-spacing: .2px; }
+.content-body { padding: 26px 30px 40px; }
+
+.btn { height: 38px; padding: 9px 18px; font-size: 14px; border-radius: 8px; }
+.btn-sm { height: 32px; padding: 6px 12px; font-size: 13px; border-radius: 6px; }
+.btn-group .btn:first-child { border-radius: 8px 0 0 8px; }
+.btn-group .btn:last-child { border-radius: 0 8px 8px 0; }
+
+.module-tab { font-size: 14px; padding: 11px 18px; color: var(--ui-muted); }
+.module-tab.active { color: #1d4ed8; background: var(--ui-brand-soft); }
+.module-tab .tab-count { font-size: 12px; }
+
+.panel { border-radius: 14px; border-color: var(--ui-line-soft); }
+.panel-header { padding: 17px 22px; }
+.panel-header h3 { font-size: 16px; color: var(--ui-ink); }
+.panel-badge { font-size: 12px; }
+.panel-tip { border-radius: 11px; padding: 15px 18px; }
+.tip-content { font-size: 14px; color: var(--ui-ink-2); line-height: 1.75; }
+
+.data-table { font-size: 14px; }
+.data-table th {
+    padding: 12px 14px;
+    font-size: 13px;
+    color: #43536b;
+    font-weight: 700;
+    background: #f7faff;
+    border-bottom: 1px solid var(--ui-line);
+    letter-spacing: .2px;
+}
+.data-table td {
+    padding: 12px 14px;
+    font-size: 14px;
+    color: var(--ui-ink-2);
+    line-height: 1.55;
+    border-bottom: 1px solid var(--ui-line-soft);
+}
+.data-table .cell-bold { color: var(--ui-ink); font-weight: 650; }
+.data-table .empty-cell { color: var(--ui-muted); font-size: 14px; }
+.data-table tbody tr:hover { background: #f8fbff; }
+.text-muted { color: var(--ui-muted); }
+.mono { font-size: 13px; }
+
+.status-tag { font-size: 12px; padding: 4px 9px; border-radius: 6px; }
+.priority { font-size: 12px; padding: 4px 9px; }
+.tag { font-size: 12px; padding: 4px 9px; }
+.link-req { font-size: 12px; padding: 4px 9px; }
+.filter-tag { font-size: 13px; padding: 8px 15px; }
+.stat-card { padding: 18px 20px; border-radius: 13px; }
+.stat-value { font-size: 30px; color: var(--ui-ink); }
+.stat-label { font-size: 13px; color: var(--ui-muted); }
+.stat-sub { font-size: 12px; color: var(--ui-muted-2); }
+
+.form-group label { font-size: 13.5px; color: #35455d; margin-bottom: 7px; }
+.form-group input[type="text"],
+.form-group input[type="number"],
+.form-group input[type="date"],
+.form-group input[type="password"],
+.form-group input[type="email"],
+.form-group select,
+.form-group textarea {
+    min-height: 42px;
+    padding: 10px 13px;
+    font-size: 14px;
+    color: var(--ui-ink);
+    border-color: #d5dfec;
+    border-radius: 9px;
+}
+.form-group textarea { line-height: 1.65; }
+.input-sm { min-height: 32px !important; font-size: 13px !important; }
+
+/* 通用的说明文字与次级信息 */
+small, .text-sm { font-size: 12.5px; }
+.muted, .text-secondary { color: var(--ui-muted); }
+
+@media (max-width: 1100px) {
+    .sidebar { width: 228px; }
+    .main-content { margin-left: 228px; }
+    .content-body { padding: 20px 22px 32px; }
+}
+
+/* v17.8.10.0 二次校准：侧栏标题不折行、页面主次更明确 */
+.sidebar-header { padding: 18px 14px !important; gap: 10px !important; }
+.logo-icon { width: 36px !important; height: 36px !important; font-size: 18px !important; flex: 0 0 36px; }
+.logo-text { min-width: 0; }
+.logo-text h1 { font-size: 15.5px !important; line-height: 1.3; white-space: nowrap; letter-spacing: .2px; }
+.logo-text span {
+    display: block; font-size: 10.5px !important; line-height: 1.5; opacity: .78 !important;
+    white-space: nowrap; letter-spacing: -.2px;
+}
+.page-header { align-items: flex-start; }
+.page-header h2 { letter-spacing: -.2px; }
+.page-header .page-desc { font-size: 13.5px !important; color: #5d6d84 !important; line-height: 1.65; }
+.data-table td { color: #24344d; }
+.data-table th { color: #43536b !important; font-weight: 700 !important; }
+.panel { box-shadow: 0 1px 3px rgba(20, 40, 80, .05); }

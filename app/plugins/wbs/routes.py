@@ -997,7 +997,8 @@ def wbs_import_version(pid):
                      version_no, version_product, version_mode, task_type, demand_no)
                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
                     (pid, code, 0, '需求交付 · %s' % (d.get('title') or demand_no), content,
-                     _to_username(d.get('dev_owner') or ''), '', '', d.get('expected_date') or '',
+                     _to_username(d.get('dev_owner') or d.get('scheme_owner') or d.get('owner') or ''), '',
+                     (p['start_date'] or ''), (d.get('expected_date') or p['end_date'] or ''),
                      '需求交付：%s' % demand_no, 'P2中', '未开始', 0, approval,
                      '', '', 'demand', '需求交付', demand_no))
                 existing.add(demand_no)
@@ -2260,8 +2261,9 @@ def _build_wbs_workbook(db, pid):
     except Exception:
         pass
     r = 2
+    child_ids = {t['parent_id'] for t in tasks if t['parent_id']}
     for t in tasks:
-        is_phase = '.' not in (t['wbs_code'] or '')
+        is_phase = t['id'] in child_ids
         notes_txt = _notes_export_text(t['notes'])
         vals = [t['wbs_code'], _xlsx_safe(t['name']), _xlsx_safe(t['work_content']), _xlsx_safe(t['owner'] or ''), _xlsx_safe(t['collaborators'] or ''),
                 t['plan_start'] or '', t['plan_end'] or '', _xlsx_safe(t['deliverable'] or ''),

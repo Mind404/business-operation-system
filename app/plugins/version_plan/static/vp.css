@@ -491,3 +491,22 @@
 .vp-chain-ok { flex: 1; min-width: 260px; color: var(--vp-green); font-size: 12.5px; }
 @media (max-width: 1180px) { .vp-chain { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 680px) { .vp-chain { grid-template-columns: 1fr; } }
+
+/* v17.8.10.0 版本页层级与总控台可读性 */
+.vp-card { padding: 20px 22px; border-radius: 14px; }
+.vp-card-hd h3 { font-size: 16.5px; }
+.vp-muted { font-size: 13px; color: #5c6d84; }
+.vp-btn { font-size: 14px; padding: 8px 14px; border-radius: 9px; }
+.vp-table { font-size: 14px; }
+.vp-table th { font-size: 13px; color: #43536b; background: #f7faff; }
+.vp-table td { font-size: 14px; padding-top: 11px; padding-bottom: 11px; }
+.vp-chain { gap: 12px; }
+.vp-chain-step { padding: 14px 15px; border-radius: 12px; }
+.cs-no { width: 21px; height: 21px; font-size: 12px; }
+.cs-name { font-size: 13.5px; color: #34455f; }
+.cs-pct { font-size: 12.5px; color: #5c6d84; max-width: 46%; text-align: right; white-space: nowrap; }
+.cs-main { font-size: 17px; margin-top: 8px; }
+.cs-sub { font-size: 12.5px; color: #5c6d84; line-height: 1.5; min-height: 18px; }
+.cs-bar { height: 7px; margin-top: 10px; }
+.vp-chain-foot { margin-top: 15px; }
+.vp-chain-block, .vp-chain-ok { font-size: 13px; padding: 10px 12px; }

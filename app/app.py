@@ -2726,7 +2726,7 @@ def index():
         'wbs_tasks_active': db.execute("SELECT COUNT(*) FROM wbs_tasks WHERE status IN ('进行中','待开始') AND approval_status='已通过'").fetchone()[0],
         'wbs_tasks_done': db.execute("SELECT COUNT(*) FROM wbs_tasks WHERE status='已完成'").fetchone()[0],
         # v12.7.3 口径统一：与 WBS 预警看板一致（叶子任务 + 审批已通过 + 截止<今天 + 非完成/取消 + 截止非空）
-        'wbs_tasks_overdue': db.execute("SELECT COUNT(*) FROM wbs_tasks WHERE plan_end IS NOT NULL AND plan_end!='' AND plan_end < date('now','localtime') AND status NOT IN ('已完成','已取消') AND (parent_id>0 OR parent_id IS NULL) AND approval_status='已通过'").fetchone()[0],
+        'wbs_tasks_overdue': db.execute("SELECT COUNT(*) FROM wbs_tasks t WHERE t.plan_end IS NOT NULL AND t.plan_end!='' AND t.plan_end < date('now','localtime') AND t.status NOT IN ('已完成','已取消') AND t.approval_status='已通过' AND NOT EXISTS (SELECT 1 FROM wbs_tasks c WHERE c.parent_id=t.id)").fetchone()[0],
     }
     # v16.0.8.3：最近动态改为面板内分页，首屏取第一页，其余页由 /admin/logs/page 提供
     LOG_PAGE_SIZE = 10

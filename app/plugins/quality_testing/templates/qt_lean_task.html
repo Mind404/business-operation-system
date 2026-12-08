@@ -20,11 +20,14 @@
     </div>
   </div>
 
+  {% set accepted = confirm_status in ('已接收', '测试中', '测试完成') %}
+  {% set progress_tone = 'k-green' if stats.case_total and stats.executed >= stats.case_total else ('k-amber' if stats.executed else 'k-blue') %}
+  {% set rate_tone = 'k-blue' if not stats.executed else ('k-green' if stats.rate >= 95 else ('k-red' if stats.rate < 60 else 'k-amber')) %}
   <div class="qt-grid qt-grid-4">
-    <div class="qt-card qt-kpi"><div class="lab">确认状态</div><div class="val" style="font-size:18px">{{ confirm_status }}</div><div class="hint">{{ camp.owner or '未指定测试负责人' }}</div></div>
-    <div class="qt-card qt-kpi"><div class="lab">用例</div><div class="val">{{ stats.case_total }}<small>条</small></div><div class="hint">{{ stats.reqs }} 条需求</div></div>
-    <div class="qt-card qt-kpi k-amber"><div class="lab">执行率</div><div class="val">{{ stats.progress }}<small>%</small></div><div class="hint">{{ stats.executed }}/{{ stats.case_total }}</div></div>
-    <div class="qt-card qt-kpi k-green"><div class="lab">通过率</div><div class="val">{{ stats.rate }}<small>%</small></div><div class="hint">失败 {{ stats.fail }} · 阻塞 {{ stats.blocked }}</div></div>
+    <div class="qt-card qt-kpi {{ 'k-green' if accepted else 'k-amber' }}"><div class="lab">确认状态</div><div class="val" style="font-size:19px">{{ status_label }}</div><div class="hint">{{ camp.owner or '未指定测试负责人' }}</div></div>
+    <div class="qt-card qt-kpi k-purple"><div class="lab">用例范围</div><div class="val">{{ stats.case_total }}<small>条</small></div><div class="hint">含 {{ stats.case_total - (stats.reqs * 2) if stats.case_total > stats.reqs * 2 else 0 }} 条基础回归 · {{ stats.reqs }} 条需求</div></div>
+    <div class="qt-card qt-kpi {{ progress_tone }}"><div class="lab">执行进度</div><div class="val">{{ stats.progress }}<small>%</small></div><div class="hint">已执行 {{ stats.executed }} / {{ stats.case_total }} 条</div></div>
+    <div class="qt-card qt-kpi {{ rate_tone }}"><div class="lab">通过率</div><div class="val">{{ stats.rate }}<small>%</small></div><div class="hint">失败 {{ stats.fail }} · 阻塞 {{ stats.blocked }}{% if stats.rate < 95 and stats.executed %} · 需复核{% endif %}</div></div>
   </div>
 
   <div class="qt-tabs" style="display:flex;gap:8px;margin:14px 0">
@@ -36,12 +39,24 @@
   {% if tab == 'transfer' %}
   <div class="qt-card">
     <div class="qt-card-hd"><h3>转测确认</h3><span class="qt-sub">研发侧确认 → 测试侧接测 → 才能执行</span></div>
-    <div class="qt-grid qt-grid-4" style="margin-bottom:12px">
-      <div class="qt-kpi"><div class="lab">① 待研发确认</div><div class="hint">{{ transfer.dev_confirm_by or '产品负责人待确认' }}{% if transfer.dev_confirm_at %} · {{ transfer.dev_confirm_at }}{% endif %}</div></div>
-      <div class="qt-kpi"><div class="lab">② 待测试接收</div><div class="hint">{{ transfer.test_accept_by or '测试负责人待接测' }}{% if transfer.test_accept_at %} · {{ transfer.test_accept_at }}{% endif %}</div></div>
-      <div class="qt-kpi"><div class="lab">③ 已接收</div><div class="hint">接测后才能开始执行</div></div>
-      <div class="qt-kpi"><div class="lab">变更次数</div><div class="hint">{{ transfer.change_version or 0 }} 次</div></div>
+    {% set dev_done = confirm_status in ('待测试接收', '已接收', '测试中', '测试完成') %}
+    {% set test_done = confirm_status in ('已接收', '测试中', '测试完成') %}
+    {% set round_done = round and round.status in ('已完成', '已归档') %}
+    <div class="qt-flow">
+      <div class="qt-flow-step {{ 'done' if dev_done else 'active' }}">
+        <div><span class="no">1</span><b>研发侧确认</b></div>
+        <small>{{ transfer.dev_confirm_by or '产品负责人待确认' }}{% if transfer.dev_confirm_at %} · {{ transfer.dev_confirm_at }}{% endif %}</small>
+      </div>
+      <div class="qt-flow-step {{ 'done' if test_done else ('active' if dev_done else '') }}">
+        <div><span class="no">2</span><b>测试侧接测</b></div>
+        <small>{{ transfer.test_accept_by or '测试负责人待接测' }}{% if transfer.test_accept_at %} · {{ transfer.test_accept_at }}{% endif %}</small>
+      </div>
+      <div class="qt-flow-step {{ 'done' if round_done else ('active' if test_done else '') }}">
+        <div><span class="no">3</span><b>接收并执行</b></div>
+        <small>{% if round_done %}测试已完成，可写结论{% elif test_done %}已接收，执行中{% else %}两步确认完成后才能执行{% endif %}</small>
+      </div>
     </div>
+    <div class="qt-sub" style="margin:-4px 0 12px;color:#5f7087;font-size:12.5px">本单变更 {{ transfer.change_version or 0 }} 次 · 变更只追加不覆盖</div>
 
     <div class="qt-note">
       <b>自动带出（只读）</b>
@@ -101,7 +116,9 @@
   {% elif tab == 'exec' %}
   <div class="qt-card">
     <div class="qt-card-hd"><h3>执行用例</h3><span class="qt-sub">{{ round.name if round else '无轮次' }} · {{ round.status if round else '' }}</span></div>
-    {% if confirm_status != '已接收' %}
+    {% if round and round.status == '已完成' %}
+      <div class="qt-note" style="border-color:#86efac;background:#f0fdf4"><b>测试已完成，执行结果只读</b><span>本轮用例已执行完毕，结果用于发布结论与追溯；如需复测请新建迭代或回退本轮。</span></div>
+    {% elif confirm_status not in ('已接收', '已完成') %}
       <div class="qt-note" style="border-color:#f59e0b;background:#fffbeb"><b>还不能填写执行结果</b><span>转测单当前「{{ confirm_status }}」。可以先准备测试范围（带入套件、增补基础用例），完成研发确认和测试接测后再执行。</span></div>
     {% endif %}
 
@@ -113,7 +130,7 @@
       </form>
       <form method="post" action="{{ url_for('quality_testing.scope_add_cases', cid=camp.id) }}" class="qt-field">
         <label>临时增补基础用例</label>
-        <div class="qt-inline"><select class="qt-input" name="case_ids" multiple size="3">{% for b in baseline[:80] %}<option value="{{ b.id }}">{{ b.code }} · {{ b.title }}</option>{% endfor %}</select>
+        <div class="qt-inline"><select class="qt-input" name="case_ids" multiple size="4">{% for b in baseline[:80] %}<option value="{{ b.id }}">{{ b.code }} · {{ b.title }}</option>{% endfor %}</select>
         <button class="qt-btn" {{ 'disabled' if not can_scope }}>增补</button></div>
       </form>
       <form method="post" action="{{ url_for('quality_testing.scope_add_custom', cid=camp.id) }}" class="qt-field">
@@ -125,59 +142,66 @@
 
     <div class="qt-table-wrap">
       <table class="qt-table qt-exec-table">
-        <thead><tr><th>需求编号</th><th>需求标题</th><th>模块</th><th>研发</th><th>用例编号</th><th>用例标题</th><th>优先级</th><th>类型</th><th>环境</th><th style="min-width:96px">结果</th><th>缺陷号</th><th style="min-width:160px">实际 / 备注</th><th></th></tr></thead>
+        <thead><tr><th style="width:28%">用例（编号 / 标题）</th><th style="width:8%">优先级</th><th style="width:12%">类型 / 环境</th><th style="width:10%">结果</th><th style="width:12%">缺陷号</th><th>实际结果 / 备注</th><th style="width:64px"></th></tr></thead>
         <tbody>
         {% for x in reqs %}
+          <tr class="qt-req-row">
+            <td colspan="7">
+              <span class="code">{{ x.req.code }}</span><span class="title">{{ x.req.title }}</span>
+              <span class="meta">模块 {{ x.req.module or '—' }} · 研发 {{ x.req.developer or '—' }}</span>
+              <span class="count">{{ x.cases|length }} 条用例</span>
+            </td>
+          </tr>
           {% for c in x.cases %}
           {% set e = exec_map.get(c.id) %}
-          <tr>
-            <td class="qt-strong">{{ x.req.code }}</td>
-            <td>{{ x.req.title }}</td>
-            <td>{{ x.req.module or '—' }}</td>
-            <td>{{ x.req.developer or '—' }}</td>
-            <td>{{ c.code }}</td>
-            <td>{{ c.title }}{% if c.case_kind == 'baseline_ref' %}<span class="qt-tag t-gray">基础</span>{% endif %}</td>
+          <tr class="qt-case-row">
+            <td><span class="qt-mono qt-strong">{{ c.code }}</span> · {{ c.title }}{% if c.case_kind == 'baseline_ref' %}<span class="qt-tag t-gray">基础引用</span>{% endif %}</td>
             <td>{{ c.priority }}</td>
-            <td>{{ c.case_type or '—' }}</td>
-            <td>{{ c.test_env or '—' }}</td>
-            <td colspan="4">
-              <form method="post" action="{{ url_for('quality_testing.task_exec_save', cid=camp.id) }}" class="qt-inline" style="flex-wrap:nowrap">
+            <td class="qt-small">{{ c.case_type or '—' }}<br>{{ c.test_env or '—' }}</td>
+            <td colspan="3">
+              <form method="post" action="{{ url_for('quality_testing.task_exec_save', cid=camp.id) }}" class="qt-inline" style="flex-wrap:nowrap;gap:6px">
                 <input type="hidden" name="case_id" value="{{ c.id }}">
-                <select class="qt-input" name="result" style="width:92px" {{ 'disabled' if not can_exec }}>
+                <select class="qt-input" name="result" style="width:96px" {{ 'disabled' if not can_exec }}>
                   {% for k, v in [('notrun','未执行'),('pass','通过'),('fail','不通过'),('blocked','阻塞')] %}
                   <option value="{{ k }}" {{ 'selected' if (e.result if e else 'notrun') == k }}>{{ v }}</option>
                   {% endfor %}
                 </select>
-                <input class="qt-input" name="bug_no" value="{{ e.bug_no if e else '' }}" placeholder="缺陷号/链接" style="width:110px" {{ 'disabled' if not can_exec }}>
-                <input class="qt-input" name="remark" value="{{ e.remark if e else '' }}" placeholder="实际结果/备注" style="min-width:180px" {{ 'disabled' if not can_exec }}>
+                <input class="qt-input" name="bug_no" value="{{ e.bug_no if e else '' }}" placeholder="缺陷号/链接" style="width:120px" {{ 'disabled' if not can_exec }}>
+                <input class="qt-input" name="remark" value="{{ e.remark if e else '' }}" placeholder="实际结果/备注" style="min-width:180px;flex:1" {{ 'disabled' if not can_exec }}>
                 <button class="qt-btn qt-btn-sm" {{ 'disabled' if not can_exec }}>保存</button>
               </form>
             </td>
           </tr>
           {% endfor %}
         {% endfor %}
-        {% for c in base_cases %}
+        {% if base_cases %}
+          <tr class="qt-req-row">
+            <td colspan="7"><span class="code">BASE</span><span class="title">基础回归</span><span class="meta">不挂需求，跨版本复用</span><span class="count">{{ base_cases|length }} 条用例</span></td>
+          </tr>
+          {% for c in base_cases %}
           {% set e = exec_map.get(c.id) %}
-          <tr>
-            <td class="qt-muted">基础回归</td><td>不挂需求</td><td>{{ c.module or '—' }}</td><td>—</td>
-            <td>{{ c.code }}</td><td>{{ c.title }}</td><td>{{ c.priority }}</td><td>{{ c.case_type or '—' }}</td><td>{{ c.test_env or '—' }}</td>
-            <td colspan="4">
-              <form method="post" action="{{ url_for('quality_testing.task_exec_save', cid=camp.id) }}" class="qt-inline">
+          <tr class="qt-case-row">
+            <td><span class="qt-mono qt-strong">{{ c.code }}</span> · {{ c.title }}</td>
+            <td>{{ c.priority }}</td>
+            <td class="qt-small">{{ c.case_type or '—' }}<br>{{ c.test_env or '—' }}</td>
+            <td colspan="3">
+              <form method="post" action="{{ url_for('quality_testing.task_exec_save', cid=camp.id) }}" class="qt-inline" style="flex-wrap:nowrap;gap:6px">
                 <input type="hidden" name="case_id" value="{{ c.id }}">
-                <select class="qt-input" name="result" style="width:92px" {{ 'disabled' if not can_exec }}>
+                <select class="qt-input" name="result" style="width:96px" {{ 'disabled' if not can_exec }}>
                   {% for k, v in [('notrun','未执行'),('pass','通过'),('fail','不通过'),('blocked','阻塞')] %}
                   <option value="{{ k }}" {{ 'selected' if (e.result if e else 'notrun') == k }}>{{ v }}</option>
                   {% endfor %}
                 </select>
-                <input class="qt-input" name="bug_no" value="{{ e.bug_no if e else '' }}" placeholder="缺陷号" style="width:110px" {{ 'disabled' if not can_exec }}>
-                <input class="qt-input" name="remark" value="{{ e.remark if e else '' }}" placeholder="备注" {{ 'disabled' if not can_exec }}>
+                <input class="qt-input" name="bug_no" value="{{ e.bug_no if e else '' }}" placeholder="缺陷号" style="width:120px" {{ 'disabled' if not can_exec }}>
+                <input class="qt-input" name="remark" value="{{ e.remark if e else '' }}" placeholder="备注" style="min-width:180px;flex:1" {{ 'disabled' if not can_exec }}>
                 <button class="qt-btn qt-btn-sm" {{ 'disabled' if not can_exec }}>保存</button>
               </form>
             </td>
           </tr>
-        {% endfor %}
+          {% endfor %}
+        {% endif %}
         {% if not reqs and not base_cases %}
-          <tr><td colspan="13"><div class="qt-empty">测试范围为空。先带入基础回归套件，或到需求工单锁定测试方案后重新转测。</div></td></tr>
+          <tr><td colspan="7"><div class="qt-empty">测试范围为空。先带入基础回归套件，或到需求工单锁定测试方案后重新转测。</div></td></tr>
         {% endif %}
         </tbody>
       </table>
@@ -221,7 +245,7 @@
   </div>
 
   <div class="qt-card" style="margin-top:14px">
-    <div class="qt-card-hd"><h3>报告与完成</h3><span class="qt-sub">未执行完或必需用例缺失时不能完成</span></div>
+    <div class="qt-card-hd"><h3>报告与完成</h3><span class="qt-sub">{% if round and round.status in ('已完成', '已归档') %}本轮已完成，可导出报告并提交发布评审{% else %}未执行完或必需用例缺失时不能完成{% endif %}</span></div>
     <div class="qt-inline" style="margin-bottom:12px">
       {% if round %}
       <a class="qt-btn" href="/quality_testing/rounds/{{ round.id }}/report.html">生成 / 查看报告</a>

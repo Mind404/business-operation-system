@@ -197,7 +197,7 @@ def save_case(order, form, actor='', case_id=0):
                        'case_kind, demand_no, demand_id, review_status, created_at, updated_at) '
                        'VALUES (0,?,?,?,?,0,?,?,?,?,?,?,?,?,"requirement",?,?,"draft",?,?)' % Q.t('qt_cases'),
                        (code, demand_no, title, req_id, fields[2], fields[3], fields[4], fields[5],
-                        fields[6], fields[7], fields[1], demand_no, order_id, now(), now())))
+                        fields[6], fields[7], fields[1], 'draft', demand_no, order_id, now(), now())))
     Q.refresh_case_hash(new_id)
     return new_id
 
