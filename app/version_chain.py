@@ -240,7 +240,7 @@ def _ensure_campaign(version_no, product_code, operator):
                 'status, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)'
                 % Q.t('qt_campaigns'),
                 (name, product_code or '', version_no, operator, '由 WBS 版本交付发起转测自动创建',
-                 '', '进行中', operator, _now(), _now()))
+                 '', 'active', operator, _now(), _now()))
     return dict(Q.one('SELECT * FROM %s WHERE id=?' % Q.t('qt_campaigns'), (cid,))), True
 
 

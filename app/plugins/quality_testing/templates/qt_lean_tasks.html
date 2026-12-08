@@ -5,8 +5,11 @@
 {% include 'qt_nav.html' %}
 <div class="qt-wrap">
   <div class="qt-head">
-    <div><h1>测试任务</h1><p>每个版本一个任务。任务内三段：转测确认 → 执行用例 → 缺陷与报告。</p></div>
-    <div class="qt-head-actions"><a class="qt-btn" href="{{ url_for('version_plan.versions') }}">去版本规划</a></div>
+    <div><h1>测试任务</h1><p>每个版本一个任务。任务内四段：转测单 → 测试范围 → 用例执行 → 测试报告；缺陷单独成台账。</p></div>
+    <div class="qt-head-actions">
+      {% if qt_role in ('admin','user') %}<a class="qt-btn qt-btn-primary" href="{{ url_for('quality_testing.task_new') }}">＋ 新建测试任务</a>{% endif %}
+      <a class="qt-btn" href="{{ url_for('version_plan.versions') }}">去版本规划</a>
+    </div>
   </div>
   <div class="qt-card">
     <div class="qt-table-wrap">
@@ -16,7 +19,7 @@
         {% for x in rows %}
           <tr>
             <td><div class="qt-strong">{{ x.camp.name }}</div><div class="qt-small qt-muted">创建 {{ x.camp.created_at or '—' }}</div></td>
-            <td>{{ x.camp.product_code or '—' }}<div class="qt-small qt-muted">{{ x.camp.target_version or (x.round.version_no if x.round else '') or '未填版本' }}</div></td>
+            <td><div class="qt-strong">{{ x.camp.target_version or (x.round.version_no if x.round else '') or '未填版本' }}</div><div class="qt-small qt-muted">{{ x.camp.product_code or '未关联产品' }}</div></td>
             <td>{{ x.camp.software_version_code or '历史未登记' }}</td>
             <td><span class="qt-tag {{ 't-green' if x.confirm == '已接收' else ('t-blue' if x.confirm == '待研发确认' else 't-gray') }}">{{ x.confirm }}</span></td>
             <td>{% if x.round %}<div class="qt-small qt-muted">{{ x.round_count }} 轮迭代{% if x.release_round %} · 发布 {{ x.release_round.version_no }}{% endif %}</div><a href="{{ url_for('quality_testing.task_detail', cid=x.camp.id, rid=x.round.id) }}">{{ x.round.name }}</a><div class="qt-small qt-muted">当前 · {{ x.round.status }}</div>{% else %}—{% endif %}</td>
@@ -26,7 +29,7 @@
             <td class="qt-right"><a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.task_detail', cid=x.camp.id) }}">打开任务</a></td>
           </tr>
         {% else %}
-          <tr><td colspan="9"><div class="qt-empty">还没有测试任务。提交版本转测后自动生成。</div></td></tr>
+          <tr><td colspan="9"><div class="qt-empty">还没有测试任务。点右上角“＋ 新建测试任务”，或在 WBS 版本交付里发起版本转测。</div></td></tr>
         {% endfor %}
         </tbody>
       </table>

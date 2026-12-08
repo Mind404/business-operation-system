@@ -111,6 +111,17 @@ def _progress(cid):
     return st
 
 
+def _task_progress(cid):
+    """任务列表口径：跨迭代并集，避免只显示最新一轮。"""
+    p = D.campaign_progress(cid)
+    return {
+        'case_total': p['case_total'], 'executed': p['executed_case_count'],
+        'pass': p['pass_count'], 'fail': p['fail_count'], 'blocked': p['blocked_count'],
+        'notrun': max(p['case_total'] - p['executed_case_count'], 0),
+        'progress': p['exec_rate'], 'rate': p['pass_rate'], 'defects': p.get('open_defects', 0),
+    }
+
+
 def _case_exec_map(rid):
     rows = D.q('SELECT * FROM %s WHERE round_id=?' % D.t('qt_executions'), (int(rid),))
     return {int(x['case_id']): x for x in rows}
@@ -250,7 +261,7 @@ def tasks():
     rows = []
     for c in camps:
         r = _round(c['id'])
-        rows.append({'camp': c, 'round': r, 'stats': _progress(c['id']),
+        rows.append({'camp': c, 'round': r, 'stats': _task_progress(c['id']),
                      'round_count': D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=?' % D.t('qt_rounds'), (c['id'],)),
                      'release_round': D.one('SELECT * FROM %s WHERE campaign_id=? AND is_release=1 ORDER BY id DESC LIMIT 1'
                                             % D.t('qt_rounds'), (c['id'],)),
@@ -270,7 +281,7 @@ def task_detail(cid):
         flash('迭代不存在或不属于当前任务', 'error')
         return redirect(url_for('quality_testing.task_detail', cid=cid))
     tab = (request.args.get('tab') or 'transfer').strip()
-    if tab not in ('transfer', 'exec', 'defects'):
+    if tab not in ('transfer', 'scope', 'exec', 'report', 'defects'):
         tab = 'transfer'
     tr = _transfer(cid, (r or {}).get('id', 0))
     st = _status_of_transfer(tr)
@@ -283,6 +294,7 @@ def task_detail(cid):
     except Exception:
         snap = {}
     stats = D.round_stats(r['id']) if r else {'total': 0, 'executed': 0}
+    task_stats = D.campaign_progress(cid)
     reqs, base_cases = test_assets.scope_rows(r['id']) if r else ([], [])
     exec_map = _case_exec_map(r['id']) if r else {}
     exec_atts = _exec_attachment_map(r['id']) if r else {}
@@ -319,14 +331,16 @@ def task_detail(cid):
     can_exec = st == CONFIRM_OK and D.can_edit(camp) and r and r['status'] not in ('已完成', '已归档')
     can_scope = bool(D.can_edit(camp) and r and r['status'] not in ('已完成', '已归档'))
     round_done = bool(r and r['status'] in ('已完成', '已归档'))
-    has_report = bool(D.one('SELECT COUNT(*) AS c FROM %s WHERE round_id=?' % D.t('qt_reports'), (r['id'],))['c']) if r else False
+    report_count = D.scalar('SELECT COUNT(*) FROM %s WHERE round_id=?' % D.t('qt_reports'), (r['id'],)) if r else 0
+    report_rows = D.q('SELECT * FROM %s WHERE round_id=? ORDER BY id DESC LIMIT 8' % D.t('qt_reports'), (r['id'],)) if r else []
+    has_report = bool(report_count)
     product_label = (camp.get('product_code') or (camp.get('name') or '').split(' ')[0] or '—')
     status_label = '已完成' if round_done else st
     accepted = st in (CONFIRM_OK, '测试中', '测试完成', '已完成') or round_done
     return render_template('qt_lean_task.html', **_ctx(
         page='tasks', camp=camp, round=r, rounds=_rounds(cid), round_cards=round_cards, tab=tab,
         transfer=tr, confirm_status=st, status_label=status_label, accepted=accepted,
-        version=version, vinfo=vinfo, snap=snap, stats=stats, reqs=reqs, base_cases=base_cases,
+        version=version, vinfo=vinfo, snap=snap, stats=stats, task_stats=task_stats, report_count=report_count, report_rows=report_rows, reqs=reqs, base_cases=base_cases,
         exec_map=exec_map, exec_atts=exec_atts, defects=defects, defect_status=DEFECT_STATUS,
         defect_severity=D.DEFECT_SEVERITY, defect_priority=D.DEFECT_PRIORITY, defect_type=D.DEFECT_TYPE,
         suites=suites, baseline=baseline, changes=changes, extra_text=extra_text, points=points, case_options=case_options,
@@ -812,6 +826,9 @@ def task_complete(cid):
         flash(msg, 'error')
         return redirect(_task_back(cid, 'defects'))
     D.run('UPDATE %s SET confirm_status="已完成", updated_at=? WHERE round_id=?' % D.t('dt_batches'),
+          (_now(), r['id']))
+    # 转测单也收口，避免任务和轮次已完成、转测单却还显示“已接收”
+    D.run('UPDATE %s SET confirm_status="已完成", updated_at=? WHERE round_id=?' % D.t('qt_transfers'),
           (_now(), r['id']))
     # 轮次完成后确认状态同步收口：列表与任务页不再显示“已接收”，避免已完成任务看起来还在等接测。
     _sync_campaign_confirm(cid, '已完成')

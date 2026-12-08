@@ -74,13 +74,11 @@
         <div style="font-size:11px;color:#64748b">转测后自动进入「测试中」</div>
       </div>
     </div>
-    {% if can_transfer %}
-    <form method="post" action="{{ url_for('wbs.wbs_version_transfer') }}" onsubmit="return confirm('{{ '确认同步需求到部门测试？系统会复用当前测试任务与迭代，不会重复创建批次。' if chain.test_state.latest else '确认发起版本转测？系统会创建/复用部门测试任务与迭代，带入 ' ~ chain.demand_state.total ~ ' 条需求，并把版本流转到测试中。' }}');" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-      <input type="hidden" name="product" value="{{ current_product }}">
-      <input type="hidden" name="version" value="{{ current_version }}">
-      <button class="wvd-btn" type="submit" style="background:#2563eb;border-color:#2563eb;color:#fff;font-weight:600">{{ '同步需求到部门测试' if chain.test_state.latest else '发起版本转测 → 部门测试' }}</button>
-      <span style="font-size:12px;color:#64748b">{% if chain.test_state.latest %}再次发起会复用当前测试任务与迭代，只同步新增需求；不会重复创建批次。{% else %}门禁：{{ chain.demand_state.total }} 条需求都有 WBS 任务，且执行任务全部完成。{% endif %}</span>
-    </form>
+    {% if can_transfer and not chain.test_state.latest %}
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 12px;border:1px solid #bfdbfe;background:#eff6ff;border-radius:8px">
+      <a class="wvd-btn" href="{{ url_for('quality_testing.task_new', product=current_product, version=current_version) }}" style="background:#2563eb;border-color:#2563eb;color:#fff;font-weight:600">去部门测试发起转测 →</a>
+      <span style="font-size:12px;color:#475569">版本转测统一在“部门测试管理 → 新建测试任务”完成：选版本、带需求、上传被测文件、填写转测单并提交研发确认。WBS 不再单独创建测试任务。</span>
+    </div>
     {% elif chain.transfer_ready %}
     <div style="padding:10px 12px;border:1px solid #fde68a;background:#fffbeb;border-radius:8px;color:#92400e;font-size:13px">
       版本当前是「{{ version_status or '未知' }}」，只有「开发中 / 测试中」可以发起转测；请先在版本详情里推进版本状态。
@@ -95,7 +93,7 @@
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
       <a class="wvd-btn" href="{{ url_for('version_plan.version_detail', no=current_version, product=current_product) }}">打开版本详情总控台 →</a>
       {% if chain.test_state.latest and chain.test_state.latest.round_id %}
-      <a class="wvd-btn" href="{{ url_for('quality_testing.round_detail', rid=chain.test_state.latest.round_id, tab='order') }}">打开部门测试迭代 →</a>
+      <a class="wvd-btn" href="{{ url_for('quality_testing.task_detail', cid=chain.test_state.latest.campaign_id, rid=chain.test_state.latest.round_id, tab='transfer') }}">打开部门测试任务 →</a>
       {% endif %}
     </div>
   </div>

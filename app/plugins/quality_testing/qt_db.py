@@ -822,7 +822,9 @@ def campaign_progress(cid):
     for r in rounds:
         sc = scope_requirement_ids(r['id'])
         scope_reqs |= sc
-        scope_cases |= effective_case_ids(r['id'], sc)
+        # 任务累计必须包含本轮全部范围（含 BASE 基础回归用例）；传 sc 会漏掉基础用例，
+        # 出现“任务累计 10 条 < 当前迭代 14 条”的倒挂。
+        scope_cases |= effective_case_ids(r['id'])
     points = 0
     if scope_reqs:
         marks = ','.join('?' * len(scope_reqs))

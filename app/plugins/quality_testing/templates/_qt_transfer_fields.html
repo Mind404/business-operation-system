@@ -1,0 +1,15 @@
+<div class="qt-grid" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+  <div class="qt-field"><label>软件版本编号 * <span class="qt-muted">人工填写一次，全公司唯一</span></label>
+    <input class="qt-input" name="software_version_code" value="{{ transfer.software_version_code or '' }}" maxlength="64" {{ 'disabled' if not can_edit_transfer }} required></div>
+  <div class="qt-field"><label>被测文件校验值 / 包名</label><input class="qt-input" name="hw_sn" value="{{ transfer.hw_sn or '' }}" {{ 'disabled' if not can_edit_transfer }} placeholder="有转测包时可不填"></div>
+  <div class="qt-field"><label>下载地址</label><input class="qt-input" name="download_url" value="{{ transfer.download_url or (bundle.external_link if bundle else '') }}" {{ 'disabled' if not can_edit_transfer }}></div>
+  <div class="qt-field"><label>产品负责人</label><input class="qt-input" name="product_manager" value="{{ transfer.product_manager or '' }}" {{ 'disabled' if not can_edit_transfer }}></div>
+  <div class="qt-field"><label>测试负责人</label><input class="qt-input" name="test_manager" value="{{ transfer.test_manager or camp.owner or '' }}" {{ 'disabled' if not can_edit_transfer }}></div>
+  <div class="qt-field"><label>重点关注</label><input class="qt-input" name="focus_points" value="{{ transfer.focus_points or '' }}" {{ 'disabled' if not can_edit_transfer }}></div>
+</div>
+<div class="qt-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-top:10px">
+  <div class="qt-field"><label>新增设计</label><textarea class="qt-input" name="new_features" rows="3" {{ 'disabled' if not can_edit_transfer }}>{{ transfer.new_features or '' }}</textarea></div>
+  <div class="qt-field"><label>回归缺陷</label><textarea class="qt-input" name="regression_defects" rows="3" {{ 'disabled' if not can_edit_transfer }}>{{ transfer.regression_defects or '' }}</textarea></div>
+  <div class="qt-field"><label>基线功能</label><textarea class="qt-input" name="basic_features" rows="3" {{ 'disabled' if not can_edit_transfer }}>{{ transfer.basic_features or '' }}</textarea></div>
+  <div class="qt-field"><label>临时新增区 <span class="qt-muted">一行一项：分类|内容|备注</span></label><textarea class="qt-input" name="extra_items" rows="3" placeholder="协议栈|新增远程控制指令|需回归重连" {{ 'disabled' if not can_edit_transfer }}>{{ extra_text or '' }}</textarea></div>
+</div>

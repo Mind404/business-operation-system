@@ -4,8 +4,7 @@ import sqlite3
 from datetime import datetime, date, timedelta
 import os, json, time, random, io, re as _re
 from plugin_system import log_operation, get_plugin_db
-from version_chain import (demand_version_map, demands_of_version, version_snapshot,
-                           create_version_transfer)
+from version_chain import (demand_version_map, demands_of_version, version_snapshot)
 
 blueprint = make_blueprint('wbs', __name__)
 
@@ -515,35 +514,10 @@ def version_delivery():
 
 @blueprint.route('/wbs/version-transfer', methods=['POST'])
 def wbs_version_transfer():
-    """把「版本下全部需求 + WBS 已完成」交棒给部门测试，生成测试任务/迭代/转测单。"""
+    """v17.8.12.0：WBS 不再单独创建测试任务，统一跳到部门测试新建页。"""
     product = (request.form.get('product') or '').strip()
     ver = (request.form.get('version') or '').strip()
-    try:
-        from plugins.version_plan.routes import _can_manage_product
-        allowed = _wbs_is_admin() or _can_manage_product(product)
-    except Exception:
-        allowed = _wbs_is_admin()
-    if not allowed:
-        flash('只有平台管理员或该产品负责人可以发起版本转测', 'error')
-        return redirect(url_for('wbs.version_delivery', version=ver, product=product))
-    try:
-        result = create_version_transfer(ver, product, session.get('display_name') or session.get('username') or '',
-                                         confirm=True)
-    except Exception as exc:
-        flash(str(exc), 'error')
-        return redirect(url_for('wbs.version_delivery', version=ver, product=product))
-    round_id = (result.get('round') or {}).get('id')
-    batch_no = (result.get('batch') or {}).get('batch_no') or ''
-    log_operation('WBS', '发起版本转测',
-                  'P%s %s 交棒部门测试，批次 %s' % (product or '-', ver, batch_no),
-                  session.get('username', ''))
-    flash('已提交版本转测：部门测试任务「%s」，转测单 %s，批次 %s。先由产品负责人做研发确认，再由测试负责人接测确认后才能执行。'
-          % ((result.get('campaign') or {}).get('name') or ver,
-             (result.get('bundle') or {}).get('bundle_no') or '-', batch_no or '-'), 'success')
-    if round_id:
-        campaign_id = (result.get('campaign') or {}).get('id')
-        return redirect(url_for('quality_testing.task_detail', cid=campaign_id, tab='transfer'))
-    return redirect(url_for('wbs.version_delivery', version=ver, product=product))
+    return redirect(url_for('quality_testing.task_new', product=product, version=ver))
 
 
 

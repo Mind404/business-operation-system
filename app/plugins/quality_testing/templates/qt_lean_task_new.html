@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+{% block title %}新建测试任务 · 部门测试{% endblock %}
+{% block page_title %}新建测试任务{% endblock %}
+{% block content %}
+{% include 'qt_nav.html' %}
+<style>
+.qt-new-grid { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(300px,.85fr); gap:14px; align-items:start; }
+.qt-new-sec { background:#fff; border:1px solid var(--qt-line); border-radius:13px; padding:16px 18px; margin-bottom:14px; box-shadow:0 1px 2px rgba(16,32,64,.04); }
+.qt-new-sec h3 { margin:0 0 4px; font-size:15px; display:flex; align-items:center; gap:8px; }
+.qt-new-sec h3 .no { width:24px; height:24px; border-radius:50%; background:var(--qt-blue); color:#fff; display:inline-flex; align-items:center; justify-content:center; font-size:12px; flex:0 0 auto; }
+.qt-new-sec .sub { color:var(--qt-ink-3); font-size:12px; margin:0 0 12px 32px; line-height:1.6; }
+.qt-new-kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; }
+.qt-new-kpis .box { border:1px solid var(--qt-line); border-radius:10px; padding:10px 12px; background:#fbfdff; }
+.qt-new-kpis .box b { display:block; font-size:22px; line-height:1.2; color:#17335c; }
+.qt-new-kpis .box span { font-size:11.5px; color:var(--qt-ink-3); }
+.qt-new-alert { border:1px solid #f2d08a; background:#fff9ea; color:#7a5410; border-radius:10px; padding:10px 12px; font-size:12.5px; line-height:1.65; margin-bottom:12px; }
+.qt-new-alert.bad { border-color:#f3c9c9; background:#fff5f5; color:#9f1d1d; }
+.qt-new-alert.good { border-color:#b7e4c7; background:#f1fbf5; color:#12633a; }
+.qt-new-actions { position:sticky; bottom:0; background:rgba(255,255,255,.96); border-top:1px solid var(--qt-line); padding:12px 0 2px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+@media (max-width:1100px){ .qt-new-grid{grid-template-columns:1fr;} .qt-new-kpis{grid-template-columns:repeat(2,1fr);} }
+</style>
+<div class="qt-wrap">
+  <div class="qt-head">
+    <div>
+      <h1>新建测试任务</h1>
+      <p>在部门测试管理内一次完成：选版本 → 带出需求与测试范围 → 上传被测文件 → 填写转测单。</p>
+    </div>
+    <div class="qt-head-actions">
+      <a class="qt-btn" href="{{ url_for('quality_testing.tasks') }}">← 返回测试任务</a>
+    </div>
+  </div>
+
+  <form id="task-new-form" method="post" enctype="multipart/form-data" action="{{ url_for('quality_testing.task_new') }}">
+    <div class="qt-new-grid">
+      <div>
+        <div class="qt-new-sec">
+          <h3><span class="no">1</span>任务与版本</h3>
+          <p class="sub">先选产品和版本；版本规划里已有的需求、实现方案、变更范围会自动带出。</p>
+          <div class="qt-grid" style="grid-template-columns:1fr 1fr">
+            <div class="qt-field"><label>产品 *</label>
+              <select class="qt-select" name="product" required onchange="document.getElementById('preview-btn').click()">
+                <option value="">请选择产品</option>
+                {% for p in products %}<option value="{{ p.code }}" {{ 'selected' if product == p.code }}>{{ p.name or p.code }}（{{ p.code }}）</option>{% endfor %}
+              </select>
+            </div>
+            <div class="qt-field"><label>版本 *</label>
+              <select class="qt-select" name="version" required onchange="document.getElementById('preview-btn').click()">
+                <option value="">请选择版本</option>
+                {% for v in versions %}<option value="{{ v.version_no }}" {{ 'selected' if version == v.version_no }}>{{ v.version_no }} · {{ v.status }}{% if not product %} · {{ v.product_code }}{% endif %}</option>{% endfor %}
+              </select>
+              {% if not versions and product %}<div class="qt-small qt-muted" style="margin-top:5px">该产品在版本规划里还没有版本。</div>{% endif %}
+            </div>
+          </div>
+          <div class="qt-grid" style="grid-template-columns:1.2fr .8fr .8fr;margin-top:10px">
+            <div class="qt-field"><label>任务名称</label><input class="qt-input" name="name" value="{{ (product ~ ' · ' ~ version ~ ' 版本转测') if product and version else '' }}" placeholder="默认按产品与版本生成" readonly></div>
+            <div class="qt-field"><label>任务负责人</label><input class="qt-input" name="owner" value="{{ qt_me }}" placeholder="默认当前账号"></div>
+            <div class="qt-field"><label>计划发布日期</label><input class="qt-input" type="date" name="plan_release_date" value="{{ today }}"></div>
+          </div>
+          <div class="qt-field" style="margin-top:10px"><label>任务说明</label><input class="qt-input" name="description" placeholder="选填：范围、客户、注意事项"></div>
+          <div style="margin-top:10px">
+            <button id="preview-btn" class="qt-btn" type="submit" formmethod="get" formaction="{{ url_for('quality_testing.task_new') }}">预览版本范围</button>
+            <span class="qt-small qt-muted" style="margin-left:6px">切换产品/版本会自动预览；预览不会创建任务。</span>
+          </div>
+        </div>
+
+        <div class="qt-new-sec">
+          <h3><span class="no">2</span>被测文件</h3>
+          <p class="sub">主包 + 配套文件；也可以只填外部获取链接。创建后自动生成转测包编号，第一个文件为主包。</p>
+          <div class="qt-grid" style="grid-template-columns:1.2fr 1fr">
+            <div class="qt-field"><label>被测文件（可多选）</label><input type="file" name="files" multiple style="font-size:12px"></div>
+            <div class="qt-field"><label>外部获取链接 <span class="qt-muted">可选</span></label><input class="qt-input" name="external_link" placeholder="https://..."></div>
+          </div>
+          <div class="qt-field" style="margin-top:10px"><label>文件说明</label><input class="qt-input" name="file_note" placeholder="如 4.2.0 首轮主包 / 补丁包 / 配置"></div>
+          <div class="qt-small qt-muted" style="margin-top:8px">单文件上限 200MB；同一轮只有一个有效转测包，后续追加文件可到任务页继续上传。</div>
+        </div>
+
+        <div class="qt-new-sec">
+          <h3><span class="no">3</span>测试范围</h3>
+          <p class="sub">自动带出，人工确认。需求与实现方案来自需求工单，基础回归用例来自公共用例库。</p>
+          {% if preview %}
+          <div class="qt-new-kpis">
+            <div class="box"><b>{{ preview.demands|length }}</b><span>需求</span></div>
+            <div class="box"><b>{{ preview.snap.get('wbs', {}).get('done', 0) }}/{{ preview.snap.get('wbs', {}).get('total', 0) }}</b><span>WBS 完成</span></div>
+            <div class="box"><b>{{ preview.case_count }}</b><span>需求定制用例</span></div>
+            <div class="box"><b>{{ preview.base_count }}</b><span>基础回归用例</span></div>
+          </div>
+          {% if preview.existing %}
+          <div class="qt-new-alert" style="margin-top:12px"><b>该版本已有测试任务：{{ preview.existing.name }}</b><br>不要重复创建；直接进入已有任务，或在任务内新建补测迭代。
+            <a href="{{ url_for('quality_testing.task_detail', cid=preview.existing.id) }}">打开已有任务 →</a></div>
+          {% endif %}
+          {% if preview.snap.get('transfer_blocker') %}
+          <div class="qt-new-alert bad" style="margin-top:12px"><b>版本还没满足转测门禁：</b>{{ preview.snap.get('transfer_blocker') }}</div>
+          {% else %}
+          <div class="qt-new-alert good" style="margin-top:12px"><b>转测门禁已满足。</b>创建后仍需研发侧确认和测试侧接测，不会自动开始执行。</div>
+          {% endif %}
+          <div class="qt-table-wrap" style="margin-top:12px">
+            <table class="qt-table">
+              <thead><tr><th>需求单号</th><th>需求标题</th><th>实现方案 / 变更范围</th><th>用例</th></tr></thead>
+              <tbody>
+              {% for d in preview.demands %}
+                <tr>
+                  <td class="qt-strong">{{ d.no }}</td>
+                  <td>{{ d.title }}</td>
+                  <td class="qt-small">{{ d.dev_plan or '—' }}{% if d.change_scope %}<br>{{ d.change_scope }}{% endif %}</td>
+                  <td class="num">{{ d.case_count }}</td>
+                </tr>
+              {% else %}
+                <tr><td colspan="4"><div class="qt-empty">该版本还没有需求。</div></td></tr>
+              {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          <div class="qt-note" style="margin-top:12px"><b>基础回归</b><span>公共用例库当前有 {{ preview.base_count }} 条基础用例。创建后可在任务页“测试范围”带入套件或临时增补，基础用例本身可编辑。</span></div>
+          {% else %}
+          <div class="qt-empty">选择产品和版本后，这里显示需求、变更范围、定制用例与基础回归用例数量。</div>
+          {% endif %}
+        </div>
+
+        <div class="qt-new-sec">
+          <h3><span class="no">4</span>转测单</h3>
+          <p class="sub">和任务详情里的转测单使用同一组字段；软件版本编号人工填一次，全公司唯一。</p>
+          {% include '_qt_transfer_fields.html' %}
+        </div>
+
+        <div class="qt-new-actions">
+          <button class="qt-btn qt-btn-primary" type="submit" {% if preview and (preview.existing or not preview.snap.get("transfer_ready")) %}disabled title="先处理版本门禁或进入已有任务"{% endif %}>创建任务并提交研发确认</button>
+          <a class="qt-btn" href="{{ url_for('quality_testing.tasks') }}">取消</a>
+          <span class="qt-small qt-muted">创建后进入任务页“转测单”；产品负责人确认、测试负责人接测后才能执行。</span>
+          {% if preview and preview.existing %}<span class="qt-small" style="color:#9f1d1d">该版本已有任务，请直接进入已有任务。</span>{% elif preview and not preview.snap.get('transfer_ready') %}<span class="qt-small" style="color:#9f1d1d">版本门禁未满足，补齐后才能创建。</span>{% endif %}
+        </div>
+      </div>
+
+      <aside>
+        <div class="qt-new-sec">
+          <h3>流程</h3>
+          <ul class="qt-new-flow">
+            <li data-no="1"><b>选版本</b>从版本规划里选，带出需求与 WBS 门禁。</li>
+            <li data-no="2"><b>上传包</b>主包、配套文件或外链，自动生成转测包。</li>
+            <li data-no="3"><b>确认范围</b>需求定制用例 + 基础回归用例，可增补。</li>
+            <li data-no="4"><b>双确认</b>研发侧确认 → 测试侧接测 → 才能执行。</li>
+          </ul>
+        </div>
+        <div class="qt-new-sec">
+          <h3>口径</h3>
+          <div class="qt-small" style="line-height:1.9;color:var(--qt-ink-2)">
+            一个版本一个测试任务；任务内可以多轮迭代。<br>
+            部门测试不二次管理需求，只引用需求工单。<br>
+            转测单保留临时新增区和变更记录。<br>
+            软件版本编号人工填写一次，全公司唯一。
+          </div>
+        </div>
+      </aside>
+    </div>
+  </form>
+</div>
+{% endblock %}

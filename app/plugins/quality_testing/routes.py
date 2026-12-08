@@ -311,6 +311,200 @@ def _products():
     return out
 
 
+def _version_options(product_code=''):
+    """新建任务页可选的版本。显示全部状态，门禁由预览区说明。"""
+    try:
+        con = get_plugin_db('version_plan')
+        sql = ('SELECT version_no, product_code, status, test_date, release_date FROM version_plan_versions '
+               'WHERE COALESCE(product_code,"")!=""')
+        args = []
+        if (product_code or '').strip():
+            sql += ' AND product_code=?'
+            args.append(product_code.strip())
+        sql += ' ORDER BY id DESC LIMIT 200'
+        return [dict(x) for x in con.execute(sql, tuple(args)).fetchall()]
+    except Exception:
+        return []
+
+
+def _parse_extra_items(raw):
+    out = []
+    for line in (raw or '').splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = [x.strip() for x in line.split('|')]
+        while len(parts) < 3:
+            parts.append('')
+        out.append({'section': parts[0], 'item': parts[1], 'note': parts[2]})
+    return out
+
+
+def _task_recipient_owner(product_code, fallback=''):
+    try:
+        con = get_plugin_db('version_plan')
+        row = con.execute('SELECT owner FROM version_plan_products WHERE code=?', (product_code or '',)).fetchone()
+        return (row['owner'] if row else '') or fallback
+    except Exception:
+        return fallback
+
+
+def _save_bundle_files(cid, rid, bundle, files, note=''):
+    """把新建任务时选择的被测文件写入当前有效转测包。"""
+    if not bundle or not files:
+        return 0, 0
+    folder = os.path.join(_artifact_root(), str(cid), str(rid))
+    os.makedirs(folder, exist_ok=True)
+    saved, skipped = 0, 0
+    for fs in files:
+        if not fs or not fs.filename:
+            continue
+        if _size(fs) > MAX_ARTIFACT_SIZE:
+            skipped += 1
+            continue
+        seq = D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=?' % D.t('qt_artifacts'), (cid,)) + 1
+        ext = os.path.splitext(fs.filename)[1][:16]
+        stored = '%s_%s_%s%s' % (datetime.now().strftime('%Y%m%d%H%M%S'), seq, uuid.uuid4().hex[:6], ext)
+        path = os.path.join(folder, stored)
+        fs.save(path)
+        sha = _sha256_path(path)
+        has_primary = D.scalar('SELECT COUNT(*) FROM %s WHERE bundle_id=? AND is_primary=1'
+                               % D.t('qt_artifacts'), (bundle['id'],))
+        is_primary = 0 if has_primary else 1
+        role = '主包' if is_primary else '配套文件'
+        aid = D.run('INSERT INTO %s(campaign_id, round_id, bundle_id, category, title, file_name, stored_name, '
+                    'size, sha256, is_primary, file_role, note, uploaded_by, uploaded_at) '
+                    'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % D.t('qt_artifacts'),
+                    (cid, rid, bundle['id'], '发布版本包', fs.filename, fs.filename, stored,
+                     os.path.getsize(path), sha, is_primary, role, note, D.my_name(), D.now()))
+        if is_primary:
+            D.run('UPDATE %s SET primary_artifact_id=? WHERE id=?' % D.t('qt_transfer_bundles'),
+                  (aid, bundle['id']))
+        _bind_transfer_bundle(rid, bundle['id'])
+        saved += 1
+    return saved, skipped
+
+
+@blueprint.route('/tasks/new', methods=['GET', 'POST'])
+def task_new():
+    """部门测试管理内的唯一新建入口：选版本 → 带范围 → 上传包 → 转测单。"""
+    if D.role() not in ('admin', 'user'):
+        return _deny('当前账号是访客，不能新建测试任务')
+
+    products = _products()
+    product = (request.values.get('product') or '').strip()
+    version = (request.values.get('version') or '').strip()
+    versions = _version_options(product)
+    preview = None
+    if product and version:
+        try:
+            import version_chain
+            import test_design
+            snap = version_chain.version_snapshot(version, product)
+            demands = []
+            for d in snap.get('demands') or []:
+                item = dict(d)
+                try:
+                    summary = test_design.summary_for(d)
+                    item['case_count'] = summary.get('case_total') or 0
+                    item['dev_plan'] = summary.get('dev_plan') or item.get('dev_plan') or ''
+                    item['change_scope'] = summary.get('change_scope') or item.get('change_scope') or ''
+                except Exception:
+                    item['case_count'] = 0
+                demands.append(item)
+            existing = D.q('SELECT id, name FROM %s WHERE COALESCE(product_code,"")=? AND '
+                           'COALESCE(target_version,"")=? AND COALESCE(archived_at,"")="" ORDER BY id DESC'
+                           % D.t('qt_campaigns'), (product, version))
+            preview = {
+                'snap': snap,
+                'demands': demands,
+                'base_count': len(D.baseline_cases(product_code=product)),
+                'case_count': sum(int(x.get('case_count') or 0) for x in demands),
+                'existing': existing[0] if existing else None,
+            }
+        except Exception as exc:
+            flash('读取版本范围失败：%s' % exc, 'error')
+
+    if request.method == 'POST':
+        if not product or not version:
+            flash('请选择产品和版本', 'error')
+        elif preview and preview.get('existing'):
+            flash('该产品+版本已有测试任务「%s」，不能重复创建；请进入已有任务，或在任务内新建补测迭代。'
+                  % preview['existing']['name'], 'error')
+            return redirect(url_for('quality_testing.task_detail', cid=preview['existing']['id']))
+        elif not (request.form.get('software_version_code') or '').strip():
+            flash('软件版本编号必填：公司规则人工填写一次，全公司唯一', 'error')
+        else:
+            code = (request.form.get('software_version_code') or '').strip()
+            if not re.match(r'^[A-Za-z0-9._/\- ]{1,64}$', code):
+                flash('软件版本编号只能包含字母、数字和 - _ . / 空格，长度 1–64', 'error')
+            else:
+                owner = D.swcode_owner(code, 0)
+                if owner:
+                    flash('软件版本编号「%s」已被转测单 %s 使用，全公司不能重复'
+                          % (code, owner.get('software_version') or owner.get('id')), 'error')
+                else:
+                    try:
+                        import version_chain
+                        result = version_chain.create_version_transfer(
+                            version, product, D.my_name(), confirm=True)
+                        cid = int(result['campaign']['id'])
+                        rid = int(result['round']['id'])
+                        bundle = result.get('bundle') or {}
+                        fields = {
+                            'software_version_code': code,
+                            'hw_sn': (request.form.get('hw_sn') or '').strip(),
+                            'download_url': (request.form.get('download_url') or '').strip(),
+                            'product_manager': (request.form.get('product_manager') or '').strip()
+                                                or _task_recipient_owner(product),
+                            'test_manager': (request.form.get('test_manager') or '').strip()
+                                            or (request.form.get('owner') or '').strip() or D.my_name(),
+                            'new_features': (request.form.get('new_features') or '').strip(),
+                            'regression_defects': (request.form.get('regression_defects') or '').strip(),
+                            'basic_features': (request.form.get('basic_features') or '').strip(),
+                            'focus_points': (request.form.get('focus_points') or '').strip(),
+                            'sections_json': json.dumps(_parse_extra_items(request.form.get('extra_items')),
+                                                       ensure_ascii=False),
+                            'confirm_status': '待研发确认',
+                            'updated_by': D.my_name(), 'updated_at': D.now(),
+                        }
+                        sets = ', '.join('%s=?' % k for k in fields)
+                        D.run('UPDATE %s SET %s WHERE round_id=?' % (D.t('qt_transfers'), sets),
+                              tuple(fields.values()) + (rid,))
+                        D.run('UPDATE %s SET owner=?, plan_release_date=?, description=?, updated_at=? WHERE id=?'
+                              % D.t('qt_campaigns'),
+                              ((request.form.get('owner') or '').strip() or D.my_name(),
+                               (request.form.get('plan_release_date') or '').strip(),
+                               (request.form.get('description') or '').strip(), D.now(), cid))
+                        try:
+                            from .qt_lean import _sync_campaign_confirm, _sync_batch_confirm
+                            _sync_campaign_confirm(cid, '待研发确认', code)
+                            _sync_batch_confirm(cid, '待研发确认', code, rid)
+                        except Exception:
+                            pass
+                        files = [f for f in request.files.getlist('files') if f and f.filename]
+                        saved, skipped = _save_bundle_files(
+                            cid, rid, bundle, files, (request.form.get('file_note') or '').strip())
+                        if bundle and not files and (request.form.get('external_link') or '').strip():
+                            D.run('UPDATE %s SET external_link=? WHERE id=?' % D.t('qt_transfer_bundles'),
+                                  ((request.form.get('external_link') or '').strip(), bundle['id']))
+                        msg = '测试任务已创建：%s。转测单已提交研发确认，确认并接测后才能执行。' % result['campaign']['name']
+                        if saved:
+                            msg += ' 已上传 %d 个被测文件。' % saved
+                        if skipped:
+                            msg += ' %d 个文件超过 200MB 已跳过。' % skipped
+                        flash(msg, 'success')
+                        return redirect(url_for('quality_testing.task_detail', cid=cid, tab='transfer', rid=rid))
+                    except Exception as exc:
+                        flash('创建失败：%s' % exc, 'error')
+
+    selected_existing = (preview or {}).get('existing')
+    return render_template('qt_lean_task_new.html', **_ctx(
+        page='tasks', products=products, product=product, version=version, versions=versions,
+        preview=preview, selected_existing=selected_existing, today=datetime.now().strftime('%Y-%m-%d'),
+        transfer={}, camp={}, bundle=None, can_edit_transfer=True, extra_text=''))
+
+
 def _upload_root():
     # 放在 data/ 下，随平台“business.db + data 目录”备份一起归档
     base = os.path.dirname(os.path.abspath(current_app.config['DATABASE']))
@@ -348,134 +542,24 @@ def index():
 # ==================== 转测任务 ====================
 @blueprint.route('/campaigns')
 def campaigns():
-    status = request.args.get('status') or 'all'
-    owner = (request.args.get('owner') or '').strip()
-    kw = (request.args.get('q') or '').strip().lower()
-    rows = D.q('SELECT * FROM %s ORDER BY id DESC' % D.t('qt_campaigns'))
-    owners = sorted({c['owner'] for c in rows if c.get('owner')})
-    for c in rows:
-        c['stats'] = D.campaign_stats(c['id'])
-        c['progress'] = D.campaign_progress(c['id'])
-        c['task_state'] = ('archived' if c['status'] == 'archived'
-                           else ('pending' if c['progress']['can_archive'] else 'active'))
-    counts = {k: sum(1 for c in rows if c['task_state'] == k) for k in ('active', 'pending', 'archived')}
-    counts['all'] = len(rows)
-    kpi = {'active': counts['active'] + counts['pending'], 'pending': counts['pending'], 'archived': counts['archived'],
-           'iterations': sum(c['progress']['iterations_total'] for c in rows)}
-    filtered = []
-    for c in rows:
-        if status in ('active', 'pending', 'archived') and c['task_state'] != status:
-            continue
-        if owner and (c.get('owner') or '') != owner:
-            continue
-        if kw and kw not in ('%s %s %s' % (c.get('name') or '', c.get('target_version') or '',
-                                           c.get('product_code') or '')).lower():
-            continue
-        filtered.append(c)
-    return render_template('qt_campaigns.html', **_ctx(page='campaigns', rows=filtered, status=status,
-                                                      counts=counts, products=_products(), owners=owners,
-                                                      owner=owner, q=request.args.get('q') or '',
-                                                      kpi=kpi,
-                                                      open_new=bool(request.args.get('new'))))
+    """旧任务列表停止作为可写入口，统一回到部门测试的测试任务页。"""
+    return redirect(url_for('quality_testing.tasks'))
 
 
 @blueprint.route('/campaigns/new', methods=['POST'])
 def campaign_new():
-    if D.role() not in ('admin', 'user'):
-        return _deny('当前账号是访客，不能新建任务')
-    name = (request.form.get('name') or '').strip()
-    if not name:
-        flash('请填写任务名称', 'error')
-        return redirect(url_for('quality_testing.campaigns'))
-    if _products() and not (request.form.get('product_code') or '').strip():
-        flash('请选择产品：批次要按产品 + 版本对上版本规划的发布门禁', 'error')
-        return redirect(url_for('quality_testing.campaigns'))
-    cid = D.run('INSERT INTO %s(name, product_code, target_version, owner, description, plan_release_date, status, '
-                'created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,"active",?,?,?)' % D.t('qt_campaigns'),
-                (name, (request.form.get('product_code') or '').strip(),
-                 D.normalize_version(request.form.get('target_version') or ''),
-                 (request.form.get('owner') or '').strip(), (request.form.get('description') or '').strip(),
-                 (request.form.get('plan_release_date') or '').strip(), D.me(), D.now(), D.now()))
-    flash('转测任务已创建，下一步：建一个迭代版本并导入需求', 'success')
-    return redirect(url_for('quality_testing.campaign_detail', cid=cid))
+    """旧建任务表单只保留兼容跳转，新建统一走 /tasks/new。"""
+    return redirect(url_for('quality_testing.task_new'))
 
 
 @blueprint.route('/campaigns/<int:cid>')
 def campaign_detail(cid):
-    c = _campaign_or_404(cid)
-    if not c:
-        flash('任务不存在', 'error')
-        return redirect(url_for('quality_testing.campaigns'))
-    tab = request.args.get('tab') or 'rounds'
-    rounds = D.q('SELECT * FROM %s WHERE campaign_id=? ORDER BY iteration_no DESC, id DESC' % D.t('qt_rounds'), (cid,))
-    report_map = {}
-    if rounds:
-        marks = ','.join('?' * len(rounds))
-        for x in D.q('SELECT round_id, COUNT(*) c, MAX(title) title FROM %s WHERE round_id IN (%s) GROUP BY round_id'
-                     % (D.t('qt_reports'), marks), tuple(r['id'] for r in rounds)):
-            report_map[x['round_id']] = x
-    for r in rounds:
-        r['stats'] = D.round_stats(r['id'])
-        r['pass_rate'] = r['stats']['rate']
-        rp = report_map.get(r['id']) or {}
-        r['report_count'] = rp.get('c') or 0
-        r['report_title'] = rp.get('title') or ''
-        stage = 0
-        if D.transfer_of(r['id']):
-            stage = 1
-        if r['stats']['reqs']:
-            stage = 2
-        if r['stats']['executed']:
-            stage = 3
-        if r['report_count']:
-            stage = 4
-        if r['is_release'] or r['status'] in ('已完成', '已归档'):
-            stage = 5
-        r['stage'] = stage
-    progress = D.campaign_progress(cid)
-    reqs = D.task_requirements(cid)
-    points = D.task_points(cid)
-    cases = D.task_cases(cid)
-    req_map = {r['id']: r for r in reqs}
-    p_count, c_count = {}, {}
-    for p in points:
-        p['req_code'] = (req_map.get(p.get('requirement_id')) or {}).get('code') or ''
-        p['req_title'] = (req_map.get(p.get('requirement_id')) or {}).get('title') or ''
-        p_count[p.get('requirement_id')] = p_count.get(p.get('requirement_id'), 0) + 1
-    for cs in cases:
-        cs['req_code'] = (req_map.get(cs.get('requirement_id')) or {}).get('code') or ''
-        cs['req_title'] = (req_map.get(cs.get('requirement_id')) or {}).get('title') or ''
-        c_count[cs.get('requirement_id')] = c_count.get(cs.get('requirement_id'), 0) + 1
-        cs['reviewer_total'] = D.scalar('SELECT COUNT(*) FROM %s WHERE case_id=?' % D.t('qt_case_reviewers'), (cs['id'],)) or 0
-        cs['reviewer_pending'] = D.scalar('SELECT COUNT(*) FROM %s WHERE case_id=? AND decision="pending"'
-                                          % D.t('qt_case_reviewers'), (cs['id'],)) or 0
-    for r in reqs:
-        r['points'] = p_count.get(r['id'], 0)
-        r['cases'] = c_count.get(r['id'], 0)
-        r['is_shared'] = (r.get('campaign_id') or 0) == 0
-    trashed = {
-        'requirements': D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC' % D.t('qt_requirements'), (cid,)),
-        'points': D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC' % D.t('qt_points'), (cid,)),
-        'cases': D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NOT NULL ORDER BY deleted_at DESC' % D.t('qt_cases'), (cid,)),
-    }
-    stats = D.campaign_stats(cid)
-    artifacts = D.q('SELECT a.*, r.name AS round_name, r.version_no AS round_version, '
-                    'b.bundle_no AS bundle_no, b.status AS bundle_status FROM %s a '
-                    'LEFT JOIN %s r ON r.id=a.round_id LEFT JOIN %s b ON b.id=a.bundle_id '
-                    'WHERE a.campaign_id=? ORDER BY a.id DESC'
-                    % (D.t('qt_artifacts'), D.t('qt_rounds'), D.t('qt_transfer_bundles')), (cid,))
-    feedback_count = D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=? AND status="待处理"' % D.t('qt_feedbacks'), (cid,))
-    review_users = _platform_users()
-    return render_template('qt_campaign.html', **_ctx(page='campaigns', c=c, rounds=rounds, reqs=reqs,
-                                                      points=points, cases=cases, stats=stats, tab=tab,
-                                                      progress=progress, users=review_users,
-                                                      trashed=trashed, products=_products(),
-                                                      artifacts=artifacts, artifact_categories=ARTIFACT_CATEGORIES,
-                                                      release_form=_release_note_form(cid, save=False),
-                                                      feedback_count=feedback_count,
-                                                      report_history=D.q('SELECT * FROM %s WHERE campaign_id=? ORDER BY id DESC LIMIT 50' % D.t('qt_campaign_reports'), (cid,)),
-                                                      release_note_history=D.q('SELECT * FROM %s WHERE campaign_id=? ORDER BY id DESC LIMIT 50' % D.t('qt_release_notes'), (cid,)),
-                                                      can_edit=D.can_edit(c)))
+    """旧版完整视图收敛为跳转，不再提供第二套可写页面。"""
+    tab_map = {'order': 'transfer', 'transfer': 'transfer', 'scope': 'scope', 'exec': 'exec',
+               'defects': 'defects', 'report': 'report', 'artifacts': 'transfer'}
+    return redirect(url_for('quality_testing.task_detail', cid=cid,
+                            tab=tab_map.get((request.args.get('tab') or '').strip(), 'transfer'),
+                            rid=request.args.get('rid') or None))
 
 
 @blueprint.route('/campaigns/<int:cid>/update', methods=['POST'])
@@ -578,6 +662,11 @@ def round_detail(rid):
     if not r:
         flash('迭代不存在', 'error')
         return redirect(url_for('quality_testing.index'))
+    tab_map = {'order': 'transfer', 'transfer': 'transfer', 'scope': 'scope', 'exec': 'exec',
+               'defects': 'defects', 'report': 'report', 'artifacts': 'transfer'}
+    return redirect(url_for('quality_testing.task_detail', cid=r['campaign_id'],
+                            tab=tab_map.get((request.args.get('tab') or 'order').strip(), 'transfer'),
+                            rid=rid))
     tab = request.args.get('tab') or 'order'
     c = r['campaign']
     stats = D.round_stats(rid)
