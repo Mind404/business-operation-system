@@ -451,16 +451,31 @@ def task_new():
                         cid = int(result['campaign']['id'])
                         rid = int(result['round']['id'])
                         bundle = result.get('bundle') or {}
+                        # 新增设计是「版本规划需求清单」勾选，不是自由文本；临时新增单独备注。
+                        code_list = [str(x).strip() for x in request.form.getlist('new_feature_codes')
+                                     if str(x).strip()]
+                        req_rows = D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NULL'
+                                       % D.t('qt_requirements'), (cid,))
+                        by_code = {(r.get('code') or ''): r for r in req_rows}
+                        selected = [by_code[c] for c in code_list if c in by_code]
+                        selected_ids = [int(r['id']) for r in selected]
+                        new_note = (request.form.get('new_features') or '').strip()
+                        new_text = '\n'.join('- %s %s' % (r.get('code') or '', r.get('title') or '')
+                                              for r in selected)
+                        if new_note:
+                            new_text = (new_text + '\n' if new_text else '') + '临时新增/说明：' + new_note
                         fields = {
                             'software_version_code': code,
-                            'hw_sn': (request.form.get('hw_sn') or '').strip(),
                             'download_url': (request.form.get('download_url') or '').strip(),
                             'product_manager': (request.form.get('product_manager') or '').strip()
                                                 or _task_recipient_owner(product),
                             'test_manager': (request.form.get('test_manager') or '').strip()
                                             or (request.form.get('owner') or '').strip() or D.my_name(),
-                            'new_features': (request.form.get('new_features') or '').strip(),
+                            'new_features': new_text,
+                            'new_feature_req_ids': json.dumps(selected_ids),
+                            'new_feature_note': new_note,
                             'regression_defects': (request.form.get('regression_defects') or '').strip(),
+                            'regression_note': (request.form.get('regression_defects') or '').strip(),
                             'basic_features': (request.form.get('basic_features') or '').strip(),
                             'focus_points': (request.form.get('focus_points') or '').strip(),
                             'sections_json': json.dumps(_parse_extra_items(request.form.get('extra_items')),
@@ -499,10 +514,16 @@ def task_new():
                         flash('创建失败：%s' % exc, 'error')
 
     selected_existing = (preview or {}).get('existing')
+    transfer_reqs = []
+    for d in ((preview or {}).get('demands') or []):
+        transfer_reqs.append({'id': 0, 'code': d.get('no') or '', 'title': d.get('title') or '',
+                              'module': d.get('module') or d.get('demand_type') or ''})
     return render_template('qt_lean_task_new.html', **_ctx(
         page='tasks', products=products, product=product, version=version, versions=versions,
         preview=preview, selected_existing=selected_existing, today=datetime.now().strftime('%Y-%m-%d'),
-        transfer={}, camp={}, bundle=None, can_edit_transfer=True, extra_text=''))
+        transfer={}, camp={}, bundle=None, can_edit_transfer=True, extra_text='',
+        transfer_reqs=transfer_reqs, new_req_ids=[], dev_confirm={}, dev_directions=[],
+        dev_ready=False))
 
 
 def _upload_root():

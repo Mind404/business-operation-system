@@ -307,8 +307,19 @@ def create_task_e2e():
     rr2 = post('/quality_testing/tasks/new', data=payload2, expected=(302,), label='duplicate create')
     ok(one(QT, 'SELECT COUNT(*) c FROM qt_campaigns')['c'] == after, 'duplicate create added a campaign')
 
-    # 双确认
-    post('/quality_testing/tasks/%s/transfer/dev-confirm' % cid, expected=(302,), label='dev confirm')
+    # 双确认：先验证门禁，缺物理层/平台时不能推进
+    post('/quality_testing/tasks/%s/transfer/dev-confirm' % cid, data={
+        'dev_protocol': '只填协议栈', 'dev_ok_protocol': '1',
+    }, expected=(302,), label='dev confirm gate')
+    tr = one(QT, 'SELECT * FROM qt_transfers WHERE round_id=?', (rid,))
+    ok(tr['confirm_status'] == '待研发确认', 'partial dev confirm advanced status=%s' % tr['confirm_status'])
+    # 研发必须按协议栈/物理层/平台三个方向填写边界并逐项勾选
+    post('/quality_testing/tasks/%s/transfer/dev-confirm' % cid, data={
+        'dev_protocol': '协议栈：仅改重连状态机，不改报文格式',
+        'dev_physical': '物理层：仅调整重传阈值，不改射频参数',
+        'dev_platform': '平台：仅新增回滚入口，不改升级主流程',
+        'dev_ok_protocol': '1', 'dev_ok_physical': '1', 'dev_ok_platform': '1',
+    }, expected=(302,), label='dev confirm')
     tr = one(QT, 'SELECT * FROM qt_transfers WHERE round_id=?', (rid,))
     ok(tr['confirm_status'] == '待测试接收', 'dev confirm status=%s' % tr['confirm_status'])
     post('/quality_testing/tasks/%s/transfer/test-accept' % cid, expected=(302,), label='test accept')
@@ -405,6 +416,44 @@ def test_iteration_change_fields():
        'duplicate iteration added a round')
 
 
+def test_v17815_new_flows():
+    """v17.8.15 业务闭环：两段确认、结构化需求/缺陷、缺陷台账、用例弹窗。"""
+    tr_cols = {x['name'] for x in rows(QT, 'PRAGMA table_info(qt_transfers)')}
+    for col in ('dev_confirm_json', 'new_feature_note', 'regression_note'):
+        ok(col in tr_cols, 'transfer column missing: %s' % col)
+    df_cols = {x['name'] for x in rows(QT, 'PRAGMA table_info(qt_defects)')}
+    for col in ('severity', 'priority', 'defect_type', 'assignee', 'environment',
+                'found_version', 'reproduce_steps', 'expected_result', 'actual_result',
+                'resolution', 'zentao_url', 'exec_id'):
+        ok(col in df_cols, 'defect column missing: %s' % col)
+
+    pg = page('/quality_testing/tasks/12?tab=transfer&rid=12', (200,), 'v17815 transfer page')
+    if pg is not None:
+        for token in ('研发侧确认：修改方向与边界', '协议栈', '物理层', '平台',
+                      '新增设计', '回归缺陷 / 本迭代修复项', '被测文件（自动带出）'):
+            ok(token in pg.text, 'transfer page token missing: %s' % token)
+        ok('接收并执行</b>' not in pg.text, 'old third confirm step still rendered')
+
+    pg = page('/quality_testing/tasks/12?tab=defects&rid=12', (200,), 'v17815 defect ledger')
+    if pg is not None:
+        for token in ('缺陷台账', '关联需求', '关联测试点', '关联用例', '所属版本', '执行结果', '禅道'):
+            ok(token in pg.text, 'defect page token missing: %s' % token)
+        ok('＋ 登记缺陷' in pg.text, 'defect add entry missing')
+
+    pg = page('/quality_testing/library?tab=baseline', (200,), 'v17815 asset modal')
+    if pg is not None:
+        ok('case-dialog' in pg.text and '＋ 新增用例' in pg.text, 'case dialog or add button missing')
+        ok('不强制挂需求' in pg.text or '不要求和需求工单挂钩' in pg.text, 'case modal copy missing')
+
+    # 研发确认门禁：只填一个方向不能推进
+    rid = one(QT, "SELECT id FROM qt_rounds WHERE campaign_id=12 ORDER BY id DESC LIMIT 1")['id']
+    before = one(QT, 'SELECT confirm_status FROM qt_transfers WHERE round_id=?', (rid,))['confirm_status']
+    post('/quality_testing/tasks/12/transfer/dev-confirm', data={
+        'dev_protocol': '仅协议栈说明', 'dev_ok_protocol': '1'}, expected=(302,), label='v17815 dev gate partial')
+    after = one(QT, 'SELECT confirm_status FROM qt_transfers WHERE round_id=?', (rid,))['confirm_status']
+    ok(after == before, 'partial dev confirm advanced status: %s -> %s' % (before, after))
+
+
 def main():
     login()
     test_counts_and_integrity()
@@ -412,6 +461,7 @@ def main():
     test_asset_edit()
     test_iteration_change_fields()
     create_task_e2e()
+    test_v17815_new_flows()
     print('\nCHECKS=%d FAILURES=%d' % (checks, len(failures)))
     if failures:
         for f in failures[:80]:

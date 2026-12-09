@@ -148,15 +148,17 @@ def _task_defects(cid):
     rows = D.q(
         'SELECT d.*, c.name AS campaign_name, c.target_version, rd.name AS round_name, '
         'rd.version_no AS round_version, r.code AS req_code, r.title AS req_title, '
-        'p.code AS point_code, p.title AS point_title, cs.code AS case_code, cs.title AS case_title '
+        'p.code AS point_code, p.title AS point_title, cs.code AS case_code, cs.title AS case_title, '
+        'e.result AS exec_result, e.remark AS exec_remark '
         'FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id '
         'LEFT JOIN %s rd ON rd.id=d.round_id '
         'LEFT JOIN %s r ON r.id=d.requirement_id '
         'LEFT JOIN %s p ON p.id=d.point_id '
         'LEFT JOIN %s cs ON cs.id=d.case_id '
+        'LEFT JOIN %s e ON e.id=d.exec_id '
         'WHERE d.campaign_id=? ORDER BY CASE d.status WHEN "已关闭" THEN 2 WHEN "已解决" THEN 2 ELSE 0 END, d.id DESC'
         % (D.t('qt_defects'), D.t('qt_campaigns'), D.t('qt_rounds'), D.t('qt_requirements'),
-           D.t('qt_points'), D.t('qt_cases')), (int(cid),))
+           D.t('qt_points'), D.t('qt_cases'), D.t('qt_executions')), (int(cid),))
     for d in rows:
         d['display_no'] = d.get('bug_no') or D.defect_no(d)
     return rows
@@ -171,6 +173,42 @@ def _version_info(product, version):
         return dict(row) if row else {}
     except Exception:
         return {}
+
+
+DEV_DIRECTIONS = [('protocol', '协议栈'), ('physical', '物理层'), ('platform', '平台')]
+
+
+def _parse_dev_confirm(form):
+    """研发确认：三个方向都必须有修改边界，且逐个勾选已确认。"""
+    data = {}
+    for key, _label in DEV_DIRECTIONS:
+        text = (form.get('dev_' + key) or '').strip()
+        items = [x.strip(' -•') for x in text.splitlines() if x.strip(' -•')]
+        data[key] = {'rows': items, 'confirmed': bool(form.get('dev_ok_' + key))}
+    return data
+
+
+def _load_dev_confirm(raw):
+    try:
+        data = json.loads(raw or '{}')
+    except Exception:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    out = {}
+    for key, _label in DEV_DIRECTIONS:
+        item = data.get(key) or {}
+        if isinstance(item, list):
+            item = {'rows': item, 'confirmed': False}
+        rows = (item.get('rows') if isinstance(item, dict) else []) or (item.get('items') if isinstance(item, dict) else [])
+        out[key] = {'rows': [str(x) for x in (rows or []) if str(x).strip()],
+                    'confirmed': bool(item.get('confirmed')) if isinstance(item, dict) else False}
+    return out
+
+
+def _dev_confirm_ready(data):
+    return all((data.get(k) or {}).get('rows') and (data.get(k) or {}).get('confirmed')
+               for k, _ in DEV_DIRECTIONS)
 
 
 def _parse_sections(raw):
@@ -191,6 +229,26 @@ def _scope_snapshot(rid):
     return json.dumps({'requirements': req_ids, 'cases': case_ids,
                        'requirement_count': len(req_ids), 'case_count': len(case_ids)},
                       ensure_ascii=False)
+
+
+def _selected_req_ids(form, cid):
+    """转测单勾选的需求：只接受当前任务下的有效需求，去重保序。"""
+    valid = {int(x['id']): x for x in D.q(
+        'SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NULL' % D.t('qt_requirements'), (int(cid),))}
+    out = []
+    for raw in form.getlist('new_feature_req_ids'):
+        try:
+            rid = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if rid in valid and rid not in out:
+            out.append(rid)
+    codes = [str(x).strip() for x in form.getlist('new_feature_codes') if str(x).strip()]
+    for code in codes:
+        for rid, req in valid.items():
+            if (req.get('code') or '') == code and rid not in out:
+                out.append(rid)
+    return out, valid
 
 
 def _write_change(transfer, field, old, new, reason=''):
@@ -309,6 +367,19 @@ def task_detail(cid):
                 regression_selected_ids.append(int(m.group(1)))
     if not regression_selected_ids:
         regression_selected_ids = list(fix_ids)
+    # 新增设计：优先用结构化需求 ID；老数据回退到文本里的需求编号。
+    transfer_reqs = D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NULL '
+                        'ORDER BY COALESCE(NULLIF(module,""),"未分模块"), id'
+                        % D.t('qt_requirements'), (cid,))
+    new_req_ids = []
+    if tr:
+        new_req_ids = [int(x) for x in D.jloads(tr.get('new_feature_req_ids'), []) if str(x).isdigit()]
+        if not new_req_ids:
+            text = (tr.get('new_features') or '')
+            for req in transfer_reqs:
+                if req.get('code') and re.search(r'\b%s\b' % re.escape(req['code']), text):
+                    new_req_ids.append(int(req['id']))
+    dev_confirm = _load_dev_confirm((tr or {}).get('dev_confirm_json'))
     bundle, bundle_files, bundle_history, bundle_primary = _bundle_context(r['id'] if r else 0)
     round_cards = [{'row': x, 'stats': D.round_stats(x['id']),
                     'fix_count': D.scalar('SELECT COUNT(*) FROM %s WHERE round_id=?'
@@ -355,6 +426,8 @@ def task_detail(cid):
         version=version, vinfo=vinfo, snap=snap, stats=stats, task_stats=task_stats, report_count=report_count, report_rows=report_rows, reqs=reqs, base_cases=base_cases,
         exec_map=exec_map, exec_atts=exec_atts, defects=defects, defect_status=DEFECT_STATUS,
         fix_defects=fix_defects, fix_ids=fix_ids, regression_selected_ids=regression_selected_ids,
+        transfer_reqs=transfer_reqs, new_req_ids=new_req_ids, dev_confirm=dev_confirm,
+        dev_directions=DEV_DIRECTIONS, dev_ready=_dev_confirm_ready(dev_confirm),
         scope_sources=D.scope_source_map(r['id']) if r else {},
         defect_severity=D.DEFECT_SEVERITY, defect_priority=D.DEFECT_PRIORITY, defect_type=D.DEFECT_TYPE,
         suites=suites, baseline=baseline, changes=changes, extra_text=extra_text, points=points, case_options=case_options,
@@ -408,17 +481,30 @@ def transfer_save(cid):
                       (cid,) + tuple(defect_ids)) if defect_ids else []
     bug_nos = [D.defect_no(d) for d in defect_rows]
     D.set_round_fix_defects(r['id'], defect_ids)
+    new_ids, req_map = _selected_req_ids(f, cid)
+    new_note = (f.get('new_features') or '').strip()
+    regression_note = (f.get('regression_defects') or '').strip()
+    new_text = '\n'.join('- %s %s' % (req_map[x].get('code') or '', req_map[x].get('title') or '')
+                          for x in new_ids if x in req_map)
+    if new_note:
+        new_text = (new_text + '\n' if new_text else '') + '临时新增/说明：' + new_note
+    regression_text = '\n'.join('- %s %s' % (D.defect_no(d), (d.get('description') or '')[:120])
+                                 for d in defect_rows)
+    if regression_note:
+        regression_text = (regression_text + '\n' if regression_text else '') + '说明：' + regression_note
 
     fields = {
         'confirm_status': CONFIRM_DEV,
         'software_version_code': code,
-        'hw_sn': (f.get('hw_sn') or '').strip(),
         'download_url': (f.get('download_url') or '').strip(),
         'product_manager': (f.get('product_manager') or '').strip() or _product_owner(camp.get('product_code')),
         'test_manager': (f.get('test_manager') or '').strip() or (camp.get('owner') or ''),
-        'new_features': (f.get('new_features') or '').strip(),
-        'regression_defects': (f.get('regression_defects') or '').strip(),
+        'new_features': new_text,
+        'new_feature_req_ids': json.dumps(new_ids),
+        'new_feature_note': new_note,
+        'regression_defects': regression_text,
         'regression_defect_nos': json.dumps(bug_nos, ensure_ascii=False),
+        'regression_note': regression_note,
         'basic_features': (f.get('basic_features') or '').strip(),
         'focus_points': (f.get('focus_points') or '').strip(),
         'sections_json': json.dumps(_parse_sections(f.get('extra_items')), ensure_ascii=False),
@@ -437,6 +523,11 @@ def transfer_save(cid):
         marks = ','.join('?' * len(fields))
         D.run('INSERT INTO %s(round_id, %s) VALUES (?, %s)' % (D.t('qt_transfers'), cols, marks),
               (int(r['id']),) + tuple(fields[k] for k in fields))
+        tr = D.transfer_of(r['id'])
+    if _is_product_owner(camp.get('product_code')) and f.get('dev_scope_present'):
+        dev_data = _parse_dev_confirm(f)
+        D.run('UPDATE %s SET dev_confirm_json=?, updated_at=? WHERE id=?'
+              % D.t('qt_transfers'), (json.dumps(dev_data, ensure_ascii=False), _now(), int(tr['id'])))
         tr = D.transfer_of(r['id'])
     _sync_campaign_confirm(cid, CONFIRM_DEV, code)
     _sync_batch_confirm(cid, CONFIRM_DEV, code, r['id'])
@@ -461,8 +552,17 @@ def transfer_dev_confirm(cid):
     if not (tr.get('software_version_code') or '').strip():
         flash('软件版本编号未填写，不能确认', 'error')
         return redirect(_task_back(cid, 'transfer'))
-    D.run('UPDATE %s SET confirm_status=?, dev_confirm_by=?, dev_confirm_at=?, scope_snapshot=?, updated_at=? WHERE id=?'
-          % D.t('qt_transfers'), (CONFIRM_TEST, D.my_name(), _now(), _scope_snapshot(r['id']), _now(), int(tr['id'])))
+    dev_data = _parse_dev_confirm(request.form)
+    if not _dev_confirm_ready(dev_data):
+        missing = [label for key, label in DEV_DIRECTIONS
+                   if not (dev_data[key]['rows'] and dev_data[key]['confirmed'])]
+        flash('研发确认还不能提交：%s 尚未填写修改边界或未勾选确认。三个方向都必须逐项确认。'
+              % '、'.join(missing), 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    D.run('UPDATE %s SET confirm_status=?, dev_confirm_json=?, dev_confirm_by=?, dev_confirm_at=?, '
+          'scope_snapshot=?, updated_at=? WHERE id=?'
+          % D.t('qt_transfers'), (CONFIRM_TEST, json.dumps(dev_data, ensure_ascii=False), D.my_name(),
+                                  _now(), _scope_snapshot(r['id']), _now(), int(tr['id'])))
     _write_change(tr, '确认状态', CONFIRM_DEV, CONFIRM_TEST, '研发侧确认')
     _sync_campaign_confirm(cid, CONFIRM_TEST)
     _sync_batch_confirm(cid, CONFIRM_TEST, '', r['id'])
@@ -675,6 +775,24 @@ def defects():
             r['status'] = '待验证'
     return render_template('qt_lean_defects.html', **_ctx(
         page='defects', rows=rows, status=status, keyword=keyword, defect_status=DEFECT_STATUS))
+
+
+@blueprint.route('/tasks/<int:cid>/defects/<int:bid>/delete', methods=['POST'])
+def task_defect_delete(cid, bid):
+    camp = _task(cid)
+    d = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=?' % D.t('qt_defects'), (bid, cid))
+    if not camp or not d:
+        flash('缺陷不存在或不属于当前任务', 'error')
+        return redirect(_task_back(cid, 'defects'))
+    if not D.can_edit(camp):
+        flash('只有任务负责人或测试管理员可以删除缺陷', 'error')
+        return redirect(_task_back(cid, 'defects'))
+    rid = int(d.get('round_id') or 0)
+    D.run('DELETE FROM %s WHERE id=?' % D.t('qt_defects'), (bid,))
+    if rid:
+        D.sync_round(rid)
+    flash('缺陷 %s 已删除' % (d.get('bug_no') or D.defect_no(d)), 'success')
+    return redirect(url_for('quality_testing.task_detail', cid=cid, tab='defects', rid=rid or None))
 
 
 @blueprint.route('/defects/<int:bid>/status', methods=['POST'])

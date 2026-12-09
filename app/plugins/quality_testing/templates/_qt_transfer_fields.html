@@ -1,27 +1,62 @@
 <div class="qt-grid" style="grid-template-columns:repeat(3,minmax(0,1fr))">
   <div class="qt-field"><label>软件版本编号 * <span class="qt-muted">人工填写一次，全公司唯一</span></label>
     <input class="qt-input" name="software_version_code" value="{{ transfer.software_version_code or '' }}" maxlength="64" {{ 'disabled' if not can_edit_transfer }} required></div>
-  <div class="qt-field"><label>被测文件校验值 / 包名</label><input class="qt-input" name="hw_sn" value="{{ transfer.hw_sn or '' }}" {{ 'disabled' if not can_edit_transfer }} placeholder="有转测包时可不填"></div>
+  <div class="qt-field"><label>被测文件（自动带出）</label>
+    <div class="qt-note" style="margin:0;padding:7px 9px;font-size:12px">
+      {% if bundle and bundle_files %}
+      <b>{{ bundle.bundle_no }}</b> · {{ bundle_files[0].file_name }}{% if bundle_files[0].sha256 %}<div class="qt-small qt-muted">SHA256 {{ bundle_files[0].sha256[:24] }}…</div>{% endif %}
+      {% else %}<span class="qt-muted">上传被测文件后自动带出包号与 SHA256，不需要人工抄校验值</span>{% endif %}
+    </div>
+  </div>
   <div class="qt-field"><label>下载地址</label><input class="qt-input" name="download_url" value="{{ transfer.download_url or (bundle.external_link if bundle else '') }}" {{ 'disabled' if not can_edit_transfer }}></div>
   <div class="qt-field"><label>产品负责人</label><input class="qt-input" name="product_manager" value="{{ transfer.product_manager or '' }}" {{ 'disabled' if not can_edit_transfer }}></div>
   <div class="qt-field"><label>测试负责人</label><input class="qt-input" name="test_manager" value="{{ transfer.test_manager or camp.owner or '' }}" {{ 'disabled' if not can_edit_transfer }}></div>
   <div class="qt-field"><label>重点关注</label><input class="qt-input" name="focus_points" value="{{ transfer.focus_points or '' }}" {{ 'disabled' if not can_edit_transfer }}></div>
 </div>
+
 <div class="qt-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-top:10px">
-  <div class="qt-field"><label>新增设计</label><textarea class="qt-input" name="new_features" rows="3" {{ 'disabled' if not can_edit_transfer }}>{{ transfer.new_features or '' }}</textarea></div>
   <div class="qt-field">
-    <label>回归缺陷 / 本迭代修复项</label>
-    {% if defects is defined and defects %}
-      <input type="hidden" name="regression_present" value="1">
-      <select class="qt-input" name="regression_defect_ids" multiple size="4" {{ 'disabled' if not can_edit_transfer }}>
-        {% for d in defects %}<option value="{{ d.id }}" {{ 'selected' if d.id in regression_selected_ids }}>BUG-{{ '%04d'|format(d.id) }} · {{ d.status }} · {{ d.description[:52] }}</option>{% endfor %}
-      </select>
-      <textarea class="qt-input" name="regression_defects" rows="2" style="margin-top:6px" {{ 'disabled' if not can_edit_transfer }} placeholder="补充说明（可选），如：协议栈重连时序、低温启动">{{ transfer.regression_defects or '' }}</textarea>
-      <div class="qt-small qt-muted">从本任务缺陷台账多选；选中项自动进入测试范围「回归缺陷」。</div>
-    {% else %}
-      <textarea class="qt-input" name="regression_defects" rows="3" {{ 'disabled' if not can_edit_transfer }} placeholder="一行一条 BUG-xxxx 或缺陷描述">{{ transfer.regression_defects or '' }}</textarea>
-    {% endif %}
+    <label>新增设计 <span class="qt-muted">从版本规划需求勾选，不手抄</span></label>
+    <input type="hidden" name="new_feature_present" value="1">
+    <div class="qt-pick-list">
+      {% for r in (transfer_reqs or []) %}
+      <label class="qt-pick-item">
+        <input type="checkbox" name="{{ 'new_feature_req_ids' if r.id else 'new_feature_codes' }}" value="{{ r.id or r.code }}"
+          {{ 'checked' if (r.id and r.id in new_req_ids) or (not transfer) }} {{ 'disabled' if not can_edit_transfer }}>
+        <span class="code">{{ r.code }}</span>
+        <span class="desc">{{ r.title }}
+          {% if r.module %}<span class="qt-tag t-gray">{{ r.module }}</span>{% endif %}
+          <span class="qt-muted" style="display:block;font-size:11px;margin-top:2px">{{ version }} · {{ r.source or '版本规划' }}{% if r.demand_no %} · 需求单 {{ r.demand_no }}{% endif %}{% if r.change_scope %} · 修改范围：{{ r.change_scope[:46] }}{% if r.change_scope|length > 46 %}…{% endif %}{% endif %}</span>
+        </span>
+      </label>
+      {% else %}<div class="qt-pick-empty">当前版本规划里还没有需求；可在下方“临时新增/说明”记录例外情况。</div>{% endfor %}
+    </div>
+    <textarea class="qt-input" name="new_features" rows="2" style="margin-top:6px" {{ 'disabled' if not can_edit_transfer }}
+      placeholder="临时新增 / 说明（非常规情况）：一行一条，例如 现场临时补丁、客户定制配置">{{ transfer.new_feature_note or '' }}</textarea>
+    <div class="qt-small qt-muted">常规新增设计直接勾选上面需求；临时新增只作例外说明，不参与需求范围统计。</div>
   </div>
+
+  <div class="qt-field">
+    <label>回归缺陷 / 本迭代修复项 <span class="qt-muted">从缺陷台账勾选</span></label>
+    <input type="hidden" name="regression_present" value="1">
+    <div class="qt-pick-list">
+      {% for d in (defects or []) %}
+      <label class="qt-pick-item">
+        <input type="checkbox" name="regression_defect_ids" value="{{ d.id }}"
+          {{ 'checked' if d.id in regression_selected_ids }} {{ 'disabled' if not can_edit_transfer }}>
+        <span class="code">{{ d.display_no }}</span>
+        <span class="desc">{{ d.description[:90] }}{% if d.description|length > 90 %}…{% endif %}
+          <span class="qt-tag {{ 't-green' if d.status in ('已关闭','已解决') else 't-amber' }}">{{ d.status }}</span>
+          {% if d.found_version %}<span class="qt-tag t-gray">{{ d.found_version }}</span>{% endif %}
+        </span>
+      </label>
+      {% else %}<div class="qt-pick-empty">本任务还没有缺陷。可先在“缺陷台账”登记，或到执行页对失败用例直接登记。</div>{% endfor %}
+    </div>
+    <textarea class="qt-input" name="regression_defects" rows="2" style="margin-top:6px" {{ 'disabled' if not can_edit_transfer }}
+      placeholder="补充说明（可选），如：协议栈重连时序、低温启动">{{ transfer.regression_note or '' }}</textarea>
+    <div class="qt-small qt-muted">选中项自动进入测试范围「回归缺陷」；缺陷描述和状态以缺陷台账为准。</div>
+  </div>
+
   <div class="qt-field"><label>基线功能</label><textarea class="qt-input" name="basic_features" rows="3" {{ 'disabled' if not can_edit_transfer }}>{{ transfer.basic_features or '' }}</textarea></div>
   <div class="qt-field"><label>临时新增区 <span class="qt-muted">一行一项：分类|内容|备注</span></label><textarea class="qt-input" name="extra_items" rows="3" placeholder="协议栈|新增远程控制指令|需回归重连" {{ 'disabled' if not can_edit_transfer }}>{{ extra_text or '' }}</textarea></div>
 </div>
