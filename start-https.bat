@@ -1,5 +1,5 @@
 @echo off
-chcp 65001 >nul
+chcp 65001 >nul 2>&1
 title Business System (HTTPS)
 set "CUR=%~dp0"
 
@@ -27,7 +27,7 @@ if not exist "%CUR%python\python.exe" (
     exit /b 1
 )
 
-"%CUR%python\python.exe" app.py --https
+"%CUR%python\python.exe" -u start_console.py --https
 
 echo.
 echo System stopped.

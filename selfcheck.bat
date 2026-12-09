@@ -1,6 +1,6 @@
 @echo off
-chcp 65001 >nul
-title v13.0.0.1 - Diagnose
+chcp 65001 >nul 2>&1
+title v17.8.14.1 - Diagnose
 cd /d "%~dp0"
 
 if not exist "%~dp0python\python.exe" (

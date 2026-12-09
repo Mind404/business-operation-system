@@ -1,5 +1,5 @@
 @echo off
-chcp 65001 >nul
+chcp 65001 >nul 2>&1
 title Business System
 set "CUR=%~dp0"
 
@@ -26,7 +26,7 @@ if "%INZIP%"=="YES" (
 cd /d "%CUR%app"
 
 echo ============================================================
-echo   Business Operation System v13.0.0.11
+echo   Business Operation System v17.8.14.1
 echo   Starting... browser will open at http://127.0.0.1:5000
 echo   Default account: admin / admin123
 echo   Close this window to stop the system
@@ -39,7 +39,7 @@ if not exist "%CUR%python\python.exe" (
     exit /b 1
 )
 
-"%CUR%python\python.exe" app.py
+"%CUR%python\python.exe" -u start_console.py
 
 echo.
 echo System stopped.

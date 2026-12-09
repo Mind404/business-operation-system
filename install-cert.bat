@@ -1,4 +1,5 @@
 @echo off
+chcp 65001 >nul 2>&1
 title Install HTTPS Certificate
 echo Installing local HTTPS certificate...
 echo.

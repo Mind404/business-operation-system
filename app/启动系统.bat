@@ -1,6 +1,6 @@
 @echo off
-chcp 65001 >nul
-title 业务高效运转系统
+chcp 65001 >nul 2>&1
+title 业务高效运转系统 v17.8.14.1
 set "CUR=%~dp0"
 
 :: 检测是否在压缩包内直接运行（路径含 .zip\）
@@ -40,7 +40,7 @@ if not exist "%CUR%python\python.exe" (
     exit /b 1
 )
 
-"%CUR%python\python.exe" app.py
+"%CUR%python\python.exe" -u start_console.py
 
 echo.
 echo 系统已停止运行。
