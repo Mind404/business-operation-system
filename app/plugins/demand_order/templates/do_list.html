@@ -117,20 +117,20 @@
         <tbody>
         {% for r in rows %}
         <tr>
-          <td><a class="dq-no dq-plan-link" href="{{ url_for('demand_order.detail', order_id=r['id'], return_to=request.full_path) }}" data-dq-return="1">{{ r['no'] or ('#' ~ r['id']) }}</a><div class="dq-plan-status">{{ r['status'] }}</div></td>
-          <td data-col="title"><a class="dq-name" href="{{ url_for('demand_order.detail', order_id=r['id'], return_to=request.full_path) }}" data-dq-return="1">{{ r['title'] }}</a>{% if r['description'] %}<div class="dq-plan-desc">{{ r['description'] }}</div>{% endif %}</td>
+          <td>{% if r['can_view'] %}<a class="dq-no dq-plan-link" href="{{ url_for('demand_order.detail', order_id=r['id'], return_to=request.full_path) }}" data-dq-return="1">{{ r['no'] or ('#' ~ r['id']) }}</a>{% else %}<span class="dq-no">{{ r['no'] or ('#' ~ r['id']) }}</span>{% endif %}<div class="dq-plan-status">{{ r['status'] }}</div></td>
+          <td data-col="title">{% if r['can_view'] %}<a class="dq-name" href="{{ url_for('demand_order.detail', order_id=r['id'], return_to=request.full_path) }}" data-dq-return="1">{{ r['title'] }}</a>{% else %}<span class="dq-name">{{ r['title'] }}</span> <span class="dq-tag no">无查看权限</span>{% endif %}{% if r['description'] %}<div class="dq-plan-desc">{{ r['description'] }}</div>{% endif %}</td>
           <td><div class="dq-product">{{ r['product_code'] or '未选产品' }}</div></td>
           <td><span class="dq-tag {{ 'no' if r['priority'] == '紧急' else ('pending' if r['priority'] == '高' else '') }}">{{ r['priority'] or '中' }}</span></td>
           <td><span class="dq-plan-badge {{ r['plan_bucket']|replace('待过滤','wait')|replace('规划池','pool')|replace('已排期','plan')|replace('挂起','hold')|replace('不做','no')|replace('不纳入规划','no') }}">{{ r['plan_bucket'] }}</span>{% if r['plan_reason'] %}<div class="dq-plan-reason">{{ r['plan_reason'] }}</div>{% endif %}</td>
           <td>{% if r['version_no'] %}<a class="dq-plan-link" href="{{ url_for('version_plan.version_detail', no=r['version_no'], product=r['version_product'] or r['product_code']) }}">{{ r['version_no'] }}</a>{% else %}<span class="dq-muted">—</span>{% endif %}</td>
-          <td>{{ r['owner'] or r['scheme_owner'] or '—' }}</td>
+          <td>{{ (r['owner'] or r['scheme_owner'])|disp or '—' }}</td>
           <td><div>{{ r['expected_date'] or '—' }}</div><div class="dq-plan-status">承诺 {{ r['complete_date'] or '—' }}</div></td>
           <td>{% if r['plan_missing'] %}<span class="dq-missing">缺 {{ r['plan_missing']|join('、') }}</span>{% else %}<span class="dq-ok">✓ 齐</span>{% endif %}</td>
           <td>
             {% if r['plan_excluded'] %}<span class="dq-muted">只读</span>
             {% elif r['plan_bucket'] == '规划池' %}<a class="dq-plan-link" href="{{ url_for('version_plan.pool', state='规划池', product=r['product_code']) }}">去排期</a>
             {% elif r['plan_bucket'] == '已排期' %}<a class="dq-plan-link" href="{{ url_for('version_plan.version_detail', no=r['version_no'], product=r['version_product'] or r['product_code']) }}">看版本</a>
-            {% elif r['plan_bucket'] == '待过滤' %}<a class="dq-plan-link" href="{{ url_for('demand_order.detail', order_id=r['id'], return_to=request.full_path) }}" data-dq-return="1">去处理</a>
+            {% elif r['plan_bucket'] == '待过滤' and r['can_view'] %}<a class="dq-plan-link" href="{{ url_for('demand_order.detail', order_id=r['id'], return_to=request.full_path) }}" data-dq-return="1">去处理</a>
             {% else %}<span class="dq-muted">—</span>{% endif %}
           </td>
         </tr>
@@ -192,7 +192,7 @@
         </thead>
         <tbody>
         {% for r in rows %}
-        <tr class="dq-row" data-href="{{ url_for('demand_order.detail', order_id=r['id']) }}" tabindex="0" title="点击整行查看详情">
+        <tr class="dq-row" {% if r['can_view'] %}data-href="{{ url_for('demand_order.detail', order_id=r['id']) }}" tabindex="0" title="点击整行查看详情"{% else %}title="你不是这条需求的关系人，只能看到摘要"{% endif %}>
           <td data-col="demand">
             <div class="dq-demand-main">
               <div class="dq-demand-top">
@@ -200,7 +200,7 @@
                 {% if r['plan_bucket'] %}<span class="dq-plan-badge dq-plan-mini {{ r['plan_bucket']|replace('待过滤','wait')|replace('规划池','pool')|replace('已排期','plan')|replace('挂起','hold')|replace('不做','no')|replace('不纳入规划','no') }}" title="规划归属：{{ r['plan_bucket'] }}{% if r['plan_reason'] %} · {{ r['plan_reason'] }}{% endif %}">{{ r['plan_bucket'] }}</span>{% endif %}
                 <span class="dq-product-mini">{{ r['product_name'] }}</span>
               </div>
-              <a class="dq-name" href="{{ url_for('demand_order.detail', order_id=r['id']) }}">{{ r['title'] }}</a>
+              {% if r['can_view'] %}<a class="dq-name" href="{{ url_for('demand_order.detail', order_id=r['id']) }}">{{ r['title'] }}</a>{% else %}<span class="dq-name">{{ r['title'] }}</span><span class="dq-tag no" style="margin-left:6px">无查看权限</span>{% endif %}
               <div class="dq-desc">{{ r['description'] or '未填写需求内容' }}</div>
             </div>
           </td>

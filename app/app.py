@@ -176,6 +176,56 @@ def tojson_filter(value, indent=None, ensure_ascii=False):
     return json.dumps(value, indent=indent, ensure_ascii=ensure_ascii, default=str)
 
 
+ROLE_LABELS_CN = {
+    'platform_admin': '平台管理员', 'admin': '管理员', 'user': '普通用户',
+    'manager': '部门负责人', 'product_owner': '产品负责人', 'qa': '测试',
+    'planner': '计划', 'developer': '研发', 'guest': '访客',
+}
+
+
+@app.template_filter('role_cn')
+def role_cn_filter(value):
+    """v17.8.22：角色字段在页面上原本直接显示 user / platform_admin 这类英文码。"""
+    raw = (value or '').strip() if value else ''
+    if not raw:
+        return ''
+    return ROLE_LABELS_CN.get(raw, raw)
+
+
+@app.template_filter('disp')
+def disp_filter(value):
+    """把登录名渲染成姓名（支持逗号分隔多人）；未知值原样返回。
+
+    v17.8.22：确认人/审批人/创建人在页面上原本直接显示 zhou.plan 这类登录名，
+    统一用这个过滤器按 users 表的 display_name 转换。
+    """
+    import re as _re
+    from flask import g
+    if value is None:
+        return ''
+    raw = str(value).strip()
+    if not raw:
+        return ''
+    cache = getattr(g, '_disp_map', None)
+    if cache is None:
+        cache = {}
+        try:
+            for r in get_db().execute(
+                    "SELECT username, display_name FROM users WHERE COALESCE(deleted,0)=0"):
+                cache[r['username'] or ''] = (r['display_name'] or r['username'] or '')
+        except Exception:
+            cache = {}
+        try:
+            g._disp_map = cache
+        except Exception:
+            pass
+
+    def one(name):
+        name = name.strip()
+        return cache.get(name) or name
+    return '、'.join(one(x) for x in _re.split(r'[,，、;；]', raw) if x.strip())
+
+
 @app.template_filter('from_json')
 def from_json_filter(value):
     """JSON字符串转对象"""
@@ -490,6 +540,21 @@ def _handle_404(e):
             '<p style="color:#555">地址可能已经变更；如果它原来属于某个插件，也可能是该插件已被停用或卸载。</p>'
             '<p style="color:#555">可以从下面回到工作台，再从导航里重新选择功能。</p>'
             '<p><a href="/">← 返回工作台</a></p></div></html>'), 404
+
+
+@app.errorhandler(403)
+def _handle_403(e):
+    """v17.8.22：越权访问给中文说明页（原来直接吐 Werkzeug 英文 403，非技术用户会以为系统坏了）。"""
+    if request.path.startswith('/api/') or request.path.endswith('/__openapi/rows'):
+        return jsonify({'ok': False, 'msg': '没有权限访问该接口'}), 403
+    return ('<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
+            '<title>没有查看权限</title>'
+            '<div style="font:15px/1.8 system-ui;padding:40px;max-width:680px;margin:0 auto">'
+            '<h2 style="margin:0 0 12px">这条内容你暂时没有查看权限</h2>'
+            '<p style="color:#555">需求工单按“关系人 + 产品负责人”控制可见范围：只有提出人、登记人、需求确认人、'
+            '方案负责人/参与人、测试方案确认人、开发负责人及对应产品负责人能打开详情。</p>'
+            '<p style="color:#555">如果确实需要跟进这条需求，请让需求确认人把你加为参与人，或让产品负责人给你开权限。</p>'
+            '<p><a href="/">← 返回工作台</a> · <a href="/demand_orders">需求列表（只看摘要）</a></p></div></html>'), 403
 
 
 @app.before_request

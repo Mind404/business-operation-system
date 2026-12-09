@@ -11,7 +11,7 @@
         <div style="font-size:12px;color:#999;margin-bottom:6px;">当前账号</div>
         <div style="font-size:20px;font-weight:600;color:#222;">{{ user_info.display_name or current_user or '-' }}</div>
         <div style="font-size:12px;color:#666;margin-top:4px;">
-            登录名：{{ user_info.username or '-' }} · 角色：{{ '管理员' if user_info.role == 'admin' else ('普通用户' if user_info.role == 'user' else user_info.role) }}
+            登录名：{{ user_info.username or '-' }} · 角色：{{ user_info.role|role_cn }}
         </div>
         <div style="font-size:12px;color:#666;margin-top:4px;">部门：{{ user_info.department or '-' }}</div>
     </div>

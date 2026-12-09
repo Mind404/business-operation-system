@@ -558,6 +558,18 @@ def task_new():
     products = _products()
     product = (request.values.get('product') or '').strip()
     version = (request.values.get('version') or '').strip()
+    # v17.8.22：从 WBS/版本页带过来的链接可能只有版本号没有产品码，
+    # 原来会拼出“|5.3.0”这种半截范围标识；这里按版本号回查产品补上。
+    if version and not product:
+        try:
+            vcon = get_plugin_db('version_plan')
+            vrow = vcon.execute(
+                'SELECT product_code FROM version_plan_versions WHERE version_no=? '
+                'AND COALESCE(product_code,"")<>"" ORDER BY id DESC LIMIT 1', (version,)).fetchone()
+            if vrow:
+                product = (vrow['product_code'] or '').strip()
+        except Exception:
+            pass
     # 版本主状态由需求/WBS/测试事实自动推进；先对齐再渲染下拉和门禁，避免页面显示过期状态。
     if product and version:
         try:

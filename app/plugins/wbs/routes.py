@@ -420,6 +420,32 @@ def my_todos(db, username):
             # 与「到期预警」同一跳转：进项目详情并定位高亮该任务行
             'url': '/wbs/%d?task_highlight=%d' % (r['project_id'], r['id']),
         })
+    # v17.8.22：管理员是审批责任人，但原来待办只认“负责人=自己”，导致待审批的项目/任务
+    # 在工作台上看不到，得自己翻列表。这里给管理员补上审批待办。
+    if session.get('user_role') in ('admin', 'platform_admin'):
+        for r in db.execute(
+                "SELECT id, name, start_date, end_date, owner FROM wbs_projects "
+                "WHERE approval_status='待审批' ORDER BY id DESC").fetchall():
+            items.append({
+                'id': 'p%d' % r['id'], 'title': r['name'] or ('项目 #%d' % r['id']),
+                'project': 'WBS 项目', 'code': '', 'wbs_code': '',
+                'action': '审批项目', 'status': '待审批', 'approval_status': '待审批',
+                'progress': 0, 'due': '', 'days_left': None, 'level': 'soon',
+                'url': '/wbs?highlight=project-%d' % r['id'],
+            })
+        for r in db.execute(
+                "SELECT t.id, t.project_id, t.wbs_code, t.name, t.plan_end, "
+                "       COALESCE(p.name,'') AS project_name "
+                "FROM wbs_tasks t LEFT JOIN wbs_projects p ON p.id=t.project_id "
+                "WHERE t.approval_status='待审批' ORDER BY t.id DESC LIMIT 50").fetchall():
+            items.append({
+                'id': 't%d' % r['id'], 'title': r['name'] or ('任务 #%d' % r['id']),
+                'project': r['project_name'] or 'WBS 任务', 'code': r['wbs_code'] or '',
+                'wbs_code': r['wbs_code'] or '', 'action': '审批任务',
+                'status': '待审批', 'approval_status': '待审批', 'progress': 0,
+                'due': '', 'days_left': None, 'level': 'soon',
+                'url': '/wbs/%d?task_highlight=%d' % (r['project_id'], r['id']),
+            })
     items.sort(key=lambda x: (TODO_LEVEL_ORDER.get(x['level'], 9),
                               x['days_left'] if x['days_left'] is not None else 9999,
                               x['id']))
@@ -685,7 +711,7 @@ def wbs_project_approve(pid):
     db.execute('UPDATE wbs_projects SET approval_status=?, updated_at=datetime("now","localtime") WHERE id=?', (status, pid))
     db.commit()
     log_operation('WBS', '项目审批', f'项目#{pid} → {status}', session.get('username','admin'))
-    flash(f'项目已{status}。', 'success')
+    flash(f'项目审批结果：{status}。', 'success')
     return redirect(url_for('wbs.wbs_projects'))
 
 
@@ -1735,12 +1761,23 @@ def wbs_task_inline(tid):
             return jsonify({'ok': False, 'msg': msgp}), 403
         if t['approval_status'] != '已通过':
             return jsonify({'ok': False, 'msg': '任务待审批通过后才能编辑'}), 403
-        allowed = {'status','progress','remark'}
+        # v17.8.22：一人多岗下，执行人常需要顺手调整自己任务的日期与交付物描述；
+        # 编号、负责人、协作人、版本关联仍由项目负责人/管理员维护。
+        allowed = {'status', 'progress', 'remark', 'work_content', 'deliverable',
+                   'plan_start', 'plan_end'}
     else:
         # 非项目成员：只读
         return jsonify({'ok': False, 'msg': '仅项目负责人、参与人员或管理员可修改'}), 403
     if field not in allowed:
         return jsonify({'ok': False, 'msg': '无权限修改此字段'}), 403
+    # v17.8.22：父任务不能在子任务未完成时先置“已完成”（否则层级汇总和进度口径都会互相矛盾）
+    if (field == 'status' and value == '已完成') or (field == 'progress' and str(value).strip() in ('100', '100.0')):
+        kids = db.execute(
+            "SELECT COUNT(*) AS c FROM wbs_tasks WHERE parent_id=? AND COALESCE(status,'') NOT IN ('已完成','已取消')",
+            (tid,)).fetchone()
+        if kids and kids['c']:
+            return jsonify({'ok': False,
+                            'msg': '还有 %d 个子任务未完成，父任务不能先标记完成；请先完成或取消子任务（子任务全部完成后父任务会自动汇总）' % kids['c']}), 400
     version_extra = {}
     if field in ('version_no', 'version_product'):
         value = (value or '').strip()

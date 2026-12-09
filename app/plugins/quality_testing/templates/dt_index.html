@@ -72,7 +72,7 @@
         <td><span class="dt-tag {{ 'done' if b.status == '测试完成' else ('void' if b.status == '已作废' else 'run') }}">{{ b.status }}</span></td>
         <td>通过 {{ b.passed }} / 不通过 {{ b.failed }} / 阻塞 {{ b.blocked }} / 共 {{ b.total }}</td>
         <td>{{ b.conclusion or '—' }}</td>
-        <td>{{ b.created_by }}<br><span style="color:#94a3b8">{{ (b.created_at or '')[:16] }}</span></td>
+        <td>{{ b.created_by|disp }}<br><span style="color:#94a3b8">{{ (b.created_at or '')[:16] }}</span></td>
         <td><a class="dt-btn sm" href="{{ url_for('quality_testing.batch_detail', bid=b.id) }}">打开 →</a></td>
       </tr>
       {% endfor %}

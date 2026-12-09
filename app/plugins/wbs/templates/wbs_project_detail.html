@@ -494,6 +494,10 @@
 
 <script>
 const IS_ADMIN = {{ 'true' if current_role in ('admin','platform_admin') else 'false' }};
+// v17.8.22：项目负责人/参与人可维护执行字段（状态、进度、工作内容、日期、交付物、备注）
+const CAN_EDIT_PROJECT = {{ 'true' if can_edit else 'false' }};
+const MEMBER_FIELDS = ['status','progress','remark','work_content','deliverable','plan_start','plan_end'];
+const PLAN_FIELDS_MSG = '编号、任务名称、负责人、协作人和版本关联由项目负责人或管理员维护。';
 const PID = {{ p.id }};
 const PROJECT_NAME = {{ project_name_json|safe }};
 const PROJECT_APPROVAL = '{{ p.approval_status or "已通过" }}';
@@ -604,7 +608,9 @@ let currentTid = null;
 if (!IS_ADMIN) {
     document.querySelectorAll('#wbsTable td').forEach(td => {
         if (!td.querySelector('.cell,.status-select,.prog-range,.prog-val,button,input,label,a') && !td.title && td.textContent.trim()) {
-            td.title = '仅管理员可修改此字段，如需调整请告知项目管理员';
+            td.title = CAN_EDIT_PROJECT
+                ? '编号、负责人、协作人与版本关联由项目负责人或管理员维护'
+                : '你不是本项目成员，只能查看；如需调整请告知项目负责人';
         }
     });
 }
@@ -956,10 +962,16 @@ function submitNewTask(){
 // 行内编辑已有任务
 document.querySelectorAll('.cell').forEach(el => {
     el.addEventListener('click', () => {
-        // 管理员可编辑全部字段；普通用户只能编辑标记了 data-remark 的备注列（且任务已审批通过）
-        if (!IS_ADMIN && !el.dataset.remark) {
-            alert('此字段仅管理员可修改。如需调整请告知项目管理员。');
-            return;
+        // 管理员可编辑全部字段；项目成员可编辑本任务的执行字段（需任务已审批通过）
+        if (!IS_ADMIN) {
+            if (!CAN_EDIT_PROJECT) {
+                alert('你不是本项目成员，只能查看。如需调整请告知项目负责人。');
+                return;
+            }
+            if (MEMBER_FIELDS.indexOf(el.dataset.field) < 0) {
+                alert(PLAN_FIELDS_MSG);
+                return;
+            }
         }
         if (el.dataset.editing) return;
         const tid = el.dataset.tid, field = el.dataset.field;

@@ -885,8 +885,23 @@ def _wf_gate_consume(token, ok, detail=''):
             pass
 
 
-def _next_no():
-    """DO-YYYYMMDD-NNN，同日流水。"""
+def _next_no(product_code=''):
+    """工单号：产品已定时用「产品-REQ-NNN」，否则退回 DO-YYYYMMDD-NNN。
+
+    v17.8.22：原来一律发 DO-日期-序号，而历史/演示数据是 NB2-REQ-105 这种
+    按产品编号，同一个系统里两套编号并存，沟通时对不上号。现在优先跟历史一致。
+    """
+    pc = (product_code or '').strip().upper()
+    if pc:
+        prefix = '%s-REQ-' % pc
+        rows = get_db().execute("SELECT no FROM %s WHERE no LIKE ?" % _t(L_ORDERS),
+                                (prefix + '%',)).fetchall()
+        mx = 0
+        for r in rows:
+            tail = (r['no'] or '')[len(prefix):]
+            if tail.isdigit():
+                mx = max(mx, int(tail))
+        return '%s%03d' % (prefix, mx + 1)
     prefix = 'DO-%s-' % datetime.now().strftime('%Y%m%d')
     row = get_db().execute("SELECT no FROM %s WHERE no LIKE ? ORDER BY no DESC LIMIT 1"
                            % _t(L_ORDERS), (prefix + '%',)).fetchone()
@@ -1772,9 +1787,13 @@ def _workflow_node(row, maps):
                 'action': '编写测试用例与测试方法并锁定'}
 
     if status == '方案已定':
+        # v17.8.22：还没排版本时 version_product 为空，原来会退化成方案负责人；
+        # 改为按需求产品码取产品负责人，取不到才回落到需求负责人。
+        plan_product = (row['version_product'] or row['product_code'] or '').strip()
+        plan_owner = product_owner.get(plan_product) or ''
         return {'key': 'version', 'label': '待排版本',
-                'owner': first(product_owner.get((row['version_product'] or '').strip()), row['owner']),
-                'role': '版本规划负责人' if product_owner.get((row['version_product'] or '').strip()) else '版本规划',
+                'owner': plan_owner or first(row['owner']),
+                'role': '版本规划负责人' if plan_owner else '版本规划（按需求产品取产品负责人）',
                 'action': '纳入版本并完成排期'}
 
     if status == '交付中':
@@ -1982,7 +2001,8 @@ def index():
             step['tab'] = 'scheme'
         due_text, due_state, days = '', 'none', None
         expected = (r['expected_date'] or '').strip()
-        if expected:
+        # v17.8.22：已闭环/已发布的需求不再标逾期，否则列表里一片红，看不出真正要催的单
+        if expected and r['status'] not in (STATUS_CLOSED, '已发布'):
             try:
                 due = datetime.strptime(expected[:10], '%Y-%m-%d').date()
                 days = (due - today).days
@@ -1999,7 +2019,9 @@ def index():
         r.update({'next_label': step['label'], 'next_tab': step['tab'],
                   'next_kind': step['kind'], 'due_text': due_text,
                   'due_state': due_state, 'days_left': days,
-                  'status_label': STATUS_LABELS.get(r['status'], r['status'])})
+                  'status_label': STATUS_LABELS.get(r['status'], r['status']),
+                  # v17.8.22：列表展示全部需求，但无权限的行不再给链接（避免点开 403 裸页）
+                  'can_view': bool(_can_view(r))})
         result.append(r)
 
     # v17.1.2：列表按业务表格列展示，产品名从版本规划产品档案取，不再只露代码。
@@ -2912,7 +2934,7 @@ def review(order_id):
     if not plan_date:
         flash('评审通过必须指定方案输出时间', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='overview'))
-    no = row['no'] or _next_no()
+    no = row['no'] or _next_no(row['product_code'])
     db.execute('UPDATE %s SET no=?, status=?, review_result=?, review_note=?, review_mode=?, priority=?, level=?, '
                'confirmer=?, owner=?, scheme_owner=?, scheme_participants=?, scheme_output_date=?, '
                'reviewed_by=?, reviewed_at=?, close_reason=?, close_source=?, updated_at=? WHERE id=?'

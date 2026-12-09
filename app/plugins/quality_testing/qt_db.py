@@ -410,7 +410,8 @@ DT_EXTRA = {
     'qt_campaigns': [('software_version_code', 'TEXT DEFAULT ""'), ('confirm_status', 'TEXT DEFAULT ""')],
     'qt_rounds': [('scope_mode', 'TEXT DEFAULT "全量"'), ('started_at', 'TEXT DEFAULT ""'),
                   ('closed_at', 'TEXT DEFAULT ""'), ('pure_regression', 'INTEGER DEFAULT 0'),
-                  ('pure_regression_reason', 'TEXT DEFAULT ""')],
+                  ('pure_regression_reason', 'TEXT DEFAULT ""'), ('waiver_note', 'TEXT DEFAULT ""'),
+                  ('open_defects_at_complete', 'INTEGER DEFAULT 0')],
     'qt_transfers': [('software_version_code', 'TEXT DEFAULT ""'), ('confirm_status', 'TEXT DEFAULT ""'),
                      ('dev_confirm_by', 'TEXT DEFAULT ""'), ('dev_confirm_at', 'TEXT DEFAULT ""'),
                      ('test_accept_by', 'TEXT DEFAULT ""'), ('test_accept_at', 'TEXT DEFAULT ""'),
@@ -1330,8 +1331,21 @@ def _write_back_demands(bid):
         _set_demand_status(item['order_id'], target, '测试批次 %s：%s' % (label, item['result']))
 
 
-def complete_round(rid, conclusion=''):
-    """完成迭代：状态置完成、写回需求、刷新批次。返回 (是否成功, 失败原因)。"""
+def open_defect_count(campaign_id, round_id=None):
+    """本任务未关闭缺陷数（已关闭之外都算未关闭）。"""
+    sql = 'SELECT COUNT(*) FROM %s WHERE campaign_id=? AND COALESCE(status,"")<>"已关闭"' % t('qt_defects')
+    args = [campaign_id]
+    if round_id:
+        sql += ' AND (COALESCE(round_id,0)=? OR COALESCE(round_id,0)=0)'
+        args.append(round_id)
+    return scalar(sql, tuple(args))
+
+
+def complete_round(rid, conclusion='', waiver=''):
+    """完成迭代：状态置完成、写回需求、刷新批次。返回 (是否成功, 失败原因)。
+
+    「通过 / 有条件通过」允许带缺陷通过，但必须写明遗留风险说明；否则只能判「不通过」。
+    """
     r = one('SELECT * FROM %s WHERE id=?' % t('qt_rounds'), (rid,))
     if not r:
         return False, '迭代不存在'
@@ -1354,9 +1368,21 @@ def complete_round(rid, conclusion=''):
     if not conclusion:
         conclusion = '通过' if stats['fail'] == 0 and stats['blocked'] == 0 else (
             '不通过' if stats['fail'] else '部分阻塞')
+    waiver = (waiver or '').strip()
+    open_defects = open_defect_count(r.get('campaign_id'), rid)
+    if conclusion in ('通过', '有条件通过') and (stats['fail'] or open_defects):
+        if len(waiver) < 10:
+            detail = []
+            if stats['fail']:
+                detail.append('%d 条用例不通过' % stats['fail'])
+            if open_defects:
+                detail.append('%d 条缺陷未关闭' % open_defects)
+            return False, ('本轮还有%s。允许带缺陷通过，但必须填写至少 10 个字的遗留风险说明'
+                           '（影响范围、临时规避办法、后续处理计划），或改判「不通过」' % '、'.join(detail))
     snapshot = json.dumps(sorted(effective_case_ids(rid)), ensure_ascii=False)
-    run('UPDATE %s SET status="已完成", conclusion=?, completed_by=?, completed_at=?, case_snapshot=?, updated_at=? WHERE id=?'
-        % t('qt_rounds'), (conclusion, my_name(), now(), snapshot, now(), rid))
+    run('UPDATE %s SET status="已完成", conclusion=?, completed_by=?, completed_at=?, case_snapshot=?, '
+        'waiver_note=?, open_defects_at_complete=?, updated_at=? WHERE id=?'
+        % t('qt_rounds'), (conclusion, my_name(), now(), snapshot, waiver, open_defects, now(), rid))
     bid = sync_round(rid, write_back=True)
     con = db()
     con.execute('UPDATE %s SET status="测试完成", conclusion=?, completed_by=?, completed_at=?, updated_at=? WHERE id=?'

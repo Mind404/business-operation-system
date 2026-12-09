@@ -1274,9 +1274,11 @@ def version_status(no):
         flash('你不是产品「%s」的负责人，不能推进这个版本的状态' % (v['product_code'] or '未指定'), 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     target = _form('to')
-    # v17.8.21：主状态由全链路事实自动推进，页面只保留两个低频边界动作：
-    # 规划中→已冻结（锁定需求范围）、已发布→已归档（流程收尾）。其余流转一律不接受手工点击。
-    allowed_manual = {('规划中', '已冻结'), ('已发布', '已归档')}
+    # v17.8.22：主状态由全链路事实自动推进，页面只保留两个低频边界动作：
+    # 冻结需求范围（可在规划中/开发中/测试中/待发布评审补做）、已发布→已归档（流程收尾）。
+    # 开发中及以后补做冻结只写冻结时间，不改主状态，避免流程被拉回规划中。
+    allowed_manual = {('规划中', '已冻结'), ('已发布', '已归档'),
+                      ('开发中', '已冻结'), ('测试中', '已冻结'), ('待发布评审', '已冻结')}
     if (v['status'], target) not in allowed_manual:
         flash('版本状态由需求、WBS、测试与评审的实际进度自动推进，不能手工流转到「%s」。' % target, 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
@@ -1292,8 +1294,13 @@ def version_status(no):
         if problems:
             flash('冻结前还有未满足项：%s' % '；'.join(problems), 'error')
             return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
-        db.execute('UPDATE %s SET status=?, status_override="", frozen_at=?, frozen_by=?, scope_frozen_at=?, updated_at=? WHERE id=?'
-                   % _t(L_VERSIONS), (target, _now(), _my_name(), _now(), _now(), v['id']))
+        if v['status'] == '规划中':
+            db.execute('UPDATE %s SET status=?, status_override="", frozen_at=?, frozen_by=?, scope_frozen_at=?, updated_at=? WHERE id=?'
+                       % _t(L_VERSIONS), (target, _now(), _my_name(), _now(), _now(), v['id']))
+        else:
+            # 开发中/测试中/待发布评审阶段补做冻结：只登记冻结事实，主状态不动，继续按事实自动推进。
+            db.execute('UPDATE %s SET frozen_at=?, frozen_by=?, scope_frozen_at=?, updated_at=? WHERE id=?'
+                       % _t(L_VERSIONS), (_now(), _my_name(), _now(), _now(), v['id']))
     elif target == '已发布':
         flash('发布不能直接点：请走「发布评审」，评审通过后由系统发布', 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
@@ -1312,7 +1319,10 @@ def version_status(no):
                 except Exception:
                     pass
     _log('version', no, '状态流转', '%s → %s（产品 %s）' % (v['status'], target, v['product_code'] or '未填'))
-    flash('版本状态：%s → %s' % (v['status'], target), 'success')
+    if target == '已冻结' and v['status'] != '规划中':
+        flash('已补做需求范围冻结（版本仍在「%s」，冻结时间已记录）' % v['status'], 'success')
+    else:
+        flash('版本状态：%s → %s' % (v['status'], target), 'success')
     return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
 
 

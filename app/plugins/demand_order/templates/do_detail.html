@@ -103,9 +103,9 @@
 
   <div class="do-kv" style="background:#fff;border:1px solid #e8edf5;border-radius:12px;padding:14px 20px;margin-bottom:14px">
     <div>优先级<b><span class="do-pill p-{{ row['priority'] }}">{{ row['priority'] }}</span></b></div>
-    <div>提出人<b>{{ row['proposer'] or row['created_by'] or '—' }}</b></div>
-    <div>需求确认人<b>{{ row['confirmer'] or row['owner'] or '—' }}</b></div>
-    <div>方案负责人<b>{% if row['scheme_owner'] %}{{ row['scheme_owner'] }}{% elif row['status'] == '待评审' %}待评审指定{% else %}{{ row['owner'] or '—' }}{% endif %}</b></div>
+    <div>提出人<b>{{ (row['proposer'] or row['created_by'])|disp or '—' }}</b></div>
+    <div>需求确认人<b>{{ (row['confirmer'] or row['owner'])|disp or '—' }}</b></div>
+    <div>方案负责人<b>{% if row['scheme_owner'] %}{{ row['scheme_owner']|disp }}{% elif row['status'] == '待评审' %}待评审指定{% else %}{{ row['owner'] or '—' }}{% endif %}</b></div>
     <div>测试方案确认人<b>{{ row['test_plan_owner'] or '待方案锁定时指定' }}</b></div>
     <div>产品<b>{{ row['product_code'] or '—' }}</b></div>
     <div>客户 / 来源<b>{{ row['customer_name'] or row['source_ref'] or row['source'] or '—' }}</b></div>
@@ -243,7 +243,7 @@
           </div>
           <div class="do-field">
             <label class="do-label">需求确认人</label>
-            <div class="do-readonly" style="background:#f8fafc">{{ row['confirmer'] or row['owner'] or '—' }}</div>
+            <div class="do-readonly" style="background:#f8fafc">{{ (row['confirmer'] or row['owner'])|disp or '—' }}</div>
           </div>
           <div class="do-field">
             <label class="do-label">优先级</label>
@@ -296,7 +296,7 @@
         <div class="do-field"><label class="do-label">优先级</label><div class="do-readonly">{{ row['priority'] or '—' }}</div></div>
         <div class="do-field"><label class="do-label">方案等级初判</label><div class="do-readonly">{{ row['level'] or '评审后定' }}</div></div>
         <div class="do-field do-span2"><label class="do-label">评审结论 / 意见</label><div class="do-readonly" style="min-height:64px">{{ row['review_note'] or '待当前需求确认人填写' }}</div></div>
-        <div class="do-field"><label class="do-label">方案负责人</label><div class="do-readonly">{{ row['scheme_owner'] or '评审通过时指定' }}</div></div>
+        <div class="do-field"><label class="do-label">方案负责人</label><div class="do-readonly">{{ row['scheme_owner']|disp or '评审通过时指定' }}</div></div>
         <div class="do-field"><label class="do-label">参与人</label><div class="do-readonly">{{ row['scheme_participants'] or '—' }}</div></div>
         <div class="do-field"><label class="do-label">方案输出时间</label><div class="do-readonly">{{ row['scheme_output_date'] or '评审通过时指定' }}</div></div>
       </div>
@@ -330,8 +330,8 @@
     <div class="do-card" style="border-color:#dbeafe;background:#f8fbff">
       <h2>方案编制任务 <span class="do-muted" style="font-weight:400">评审通过时已指定</span></h2>
       <div class="do-grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
-        <div class="do-field"><label class="do-label">需求确认人</label><div class="do-readonly">{{ row['confirmer'] or row['owner'] or '—' }}</div></div>
-        <div class="do-field"><label class="do-label">方案负责人</label><div class="do-readonly">{{ row['scheme_owner'] or row['owner'] or '未指定' }}</div></div>
+        <div class="do-field"><label class="do-label">需求确认人</label><div class="do-readonly">{{ (row['confirmer'] or row['owner'])|disp or '—' }}</div></div>
+        <div class="do-field"><label class="do-label">方案负责人</label><div class="do-readonly">{{ (row['scheme_owner'] or row['owner'])|disp or '未指定' }}</div></div>
         <div class="do-field"><label class="do-label">参与人</label><div class="do-readonly">{{ row['scheme_participants'] or '—' }}</div></div>
         <div class="do-field"><label class="do-label">方案输出时间</label><div class="do-readonly">{{ row['scheme_output_date'] or (scheme['scheme_output_date'] if scheme else '') or '评审时未指定' }}</div></div>
       </div>
@@ -350,7 +350,7 @@
           <div class="do-field"><label class="do-label">方案等级</label>
             <select class="do-select" name="level" form="schemeForm" {{ 'disabled' if not can_scheme_edit }}>
               <option value="">未定</option>
-              {% for code,label,decider in LEVELS %}<option value="{{ code }}" {{ 'selected' if (scheme and scheme['level']==code) or (not scheme and row['level']==code) }}>{{ label }} · {{ decider }}</option>{% endfor %}
+              {% for code,label,decider in LEVELS %}<option value="{{ code }}" {{ 'selected' if (scheme and scheme['level']==code) or ((not scheme or not scheme['level']) and row['level']==code) }}>{{ label }} · {{ decider }}</option>{% endfor %}
             </select></div>
           <div class="do-field"><label class="do-label">方案输出时间（评审已定）</label>
             <div class="do-readonly" style="background:#f8fafc">{{ row['scheme_output_date'] or (scheme['scheme_output_date'] if scheme else '') or '未指定' }}</div>
@@ -385,7 +385,7 @@
         </div>
         {% endif %}
       </form>
-      {% if scheme %}<p class="do-muted" style="margin-top:12px">当前方案：{{ scheme['level'] or '未定' }}{% if scheme['locked_at'] %} · 由 {{ scheme['locked_by'] }} 于 {{ scheme['locked_at'] }} 锁定{% else %} · 未锁定{% endif %}</p>{% endif %}
+      {% if scheme %}<p class="do-muted" style="margin-top:12px">当前方案：{{ (scheme['level'] or row['level'])|default('未定', true) }}{% if scheme['locked_at'] %} · 由 {{ scheme['locked_by']|disp }} 于 {{ scheme['locked_at'] }} 锁定{% else %} · 未锁定{% endif %}</p>{% endif %}
     </div>
 
   {% elif tab == 'test_design' %}
@@ -583,7 +583,10 @@
           <small>{% if lq['has_item'] %}{{ lq['batch_no'] or '测试批次' }}{% if lq['batch_status'] %} · {{ lq['batch_status'] }}{% endif %}{% else %}{{ lq['summary'] }}{% endif %}</small>
         </div>
       </div>
-      {% if loop['blockers'] %}
+      {% if loop['blockers'] and loop['tone'] == 'ok' %}
+      {# v17.8.22：已闭环的单子不再显示“闭环前还需处理”，否则同一屏里“已闭环”和“还需处理”互相打脸 #}
+      <div class="loop-callout"><b>已闭环，以下记录与闭环状态不一致</b><span>{{ loop['blockers']|join('；') }}。多为闭环之后数据被改动，仅供核对，不影响已闭环结论。</span></div>
+      {% elif loop['blockers'] %}
       <div class="loop-callout warn"><b>闭环前还需处理</b><span>{{ loop['blockers']|join('；') }}</span></div>
       {% elif loop['warnings'] %}
       <div class="loop-callout"><b>提示</b><span>{{ loop['warnings']|join('；') }}</span></div>

@@ -495,6 +495,7 @@ def task_detail(cid):
         page='tasks', camp=camp, round=r, rounds=_rounds(cid), round_cards=round_cards, tab=tab,
         transfer=tr, confirm_status=st, status_label=status_label, accepted=accepted,
         version=version, vinfo=vinfo, snap=snap, stats=stats, task_stats=task_stats, report_count=report_count, report_rows=report_rows, reqs=reqs, base_cases=base_cases,
+        open_defects=D.open_defect_count(cid) if not round_done else int((r or {}).get('open_defects_at_complete') or 0),
         exec_map=exec_map, exec_atts=exec_atts, defects=defects, defect_status=DEFECT_STATUS,
         fix_defects=fix_defects, fix_ids=fix_ids, regression_selected_ids=regression_selected_ids,
         transfer_reqs=transfer_reqs, new_req_ids=new_req_ids, dev_confirm=dev_confirm,
@@ -629,7 +630,7 @@ def transfer_save(cid):
         tr = D.transfer_of(r['id'])
     _sync_campaign_confirm(cid, CONFIRM_DEV, code)
     _sync_batch_confirm(cid, CONFIRM_DEV, code, r['id'])
-    flash('转测单已保存，等待产品负责人做研发侧确认', 'success')
+    flash('转测单已保存，已通知产品负责人做研发侧确认；三个确认人都确认后才能接测', 'success')
     return redirect(url_for('quality_testing.task_detail', cid=cid, tab='transfer', rid=r['id']))
 
 
@@ -689,7 +690,8 @@ def transfer_dev_confirm_direction(cid):
         flash('当前状态不是「待研发确认」', 'error')
         return redirect(_task_back(cid, 'transfer'))
     key = (request.form.get('direction') or '').strip()
-    labels = dict(DEV_DIRECTIONS)
+    labels = {k: str(v) for k, v in DEV_DIRECTIONS}
+    label = labels.get(key, '')
     if key not in labels:
         flash('未知的研发方向', 'error')
         return redirect(_task_back(cid, 'transfer'))
@@ -699,30 +701,30 @@ def transfer_dev_confirm_direction(cid):
     owner = _dev_assignee(dev_data, key)
     if not owner:
         flash('「%s」还没有指定研发确认人；请产品负责人先保存转测单，给三个方向各指定一名不同的确认人'
-              % labels[key], 'error')
+              % label, 'error')
         return redirect(_task_back(cid, 'transfer'))
     if not (_same(D.my_name(), owner) or _same(D.me(), owner) or D.is_admin()):
         flash('「%s」由 %s 确认；当前账号不能代确认。请让确认人登录，或由产品负责人先改确认人。'
-              % (labels[key], owner), 'error')
+              % (label, owner), 'error')
         return redirect(_task_back(cid, 'transfer'))
     if dev_data[key]['confirmed']:
-        flash('「%s」已经确认，无需重复提交' % labels[key], 'error')
+        flash('「%s」已经确认，无需重复提交' % label, 'error')
         return redirect(_task_back(cid, 'transfer'))
     text = (request.form.get('dev_' + key) or '').strip()
     rows = [x.strip(' -•') for x in text.splitlines() if x.strip(' -•')]
     if not rows:
-        flash('「%s」至少要写 1 条修改边界' % labels[key], 'error')
+        flash('「%s」至少要写 1 条修改边界' % label, 'error')
         return redirect(_task_back(cid, 'transfer'))
     if not request.form.get('dev_ok_' + key):
-        flash('请勾选「我确认%s的修改方向与边界」' % labels[key], 'error')
+        flash('请勾选「我确认%s的修改方向与边界」' % label, 'error')
         return redirect(_task_back(cid, 'transfer'))
     dev_data[key] = {'rows': rows, 'confirmed': True, 'by': D.my_name(), 'at': _now()}
     advanced = _advance_after_dev_confirm(camp, r, tr, dev_data)
     if advanced:
-        flash('「%s」已确认；三个方向全部确认，已自动转测试负责人接测' % labels[key], 'success')
+        flash('「%s」已确认；三个方向全部确认，已自动转测试负责人接测' % label, 'success')
     else:
         waiting = [label for k, label in DEV_DIRECTIONS if not dev_data[k]['confirmed']]
-        flash('「%s」已确认并留痕；等待 %s 确认' % (labels[key], '、'.join(waiting)), 'success')
+        flash('「%s」已确认并留痕；等待 %s 确认' % (label, '、'.join(waiting)), 'success')
     return redirect(_task_back(cid, 'transfer'))
 
 
@@ -1218,7 +1220,7 @@ def task_complete(cid):
     conclusion = (request.form.get('conclusion') or '').strip()
     if conclusion not in ('通过', '有条件通过', '不通过'):
         conclusion = ''
-    ok, msg = D.complete_round(r['id'], conclusion)
+    ok, msg = D.complete_round(r['id'], conclusion, request.form.get('waiver') or '')
     if not ok:
         flash(msg, 'error')
         return redirect(_task_back(cid, 'defects'))

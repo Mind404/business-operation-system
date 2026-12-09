@@ -68,7 +68,7 @@
   <div class="qt-head">
     <div>
       <h1>{{ camp.name }}</h1>
-      <p>{{ product_label }} · {{ version or '未填版本' }} · 软件版本编号 <b>{{ transfer.software_version_code or '历史未登记' }}</b> · 当前状态 <b>{{ status_label }}</b> · 负责人 {{ camp.owner or '未指定' }}</p>
+      <p>{{ product_label }} · {{ version or '未填版本' }} · 软件版本编号 <b>{{ transfer.software_version_code or '历史未登记' }}</b> · 当前状态 <b>{{ status_label }}</b> · 负责人 {{ camp.owner|disp or '未指定' }}</p>
     </div>
     <div class="qt-head-actions">
       <a class="qt-btn qt-btn-danger" href="?tab=defects{% if round %}&rid={{ round.id }}{% endif %}">缺陷台账 {{ defects|length }}</a>
@@ -300,11 +300,11 @@
     <div class="qt-flow" style="grid-template-columns:repeat(2,minmax(0,1fr))">
       <div class="qt-flow-step {{ 'done' if dev_done else 'active' }}">
         <div><span class="no">1</span><b>研发三方向确认</b></div>
-        <small>{% if dev_done %}{{ transfer.dev_confirm_by or '产品负责人' }}{% if transfer.dev_confirm_at %} · {{ transfer.dev_confirm_at }}{% endif %}{% else %}待协议栈 / 物联网 / 平台侧三个确认人各自确认{% endif %}</small>
+        <small>{% if dev_done %}{{ transfer.dev_confirm_by|disp or '产品负责人' }}{% if transfer.dev_confirm_at %} · {{ transfer.dev_confirm_at }}{% endif %}{% else %}待协议栈 / 物联网 / 平台侧三个确认人各自确认{% endif %}</small>
       </div>
       <div class="qt-flow-step {{ 'done' if test_done else ('active' if dev_done else '') }}">
         <div><span class="no">2</span><b>测试侧核对并接测</b></div>
-        <small>{% if test_done %}{{ transfer.test_accept_by or '测试负责人' }}{% if transfer.test_accept_at %} · {{ transfer.test_accept_at }}{% endif %}{% else %}待测试负责人核对范围、周期与用例后接测{% endif %}</small>
+        <small>{% if test_done %}{{ transfer.test_accept_by|disp or '测试负责人' }}{% if transfer.test_accept_at %} · {{ transfer.test_accept_at }}{% endif %}{% else %}待测试负责人核对范围、周期与用例后接测{% endif %}</small>
       </div>
     </div>
     {% if test_done %}
@@ -369,9 +369,9 @@
               </select>
             </div>
             {% elif d.by %}
-            <div class="qt-small qt-muted" style="margin:6px 0 8px">确认人：<b style="color:#334155">{{ d.by }}</b>{% if d.at %} · {{ d.at }}{% endif %}</div>
+            <div class="qt-small qt-muted" style="margin:6px 0 8px">确认人：<b style="color:#334155">{{ d.by|disp }}</b>{% if d.at %} · {{ d.at }}{% endif %}</div>
             {% elif not d.confirmed %}
-            <div class="qt-small qt-muted" style="margin:6px 0 8px">确认人：{{ assigned }}</div>
+            <div class="qt-small qt-muted" style="margin:6px 0 8px">确认人：{{ assigned|disp }}</div>
             {% endif %}
             {% if can_edit_card %}
             <textarea name="dev_{{ key }}" rows="5" placeholder="一行一条修改点/边界，例如：重连时序只改状态机，不改射频参数">{{ d['rows']|join('\n') }}</textarea>
@@ -386,7 +386,7 @@
               formaction="{{ url_for('quality_testing.transfer_dev_confirm_direction', cid=camp.id) }}"
               name="direction" value="{{ key }}">确认「{{ label }}」并留痕</button></div>
             {% else %}
-            <div class="qt-small qt-muted" style="margin-top:8px">等待确认人 <b>{{ assigned }}</b> 登录确认；当前账号不能代确认。</div>
+            <div class="qt-small qt-muted" style="margin-top:8px">等待确认人 <b>{{ assigned|disp }}</b> 登录确认；当前账号不能代确认。</div>
             {% endif %}
             {% if can_dev and d.confirmed %}
             <div style="margin-top:8px"><button class="qt-btn qt-btn-sm" type="submit"
@@ -785,13 +785,21 @@
       </table>
     </div>
     {% endif %}
-    {% if round and round.status not in ('已完成','已归档') %}
+    {% if round and (round.status or '').strip() not in ('已完成','已归档','完成') %}
       {% if stats.notrun %}
       <div class="qt-reason">还有 {{ stats.notrun }} 条用例未执行；完成本轮前必须全部执行。可先补执行，或说明阻塞原因。</div>
       {% endif %}
       {% if is_test_owner %}
       <form method="post" action="{{ url_for('quality_testing.task_complete', cid=camp.id) }}" onsubmit="return confirm('完成后本轮冻结，未执行用例不能再补。确定？')">
         <input type="hidden" name="round_id" value="{{ round.id }}">
+        {% if stats.fail or open_defects %}
+        <div class="qt-reason" style="margin-bottom:8px">
+          本轮还有 {% if stats.fail %}<b>{{ stats.fail }} 条用例不通过</b>{% endif %}{% if stats.fail and open_defects %}、{% endif %}{% if open_defects %}<b>{{ open_defects }} 条缺陷未关闭</b>{% endif %}。
+          可以带缺陷通过，但必须写明遗留风险说明；否则请改判「不通过」。
+        </div>
+        <textarea class="qt-input" name="waiver" rows="3" style="width:100%;margin-bottom:8px"
+          placeholder="遗留风险说明（至少 10 个字）：影响范围、临时规避办法、后续修复计划与责任人">{{ round.waiver_note or '' }}</textarea>
+        {% endif %}
         <div class="qt-inline">
           <select class="qt-input" name="conclusion" style="width:160px">
             <option value="">自动判定</option><option value="通过">通过</option><option value="有条件通过">有条件通过</option><option value="不通过">不通过</option>

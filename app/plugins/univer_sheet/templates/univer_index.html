@@ -11,9 +11,8 @@
     <div style="margin-bottom:28px;">
         <h1 style="margin:0 0 8px;font-size:24px;">📋 共享信息列表</h1>
         <p style="color:#6b7280;font-size:14px;margin:0;line-height:1.6;">
-            基于 <b>Univer 开源项目</b>（字节跳动开源电子表格 SDK v1.3.1，官方引擎 + 官方界面）的共享信息台账：
-            Excel 级编辑体验（公式 / 样式 / 合并单元格 / 筛选 / 多工作表）、
-            版本轮询同步、乐观锁防覆盖，数据快照落库可备份。
+            共享信息台账：多人共享一份表格，改完自动保存，误改可回退。
+            支持公式、样式、合并单元格、筛选与多工作表；数据快照落库，可随系统一起备份。
         </p>
     </div>
 
@@ -50,8 +49,8 @@
                 <div style="font-size:15px;font-weight:600;color:#111827;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">📊 {{ r.name }}</div>
                 <div style="font-size:12px;color:#6b7280;margin-top:5px;line-height:1.5;">{{ r.description or '暂无说明' }}</div>
                 <div style="font-size:12px;color:#9ca3af;margin-top:6px;">
-                    👤 {{ r.created_by }} 创建于 {{ (r.created_at or '')[:16] }}
-                    {% if r.updated_at %} · 💾 {{ r.updated_by or '' }} 保存于 {{ (r.updated_at or '')[:16] }}{% endif %}
+                    👤 {{ r.created_by|disp }} 创建于 {{ (r.created_at or '')[:16] }}
+                    {% if r.updated_at %} · 💾 {{ r.updated_by|disp }} 保存于 {{ (r.updated_at or '')[:16] }}{% endif %}
                     {% if r.version %} · 版本 v{{ r.version }}{% endif %}
                 </div>
             </div>

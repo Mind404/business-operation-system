@@ -90,7 +90,7 @@
                 <td><a class="qt-strong" href="{{ url_for('quality_testing.campaign_detail', cid=c.id) }}" style="text-decoration:none">{{ c.name }}</a>
                     {% if c.status == 'archived' %}<span class="qt-tag t-gray" style="margin-left:6px">已归档</span>{% endif %}</td>
                 <td>{{ c.product_code or '-' }} / {{ c.target_version or '-' }}</td>
-                <td>{{ c.owner or c.created_by }}</td>
+                <td>{{ (c.owner or c.created_by)|disp }}</td>
                 <td class="num">{{ c.stats.done_rounds }}/{{ c.stats.rounds }}</td>
                 <td class="num">{{ c.stats.reqs }}</td>
                 <td class="num">{{ c.stats.cases }}</td>

@@ -125,7 +125,7 @@
               {% if d['version_product'] %}<div class="vp-muted">{{ d['version_product'] }}</div>{% endif %}
             {% else %}<span class="vp-muted">—</span>{% endif %}
           </td>
-          <td>{{ d['owner'] or d['scheme_owner'] or '—' }}</td>
+          <td>{{ (d['owner'] or d['scheme_owner'])|disp or '—' }}</td>
           <td class="vp-col-expected">
             <div class="vp-date">{{ d['expected_date'] or '—' }}</div>
             <div class="vp-muted">承诺 {{ d['complete_date'] or '—' }}</div>

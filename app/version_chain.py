@@ -311,9 +311,30 @@ def version_snapshot(version_no, product_code=''):
         if s.get('pending', 0):
             unfinished.append({'no': d['no'], 'title': d['title'], 'pending': s.get('pending', 0),
                                'owners': s.get('owners') or []})
-    case_total = sum(int(b.get('total') or 0) for b in batches)
-    case_executed = sum(int(b.get('passed') or 0) + int(b.get('failed') or 0) + int(b.get('blocked') or 0)
-                       for b in batches)
+    # v17.8.22：dt_batches.total 是「转测需求条目数」，不是用例数；原来直接拿它当
+    # 用例总数，才会出现「用例执行 1/1」这种看着像只跑了一条用例的误导。
+    # 这里按批次绑定的测试轮次，到 qt_iter_cases / qt_executions 里数真实用例。
+    case_total, case_executed = 0, 0
+    rids = [int(b.get('round_id') or 0) for b in batches if b.get('round_id')]
+    counted = False
+    if rids:
+        try:
+            qcon = get_plugin_db('quality_testing')
+            ph = ','.join(['?'] * len(rids))
+            case_total = int(qcon.execute(
+                'SELECT COUNT(DISTINCT case_id) c FROM qt_iter_cases WHERE round_id IN (%s)' % ph,
+                rids).fetchone()['c'] or 0)
+            case_executed = int(qcon.execute(
+                'SELECT COUNT(DISTINCT case_id) c FROM qt_executions WHERE round_id IN (%s) '
+                'AND COALESCE(result,"")<>""' % ph, rids).fetchone()['c'] or 0)
+            counted = bool(case_total)
+        except Exception:
+            counted = False
+    if not counted:
+        # 没有轮次数据的老批次：退回按条目数统计，并在页面标成「条目」而不是「用例」
+        case_total = sum(int(b.get('total') or 0) for b in batches)
+        case_executed = sum(int(b.get('passed') or 0) + int(b.get('failed') or 0)
+                            + int(b.get('blocked') or 0) for b in batches)
     test_state = {
         'total': len(batches),
         'done': len(done_batches),
@@ -321,6 +342,8 @@ def version_snapshot(version_no, product_code=''):
         'done_percent': int(round(len(done_batches) * 100.0 / len(batches))) if batches else 0,
         'case_total': case_total,
         'case_executed': case_executed,
+        'case_unit': '用例' if counted else '转测条目',
+        'case_by_round': counted,
         'latest': batches[0] if batches else None,
         'done_batches': done_batches,
         'confirm_status': test_transfer_status(batches[0] if batches else None),

@@ -26,7 +26,7 @@
                 <div style="font-size:15px;font-weight:600;color:#111827;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">📊 {{ r.name }}</div>
                 <div style="font-size:12px;color:#6b7280;margin-top:5px;line-height:1.5;">{{ r.description or '暂无说明' }}</div>
                 <div style="font-size:12px;color:#9ca3af;margin-top:6px;">
-                    👤 {{ r.created_by }} 创建于 {{ (r.created_at or '')[:16] }}
+                    👤 {{ r.created_by|disp }} 创建于 {{ (r.created_at or '')[:16] }}
                     {% if r.version %} · 版本 v{{ r.version }}{% endif %}
                     · 🗑 {{ r.deleted_by or '' }} 删除于 {{ (r.deleted_at or '')[:16] }}
                 </div>

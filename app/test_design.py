@@ -146,6 +146,9 @@ def summary_for(order):
         'dev_plan': (req.get('dev_plan') or '') if req else '',
         'change_scope': (req.get('change_scope') or '') if req else '',
         'case_count': len(cases),
+        # v17.8.22：需求详情/版本页读的是 custom_count，这里补别名，避免 KPI 显示空白
+        'custom_count': len(cases),
+        'custom_cases': cases,
         'locked_count': len(locked),
         'locked': bool(cases or refs) and len(locked) == len(cases) and not drift,
         'cases': cases,
