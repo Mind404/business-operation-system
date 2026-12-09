@@ -1,6 +1,6 @@
 <div class="qt-grid" style="grid-template-columns:repeat(3,minmax(0,1fr))">
   <div class="qt-field"><label>软件版本编号 * <span class="qt-muted">人工填写一次，全公司唯一</span></label>
-    <input class="qt-input" name="software_version_code" value="{{ transfer.software_version_code or '' }}" maxlength="64" {{ 'disabled' if not can_edit_transfer }} required></div>
+    <input class="qt-input" name="software_version_code" value="{{ transfer.software_version_code or '' }}" data-auto-value="{{ transfer.software_version_code or '' }}" maxlength="64" {{ 'disabled' if not can_edit_transfer }} required></div>
   <div class="qt-field"><label>被测文件（自动带出）</label>
     <div class="qt-note" style="margin:0;padding:7px 9px;font-size:12px">
       {% if bundle and bundle_files %}
@@ -8,21 +8,22 @@
       {% else %}<span class="qt-muted">上传被测文件后自动带出包号与 SHA256，不需要人工抄校验值</span>{% endif %}
     </div>
   </div>
-  <div class="qt-field"><label>下载地址</label><input class="qt-input" name="download_url" value="{{ transfer.download_url or (bundle.external_link if bundle else '') }}" {{ 'disabled' if not can_edit_transfer }}></div>
-  <div class="qt-field"><label>产品负责人</label><input class="qt-input" name="product_manager" value="{{ transfer.product_manager or '' }}" {{ 'disabled' if not can_edit_transfer }}></div>
-  <div class="qt-field"><label>测试负责人</label><input class="qt-input" name="test_manager" value="{{ transfer.test_manager or camp.owner or '' }}" {{ 'disabled' if not can_edit_transfer }}></div>
-  <div class="qt-field"><label>重点关注</label><input class="qt-input" name="focus_points" value="{{ transfer.focus_points or '' }}" {{ 'disabled' if not can_edit_transfer }}></div>
+  <div class="qt-field"><label>下载地址</label><input class="qt-input" name="download_url" value="{{ transfer.download_url or (bundle.external_link if bundle else '') }}" data-auto-value="{{ transfer.download_url or (bundle.external_link if bundle else '') }}" placeholder="版本规划未维护构建地址，请填构建产物链接" {{ 'disabled' if not can_edit_transfer }}></div>
+  <div class="qt-field"><label>产品负责人</label><input class="qt-input" name="product_manager" value="{{ transfer.product_manager or '' }}" data-auto-value="{{ transfer.product_manager or '' }}" {{ 'disabled' if not can_edit_transfer }}></div>
+  <div class="qt-field"><label>测试负责人</label><input class="qt-input" name="test_manager" value="{{ transfer.test_manager or camp.owner or '' }}" data-auto-value="{{ transfer.test_manager or camp.owner or '' }}" data-tester-input {{ 'disabled' if not can_edit_transfer }} oninput="qtSyncTester(this)"></div>
+  <div class="qt-field"><label>重点关注</label><input class="qt-input" name="focus_points" value="{{ transfer.focus_points or '' }}" data-auto-value="{{ transfer.focus_points or '' }}" {{ 'disabled' if not can_edit_transfer }}></div>
 </div>
 
 <div class="qt-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-top:10px">
   <div class="qt-field">
     <label>新增设计 <span class="qt-muted">从版本规划需求勾选，不手抄</span></label>
     <input type="hidden" name="new_feature_present" value="1">
+    <input type="hidden" name="new_feature_scope" value="{{ product or '' }}|{{ version or '' }}">
     <div class="qt-pick-list">
       {% for r in (transfer_reqs or []) %}
       <label class="qt-pick-item">
         <input type="checkbox" name="{{ 'new_feature_req_ids' if r.id else 'new_feature_codes' }}" value="{{ r.id or r.code }}"
-          {{ 'checked' if (r.id and r.id in new_req_ids) or (not transfer) }} {{ 'disabled' if not can_edit_transfer }}>
+          {{ 'checked' if (r.id and r.id in new_req_ids) or (new_feature_codes is defined and r.code in new_feature_codes) else '' }} {{ 'disabled' if not can_edit_transfer }}>
         <span class="code">{{ r.code }}</span>
         <span class="desc">{{ r.title }}
           {% if r.module %}<span class="qt-tag t-gray">{{ r.module }}</span>{% endif %}
@@ -57,6 +58,6 @@
     <div class="qt-small qt-muted">选中项自动进入测试范围「回归缺陷」；缺陷描述和状态以缺陷台账为准。</div>
   </div>
 
-  <div class="qt-field"><label>基线功能</label><textarea class="qt-input" name="basic_features" rows="3" {{ 'disabled' if not can_edit_transfer }}>{{ transfer.basic_features or '' }}</textarea></div>
+  <div class="qt-field"><label>基线功能</label><textarea class="qt-input" name="basic_features" rows="3" data-auto-value="{{ transfer.basic_features or '' }}" {{ 'disabled' if not can_edit_transfer }}>{{ transfer.basic_features or '' }}</textarea></div>
   <div class="qt-field"><label>临时新增区 <span class="qt-muted">一行一项：分类|内容|备注</span></label><textarea class="qt-input" name="extra_items" rows="3" placeholder="协议栈|新增远程控制指令|需回归重连" {{ 'disabled' if not can_edit_transfer }}>{{ extra_text or '' }}</textarea></div>
 </div>

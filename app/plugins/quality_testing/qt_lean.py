@@ -693,7 +693,13 @@ def transfer_dev_confirm_direction(cid):
         flash('未知的研发方向', 'error')
         return redirect(_task_back(cid, 'transfer'))
     dev_data = _load_dev_confirm(tr.get('dev_confirm_json'))
-    owner = _dev_assignee(dev_data, key) or _product_owner(camp.get('product_code')) or D.my_name()
+    # v17.8.20：没有指定确认人时不能回退到产品负责人，否则一个人可以把三个方向全确认，
+    # “三方向独立确认”形同虚设。必须先在转测单里给每个方向指定不同的确认人。
+    owner = _dev_assignee(dev_data, key)
+    if not owner:
+        flash('「%s」还没有指定研发确认人；请产品负责人先保存转测单，给三个方向各指定一名不同的确认人'
+              % labels[key], 'error')
+        return redirect(_task_back(cid, 'transfer'))
     if not (_same(D.my_name(), owner) or _same(D.me(), owner) or D.is_admin()):
         flash('「%s」由 %s 确认；当前账号不能代确认。请让确认人登录，或由产品负责人先改确认人。'
               % (labels[key], owner), 'error')

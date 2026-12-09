@@ -75,8 +75,11 @@ def demands_of_version(version_no, product_code='', include_closed=False):
            'FROM demand_order_orders WHERE version_no=?')
     params = [version_no.strip()]
     if (product_code or '').strip():
-        sql += " AND (COALESCE(version_product,'')='' OR version_product=?)"
-        params.append(product_code.strip())
+        # v17.8.20：版本号可能跨产品重复，空 version_product 不能再把所有产品的同号需求
+        # 都算进来；只有在需求自身 product_code 也匹配时才按历史数据兼容。
+        sql += (" AND (version_product=?"
+                " OR (COALESCE(version_product,'')='' AND COALESCE(product_code,'')=?))")
+        params.extend([product_code.strip(), product_code.strip()])
     sql += ' ORDER BY id'
     rows = _rows(con.execute(sql, tuple(params)))
     if include_closed:
@@ -119,7 +122,7 @@ def wbs_tasks_of_demands(demand_nos):
         for part in _chunks(nos):
             marks = ','.join('?' * len(part))
             rows = con.execute(
-                'SELECT id, project_id, wbs_code, parent_id, name, owner, status, progress, '
+                'SELECT id, project_id, wbs_code, parent_id, name, owner, collaborators, status, progress, '
                 'approval_status, demand_no, version_no, version_product, COALESCE(version_mode,"demand") AS version_mode '
                 'FROM wbs_tasks WHERE demand_no IN (%s) ORDER BY project_id, sort_order, id' % marks,
                 tuple(part)).fetchall()
@@ -180,16 +183,18 @@ def version_snapshot(version_no, product_code=''):
     demands = demands_of_version(version_no, product_code)
     regression_only = False
     regression_reason = ''
+    version_meta = {}
     try:
         vcon = get_plugin_db('version_plan')
-        vrow = vcon.execute('SELECT regression_only, regression_reason FROM version_plan_versions '
+        vrow = vcon.execute('SELECT * FROM version_plan_versions '
                             'WHERE version_no=? AND COALESCE(product_code,"")=?',
                             (version_no, product_code or '')).fetchone()
         if vrow:
-            regression_only = bool(int(vrow['regression_only'] or 0))
-            regression_reason = (vrow['regression_reason'] or '') if 'regression_reason' in vrow.keys() else ''
+            version_meta = dict(vrow)
+            regression_only = bool(int(version_meta.get('regression_only') or 0))
+            regression_reason = version_meta.get('regression_reason') or ''
     except Exception:
-        pass
+        version_meta = {}
     wbs = wbs_summary([d['no'] for d in demands])
     batches = test_batches_of_version(version_no, product_code)
     done_batches = [b for b in batches if (b.get('status') or '') in ('测试完成', '已完成')]
@@ -221,8 +226,23 @@ def version_snapshot(version_no, product_code=''):
         'latest': batches[0] if batches else None,
         'done_batches': done_batches,
     }
-    transfer_ready = (bool(demands) or regression_only) and not no_wbs and not unfinished and not wbs['pending_approval']
-    if not demands and not regression_only:
+    version_status = (version_meta.get('status') or '').strip()
+    version_exists = bool(version_meta)
+    scope_ready = (bool(demands) or regression_only) and not no_wbs and not unfinished and not wbs['pending_approval']
+    transfer_ready = scope_ready and version_exists and version_status in ('开发中', '测试中')
+    if not version_exists:
+        transfer_blocker = ('版本规划里找不到 %s · %s；请先在产品版本规划里建立该版本'
+                            % (product_code or '未指定产品', version_no or '未选择版本'))
+    elif version_status in ('已发布', '已归档'):
+        transfer_blocker = ('版本当前是「%s」，已进入发布/归档阶段，不能再发起转测；'
+                            '如需补测请新建补测版本' % version_status)
+    elif version_status == '待发布评审':
+        transfer_blocker = ('版本当前是「待发布评审」，测试已完成并进入发布流程，不再发起新转测；'
+                            '如需补测请在已有任务内新建补测迭代')
+    elif version_status not in ('开发中', '测试中'):
+        transfer_blocker = ('版本当前是「%s」，先在版本规划里流转到「开发中」再发起转测'
+                            % (version_status or '未知'))
+    elif not demands and not regression_only:
         transfer_blocker = '版本里还没有需求，先在版本规划里加入需求；纯回归版本请在版本元数据里显式标记'
     elif no_wbs:
         transfer_blocker = '%d 条需求还没有 WBS 交付任务' % len(no_wbs)
@@ -241,7 +261,11 @@ def version_snapshot(version_no, product_code=''):
         'unfinished': unfinished,
         'test_state': test_state,
         'transfer_ready': transfer_ready,
+        'scope_ready': scope_ready,
         'transfer_blocker': transfer_blocker,
+        'version_meta': version_meta,
+        'version_status': version_status,
+        'version_exists': version_exists,
         'regression_only': regression_only,
         'regression_reason': regression_reason,
     }

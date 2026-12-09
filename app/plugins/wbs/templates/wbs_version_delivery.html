@@ -50,7 +50,15 @@
   <div class="wvd-card" style="border-color:#c7d2fe;background:linear-gradient(180deg,#fbfcff,#fff)">
     <h2 style="justify-content:space-between;flex-wrap:wrap">
       <span>🚀 {{ current_product or '未指定产品' }} · {{ current_version }} 转测门禁</span>
-      <span class="wvd-tag {{ 'ok' if can_transfer else 'wait' }}">{{ ('已转测 · 可同步需求' if chain.test_state.latest else '已具备转测条件') if can_transfer else ('版本状态不可转测' if chain.transfer_ready else '还有未闭环项') }}</span>
+      {% if can_transfer %}
+      <span class="wvd-tag ok">{{ '已转测 · 可同步需求' if chain.test_state.latest else '已具备转测条件' }}</span>
+      {% elif not chain.version_exists %}
+      <span class="wvd-tag wait">版本不存在</span>
+      {% elif version_status not in ('开发中','测试中') %}
+      <span class="wvd-tag wait">版本状态不可转测 · {{ version_status or '未知' }}</span>
+      {% else %}
+      <span class="wvd-tag wait">还有未闭环项</span>
+      {% endif %}
     </h2>
     <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0">
       <div style="border:1px solid #e5eaf2;border-radius:9px;padding:10px 12px;background:#fff">

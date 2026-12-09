@@ -269,7 +269,11 @@ def test_asset_edit():
 
 
 def create_task_e2e():
-    """在 NB2 4.0.0 上跑一次真实创建、双确认、执行、缺陷、完成。"""
+    """在 NB2 4.0.0（开发中）上跑一次真实创建、双确认、执行、缺陷、完成。
+
+    v17.8.20 起转测门禁要求版本状态为开发中/测试中；clean seed 的 4.0.0 是开发中，
+    接测后会自动写回测试中，供后面的发布评审用例继续使用。
+    """
     product, version = 'NB2', '4.0.0'
     before = one(QT, 'SELECT COUNT(*) c FROM qt_campaigns')['c']
     r = page('/quality_testing/tasks/new?product=%s&version=%s' % (product, version), (200,), 'new preview')
@@ -642,11 +646,32 @@ def test_pure_regression_flow():
     ok(rnd and rnd['pure_regression'] == 1 and rnd['pure_regression_reason'], 'round pure regression flag missing')
     ok(one(QT, 'SELECT COUNT(*) n FROM qt_iter_cases WHERE round_id=?', (rid,))['n'] >= 1,
        'pure regression did not inherit baseline cases')
-    login_as('admin')
-    for direction, label in (('protocol', '协议栈'), ('iot', '物联网'), ('platform', '平台侧')):
+    # v17.8.20：三个方向必须先各指定一名不同的研发确认人，再由本人登录确认。
+    login_as('zhang.pm')
+    post('/quality_testing/tasks/%s/transfer/dev-confirm-direction' % cid, data={
+        'direction': 'protocol', 'dev_protocol': '试图由产品负责人代确认', 'dev_ok_protocol': '1'},
+        expected=(302,), label='pure dev blocked before assignees')
+    tr_blocked = one(QT, 'SELECT confirm_status FROM qt_transfers WHERE round_id=?', (rid,))
+    ok(tr_blocked and tr_blocked['confirm_status'] == '待研发确认',
+       'pure product owner changed status before assignees: %s' % (tr_blocked or {}).get('confirm_status'))
+    assignees = {'protocol': 'li.dev', 'iot': 'wu.dev', 'platform': 'zhao.dev'}
+    post('/quality_testing/tasks/%s/transfer/save' % cid, data={
+        'round_id': str(rid), 'software_version_code': 'NB2-999-PURE-001',
+        'download_url': '', 'product_manager': '张产品', 'test_manager': '王测试',
+        'focus_points': '全量回归', 'basic_features': '核心业务、升级回滚',
+        'new_features': '', 'regression_defects': '', 'regression_present': '1',
+        'dev_scope_present': '1', 'dev_owner_protocol': assignees['protocol'],
+        'dev_owner_iot': assignees['iot'], 'dev_owner_platform': assignees['platform'],
+        'dev_protocol': '协议栈：纯回归不改代码', 'dev_iot': '物联网：纯回归不改代码',
+        'dev_platform': '平台侧：纯回归不改代码', 'extra_items': '',
+    }, expected=(302,), label='pure transfer save assignees')
+    for direction, label, user in (('protocol', '协议栈', 'li.dev'), ('iot', '物联网', 'wu.dev'),
+                                   ('platform', '平台侧', 'zhao.dev')):
+        login_as(user)
         post('/quality_testing/tasks/%s/transfer/dev-confirm-direction' % cid, data={
             'direction': direction, 'dev_%s' % direction: '%s：纯回归不改代码' % label,
             'dev_ok_%s' % direction: '1'}, expected=(302,), label='pure dev %s' % direction)
+    login_as('admin')
     tr = one(QT, 'SELECT confirm_status FROM qt_transfers WHERE round_id=?', (rid,))
     ok(tr and tr['confirm_status'] == '待测试接收', 'pure dev confirm status=%s' % (tr or {}).get('confirm_status'))
     pg = page('/quality_testing/tasks/%s?tab=transfer&rid=%s' % (cid, rid), (200,), 'pure accept page')
@@ -729,6 +754,54 @@ def test_wbs_consistency():
         c.commit(); c.close()
 
 
+def test_v17820_chain_entry():
+    """v17.8.20：产品/版本选择后的测试范围与转测单默认值必须自动同步。"""
+    login()
+    snap_plan = None
+    snap_pub = None
+    with A.app.app_context():
+        snap_plan = VC.version_snapshot('5.2.0', 'NB3')
+        snap_pub = VC.version_snapshot('5.0.0', 'NB3')
+    ok(snap_plan.get('transfer_ready') is False, 'planning version should not be transfer-ready')
+    ok('规划中' in (snap_plan.get('transfer_blocker') or ''), 'planning blocker=%s' % snap_plan.get('transfer_blocker'))
+    ok(snap_pub.get('transfer_ready') is False, 'published version should not be transfer-ready')
+    ok('已发布' in (snap_pub.get('transfer_blocker') or ''), 'published blocker=%s' % snap_pub.get('transfer_blocker'))
+
+    # 空 GET 参数模拟浏览器自动预览：不能被空值覆盖，必须带出版本规划默认值。
+    qs = ('/quality_testing/tasks/new?product=NB2&version=3.9.0&owner=&software_version_code=&'
+          'test_start_date=&test_end_date=&product_manager=&test_manager=&download_url=&'
+          'focus_points=&basic_features=&new_features=&regression_defects=&extra_items=')
+    pg = page(qs, (200,), 'chain task prefill')
+    if pg is not None:
+        html = pg.get_data(as_text=True)
+        ok('value="3.9.0"' in html, 'task prefill missing software code')
+        ok('value="张产品"' in html, 'task prefill missing product manager')
+        ok('value="王测试"' in html, 'task prefill missing test manager')
+        ok('2027-03-15' in html and '2027-03-22' in html, 'task prefill missing test period')
+        ok('选择产品和版本后，这里显示需求' not in html, 'task scope still empty after version selected')
+        ok('NB2-REQ-049' in html and 'NB2-REQ-053' in html, 'task scope demand list missing')
+
+    pg2 = page('/wbs/version-delivery?product=NB3&version=5.2.0', (200,), 'chain wbs status')
+    if pg2 is not None:
+        body = pg2.get_data(as_text=True)
+        ok('版本状态不可转测' in body or '规划中' in body, 'WBS transfer status copy missing')
+
+    # 跨产品同版本号：空 version_product 的历史需求只在自身产品匹配时才计入。
+    c = conn(DEM)
+    tmp_no = 'Z-V17820-CROSS'
+    c.execute("DELETE FROM demand_order_orders WHERE no=?", (tmp_no,))
+    c.execute("INSERT INTO demand_order_orders(no,title,product_code,version_no,version_product,status,created_at,updated_at) "
+              "VALUES(?,?,?,?,?,'进行中','2026-12-09 10:00:00','2026-12-09 10:00:00')",
+              (tmp_no, '跨产品串台临时需求', 'OTHER', '3.9.0', '',))
+    c.commit(); c.close()
+    with A.app.app_context():
+        got = VC.demands_of_version('3.9.0', 'NB2')
+    ok(all(x['no'] != tmp_no for x in got), 'cross-product blank version_product leaked into NB2')
+    c = conn(DEM)
+    c.execute("DELETE FROM demand_order_orders WHERE no=?", (tmp_no,))
+    c.commit(); c.close()
+
+
 def main():
     login()
     test_counts_and_integrity()
@@ -740,6 +813,7 @@ def main():
     test_new_guards_and_release()
     test_pure_regression_flow()
     test_wbs_consistency()
+    test_v17820_chain_entry()
     print('\nCHECKS=%d FAILURES=%d' % (checks, len(failures)))
     if failures:
         for f in failures[:80]:

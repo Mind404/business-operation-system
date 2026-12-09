@@ -30,7 +30,7 @@
     </div>
   </div>
 
-  <form id="task-new-form" method="post" enctype="multipart/form-data" action="{{ url_for('quality_testing.task_new') }}">
+  <form id="task-new-form" method="post" enctype="multipart/form-data" autocomplete="off" action="{{ url_for('quality_testing.task_new') }}">
     <div class="qt-new-grid">
       <div>
         <div class="qt-new-sec">
@@ -38,36 +38,36 @@
           <p class="sub">先选产品和版本；版本规划里已有的需求、实现方案、变更范围会自动带出。</p>
           <div class="qt-grid" style="grid-template-columns:1fr 1fr">
             <div class="qt-field"><label>产品 *</label>
-              <select class="qt-select" name="product" required onchange="document.getElementById('preview-btn').click()">
+              <select class="qt-select" name="product" required onchange="qtChangeProduct()">
                 <option value="">请选择产品</option>
                 {% for p in products %}<option value="{{ p.code }}" {{ 'selected' if product == p.code }}>{{ p.name or p.code }}（{{ p.code }}）</option>{% endfor %}
               </select>
             </div>
             <div class="qt-field"><label>版本 *</label>
-              <select class="qt-select" name="version" required onchange="document.getElementById('preview-btn').click()">
+              <select class="qt-select" name="version" required {{ 'disabled' if not product }} onchange="qtChangeVersion()">
                 <option value="">请选择版本</option>
                 {% for v in versions %}<option value="{{ v.version_no }}" {{ 'selected' if version == v.version_no }}>{{ v.version_no }} · {{ v.status }}{% if not product %} · {{ v.product_code }}{% endif %}</option>{% endfor %}
               </select>
-              {% if not versions and product %}<div class="qt-small qt-muted" style="margin-top:5px">该产品在版本规划里还没有版本。</div>{% endif %}
+              {% if not product %}<div class="qt-small qt-muted" style="margin-top:5px">先选产品，再选该产品下的版本。</div>{% elif not version %}<div class="qt-small qt-muted" style="margin-top:5px">请选择该产品下的版本；已发布 / 已归档版本不在此列。</div>{% elif not versions %}<div class="qt-small qt-muted" style="margin-top:5px">该产品在版本规划里没有可转测版本（已发布 / 已归档不在此列）。</div>{% endif %}
             </div>
           </div>
           <div class="qt-grid" style="grid-template-columns:1.2fr .8fr .8fr;margin-top:10px">
             <div class="qt-field"><label>任务名称</label><input class="qt-input" name="name" value="{{ (product ~ ' · ' ~ version ~ ' 版本转测') if product and version else '' }}" placeholder="默认按产品与版本生成" readonly></div>
-            <div class="qt-field"><label>测试负责人（接测人） *</label><input class="qt-input" name="owner" value="{{ owner_value or '' }}" placeholder="填测试执行人，如 wang.qa" list="qt-users" required><datalist id="qt-users">{% for u in users or [] %}<option value="{{ u.username }}">{{ u.display_name or u.username }} · {{ u.department or '' }}</option>{% endfor %}</datalist></div>
-            <div class="qt-field"><label>计划发布日期</label><input class="qt-input" type="date" name="plan_release_date" value="{{ today }}"></div>
+            <div class="qt-field"><label>测试负责人（接测人） *</label><input class="qt-input" name="owner" value="{{ owner_value or '' }}" data-auto-value="{{ owner_value or '' }}" data-tester-input placeholder="填测试执行人，如 wang.qa" list="qt-users" required oninput="qtSyncTester(this)"><datalist id="qt-users">{% for u in users or [] %}<option value="{{ u.username }}">{{ u.display_name or u.username }} · {{ u.department or '' }}</option>{% endfor %}</datalist></div>
+            <div class="qt-field"><label>计划发布日期</label><input class="qt-input" type="date" name="plan_release_date" value="{{ plan_release_value or '' }}" data-auto-value="{{ plan_release_value or '' }}"></div>
           </div>
           <div class="qt-grid" style="grid-template-columns:1fr 1fr 1fr;margin-top:10px">
-            <div class="qt-field"><label>测试开始 *</label><input class="qt-input" type="date" name="test_start_date" required></div>
-            <div class="qt-field"><label>测试结束 *</label><input class="qt-input" type="date" name="test_end_date" required></div>
+            <div class="qt-field"><label>测试开始 *</label><input class="qt-input" type="date" name="test_start_date" value="{{ test_start_value }}" data-auto-value="{{ test_start_value }}" required></div>
+            <div class="qt-field"><label>测试结束 *</label><input class="qt-input" type="date" name="test_end_date" value="{{ test_end_value }}" data-auto-value="{{ test_end_value }}" required></div>
             <div class="qt-small qt-muted" style="align-self:end;padding-bottom:8px">首轮测试周期；接测前会核对，后续迭代可单独改。</div>
           </div>
           {% if preview and preview.snap and preview.snap.regression_only %}
           <div class="qt-new-alert" style="margin-top:10px">纯回归版本：本版允许 0 条需求（{{ preview.snap.regression_reason or '未填写原因' }}），接测时必须带入基础回归用例。</div>
           {% endif %}
-          <div class="qt-field" style="margin-top:10px"><label>任务说明</label><input class="qt-input" name="description" placeholder="选填：范围、客户、注意事项"></div>
+          <div class="qt-field" style="margin-top:10px"><label>任务说明</label><input class="qt-input" name="description" value="{{ description_value }}" data-auto-value="{{ description_value }}" placeholder="选填：范围、客户、注意事项"></div>
           <div style="margin-top:10px">
-            <button id="preview-btn" class="qt-btn" type="submit" formmethod="get" formaction="{{ url_for('quality_testing.task_new') }}">预览版本范围</button>
-            <span class="qt-small qt-muted" style="margin-left:6px">切换产品/版本会自动预览；预览不会创建任务。</span>
+            <button id="preview-btn" class="qt-btn" type="submit" formnovalidate formmethod="get" formaction="{{ url_for('quality_testing.task_new') }}">预览版本范围</button>
+            <span class="qt-small qt-muted" style="margin-left:6px">切换产品/版本会自动刷新；只刷新预览和默认值，不会创建任务；已填的转测单内容会保留。</span>
           </div>
         </div>
 
@@ -76,9 +76,9 @@
           <p class="sub">主包 + 配套文件；也可以只填外部获取链接。创建后自动生成转测包编号，第一个文件为主包。</p>
           <div class="qt-grid" style="grid-template-columns:1.2fr 1fr">
             <div class="qt-field"><label>被测文件（可多选）</label><input type="file" name="files" multiple style="font-size:12px"></div>
-            <div class="qt-field"><label>外部获取链接 <span class="qt-muted">可选</span></label><input class="qt-input" name="external_link" placeholder="https://..."></div>
+            <div class="qt-field"><label>外部获取链接 <span class="qt-muted">可选</span></label><input class="qt-input" name="external_link" value="{{ external_link_value or '' }}" placeholder="https://..."></div>
           </div>
-          <div class="qt-field" style="margin-top:10px"><label>文件说明</label><input class="qt-input" name="file_note" placeholder="如 4.2.0 首轮主包 / 补丁包 / 配置"></div>
+          <div class="qt-field" style="margin-top:10px"><label>文件说明</label><input class="qt-input" name="file_note" value="{{ file_note_value or '' }}" placeholder="如 4.2.0 首轮主包 / 补丁包 / 配置"></div>
           <div class="qt-small qt-muted" style="margin-top:8px">单文件上限 200MB；同一轮只有一个有效转测包，后续追加文件可到任务页继续上传。</div>
         </div>
 
@@ -161,4 +161,33 @@
     </div>
   </form>
 </div>
+<script>
+function qtResetAutoDerived(){
+  var form=document.getElementById('task-new-form');
+  if(!form) return;
+  form.querySelectorAll('[data-auto-value]').forEach(function(el){
+    if((el.value||'')===(el.getAttribute('data-auto-value')||'')) el.value='';
+  });
+  form.querySelectorAll('input[name="new_feature_codes"],input[name="new_feature_req_ids"],input[name="regression_defect_ids"]').forEach(function(el){
+    el.checked=false;
+  });
+}
+function qtChangeProduct(){
+  var form=document.getElementById('task-new-form');
+  if(!form) return;
+  var ver=form.querySelector('select[name="version"]');
+  if(ver) ver.value='';
+  qtResetAutoDerived();
+  document.getElementById('preview-btn').click();
+}
+function qtChangeVersion(){
+  qtResetAutoDerived();
+  document.getElementById('preview-btn').click();
+}
+function qtSyncTester(src){
+  document.querySelectorAll('[data-tester-input]').forEach(function(el){
+    if(el!==src) el.value=src.value||'';
+  });
+}
+</script>
 {% endblock %}

@@ -349,6 +349,150 @@ def _task_recipient_owner(product_code, fallback=''):
         return fallback
 
 
+def _display_user(value, users=None):
+    """把账号/姓名统一成人员显示名；找不到就原样返回，避免凭空造人。"""
+    raw = (value or '').strip()
+    if not raw:
+        return ''
+    users = users if users is not None else _platform_users()
+    for u in users:
+        names = ((u.get('username') or ''), (u.get('display_name') or ''))
+        if raw in names:
+            return (u.get('display_name') or u.get('username') or raw).strip()
+    return raw
+
+
+def _is_admin_identity(value, users=None):
+    raw = (value or '').strip()
+    if not raw:
+        return False
+    users = users if users is not None else _platform_users()
+    for u in users:
+        if raw in ((u.get('username') or ''), (u.get('display_name') or '')):
+            return (u.get('role') or '') in ('platform_admin', 'admin')
+    return raw.lower() in ('admin', '系统管理员')
+
+
+def _wbs_test_owner(snap, users=None):
+    """从版本 WBS 任务的参与人里找测试侧（用户名带 qa 或部门含测试）。
+
+    比“上一轮任务 owner”可靠：回归/演示数据里上一轮任务可能是 admin 代建，
+    不能把系统管理员默认成接测人。
+    """
+    users = users if users is not None else _platform_users()
+    candidates = []
+    for t in ((snap or {}).get('wbs', {}) or {}).get('all_tasks', []) or []:
+        for raw in re.split(r'[,，、;；\s]+', str(t.get('collaborators') or '')):
+            raw = raw.strip()
+            if raw:
+                candidates.append(raw)
+    for raw in candidates:
+        for u in users:
+            if raw in ((u.get('username') or ''), (u.get('display_name') or '')):
+                username = (u.get('username') or '').lower()
+                dept = (u.get('department') or '')
+                if 'qa' in username or 'test' in username or '测试' in dept or '质量' in dept:
+                    return (u.get('display_name') or u.get('username') or '').strip()
+    return ''
+
+
+def _product_owner(product_code, users=None):
+    try:
+        con = get_plugin_db('version_plan')
+        row = con.execute('SELECT code, name, owner FROM version_plan_products WHERE code=?',
+                          (product_code or '',)).fetchone()
+        return dict(row) if row else {}
+    except Exception:
+        return {}
+
+
+def _last_task_prefill(product_code, users=None):
+    """同产品上一轮转测的接测人/测试负责人，作为新版本默认值；不跨产品借人。"""
+    out = {}
+    try:
+        camp = D.one('SELECT * FROM %s WHERE COALESCE(product_code,"")=? AND COALESCE(archived_at,"")="" '
+                     'ORDER BY id DESC LIMIT 1' % D.t('qt_campaigns'), (product_code or '',))
+        if camp:
+            if not _is_admin_identity(camp.get('owner'), users):
+                out['owner'] = _display_user(camp.get('owner'), users)
+            tr = D.one('SELECT * FROM %s WHERE campaign_id=? ORDER BY id DESC LIMIT 1'
+                       % D.t('qt_transfers'), (int(camp['id']),))
+            if tr:
+                if not _is_admin_identity(tr.get('test_manager'), users):
+                    out['test_manager'] = _display_user(tr.get('test_manager'), users)
+                if not _is_admin_identity(tr.get('product_manager'), users):
+                    out['product_manager'] = _display_user(tr.get('product_manager'), users)
+                out['focus_points'] = (tr.get('focus_points') or '').strip()
+                out['basic_features'] = (tr.get('basic_features') or '').strip()
+    except Exception:
+        return out
+    return out
+
+
+def _version_task_prefill(product_code, version_no, snap=None):
+    """新建页从版本规划自动带出的默认值。
+
+    v17.8.20：此前 task_new 固定传 transfer={}，产品负责人/测试负责人/版本编号/
+    测试周期一律空着，用户选完版本仍要手抄一遍。这里只做“可靠字段”的带出：
+    版本元数据缺失的下载地址、软件包文件不猜，保持为空并提示人工填写。
+    """
+    users = _platform_users()
+    meta = (snap or {}).get('version_meta') or {}
+    if not meta:
+        try:
+            con = get_plugin_db('version_plan')
+            row = con.execute('SELECT * FROM version_plan_versions WHERE version_no=? AND COALESCE(product_code,"")=?',
+                              (version_no or '', product_code or '')).fetchone()
+            meta = dict(row) if row else {}
+        except Exception:
+            meta = {}
+    prev = _last_task_prefill(product_code, users)
+    product = _product_owner(product_code, users)
+    product_manager = _display_user(product.get('owner'), users) or prev.get('product_manager', '')
+    # v17.8.20：当前版本 WBS 里明确挂的测试协作人优先；没有才沿用同产品上一轮，
+    # 避免版本换了、接测人还停在上一版。
+    test_manager = (_wbs_test_owner(snap, users) or prev.get('test_manager', '')
+                    or prev.get('owner', ''))
+    if _is_admin_identity(test_manager, users):
+        test_manager = _wbs_test_owner(snap, users)
+    owner = test_manager or prev.get('owner', '')
+    code = (version_no or '').strip()
+    if code and not re.match(r'^[A-Za-z0-9._/\- ]{1,64}$', code):
+        code = ''
+    if code:
+        try:
+            if D.swcode_owner(code, 0):
+                code = ''
+        except Exception:
+            pass
+    focus_parts = []
+    for label, key in (('模块', 'modules'), ('接口', 'interface_change'),
+                       ('已知问题', 'known_issues'), ('目标客户', 'target_customers')):
+        val = (meta.get(key) or '').strip()
+        if val and val not in ('无', '暂无', '-'):
+            focus_parts.append('%s：%s' % (label, val))
+    description_parts = []
+    if (meta.get('modules') or '').strip():
+        description_parts.append('模块：%s' % meta['modules'].strip())
+    if (meta.get('target_customers') or '').strip():
+        description_parts.append('目标客户：%s' % meta['target_customers'].strip())
+    if (meta.get('upgrade_path') or '').strip():
+        description_parts.append('升级方式：%s' % meta['upgrade_path'].strip())
+    return {
+        'software_version_code': code,
+        'product_manager': product_manager,
+        'test_manager': test_manager,
+        'owner': owner,
+        'test_start_date': (meta.get('test_date') or '').strip(),
+        'test_end_date': (meta.get('release_date') or '').strip(),
+        'plan_release_date': (meta.get('release_date') or '').strip(),
+        'description': '；'.join(description_parts),
+        'focus_points': '；'.join(focus_parts) or prev.get('focus_points', ''),
+        'basic_features': (meta.get('regression_scope') or '').strip() or prev.get('basic_features', ''),
+        'download_url': '',
+    }
+
+
 def _can_prepare_task(c):
     """准备阶段（建单后、接测前）：产品负责人、任务负责人、测试管理员都能维护转测材料。"""
     if not c or c.get('status') == 'archived':
@@ -414,8 +558,21 @@ def task_new():
     products = _products()
     product = (request.values.get('product') or '').strip()
     version = (request.values.get('version') or '').strip()
-    versions = _version_options(product)
+    # v17.8.20：产品未选时不把全公司版本堆进下拉，避免先选版本再选产品导致产品/版本串台。
+    versions = _version_options(product) if product else []
     preview = None
+    prefill = _version_task_prefill(product, version) if product and version else {}
+    form_keys = ('owner', 'test_start_date', 'test_end_date', 'plan_release_date', 'description',
+                 'software_version_code', 'product_manager', 'test_manager', 'download_url',
+                 'focus_points', 'basic_features', 'new_features', 'regression_defects',
+                 'extra_items', 'external_link', 'file_note')
+    effective = {}
+    explicit = {}
+    for key in form_keys:
+        raw = (request.values.get(key) or '').strip() if key in request.values else ''
+        explicit[key] = bool(raw)
+        # 自动预览的 GET 会把空字段一起带上；空值不能盖掉版本规划刚带出的默认值。
+        effective[key] = raw or (prefill.get(key) or '').strip()
     if product and version:
         try:
             import version_chain
@@ -444,6 +601,13 @@ def task_new():
             }
         except Exception as exc:
             flash('读取版本范围失败：%s' % exc, 'error')
+
+    # 版本快照拿到后再补一次默认值；首次从“未选版本”刷新过来时，顶部预填还是空的。
+    if product and version:
+        prefill = _version_task_prefill(product, version, (preview or {}).get('snap') or {})
+        for key in form_keys:
+            if not explicit.get(key):
+                effective[key] = (prefill.get(key) or '').strip()
 
     if request.method == 'POST':
         if product and not _is_product_owner_code(product):
@@ -501,12 +665,30 @@ def task_new():
                                (request.form.get('test_end_date') or '').strip(), D.now(), rid))
                         bundle = result.get('bundle') or {}
                         # 新增设计是「版本规划需求清单」勾选，不是自由文本；临时新增单独备注。
-                        code_list = [str(x).strip() for x in request.form.getlist('new_feature_codes')
-                                     if str(x).strip()]
+                        form_scope = (request.form.get('new_feature_scope') or '').strip()
+                        current_scope = '%s|%s' % (product, version)
+                        # 版本切换后旧勾选已经失效：按新版本默认全选；同版本内才尊重用户的取消勾选。
+                        if form_scope and form_scope != current_scope:
+                            code_list = []
+                            use_all_requirements = True
+                        elif form_scope:
+                            code_list = [str(x).strip() for x in request.form.getlist('new_feature_codes')
+                                         if str(x).strip()]
+                            use_all_requirements = False
+                        elif 'new_feature_present' in request.form:
+                            code_list = [str(x).strip() for x in request.form.getlist('new_feature_codes')
+                                         if str(x).strip()]
+                            use_all_requirements = False
+                        else:
+                            code_list = []
+                            use_all_requirements = True
                         req_rows = D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NULL'
                                        % D.t('qt_requirements'), (cid,))
                         by_code = {(r.get('code') or ''): r for r in req_rows}
-                        selected = [by_code[c] for c in code_list if c in by_code]
+                        if use_all_requirements:
+                            selected = list(by_code.values())
+                        else:
+                            selected = [by_code[c] for c in code_list if c in by_code]
                         selected_ids = [int(r['id']) for r in selected]
                         new_note = (request.form.get('new_features') or '').strip()
                         new_text = '\n'.join('- %s %s' % (r.get('code') or '', r.get('title') or '')
@@ -518,8 +700,10 @@ def task_new():
                             'download_url': (request.form.get('download_url') or '').strip(),
                             'product_manager': (request.form.get('product_manager') or '').strip()
                                                 or _task_recipient_owner(product),
-                            'test_manager': (request.form.get('test_manager') or '').strip()
-                                            or (request.form.get('owner') or '').strip(),
+                            # v17.8.20：接测人只有一个口径：第 1 段“测试负责人（接测人）”。
+                            # 转测单里的 test_manager 与它同步，避免截图里 guest_qa / ops 两处不一致。
+                            'test_manager': _display_user((request.form.get('owner') or '').strip())
+                                            or (request.form.get('test_manager') or '').strip(),
                             'new_features': new_text,
                             'new_feature_req_ids': json.dumps(selected_ids),
                             'new_feature_note': new_note,
@@ -566,16 +750,54 @@ def task_new():
     transfer_reqs = []
     for d in ((preview or {}).get('demands') or []):
         transfer_reqs.append({'id': 0, 'code': d.get('no') or '', 'title': d.get('title') or '',
-                              'module': d.get('module') or d.get('demand_type') or ''})
+                              'module': d.get('module') or d.get('demand_type') or '',
+                              'source': d.get('source') or '需求工单',
+                              'demand_no': d.get('no') or '',
+                              'change_scope': d.get('change_scope') or ''})
+    # 新建页和任务详情共用一套转测单字段：这里把版本规划/上一轮任务的可靠值作为默认值，
+    # 用户手填的值优先；GET 预览时也不会因为刷新被清空。
+    if preview and prefill:
+        try:
+            prefill = _version_task_prefill(product, version, preview.get('snap') or {})
+        except Exception:
+            pass
+    transfer = {
+        'software_version_code': effective.get('software_version_code') or '',
+        'download_url': effective.get('download_url') or '',
+        'product_manager': effective.get('product_manager') or '',
+        'test_manager': effective.get('test_manager') or '',
+        'focus_points': effective.get('focus_points') or '',
+        'basic_features': effective.get('basic_features') or '',
+        'new_feature_note': effective.get('new_features') or '',
+        'regression_note': effective.get('regression_defects') or '',
+    }
+    form_scope = (request.values.get('new_feature_scope') or '').strip()
+    current_scope = '%s|%s' % (product, version)
+    if form_scope and form_scope != current_scope:
+        # 产品/版本已切换，旧的勾选不能带到新版本范围；按新版本默认全选。
+        new_feature_codes = [x['code'] for x in transfer_reqs if x.get('code')]
+    elif form_scope or 'new_feature_codes' in request.values:
+        new_feature_codes = [str(x).strip() for x in request.values.getlist('new_feature_codes')
+                             if str(x).strip()]
+    else:
+        new_feature_codes = [x['code'] for x in transfer_reqs if x.get('code')]
     return render_template('qt_lean_task_new.html', **_ctx(
         page='tasks', products=products, product=product, version=version, versions=versions,
-        preview=preview, selected_existing=selected_existing, today=datetime.now().strftime('%Y-%m-%d'),
-        owner_value=((request.form.get('owner') or '') if request.method == 'POST' else ''),
+        preview=preview, selected_existing=selected_existing,
+        today=(effective.get('plan_release_date') or datetime.now().strftime('%Y-%m-%d')),
+        owner_value=effective.get('owner') or '',
+        test_start_value=effective.get('test_start_date') or '',
+        test_end_value=effective.get('test_end_date') or '',
+        plan_release_value=effective.get('plan_release_date') or '',
+        description_value=effective.get('description') or '',
         users=_platform_users(),
         can_create_task=_is_product_owner_code(product) if product else True,
-        transfer={}, camp={}, bundle=None, can_edit_transfer=True, extra_text='',
-        transfer_reqs=transfer_reqs, new_req_ids=[], dev_confirm={}, dev_directions=[],
-        dev_ready=False))
+        transfer=transfer, camp={}, bundle=None, can_edit_transfer=True,
+        extra_text=effective.get('extra_items') or '',
+        external_link_value=effective.get('external_link') or '',
+        file_note_value=effective.get('file_note') or '',
+        transfer_reqs=transfer_reqs, new_req_ids=[], new_feature_codes=new_feature_codes,
+        dev_confirm={}, dev_directions=[], dev_ready=False))
 
 
 def _upload_root():
