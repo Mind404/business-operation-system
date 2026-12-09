@@ -346,6 +346,9 @@
         <span>需求登记 → 需求确认人评审并指定方案制定人 → 方案制定人锁定方案并指定测试方案确认人 → 测试方案确认人编写/锁定测试用例 → 进入版本规划</span>
       </div>
       <form id="schemeForm" method="post" action="{{ url_for('demand_order.scheme', order_id=row['id']) }}"></form>
+
+      <div class="do-sec">
+        <div class="do-sec-head"><span class="do-sec-no">1</span><div><b>方案定义</b><span>怎么做、什么时候做完；等级和实现方案是后续排版本的前提</span></div></div>
         <div class="do-grid">
           <div class="do-field"><label class="do-label">方案等级</label>
             <select class="do-select" name="level" form="schemeForm" {{ 'disabled' if not can_scheme_edit }}>
@@ -356,10 +359,16 @@
             <div class="do-readonly" style="background:#f8fafc">{{ row['scheme_output_date'] or (scheme['scheme_output_date'] if scheme else '') or '未指定' }}</div>
           </div>
           <div class="do-field"><label class="do-label">计划开发完成</label><input class="do-input" type="date" name="dev_done_date" form="schemeForm" value="{{ scheme['dev_done_date'] if scheme else '' }}" {{ 'disabled' if not can_scheme_edit }}></div>
-          <div class="do-field do-span3"><label class="do-label">实现方案 *（锁定前必填）</label><textarea class="do-textarea" name="dev_plan" form="schemeForm" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['dev_plan'] if scheme else '' }}</textarea>
+          <div class="do-field do-span3"><label class="do-label">实现方案 <em class="do-req">*</em><span class="do-hint">锁定前必填</span></label><textarea class="do-textarea" name="dev_plan" form="schemeForm" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['dev_plan'] if scheme else '' }}</textarea>
             {{ scheme_attachment('dev_plan', '实现方案', scheme_files.get('dev_plan', []), row['id'], can_scheme_edit, '可上传：方案文档、流程图、接口说明；只填上方文本也可以。') }}</div>
           <div class="do-field do-span3"><label class="do-label">变更范围</label><textarea class="do-textarea" name="change_scope" form="schemeForm" style="min-height:64px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['change_scope'] if scheme else '' }}</textarea></div>
-          <div class="do-field"><label class="do-label">测试方案确认人 *（锁定方案时必选）</label>
+        </div>
+      </div>
+
+      <div class="do-sec">
+        <div class="do-sec-head"><span class="do-sec-no">2</span><div><b>测试方案交接</b><span>锁定方案时必须指定确认人；三个确认人都确认后才能接测</span></div></div>
+        <div class="do-grid">
+          <div class="do-field"><label class="do-label">测试方案确认人 <em class="do-req">*</em><span class="do-hint">锁定方案时必选</span></label>
             <select class="do-select" name="test_plan_owner" form="schemeForm" {{ 'disabled' if not can_scheme_edit }}>
               <option value="">请选择测试方案确认人</option>
               {% for u in users %}<option value="{{ u['username'] }}" {{ 'selected' if (scheme and scheme['test_plan_owner']==u['username']) or (not scheme and row['test_plan_owner']==u['username']) }}>{{ u['display_name'] or u['username'] }}</option>{% endfor %}
@@ -368,13 +377,20 @@
           </div>
           <div class="do-field"><label class="do-label">测试方案参与人</label><input class="do-input" name="test_plan_participants" form="schemeForm" value="{{ scheme['test_plan_participants'] if scheme else (row['test_plan_participants'] or '') }}" placeholder="多人用逗号分隔" {{ 'disabled' if not can_scheme_edit }}></div>
           <div class="do-field"><label class="do-label">测试方案输出时间</label><input class="do-input" type="date" name="test_plan_output_date" form="schemeForm" value="{{ scheme['test_plan_output_date'] if scheme else (row['test_plan_output_date'] or '') }}" {{ 'disabled' if not can_scheme_edit }}></div>
-          <div class="do-field do-span3"><label class="do-label">验收标准 *（需求人逐条确认，锁定前必填）</label><textarea class="do-textarea" name="acceptance" form="schemeForm" style="min-height:96px" {{ 'disabled' if not can_scheme_edit }}>{{ row['acceptance'] or '' }}</textarea></div>
-          <div class="do-field"><label class="do-label">开发自测点 *（一行一条，附件可选）</label><textarea class="do-textarea" name="self_test_points" form="schemeForm" style="min-height:140px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['self_test_points'] if scheme else '' }}</textarea>
+        </div>
+      </div>
+
+      <div class="do-sec">
+        <div class="do-sec-head"><span class="do-sec-no">3</span><div><b>验收与自测</b><span>验收标准要能逐条判断；自测点一行一条，后续转测直接引用</span></div></div>
+        <div class="do-grid">
+          <div class="do-field do-span3"><label class="do-label">验收标准 <em class="do-req">*</em><span class="do-hint">需求人逐条确认，锁定前必填</span></label><textarea class="do-textarea" name="acceptance" form="schemeForm" style="min-height:96px" {{ 'disabled' if not can_scheme_edit }}>{{ row['acceptance'] or '' }}</textarea></div>
+          <div class="do-field"><label class="do-label">开发自测点 <em class="do-req">*</em><span class="do-hint">一行一条，附件可选</span></label><textarea class="do-textarea" name="self_test_points" form="schemeForm" style="min-height:140px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['self_test_points'] if scheme else '' }}</textarea>
             {{ scheme_attachment('self_test_points', '开发自测点', scheme_files.get('self_test_points', []), row['id'], can_scheme_edit, '可上传：自测清单、自测截图、运行日志；只填上方文本也可以。') }}</div>
           <div class="do-field do-span2"><label class="do-label">测试要点摘要（可选，详细用例在「测试方案」页）</label><textarea class="do-textarea" name="qa_test_points" form="schemeForm" style="min-height:140px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['qa_test_points'] if scheme else '' }}</textarea>
             {{ scheme_attachment('qa_test_points', '测试要点', scheme_files.get('qa_test_points', []), row['id'], can_scheme_edit, '可上传：测试用例、验收脚本、测试数据说明；详细用例请在「测试方案」页录入，部门测试会直接引用。') }}</div>
           <div class="do-field do-span2"><label class="do-label">备注</label><input class="do-input" name="note" form="schemeForm" value="{{ scheme['note'] if scheme else '' }}" {{ 'disabled' if not can_scheme_edit }}></div>
         </div>
+      </div>
         {% if can_scheme_edit %}
         <div class="do-actions">
           <button class="do-btn" type="submit" form="schemeForm">保存方案</button>
@@ -826,7 +842,7 @@
     </div>
 
     <div class="do-card">
-      <h2>原始时间线</h2>
+      <h2>原始时间线 <a class="do-btn" style="margin-left:auto;padding:5px 11px;font-size:12.5px" href="{{ url_for('demand_order.timeline_html', order_id=row['id']) }}" target="_blank" rel="noopener">导出流转记录 HTML</a></h2>
       <ul class="do-tl">
         {% for t in timeline %}
         <li><span class="dot"></span><b>{{ t['action'] }}</b><span>{{ t['created_at'] }} · {{ t['operator'] }}</span>

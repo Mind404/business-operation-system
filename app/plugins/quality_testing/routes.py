@@ -2743,6 +2743,8 @@ def bug_bulk():
 def bug_export():
     cid = request.args.get('campaign') or ''
     status = request.args.get('status') or ''
+    rid = request.args.get('round') or ''
+    q = (request.args.get('q') or '').strip()
     sql = ('SELECT d.*, c.name AS campaign_name, cs.code AS case_code, cs.title AS case_title, '
            'rd.version_no, qr.code AS req_code, qr.title AS req_title, qp.code AS point_code, qp.title AS point_title FROM %s d '
            'LEFT JOIN %s c ON c.id=d.campaign_id LEFT JOIN %s cs ON cs.id=d.case_id '
@@ -2757,15 +2759,29 @@ def bug_export():
     if status:
         sql += ' AND d.status=?'
         args.append(status)
+    if rid:
+        sql += ' AND d.round_id=?'
+        args.append(rid)
+    if q:
+        sql += ' AND (d.description LIKE ? OR d.bug_no LIKE ? OR qr.code LIKE ? OR cs.code LIKE ?)'
+        args += ['%%%s%%' % q] * 4
     rows = D.q(sql + ' ORDER BY d.id DESC', args)
-    data = _excel().build_sheet(['平台编号', '缺陷编号', '任务', '版本', '用例', '关联需求', '关联测试点', '缺陷描述', '禅道链接', '状态', '登记人', '登记时间', '更新时间'],
-                         [[_defect_no(d), d.get('bug_no') or '', d['campaign_name'] or '', d['version_no'] or '',
-                           ((d['case_code'] + ' ' if d['case_code'] else '') + (d['case_title'] or '')).strip(),
-                           ((d['req_code'] + ' ' if d['req_code'] else '') + (d['req_title'] or '')).strip(),
-                           ((d['point_code'] + ' ' if d['point_code'] else '') + (d['point_title'] or '')).strip(),
-                           d['description'],
-                           d['zentao_url'] or '', d['status'], d['created_by'], d['created_at'], d['updated_at']]
-                          for d in rows], '缺陷')
+    data = _excel().build_sheet(
+        ['平台编号', '缺陷编号', '缺陷描述', '严重程度', '优先级', '缺陷类型', '状态', '处理人',
+         '任务', '版本', '轮次', '关联需求', '关联测试点', '关联用例', '复现步骤',
+         '预期结果', '实际结果', '解决说明', '禅道链接', '环境', '重开次数', '登记人', '登记时间', '更新时间'],
+        [[_defect_no(d), d.get('bug_no') or '', d['description'] or '', d.get('severity') or '',
+          d.get('priority') or '', d.get('defect_type') or '', d.get('status') or '',
+          _display_user(d.get('assignee') or ''),
+          d['campaign_name'] or '', d.get('found_version') or d.get('version_no') or '',
+          d.get('round_name') or '',
+          ((d['req_code'] + ' ' if d['req_code'] else '') + (d['req_title'] or '')).strip(),
+          ((d['point_code'] + ' ' if d['point_code'] else '') + (d['point_title'] or '')).strip(),
+          ((d['case_code'] + ' ' if d['case_code'] else '') + (d['case_title'] or '')).strip(),
+          d.get('reproduce_steps') or '', d.get('expected_result') or '', d.get('actual_result') or '',
+          d.get('resolution') or '', d['zentao_url'] or '', d.get('environment') or '',
+          d.get('reopen_count') or 0, _display_user(d['created_by']), d['created_at'], d['updated_at']]
+         for d in rows], '缺陷')
     return send_file(io.BytesIO(data), as_attachment=True, download_name='缺陷导出.xlsx',
                      mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 

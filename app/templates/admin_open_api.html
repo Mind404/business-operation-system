@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}数据开放接口 · 业务运转系统{% endblock %}
+{% block page_title %}数据开放接口{% endblock %}
+{% block content %}
+<style>
+  .oa-wrap { max-width: 1180px; }
+  .oa-head { margin-bottom: 18px; }
+  .oa-head h1 { font-size: 24px; margin: 0 0 6px; letter-spacing: -.2px; }
+  .oa-head p { margin: 0; color: #5d6d84; font-size: 13.5px; line-height: 1.7; }
+  .oa-card { background: #fff; border: 1px solid #e3eaf5; border-radius: 14px; padding: 20px 22px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(20,40,80,.05); }
+  .oa-card h2 { font-size: 17px; margin: 0 0 4px; display: flex; align-items: center; gap: 8px; }
+  .oa-card .sub { color: #5d6d84; font-size: 12.5px; margin: 0 0 14px; }
+  .oa-key { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: #f7faff; border: 1px dashed #cfe0ff; border-radius: 10px; padding: 12px 14px; }
+  .oa-key code { font-size: 13px; color: #17335c; word-break: break-all; background: #fff; border: 1px solid #e3eaf5; border-radius: 7px; padding: 7px 10px; }
+  .oa-btn { display: inline-flex; align-items: center; height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid #cfdcf0; background: #fff; color: #2455d6; font-size: 13px; cursor: pointer; text-decoration: none; }
+  .oa-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  .oa-table th { background: #f7faff; color: #43536b; text-align: left; padding: 10px 12px; border-bottom: 1px solid #e3eaf5; font-weight: 700; }
+  .oa-table td { padding: 10px 12px; border-bottom: 1px solid #eef3f9; vertical-align: top; }
+  .oa-table td code { background: #f5f8fe; border-radius: 5px; padding: 2px 6px; font-size: 12.5px; }
+  .oa-tip { background: #fff9ea; border: 1px solid #f2d08a; color: #7a5410; border-radius: 10px; padding: 10px 13px; font-size: 12.5px; line-height: 1.7; margin-top: 12px; }
+  .oa-pre { background: #0f1b2d; color: #dbe7ff; border-radius: 10px; padding: 12px 14px; font-size: 12.5px; line-height: 1.7; overflow-x: auto; white-space: pre-wrap; }
+</style>
+<div class="oa-wrap">
+  <div class="oa-head">
+    <h1>数据开放接口</h1>
+    <p>给内部 AI 分析、报表与脚本提供只读数据出口。五个业务插件的数据统一成扁平 JSON，不需要理解各插件的内部表结构。接口只读，不提供写入。</p>
+  </div>
+
+  <div class="oa-card">
+    <h2>访问凭证</h2>
+    <p class="sub">浏览器里已登录可直接调用；脚本或 AI 工具用请求头携带 Key。Key 只在本机文件里，重置后旧 Key 立即失效。</p>
+    <div class="oa-key">
+      <span style="font-size:13px;color:#5d6d84">当前 Key</span>
+      <code id="oaKey">{{ key }}</code>
+      <button class="oa-btn" type="button" onclick="oaCopy()">复制</button>
+      <form method="post" action="{{ url_for('admin_open_api_regenerate') }}" onsubmit="return confirm('重置后旧 Key 立即失效，确认？')" style="display:inline">
+        <button class="oa-btn" type="submit" style="color:#b42318;border-color:#f3c9c9">重置 Key</button>
+      </form>
+    </div>
+    <div class="oa-tip">Key 等同于数据读取权限，只发给需要做分析的人或工具；不要贴到公开群、文档或代码仓库。换人时点“重置 Key”。</div>
+  </div>
+
+  <div class="oa-card">
+    <h2>接口清单</h2>
+    <p class="sub">统一参数：limit（1–2000，默认 200）、offset、q、product、status、version、owner、since（YYYY-MM-DD）。返回统一信封：dataset / generated_at / limit / offset / total / count / items。</p>
+    <table class="oa-table">
+      <thead><tr><th style="width:150px">数据集</th><th>地址</th><th style="width:290px">可用筛选</th></tr></thead>
+      <tbody>
+      {% for name, path, filters in datasets %}
+        <tr><td><b>{{ name }}</b></td><td><code>{{ path }}</code></td><td>{{ filters }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p class="sub" style="margin-top:12px">自检两个入口：<code>/api/open/v1/health</code> 看服务与数据集清单，<code>/api/open/v1/meta</code> 看字段字典与参数约定。</p>
+  </div>
+
+  <div class="oa-card">
+    <h2>调用示例</h2>
+    <p class="sub">把 Key 放到请求头，AI 工具（Coze、Dify、Python 脚本）都能直接读。</p>
+    <div class="oa-pre">curl -H "X-API-Key: {{ mask }}" \
+  "{{ host }}/api/open/v1/demand_orders?status=待评审&limit=50"
+
+curl -H "Authorization: Bearer {{ mask }}" \
+  "{{ host }}/api/open/v1/defects?product=NB2&since=2026-12-01"
+
+# 单条需求的完整流转：流程档案 + 原始时间线
+curl -H "X-API-Key: {{ mask }}" \
+  "{{ host }}/api/open/v1/demand_orders/1/timeline"</div>
+    <div class="oa-tip">示例里是打码后的 Key，实际调用请复制上方完整 Key。中文参数建议由 HTTP 客户端自动编码，不要手工拼到 URL 里。</div>
+  </div>
+</div>
+<script>
+function oaCopy() {
+  var text = document.getElementById('oaKey').textContent.trim();
+  if (navigator.clipboard) { navigator.clipboard.writeText(text).then(function(){ alert('已复制 Key'); }); }
+  else { var r = document.createRange(); r.selectNode(document.getElementById('oaKey')); window.getSelection().removeAllRanges(); window.getSelection().addRange(r); document.execCommand('copy'); alert('已复制 Key'); }
+}
+</script>
+{% endblock %}

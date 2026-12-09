@@ -15,7 +15,7 @@
         <a class="{{ 'on' if view != 'plan' }}" href="{{ url_for('demand_order.index', view='stage', queue=queue, q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}">业务阶段</a>
         <a class="{{ 'on' if view == 'plan' }}" href="{{ url_for('demand_order.index', view='plan', q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}">规划视角</a>
       </div>
-      <a class="do-btn ghost" href="{{ url_for('demand_order.export_csv') }}">导出 CSV</a>
+      <a class="do-btn ghost" href="{{ url_for('demand_order.export_xlsx', q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}" title="导出当前筛选的全部需求，含状态、版本、负责人与正文">导出 Excel</a>
       <a class="do-btn primary" href="{{ url_for('demand_order.new') }}">＋ 登记需求</a>
     </div>
   </div>

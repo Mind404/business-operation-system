@@ -20,7 +20,8 @@ from datetime import date, datetime, timedelta
 from urllib.parse import parse_qs, unquote, urlsplit, urlunparse
 
 from flask import (Response, abort, flash, g, has_request_context, redirect,
-                   render_template, request, send_from_directory, session, url_for)
+                   render_template, request, send_file, send_from_directory, session, url_for)
+from markupsafe import escape as html_escape
 
 
 def _request_cache():
@@ -4019,6 +4020,231 @@ def transfer_confirm(order_id):
 
 
 # ---------------------------------------------------------------- 我的 / 导出
+def _export_query():
+    """导出用的筛选：与列表的字段筛选一致（q/产品/优先级/版本/负责人/状态）。
+    队列与状态视图是页面内的待办口径，导出按“当前字段筛选的全部数据”取，
+    避免导出结果与截图条数对不上时无法解释。"""
+    q = (request.args.get('q') or '').strip()
+    product = (request.args.get('product') or '').strip()
+    priority = (request.args.get('priority') or '').strip()
+    version = (request.args.get('version') or '').strip()
+    owner = (request.args.get('owner') or '').strip()
+    status = (request.args.get('status') or '').strip()
+    where, args = [], []
+    if q:
+        where.append('(title LIKE ? OR no LIKE ? OR customer_name LIKE ? OR description LIKE ?)')
+        args.extend(['%%%s%%' % q] * 4)
+    if product:
+        where.append('product_code=?')
+        args.append(product)
+    if priority:
+        where.append('priority=?')
+        args.append(priority)
+    if version:
+        where.append('version_no=?')
+        args.append(version)
+    if owner:
+        where.append('owner=?')
+        args.append(owner)
+    if status:
+        where.append('status=?')
+        args.append(status)
+    sql = 'SELECT * FROM %s' % _t(L_ORDERS)
+    if where:
+        sql += ' WHERE ' + ' AND '.join(where)
+    sql += ' ORDER BY id DESC'
+    return get_db().execute(sql, args).fetchall()
+
+
+def _export_rows(rows):
+    names = {p['code']: p['name'] for p in _product_options(active_only=False)}
+    out = []
+    for r in rows:
+        c = _demand_table_view(r, names)
+        prod = c['product_name']
+        if r['product_code'] and prod != r['product_code']:
+            prod = '%s（%s）' % (prod, r['product_code'])
+        out.append([
+            r['no'] or '待编号', r['title'] or '', prod, r['priority'] or '',
+            r['demand_type'] or '', r['source'] or '', r['customer_name'] or '',
+            c['contact_name'] if c['contact_name'] != '—' else '',
+            STATUS_LABELS.get(r['status'] or '', r['status'] or ''),
+            c['adopted_label'], c['response_main'] + ('（%s）' % c['response_sub'] if c['response_sub'] else ''),
+            c['closed_label'],
+            r['version_no'] or '', r['level'] or '',
+            _display_name(r['owner'] or ''), _display_name(r['scheme_owner'] or ''),
+            _display_name(r['test_plan_owner'] or ''),
+            r['expected_date'] or '', r['complete_date'] or '',
+            (r['description'] or '').replace('\r', ''), (r['acceptance'] or '').replace('\r', ''),
+            (r['remark'] or '').replace('\r', '') if 'remark' in r.keys() else '',
+            r['created_at'] or '', r['updated_at'] or '',
+        ])
+    return out
+
+
+EXPORT_HEADERS = ['工单号', '需求标题', '产品', '优先级', '需求类型', '需求来源', '需求单位/客户',
+                  '联络人', '业务状态', '是否采纳', '版本响应', '是否闭环', '版本号', '方案等级',
+                  '需求负责人', '方案负责人', '测试方案确认人', '期望完成', '计划完成',
+                  '需求描述', '验收标准', '备注', '创建时间', '更新时间']
+
+
+def _xlsx_bytes(headers, rows, sheet_name, widths=None):
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+    wb = Workbook()
+    ws = wb.active
+    ws.title = sheet_name[:31]
+    head_fill = PatternFill('solid', fgColor='EAF0FA')
+    for i, h in enumerate(headers, 1):
+        cell = ws.cell(row=1, column=i, value=h)
+        cell.font = Font(name='微软雅黑', size=10, bold=True, color='1F3355')
+        cell.fill = head_fill
+        cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+    for r in rows:
+        ws.append([('' if v is None else v) for v in r])
+    for row in ws.iter_rows(min_row=2):
+        for cell in row:
+            cell.font = Font(name='微软雅黑', size=10)
+            cell.alignment = Alignment(vertical='top', wrap_text=True)
+    ws.freeze_panes = 'A2'
+    ws.auto_filter.ref = 'A1:%s%d' % (get_column_letter(len(headers)), max(1, len(rows) + 1))
+    widths = widths or []
+    for i in range(1, len(headers) + 1):
+        w = widths[i - 1] if i - 1 < len(widths) else 16
+        ws.column_dimensions[get_column_letter(i)].width = w
+    ws.row_dimensions[1].height = 30
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+@blueprint.route('/export.xlsx')
+def export_xlsx():
+    _ensure_tables()
+    rows = [r for r in _export_query() if _can_view(r)]
+    data = _xlsx_bytes(EXPORT_HEADERS, _export_rows(rows), '需求工单',
+                      widths=[16, 34, 18, 8, 10, 14, 18, 12, 12, 9, 26, 9, 12, 9, 11, 11, 13, 12, 12, 46, 40, 28, 19, 19])
+    name = '需求工单_%s.xlsx' % datetime.now().strftime('%Y%m%d_%H%M')
+    return send_file(io.BytesIO(data), as_attachment=True, download_name=name,
+                     mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+
+@blueprint.route('/<int:order_id>/timeline.html')
+def timeline_html(order_id):
+    """单条需求的流转记录导出：流程档案 + 原始时间线，独立 HTML，可直接发人。"""
+    _ensure_tables()
+    row = _get(order_id)
+    if not row:
+        abort(404)
+    if not _can_view(row):
+        abort(403)
+    steps = _step_records(order_id)
+    timeline = _timeline(order_id)
+    esc = html_escape
+    pname = {p['code']: p['name'] for p in _product_options(active_only=False)}.get(row['product_code'] or '', '')
+    title = '%s %s' % (row['no'] or ('#' + str(row['id'])), row['title'] or '')
+
+    def kv(label, value):
+        return '<div class="kv"><span>%s</span><b>%s</b></div>' % (esc(label), esc(value or '—'))
+
+    parts = []
+    parts.append('<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">')
+    parts.append('<title>%s · 流转记录</title>' % esc(title))
+    parts.append('''<style>
+body{margin:0;background:#f4f7fb;color:#172033;font:15px/1.65 "微软雅黑","Microsoft YaHei",sans-serif}
+.page{max-width:1000px;margin:0 auto;padding:28px 24px 48px}
+.head{background:#fff;border:1px solid #e3eaf5;border-radius:14px;padding:22px 26px;margin-bottom:16px}
+.head .no{font-size:13px;color:#2455d6;font-weight:700;letter-spacing:.4px}
+.head h1{margin:6px 0 4px;font-size:24px;line-height:1.35}
+.head p{margin:0;color:#5d6d84;font-size:13.5px}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px 20px;margin-top:18px;padding-top:18px;border-top:1px dashed #e3eaf5}
+.kv span{display:block;font-size:12px;color:#5d6d84}
+.kv b{display:block;font-size:14.5px;margin-top:3px;word-break:break-word}
+.card{background:#fff;border:1px solid #e3eaf5;border-radius:14px;padding:20px 24px;margin-bottom:16px}
+.card h2{margin:0 0 4px;font-size:17px;display:flex;align-items:center;gap:8px}
+.card h2 .idx{width:24px;height:24px;border-radius:8px;background:#eef3ff;color:#2455d6;font-size:12px;display:inline-flex;align-items:center;justify-content:center}
+.card .sub{margin:0 0 14px;color:#5d6d84;font-size:12.5px}
+.step{border:1px solid #e8eef7;border-radius:11px;padding:14px 16px;margin-bottom:12px;background:#fbfdff}
+.step .t{display:flex;justify-content:space-between;gap:12px;font-weight:700}
+.step .t small{font-weight:400;color:#5d6d84}
+.step .meta{color:#5d6d84;font-size:12.5px;margin-top:3px}
+.step table{width:100%;border-collapse:collapse;margin-top:10px;font-size:13.5px}
+.step th,.step td{border:1px solid #e6edf7;padding:7px 9px;text-align:left;vertical-align:top}
+.step th{background:#f6f9fe;color:#43536b;width:130px}
+.step .log{margin-top:10px;background:#fff;border:1px dashed #dbe4f0;border-radius:9px;padding:9px 12px;font-size:13px}
+.tl{list-style:none;margin:0;padding:0}
+.tl li{border-left:2px solid #cfe0ff;padding:0 0 14px 16px;position:relative}
+.tl li:before{content:"";position:absolute;left:-6px;top:4px;width:8px;height:8px;border-radius:50%;background:#2455d6}
+.tl b{font-size:14px}
+.tl span{color:#5d6d84;font-size:12.5px;margin-left:8px}
+.tl p{margin:4px 0 0;color:#43536b;font-size:13px;white-space:pre-wrap}
+.empty{color:#7b8aa0;padding:18px;text-align:center;font-size:14px}
+.foot{color:#7b8aa0;font-size:12px;text-align:center;margin-top:8px}
+@media print{body{background:#fff}.card,.head{box-shadow:none;break-inside:avoid}.page{padding:0}}
+</style></head><body><div class="page">''')
+    parts.append('<div class="head"><span class="no">%s</span><h1>%s</h1><p>%s · 需求流转记录 · 导出时间 %s</p><div class="grid">' % (
+        esc(row['no'] or ('#' + str(row['id']))), esc(row['title'] or ''),
+        esc(STATUS_LABELS.get(row['status'] or '', row['status'] or '')), esc(datetime.now().strftime('%Y-%m-%d %H:%M'))))
+    parts.append(kv('产品', pname or row['product_code'] or '—'))
+    parts.append(kv('优先级', row['priority'] or '—'))
+    parts.append(kv('需求单位', row['customer_name'] or '—'))
+    parts.append(kv('需求负责人', _display_name(row['owner'] or '')))
+    parts.append(kv('需求确认人', _display_name(row['confirmer'] or '')))
+    parts.append(kv('期望完成', row['expected_date'] or '—'))
+    parts.append(kv('版本号', row['version_no'] or '—'))
+    parts.append(kv('方案等级', row['level'] or '未定'))
+    parts.append('</div></div>')
+
+    parts.append('<div class="card"><h2><span class="idx">1</span>需求内容</h2><p class="sub">登记时的原始描述与验收标准，后续方案与用例以此为准。</p>')
+    parts.append('<div class="kv"><span>需求描述</span><b style="white-space:pre-wrap">%s</b></div>' % esc(row['description'] or '—'))
+    parts.append('<div class="kv" style="margin-top:12px"><span>验收标准</span><b style="white-space:pre-wrap">%s</b></div>' % esc(row['acceptance'] or '—'))
+    parts.append('</div>')
+
+    parts.append('<div class="card"><h2><span class="idx">2</span>流程档案</h2><p class="sub">按节点顺序记录谁提交、谁审批、提交了什么。</p>')
+    if not steps:
+        parts.append('<div class="empty">还没有流程档案。</div>')
+    for i, s in enumerate(steps, 1):
+        parts.append('<div class="step"><div class="t"><span>%d. %s</span><small>%s · %s</small></div>' % (
+            i, esc(s.get('step_name') or s.get('action') or '流程节点'),
+            esc(s.get('status_label') or s.get('approval_status') or ''), esc(s.get('completed_at') or s.get('created_at') or '')))
+        meta = []
+        if s.get('submitter'):
+            meta.append('提交人：' + _display_name(s['submitter']))
+        if s.get('approver_names'):
+            meta.append('审批人：' + '、'.join([x for x in s['approver_names'] if x]))
+        if s.get('mode_label'):
+            meta.append(s['mode_label'])
+        if meta:
+            parts.append('<div class="meta">%s</div>' % esc(' · '.join(meta)))
+        if s.get('payload'):
+            parts.append('<table>')
+            for k, v in s['payload'].items():
+                parts.append('<tr><th>%s</th><td>%s</td></tr>' % (esc(STEP_PAYLOAD_LABELS.get(k, k)),
+                                                                    esc(v if v not in (None, '') else '—')))
+            parts.append('</table>')
+        if s.get('decision_note'):
+            parts.append('<div class="log">审批意见：%s</div>' % esc(s['decision_note']))
+        for a in s.get('approval_log') or []:
+            parts.append('<div class="log"><b>%s</b> · %s · %s<br>%s</div>' % (
+                esc(a.get('assignee') or ''), esc(a.get('decision') or ''), esc(a.get('at') or ''),
+                esc(a.get('comment') or '未填写意见')))
+        parts.append('</div>')
+    parts.append('</div>')
+
+    parts.append('<div class="card"><h2><span class="idx">3</span>原始时间线</h2><p class="sub">系统落库的每一次动作，按时间倒序。</p><ul class="tl">')
+    if not timeline:
+        parts.append('<div class="empty">还没有记录。</div>')
+    for t in timeline:
+        parts.append('<li><b>%s</b><span>%s · %s</span>%s</li>' % (
+            esc(t['action'] or ''), esc(t['created_at'] or ''), esc(_display_name(t['operator'] or '')),
+            ('<p>%s</p>' % esc(t['detail'])) if t['detail'] else ''))
+    parts.append('</ul></div>')
+    parts.append('<div class="foot">业务高效运转系统 · 需求工单流转记录 · %s</div></div></body></html>' % esc(title))
+    return Response(''.join(parts), mimetype='text/html; charset=utf-8',
+                    headers={'Content-Disposition': "inline; filename=timeline_%d.html" % order_id})
+
+
 @blueprint.route('/my')
 def my():
     return redirect(url_for('demand_order.index', queue='submitted'))

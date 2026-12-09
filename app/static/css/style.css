@@ -1634,3 +1634,21 @@ small, .text-sm { font-size: 12.5px; }
 .data-table td { color: #24344d; }
 .data-table th { color: #43536b !important; font-weight: 700 !important; }
 .panel { box-shadow: 0 1px 3px rgba(20, 40, 80, .05); }
+
+/* ===== v17.8.23.0 表单与卡片层级（长表单降负担） =====
+   只调字重、颜色、分隔与间距，不改布局；目标是“一眼看到标签、输入和分区标题”。 */
+.page-header h2 { font-weight: 800; color: #0f1b2d; }
+.panel-header { border-bottom: 1px solid #edf2f8; }
+.panel-header h3 { font-weight: 700; letter-spacing: -.1px; }
+.form-group label { font-weight: 700; color: #31435c; letter-spacing: .1px; }
+.form-group label .req, .req { color: #c2410c; font-weight: 800; }
+.form-group input[type="text"],
+.form-group input[type="number"],
+.form-group input[type="date"],
+.form-group input[type="password"],
+.form-group input[type="email"],
+.form-group select,
+.form-group textarea { background: #fff; border-color: #ccd9e8; }
+.form-group input::placeholder, .form-group textarea::placeholder { color: #9aa8bb; }
+.data-table th { background: #f5f9ff; color: #33465f; }
+.data-table td { color: #24344d; }

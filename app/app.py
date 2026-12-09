@@ -260,6 +260,10 @@ plugin_system.register_plugin_guard(app)
 from workflow_routes import workflow_bp
 app.register_blueprint(workflow_bp)
 
+# v17.8.23.0：五个业务插件的只读数据开放接口（AI 分析/报表读取）
+from open_api import bp as open_api_bp
+app.register_blueprint(open_api_bp)
+
 # ============================================================
 # 用户认证
 # ============================================================
@@ -563,6 +567,9 @@ def require_login():
     ep = request.endpoint or ''
     # v16.0.0.0：审批引擎的服务端接口用插件令牌鉴权，不依赖浏览器会话
     if ep == 'workflow.plugin_events' or request.path.startswith('/workflow/api/gate/'):
+        return None
+    # v17.8.23.0：开放接口走 API Key 或会话自校验，不能把机器调用重定向到登录页
+    if request.path.startswith('/api/open/v1/'):
         return None
     if ep in ('login', 'static', 'healthz') or ep.endswith('.static'):
         return None
@@ -1105,6 +1112,42 @@ def admin_plugins():
                            role_permissions=ROLE_PERMISSIONS, pending_restart=pending,
                            integrity_warnings=integrity_warnings, integrity_infos=integrity_infos,
                            open_status=open_status)
+
+@app.route('/admin/open-api')
+def admin_open_api():
+    if not _require_admin():
+        flash('无权限访问数据开放接口', 'error')
+        return redirect(url_for('index'))
+    import open_api as _oa
+    key = _oa.api_key()
+    mask = key[:10] + '…' + key[-4:] if len(key) > 16 else key
+    host = request.host_url.rstrip('/')
+    datasets = [
+        ('需求工单', '/api/open/v1/demand_orders', 'q, product, status, version, owner, since'),
+        ('需求流转记录', '/api/open/v1/demand_orders/<id>/timeline', '按需求 id 取流程档案与时间线'),
+        ('测试任务', '/api/open/v1/test_campaigns', 'q, product, status'),
+        ('测试轮次', '/api/open/v1/test_rounds', 'campaign'),
+        ('测试用例', '/api/open/v1/test_cases', 'q, campaign'),
+        ('缺陷', '/api/open/v1/defects', 'q, product, status, version, since'),
+        ('版本规划', '/api/open/v1/versions', 'q, product, status'),
+        ('WBS 项目', '/api/open/v1/wbs_projects', 'q, product, status'),
+        ('WBS 任务', '/api/open/v1/wbs_tasks', 'q, project, status, owner'),
+        ('共享信息列表', '/api/open/v1/sheets', '分页列出共享表格'),
+        ('共享信息内容', '/api/open/v1/sheets/<id>', 'cellData 拍平成表头+行'),
+    ]
+    return render_template('admin_open_api.html', key=key, mask=mask, host=host, datasets=datasets)
+
+
+@app.route('/admin/open-api/regenerate', methods=['POST'])
+def admin_open_api_regenerate():
+    if not _require_admin():
+        flash('无权限操作数据开放接口', 'error')
+        return redirect(url_for('index'))
+    import open_api as _oa
+    _oa.regenerate_key()
+    flash('已生成新的 API Key，旧 Key 立即失效；用到旧 Key 的脚本需要同步更新。', 'success')
+    return redirect(url_for('admin_open_api'))
+
 
 @app.route('/admin/db-cleanup')
 def admin_db_cleanup():

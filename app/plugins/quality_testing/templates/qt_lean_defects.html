@@ -29,6 +29,9 @@
 <div class="qt-wrap">
   <div class="qt-head">
     <div><h1>缺陷</h1><p>跨轮次跟进：待修复 → 修复中 → 待验证 → 已关闭；未通过可重新打开。</p></div>
+    <div class="qt-head-actions">
+      <a class="qt-btn" href="{{ url_for('quality_testing.bug_export', q=keyword, status=status) }}" title="导出当前筛选的缺陷，含严重程度、处理人、复现步骤与解决说明">导出 Excel</a>
+    </div>
   </div>
   <div class="qt-card">
     <form method="get" class="qt-inline" style="margin-bottom:12px">
