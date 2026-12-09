@@ -349,6 +349,26 @@ def _task_recipient_owner(product_code, fallback=''):
         return fallback
 
 
+def _can_prepare_task(c):
+    """准备阶段（建单后、接测前）：产品负责人、任务负责人、测试管理员都能维护转测材料。"""
+    if not c or c.get('status') == 'archived':
+        return False
+    return bool(D.can_edit(c) or _is_product_owner_code(c.get('product_code')))
+
+
+def _is_product_owner_code(product_code):
+    """产品负责人才能发起该产品的测试任务；管理员兜底。"""
+    if D.is_admin():
+        return True
+    try:
+        con = get_plugin_db('version_plan')
+        row = con.execute('SELECT owner FROM version_plan_products WHERE code=?', (product_code or '',)).fetchone()
+        owner = (row['owner'] if row else '').strip()
+        return owner in (D.me(), D.my_name())
+    except Exception:
+        return False
+
+
 def _save_bundle_files(cid, rid, bundle, files, note=''):
     """把新建任务时选择的被测文件写入当前有效转测包。"""
     if not bundle or not files:
@@ -426,6 +446,9 @@ def task_new():
             flash('读取版本范围失败：%s' % exc, 'error')
 
     if request.method == 'POST':
+        if product and not _is_product_owner_code(product):
+            flash('只有产品「%s」的产品负责人可以发起测试任务；测试人员请在任务内接测，不新建任务。' % product, 'error')
+            return redirect(url_for('quality_testing.tasks'))
         version_status = ''
         if product and version:
             try:
@@ -443,6 +466,17 @@ def task_new():
             flash('该产品+版本已有测试任务「%s」，不能重复创建；请进入已有任务，或在任务内新建补测迭代。'
                   % preview['existing']['name'], 'error')
             return redirect(url_for('quality_testing.task_detail', cid=preview['existing']['id']))
+        elif not (request.form.get('owner') or '').strip():
+            flash('请填写测试负责人（接测人）：产品负责人建任务时不能默认把自己当成测试执行人', 'error')
+        elif (request.form.get('owner') or '').strip() not in {
+                x for u in _platform_users() for x in ((u.get('username') or ''), (u.get('display_name') or '')) if x
+        }:
+            flash('测试负责人「%s」不是系统里的有效账号或姓名，请从人员中选择，避免任务没人能接测。'
+                  % (request.form.get('owner') or '').strip(), 'error')
+        elif not ((request.form.get('test_start_date') or '').strip() and (request.form.get('test_end_date') or '').strip()):
+            flash('请填写首轮测试开始/结束日期：接测前要核对测试周期', 'error')
+        elif (request.form.get('test_start_date') or '') > (request.form.get('test_end_date') or ''):
+            flash('测试结束日期不能早于开始日期', 'error')
         elif not (request.form.get('software_version_code') or '').strip():
             flash('软件版本编号必填：公司规则人工填写一次，全公司唯一', 'error')
         else:
@@ -461,6 +495,10 @@ def task_new():
                             version, product, D.my_name(), confirm=True)
                         cid = int(result['campaign']['id'])
                         rid = int(result['round']['id'])
+                        D.run('UPDATE %s SET start_date=?, end_date=?, updated_at=? WHERE id=?'
+                              % D.t('qt_rounds'),
+                              ((request.form.get('test_start_date') or '').strip(),
+                               (request.form.get('test_end_date') or '').strip(), D.now(), rid))
                         bundle = result.get('bundle') or {}
                         # 新增设计是「版本规划需求清单」勾选，不是自由文本；临时新增单独备注。
                         code_list = [str(x).strip() for x in request.form.getlist('new_feature_codes')
@@ -481,7 +519,7 @@ def task_new():
                             'product_manager': (request.form.get('product_manager') or '').strip()
                                                 or _task_recipient_owner(product),
                             'test_manager': (request.form.get('test_manager') or '').strip()
-                                            or (request.form.get('owner') or '').strip() or D.my_name(),
+                                            or (request.form.get('owner') or '').strip(),
                             'new_features': new_text,
                             'new_feature_req_ids': json.dumps(selected_ids),
                             'new_feature_note': new_note,
@@ -532,6 +570,9 @@ def task_new():
     return render_template('qt_lean_task_new.html', **_ctx(
         page='tasks', products=products, product=product, version=version, versions=versions,
         preview=preview, selected_existing=selected_existing, today=datetime.now().strftime('%Y-%m-%d'),
+        owner_value=((request.form.get('owner') or '') if request.method == 'POST' else ''),
+        users=_platform_users(),
+        can_create_task=_is_product_owner_code(product) if product else True,
         transfer={}, camp={}, bundle=None, can_edit_transfer=True, extra_text='',
         transfer_reqs=transfer_reqs, new_req_ids=[], dev_confirm={}, dev_directions=[],
         dev_ready=False))
@@ -651,8 +692,8 @@ def round_new(cid):
     c = _campaign_or_404(cid)
     if not c:
         return redirect(url_for('quality_testing.campaigns'))
-    if not D.can_edit(c):
-        return _deny()
+    if not (D.can_edit(c) or _is_product_owner_code(c.get('product_code'))):
+        return _deny('只有产品负责人、任务负责人或测试管理员可以新建迭代')
     version_no = D.normalize_version(request.form.get('version_no') or '')
     if not version_no:
         flash('请填写迭代版本号；它是本迭代在任务内的唯一标识', 'error')
@@ -3449,7 +3490,7 @@ def _artifact_path(a):
 @blueprint.route('/campaigns/<int:cid>/artifacts', methods=['POST'])
 def artifact_upload(cid):
     c = _campaign_or_404(cid)
-    if not c or not D.can_edit(c):
+    if not _can_prepare_task(c):
         return _deny()
     files = [f for f in (request.files.getlist('file') + request.files.getlist('files')) if f and f.filename]
     try:
@@ -3569,7 +3610,7 @@ def artifact_primary(aid):
         flash('这个文件不属于任何转测包', 'error')
         return redirect(url_for('quality_testing.campaigns'))
     c = _campaign_or_404(a['campaign_id'])
-    if not c or not D.can_edit(c):
+    if not _can_prepare_task(c):
         return _deny()
     D.run('UPDATE %s SET is_primary=0, file_role="配套文件" WHERE bundle_id=?' % D.t('qt_artifacts'),
           (a['bundle_id'],))
@@ -3605,7 +3646,7 @@ def artifact_delete(aid):
         flash('产物不存在', 'error')
         return redirect(url_for('quality_testing.campaigns'))
     c = _campaign_or_404(a['campaign_id'])
-    if not c or not D.can_edit(c):
+    if not _can_prepare_task(c):
         return _deny()
     bundle_id = int(a.get('bundle_id') or 0)
     try:

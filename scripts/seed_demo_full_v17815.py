@@ -568,6 +568,11 @@ def main():
     b = con('business.db')
     v = con('data/version_plan.db')
     t = con('data/quality_testing.db')
+    # 演示数据也要符合真实发起人：测试任务由产品负责人建，测试负责人负责接测/执行。
+    for row in v.execute('SELECT code, owner FROM version_plan_products WHERE COALESCE(owner,"")!=""'):
+        t.execute('UPDATE qt_campaigns SET created_by=? WHERE product_code=?',
+                  (row['owner'], row['code']))
+    t.commit()
     counts = {
         'customers': v.execute('SELECT COUNT(*) FROM version_plan_customers').fetchone()[0],
         'shared_sheets': b.execute('SELECT COUNT(*) FROM univer_rooms WHERE deleted=0').fetchone()[0],

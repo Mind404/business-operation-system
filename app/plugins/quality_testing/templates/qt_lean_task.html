@@ -267,7 +267,7 @@
           <button class="qt-btn qt-btn-primary">{{ '追加到当前转测包' if bundle and bundle.status == '有效' else '上传并生成转测包' }}</button>
         </form>
         {% elif round %}
-        <div class="qt-reason">当前只有任务负责人或测试管理员可以上传被测文件；其他角色可下载和查看。</div>
+        <div class="qt-reason">当前只有产品负责人、任务负责人或测试管理员可以上传被测文件；其他角色可下载和查看。</div>
         {% endif %}
         <div class="qt-small qt-muted" style="margin-top:8px;line-height:1.7">规则：同一轮只有一个有效转测包；追加文件不换包；主包可切换；文件上限 200MB。转测单保存后会跟随当前有效包，不需要手填包名。</div>
       </div>
@@ -281,12 +281,12 @@
     {% set round_done = round and round.status in ('已完成', '已归档') %}
     <div class="qt-flow" style="grid-template-columns:repeat(2,minmax(0,1fr))">
       <div class="qt-flow-step {{ 'done' if dev_done else 'active' }}">
-        <div><span class="no">1</span><b>研发侧确认</b></div>
-        <small>{% if dev_done %}{{ transfer.dev_confirm_by or '产品负责人' }}{% if transfer.dev_confirm_at %} · {{ transfer.dev_confirm_at }}{% endif %}{% else %}待产品负责人确认{% endif %}</small>
+        <div><span class="no">1</span><b>研发三方向确认</b></div>
+        <small>{% if dev_done %}{{ transfer.dev_confirm_by or '产品负责人' }}{% if transfer.dev_confirm_at %} · {{ transfer.dev_confirm_at }}{% endif %}{% else %}待产品负责人按协议栈 / 物联网 / 平台侧逐项确认{% endif %}</small>
       </div>
       <div class="qt-flow-step {{ 'done' if test_done else ('active' if dev_done else '') }}">
-        <div><span class="no">2</span><b>测试侧接测</b></div>
-        <small>{% if test_done %}{{ transfer.test_accept_by or '测试负责人' }}{% if transfer.test_accept_at %} · {{ transfer.test_accept_at }}{% endif %}{% else %}待测试负责人接测{% endif %}</small>
+        <div><span class="no">2</span><b>测试侧核对并接测</b></div>
+        <small>{% if test_done %}{{ transfer.test_accept_by or '测试负责人' }}{% if transfer.test_accept_at %} · {{ transfer.test_accept_at }}{% endif %}{% else %}待测试负责人核对范围、周期与用例后接测{% endif %}</small>
       </div>
     </div>
     {% if test_done %}
@@ -325,17 +325,17 @@
       <input type="hidden" name="round_id" value="{{ round.id }}">
       {% include '_qt_transfer_fields.html' %}
 
-      {% if dev_directions and (can_dev or dev_confirm['protocol']['rows'] or dev_confirm['physical']['rows'] or dev_confirm['platform']['rows']) %}
+      {% if dev_directions and (can_dev or dev_confirm['protocol']['rows'] or dev_confirm['iot']['rows'] or dev_confirm['platform']['rows']) %}
       <div class="qt-card" style="margin-top:12px;background:#fcfdff">
         <div class="qt-card-hd">
-          <h3>研发侧确认：修改方向与边界</h3>
-          <span class="qt-sub">协议栈 / 物理层 / 平台三个方向逐项填写并勾选；三项都完成才能转测试接测</span>
+          <h3>研发侧确认：协议栈 / 物联网 / 平台侧修改边界</h3>
+          <span class="qt-sub">三个方向逐项填写并勾选；三个方向都至少 1 条且有内容后，才能转测试接测</span>
         </div>
         {% if can_dev %}<input type="hidden" name="dev_scope_present" value="1">{% endif %}
         <div class="qt-dev-grid">
           {% for key, label in dev_directions %}
           {% set d = dev_confirm[key] %}
-          <section class="qt-dev-card {{ 'k-physical' if key=='physical' else ('k-platform' if key=='platform' else '') }}">
+          <section class="qt-dev-card {{ 'k-iot' if key=='iot' else ('k-platform' if key=='platform' else '') }}">
             <div class="qt-dev-head"><span class="dot"></span>{{ label }} <span class="qt-tag {{ 't-green' if d.confirmed else 't-gray' }}">{{ '已确认' if d.confirmed else '待确认' }}</span><span class="qt-muted" style="margin-left:auto;font-size:11px">{{ d['rows']|length }} 条</span></div>
             {% if can_dev %}
             <textarea name="dev_{{ key }}" rows="5" placeholder="一行一条修改点/边界，例如：重连时序只改状态机，不改射频参数">{{ d['rows']|join('\n') }}</textarea>
@@ -351,13 +351,42 @@
       </div>
       {% endif %}
 
+      {% if can_accept %}
+      <div class="qt-card" style="margin-top:12px;border-color:#bfdbfe;background:#f8fbff">
+        <div class="qt-card-hd">
+          <h3>接测前核对</h3>
+          <span class="qt-sub">核对版本改动点、被测文件、周期、需求与用例范围；至少 1 条用例才能接测</span>
+        </div>
+        <div class="qt-note" style="margin-bottom:10px">
+          <b>版本 {{ version or '—' }}</b><span style="margin-left:8px">软件版本编号 {{ transfer.software_version_code or '未填' }} · 周期 {{ round.start_date or '未填开始' }} ~ {{ round.end_date or '未填结束' }}</span>
+        </div>
+        <table class="qt-table" style="margin-bottom:10px">
+          <tbody>
+            <tr><td style="width:150px" class="qt-strong">版本改动点</td><td>{{ round.description or '未填写；请先在「编辑当前迭代」补充本次改什么' }}</td><td style="width:80px">{% if accept_gate.checks[0].ok %}<span class="qt-tag t-green">已填</span>{% else %}<span class="qt-tag t-red">缺失</span>{% endif %}</td></tr>
+            <tr><td class="qt-strong">软件版本编号</td><td>{{ transfer.software_version_code or '未填' }}</td><td>{% if accept_gate.checks[1].ok %}<span class="qt-tag t-green">已填</span>{% else %}<span class="qt-tag t-red">缺失</span>{% endif %}</td></tr>
+            <tr><td class="qt-strong">被测文件</td><td>{% if bundle_primary %}{{ bundle_primary.file_name }}（{{ bundle_files|length }} 个文件，主包 SHA {{ (bundle_primary.sha256 or '未计算')[0:16] }}）{% elif bundle and bundle.external_link %}<a href="{{ bundle.external_link }}" target="_blank">{{ bundle.external_link }}</a>{% else %}未上传{% endif %}</td><td>{% if accept_gate.checks[2].ok %}<span class="qt-tag t-green">已备</span>{% else %}<span class="qt-tag t-red">缺失</span>{% endif %}</td></tr>
+            <tr><td class="qt-strong">测试周期</td><td>{{ round.start_date or '未填开始' }} ~ {{ round.end_date or '未填结束' }}</td><td>{% if accept_gate.checks[3].ok %}<span class="qt-tag t-green">已填</span>{% else %}<span class="qt-tag t-red">缺失</span>{% endif %}</td></tr>
+            <tr><td class="qt-strong">版本规划需求</td><td>{{ reqs|length }} 条</td><td>{% if accept_gate.checks[4].ok %}<span class="qt-tag t-green">已带</span>{% else %}<span class="qt-tag t-red">缺失</span>{% endif %}</td></tr>
+            <tr><td class="qt-strong">测试用例</td><td><b>{{ stats.case_total }}</b> 条（其中基础回归 {{ base_cases|length }} 条） · <a href="?tab=scope{% if round %}&rid={{ round.id }}{% endif %}">去测试范围选择基础 / 新增 / 补充用例 →</a></td><td>{% if accept_gate.checks[5].ok %}<span class="qt-tag t-green">已备</span>{% else %}<span class="qt-tag t-red">缺失</span>{% endif %}</td></tr>
+          </tbody>
+        </table>
+        {% if not accept_gate.ok %}
+        <div class="qt-reason" style="border-color:#fecaca;background:#fff7f7;color:#b42318">还有 {{ accept_gate.missing|length }} 项没补齐：{{ accept_gate.missing|join('、') }}。补齐后才能接测。</div>
+        {% endif %}
+        <label class="qt-inline" style="gap:7px;font-size:13px;color:#334155;margin-top:8px">
+          <input type="checkbox" name="accept_check" value="1" required {{ 'disabled' if not accept_gate.ok }}>
+          我已核对版本改动点、被测文件、测试周期、版本规划需求与用例范围
+        </label>
+      </div>
+      {% endif %}
+
       <div class="qt-actions" style="margin-top:12px">
         {% if can_edit_transfer %}<button class="qt-btn qt-btn-primary" type="submit">保存转测单</button>{% endif %}
-        {% if can_dev %}<button class="qt-btn qt-btn-primary" type="submit" formaction="{{ url_for('quality_testing.transfer_dev_confirm', cid=camp.id) }}">研发侧确认，转测试接测</button>{% endif %}
-        {% if can_accept %}<button class="qt-btn qt-btn-primary" type="submit" formaction="{{ url_for('quality_testing.transfer_test_accept', cid=camp.id) }}">测试侧接测确认，开始执行</button>{% endif %}
-        {% if confirm_status == '已接收' and (is_test_owner or is_product_owner) %}
-          <button class="qt-btn" type="submit" formaction="{{ url_for('quality_testing.transfer_reopen', cid=camp.id) }}" onclick="return confirm('退回研发确认？确认后需要重新走两步确认。')">发起变更退回</button>
-          <input class="qt-input" name="reason" placeholder="变更原因" style="max-width:220px">
+        {% if can_dev %}<button class="qt-btn qt-btn-primary" type="submit" formaction="{{ url_for('quality_testing.transfer_dev_confirm', cid=camp.id) }}">三方向确认完成，转测试接测</button>{% endif %}
+        {% if can_accept %}<button class="qt-btn qt-btn-primary" type="submit" formaction="{{ url_for('quality_testing.transfer_test_accept', cid=camp.id) }}" {{ 'disabled title="先补齐接测核对项"' if not accept_gate.ok }}>测试侧接测确认，开始执行</button>{% endif %}
+        {% if confirm_status in ('待测试接收', '已接收') and (is_test_owner or is_product_owner) %}
+          <button class="qt-btn" type="submit" formaction="{{ url_for('quality_testing.transfer_reopen', cid=camp.id) }}" onclick="return confirm('退回研发侧修改？确认后需要重新做三方向确认再交测试接测。')">{{ '退回研发修改' if confirm_status == '待测试接收' else '发起变更退回' }}</button>
+          <input class="qt-input" name="reason" placeholder="退回/变更原因" style="max-width:220px">
         {% endif %}
       </div>
     </form>
@@ -494,7 +523,7 @@
                 <input class="qt-input" name="remark" value="{{ e.remark if e else '' }}" placeholder="实际结果/备注" {{ 'disabled' if not can_exec }}>
                 <button class="qt-btn qt-btn-sm" {{ 'disabled' if not can_exec }}>保存</button>
               </form>
-              {% if can_exec %}{% if e and e.bug_no %}<a class="qt-small" style="display:inline-block;margin-top:5px" href="?tab=defects&rid={{ round.id if round else 0 }}">已生成缺陷 {{ e.bug_no }}</a>{% else %}<a class="qt-small" style="display:inline-block;margin-top:5px" href="?tab=defects&rid={{ round.id if round else 0 }}&case_id={{ c.id }}&req_id={{ x.req.id }}&new=1">＋ 登记缺陷</a>{% endif %}{% endif %}
+              {% if can_exec %}{% if e and e.bug_no %}<a class="qt-small" style="display:inline-block;margin-top:5px" href="?tab=defects&rid={{ round.id if round else 0 }}">已关联缺陷 {{ e.bug_no }}</a>{% endif %}<a class="qt-small" style="display:inline-block;margin-top:5px;margin-left:8px" href="?tab=defects&rid={{ round.id if round else 0 }}&case_id={{ c.id }}&req_id={{ x.req.id }}&new=1">＋ 再登记一条</a>{% endif %}
             </td>
             <td>
               <div class="qt-att-list">
@@ -549,7 +578,7 @@
                 <input class="qt-input" name="remark" value="{{ e.remark if e else '' }}" placeholder="备注" {{ 'disabled' if not can_exec }}>
                 <button class="qt-btn qt-btn-sm" {{ 'disabled' if not can_exec }}>保存</button>
               </form>
-              {% if can_exec %}{% if e and e.bug_no %}<a class="qt-small" style="display:inline-block;margin-top:5px" href="?tab=defects&rid={{ round.id if round else 0 }}">已生成缺陷 {{ e.bug_no }}</a>{% else %}<a class="qt-small" style="display:inline-block;margin-top:5px" href="?tab=defects&rid={{ round.id if round else 0 }}&case_id={{ c.id }}&new=1">＋ 登记缺陷</a>{% endif %}{% endif %}
+              {% if can_exec %}{% if e and e.bug_no %}<a class="qt-small" style="display:inline-block;margin-top:5px" href="?tab=defects&rid={{ round.id if round else 0 }}">已关联缺陷 {{ e.bug_no }}</a>{% endif %}<a class="qt-small" style="display:inline-block;margin-top:5px;margin-left:8px" href="?tab=defects&rid={{ round.id if round else 0 }}&case_id={{ c.id }}&new=1">＋ 再登记一条</a>{% endif %}
             </td>
             <td>
               <div class="qt-att-list">

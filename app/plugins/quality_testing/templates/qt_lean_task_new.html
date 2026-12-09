@@ -53,8 +53,13 @@
           </div>
           <div class="qt-grid" style="grid-template-columns:1.2fr .8fr .8fr;margin-top:10px">
             <div class="qt-field"><label>任务名称</label><input class="qt-input" name="name" value="{{ (product ~ ' · ' ~ version ~ ' 版本转测') if product and version else '' }}" placeholder="默认按产品与版本生成" readonly></div>
-            <div class="qt-field"><label>任务负责人</label><input class="qt-input" name="owner" value="{{ qt_me }}" placeholder="默认当前账号"></div>
+            <div class="qt-field"><label>测试负责人（接测人） *</label><input class="qt-input" name="owner" value="{{ owner_value or '' }}" placeholder="填测试执行人，如 wang.qa" list="qt-users" required><datalist id="qt-users">{% for u in users or [] %}<option value="{{ u.username }}">{{ u.display_name or u.username }} · {{ u.department or '' }}</option>{% endfor %}</datalist></div>
             <div class="qt-field"><label>计划发布日期</label><input class="qt-input" type="date" name="plan_release_date" value="{{ today }}"></div>
+          </div>
+          <div class="qt-grid" style="grid-template-columns:1fr 1fr 1fr;margin-top:10px">
+            <div class="qt-field"><label>测试开始 *</label><input class="qt-input" type="date" name="test_start_date" required></div>
+            <div class="qt-field"><label>测试结束 *</label><input class="qt-input" type="date" name="test_end_date" required></div>
+            <div class="qt-small qt-muted" style="align-self:end;padding-bottom:8px">首轮测试周期；接测前会核对，后续迭代可单独改。</div>
           </div>
           <div class="qt-field" style="margin-top:10px"><label>任务说明</label><input class="qt-input" name="description" placeholder="选填：范围、客户、注意事项"></div>
           <div style="margin-top:10px">
@@ -123,10 +128,10 @@
         </div>
 
         <div class="qt-new-actions">
-          <button class="qt-btn qt-btn-primary" type="submit" {% if preview and (preview.existing or not preview.snap.get("transfer_ready")) %}disabled title="先处理版本门禁或进入已有任务"{% endif %}>创建任务并提交研发确认</button>
+          <button class="qt-btn qt-btn-primary" type="submit" {% if not can_create_task %}disabled title="只有该产品负责人可以发起测试任务"{% elif preview and (preview.existing or not preview.snap.get("transfer_ready")) %}disabled title="先处理版本门禁或进入已有任务"{% endif %}>创建任务并提交研发确认</button>
           <a class="qt-btn" href="{{ url_for('quality_testing.tasks') }}">取消</a>
-          <span class="qt-small qt-muted">创建后进入任务页“转测单”；产品负责人按三方向确认，测试负责人接测后直接执行。</span>
-          {% if preview and preview.existing %}<span class="qt-small" style="color:#9f1d1d">该版本已有任务，请直接进入已有任务。</span>{% elif preview and not preview.snap.get('transfer_ready') %}<span class="qt-small" style="color:#9f1d1d">版本门禁未满足，补齐后才能创建。</span>{% endif %}
+          <span class="qt-small qt-muted">创建后进入任务页“转测单”；产品负责人按三方向确认，这里填写的测试负责人接测后直接执行。</span>
+          {% if not can_create_task %}<span class="qt-small" style="color:#9f1d1d">当前账号不是该产品负责人，只能查看，不能创建。</span>{% elif preview and preview.existing %}<span class="qt-small" style="color:#9f1d1d">该版本已有任务，请直接进入已有任务。</span>{% elif preview and not preview.snap.get('transfer_ready') %}<span class="qt-small" style="color:#9f1d1d">版本门禁未满足，补齐后才能创建。</span>{% endif %}
         </div>
       </div>
 
@@ -137,7 +142,7 @@
             <li data-no="1"><b>选版本</b>从版本规划里选，带出需求与 WBS 门禁。</li>
             <li data-no="2"><b>上传包</b>主包、配套文件或外链，自动生成转测包。</li>
             <li data-no="3"><b>确认范围</b>需求定制用例 + 基础回归用例，可增补。</li>
-            <li data-no="4"><b>研发确认</b>协议栈 / 物理层 / 平台三方向填边界并勾选，测试接测后直接执行。</li>
+            <li data-no="4"><b>研发确认</b>协议栈 / 物联网 / 平台侧三方向填边界并勾选，测试接测后直接执行。</li>
           </ul>
         </div>
         <div class="qt-new-sec">

@@ -462,7 +462,7 @@ select.qt-input[multiple] option { padding: 2px 4px; }
   opacity: .55; cursor: not-allowed; background: #f1f5f9; color: #64748b; border-color: #d8e0eb;
 }
 
-/* v17.8.16.0：缺陷台账与弹窗居中修正 */
+/* v17.8.17.0：缺陷台账与弹窗居中修正 */
 .qt-pick-list { border:1px solid #e1e9f3; border-radius:9px; background:#fbfdff; max-height:190px; overflow:auto; padding:6px 8px; }
 .qt-pick-item { display:flex; align-items:flex-start; gap:7px; padding:5px 3px; border-bottom:1px dashed #edf2f8; font-size:12.5px; line-height:1.5; }
 .qt-pick-item:last-child { border-bottom:0; }
@@ -474,11 +474,11 @@ select.qt-input[multiple] option { padding: 2px 4px; }
 .qt-pick-head .qt-small { font-weight:400; }
 .qt-dev-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:8px; }
 .qt-dev-card { border:1px solid #e1e9f3; border-top:3px solid #409eff; border-radius:9px; background:#fbfdff; padding:9px 10px; }
-.qt-dev-card.k-physical { border-top-color:#16a34a; }
+.qt-dev-card.k-physical, .qt-dev-card.k-iot { border-top-color:#16a34a; }
 .qt-dev-card.k-platform { border-top-color:#ea8a1f; }
 .qt-dev-card .qt-dev-head { display:flex; align-items:center; gap:7px; font-weight:700; font-size:13px; margin-bottom:6px; }
 .qt-dev-card .dot { width:8px; height:8px; border-radius:50%; background:#409eff; }
-.qt-dev-card.k-physical .dot { background:#16a34a; }
+.qt-dev-card.k-physical .dot, .qt-dev-card.k-iot .dot { background:#16a34a; }
 .qt-dev-card.k-platform .dot { background:#ea8a1f; }
 .qt-dev-card textarea { width:100%; border:1px solid #dfe7f1; border-radius:7px; padding:7px 8px; font-size:12px; line-height:1.55; resize:vertical; min-height:88px; background:#fff; box-sizing:border-box; }
 .qt-dev-card .qt-dev-check { display:flex; align-items:center; gap:6px; margin-top:7px; font-size:12px; color:#41536a; }

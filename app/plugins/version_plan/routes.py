@@ -11,6 +11,7 @@ v16.0.7.0 删除（这些已由评审流程或流程本身取代）：
 """
 import csv
 import io
+import json
 import os
 import sqlite3
 from datetime import date, datetime
@@ -123,6 +124,8 @@ DDL = [
         frozen_by TEXT DEFAULT '',
         unfreeze_log TEXT DEFAULT '',
         released_at TEXT DEFAULT '',
+        release_type TEXT DEFAULT '',
+        release_confirm_json TEXT DEFAULT '',
         created_at TEXT,
         updated_at TEXT,
         UNIQUE(product_code, version_no))''' ),
@@ -195,6 +198,8 @@ _RELEASE_COLUMNS = [
     ('release_review_submitted_by', "TEXT DEFAULT ''"),
     ('release_review_submitted_at', "TEXT DEFAULT ''"),
     ('release_review_submit_note', "TEXT DEFAULT ''"),
+    ('release_type', "TEXT DEFAULT ''"),
+    ('release_confirm_json', "TEXT DEFAULT ''"),
 ]
 
 
@@ -254,12 +259,16 @@ def _migrate_release_review():
             if name not in have:
                 con.execute('ALTER TABLE %s ADD COLUMN %s %s' % (table, name, ddl))
         # 已发布/已归档版本的历史发布说明不能还停在「草稿」。
-        for v in con.execute('SELECT version_no, product_code, status FROM %s '
+        for v in con.execute('SELECT version_no, product_code, status, release_type FROM %s '
                              "WHERE status IN ('已发布','已归档')" % table).fetchall():
             con.execute('UPDATE %s SET status=?, updated_at=? WHERE version_no=? '
                         'AND COALESCE(product_code,"")=?'
                         % _t(L_RELEASES), (v['status'], _now(), v['version_no'],
                                            v['product_code'] or ''))
+            if not (v['release_type'] or '').strip():
+                con.execute('UPDATE %s SET release_type=? WHERE version_no=? '
+                            'AND COALESCE(product_code,"")=?'
+                            % table, ('完整发布', v['version_no'], v['product_code'] or ''))
         con.commit()
     except Exception:
         pass
@@ -1130,6 +1139,9 @@ def version_detail(no):
     risk_count = sum(1 for d in unplanned if d.get('risk'))
     test_batches = _test_batches(no, product)
     release_blockers = _release_blockers(v)[0] if v['status'] in ('测试中', '待发布评审') else []
+    release_demands, release_defects = ([], [])
+    if v['status'] in ('测试中', '待发布评审'):
+        release_demands, release_defects = _release_closure(v)
     chain = version_snapshot(no, product)
     return render_template('vp_version_detail.html', active='versions', v=v, demands=active_demands,
                            done_demands=done_demands, demand_total=len(demands),
@@ -1138,6 +1150,10 @@ def version_detail(no):
                            ORDER_DONE=ORDER_DONE, risk_count=risk_count,
                            is_admin=_is_admin(), test_batches=test_batches,
                            release_blockers=release_blockers, review_users=_review_users(),
+                           release_demands=release_demands, release_defects=release_defects,
+                           can_submit_release=_release_submitter_allowed(v),
+                           can_review_release=_release_reviewer_allowed(v),
+                           product_owner_name=_product_owner_name(v.get('product_code')),
                            can_manage=_can_manage_version(v), today=_today(), chain=chain)
 
 
@@ -1296,8 +1312,62 @@ def _test_batches(no, product):
         return []
 
 
+def _product_owner_name(code):
+    p = _product_row(code or '') or {}
+    return (p.get('owner') or '').strip()
+
+
+def _is_product_owner(code):
+    return _is_admin() or (_can_manage_product(code or ''))
+
+
+def _release_submitter_allowed(v):
+    """发布申请由测试侧发起：任务负责人、产品负责人、平台管理员都可以提交。"""
+    if _is_admin() or _can_manage_product(v.get('product_code') or ''):
+        return True
+    try:
+        con = get_plugin_db('quality_testing')
+        rows = con.execute(
+            'SELECT owner FROM qt_campaigns WHERE COALESCE(target_version,"")=? '
+            'AND COALESCE(product_code,"")=? AND COALESCE(archived_at,"")=""',
+            (v.get('version_no') or '', v.get('product_code') or '')).fetchall()
+        return any((r['owner'] or '').strip() in _me_aliases() for r in rows)
+    except Exception:
+        return False
+
+
+def _release_reviewer_allowed(v):
+    """发布审批固定落在产品负责人；管理员可兜底。"""
+    return _is_admin() or _can_manage_product(v.get('product_code') or '')
+
+
+def _release_defects(version_no, product_code=''):
+    """本版本部门测试任务下的全部缺陷，按任务/版本归属。"""
+    try:
+        con = get_plugin_db('quality_testing')
+        rows = con.execute(
+            'SELECT d.*, c.name AS campaign_name, c.target_version, r.code AS req_code, r.title AS req_title, '
+            'cs.code AS case_code, cs.title AS case_title FROM qt_defects d '
+            'JOIN qt_campaigns c ON c.id=d.campaign_id '
+            'LEFT JOIN qt_requirements r ON r.id=d.requirement_id '
+            'LEFT JOIN qt_cases cs ON cs.id=d.case_id '
+            'WHERE COALESCE(c.target_version,"")=? AND COALESCE(c.product_code,"")=? '
+            'ORDER BY CASE d.status WHEN "已关闭" THEN 2 ELSE 0 END, d.id DESC',
+            (version_no or '', product_code or '')).fetchall()
+        return [dict(x) for x in rows]
+    except Exception:
+        return []
+
+
+def _release_closure(v):
+    """发布审批要逐项勾选的两张清单：版本关联需求 + 本版缺陷。"""
+    demands = _orders_of_version(v.get('version_no') or '', v.get('product_code') or '')
+    defects = _release_defects(v.get('version_no') or '', v.get('product_code') or '')
+    return demands, defects
+
+
 def _release_blockers(v):
-    """发布评审前的硬门禁：范围、需求确认、测试批次、发布说明。"""
+    """发布前的结构门禁；需求/缺陷是否关闭不在这里拦，交给产品负责人逐项勾选。"""
     no, product = v['version_no'], v['product_code'] or ''
     blockers = []
     if not (v['frozen_at'] or '').strip():
@@ -1305,18 +1375,10 @@ def _release_blockers(v):
     demands = _orders_of_version(no, product)
     if not demands:
         blockers.append('本版没有需求')
-    pending = [d for d in demands if (d.get('status') or '') not in ('验收通过', '已发布')]
-    if pending:
-        blockers.append('%d 条需求还没做需求闭环确认：%s'
-                        % (len(pending), '、'.join((d.get('no') or d['title']) for d in pending[:5])))
     batches = _test_batches(no, product)
     done_batches = [b for b in batches if (b.get('status') or '') in ('测试完成', '已完成')]
     if not done_batches:
         blockers.append('部门测试还没有已完成的批次')
-    failed_batches = [b for b in done_batches if (b.get('conclusion') or '') == '不通过']
-    if failed_batches:
-        blockers.append('测试结论为「不通过」的批次：%s，需补测或改为有条件通过'
-                        % '、'.join((b.get('batch_no') or str(b.get('id'))) for b in failed_batches[:3]))
     rel = _release_of(no, product)
     if not rel or not (rel.get('content') or '').strip():
         blockers.append('发布说明还没填内容')
@@ -1330,8 +1392,8 @@ def version_release_submit(no):
     if not v:
         flash('版本不存在', 'error')
         return redirect(url_for('version_plan.versions'))
-    if not _can_manage_version(v):
-        flash('你不是产品「%s」的负责人，不能提交发布评审' % (v['product_code'] or '未指定'), 'error')
+    if not _release_submitter_allowed(v):
+        flash('只有这个版本的测试负责人、产品负责人或平台管理员可以提交发布评审', 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     if v['status'] not in ('测试中', '待发布评审'):
         flash('只有「测试中」或「待发布评审」的版本可以提交发布评审，当前：%s' % v['status'], 'error')
@@ -1340,12 +1402,9 @@ def version_release_submit(no):
     if blockers:
         flash('提交发布评审前还有未闭环项：%s' % '；'.join(blockers), 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
-    reviewer = _form('reviewer')
+    reviewer = _product_owner_name(v.get('product_code'))
     if not reviewer:
-        flash('请选择发布评审人', 'error')
-        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
-    if reviewer in _me_aliases():
-        flash('发布评审人不能是提交人本人（账号或姓名均不可），请选择其他同事', 'error')
+        flash('版本所属产品还没有产品负责人，无法发起发布审批；请先在版本规划里指定产品负责人', 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     note = _form('note')
     db = get_db()
@@ -1371,10 +1430,8 @@ def version_release_review(no):
     if v['status'] != '待发布评审':
         flash('当前不是待发布评审状态（%s）' % v['status'], 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
-    reviewer = (v['release_reviewer'] or '').strip()
-    me = _me()
-    if reviewer and reviewer not in (me, _my_name()) and not _is_admin():
-        flash('这条发布评审指定给 %s，你不是评审人' % reviewer, 'error')
+    if not _release_reviewer_allowed(v):
+        flash('发布审批只能由产品「%s」的负责人确认；当前账号无权操作' % (v['product_code'] or '未指定'), 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     result = _form('result')
     note = _form('note')
@@ -1390,26 +1447,64 @@ def version_release_review(no):
         if blockers:
             flash('发布门禁未通过：%s' % '；'.join(blockers), 'error')
             return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+        _ignored, defects = _release_closure(v)
+        checked_demands = {int(x) for x in request.form.getlist('demand_closed') if str(x).isdigit()}
+        checked_defects = {int(x) for x in request.form.getlist('defect_closed') if str(x).isdigit()}
+        open_demands = [d for d in demands if int(d['id']) not in checked_demands]
+        open_defects = [d for d in defects if int(d['id']) not in checked_defects]
+        release_type = '完整发布' if (not open_demands and not open_defects) else '有条件发布'
+        confirm_json = json.dumps({
+            'demand_total': len(demands), 'demand_closed': len(demands) - len(open_demands),
+            'defect_total': len(defects), 'defect_closed': len(defects) - len(open_defects),
+            'open_demand_ids': [d['id'] for d in open_demands],
+            'open_defect_ids': [d['id'] for d in open_defects],
+        }, ensure_ascii=False)
         db.execute('UPDATE %s SET status=?, release_review_status=?, release_review_by=?, '
-                   'release_review_at=?, release_review_note=?, released_at=?, updated_at=? WHERE id=?'
+                   'release_review_at=?, release_review_note=?, release_type=?, release_confirm_json=?, '
+                   'released_at=?, updated_at=? WHERE id=?'
                    % _t(L_VERSIONS),
-                   ('已发布', '已通过', _my_name(), _now(), note, _now(), _now(), v['id']))
+                   ('已发布', '已通过', _my_name(), _now(), note, release_type, confirm_json,
+                    _now(), _now(), v['id']))
         db.execute('UPDATE %s SET status=?, updated_at=? WHERE version_no=? AND COALESCE(product_code,"")=?'
                    % _t(L_RELEASES), ('已发布', _now(), no, v['product_code'] or ''))
-        # 需求随版本发布闭环
+        # 只把产品负责人勾选“已关闭”的需求随版本闭环；未勾选的留在原状态，作为有条件发布的后续项。
         for d in demands:
+            if int(d['id']) not in checked_demands:
+                continue
             try:
                 _set_order_status(d['id'], '已发布')
-                _order_timeline(d['id'], '随版本发布', '版本 %s 发布评审通过' % no)
+                _order_timeline(d['id'], '随版本发布',
+                                '版本 %s 发布评审通过（%s）' % (no, release_type))
             except Exception:
                 pass
-        _log('version', no, '发布评审通过', '评审人 %s；版本已发布' % _my_name())
-        flash('发布评审通过，版本已发布；%d 条需求已闭环' % len(demands), 'success')
+        # 产品负责人勾选“缺陷已关闭”的，落库为已关闭；未勾选的保持原状态。
+        if defects:
+            try:
+                qcon = get_plugin_db('quality_testing')
+                for d in defects:
+                    if int(d['id']) in checked_defects and (d.get('status') or '') != '已关闭':
+                        qcon.execute('UPDATE qt_defects SET status=?, verified_by=?, verified_at=?, updated_at=? '
+                                     'WHERE id=?', ('已关闭', _my_name(), _now(), _now(), int(d['id'])))
+                qcon.commit()
+            except Exception:
+                pass
+            finally:
+                try:
+                    qcon.close()
+                except Exception:
+                    pass
+        _log('version', no, '发布评审通过',
+             '%s；需求 %d/%d 关闭，缺陷 %d/%d 关闭；评审人 %s'
+             % (release_type, len(demands) - len(open_demands), len(demands),
+                len(defects) - len(open_defects), len(defects), _my_name()))
+        flash('发布完成：%s；需求 %d/%d 已关闭，缺陷 %d/%d 已关闭'
+              % (release_type, len(demands) - len(open_demands), len(demands),
+                 len(defects) - len(open_defects), len(defects)), 'success')
     else:
         db.execute('UPDATE %s SET status=?, release_review_status=?, release_review_by=?, '
-                   'release_review_at=?, release_review_note=?, updated_at=? WHERE id=?'
-                   % _t(L_VERSIONS),
-                   ('测试中', '已驳回', _my_name(), _now(), note, _now(), v['id']))
+                   'release_review_at=?, release_review_note=?, release_type="", release_confirm_json="", '
+                   'updated_at=? WHERE id=?'
+                   % _t(L_VERSIONS), ('测试中', '已驳回', _my_name(), _now(), note, _now(), v['id']))
         db.execute('UPDATE %s SET status=?, updated_at=? WHERE version_no=? AND COALESCE(product_code,"")=?'
                    % _t(L_RELEASES), ('草稿', _now(), no, v['product_code'] or ''))
         _log('version', no, '发布评审驳回', '评审人 %s：%s' % (_my_name(), note))

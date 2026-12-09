@@ -250,7 +250,7 @@ def _ensure_campaign(version_no, product_code, operator):
     return dict(Q.one('SELECT * FROM %s WHERE id=?' % Q.t('qt_campaigns'), (cid,))), True
 
 
-def _ensure_round(cid, version_no, operator):
+def _ensure_round(cid, version_no, operator, start_date='', end_date=''):
     Q = _qt()
     rows = Q.q('SELECT * FROM %s WHERE campaign_id=? AND COALESCE(version_no,"")=? ORDER BY id DESC'
                % Q.t('qt_rounds'), (cid, version_no or ''))
@@ -258,6 +258,15 @@ def _ensure_round(cid, version_no, operator):
         r = dict(rows[0])
         if (r.get('status') or '') in ('已完成', '已归档'):
             raise ValueError('该版本在这个测试任务里已经完成过测试；如需补测，请先在部门测试里新建补测迭代')
+        # WBS 自动转测常早于产品负责人补周期；用版本规划的提测日/发布日回填，避免接测门禁永远缺“测试周期”。
+        changed = False
+        if start_date and not (r.get('start_date') or ''):
+            r['start_date'] = start_date; changed = True
+        if end_date and not (r.get('end_date') or ''):
+            r['end_date'] = end_date; changed = True
+        if changed:
+            Q.run('UPDATE %s SET start_date=?, end_date=?, updated_at=? WHERE id=?'
+                  % Q.t('qt_rounds'), (r.get('start_date') or '', r.get('end_date') or '', _now(), int(r['id'])))
         return r, False
     no = (Q.one('SELECT COALESCE(MAX(iteration_no),0)+1 AS n FROM %s WHERE campaign_id=?' % Q.t('qt_rounds'),
                 (cid,)) or {}).get('n') or 1
@@ -265,7 +274,7 @@ def _ensure_round(cid, version_no, operator):
                 'start_date, end_date, status, created_by, created_at, updated_at) '
                 'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)' % Q.t('qt_rounds'),
                 (cid, '%s 转测' % version_no, '由 WBS 版本交付发起转测自动创建', no, version_no, 1,
-                 '', '', '准备中', operator, _now(), _now()))
+                 start_date or '', end_date or '', '准备中', operator, _now(), _now()))
     return dict(Q.one('SELECT * FROM %s WHERE id=?' % Q.t('qt_rounds'), (rid,))), True
 
 
@@ -394,7 +403,11 @@ def create_version_transfer(version_no, product_code, operator, confirm=False):
 
     Q = _qt()
     campaign, created_campaign = _ensure_campaign(version_no, product_code, operator)
-    rid_row, created_round = _ensure_round(campaign['id'], version_no, operator)
+    test_start = (v.get('test_date') or '').strip()
+    test_end = (v.get('release_date') or '').strip()
+    if test_start and test_end and test_end < test_start:
+        test_end = ''
+    rid_row, created_round = _ensure_round(campaign['id'], version_no, operator, test_start, test_end)
     req_ids = _ensure_requirements(campaign['id'], snap['demands'], operator)
     if not req_ids:
         raise ValueError('没有把任何需求带入部门测试')

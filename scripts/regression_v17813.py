@@ -279,7 +279,8 @@ def create_task_e2e():
         'product': product, 'version': version,
         'software_version_code': 'NB2-400-REG-001',
         'owner': 'admin', 'product_manager': '张产品', 'test_manager': '王测试',
-        'plan_release_date': '2027-04-05', 'description': '回归专用：NB2 4.0.0',
+        'plan_release_date': '2027-04-05', 'test_start_date': '2027-03-20', 'test_end_date': '2027-03-30',
+        'description': '回归专用：NB2 4.0.0',
         'new_features': '安全启动、诊断链路', 'regression_defects': '上一版本遗留 1 项',
         'basic_features': '核心业务、升级回滚、日志',
         'focus_points': '安全启动、异常恢复',
@@ -307,22 +308,22 @@ def create_task_e2e():
     rr2 = post('/quality_testing/tasks/new', data=payload2, expected=(302,), label='duplicate create')
     ok(one(QT, 'SELECT COUNT(*) c FROM qt_campaigns')['c'] == after, 'duplicate create added a campaign')
 
-    # 双确认：先验证门禁，缺物理层/平台时不能推进
+    # 双确认：先验证门禁，缺物联网/平台侧时不能推进
     post('/quality_testing/tasks/%s/transfer/dev-confirm' % cid, data={
         'dev_protocol': '只填协议栈', 'dev_ok_protocol': '1',
     }, expected=(302,), label='dev confirm gate')
     tr = one(QT, 'SELECT * FROM qt_transfers WHERE round_id=?', (rid,))
     ok(tr['confirm_status'] == '待研发确认', 'partial dev confirm advanced status=%s' % tr['confirm_status'])
-    # 研发必须按协议栈/物理层/平台三个方向填写边界并逐项勾选
+    # 研发必须按协议栈/物联网/平台侧三个方向填写边界并逐项勾选
     post('/quality_testing/tasks/%s/transfer/dev-confirm' % cid, data={
         'dev_protocol': '协议栈：仅改重连状态机，不改报文格式',
-        'dev_physical': '物理层：仅调整重传阈值，不改射频参数',
-        'dev_platform': '平台：仅新增回滚入口，不改升级主流程',
-        'dev_ok_protocol': '1', 'dev_ok_physical': '1', 'dev_ok_platform': '1',
+        'dev_iot': '物联网：仅调整重传阈值，不改射频参数',
+        'dev_platform': '平台侧：仅新增回滚入口，不改升级主流程',
+        'dev_ok_protocol': '1', 'dev_ok_iot': '1', 'dev_ok_platform': '1',
     }, expected=(302,), label='dev confirm')
     tr = one(QT, 'SELECT * FROM qt_transfers WHERE round_id=?', (rid,))
     ok(tr['confirm_status'] == '待测试接收', 'dev confirm status=%s' % tr['confirm_status'])
-    post('/quality_testing/tasks/%s/transfer/test-accept' % cid, expected=(302,), label='test accept')
+    post('/quality_testing/tasks/%s/transfer/test-accept' % cid, data={'accept_check': '1'}, expected=(302,), label='test accept')
     tr = one(QT, 'SELECT * FROM qt_transfers WHERE round_id=?', (rid,))
     ok(tr['confirm_status'] == '已接收', 'test accept status=%s' % tr['confirm_status'])
 
@@ -416,6 +417,87 @@ def test_iteration_change_fields():
        'duplicate iteration added a round')
 
 
+def login_as(username):
+    """切换账号；回归里要验证“测试侧提交、产品负责人审批”的角色边界。"""
+    global checks
+    checks += 1
+    C.get('/logout', follow_redirects=True)
+    r = C.post('/login', data={'username': username, 'password': 'admin123'}, follow_redirects=True)
+    if r.status_code != 200:
+        failures.append('login %s -> %s' % (username, r.status_code))
+
+
+def test_new_guards_and_release():
+    """v17.8.17.0：建任务权限/测试范围权限/接测前退回/WBS 周期回填/发布审批完整链路。"""
+    # 0) 测试范围只能由测试负责人维护，产品负责人不能替测试侧选范围
+    case = one(QT, "SELECT id FROM qt_cases WHERE case_kind='baseline' AND product_code='GW2' "
+                   "AND id NOT IN (SELECT case_id FROM qt_iter_cases WHERE round_id=4) LIMIT 1")
+    before_scope = one(QT, 'SELECT COUNT(*) c FROM qt_iter_cases WHERE round_id=4')['c']
+    login_as('zhang.pm')
+    if case:
+        post('/quality_testing/tasks/4/scope/cases?rid=4', data={'case_ids': str(case['id'])},
+             expected=(302,), label='product owner cannot change scope')
+    after_scope = one(QT, 'SELECT COUNT(*) c FROM qt_iter_cases WHERE round_id=4')['c']
+    ok(after_scope == before_scope, 'product owner changed test scope: %s -> %s' % (before_scope, after_scope))
+
+    # 1) 非产品负责人不能建任务（GET 只读，POST 被拦）
+    before = one(QT, "SELECT COUNT(*) c FROM qt_campaigns WHERE target_version='4.4.0'")['c']
+    login_as('wang.qa')
+    post('/quality_testing/tasks/new', data={
+        'product': 'GW2', 'version': '4.4.0', 'owner': 'wang.qa',
+        'test_start_date': '2027-02-25', 'test_end_date': '2027-03-05',
+        'software_version_code': 'GW2-REG-NOT-ALLOWED'}, expected=(302,), label='tester cannot create task')
+    after = one(QT, "SELECT COUNT(*) c FROM qt_campaigns WHERE target_version='4.4.0'")['c']
+    ok(after == before, 'tester created a task despite product-owner guard')
+
+    # 2) 测试负责人不能填一个不存在的人，避免任务没人能接测
+    login_as('admin')
+    post('/quality_testing/tasks/new', data={
+        'product': 'GW2', 'version': '4.4.0', 'owner': '查无此人',
+        'test_start_date': '2027-02-25', 'test_end_date': '2027-03-05',
+        'software_version_code': 'GW2-REG-BAD-OWNER'}, expected=(200, 302), label='invalid owner blocked')
+    after = one(QT, "SELECT COUNT(*) c FROM qt_campaigns WHERE target_version='4.4.0'")['c']
+    ok(after == before, 'invalid test owner still created a task')
+
+    # 3) 待测试接收阶段，测试负责人可以把包退回研发修改
+    login_as('wang.qa')
+    post('/quality_testing/tasks/11/transfer/reopen?rid=11', data={
+        'reason': '回归：转测包版本号与转测单不一致'}, expected=(302,), label='reopen before accept')
+    tr = one(QT, 'SELECT confirm_status FROM qt_transfers WHERE round_id=11')
+    ok(tr and tr['confirm_status'] == '待研发确认', 'reopen before accept status=%s' % (tr or {}))
+
+    # 4) 测试侧提交发布审批，产品负责人只勾部分需求/缺陷 → 有条件发布
+    login_as('admin')
+    post('/version_plan/versions/4.0.0/release?product=NB2', data={
+        'content': 'NB2 4.0.0 回归发布说明：温度分级降频、运营商配置自适应、出厂参数校验。',
+        'rollback_plan': '回滚到 3.6.0，保留旧配置包。'}, expected=(302,), label='release note')
+    post('/version_plan/versions/4.0.0/release/submit?product=NB2', data={
+        'note': '部门测试批次已完成，提交发布审批'}, expected=(302,), label='release submit')
+    v = one(VP, "SELECT status, release_reviewer FROM version_plan_versions WHERE version_no='4.0.0' AND product_code='NB2'")
+    ok(v and v['status'] == '待发布评审', 'release submit status=%s' % (v or {}))
+    demand = one(DEM, "SELECT id FROM demand_order_orders WHERE version_no='4.0.0' ORDER BY id LIMIT 1")
+    login_as('zhang.pm')
+    post('/version_plan/versions/4.0.0/release/review?product=NB2', data={
+        'result': 'pass', 'note': '一条需求先随版本关闭，其余遗留到下个迭代；缺陷留待修复。',
+        'demand_closed': str(demand['id']) if demand else ''}, expected=(302,), label='conditional release review')
+    v = one(VP, "SELECT status, release_type, release_confirm_json FROM version_plan_versions WHERE version_no='4.0.0' AND product_code='NB2'")
+    ok(v and v['status'] == '已发布', 'release review status=%s' % (v or {}))
+    ok(v and v['release_type'] == '有条件发布', 'partial closure should be conditional: %s' % (v or {}))
+    ok(v and '"open_defect_ids"' in (v.get('release_confirm_json') or ''), 'release confirm json missing open defects')
+
+    # 5) WBS 自动转测要用版本规划的提测日/发布日回填测试周期
+    login_as('admin')
+    try:
+        with A.app.test_request_context('/'):
+            import version_chain
+            res = version_chain.create_version_transfer('4.4.0', 'GW2', 'admin', confirm=True)
+        rd = res.get('round') or {}
+        ok(rd.get('start_date') == '2027-02-25' and rd.get('end_date') == '2027-03-05',
+           'WBS round dates not backfilled: %s' % rd)
+    except Exception as exc:
+        ok(False, 'WBS transfer failed: %s' % exc)
+
+
 def test_v17815_new_flows():
     """v17.8.15 业务闭环：两段确认、结构化需求/缺陷、缺陷台账、用例弹窗。"""
     tr_cols = {x['name'] for x in rows(QT, 'PRAGMA table_info(qt_transfers)')}
@@ -429,7 +511,7 @@ def test_v17815_new_flows():
 
     pg = page('/quality_testing/tasks/12?tab=transfer&rid=12', (200,), 'v17815 transfer page')
     if pg is not None:
-        for token in ('研发侧确认：修改方向与边界', '协议栈', '物理层', '平台',
+        for token in ('研发侧确认：协议栈 / 物联网 / 平台侧修改边界', '协议栈', '物联网', '平台侧',
                       '新增设计', '回归缺陷 / 本迭代修复项', '被测文件（自动带出）'):
             ok(token in pg.text, 'transfer page token missing: %s' % token)
         ok('接收并执行</b>' not in pg.text, 'old third confirm step still rendered')
@@ -462,6 +544,7 @@ def main():
     test_iteration_change_fields()
     create_task_e2e()
     test_v17815_new_flows()
+    test_new_guards_and_release()
     print('\nCHECKS=%d FAILURES=%d' % (checks, len(failures)))
     if failures:
         for f in failures[:80]:
