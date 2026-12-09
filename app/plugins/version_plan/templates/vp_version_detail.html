@@ -60,7 +60,6 @@
 <div class="vp-page-head">
   <div>
     <h1>{{ prod.get('name', v['product_code'] or '未分配产品') }} · {{ v['version_no'] }}
-      <span class="vp-tag {{ STATUS_TAG.get(v['status'], '') }}" style="vertical-align:2px">{{ v['status'] }}</span>
       {% if v['release_type'] %}<span class="vp-tag {{ 't-done' if v['release_type'] == '完整发布' else 't-wait' }}" style="vertical-align:2px">{{ v['release_type'] }}</span>{% endif %}
     </h1>
     <p>{{ v['vtype'] }}　基线 {{ v['base_version_no'] or '-' }}　冻结 {{ v['freeze_date'] or '-' }}　提测 {{ v['test_date'] or '-' }}　发布 {{ v['release_date'] or '-' }}</p>
