@@ -822,6 +822,8 @@ def wbs_project_detail(pid):
                       session.get('username', ''))
     # v13.0.0.29：进详情页先把父任务的「状态/进度」按子任务对账一次，自愈历史不一致数据
     _reconcile_project_rollups(db, pid)
+    # v17.8.19.0：编号跳号只提示、不自动改；由用户点「整理编号」显式重排
+    code_gaps = _wbs_code_gaps(db, pid)
     tasks = db.execute('SELECT * FROM wbs_tasks WHERE project_id=?', (pid,)).fetchall()
     # 自然排序：按 WBS 编号的数字分段排序（1.10 排在 1.2 之后），同编号按 id 稳定
     tasks = sorted(tasks, key=lambda t: (_natural_key(t['wbs_code'] or ''), t['id']))
@@ -887,6 +889,8 @@ def wbs_project_detail(pid):
                            can_import=can_quickadd,
                            attach_mb=attach_mb, attach_count=attach_count,
                            pick_users=pick_users, pick_users_json=pick_users_json,
+                           code_gaps=code_gaps,
+                           code_gap_count=sum(g['count'] for g in code_gaps),
                            versions=_version_options())
 
 
@@ -946,8 +950,8 @@ def wbs_import_version(pid):
             return redirect(url_for('wbs.wbs_import_version', pid=pid, version=ref))
         used = {(r['wbs_code'] or '').strip() for r in
                 db.execute('SELECT wbs_code FROM wbs_tasks WHERE project_id=?', (pid,)).fetchall()}
-        root_nums = [int(c) for c in used if _re.fullmatch(r'\d+', c or '')]
-        next_num = (max(root_nums) + 1) if root_nums else 1
+        # 从 1 开始找第一个空号：删过任务留下的根级空号优先补上，不再永远往 max+1 后面堆
+        next_num = 1
         approval = '已通过' if _wbs_is_admin() else '待审批'
         created, skipped = [], []
         try:
@@ -1108,6 +1112,93 @@ def _reconcile_task_links(db, project_id):
     return len(changed)
 
 
+def _wbs_code_gaps(db, project_id):
+    """检测同父任务下 WBS 末段是否从 1 开始连续。
+    只报告、不自动改编号：WBS 编号可能被外部计划引用，是否重排必须由用户决定。
+    返回 [{'label': '1.2 下缺 1.2.3', 'missing': [...]}]。
+    """
+    rows = db.execute('SELECT id, parent_id, wbs_code FROM wbs_tasks WHERE project_id=?',
+                      (project_id,)).fetchall()
+    by_id = {r['id']: r for r in rows}
+    groups = {}
+    for r in rows:
+        groups.setdefault(r['parent_id'] or 0, []).append(r)
+    out = []
+    for parent_id, items in groups.items():
+        # 根级编号必须是不带小数点的 1、2、3；1.1 这类会被页面误判成子级缩进
+        if (parent_id or 0) == 0 and any('.' in ((r['wbs_code'] or '').strip()) for r in items):
+            out.append({'parent': '根级',
+                        'label': '根级编号应是 1、2、3（当前有 1.1 这类带小数点的编号）',
+                        'missing': [], 'count': 1})
+            continue
+        nums = []
+        ok = True
+        for r in items:
+            code = (r['wbs_code'] or '').strip()
+            # 根级用完整编号（1、2、3）；子级用最后一段（1.2.3 的 3）
+            last = code if (parent_id or 0) == 0 else (code.rsplit('.', 1)[-1] if code else '')
+            if not last.isdigit():
+                ok = False
+                break
+            nums.append(int(last))
+        if not ok or not nums:
+            continue
+        n = len(items)
+        missing = [i for i in range(1, n + 1) if i not in nums]
+        if not missing:
+            continue
+        parent = by_id.get(parent_id)
+        prefix = (parent['wbs_code'] or '').strip() if parent else ''
+        codes = [f'{prefix}.{i}' if prefix else str(i) for i in missing]
+        if len(codes) == 1:
+            label = codes[0]
+        else:
+            label = f'{codes[0]}–{codes[-1]}'
+        out.append({'parent': prefix or '根级', 'label': label,
+                    'missing': codes, 'count': len(codes)})
+    return out
+
+
+def _compact_wbs_codes(db, project_id):
+    """把当前父子树按同级顺序重排成连续编号：1、2、3 / 1.1、1.2 / 1.2.1…
+    只改 wbs_code，不改 parent_id。先写临时编号，避免新旧编号在同一事务里互相占用。
+    返回改动条数；顺序按原编号自然排序，保持用户当前的阅读顺序。
+    """
+    rows = db.execute('SELECT id, parent_id, wbs_code FROM wbs_tasks WHERE project_id=?',
+                      (project_id,)).fetchall()
+    if not rows:
+        return 0
+    kids = {}
+    for r in rows:
+        kids.setdefault(r['parent_id'] or 0, []).append(r)
+    mapping = {}
+    seen = set()
+
+    def walk(parent_id, prefix, depth=0):
+        if depth > 20 or parent_id in seen:
+            return
+        seen.add(parent_id)
+        items = sorted(kids.get(parent_id, []),
+                       key=lambda r: (_natural_key((r['wbs_code'] or '').strip()), r['id']))
+        for idx, r in enumerate(items, 1):
+            code = f'{prefix}.{idx}' if prefix else str(idx)
+            mapping[r['id']] = code
+            walk(r['id'], code, depth + 1)
+
+    walk(0, '')
+    old_by_id = {r['id']: (r['wbs_code'] or '').strip() for r in rows}
+    changed = [(rid, code) for rid, code in mapping.items() if old_by_id.get(rid, '') != code]
+    if not changed:
+        return 0
+    # 先全部搬到临时编号，避免 1.6→1.3 时 1.3 还在旧位置
+    for idx, (rid, code) in enumerate(changed):
+        db.execute('UPDATE wbs_tasks SET wbs_code=? WHERE id=?', (f'__wbs_tmp_{idx}_{rid}', rid))
+    for rid, code in changed:
+        db.execute('UPDATE wbs_tasks SET wbs_code=? WHERE id=?', (code, rid))
+    db.commit()
+    return len(changed)
+
+
 def _renumber_subtree(db, project_id, tid, old_code, new_code):
     """改编号时把整棵子树一起迁移，保持“编号即层级”。
     1.5 → 2.6，则 1.5.1 → 2.6.1、1.5.1.3 → 2.6.1.3。
@@ -1183,6 +1274,8 @@ def wbs_task_add(pid):
     except (TypeError, ValueError):
         progress = 0
     progress = max(0, min(100, progress))
+    task_status, progress = _normalize_task_state(
+        (request.form.get('status') or '未开始').strip(), progress)
     try:
         parent_id = int(request.form.get('parent_id') or 0)
     except (TypeError, ValueError):
@@ -1225,7 +1318,7 @@ def wbs_task_add(pid):
          request.form.get('collaborators',''),
          start_date, end_date,
          request.form.get('deliverable',''), request.form.get('priority','P2中'),
-         attach, request.form.get('status','未开始'), progress,
+         attach, task_status, progress,
          version_no, version_product, version_mode, task_type, demand_no))
     db.commit()
     # v16.0.8.2：新建父任务后，把此前因父编号不存在而落在根级的同编号子任务接回来
@@ -1287,6 +1380,31 @@ def wbs_task_delete(tid):
                       session.get('username', ''))
         flash(f'任务「{t["name"]}」已移入回收站（保留7天，可恢复）', 'success')
     return redirect(url_for('wbs.wbs_project_detail', pid=t['project_id'] if t else 0))
+
+
+@blueprint.route('/wbs/<int:pid>/compact-codes', methods=['POST'])
+def wbs_compact_codes(pid):
+    """按当前父子树把 WBS 编号重排成连续编号（用户显式触发，不自动改）。"""
+    db = get_db()
+    if not _wbs_is_project_owner(db, pid):
+        flash('只有项目负责人或管理员可以整理 WBS 编号', 'error')
+        return redirect(url_for('wbs.wbs_project_detail', pid=pid))
+    # 先按编号把 parent_id 对账一次，避免历史脏关联让重排按错的树走
+    if _reconcile_task_links(db, pid):
+        db.commit()
+    gaps = _wbs_code_gaps(db, pid)
+    if not gaps:
+        flash('当前 WBS 编号已经连续，无需整理', 'success')
+        return redirect(url_for('wbs.wbs_project_detail', pid=pid))
+    changed = _compact_wbs_codes(db, pid)
+    _reconcile_task_links(db, pid)
+    db.commit()
+    _reconcile_project_rollups(db, pid)
+    log_operation('WBS', '整理编号',
+                  f'P{pid} 按父子树重排 {changed} 条 WBS 编号（原跳号 {sum(g["count"] for g in gaps)} 个）',
+                  session.get('username', ''))
+    flash(f'已按当前父子关系重排 {changed} 条 WBS 编号，编号恢复连续', 'success')
+    return redirect(url_for('wbs.wbs_project_detail', pid=pid))
 
 
 @blueprint.route('/wbs/download/<path:filename>')
@@ -1427,6 +1545,9 @@ def _parse_wbs_rows(ws):
         if status not in ('未开始', '进行中', '已完成', '阻塞'):
             status = '未开始'
         progress = max(0, min(100, progress))
+        # 导入也要收敛状态/进度：Excel 里「已完成 55%」不能直接落库，
+        # 否则父任务会按状态显示 100%，和子任务进度对不上。
+        status, progress = _normalize_task_state(status, progress)
         parsed.append((row_idx, code, name, work_content, owner, collab,
                        p_start, p_end, deliverable, status, progress, remark))
     # v13.0.0.22：同一文件里编号重复直接拒绝（否则同一行会被覆盖两次，产出物归属更乱）
@@ -1659,18 +1780,36 @@ def wbs_task_inline(tid):
     extra.update(version_extra)
     if field == 'progress':
         v = int(value)
-        if v >= 100:
+        cur_st = (t['status'] or '未开始')
+        if cur_st == '已取消':
+            extra['status'] = '已取消'
+        elif v >= 100:
             extra['status'] = '已完成'
-        elif v > 0 and (t['status'] or '未开始') == '未开始':
-            extra['status'] = '进行中'
+        elif v <= 0:
+            # 进度拖回 0：已完成/进行中都要退回未开始，不能留「已完成 0%」
+            extra['status'] = '阻塞' if cur_st == '阻塞' else '未开始'
+        else:
+            # 进度拖回中间值：已完成必须降为进行中，不能留「已完成 55%」
+            extra['status'] = '阻塞' if cur_st == '阻塞' else '进行中'
+        # 统一收敛，防止「已取消」等特殊状态被上面的规则误改
+        nst, npg = _normalize_task_state(extra.get('status', cur_st), v)
+        extra['status'], value = nst, npg
     elif field == 'status':
+        cur_pg = int(t['progress'] or 0)
         if value == '已完成':
             extra['progress'] = 100
         elif value == '未开始':
             extra['progress'] = 0
+        elif value == '进行中' and cur_pg >= 100:
+            # 从已完成改回进行中，进度不能仍是 100
+            extra['progress'] = 99
+        nst, npg = _normalize_task_state(value, extra.get('progress', cur_pg))
+        value, extra['progress'] = nst, npg
     sets = ', '.join(['%s=?' % k for k in extra.keys()] + ['%s=?' % field])
     db.execute('UPDATE wbs_tasks SET %s WHERE id=?' % sets,
                tuple(list(extra.values()) + [value, tid]))
+    # 行内改了状态/进度后，本条任务自身也必须与最终口径一致；
+    # 前面的 extra 已经算好，这里只兜底处理“字段以外的隐藏矛盾”。
     old_parent = t['parent_id'] or 0
     new_parent = old_parent
     subtree_moved = 0
@@ -1715,6 +1854,50 @@ def wbs_task_inline(tid):
         if _p:
             resp['parent'] = {'id': _p['id'], 'status': _p['status'], 'progress': _p['progress']}
     return jsonify(resp)
+
+
+def _normalize_task_state(status, progress):
+    """把单条任务的状态/进度收敛到同一种事实口径。
+
+    规则（以进度为事实源，状态跟着走；已完成但进度空白的按已完成处理）：
+      · 已完成 + 0%        → 保留已完成，进度补 100（历史/导入常见“状态完成但没填进度”）
+      · 已完成 + 1~99%     → 降为进行中，保留进度（用户把完成任务的进度拖回去时，状态不能卡在已完成）
+      · 进行中 + 100%      → 已完成 100
+      · 进行中 + 0%        → 未开始 0
+      · 未开始 + >0        → 进行中（保留进度）
+      · 阻塞               → 保留阻塞，进度按 0~100 夹取
+      · 已取消             → 不参与父任务汇总，保留原进度
+    父任务的状态/进度另由 _rollup_target 按直接子任务汇总，不在这里推导。
+    """
+    st = (status or '未开始').strip()
+    if st not in ('未开始', '进行中', '已完成', '阻塞', '已取消'):
+        st = '未开始'
+    try:
+        pg = max(0, min(100, int(float(progress or 0))))
+    except Exception:
+        pg = 0
+    if st == '已取消':
+        return st, pg
+    if st == '未开始':
+        if pg >= 100:
+            return '已完成', 100
+        if pg > 0:
+            return '进行中', pg
+        return '未开始', 0
+    if st == '已完成':
+        if pg <= 0:
+            return '已完成', 100
+        if pg < 100:
+            return '进行中', pg
+        return '已完成', 100
+    if st == '进行中':
+        if pg >= 100:
+            return '已完成', 100
+        if pg <= 0:
+            return '未开始', 0
+        return '进行中', pg
+    # 阻塞：进度可以停在任意值，100% 也可能是“做完了但外部卡住”
+    return '阻塞', pg
 
 
 def _rollup_target(kids):
@@ -1796,19 +1979,15 @@ def _reconcile_project_rollups(db, project_id):
             orig[r['id']] = (cur[r['id']][0], cur[r['id']][1])
             if r['parent_id']:
                 kids_of.setdefault(r['parent_id'], []).append(r['id'])
-        # 先纠正自相矛盾的任务行（历史数据里常见「未开始 30%」「已完成 60%」）：
-        # 有进度却未开始 → 进行中；进度到 100 却没收尾 → 已完成；已完成但进度不满 → 补到 100
+        # 先纠正自相矛盾的任务行。统一走 _normalize_task_state：
+        # 「已完成 55%」降为「进行中 55%」，不再把进度强行补成 100，
+        # 否则用户把完成任务的进度拖回去后，刷新页面会被系统偷偷改回 100。
         for tid, (st, prog) in list(cur.items()):
             if st == '已取消':
                 continue
-            if st == '未开始' and prog > 0:
-                cur[tid] = ['进行中', prog]
-            elif prog >= 100 and st != '已完成':
-                cur[tid] = ['已完成', 100]
-            elif st == '已完成' and prog < 100:
-                cur[tid] = ['已完成', 100]
-        if not kids_of:
-            return
+            nst, npg = _normalize_task_state(st, prog)
+            if (nst, npg) != (st, prog):
+                cur[tid] = [nst, npg]
         changed = []
         # 最多向上推导 6 层（阶段→任务→子任务的实际深度远小于此），稳定即停
         for _ in range(6):

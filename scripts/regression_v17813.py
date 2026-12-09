@@ -659,6 +659,76 @@ def test_pure_regression_flow():
     ok(tr and tr['confirm_status'] == '已接收', 'pure accept status=%s' % ((tr or {}).get('confirm_status')))
 
 
+def test_wbs_consistency():
+    """v17.8.19.0：WBS 父子进度、状态与编号一致性。"""
+    login_as('admin')
+    c = conn(B)
+    now = '2026-12-09 10:00:00'
+    c.execute("INSERT INTO wbs_projects(name,description,owner,start_date,end_date,status,"
+              "created_at,updated_at,participants,approver,approval_status,project_type,created_by) "
+              "VALUES('回归-WBS一致性','临时回归项目','admin','2026-12-01','2026-12-30','进行中',?,?,"
+              "'','admin','已通过','研发项目','admin')", (now, now))
+    pid = c.execute('SELECT last_insert_rowid()').fetchone()[0]
+    ids = []
+    c.execute("INSERT INTO wbs_tasks(project_id,wbs_code,parent_id,name,status,progress,approval_status) "
+              "VALUES(?, '1', 0, '父任务', '未开始', 0, '已通过')", (pid,))
+    parent = c.execute('SELECT last_insert_rowid()').fetchone()[0]
+    for code, name in (('1.1', '子任务A'), ('1.2', '子任务B')):
+        c.execute("INSERT INTO wbs_tasks(project_id,wbs_code,parent_id,name,status,progress,approval_status) "
+                  "VALUES(?,?,?,?, '已完成', 100, '已通过')", (pid, code, parent, name))
+        ids.append(c.execute('SELECT last_insert_rowid()').fetchone()[0])
+    c.commit(); c.close()
+    try:
+        page('/wbs/%s' % pid, (200,), 'wbs consistency page')
+        rows_now = rows(B, 'SELECT wbs_code,status,progress FROM wbs_tasks WHERE project_id=? ORDER BY id', (pid,))
+        ok(rows_now[0]['status'] == '已完成' and rows_now[0]['progress'] == 100,
+           'WBS parent not rolled up to 100: %s' % rows_now)
+        r = C.post('/wbs/task/%s/inline' % ids[0], json={'field': 'progress', 'value': 55})
+        ok(r.status_code == 200, 'WBS inline progress status=%s' % r.status_code)
+        child = one(B, 'SELECT status,progress FROM wbs_tasks WHERE id=?', (ids[0],))
+        parent_row = one(B, 'SELECT status,progress FROM wbs_tasks WHERE id=?', (parent,))
+        ok(child['status'] == '进行中' and child['progress'] == 55,
+           'WBS completed child drag to 55 not downgraded: %s' % child)
+        ok(parent_row['status'] == '进行中' and parent_row['progress'] == 78,
+           'WBS parent not recomputed after child drag: %s' % parent_row)
+        # 未开始任务拖进度：不能把进度丢掉继续显示未开始 0
+        c = conn(B)
+        c.execute("UPDATE wbs_tasks SET status='未开始',progress=0 WHERE id=?", (ids[0],))
+        c.commit(); c.close()
+        r = C.post('/wbs/task/%s/inline' % ids[0], json={'field': 'progress', 'value': 55})
+        ok(r.status_code == 200, 'WBS unstarted progress inline status=%s' % r.status_code)
+        child = one(B, 'SELECT status,progress FROM wbs_tasks WHERE id=?', (ids[0],))
+        ok(child['status'] == '进行中' and child['progress'] == 55,
+           'WBS unstarted drag did not become in-progress 55: %s' % child)
+        # 历史脏数据：已完成 55，打开页面应降为进行中 55，不能偷偷补成 100
+        c = conn(B)
+        c.execute("UPDATE wbs_tasks SET status='已完成',progress=55 WHERE id=?", (ids[0],))
+        c.commit(); c.close()
+        page('/wbs/%s' % pid, (200,), 'wbs legacy normalize page')
+        child = one(B, 'SELECT status,progress FROM wbs_tasks WHERE id=?', (ids[0],))
+        ok(child['status'] == '进行中' and child['progress'] == 55,
+           'WBS legacy completed 55 not normalized to in-progress: %s' % child)
+        # 编号跳号：1、1.1、1.2 后再加根级 4，页面应提示，整理后恢复连续
+        c = conn(B)
+        c.execute("INSERT INTO wbs_tasks(project_id,wbs_code,parent_id,name,status,progress,approval_status) "
+                  "VALUES(?, '4', 0, '跳号任务', '未开始', 0, '已通过')", (pid,))
+        c.commit(); c.close()
+        pg = page('/wbs/%s' % pid, (200,), 'wbs gap page')
+        if pg is not None:
+            ok('检测到 WBS 编号不规范或跳号' in pg.get_data(as_text=True), 'WBS gap banner missing')
+        post('/wbs/%s/compact-codes' % pid, expected=(302,), label='WBS compact codes')
+        roots = rows(B, 'SELECT wbs_code,parent_id FROM wbs_tasks WHERE project_id=? AND parent_id=0 ORDER BY id', (pid,))
+        ok([x['wbs_code'] for x in roots] == ['1', '2'], 'WBS compact roots=%s' % roots)
+        pg = page('/wbs/%s' % pid, (200,), 'wbs gap gone page')
+        if pg is not None:
+            ok('检测到 WBS 编号不规范或跳号' not in pg.get_data(as_text=True), 'WBS gap banner still shown')
+    finally:
+        c = conn(B)
+        c.execute('DELETE FROM wbs_tasks WHERE project_id=?', (pid,))
+        c.execute('DELETE FROM wbs_projects WHERE id=?', (pid,))
+        c.commit(); c.close()
+
+
 def main():
     login()
     test_counts_and_integrity()
@@ -669,6 +739,7 @@ def main():
     test_v17815_new_flows()
     test_new_guards_and_release()
     test_pure_regression_flow()
+    test_wbs_consistency()
     print('\nCHECKS=%d FAILURES=%d' % (checks, len(failures)))
     if failures:
         for f in failures[:80]:

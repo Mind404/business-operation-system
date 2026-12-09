@@ -7,6 +7,7 @@ WBS 进行中任务和真实时间分布，覆盖平台全部业务页面。
 """
 import json
 import os
+import re
 import sqlite3
 import sys
 from datetime import datetime, timedelta
@@ -211,7 +212,7 @@ def wbs_active_tasks():
         ]
         for i, (name, status, progress, owner, collab, start, end, deliverable) in enumerate(tasks, 1):
             S.insert(b, 'wbs_tasks', {
-                'project_id': p['id'], 'wbs_code': '1.%d' % (count + i), 'parent_id': 0,
+                'project_id': p['id'], 'wbs_code': str(count + i), 'parent_id': 0,
                 'name': name, 'work_content': '按版本交付要求准备客户验证包与评审材料，闭环现场问题。',
                 'owner': owner, 'collaborators': collab,
                 'plan_start': start.strftime('%Y-%m-%d'), 'plan_end': end.strftime('%Y-%m-%d'),
@@ -225,6 +226,102 @@ def wbs_active_tasks():
             made += 1
     b.commit(); b.close()
     return made
+
+
+def wbs_child_tasks():
+    """给 NB3 5.1.0 补一组父子任务，让演示库能直接看出父任务汇总口径。
+
+    原来 92 条任务全是叶子，父任务汇总逻辑在演示数据里没有样本；
+    这里只给一个项目补 1.1/1.2 和 6.1/6.2，不动其它项目。
+    """
+    b = con('business.db')
+    p = b.execute("SELECT id, product_code, version_no, owner FROM wbs_projects "
+                  "WHERE name LIKE 'NB3 5.1.0%' LIMIT 1").fetchone()
+    if not p:
+        b.close()
+        return 0
+    made = 0
+    plan = [
+        ('1', '1.1', '断点续传主流程', '已完成', 100, 'li.dev', 'zhang.pm',
+         '断点续传主流程联调与自测', '断点续传用例、自测记录'),
+        ('1', '1.2', '回滚异常场景', '已完成', 100, 'li.dev', 'zhang.pm',
+         '回滚异常场景联调与自测', '回滚脚本、异常场景记录'),
+        ('6', '6.1', '客户验证包制作', '进行中', 55, 'li.dev', 'zhang.pm',
+         '整理客户验证包、升级说明与回滚脚本', '客户验证包 V1'),
+        ('6', '6.2', '升级回滚脚本验证', '未开始', 0, 'li.dev', 'wang.qa',
+         '在客户环境验证升级与回滚脚本', '升级回滚验证记录'),
+    ]
+    for pcode, ccode, name, status, progress, owner, collab, work, deliverable in plan:
+        parent = b.execute("SELECT id, version_no, version_product FROM wbs_tasks "
+                           "WHERE project_id=? AND wbs_code=?", (p['id'], pcode)).fetchone()
+        if not parent:
+            continue
+        exists = b.execute("SELECT id FROM wbs_tasks WHERE project_id=? AND wbs_code=?",
+                           (p['id'], ccode)).fetchone()
+        if exists:
+            continue
+        S.insert(b, 'wbs_tasks', {
+            'project_id': p['id'], 'wbs_code': ccode, 'parent_id': parent['id'],
+            'name': name, 'work_content': work, 'owner': owner, 'collaborators': collab,
+            'plan_start': (TODAY - timedelta(days=12)).strftime('%Y-%m-%d'),
+            'plan_end': (TODAY + timedelta(days=14)).strftime('%Y-%m-%d'),
+            'deliverable': deliverable, 'status': status, 'progress': progress,
+            'sort_order': int(ccode.split('.')[1]), 'priority': 'P1高', 'attachment_path': '',
+            'participants': '%s,%s' % (owner, collab), 'notes': '',
+            'approval_status': '已通过', 'remark': '演示数据：父任务汇总样本',
+            'version_no': parent['version_no'] or '', 'version_product': parent['version_product'] or '',
+            'task_type': '需求交付', 'demand_no': '', 'version_mode': 'version',
+        })
+        made += 1
+    # 6.1=55、6.2=0，父任务按均值应为 28，种子里先写成一致状态
+    b.execute("UPDATE wbs_tasks SET status='进行中', progress=28 WHERE project_id=? AND wbs_code='6'", (p['id'],))
+    b.commit(); b.close()
+    return made
+
+
+def normalize_wbs_codes():
+    """把演示库的 WBS 编号按父子树重排成连续编号。
+
+    历史演示数据把根任务写成 1.1、1.2…，页面会按编号推断层级，
+    根任务被当成子任务缩进，序号也会出现 1.3–1.5 这类空洞。
+    这里统一改成根 1、2、3 / 子 1.1、1.2，避免把错误形态带进安装包。
+    """
+    b = con('business.db')
+    rows = b.execute("SELECT id, project_id, parent_id, wbs_code FROM wbs_tasks").fetchall()
+    total = 0
+    for pid in sorted({r['project_id'] for r in rows}):
+        items = [r for r in rows if r['project_id'] == pid]
+        kids = {}
+        for r in items:
+            kids.setdefault(r['parent_id'] or 0, []).append(r)
+
+        def key(r):
+            return [int(x) if x.isdigit() else x for x in re.split(r'(\d+)', r['wbs_code'] or '')]
+
+        mapping = {}
+        seen = set()
+
+        def walk(parent_id, prefix, depth=0):
+            if depth > 20 or parent_id in seen:
+                return
+            seen.add(parent_id)
+            for i, r in enumerate(sorted(kids.get(parent_id, []), key=lambda x: (key(x), x['id'])), 1):
+                code = '%s.%d' % (prefix, i) if prefix else str(i)
+                mapping[r['id']] = code
+                walk(r['id'], code, depth + 1)
+
+        walk(0, '')
+        old = {r['id']: (r['wbs_code'] or '').strip() for r in items}
+        changed = [(rid, code) for rid, code in mapping.items() if old.get(rid, '') != code]
+        if not changed:
+            continue
+        for i, (rid, _) in enumerate(changed):
+            b.execute('UPDATE wbs_tasks SET wbs_code=? WHERE id=?', ('__seed_tmp_%d_%d' % (i, rid), rid))
+        for rid, code in changed:
+            b.execute('UPDATE wbs_tasks SET wbs_code=? WHERE id=?', (code, rid))
+        total += len(changed)
+    b.commit(); b.close()
+    return total
 
 
 def review_and_feedback():
@@ -559,6 +656,8 @@ def main():
     added_customers = customers()
     added_rooms = shared_sheets()
     added_wbs = wbs_active_tasks()
+    fixed_wbs_codes = normalize_wbs_codes()
+    added_wbs_children = wbs_child_tasks()
     review_and_feedback()
     added_accounts = product_owner_accounts()
     spread_times()

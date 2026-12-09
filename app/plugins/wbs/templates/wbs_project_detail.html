@@ -130,6 +130,23 @@
 </div>
 {% endif %}
 
+{% if code_gap_count > 0 %}
+<div style="padding:12px 16px;margin:8px 0;background:#f6f8ff;border:1px solid #c7d2fe;border-radius:6px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+    <span style="font-size:16px;">ℹ️</span>
+    <span style="font-size:13px;color:#3730a3;line-height:1.7;">
+        检测到 WBS 编号不规范或跳号：
+        {% for g in code_gaps[:3] %}<b>{{ g.label }}</b>{% if not loop.last %}、{% endif %}{% endfor %}{% if code_gaps|length > 3 %} 等 {{ code_gaps|length }} 处{% endif %}。
+        编号会影响页面缩进和阅读顺序，任务内容不受影响。
+    </span>
+    {% if can_quickadd %}
+    <form method="post" action="{{ url_for('wbs.wbs_compact_codes', pid=p.id) }}" style="margin:0;"
+          onsubmit="return confirm('按当前父子关系重排全部 WBS 编号？任务、负责人、进度和附件都不变，只改编号。');">
+        <button type="submit" style="padding:6px 14px;background:#4338ca;color:#fff;border:none;border-radius:5px;cursor:pointer;font-size:13px;">整理编号</button>
+    </form>
+    {% endif %}
+</div>
+{% endif %}
+
 <form method="post" action="{{ url_for('wbs.wbs_import', pid=p.id) }}" enctype="multipart/form-data" style="display:none;">
     <input type="file" name="file" id="importRealFile" accept=".xlsx,.xls" onchange="onImportFileChosen(this)">
 </form>
