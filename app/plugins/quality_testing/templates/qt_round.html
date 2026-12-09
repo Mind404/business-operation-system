@@ -358,6 +358,15 @@
               发布 / 取消发布请回任务工作台操作，避免在这里勾选后以为已经发布。
             </div>
           </div>
+          <div class="qt-field"><label>纯回归迭代</label>
+            <div class="qt-inline">
+              <select class="qt-input" name="pure_regression">
+                <option value="0" {{ 'selected' if not r.pure_regression }}>否，挂版本规划需求</option>
+                <option value="1" {{ 'selected' if r.pure_regression }}>是，允许 0 条需求</option>
+              </select>
+              <input class="qt-input" name="pure_regression_reason" value="{{ r.pure_regression_reason or '' }}" placeholder="纯回归原因">
+            </div>
+          </div>
           <div class="qt-field qt-mt"><label>说明</label><textarea class="qt-textarea" name="description">{{ r.description }}</textarea></div>
           <button class="qt-btn qt-btn-sm">保存设置</button>
         </form>

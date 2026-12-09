@@ -178,6 +178,18 @@ def test_batches_of_version(version_no, product_code=''):
 def version_snapshot(version_no, product_code=''):
     """版本详情总控台用的四段快照。只读，不改数据。"""
     demands = demands_of_version(version_no, product_code)
+    regression_only = False
+    regression_reason = ''
+    try:
+        vcon = get_plugin_db('version_plan')
+        vrow = vcon.execute('SELECT regression_only, regression_reason FROM version_plan_versions '
+                            'WHERE version_no=? AND COALESCE(product_code,"")=?',
+                            (version_no, product_code or '')).fetchone()
+        if vrow:
+            regression_only = bool(int(vrow['regression_only'] or 0))
+            regression_reason = (vrow['regression_reason'] or '') if 'regression_reason' in vrow.keys() else ''
+    except Exception:
+        pass
     wbs = wbs_summary([d['no'] for d in demands])
     batches = test_batches_of_version(version_no, product_code)
     done_batches = [b for b in batches if (b.get('status') or '') in ('测试完成', '已完成')]
@@ -209,9 +221,9 @@ def version_snapshot(version_no, product_code=''):
         'latest': batches[0] if batches else None,
         'done_batches': done_batches,
     }
-    transfer_ready = bool(demands) and not no_wbs and not unfinished and not wbs['pending_approval']
-    if not demands:
-        transfer_blocker = '版本里还没有需求，先在版本规划里加入需求'
+    transfer_ready = (bool(demands) or regression_only) and not no_wbs and not unfinished and not wbs['pending_approval']
+    if not demands and not regression_only:
+        transfer_blocker = '版本里还没有需求，先在版本规划里加入需求；纯回归版本请在版本元数据里显式标记'
     elif no_wbs:
         transfer_blocker = '%d 条需求还没有 WBS 交付任务' % len(no_wbs)
     elif wbs['pending_approval']:
@@ -230,6 +242,8 @@ def version_snapshot(version_no, product_code=''):
         'test_state': test_state,
         'transfer_ready': transfer_ready,
         'transfer_blocker': transfer_blocker,
+        'regression_only': regression_only,
+        'regression_reason': regression_reason,
     }
 
 
@@ -250,7 +264,7 @@ def _ensure_campaign(version_no, product_code, operator):
     return dict(Q.one('SELECT * FROM %s WHERE id=?' % Q.t('qt_campaigns'), (cid,))), True
 
 
-def _ensure_round(cid, version_no, operator, start_date='', end_date=''):
+def _ensure_round(cid, version_no, operator, start_date='', end_date='', pure_regression=0, pure_reason=''):
     Q = _qt()
     rows = Q.q('SELECT * FROM %s WHERE campaign_id=? AND COALESCE(version_no,"")=? ORDER BY id DESC'
                % Q.t('qt_rounds'), (cid, version_no or ''))
@@ -264,17 +278,25 @@ def _ensure_round(cid, version_no, operator, start_date='', end_date=''):
             r['start_date'] = start_date; changed = True
         if end_date and not (r.get('end_date') or ''):
             r['end_date'] = end_date; changed = True
+        if pure_regression and not int(r.get('pure_regression') or 0):
+            r['pure_regression'] = 1; changed = True
+            if pure_reason:
+                r['pure_regression_reason'] = pure_reason
         if changed:
-            Q.run('UPDATE %s SET start_date=?, end_date=?, updated_at=? WHERE id=?'
-                  % Q.t('qt_rounds'), (r.get('start_date') or '', r.get('end_date') or '', _now(), int(r['id'])))
+            Q.run('UPDATE %s SET start_date=?, end_date=?, pure_regression=?, pure_regression_reason=?, '
+                  'updated_at=? WHERE id=?'
+                  % Q.t('qt_rounds'), (r.get('start_date') or '', r.get('end_date') or '',
+                                      int(r.get('pure_regression') or 0), r.get('pure_regression_reason') or '',
+                                      _now(), int(r['id'])))
         return r, False
     no = (Q.one('SELECT COALESCE(MAX(iteration_no),0)+1 AS n FROM %s WHERE campaign_id=?' % Q.t('qt_rounds'),
                 (cid,)) or {}).get('n') or 1
     rid = Q.run('INSERT INTO %s(campaign_id, name, description, iteration_no, version_no, is_release, '
-                'start_date, end_date, status, created_by, created_at, updated_at) '
-                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)' % Q.t('qt_rounds'),
+                'start_date, end_date, pure_regression, pure_regression_reason, status, created_by, created_at, updated_at) '
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % Q.t('qt_rounds'),
                 (cid, '%s 转测' % version_no, '由 WBS 版本交付发起转测自动创建', no, version_no, 1,
-                 start_date or '', end_date or '', '准备中', operator, _now(), _now()))
+                 start_date or '', end_date or '', int(pure_regression or 0), pure_reason or '',
+                 '准备中', operator, _now(), _now()))
     return dict(Q.one('SELECT * FROM %s WHERE id=?' % Q.t('qt_rounds'), (rid,))), True
 
 
@@ -407,9 +429,11 @@ def create_version_transfer(version_no, product_code, operator, confirm=False):
     test_end = (v.get('release_date') or '').strip()
     if test_start and test_end and test_end < test_start:
         test_end = ''
-    rid_row, created_round = _ensure_round(campaign['id'], version_no, operator, test_start, test_end)
+    rid_row, created_round = _ensure_round(campaign['id'], version_no, operator, test_start, test_end,
+                                           1 if v.get('regression_only') else 0,
+                                           v.get('regression_reason') or '')
     req_ids = _ensure_requirements(campaign['id'], snap['demands'], operator)
-    if not req_ids:
+    if not req_ids and not int(v.get('regression_only') or 0):
         raise ValueError('没有把任何需求带入部门测试')
     # 需求工单测试方案里录入的用例，转测时复制成该版本测试任务的快照。
     # 这是跨插件同步而不是二次录入：部门测试直接拿到同一批用例。
@@ -427,6 +451,19 @@ def create_version_transfer(version_no, product_code, operator, confirm=False):
                           % Q.t('qt_iter_cases'), (rid_row['id'], case['id'], _now()))
     except Exception as exc:
         raise ValueError('测试用例同步到部门测试失败：%s' % exc)
+    # 纯回归版本没有需求，测试方案里也没有可复制的需求用例；默认带入该产品的基础回归套件，
+    # 否则接测门禁会因“用例 0 条”卡死，纯回归永远接不了测。
+    if int(v.get('regression_only') or 0) and not req_ids:
+        try:
+            for case in Q.q('SELECT id FROM %s WHERE COALESCE(product_code,"")=? AND case_kind="baseline" '
+                            'AND COALESCE(status,"active")="active" AND deleted_at IS NULL ORDER BY id'
+                            % Q.t('qt_cases'), (product_code or '',)):
+                if not Q.one('SELECT 1 FROM %s WHERE round_id=? AND case_id=?' % Q.t('qt_iter_cases'),
+                              (rid_row['id'], case['id'])):
+                    Q.run('INSERT INTO %s(round_id, case_id, created_at) VALUES (?,?,?)'
+                          % Q.t('qt_iter_cases'), (rid_row['id'], case['id'], _now()))
+        except Exception as exc:
+            raise ValueError('纯回归基础用例带入失败：%s' % exc)
     bundle, created_bundle = _ensure_bundle(campaign['id'], rid_row['id'], version_no, operator)
     merged = _ensure_transfer(rid_row['id'], req_ids, bundle['id'], version_no, operator)
     _bind_round_requirements(rid_row['id'], merged)

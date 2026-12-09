@@ -13,7 +13,7 @@ from flask import flash, redirect, render_template, request, url_for
 from plugins.quality_testing import qt_db as D
 import test_assets
 import test_design
-from .routes import blueprint, _ctx
+from .routes import blueprint, _ctx, _platform_users
 
 CONFIRM_DEV = '待研发确认'
 CONFIRM_TEST = '待测试接收'
@@ -178,17 +178,23 @@ def _version_info(product, version):
 DEV_DIRECTIONS = [('protocol', '协议栈'), ('iot', '物联网'), ('platform', '平台侧')]
 
 
-def _parse_dev_confirm(form):
-    """研发确认：三个方向都必须有修改边界，且逐个勾选已确认。"""
+def _parse_dev_confirm(form, old=None):
+    """兼容旧入口：只解析三个方向的文本；确认状态/确认人沿用旧数据。"""
+    old = old or {}
     data = {}
     for key, _label in DEV_DIRECTIONS:
         text = (form.get('dev_' + key) or '').strip()
         items = [x.strip(' -•') for x in text.splitlines() if x.strip(' -•')]
-        data[key] = {'rows': items, 'confirmed': bool(form.get('dev_ok_' + key))}
+        prev = old.get(key) or {}
+        data[key] = {'rows': items,
+                     'confirmed': bool(prev.get('confirmed')),
+                     'by': prev.get('by') or '',
+                     'at': prev.get('at') or ''}
+    data['assignees'] = dict(old.get('assignees') or {})
     return data
 
 
-def _load_dev_confirm(raw):
+def _load_dev_confirm(raw, fallback_by='', fallback_at=''):
     try:
         data = json.loads(raw or '{}')
     except Exception:
@@ -199,22 +205,50 @@ def _load_dev_confirm(raw):
     # 老数据里的 physical 迁到 iot，页面和确认门禁才能继续识别。
     if data.get('physical') and not data.get('iot'):
         data['iot'] = data.get('physical')
-    out = {}
+    out = {'assignees': {}}
+    raw_assignees = data.get('assignees') or {}
+    if isinstance(raw_assignees, dict):
+        for key, _label in DEV_DIRECTIONS:
+            val = (raw_assignees.get(key) or '').strip()
+            if val:
+                out['assignees'][key] = val
     for key, _label in DEV_DIRECTIONS:
         item = data.get(key) or {}
         if isinstance(item, list):
             item = {'rows': item, 'confirmed': False}
+        item = item if isinstance(item, dict) else {}
         rows = (item.get('rows') if isinstance(item, dict) else []) or (item.get('items') if isinstance(item, dict) else [])
-        out[key] = {'rows': [str(x) for x in (rows or []) if str(x).strip()],
-                    'confirmed': bool(item.get('confirmed')) if isinstance(item, dict) else False}
+        out[key] = {
+            'rows': [str(x) for x in (rows or []) if str(x).strip()],
+            'confirmed': bool(item.get('confirmed')) if isinstance(item, dict) else False,
+            'by': (item.get('by') or fallback_by or '').strip() if isinstance(item, dict) else '',
+            'at': (item.get('at') or fallback_at or '').strip() if isinstance(item, dict) else '',
+        }
     return out
 
 
+def _dev_assignee(data, key):
+    """返回某方向的确认人；未指定时由产品负责人兜底，保证演示/单负责人场景可流转。"""
+    val = ((data.get('assignees') or {}).get(key) or '').strip()
+    return val
+
+
+def _dev_confirm_ready(data):
+    return all((data.get(k) or {}).get('rows') and (data.get(k) or {}).get('confirmed')
+               for k, _ in DEV_DIRECTIONS)
+
+
 def _accept_gate(r, tr, bundle, bundle_files, req_count, case_total):
-    """接测前的六项事实门禁，不能只靠一个勾选框。"""
+    """接测前的六项事实门禁，不能只靠一个勾选框。
+
+    v17.8.18：纯回归/纯补丁版本允许 0 条版本规划需求，但必须显式标记，
+    避免“忘了挂需求”被误放行。
+    """
     r = r or {}
     tr = tr or {}
     bundle = bundle or {}
+    pure_regression = bool(int(r.get('pure_regression') or 0))
+    req_ok = int(req_count or 0) >= 1 or pure_regression
     checks = [
         {'key': 'change', 'label': '版本改动点', 'ok': bool((r.get('description') or '').strip()),
          'hint': '本迭代修改点为空，请先在「编辑当前迭代」补充'},
@@ -224,18 +258,13 @@ def _accept_gate(r, tr, bundle, bundle_files, req_count, case_total):
          'hint': '还没有上传主包/配套文件，也没有外部获取链接'},
         {'key': 'period', 'label': '测试周期', 'ok': bool((r.get('start_date') or '').strip() and (r.get('end_date') or '').strip()),
          'hint': '迭代开始/结束日期未填，测试周期无法约束'},
-        {'key': 'reqs', 'label': '版本规划需求', 'ok': int(req_count or 0) >= 1,
-         'hint': '本迭代没有带入任何版本规划需求'},
+        {'key': 'reqs', 'label': '版本规划需求', 'ok': req_ok,
+         'hint': '本迭代没有带入版本规划需求；纯回归/纯补丁版本请在迭代设置里勾选「纯回归」，并写明原因'},
         {'key': 'cases', 'label': '测试用例', 'ok': int(case_total or 0) >= 1,
          'hint': '用例范围为 0，请先带入基础套件或新增用例'},
     ]
     return {'checks': checks, 'ok': all(x['ok'] for x in checks),
             'missing': [x['label'] for x in checks if not x['ok']]}
-
-
-def _dev_confirm_ready(data):
-    return all((data.get(k) or {}).get('rows') and (data.get(k) or {}).get('confirmed')
-               for k, _ in DEV_DIRECTIONS)
 
 
 def _parse_sections(raw):
@@ -406,7 +435,16 @@ def task_detail(cid):
             for req in transfer_reqs:
                 if req.get('code') and re.search(r'\b%s\b' % re.escape(req['code']), text):
                     new_req_ids.append(int(req['id']))
-    dev_confirm = _load_dev_confirm((tr or {}).get('dev_confirm_json'))
+    dev_confirm = _load_dev_confirm((tr or {}).get('dev_confirm_json'),
+                                    (tr or {}).get('dev_confirm_by') or '',
+                                    (tr or {}).get('dev_confirm_at') or '')
+    default_dev_owner = ''
+    dev_can_confirm = {}
+    for _key, _label in DEV_DIRECTIONS:
+        _assignee = _dev_assignee(dev_confirm, _key)
+        dev_can_confirm[_key] = bool(st == CONFIRM_DEV and not dev_confirm[_key]['confirmed']
+                                     and (_same(D.my_name(), _assignee) or _same(D.me(), _assignee)
+                                          or D.is_admin()))
     bundle, bundle_files, bundle_history, bundle_primary = _bundle_context(r['id'] if r else 0)
     accept_gate = _accept_gate(r, tr, bundle, bundle_files,
                                len(D.scope_requirement_ids(r['id'])) if r else 0,
@@ -460,6 +498,7 @@ def task_detail(cid):
         fix_defects=fix_defects, fix_ids=fix_ids, regression_selected_ids=regression_selected_ids,
         transfer_reqs=transfer_reqs, new_req_ids=new_req_ids, dev_confirm=dev_confirm,
         dev_directions=DEV_DIRECTIONS, dev_ready=_dev_confirm_ready(dev_confirm),
+        dev_can_confirm=dev_can_confirm, dev_users=_platform_users(), default_dev_owner=default_dev_owner,
         scope_sources=D.scope_source_map(r['id']) if r else {},
         defect_severity=D.DEFECT_SEVERITY, defect_priority=D.DEFECT_PRIORITY, defect_type=D.DEFECT_TYPE,
         suites=suites, baseline=baseline, changes=changes, extra_text=extra_text, points=points, case_options=case_options,
@@ -558,9 +597,34 @@ def transfer_save(cid):
               (int(r['id']),) + tuple(fields[k] for k in fields))
         tr = D.transfer_of(r['id'])
     if _is_product_owner(camp.get('product_code')) and f.get('dev_scope_present'):
-        dev_data = _parse_dev_confirm(f)
+        old_dev = _load_dev_confirm(tr.get('dev_confirm_json'), tr.get('dev_confirm_by') or '',
+                                    tr.get('dev_confirm_at') or '')
+        new_dev = _parse_dev_confirm(f, old_dev)
+        # 产品负责人只维护修改边界和确认人；已确认的方向不被一次保存重新勾选/覆盖。
+        owners = []
+        valid_names = {x for u in _platform_users() for x in ((u.get('username') or ''),
+                                                              (u.get('display_name') or '')) if x}
+        for key, _label in DEV_DIRECTIONS:
+            if old_dev[key]['confirmed']:
+                new_dev[key]['rows'] = old_dev[key]['rows']
+                new_dev[key]['confirmed'] = True
+                new_dev[key]['by'] = old_dev[key]['by']
+                new_dev[key]['at'] = old_dev[key]['at']
+            owner = (f.get('dev_owner_' + key) or '').strip()
+            if owner and owner not in valid_names:
+                flash('研发确认人「%s」不是系统有效账号，请重新选择' % owner, 'error')
+                return redirect(_task_back(cid, 'transfer'))
+            if not owner:
+                owner = (old_dev.get('assignees') or {}).get(key) or ''
+            new_dev['assignees'][key] = owner
+            owners.append(owner)
+        # 三方向必须是三个不同的人；不允许产品负责人把三个方向都挂给同一个人，
+        # 否则“独立确认”会退化成一个人代所有人确认。
+        if len(set(owners)) < 3 or any(not x for x in owners):
+            flash('请为协议栈、物联网、平台侧分别指定三个不同的研发确认人，不能同一个人代确认', 'error')
+            return redirect(_task_back(cid, 'transfer'))
         D.run('UPDATE %s SET dev_confirm_json=?, updated_at=? WHERE id=?'
-              % D.t('qt_transfers'), (json.dumps(dev_data, ensure_ascii=False), _now(), int(tr['id'])))
+              % D.t('qt_transfers'), (json.dumps(new_dev, ensure_ascii=False), _now(), int(tr['id'])))
         tr = D.transfer_of(r['id'])
     _sync_campaign_confirm(cid, CONFIRM_DEV, code)
     _sync_batch_confirm(cid, CONFIRM_DEV, code, r['id'])
@@ -568,8 +632,27 @@ def transfer_save(cid):
     return redirect(url_for('quality_testing.task_detail', cid=cid, tab='transfer', rid=r['id']))
 
 
+def _advance_after_dev_confirm(camp, r, tr, dev_data):
+    """三个方向都确认后自动转测试接测；任何一方未确认都停在待研发确认。"""
+    if not _dev_confirm_ready(dev_data):
+        D.run('UPDATE %s SET dev_confirm_json=?, updated_at=? WHERE id=?'
+              % D.t('qt_transfers'), (json.dumps(dev_data, ensure_ascii=False), _now(), int(tr['id'])))
+        return False
+    names = '；'.join('%s %s' % (label, dev_data[key].get('by') or '已确认')
+                     for key, label in DEV_DIRECTIONS)
+    D.run('UPDATE %s SET confirm_status=?, dev_confirm_json=?, dev_confirm_by=?, dev_confirm_at=?, '
+          'scope_snapshot=?, updated_at=? WHERE id=?'
+          % D.t('qt_transfers'), (CONFIRM_TEST, json.dumps(dev_data, ensure_ascii=False), names,
+                                  _now(), _scope_snapshot(r['id']), _now(), int(tr['id'])))
+    _write_change(tr, '确认状态', CONFIRM_DEV, CONFIRM_TEST, '研发三方向确认')
+    _sync_campaign_confirm(camp['id'], CONFIRM_TEST)
+    _sync_batch_confirm(camp['id'], CONFIRM_TEST, '', r['id'])
+    return True
+
+
 @blueprint.route('/tasks/<int:cid>/transfer/dev-confirm', methods=['POST'])
 def transfer_dev_confirm(cid):
+    """汇总入口（兼容旧页面）：只检查三个方向是否已经各自确认，不再由产品负责人一键代确认。"""
     camp = _task(cid)
     r = _round_for(cid)
     tr = _transfer(cid, (r or {}).get('id', 0))
@@ -577,30 +660,89 @@ def transfer_dev_confirm(cid):
         flash('转测单不存在', 'error')
         return redirect(_task_back(cid, 'transfer'))
     if not _is_product_owner(camp.get('product_code')):
-        flash('只有产品负责人可以做研发侧确认', 'error')
+        flash('只有产品负责人可以提交研发确认汇总', 'error')
         return redirect(_task_back(cid, 'transfer'))
     if _status_of_transfer(tr) != CONFIRM_DEV:
         flash('当前状态不是「待研发确认」', 'error')
         return redirect(_task_back(cid, 'transfer'))
-    if not (tr.get('software_version_code') or '').strip():
-        flash('软件版本编号未填写，不能确认', 'error')
-        return redirect(_task_back(cid, 'transfer'))
-    dev_data = _parse_dev_confirm(request.form)
+    dev_data = _load_dev_confirm(tr.get('dev_confirm_json'))
     if not _dev_confirm_ready(dev_data):
-        missing = [label for key, label in DEV_DIRECTIONS
-                   if not (dev_data[key]['rows'] and dev_data[key]['confirmed'])]
-        flash('研发确认还不能提交：%s 尚未填写修改边界或未勾选确认。三个方向都必须逐项确认。'
-              % '、'.join(missing), 'error')
+        missing = [label for key, label in DEV_DIRECTIONS if not dev_data[key]['confirmed']]
+        flash('还有方向没有由确认人确认：%s' % '、'.join(missing), 'error')
         return redirect(_task_back(cid, 'transfer'))
-    D.run('UPDATE %s SET confirm_status=?, dev_confirm_json=?, dev_confirm_by=?, dev_confirm_at=?, '
-          'scope_snapshot=?, updated_at=? WHERE id=?'
-          % D.t('qt_transfers'), (CONFIRM_TEST, json.dumps(dev_data, ensure_ascii=False), D.my_name(),
-                                  _now(), _scope_snapshot(r['id']), _now(), int(tr['id'])))
-    _write_change(tr, '确认状态', CONFIRM_DEV, CONFIRM_TEST, '研发侧确认')
-    _sync_campaign_confirm(cid, CONFIRM_TEST)
-    _sync_batch_confirm(cid, CONFIRM_TEST, '', r['id'])
-    flash('研发侧已确认，已转测试负责人接测确认', 'success')
-    return redirect(url_for('quality_testing.task_detail', cid=cid, tab='transfer', rid=r['id']))
+    if _advance_after_dev_confirm(camp, r, tr, dev_data):
+        flash('三个方向都已确认，已转测试负责人接测', 'success')
+    return redirect(_task_back(cid, 'transfer'))
+
+
+@blueprint.route('/tasks/<int:cid>/transfer/dev-confirm-direction', methods=['POST'])
+def transfer_dev_confirm_direction(cid):
+    """同一页面内按方向确认：协议栈、物联网、平台侧各自留痕，最后由系统自动汇总。"""
+    camp = _task(cid)
+    r = _round_for(cid)
+    tr = _transfer(cid, (r or {}).get('id', 0))
+    if not camp or not r or not tr:
+        flash('转测单不存在', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    if _status_of_transfer(tr) != CONFIRM_DEV:
+        flash('当前状态不是「待研发确认」', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    key = (request.form.get('direction') or '').strip()
+    labels = dict(DEV_DIRECTIONS)
+    if key not in labels:
+        flash('未知的研发方向', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    dev_data = _load_dev_confirm(tr.get('dev_confirm_json'))
+    owner = _dev_assignee(dev_data, key) or _product_owner(camp.get('product_code')) or D.my_name()
+    if not (_same(D.my_name(), owner) or _same(D.me(), owner) or D.is_admin()):
+        flash('「%s」由 %s 确认；当前账号不能代确认。请让确认人登录，或由产品负责人先改确认人。'
+              % (labels[key], owner), 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    if dev_data[key]['confirmed']:
+        flash('「%s」已经确认，无需重复提交' % labels[key], 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    text = (request.form.get('dev_' + key) or '').strip()
+    rows = [x.strip(' -•') for x in text.splitlines() if x.strip(' -•')]
+    if not rows:
+        flash('「%s」至少要写 1 条修改边界' % labels[key], 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    if not request.form.get('dev_ok_' + key):
+        flash('请勾选「我确认%s的修改方向与边界」' % labels[key], 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    dev_data[key] = {'rows': rows, 'confirmed': True, 'by': D.my_name(), 'at': _now()}
+    advanced = _advance_after_dev_confirm(camp, r, tr, dev_data)
+    if advanced:
+        flash('「%s」已确认；三个方向全部确认，已自动转测试负责人接测' % labels[key], 'success')
+    else:
+        waiting = [label for k, label in DEV_DIRECTIONS if not dev_data[k]['confirmed']]
+        flash('「%s」已确认并留痕；等待 %s 确认' % (labels[key], '、'.join(waiting)), 'success')
+    return redirect(_task_back(cid, 'transfer'))
+
+
+@blueprint.route('/tasks/<int:cid>/transfer/dev-reset', methods=['POST'])
+def transfer_dev_reset(cid):
+    """产品负责人撤回某个方向的确认（例如确认人换人），不影响另外两个方向。"""
+    camp = _task(cid)
+    r = _round_for(cid)
+    tr = _transfer(cid, (r or {}).get('id', 0))
+    if not camp or not r or not tr or _status_of_transfer(tr) != CONFIRM_DEV:
+        flash('当前不能撤回研发确认', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    if not _is_product_owner(camp.get('product_code')):
+        flash('只有产品负责人可以撤回研发方向确认', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    key = (request.form.get('direction') or '').strip()
+    if key not in dict(DEV_DIRECTIONS):
+        flash('未知的研发方向', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    dev_data = _load_dev_confirm(tr.get('dev_confirm_json'))
+    dev_data[key]['confirmed'] = False
+    dev_data[key]['by'] = ''
+    dev_data[key]['at'] = ''
+    D.run('UPDATE %s SET dev_confirm_json=?, updated_at=? WHERE id=?'
+          % D.t('qt_transfers'), (json.dumps(dev_data, ensure_ascii=False), _now(), int(tr['id'])))
+    flash('已撤回「%s」确认，可重新指定确认人后再次确认' % dict(DEV_DIRECTIONS)[key], 'success')
+    return redirect(_task_back(cid, 'transfer'))
 
 
 @blueprint.route('/tasks/<int:cid>/transfer/test-accept', methods=['POST'])

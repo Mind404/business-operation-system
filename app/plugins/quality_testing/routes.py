@@ -707,16 +707,21 @@ def round_new(cid):
         flash('请填写本迭代修改点：本次改了什么、为什么需要这一轮迭代', 'error')
         return _next_url(url_for('quality_testing.campaign_detail', cid=cid, tab='rounds'))
     n = D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=?' % D.t('qt_rounds'), (cid,)) + 1
+    pure = 1 if (request.form.get('pure_regression') or '').strip() in ('1', 'on', 'true') else 0
+    pure_reason = (request.form.get('pure_regression_reason') or '').strip()
     rid = D.run('INSERT INTO %s(campaign_id, name, description, iteration_no, version_no, is_release, start_date, '
-                'end_date, status, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,"准备中",?,?,?)'
+                'end_date, pure_regression, pure_regression_reason, status, created_by, created_at, updated_at) '
+                'VALUES (?,?,?,?,?,?,?,?,?,?,"准备中",?,?,?)'
                 % D.t('qt_rounds'),
                 (cid, name, description, n, version_no, 0,
                  (request.form.get('start_date') or '').strip(), (request.form.get('end_date') or '').strip(),
-                 D.me(), D.now(), D.now()))
-    # 新迭代默认继承上一轮的版本需求范围；第一轮则继承任务需求，避免新迭代“需求为空、无法执行”。
+                 pure, pure_reason, D.me(), D.now(), D.now()))
+    # 新迭代默认继承上一轮的版本需求范围；纯回归迭代不继承，允许 0 条需求。
     prev = D.one('SELECT id FROM %s WHERE campaign_id=? AND id!=? ORDER BY id DESC LIMIT 1'
                  % D.t('qt_rounds'), (cid, rid))
-    if prev:
+    if pure:
+        inherit = set()
+    elif prev:
         inherit = D.scope_requirement_ids(prev['id'])
     else:
         inherit = {x['id'] for x in D.task_requirements(cid)}
@@ -906,10 +911,14 @@ def round_update(rid):
               (version_no, old_bundle['id']))
     name = (request.form.get('name') or '').strip() or version_no
     # 发布 / 取消发布走独立入口（任务页「标记发布 / 取消发布」），编辑迭代不再隐式改变发布状态
-    D.run('UPDATE %s SET name=?, description=?, version_no=?, start_date=?, end_date=?, updated_at=? WHERE id=?'
+    pure = 1 if (request.form.get('pure_regression') or '').strip() in ('1', 'on', 'true') else 0
+    pure_reason = (request.form.get('pure_regression_reason') or '').strip()
+    D.run('UPDATE %s SET name=?, description=?, version_no=?, start_date=?, end_date=?, '
+          'pure_regression=?, pure_regression_reason=?, updated_at=? WHERE id=?'
           % D.t('qt_rounds'),
           (name, (request.form.get('description') or '').strip(), version_no,
-           (request.form.get('start_date') or '').strip(), (request.form.get('end_date') or '').strip(), D.now(), rid))
+           (request.form.get('start_date') or '').strip(), (request.form.get('end_date') or '').strip(),
+           pure, pure_reason, D.now(), rid))
     if request.form.get('fix_present'):
         D.set_round_fix_defects(rid, request.form.getlist('fix_defect_ids'))
     D.sync_round(rid)

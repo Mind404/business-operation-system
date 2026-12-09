@@ -150,6 +150,15 @@
           <div class="qt-field"><label>迭代名称</label><input class="qt-input" name="name" placeholder="留空等于版本号"></div>
           <div class="qt-field"><label>起止时间</label><div class="qt-inline"><input class="qt-input" type="date" name="start_date"><input class="qt-input" type="date" name="end_date"></div></div>
           <div class="qt-field"><label>本迭代修改点 * <span class="qt-muted" style="margin-left:4px">写清本次改什么、为什么迭代</span></label><textarea class="qt-input" name="description" rows="3" required placeholder="如：修复 2.0.0 遗留的 3 条缺陷；优化重连时序；补充低温启动回归"></textarea></div>
+          <div class="qt-field"><label>纯回归迭代</label>
+            <div class="qt-inline">
+              <select class="qt-input" name="pure_regression">
+                <option value="0">否，挂版本规划需求</option>
+                <option value="1">是，允许 0 条需求</option>
+              </select>
+              <input class="qt-input" name="pure_regression_reason" placeholder="纯回归原因，如只做全量回归/hotfix 验证">
+            </div>
+          </div>
           <div class="qt-field"><label>本次修复 / 回归缺陷 <span class="qt-muted" style="margin-left:4px">从本任务缺陷台账多选</span></label>
             <select class="qt-input" name="fix_defect_ids" multiple size="4">
               {% for d in defects %}<option value="{{ d.id }}">BUG-{{ '%04d'|format(d.id) }} · {{ d.status }} · {{ d.description[:56] }}</option>{% else %}<option value="0" disabled>本任务暂无缺陷，可先在「缺陷」页登记</option>{% endfor %}
@@ -173,6 +182,15 @@
           <div class="qt-field"><label>开始</label><input class="qt-input" type="date" name="start_date" value="{{ round.start_date }}"></div>
           <div class="qt-field"><label>结束</label><input class="qt-input" type="date" name="end_date" value="{{ round.end_date }}"></div>
           <div class="qt-field" style="grid-column:1/-1"><label>本迭代修改点</label><textarea class="qt-input" name="description" rows="2" placeholder="本次改什么、为什么迭代">{{ round.description or '' }}</textarea></div>
+          <div class="qt-field" style="grid-column:1/-1"><label>纯回归迭代</label>
+            <div class="qt-inline">
+              <select class="qt-input" name="pure_regression">
+                <option value="0" {{ 'selected' if not round.pure_regression }}>否，挂版本规划需求</option>
+                <option value="1" {{ 'selected' if round.pure_regression }}>是，允许 0 条需求</option>
+              </select>
+              <input class="qt-input" name="pure_regression_reason" value="{{ round.pure_regression_reason or '' }}" placeholder="纯回归原因">
+            </div>
+          </div>
           <div class="qt-field" style="grid-column:1/-1"><label>本次修复 / 回归缺陷 <span class="qt-muted" style="margin-left:4px">从本任务缺陷台账多选</span></label>
             <select class="qt-input" name="fix_defect_ids" multiple size="4">
               {% for d in defects %}<option value="{{ d.id }}" {{ 'selected' if d.id in fix_ids }}>BUG-{{ '%04d'|format(d.id) }} · {{ d.status }} · {{ d.description[:56] }}</option>{% endfor %}
@@ -282,7 +300,7 @@
     <div class="qt-flow" style="grid-template-columns:repeat(2,minmax(0,1fr))">
       <div class="qt-flow-step {{ 'done' if dev_done else 'active' }}">
         <div><span class="no">1</span><b>研发三方向确认</b></div>
-        <small>{% if dev_done %}{{ transfer.dev_confirm_by or '产品负责人' }}{% if transfer.dev_confirm_at %} · {{ transfer.dev_confirm_at }}{% endif %}{% else %}待产品负责人按协议栈 / 物联网 / 平台侧逐项确认{% endif %}</small>
+        <small>{% if dev_done %}{{ transfer.dev_confirm_by or '产品负责人' }}{% if transfer.dev_confirm_at %} · {{ transfer.dev_confirm_at }}{% endif %}{% else %}待协议栈 / 物联网 / 平台侧三个确认人各自确认{% endif %}</small>
       </div>
       <div class="qt-flow-step {{ 'done' if test_done else ('active' if dev_done else '') }}">
         <div><span class="no">2</span><b>测试侧核对并接测</b></div>
@@ -329,25 +347,56 @@
       <div class="qt-card" style="margin-top:12px;background:#fcfdff">
         <div class="qt-card-hd">
           <h3>研发侧确认：协议栈 / 物联网 / 平台侧修改边界</h3>
-          <span class="qt-sub">三个方向逐项填写并勾选；三个方向都至少 1 条且有内容后，才能转测试接测</span>
+          <span class="qt-sub">产品负责人先给三个方向各指定一名不同的研发确认人；每位确认人登录后各自勾选留痕，三方都确认后自动转测试接测</span>
         </div>
         {% if can_dev %}<input type="hidden" name="dev_scope_present" value="1">{% endif %}
         <div class="qt-dev-grid">
           {% for key, label in dev_directions %}
           {% set d = dev_confirm[key] %}
+          {% set assigned = d['by'] or dev_confirm.assignees.get(key) or '待指定' %}
+          {% set can_confirm = dev_can_confirm[key] %}
+          {% set can_edit_card = (can_dev or can_confirm) and not d.confirmed %}
           <section class="qt-dev-card {{ 'k-iot' if key=='iot' else ('k-platform' if key=='platform' else '') }}">
             <div class="qt-dev-head"><span class="dot"></span>{{ label }} <span class="qt-tag {{ 't-green' if d.confirmed else 't-gray' }}">{{ '已确认' if d.confirmed else '待确认' }}</span><span class="qt-muted" style="margin-left:auto;font-size:11px">{{ d['rows']|length }} 条</span></div>
-            {% if can_dev %}
+            {% if can_dev and not d.confirmed %}
+            <div class="qt-field" style="margin:6px 0 8px">
+              <label style="font-size:12px;color:#475569">本方向确认人</label>
+              <select class="qt-input" name="dev_owner_{{ key }}">
+                <option value="" {{ 'selected' if not dev_confirm.assignees.get(key) }}>请选择研发确认人</option>
+                {% for u in dev_users %}
+                <option value="{{ u.username or u.display_name }}" {{ 'selected' if (dev_confirm.assignees.get(key) or '') in (u.username, u.display_name) }}>{{ u.display_name or u.username }}（{{ u.username or '—' }}）</option>
+                {% endfor %}
+              </select>
+            </div>
+            {% elif d.by %}
+            <div class="qt-small qt-muted" style="margin:6px 0 8px">确认人：<b style="color:#334155">{{ d.by }}</b>{% if d.at %} · {{ d.at }}{% endif %}</div>
+            {% elif not d.confirmed %}
+            <div class="qt-small qt-muted" style="margin:6px 0 8px">确认人：{{ assigned }}</div>
+            {% endif %}
+            {% if can_edit_card %}
             <textarea name="dev_{{ key }}" rows="5" placeholder="一行一条修改点/边界，例如：重连时序只改状态机，不改射频参数">{{ d['rows']|join('\n') }}</textarea>
-            <label class="qt-dev-check"><input type="checkbox" name="dev_ok_{{ key }}" {{ 'checked' if d.confirmed }}> 我已确认{{ label }}的修改方向与边界</label>
             {% else %}
             {% if d['rows'] %}<div class="qt-dev-ro">{% for item in d['rows'] %}<div>• {{ item }}</div>{% endfor %}</div>{% else %}<div class="qt-small qt-muted">产品负责人尚未填写。</div>{% endif %}
-            {% if d.confirmed %}<div class="qt-dev-ok">✓ 已确认</div>{% endif %}
+            {% endif %}
+            {% if d.confirmed %}
+            <div class="qt-dev-ok">✓ {{ d.by or assigned }} 已确认{% if d.at %} · {{ d.at }}{% endif %}</div>
+            {% elif can_confirm %}
+            <label class="qt-dev-check"><input type="checkbox" name="dev_ok_{{ key }}"> 我确认{{ label }}的修改方向与边界</label>
+            <div style="margin-top:8px"><button class="qt-btn qt-btn-sm qt-btn-primary" type="submit"
+              formaction="{{ url_for('quality_testing.transfer_dev_confirm_direction', cid=camp.id) }}"
+              name="direction" value="{{ key }}">确认「{{ label }}」并留痕</button></div>
+            {% else %}
+            <div class="qt-small qt-muted" style="margin-top:8px">等待确认人 <b>{{ assigned }}</b> 登录确认；当前账号不能代确认。</div>
+            {% endif %}
+            {% if can_dev and d.confirmed %}
+            <div style="margin-top:8px"><button class="qt-btn qt-btn-sm" type="submit"
+              formaction="{{ url_for('quality_testing.transfer_dev_reset', cid=camp.id) }}"
+              name="direction" value="{{ key }}" onclick="return confirm('撤回「{{ label }}」确认？撤回后该方向需重新确认。')">撤回本方向确认</button></div>
             {% endif %}
           </section>
           {% endfor %}
         </div>
-        {% if can_dev and not dev_ready %}<div class="qt-small" style="margin-top:8px;color:#a35a00">提示：三个方向都要有至少一条修改边界，并勾选“已确认”，否则提交会被拦下。</div>{% endif %}
+        {% if can_dev and not dev_ready %}<div class="qt-small" style="margin-top:8px;color:#a35a00">提示：产品负责人先保存修改边界与三个确认人；每位确认人登录后各自确认，三方齐全才转测试接测。</div>{% endif %}
       </div>
       {% endif %}
 
@@ -366,7 +415,7 @@
             <tr><td class="qt-strong">软件版本编号</td><td>{{ transfer.software_version_code or '未填' }}</td><td>{% if accept_gate.checks[1].ok %}<span class="qt-tag t-green">已填</span>{% else %}<span class="qt-tag t-red">缺失</span>{% endif %}</td></tr>
             <tr><td class="qt-strong">被测文件</td><td>{% if bundle_primary %}{{ bundle_primary.file_name }}（{{ bundle_files|length }} 个文件，主包 SHA {{ (bundle_primary.sha256 or '未计算')[0:16] }}）{% elif bundle and bundle.external_link %}<a href="{{ bundle.external_link }}" target="_blank">{{ bundle.external_link }}</a>{% else %}未上传{% endif %}</td><td>{% if accept_gate.checks[2].ok %}<span class="qt-tag t-green">已备</span>{% else %}<span class="qt-tag t-red">缺失</span>{% endif %}</td></tr>
             <tr><td class="qt-strong">测试周期</td><td>{{ round.start_date or '未填开始' }} ~ {{ round.end_date or '未填结束' }}</td><td>{% if accept_gate.checks[3].ok %}<span class="qt-tag t-green">已填</span>{% else %}<span class="qt-tag t-red">缺失</span>{% endif %}</td></tr>
-            <tr><td class="qt-strong">版本规划需求</td><td>{{ reqs|length }} 条</td><td>{% if accept_gate.checks[4].ok %}<span class="qt-tag t-green">已带</span>{% else %}<span class="qt-tag t-red">缺失</span>{% endif %}</td></tr>
+            <tr><td class="qt-strong">版本规划需求</td><td>{{ reqs|length }} 条{% if round and round.pure_regression %}（纯回归，允许 0 条）{% endif %}</td><td>{% if accept_gate.checks[4].ok %}<span class="qt-tag t-green">已带</span>{% else %}<span class="qt-tag t-red">缺失</span>{% endif %}</td></tr>
             <tr><td class="qt-strong">测试用例</td><td><b>{{ stats.case_total }}</b> 条（其中基础回归 {{ base_cases|length }} 条） · <a href="?tab=scope{% if round %}&rid={{ round.id }}{% endif %}">去测试范围选择基础 / 新增 / 补充用例 →</a></td><td>{% if accept_gate.checks[5].ok %}<span class="qt-tag t-green">已备</span>{% else %}<span class="qt-tag t-red">缺失</span>{% endif %}</td></tr>
           </tbody>
         </table>
@@ -382,7 +431,6 @@
 
       <div class="qt-actions" style="margin-top:12px">
         {% if can_edit_transfer %}<button class="qt-btn qt-btn-primary" type="submit">保存转测单</button>{% endif %}
-        {% if can_dev %}<button class="qt-btn qt-btn-primary" type="submit" formaction="{{ url_for('quality_testing.transfer_dev_confirm', cid=camp.id) }}">三方向确认完成，转测试接测</button>{% endif %}
         {% if can_accept %}<button class="qt-btn qt-btn-primary" type="submit" formaction="{{ url_for('quality_testing.transfer_test_accept', cid=camp.id) }}" {{ 'disabled title="先补齐接测核对项"' if not accept_gate.ok }}>测试侧接测确认，开始执行</button>{% endif %}
         {% if confirm_status in ('待测试接收', '已接收') and (is_test_owner or is_product_owner) %}
           <button class="qt-btn" type="submit" formaction="{{ url_for('quality_testing.transfer_reopen', cid=camp.id) }}" onclick="return confirm('退回研发侧修改？确认后需要重新做三方向确认再交测试接测。')">{{ '退回研发修改' if confirm_status == '待测试接收' else '发起变更退回' }}</button>

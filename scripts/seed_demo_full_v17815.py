@@ -395,12 +395,15 @@ def product_owner_accounts():
         b.close()
         return 0
     added = 0
-    for username, display in [('chen.pm', '陈产品'), ('li.pm', '李产品'), ('zhou.pm', '周产品')]:
+    # 三方向独立确认至少需要三个不同的研发账号；演示数据补齐吴研发、赵研发。
+    for username, display in [('chen.pm', '陈产品'), ('li.pm', '李产品'), ('zhou.pm', '周产品'),
+                              ('wu.dev', '吴研发'), ('zhao.dev', '赵研发')]:
         if b.execute('SELECT 1 FROM users WHERE username=?', (username,)).fetchone():
             continue
         b.execute('INSERT INTO users(username,password,display_name,role,is_active,created_at,deleted,department) '
                   'VALUES(?,?,?,?,?,?,0,?)',
-                  (username, admin['password'], display, 'user', 1, dt(TODAY, 9, 30), '产品部'))
+                  (username, admin['password'], display, 'user', 1, dt(TODAY, 9, 30),
+                   '研发一部' if username.endswith('.dev') else '产品部'))
         added += 1
     b.commit(); b.close()
     return added

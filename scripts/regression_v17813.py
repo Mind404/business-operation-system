@@ -8,6 +8,7 @@
 并直接读取 SQLite 校验跨插件数据口径。发现非 2xx 或口径不一致会以非 0 退出。
 """
 import io
+import json as _json_g
 import os
 import re
 import sqlite3
@@ -19,6 +20,7 @@ sys.path.insert(0, APP_DIR)
 os.chdir(APP_DIR)
 
 import app as A  # noqa: E402
+import version_chain as VC  # noqa: E402
 A.app.config['TESTING'] = True
 A.app.config['PROPAGATE_EXCEPTIONS'] = False
 C = A.app.test_client()
@@ -308,21 +310,46 @@ def create_task_e2e():
     rr2 = post('/quality_testing/tasks/new', data=payload2, expected=(302,), label='duplicate create')
     ok(one(QT, 'SELECT COUNT(*) c FROM qt_campaigns')['c'] == after, 'duplicate create added a campaign')
 
-    # 双确认：先验证门禁，缺物联网/平台侧时不能推进
-    post('/quality_testing/tasks/%s/transfer/dev-confirm' % cid, data={
-        'dev_protocol': '只填协议栈', 'dev_ok_protocol': '1',
-    }, expected=(302,), label='dev confirm gate')
-    tr = one(QT, 'SELECT * FROM qt_transfers WHERE round_id=?', (rid,))
-    ok(tr['confirm_status'] == '待研发确认', 'partial dev confirm advanced status=%s' % tr['confirm_status'])
-    # 研发必须按协议栈/物联网/平台侧三个方向填写边界并逐项勾选
-    post('/quality_testing/tasks/%s/transfer/dev-confirm' % cid, data={
+    # 产品负责人把三个方向挂给同一个人，必须被拒；三方向必须是三个不同确认人
+    login_as('zhang.pm')
+    dev_form = {
+        'round_id': str(rid), 'software_version_code': tr['software_version_code'], 'dev_scope_present': '1',
         'dev_protocol': '协议栈：仅改重连状态机，不改报文格式',
         'dev_iot': '物联网：仅调整重传阈值，不改射频参数',
         'dev_platform': '平台侧：仅新增回滚入口，不改升级主流程',
-        'dev_ok_protocol': '1', 'dev_ok_iot': '1', 'dev_ok_platform': '1',
-    }, expected=(302,), label='dev confirm')
+        'dev_owner_protocol': 'zhang.pm', 'dev_owner_iot': 'zhang.pm', 'dev_owner_platform': 'zhang.pm',
+    }
+    rsame = C.post('/quality_testing/tasks/%s/transfer/save' % cid, data=dev_form, follow_redirects=True)
+    ok(rsame.status_code == 200 and '三个不同的研发确认人' in rsame.get_data(as_text=True),
+       'same dev assignee was not rejected')
+    ok(one(QT, 'SELECT dev_confirm_json FROM qt_transfers WHERE id=?', (tr['id'],))['dev_confirm_json'] == (tr.get('dev_confirm_json') or ''),
+       'rejected dev assignee still wrote confirmation json')
+    dev_form.update({'dev_owner_protocol': 'admin', 'dev_owner_iot': 'wu.dev', 'dev_owner_platform': 'zhao.dev'})
+    post('/quality_testing/tasks/%s/transfer/save' % cid, data=dev_form, expected=(302,), label='distinct dev assignees')
     tr = one(QT, 'SELECT * FROM qt_transfers WHERE round_id=?', (rid,))
-    ok(tr['confirm_status'] == '待测试接收', 'dev confirm status=%s' % tr['confirm_status'])
+    dev = _json_g.loads(tr.get('dev_confirm_json') or '{}')
+    ok((dev.get('assignees') or {}).get('iot') == 'wu.dev' and (dev.get('assignees') or {}).get('platform') == 'zhao.dev',
+       'distinct dev assignees not saved: %s' % (dev.get('assignees')))
+    login_as('admin')
+    post('/quality_testing/tasks/%s/transfer/dev-confirm-direction' % cid, data={
+        'direction': 'protocol', 'dev_protocol': '协议栈：仅改重连状态机，不改报文格式', 'dev_ok_protocol': '1',
+    }, expected=(302,), label='dev confirm protocol')
+    tr = one(QT, 'SELECT * FROM qt_transfers WHERE round_id=?', (rid,))
+    ok(tr['confirm_status'] == '待研发确认', 'one dev direction advanced status=%s' % tr['confirm_status'])
+    ok('"confirmed": true' in (tr.get('dev_confirm_json') or ''), 'protocol confirmation not recorded')
+    login_as('wu.dev')
+    post('/quality_testing/tasks/%s/transfer/dev-confirm-direction' % cid, data={
+        'direction': 'iot', 'dev_iot': '物联网：仅调整重传阈值，不改射频参数', 'dev_ok_iot': '1',
+    }, expected=(302,), label='dev confirm iot')
+    tr = one(QT, 'SELECT * FROM qt_transfers WHERE round_id=?', (rid,))
+    ok(tr['confirm_status'] == '待研发确认', 'two dev directions advanced status=%s' % tr['confirm_status'])
+    login_as('zhao.dev')
+    post('/quality_testing/tasks/%s/transfer/dev-confirm-direction' % cid, data={
+        'direction': 'platform', 'dev_platform': '平台侧：仅新增回滚入口，不改升级主流程', 'dev_ok_platform': '1',
+    }, expected=(302,), label='dev confirm platform')
+    tr = one(QT, 'SELECT * FROM qt_transfers WHERE round_id=?', (rid,))
+    ok(tr['confirm_status'] == '待测试接收', 'three direction confirm status=%s' % tr['confirm_status'])
+    login_as('admin')
     post('/quality_testing/tasks/%s/transfer/test-accept' % cid, data={'accept_check': '1'}, expected=(302,), label='test accept')
     tr = one(QT, 'SELECT * FROM qt_transfers WHERE round_id=?', (rid,))
     ok(tr['confirm_status'] == '已接收', 'test accept status=%s' % tr['confirm_status'])
@@ -475,8 +502,11 @@ def test_new_guards_and_release():
         'note': '部门测试批次已完成，提交发布审批'}, expected=(302,), label='release submit')
     v = one(VP, "SELECT status, release_reviewer FROM version_plan_versions WHERE version_no='4.0.0' AND product_code='NB2'")
     ok(v and v['status'] == '待发布评审', 'release submit status=%s' % (v or {}))
-    demand = one(DEM, "SELECT id FROM demand_order_orders WHERE version_no='4.0.0' ORDER BY id LIMIT 1")
     login_as('zhang.pm')
+    pg = page('/version_plan/versions/4.0.0?product=NB2', (200,), 'release review page')
+    if pg is not None:
+        ok('<title>4.0.0 · 版本规划管理</title>' in pg.text, 'release page title polluted by script block')
+    demand = one(DEM, "SELECT id FROM demand_order_orders WHERE version_no='4.0.0' ORDER BY id LIMIT 1")
     post('/version_plan/versions/4.0.0/release/review?product=NB2', data={
         'result': 'pass', 'note': '一条需求先随版本关闭，其余遗留到下个迭代；缺陷留待修复。',
         'demand_closed': str(demand['id']) if demand else ''}, expected=(302,), label='conditional release review')
@@ -484,6 +514,38 @@ def test_new_guards_and_release():
     ok(v and v['status'] == '已发布', 'release review status=%s' % (v or {}))
     ok(v and v['release_type'] == '有条件发布', 'partial closure should be conditional: %s' % (v or {}))
     ok(v and '"open_defect_ids"' in (v.get('release_confirm_json') or ''), 'release confirm json missing open defects')
+    rel = one(VP, "SELECT content FROM version_plan_releases WHERE version_no='4.0.0' AND product_code='NB2'")
+    ok(rel and '测试情况' in (rel.get('content') or ''), 'release content missing test situation')
+    ok(rel and '需求闭环' in (rel.get('content') or '') and '缺陷闭环' in (rel.get('content') or ''),
+       'release content missing auto closure summary')
+    # 有条件发布遗留项收口：关闭一条后冻结清单应变短
+    try:
+        j = _json_g.loads(v.get('release_confirm_json') or '{}')
+        open_d = j.get('open_demand_ids') or []
+        if open_d:
+            post('/version_plan/versions/4.0.0/release/leftover/close?product=NB2',
+                 data={'kind': 'demand', 'item_id': open_d[0]}, expected=(302,), label='close release leftover')
+            v2 = one(VP, "SELECT release_confirm_json FROM version_plan_versions WHERE version_no='4.0.0' AND product_code='NB2'")
+            j2 = _json_g.loads((v2 or {}).get('release_confirm_json') or '{}')
+            ok(len(j2.get('open_demand_ids') or []) == len(open_d) - 1,
+               'release leftover demand was not removed from frozen list')
+            # 继续收口所有遗留需求/缺陷，版本说明必须同步改成“完整发布”
+            for _ in range(10):
+                cur = one(VP, "SELECT release_type, release_confirm_json FROM version_plan_versions WHERE version_no='4.0.0' AND product_code='NB2'")
+                cj = _json_g.loads((cur or {}).get('release_confirm_json') or '{}')
+                if not cj.get('open_demand_ids') and not cj.get('open_defect_ids'):
+                    break
+                kind = 'demand' if cj.get('open_demand_ids') else 'defect'
+                item = (cj.get('open_demand_ids') or cj.get('open_defect_ids'))[0]
+                post('/version_plan/versions/4.0.0/release/leftover/close?product=NB2',
+                     data={'kind': kind, 'item_id': item}, expected=(302,), label='close all leftovers')
+            vf = one(VP, "SELECT release_type FROM version_plan_versions WHERE version_no='4.0.0' AND product_code='NB2'")
+            ok(vf and vf['release_type'] == '完整发布', 'all leftovers closed but type=%s' % (vf or {}))
+            relf = one(VP, "SELECT content FROM version_plan_releases WHERE version_no='4.0.0' AND product_code='NB2'")
+            ok(relf and '按当前勾选判定：完整发布' in (relf.get('content') or ''),
+               'release content did not refresh to full release after leftovers closed')
+    except Exception as exc:
+        failures.append('release leftover check crashed: %s' % exc)
 
     # 5) WBS 自动转测要用版本规划的提测日/发布日回填测试周期
     login_as('admin')
@@ -527,13 +589,74 @@ def test_v17815_new_flows():
         ok('case-dialog' in pg.text and '＋ 新增用例' in pg.text, 'case dialog or add button missing')
         ok('不强制挂需求' in pg.text or '不要求和需求工单挂钩' in pg.text, 'case modal copy missing')
 
-    # 研发确认门禁：只填一个方向不能推进
+    # 研发确认门禁：只确认一个方向不能推进
     rid = one(QT, "SELECT id FROM qt_rounds WHERE campaign_id=12 ORDER BY id DESC LIMIT 1")['id']
     before = one(QT, 'SELECT confirm_status FROM qt_transfers WHERE round_id=?', (rid,))['confirm_status']
-    post('/quality_testing/tasks/12/transfer/dev-confirm', data={
-        'dev_protocol': '仅协议栈说明', 'dev_ok_protocol': '1'}, expected=(302,), label='v17815 dev gate partial')
+    login_as('chen.pm')
+    post('/quality_testing/tasks/12/transfer/dev-confirm-direction', data={
+        'direction': 'protocol', 'dev_protocol': '仅协议栈说明', 'dev_ok_protocol': '1'}, expected=(302,), label='v17815 dev gate partial')
     after = one(QT, 'SELECT confirm_status FROM qt_transfers WHERE round_id=?', (rid,))['confirm_status']
     ok(after == before, 'partial dev confirm advanced status: %s -> %s' % (before, after))
+
+
+def test_pure_regression_flow():
+    # v17.8.18：纯回归版本允许 0 条需求，但必须带基础用例并通过接测门禁。
+    import io as _io
+    c = conn(VP)
+    cols = {r['name'] for r in c.execute('PRAGMA table_info(version_plan_versions)')}
+    if 'regression_only' not in cols:
+        c.execute('ALTER TABLE version_plan_versions ADD COLUMN regression_only INTEGER DEFAULT 0')
+    if 'regression_reason' not in cols:
+        c.execute('ALTER TABLE version_plan_versions ADD COLUMN regression_reason TEXT')
+    now = '2026-12-09 15:05:00'
+    c.execute('DELETE FROM version_plan_versions WHERE version_no=? AND product_code=?', ('9.9.9', 'NB2'))
+    c.execute('''INSERT INTO version_plan_versions(version_no,vtype,product_code,freeze_date,test_date,release_date,
+                 modules,status,frozen_at,regression_only,regression_reason,created_at,updated_at)
+                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+              ('9.9.9', '迭代', 'NB2', '2026-12-01', '2026-12-05', '2026-12-20', '全模块', '开发中',
+               now, 1, '纯回归：只做 4.0.0 全量回归，无新增需求', now, now))
+    c.commit(); c.close()
+    with A.app.app_context():
+        snap = VC.version_snapshot('9.9.9', 'NB2')
+    ok(snap.get('transfer_ready') is True, 'pure regression transfer not ready: %s' % snap.get('transfer_blocker'))
+    ok(snap.get('regression_only') is True, 'pure regression flag not in snapshot')
+    ok(len(snap.get('demands') or []) == 0, 'pure regression should have zero demands')
+    login_as('zhang.pm')
+    pg = page('/quality_testing/tasks/new?product=NB2&version=9.9.9', (200,), 'pure regression task preview')
+    if pg is not None:
+        ok('纯回归' in pg.text, 'pure regression marker missing in task preview')
+    r = C.post('/quality_testing/tasks/new', data={
+        'product': 'NB2', 'version': '9.9.9', 'software_version_code': 'NB2-999-PURE-001',
+        'owner': 'admin', 'product_manager': '张产品', 'test_manager': '王测试',
+        'plan_release_date': '2026-12-20', 'test_start_date': '2026-12-05', 'test_end_date': '2026-12-15',
+        'description': '纯回归：验证 4.0.0 基线，无新增需求', 'new_features': '', 'regression_defects': '',
+        'basic_features': '核心业务、升级回滚', 'focus_points': '全量回归', 'extra_items': '', 'file_note': '纯回归主包',
+        'files': (_io.BytesIO(b'PURE-REGRESSION'), 'NB2_9.9.9_pure.zip'),
+    }, follow_redirects=False)
+    ok(r.status_code in (200, 302), 'pure regression task create status=%s' % r.status_code)
+    loc = r.headers.get('Location') or ''
+    cid = int(loc.split('/tasks/')[1].split('?')[0]) if '/tasks/' in loc else 0
+    ok(cid > 0, 'pure regression task campaign not created: %s' % loc)
+    rid = one(QT, 'SELECT id FROM qt_rounds WHERE campaign_id=? ORDER BY id DESC LIMIT 1', (cid,))['id']
+    rnd = one(QT, 'SELECT pure_regression, pure_regression_reason FROM qt_rounds WHERE id=?', (rid,))
+    ok(rnd and rnd['pure_regression'] == 1 and rnd['pure_regression_reason'], 'round pure regression flag missing')
+    ok(one(QT, 'SELECT COUNT(*) n FROM qt_iter_cases WHERE round_id=?', (rid,))['n'] >= 1,
+       'pure regression did not inherit baseline cases')
+    login_as('admin')
+    for direction, label in (('protocol', '协议栈'), ('iot', '物联网'), ('platform', '平台侧')):
+        post('/quality_testing/tasks/%s/transfer/dev-confirm-direction' % cid, data={
+            'direction': direction, 'dev_%s' % direction: '%s：纯回归不改代码' % label,
+            'dev_ok_%s' % direction: '1'}, expected=(302,), label='pure dev %s' % direction)
+    tr = one(QT, 'SELECT confirm_status FROM qt_transfers WHERE round_id=?', (rid,))
+    ok(tr and tr['confirm_status'] == '待测试接收', 'pure dev confirm status=%s' % (tr or {}).get('confirm_status'))
+    pg = page('/quality_testing/tasks/%s?tab=transfer&rid=%s' % (cid, rid), (200,), 'pure accept page')
+    if pg is not None:
+        ok('纯回归，允许 0 条' in pg.text, 'pure regression gate hint missing')
+        ok('disabled title="先补齐接测核对项"' not in pg.text, 'pure accept still blocked')
+    post('/quality_testing/tasks/%s/transfer/test-accept' % cid, data={'accept_check': '1'},
+         expected=(302,), label='pure test accept')
+    tr = one(QT, 'SELECT confirm_status, test_accept_by FROM qt_transfers WHERE round_id=?', (rid,))
+    ok(tr and tr['confirm_status'] == '已接收', 'pure accept status=%s' % ((tr or {}).get('confirm_status')))
 
 
 def main():
@@ -545,6 +668,7 @@ def main():
     create_task_e2e()
     test_v17815_new_flows()
     test_new_guards_and_release()
+    test_pure_regression_flow()
     print('\nCHECKS=%d FAILURES=%d' % (checks, len(failures)))
     if failures:
         for f in failures[:80]:

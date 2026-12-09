@@ -133,6 +133,12 @@
           <div class="qt-field"><label>迭代版本号 * <span class="qt-muted">（任务内唯一）</span></label><input class="qt-input" name="version_no" required value="{{ c.target_version }}" placeholder="如 V2.1.3"></div>
           <div class="qt-field"><label>迭代目标</label><input class="qt-input" name="name" placeholder="如：首轮转测 / 遗留问题修复，准备发布"></div>
           <div class="qt-form-row">
+            <div class="qt-field"><label>纯回归迭代</label>
+              <select class="qt-input" name="pure_regression"><option value="0">否</option><option value="1">是，允许 0 条需求</option></select>
+            </div>
+            <div class="qt-field"><label>纯回归原因</label><input class="qt-input" name="pure_regression_reason" placeholder="只做全量回归/hotfix 验证"></div>
+          </div>
+          <div class="qt-form-row">
             <div class="qt-field"><label>开始</label><input class="qt-input" type="date" name="start_date"></div>
             <div class="qt-field"><label>结束</label><input class="qt-input" type="date" name="end_date"></div>
           </div>

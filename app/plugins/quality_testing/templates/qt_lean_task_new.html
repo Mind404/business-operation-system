@@ -61,6 +61,9 @@
             <div class="qt-field"><label>测试结束 *</label><input class="qt-input" type="date" name="test_end_date" required></div>
             <div class="qt-small qt-muted" style="align-self:end;padding-bottom:8px">首轮测试周期；接测前会核对，后续迭代可单独改。</div>
           </div>
+          {% if preview and preview.snap and preview.snap.regression_only %}
+          <div class="qt-new-alert" style="margin-top:10px">纯回归版本：本版允许 0 条需求（{{ preview.snap.regression_reason or '未填写原因' }}），接测时必须带入基础回归用例。</div>
+          {% endif %}
           <div class="qt-field" style="margin-top:10px"><label>任务说明</label><input class="qt-input" name="description" placeholder="选填：范围、客户、注意事项"></div>
           <div style="margin-top:10px">
             <button id="preview-btn" class="qt-btn" type="submit" formmethod="get" formaction="{{ url_for('quality_testing.task_new') }}">预览版本范围</button>
