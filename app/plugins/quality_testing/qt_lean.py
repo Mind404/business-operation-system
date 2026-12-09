@@ -400,13 +400,14 @@ def task_detail(cid):
     tr = _transfer(cid, (r or {}).get('id', 0))
     st = _status_of_transfer(tr)
     version = ((r or {}).get('version_no') or camp.get('target_version') or '')
-    vinfo = _version_info(camp.get('product_code'), version)
     snap = {}
     try:
         import version_chain
+        version_chain.reconcile_version_status(version, camp.get('product_code') or '')
         snap = version_chain.version_snapshot(version, camp.get('product_code') or '')
     except Exception:
         snap = {}
+    vinfo = _version_info(camp.get('product_code'), version)
     stats = D.round_stats(r['id']) if r else {'total': 0, 'executed': 0}
     task_stats = D.campaign_progress(cid)
     reqs, base_cases = test_assets.scope_rows(r['id']) if r else ([], [])

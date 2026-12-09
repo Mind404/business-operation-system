@@ -4,7 +4,7 @@ import sqlite3
 from datetime import datetime, date, timedelta
 import os, json, time, random, io, re as _re
 from plugin_system import log_operation, get_plugin_db
-from version_chain import (demand_version_map, demands_of_version, version_snapshot)
+from version_chain import (demand_version_map, demands_of_version, reconcile_version_status, version_snapshot)
 
 blueprint = make_blueprint('wbs', __name__)
 
@@ -451,7 +451,7 @@ def version_delivery():
     tasks = []
     for r in rows:
         d = dict(r)
-        eff_no, eff_product = _effective_task_version(d, dmap)
+        eff_no, eff_product = _effective_task_version(d, dmap, {x['id']: dict(x) for x in rows})
         if not eff_no:
             continue
         if ver and eff_no != ver:
@@ -495,6 +495,7 @@ def version_delivery():
     chain = None
     version_status = ''
     if ver:
+        reconcile_version_status(ver, product)
         chain = version_snapshot(ver, product)
         try:
             vrow = get_plugin_db('version_plan').execute(
@@ -831,7 +832,7 @@ def wbs_project_detail(pid):
     tasks = [_with_owner_disp(t) for t in tasks]
     dmap = demand_version_map([(t.get('demand_no') or '') for t in tasks])
     for x in tasks:
-        eff_no, eff_product = _effective_task_version(x, dmap)
+        eff_no, eff_product = _effective_task_version(x, dmap, {t['id']: t for t in tasks})
         x['version_no_display'] = eff_no
         x['version_product_display'] = eff_product
         x['version_inherited'] = ((x.get('version_mode') or 'demand') == 'demand'
@@ -1001,22 +1002,29 @@ def wbs_import_version(pid):
                            existing_count=len(existing))
 
 
-def _effective_task_version(task, demand_versions=None):
-    """任务最终生效版本（v17.8.7 任务级口径）。
+def _effective_task_version(task, demand_versions=None, task_map=None):
+    """任务最终生效版本（v17.8.7 任务级口径，v17.8.21 补齐父子继承）。
 
-    demand   跟随来源需求（有 demand_no 时取需求工单当前版本）
-    explicit 任务单独指定版本
-    none     明确不挂版本（管理/支持类任务）
+    demand          跟随来源需求（有 demand_no 时取需求工单当前版本）
+    explicit/version 任务单独指定版本（兼容历史 version_mode='version'）
+    none            明确不挂版本（管理/支持类任务）
+    子任务没填版本时，沿父任务向上继承，避免版本交付页漏任务。
     """
-    mode = (task.get('version_mode') or 'demand').strip()
-    if mode == 'none':
-        return '', ''
-    if mode == 'explicit':
-        return (task.get('version_no') or '').strip(), (task.get('version_product') or '').strip()
-    demand_no = (task.get('demand_no') or '').strip()
-    if demand_no and demand_versions:
-        d = demand_versions.get(demand_no) or {}
-        return (d.get('version_no') or '').strip(), (d.get('version_product') or '').strip()
+    seen = set()
+    cur = task
+    while cur and cur.get('id') not in seen:
+        seen.add(cur.get('id'))
+        mode = (cur.get('version_mode') or 'demand').strip()
+        if mode == 'none':
+            return '', ''
+        if mode in ('explicit', 'version') and (cur.get('version_no') or '').strip():
+            return (cur.get('version_no') or '').strip(), (cur.get('version_product') or '').strip()
+        demand_no = (cur.get('demand_no') or '').strip()
+        if demand_no and demand_versions:
+            d = demand_versions.get(demand_no) or {}
+            if (d.get('version_no') or '').strip():
+                return (d.get('version_no') or '').strip(), (d.get('version_product') or '').strip()
+        cur = task_map.get(cur.get('parent_id')) if (task_map and cur.get('parent_id')) else None
     return '', ''
 
 

@@ -1363,6 +1363,17 @@ def complete_round(rid, conclusion=''):
                 % t('dt_batches'), (conclusion, my_name(), now(), now(), bid))
     con.commit()
     _recount_batch(bid)
+    # 测试完成即按事实推进版本主状态：测试中 → 待发布评审。
+    try:
+        campaign = one('SELECT product_code, target_version FROM %s WHERE id=?' % t('qt_campaigns'),
+                       (r.get('campaign_id'),)) or {}
+        product = campaign.get('product_code') or ''
+        version = campaign.get('target_version') or r.get('version_no') or ''
+        if product and version:
+            import version_chain
+            version_chain.reconcile_version_status(version, product)
+    except Exception:
+        pass
     return True, ''
 
 

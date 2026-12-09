@@ -26,7 +26,7 @@ from demand_status import (CLOSE_SOURCE_LABELS, CLOSE_SOURCE_VERSION, DONE_STATU
                            PLAN_BUCKET_HINTS, PLAN_BUCKETS, PLAN_BUCKET_TAG, PLAN_EXCLUDED,
                            PLANNING_READY_STATUSES, PRE_PLAN_STATUSES, RISK_PLANNABLE_STATUSES,
                            STATUS_CLOSED, STATUS_HOLD, missing_plan_fields, plan_bucket_info)
-from version_chain import version_snapshot
+from version_chain import reconcile_version_status, version_snapshot
 
 blueprint = make_blueprint('version_plan', __name__)
 
@@ -205,6 +205,7 @@ _RELEASE_COLUMNS = [
     ('release_confirm_json', "TEXT DEFAULT ''"),
     ('regression_only', 'INTEGER DEFAULT 0'),
     ('regression_reason', "TEXT DEFAULT ''"),
+    ('status_override', "TEXT DEFAULT ''"),
 ]
 
 
@@ -587,6 +588,8 @@ def _release_of(version_no, product_code=''):
 def index():
     _ensure()
     db = get_db()
+    for r in db.execute('SELECT version_no, product_code FROM %s' % _t(L_VERSIONS)).fetchall():
+        reconcile_version_status(r['version_no'], r['product_code'] or '')
     versions = [dict(r) for r in db.execute('SELECT * FROM %s ORDER BY COALESCE(release_date,"9999"), version_no'
                                             % _t(L_VERSIONS)).fetchall()]
     stats = {s: sum(1 for v in versions if v['status'] == s) for s in VERSION_STATUS}
@@ -912,6 +915,8 @@ def versions():
     status = (request.args.get('status') or '').strip()
     product = (request.args.get('product') or '').strip()
     db = get_db()
+    for r in db.execute('SELECT version_no, product_code FROM %s' % _t(L_VERSIONS)).fetchall():
+        reconcile_version_status(r['version_no'], r['product_code'] or '')
     sql = 'SELECT * FROM %s WHERE 1=1' % _t(L_VERSIONS)
     params = []
     if status:
@@ -1096,6 +1101,8 @@ def version_detail(no):
         flash(('版本 %s 有 %d 个产品同名，请从列表按产品打开' % (no, dup)) if dup > 1
               else ('版本不存在：%s' % no), 'error')
         return redirect(url_for('version_plan.versions'))
+    reconcile_version_status(no, v['product_code'] or '')
+    v = _get_version(no, v['product_code'] or None) or v
     product = v['product_code'] or ''
     if request.method == 'POST':
         if not _can_manage_version(v):
@@ -1267,26 +1274,31 @@ def version_status(no):
         flash('你不是产品「%s」的负责人，不能推进这个版本的状态' % (v['product_code'] or '未指定'), 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     target = _form('to')
-    if target not in VERSION_FLOW.get(v['status'], []):
-        flash('不能从「%s」直接流转到「%s」' % (v['status'], target), 'error')
+    # v17.8.21：主状态由全链路事实自动推进，页面只保留两个低频边界动作：
+    # 规划中→已冻结（锁定需求范围）、已发布→已归档（流程收尾）。其余流转一律不接受手工点击。
+    allowed_manual = {('规划中', '已冻结'), ('已发布', '已归档')}
+    if (v['status'], target) not in allowed_manual:
+        flash('版本状态由需求、WBS、测试与评审的实际进度自动推进，不能手工流转到「%s」。' % target, 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     db = get_db()
     if target == '已冻结':
         problems = []
         if not v['freeze_date']:
             problems.append('没填「需求冻结日」')
-        if not _orders_of_version(no, v['product_code'] or ''):
+        if not _orders_of_version(no, v['product_code'] or '') and not int(v.get('regression_only') or 0):
             problems.append('没挂需求（至少 1 条）')
+        if int(v.get('regression_only') or 0) and not (v.get('regression_reason') or '').strip():
+            problems.append('纯回归版本必须写明原因/范围')
         if problems:
             flash('冻结前还有未满足项：%s' % '；'.join(problems), 'error')
             return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
-        db.execute('UPDATE %s SET status=?, frozen_at=?, frozen_by=?, scope_frozen_at=?, updated_at=? WHERE id=?'
+        db.execute('UPDATE %s SET status=?, status_override="", frozen_at=?, frozen_by=?, scope_frozen_at=?, updated_at=? WHERE id=?'
                    % _t(L_VERSIONS), (target, _now(), _my_name(), _now(), _now(), v['id']))
     elif target == '已发布':
         flash('发布不能直接点：请走「发布评审」，评审通过后由系统发布', 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     else:
-        db.execute('UPDATE %s SET status=?, updated_at=? WHERE id=?' % _t(L_VERSIONS),
+        db.execute('UPDATE %s SET status=?, status_override="", updated_at=? WHERE id=?' % _t(L_VERSIONS),
                    (target, _now(), v['id']))
     db.commit()
     # v17.1 收敛：需求工单不手动点「开始交付」。版本真正进入开发后，由这里统一回写为交付中。
@@ -1459,12 +1471,13 @@ def _release_blockers(v):
     if not demands and not int(v.get('regression_only') or 0):
         blockers.append('本版没有需求；若是纯回归/纯补丁版本，请先在版本元数据里标记「纯回归版本」并写明原因')
     batches = _test_batches(no, product)
-    done_batches = [b for b in batches if (b.get('status') or '') in ('测试完成', '已完成')]
+    active_batches = [b for b in batches if (b.get('status') or '') != '已作废']
+    done_batches = [b for b in active_batches if (b.get('status') or '') in ('测试完成', '已完成')]
     if not done_batches:
         blockers.append('部门测试还没有已完成的批次')
-    rel = _release_of(no, product)
-    if not rel or not (rel.get('content') or '').strip():
-        blockers.append('发布说明还没填内容')
+    elif len(done_batches) < len(active_batches):
+        blockers.append('还有 %d 个测试批次未完成' % (len(active_batches) - len(done_batches)))
+    # 发布说明在评审通过时由需求/缺陷勾选结果自动生成，提交评审前不要求提前填写。
     return blockers, demands, batches
 
 
@@ -1479,7 +1492,10 @@ def version_release_submit(no):
         flash('只有这个版本的测试负责人、产品负责人或平台管理员可以提交发布评审', 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     if v['status'] not in ('测试中', '待发布评审'):
-        flash('只有「测试中」或「待发布评审」的版本可以提交发布评审，当前：%s' % v['status'], 'error')
+        flash('只有测试阶段或待发布评审的版本可以提交发布评审，当前：%s' % v['status'], 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    if (v.get('release_review_status') or '') == '待评审':
+        flash('发布评审已经提交，等待产品负责人确认，不能重复提交', 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     blockers, demands, batches = _release_blockers(v)
     if blockers:
@@ -1513,8 +1529,9 @@ def version_release_review(no):
     if not v:
         flash('版本不存在', 'error')
         return redirect(url_for('version_plan.versions'))
-    if v['status'] != '待发布评审':
-        flash('当前不是待发布评审状态（%s）' % v['status'], 'error')
+    if v['status'] != '待发布评审' or (v.get('release_review_status') or '') != '待评审':
+        flash('当前没有待产品负责人确认的发布评审（版本 %s / 评审 %s）'
+              % (v['status'], v.get('release_review_status') or '未提交'), 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     if not _release_reviewer_allowed(v):
         flash('发布审批只能由产品「%s」的负责人确认；当前账号无权操作' % (v['product_code'] or '未指定'), 'error')
@@ -1549,14 +1566,24 @@ def version_release_review(no):
             'open_demand_ids': [d['id'] for d in open_demands],
             'open_defect_ids': [d['id'] for d in open_defects],
         }, ensure_ascii=False)
-        db.execute('UPDATE %s SET status=?, release_review_status=?, release_review_by=?, '
+        db.execute('UPDATE %s SET status=?, status_override="", release_review_status=?, release_review_by=?, '
                    'release_review_at=?, release_review_note=?, release_type=?, release_confirm_json=?, '
                    'released_at=?, updated_at=? WHERE id=?'
                    % _t(L_VERSIONS),
                    ('已发布', '已通过', _my_name(), _now(), note, release_type, confirm_json,
                     _now(), _now(), v['id']))
-        db.execute('UPDATE %s SET status=?, content=?, updated_at=? WHERE version_no=? AND COALESCE(product_code,"")=?'
-                   % _t(L_RELEASES), ('已发布', release_content, _now(), no, v['product_code'] or ''))
+        if rel:
+            db.execute('UPDATE %s SET status=?, content=?, rollback_plan=?, updated_at=? '
+                       'WHERE version_no=? AND COALESCE(product_code,"")=?'
+                       % _t(L_RELEASES), ('已发布', release_content, v.get('rollback_plan') or '',
+                                          _now(), no, v['product_code'] or ''))
+        else:
+            # 发布说明改为评审通过后由系统生成，评审前不再要求预填内容；
+            # 因此评审通过时必须自己补一条发布记录，不能只 UPDATE 一条不存在的行。
+            db.execute('INSERT INTO %s (version_no, product_code, content, status, rollback_plan, '
+                       'created_at, updated_at, finalized_by) VALUES (?,?,?,?,?,?,?,?)'
+                       % _t(L_RELEASES), (no, v['product_code'] or '', release_content, '已发布',
+                                          v.get('rollback_plan') or '', _now(), _now(), _my_name()))
         # 只把产品负责人勾选“已关闭”的需求随版本闭环；未勾选的留在原状态，作为有条件发布的后续项。
         for d in demands:
             if int(d['id']) not in checked_demands:
@@ -1696,11 +1723,31 @@ def version_unfreeze(no):
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     db = get_db()
     logline = '[%s] %s 强制解冻：%s\n' % (_now(), _my_name(), reason)
-    db.execute('UPDATE %s SET status=?, unfreeze_log=COALESCE(unfreeze_log,"")||?, updated_at=? WHERE id=?'
-               % _t(L_VERSIONS), ('规划中', logline, _now(), v['id']))
+    db.execute('UPDATE %s SET status=?, status_override=?, unfreeze_log=COALESCE(unfreeze_log,"")||?, updated_at=? WHERE id=?'
+               % _t(L_VERSIONS), ('规划中', '规划中', logline, _now(), v['id']))
     db.commit()
     _log('version', no, '强制解冻', '%s（产品 %s）' % (reason, v['product_code'] or '未填'))
     flash('已强制解冻，版本回到「规划中」', 'success')
+    return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+
+
+@blueprint.route('/version_plan/versions/<no>/auto-status', methods=['POST'])
+def version_auto_status(no):
+    """解除人工锁定，立即按需求/WBS/测试事实重新对齐主状态。"""
+    _ensure()
+    v = _get_version(no, _ver_product() or None)
+    if not v:
+        flash('版本不存在', 'error')
+        return redirect(url_for('version_plan.versions'))
+    if not (_can_manage_version(v) or _is_admin()):
+        flash('只有产品负责人或管理员可以恢复自动流转', 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    db = get_db()
+    db.execute('UPDATE %s SET status_override="", updated_at=? WHERE id=?' % _t(L_VERSIONS), (_now(), v['id']))
+    db.commit()
+    target = reconcile_version_status(no, v['product_code'] or '', _my_name())
+    _log('version', no, '恢复自动流转', '按全链路事实对齐为「%s」' % target)
+    flash('已恢复自动流转，当前状态：%s' % target, 'success')
     return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
 
 
@@ -1714,6 +1761,9 @@ def version_release(no):
         return redirect(url_for('version_plan.versions'))
     if not _can_manage_version(v):
         flash('你不是产品「%s」的负责人，不能修改这个版本的发布说明' % (v['product_code'] or '未指定'), 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    if v['status'] not in ('已发布', '已归档'):
+        flash('发布说明在发布评审通过后由系统按需求、缺陷和测试结果自动生成；当前阶段不能提前编写', 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     db = get_db()
     content = _form('content')
@@ -1738,6 +1788,9 @@ def version_release_md(no):
     v = _get_version(no, _ver_product() or None)
     if not v:
         return Response('版本不存在', mimetype='text/plain; charset=utf-8')
+    if v['status'] not in ('已发布', '已归档'):
+        return Response('发布说明在测试完成并经发布评审通过后生成，当前阶段不能导出。',
+                        status=403, mimetype='text/plain; charset=utf-8')
     rel = _release_of(no, v['product_code'] or '') or {}
     ds = _orders_of_version(no, v['product_code'] or '')
     lines = ['# %s %s 发布说明' % (v['product_code'] or '', no), '',

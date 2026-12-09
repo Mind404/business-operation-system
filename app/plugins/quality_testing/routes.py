@@ -558,6 +558,13 @@ def task_new():
     products = _products()
     product = (request.values.get('product') or '').strip()
     version = (request.values.get('version') or '').strip()
+    # 版本主状态由需求/WBS/测试事实自动推进；先对齐再渲染下拉和门禁，避免页面显示过期状态。
+    if product and version:
+        try:
+            import version_chain
+            version_chain.reconcile_version_status(version, product)
+        except Exception:
+            pass
     # v17.8.20：产品未选时不把全公司版本堆进下拉，避免先选版本再选产品导致产品/版本串台。
     versions = _version_options(product) if product else []
     preview = None
@@ -615,6 +622,11 @@ def task_new():
             return redirect(url_for('quality_testing.tasks'))
         version_status = ''
         if product and version:
+            try:
+                import version_chain as _vc
+                _vc.reconcile_version_status(version, product)
+            except Exception:
+                pass
             try:
                 vcon = get_plugin_db('version_plan')
                 row = vcon.execute('SELECT status FROM version_plan_versions WHERE version_no=? AND product_code=?',

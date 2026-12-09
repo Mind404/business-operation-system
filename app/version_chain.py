@@ -111,6 +111,69 @@ def demand_version_map(demand_nos):
     return out
 
 
+def wbs_tasks_all():
+    """全部 WBS 任务（含未挂需求的版本交付任务），用于按版本汇总。"""
+    con = _main_db()
+    try:
+        rows = con.execute(
+            'SELECT id, project_id, wbs_code, parent_id, name, owner, collaborators, status, progress, '
+            'approval_status, demand_no, version_no, version_product, '
+            'COALESCE(version_mode,"demand") AS version_mode, task_type '
+            'FROM wbs_tasks ORDER BY project_id, sort_order, id').fetchall()
+        return [dict(r) for r in rows]
+    except Exception:
+        return []
+    finally:
+        con.close()
+
+
+def _task_version(t, by_id, dmap):
+    """沿父任务向上解析生效版本；兼容历史 version_mode='version' 的写法。"""
+    seen = set()
+    cur = t
+    while cur and cur.get('id') not in seen:
+        seen.add(cur.get('id'))
+        mode = (cur.get('version_mode') or 'demand').strip()
+        if mode == 'none':
+            return '', ''
+        if mode in ('explicit', 'version') and (cur.get('version_no') or '').strip():
+            return cur['version_no'].strip(), (cur.get('version_product') or '').strip()
+        if (cur.get('demand_no') or '').strip():
+            d = dmap.get(cur['demand_no'].strip()) or {}
+            if (d.get('version_no') or '').strip():
+                return d['version_no'].strip(), (d.get('version_product') or '').strip()
+        cur = by_id.get(cur.get('parent_id')) if cur.get('parent_id') else None
+    return '', ''
+
+
+def _task_demand_no(t, by_id):
+    """子任务没填需求号时，沿父任务继承，保证按需求统计不漏。"""
+    seen = set()
+    cur = t
+    while cur and cur.get('id') not in seen:
+        seen.add(cur.get('id'))
+        dno = (cur.get('demand_no') or '').strip()
+        if dno:
+            return dno
+        cur = by_id.get(cur.get('parent_id')) if cur.get('parent_id') else None
+    return ''
+
+
+def wbs_tasks_of_version(version_no, product_code=''):
+    """本版本的全部 WBS 任务：需求交付任务 + 直接挂版本的交付任务，按父子继承版本。"""
+    tasks = wbs_tasks_all()
+    if not tasks:
+        return []
+    by_id = {t['id']: t for t in tasks}
+    dmap = demand_version_map([(t.get('demand_no') or '') for t in tasks])
+    out = []
+    for t in tasks:
+        vno, vprod = _task_version(t, by_id, dmap)
+        if vno == (version_no or '').strip() and (not product_code or vprod == product_code.strip()):
+            out.append(t)
+    return out
+
+
 def wbs_tasks_of_demands(demand_nos):
     """按需求单号取 WBS 任务。返回全部层级，调用方自行决定父/叶口径。"""
     nos = [x for x in dict.fromkeys(demand_nos or []) if x]
@@ -132,16 +195,25 @@ def wbs_tasks_of_demands(demand_nos):
         con.close()
 
 
-def wbs_summary(demand_nos):
-    """版本 WBS 进度：按“叶子任务”统计，父任务只是汇总，避免重复计数。"""
-    tasks = wbs_tasks_of_demands(demand_nos)
+def wbs_summary(demand_nos, version_no='', product_code=''):
+    """版本 WBS 进度：按“叶子任务”统计，父任务只是汇总。
+
+    同时区分需求交付任务与版本级交付任务：需求任务决定能否转测，
+    版本级交付任务（客户验证包、发布材料）只展示进度，不阻塞测试。
+    """
+    tasks = (wbs_tasks_of_version(version_no, product_code)
+             if (version_no or '').strip() else wbs_tasks_of_demands(demand_nos))
     parents = {t['id'] for t in tasks if any(x.get('parent_id') == t['id'] for x in tasks)}
     leaves = [t for t in tasks if t['id'] not in parents]
     done_status = {'已完成', '已取消'}
+    by_id = {t['id']: t for t in tasks}
     by_demand = {}
     for t in leaves:
-        d = by_demand.setdefault(t.get('demand_no') or '', {'total': 0, 'done': 0, 'pending': 0,
-                                                            'pending_approval': 0, 'owners': []})
+        dno = _task_demand_no(t, by_id)
+        if not dno:
+            continue
+        d = by_demand.setdefault(dno, {'total': 0, 'done': 0, 'pending': 0,
+                                       'pending_approval': 0, 'owners': []})
         d['total'] += 1
         if (t.get('status') or '') in done_status:
             d['done'] += 1
@@ -151,6 +223,10 @@ def wbs_summary(demand_nos):
                 d['owners'].append(t['owner'])
         if (t.get('approval_status') or '已通过') == '待审批':
             d['pending_approval'] += 1
+    demand_leaves = [t for t in leaves if _task_demand_no(t, by_id)]
+    version_leaves = [t for t in leaves if not _task_demand_no(t, by_id)]
+    demand_done = sum(1 for t in demand_leaves if (t.get('status') or '') in done_status)
+    version_done = sum(1 for t in version_leaves if (t.get('status') or '') in done_status)
     total = len(leaves)
     done = sum(1 for t in leaves if (t.get('status') or '') in done_status)
     return {
@@ -159,9 +235,17 @@ def wbs_summary(demand_nos):
         'total': total,
         'done': done,
         'pending': total - done,
+        'demand_total': len(demand_leaves),
+        'demand_done': demand_done,
+        'demand_pending': len(demand_leaves) - demand_done,
+        'version_total': len(version_leaves),
+        'version_done': version_done,
+        'version_pending': len(version_leaves) - version_done,
         'percent': int(round(done * 100.0 / total)) if total else 0,
         'by_demand': by_demand,
         'pending_approval': sum(1 for t in leaves if (t.get('approval_status') or '已通过') == '待审批'),
+        'demand_pending_approval': sum(1 for t in demand_leaves
+                                       if (t.get('approval_status') or '已通过') == '待审批'),
     }
 
 
@@ -171,11 +255,25 @@ def test_batches_of_version(version_no, product_code=''):
         rows = con.execute(
             'SELECT id, batch_no, name, version_no, product_code, status, total, passed, failed, '
             'blocked, conclusion, created_at, completed_at, round_id, campaign_id '
-            'FROM dt_batches WHERE version_no=? AND COALESCE(product_code,"")=? ORDER BY id DESC',
+            'FROM dt_batches WHERE version_no=? AND COALESCE(product_code,"")=? '
+            'AND COALESCE(status,"")<>"已作废" ORDER BY id DESC',
             (version_no or '', product_code or '')).fetchall()
         return [dict(r) for r in rows]
     except Exception:
         return []
+
+
+def test_transfer_status(batch):
+    """取该测试批次对应转测单的确认状态，用于版本页显示“待研发确认/待接测”。"""
+    if not batch:
+        return ''
+    try:
+        con = get_plugin_db('quality_testing')
+        row = con.execute('SELECT confirm_status FROM qt_transfers WHERE round_id=? ORDER BY id DESC LIMIT 1',
+                          (int(batch.get('round_id') or 0),)).fetchone()
+        return (row['confirm_status'] or '') if row else ''
+    except Exception:
+        return ''
 
 
 def version_snapshot(version_no, product_code=''):
@@ -195,7 +293,7 @@ def version_snapshot(version_no, product_code=''):
             regression_reason = version_meta.get('regression_reason') or ''
     except Exception:
         version_meta = {}
-    wbs = wbs_summary([d['no'] for d in demands])
+    wbs = wbs_summary([d['no'] for d in demands], version_no, product_code)
     batches = test_batches_of_version(version_no, product_code)
     done_batches = [b for b in batches if (b.get('status') or '') in ('测试完成', '已完成')]
     accepted = [d for d in demands if (d.get('status') or '') in ('验收通过', '已发布')]
@@ -225,11 +323,63 @@ def version_snapshot(version_no, product_code=''):
         'case_executed': case_executed,
         'latest': batches[0] if batches else None,
         'done_batches': done_batches,
+        'confirm_status': test_transfer_status(batches[0] if batches else None),
+        'latest_status': (batches[0].get('status') or '') if batches else '',
+        'test_complete': bool(batches and len(done_batches) == len(batches)
+                              and case_total > 0 and case_executed >= case_total),
     }
     version_status = (version_meta.get('status') or '').strip()
     version_exists = bool(version_meta)
-    scope_ready = (bool(demands) or regression_only) and not no_wbs and not unfinished and not wbs['pending_approval']
-    transfer_ready = scope_ready and version_exists and version_status in ('开发中', '测试中')
+    review_status = (version_meta.get('release_review_status') or '').strip()
+    freeze_date = (version_meta.get('freeze_date') or '').strip()
+    # 页面展示的阶段不是数据库里的手工状态，而是由“需求→WBS→测试→评审”的事实推导。
+    if version_status == '已归档':
+        stage_label, stage_note, next_action = '已归档', '版本流程已结束', '无需操作'
+    elif version_status == '已发布':
+        stage_label, stage_note, next_action = '已发布', '发布评审已通过', '可归档或导出发布说明'
+    elif test_state['total']:
+        if test_state['test_complete']:
+            if review_status == '待评审':
+                stage_label, stage_note, next_action = '测试完成 · 待产品负责人评审', '测试完成，发布评审已提交', '产品负责人逐项确认需求/缺陷'
+            elif review_status == '已驳回':
+                stage_label, stage_note, next_action = '评审已驳回 · 待整改后重提', '测试数据已完成，但发布评审被驳回', '整改后重新提交发布评审'
+            else:
+                stage_label, stage_note, next_action = '测试完成 · 待提交发布评审', '测试批次与用例已全部执行', '测试负责人提交发布评审'
+        else:
+            confirm = test_state.get('confirm_status') or ''
+            latest_status = test_state.get('latest_status') or ''
+            if confirm == '待测试接收':
+                stage_label, stage_note, next_action = '测试中 · 待测试接测', '研发已确认，等待测试负责人接测', '测试负责人核对并接测'
+            elif confirm == '待研发确认' or latest_status in ('待测试', '准备中'):
+                stage_label, stage_note, next_action = '测试中 · 待研发确认', '测试任务已创建，尚未进入执行', '研发完成三方向确认'
+            elif latest_status in ('测试中', '执行中'):
+                stage_label, stage_note, next_action = '测试中 · 用例执行中', '测试任务已接测，按批次推进执行', '完成剩余用例并填写结论'
+            else:
+                stage_label, stage_note, next_action = '测试中 · 待执行', '测试任务已创建，等待开始执行', '按测试范围开始执行用例'
+    elif wbs['total']:
+        # 需求交付任务决定能否转测；版本级交付任务（客户验证包/发布材料）单独展示，不阻塞测试。
+        if (wbs['demand_total'] and wbs['demand_pending'] == 0
+                and wbs['demand_pending_approval'] == 0) or (not wbs['demand_total'] and wbs['pending'] == 0):
+            stage_label, stage_note, next_action = '计划已排且完成 · 待发起测试', '需求 WBS 已完成；版本交付任务 %d/%d，不阻塞测试' % (wbs['version_done'], wbs['version_total']), '产品负责人到部门测试发起版本测试'
+        else:
+            stage_label, stage_note, next_action = '开发中 · WBS 执行中', '需求 WBS 还有 %d 个执行任务未完成' % wbs['demand_pending'], '研发完成剩余需求 WBS 任务'
+    elif regression_only and not demands:
+        if freeze_date:
+            stage_label, stage_note, next_action = '纯回归已冻结 · 待发起测试', '纯回归版本没有需求 WBS，可直接发起版本测试', '产品负责人到部门测试发起版本测试'
+        else:
+            stage_label, stage_note, next_action = '纯回归 · 待冻结范围', '纯回归版本还没有冻结日', '补齐需求冻结日并冻结范围'
+    elif demands or regression_only:
+        if freeze_date:
+            stage_label, stage_note, next_action = '需求范围已冻结 · 待排 WBS', '需求冻结日已填，WBS 尚未排期', '把本版需求展开为 WBS 交付任务'
+        else:
+            stage_label, stage_note, next_action = '规划中 · 待冻结需求范围', '已有需求，但还没有需求冻结日', '补齐需求冻结日并冻结范围'
+    else:
+        stage_label, stage_note, next_action = '规划中 · 待纳入需求', '版本还没有需求范围', '从需求工单纳入本版需求'
+    scope_ready = ((bool(demands) or regression_only) and not no_wbs and not unfinished
+                   and not wbs['demand_pending_approval'])
+    transfer_ready = (scope_ready and version_exists
+                      and (version_status in ('开发中', '测试中')
+                           or (regression_only and not demands and version_status == '已冻结')))
     if not version_exists:
         transfer_blocker = ('版本规划里找不到 %s · %s；请先在产品版本规划里建立该版本'
                             % (product_code or '未指定产品', version_no or '未选择版本'))
@@ -239,15 +389,16 @@ def version_snapshot(version_no, product_code=''):
     elif version_status == '待发布评审':
         transfer_blocker = ('版本当前是「待发布评审」，测试已完成并进入发布流程，不再发起新转测；'
                             '如需补测请在已有任务内新建补测迭代')
-    elif version_status not in ('开发中', '测试中'):
-        transfer_blocker = ('版本当前是「%s」，先在版本规划里流转到「开发中」再发起转测'
-                            % (version_status or '未知'))
+    elif (version_status not in ('开发中', '测试中')
+          and not (regression_only and not demands and version_status == '已冻结')):
+        transfer_blocker = ('版本当前是「%s」。先把本版需求展开到 WBS，系统会自动进入「开发中」；'
+                            '无需手工流转，WBS 完成后再发起转测' % (version_status or '未知'))
     elif not demands and not regression_only:
         transfer_blocker = '版本里还没有需求，先在版本规划里加入需求；纯回归版本请在版本元数据里显式标记'
     elif no_wbs:
         transfer_blocker = '%d 条需求还没有 WBS 交付任务' % len(no_wbs)
-    elif wbs['pending_approval']:
-        transfer_blocker = '%d 个 WBS 执行任务还在待审批' % wbs['pending_approval']
+    elif wbs['demand_pending_approval']:
+        transfer_blocker = '%d 个需求 WBS 执行任务还在待审批' % wbs['demand_pending_approval']
     elif unfinished:
         transfer_blocker = '%d 条需求还有 %d 个 WBS 任务未完成' % (
             len(unfinished), sum(x['pending'] for x in unfinished))
@@ -268,7 +419,93 @@ def version_snapshot(version_no, product_code=''):
         'version_exists': version_exists,
         'regression_only': regression_only,
         'regression_reason': regression_reason,
+        'review_status': review_status,
+        'stage_label': stage_label,
+        'stage_note': stage_note,
+        'next_action': next_action,
     }
+
+
+def version_auto_target(snap):
+    """按事实推导版本应在的阶段；不依赖用户点击。"""
+    meta = snap.get('version_meta') or {}
+    current = (meta.get('status') or '').strip()
+    override = (meta.get('status_override') or '').strip()
+    if override and override == current:
+        return current
+    if current in ('已发布', '已归档'):
+        return current
+    review_status = (meta.get('release_review_status') or '').strip()
+    if review_status == '已通过':
+        return '已发布'
+    test_state = snap.get('test_state') or {}
+    if test_state.get('total'):
+        if not test_state.get('test_complete'):
+            return '测试中'
+        # 评审被驳回后停在测试中，必须由测试负责人整改并重新提交，不能自动再弹回待评审。
+        if review_status == '已驳回':
+            return '测试中'
+        return '待发布评审'
+    wbs = snap.get('wbs') or {}
+    if wbs.get('total'):
+        return '开发中'
+    meta = snap.get('version_meta') or {}
+    # 纯回归版本没有需求 WBS 是正常状态；已在开发/冻结的不要被自动降回规划。
+    if meta.get('regression_only') and current in ('开发中', '测试中', '已冻结'):
+        return current
+    # 只填了计划冻结日不等于已经冻结；冻结是产品负责人在页面底部做的一次范围确认动作。
+    # 阶段文案可以提示“需求范围已冻结”，但数据库状态不能因为日期自动跳到已冻结。
+    return '规划中'
+
+
+def reconcile_version_status(version_no, product_code='', operator='系统自动'):
+    """把版本主状态与需求/WBS/测试的实际情况对齐。
+
+    只改主状态，不改测试批次、WBS 或发布评审数据；每次变化写版本日志，页面上可以追溯。
+    """
+    version_no = (version_no or '').strip()
+    product_code = (product_code or '').strip()
+    if not version_no or not product_code:
+        return ''
+    snap = version_snapshot(version_no, product_code)
+    meta = snap.get('version_meta') or {}
+    if not meta:
+        return ''
+    current = (meta.get('status') or '').strip()
+    review_status = (meta.get('release_review_status') or '').strip()
+    test_state = snap.get('test_state') or {}
+    if review_status == '待评审' and not test_state.get('test_complete'):
+        # 测试没完成就提交了发布评审，属于状态倒挂：自动撤回审批，等测试完成后再由测试负责人重提。
+        meta['release_review_status'] = '已撤回'
+        snap['version_meta'] = meta
+        con0 = get_plugin_db('version_plan')
+        try:
+            con0.execute('UPDATE version_plan_versions SET release_review_status=?, '
+                         'release_review_note=COALESCE(release_review_note,"")||?, updated_at=? WHERE id=?',
+                         ('已撤回', '\n[%s] 测试未完成，发布评审自动撤回。' % _now(), _now(), int(meta['id'])))
+            con0.execute('INSERT INTO version_plan_logs(obj_type, obj_no, action, detail, operator, created_at) '
+                         'VALUES (?,?,?,?,?,?)',
+                         ('version', version_no, '发布评审核验', '测试未完成，待评审状态倒挂，已自动撤回',
+                          operator, _now()))
+            con0.commit()
+        finally:
+            con0.close()
+    target = version_auto_target(snap)
+    if not target or target == current:
+        return current
+    con = get_plugin_db('version_plan')
+    try:
+        con.execute('UPDATE version_plan_versions SET status=?, updated_at=? WHERE id=?',
+                    (target, _now(), int(meta['id'])))
+        con.execute('INSERT INTO version_plan_logs(obj_type, obj_no, action, detail, operator, created_at) '
+                    'VALUES (?,?,?,?,?,?)',
+                    ('version', version_no, '状态自动推进',
+                     '%s → %s；依据：%s' % (current, target, snap.get('stage_note') or '全链路事实'),
+                     operator, _now()))
+        con.commit()
+    finally:
+        con.close()
+    return target
 
 
 def _ensure_campaign(version_no, product_code, operator):
@@ -443,7 +680,7 @@ def create_version_transfer(version_no, product_code, operator, confirm=False):
         raise ValueError('版本规划里找不到 %s · %s' % (product_code or '未指定产品', version_no))
     v = dict(v)
     if (v.get('status') or '') not in ('开发中', '测试中'):
-        raise ValueError('版本当前是「%s」，先流转到「开发中」再发起转测' % (v.get('status') or '未知'))
+        raise ValueError('版本当前是「%s」。先把本版需求展开到 WBS，系统会自动进入「开发中」，无需手工流转' % (v.get('status') or '未知'))
     if not confirm:
         return {'preview': True, 'snapshot': snap, 'version': v}
 
