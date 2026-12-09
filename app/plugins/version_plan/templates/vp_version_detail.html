@@ -77,7 +77,7 @@
     <a class="vp-chain-step {{ 'ok' if chain.test_state.done else ('doing' if chain.test_state.total else 'blocked') }}"
        href="{% if chain.test_state.latest and chain.test_state.latest.campaign_id %}{{ url_for('quality_testing.task_detail', cid=chain.test_state.latest.campaign_id, tab='transfer') }}{% else %}{{ url_for('quality_testing.index') }}{% endif %}">
       <div class="cs-top"><span class="cs-no">3</span><span class="cs-name">部门测试</span><span class="cs-pct">{{ chain.test_state.percent }}%</span></div>
-      <div class="cs-main">{{ chain.test_state.done }}/{{ chain.test_state.total }} 个批次完成</div>
+      <div class="cs-main">{{ chain.test_state.done }}/{{ chain.test_state.total }} 批次完成 · 用例执行 {{ chain.test_state.case_executed }}/{{ chain.test_state.case_total }}</div>
       <div class="cs-sub">{% if chain.test_state.latest %}{{ chain.test_state.latest.batch_no }} · {{ chain.test_state.latest.status }}{% else %}还没有测试批次{% endif %}</div>
       <div class="cs-bar"><i style="width:{{ chain.test_state.percent }}%"></i></div>
     </a>

@@ -196,10 +196,16 @@ def version_snapshot(version_no, product_code=''):
         if s.get('pending', 0):
             unfinished.append({'no': d['no'], 'title': d['title'], 'pending': s.get('pending', 0),
                                'owners': s.get('owners') or []})
+    case_total = sum(int(b.get('total') or 0) for b in batches)
+    case_executed = sum(int(b.get('passed') or 0) + int(b.get('failed') or 0) + int(b.get('blocked') or 0)
+                       for b in batches)
     test_state = {
         'total': len(batches),
         'done': len(done_batches),
-        'percent': int(round(len(done_batches) * 100.0 / len(batches))) if batches else 0,
+        'percent': int(round(case_executed * 100.0 / case_total)) if case_total else 0,
+        'done_percent': int(round(len(done_batches) * 100.0 / len(batches))) if batches else 0,
+        'case_total': case_total,
+        'case_executed': case_executed,
         'latest': batches[0] if batches else None,
         'done_batches': done_batches,
     }

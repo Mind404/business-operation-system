@@ -37,7 +37,7 @@
             <td>{{ c.maintainer or '—' }}</td>
             <td><span class="qt-tag {{ 't-green' if c.status == 'active' else 't-gray' }}">{{ '启用' if c.status == 'active' else '停用' }}</span></td>
             <td class="qt-right">
-              <a class="qt-btn qt-btn-sm" href="?tab=baseline&edit={{ c.id }}#form">编辑</a>
+              <a class="qt-btn qt-btn-sm" href="?tab=baseline&edit={{ c.id }}#case-dialog">编辑</a>
               <form method="post" action="{{ url_for('quality_testing.asset_baseline_toggle', case_id=c.id) }}" style="display:inline">
                 <button class="qt-btn qt-btn-sm">{{ '停用' if c.status == 'active' else '启用' }}</button>
               </form>

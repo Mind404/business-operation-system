@@ -494,7 +494,7 @@
                 <input class="qt-input" name="remark" value="{{ e.remark if e else '' }}" placeholder="实际结果/备注" {{ 'disabled' if not can_exec }}>
                 <button class="qt-btn qt-btn-sm" {{ 'disabled' if not can_exec }}>保存</button>
               </form>
-              {% if can_exec %}<a class="qt-small" style="display:inline-block;margin-top:5px" href="?tab=defects&rid={{ round.id if round else 0 }}&case_id={{ c.id }}&req_id={{ x.req.id }}&new=1">＋ 登记缺陷</a>{% endif %}
+              {% if can_exec %}{% if e and e.bug_no %}<a class="qt-small" style="display:inline-block;margin-top:5px" href="?tab=defects&rid={{ round.id if round else 0 }}">已生成缺陷 {{ e.bug_no }}</a>{% else %}<a class="qt-small" style="display:inline-block;margin-top:5px" href="?tab=defects&rid={{ round.id if round else 0 }}&case_id={{ c.id }}&req_id={{ x.req.id }}&new=1">＋ 登记缺陷</a>{% endif %}{% endif %}
             </td>
             <td>
               <div class="qt-att-list">
@@ -549,7 +549,7 @@
                 <input class="qt-input" name="remark" value="{{ e.remark if e else '' }}" placeholder="备注" {{ 'disabled' if not can_exec }}>
                 <button class="qt-btn qt-btn-sm" {{ 'disabled' if not can_exec }}>保存</button>
               </form>
-              {% if can_exec %}<a class="qt-small" style="display:inline-block;margin-top:5px" href="?tab=defects&rid={{ round.id if round else 0 }}&case_id={{ c.id }}&new=1">＋ 登记缺陷</a>{% endif %}
+              {% if can_exec %}{% if e and e.bug_no %}<a class="qt-small" style="display:inline-block;margin-top:5px" href="?tab=defects&rid={{ round.id if round else 0 }}">已生成缺陷 {{ e.bug_no }}</a>{% else %}<a class="qt-small" style="display:inline-block;margin-top:5px" href="?tab=defects&rid={{ round.id if round else 0 }}&case_id={{ c.id }}&new=1">＋ 登记缺陷</a>{% endif %}{% endif %}
             </td>
             <td>
               <div class="qt-att-list">

@@ -316,7 +316,7 @@ def _version_options(product_code=''):
     try:
         con = get_plugin_db('version_plan')
         sql = ('SELECT version_no, product_code, status, test_date, release_date FROM version_plan_versions '
-               'WHERE COALESCE(product_code,"")!=""')
+               'WHERE COALESCE(product_code,"")!="" AND status NOT IN ("已发布","已归档")')
         args = []
         if (product_code or '').strip():
             sql += ' AND product_code=?'
@@ -426,7 +426,18 @@ def task_new():
             flash('读取版本范围失败：%s' % exc, 'error')
 
     if request.method == 'POST':
-        if not product or not version:
+        version_status = ''
+        if product and version:
+            try:
+                vcon = get_plugin_db('version_plan')
+                row = vcon.execute('SELECT status FROM version_plan_versions WHERE version_no=? AND product_code=?',
+                                   (version, product)).fetchone()
+                version_status = (row['status'] if row else '') or ''
+            except Exception:
+                version_status = ''
+        if version_status in ('已发布', '已归档'):
+            flash('版本 %s 已%s，不能再发起转测；如需补测请新建补测版本。' % (version, version_status), 'error')
+        elif not product or not version:
             flash('请选择产品和版本', 'error')
         elif preview and preview.get('existing'):
             flash('该产品+版本已有测试任务「%s」，不能重复创建；请进入已有任务，或在任务内新建补测迭代。'
@@ -2495,7 +2506,10 @@ def bug_new():
     bid = D.run('INSERT INTO %s(campaign_id, round_id, requirement_id, point_id, case_id, bug_no, description, zentao_url, status, '
                 'exec_id, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,0,?,?,?)' % D.t('qt_defects'),
                 (cid, rid, req_id, point_id, case_id, bug_no, desc, zentao, status, D.my_name(), D.now(), D.now()))
-    exec_id = _ensure_bug_exec(rid, case_id, desc, zentao, status, _defect_no(bid)) if rid and case_id else 0
+    if not bug_no:
+        bug_no = _defect_no(bid)
+        D.run('UPDATE %s SET bug_no=? WHERE id=?' % D.t('qt_defects'), (bug_no, bid))
+    exec_id = _ensure_bug_exec(rid, case_id, desc, zentao, status, bug_no) if rid and case_id else 0
     if exec_id:
         D.run('UPDATE %s SET exec_id=? WHERE id=?' % D.t('qt_defects'), (exec_id, bid))
     if rid:
@@ -4344,7 +4358,7 @@ def round_report_html(rid):
     _save_html_report(rid, c['id'], title, html_text)
     name = '测试报告_%s_%s.html' % (c.get('product_code') or 'QT',
                                    (r.get('version_no') or 'round%s' % rid).replace('/', '-'))
-    return send_file(io.BytesIO(html_text.encode('utf-8')), as_attachment=True, download_name=name,
+    return send_file(io.BytesIO(html_text.encode('utf-8')), as_attachment=False, download_name=name,
                      mimetype='text/html')
 
 
@@ -4842,9 +4856,15 @@ def feedback_to_defect(fid):
         c = _campaign_or_404(cid)
         if not c or not D.can_edit(c):
             return _deny('只能转到自己有编辑权限的任务')
-    D.run('INSERT INTO %s(campaign_id, round_id, requirement_id, case_id, description, zentao_url, status, created_by, '
-          'created_at, updated_at) VALUES (?,?,0,0,?,"","待定位",?,?,?)' % D.t('qt_defects'),
-          (cid, f.get('round_id') or 0, '【来自反馈】' + (f['content'] or '')[:1000], D.my_name(), D.now(), D.now()))
+    did = D.run('INSERT INTO %s(campaign_id, round_id, requirement_id, case_id, bug_no, description, zentao_url, '
+          'status, severity, priority, defect_type, environment, assignee, found_version, created_by, '
+          'created_at, updated_at) VALUES (?,?,0,0,"",?,"","待定位","一般","P2","使用问题","内场",?,?,?,?,?)'
+          % D.t('qt_defects'),
+          (cid, f.get('round_id') or 0, '【来自反馈】' + (f['content'] or '')[:1000],
+           (c.get('owner') if cid and c else ''), (c.get('target_version') if cid and c else ''),
+           D.my_name(), D.now(), D.now()))
+    bug_no = 'BUG-%s-%03d' % (datetime.now().strftime('%Y-%m%d'), did)
+    D.run('UPDATE %s SET bug_no=? WHERE id=?' % D.t('qt_defects'), (bug_no, did))
     D.run('UPDATE %s SET status="已处理", reply=?, replied_by=?, replied_at=?, updated_at=? WHERE id=?'
           % D.t('qt_feedbacks'),
           ((f.get('reply') or '') + ('\n' if f.get('reply') else '') + '已转为缺陷登记', D.my_name(), D.now(), D.now(), fid))
@@ -4955,7 +4975,7 @@ def global_search(q, username):
 
 # ---------------------------------------------------------------- 工作台待办契约
 def my_todos(db, username):
-    """待我会签的测试用例。"""
+    """部门测试待办：转测确认 / 接测、用例会签、待修复缺陷。"""
     u = (username or '').strip()
     if not u:
         return []
@@ -4968,6 +4988,49 @@ def my_todos(db, username):
         pass
     try:
         D.ensure()
+    except Exception:
+        return []
+    out = []
+    # 1) 转测单双确认：待研发确认派给产品经理，待测试接收派给测试经理。
+    try:
+        rounds = D.q(
+            'SELECT t.confirm_status, t.product_manager, t.test_manager, '
+            '       r.id AS round_id, r.version_no, r.end_date, '
+            '       c.id AS campaign_id, c.name AS campaign_name, c.product_code '
+            'FROM %s t JOIN %s r ON r.id=t.round_id JOIN %s c ON c.id=r.campaign_id '
+            'WHERE r.status IN (?,?) AND c.status="active" '
+            'ORDER BY r.id' % (D.t('qt_transfers'), D.t('qt_rounds'), D.t('qt_campaigns')),
+            ('待研发确认', '待测试接收'))
+    except Exception:
+        rounds = []
+    for r in rounds:
+        status = (r.get('confirm_status') or '').strip()
+        if status == '待研发确认':
+            from .qt_lean import _product_owner
+            owner = _product_owner(r.get('product_code')) or (r.get('product_manager') or '')
+        else:
+            owner = r.get('test_manager') or ''
+        if status not in ('待研发确认', '待测试接收'):
+            continue
+        if owner.strip() not in aliases:
+            continue
+        action = '研发确认' if status == '待研发确认' else '测试接测'
+        out.append({
+            'id': r['round_id'],
+            'title': '转测单 · %s' % (r.get('campaign_name') or r.get('version_no') or ''),
+            'project': '部门测试 · %s' % (r.get('campaign_name') or ''),
+            'code': r.get('version_no') or '',
+            'action': action,
+            'status': status,
+            'todo': action,
+            'due': r.get('end_date') or '',
+            'days_left': None,
+            'level': 'soon' if status == '待研发确认' else 'none',
+            'url': '/quality_testing/tasks/%d?tab=transfer&rid=%d' % (
+                r['campaign_id'] or 0, r['round_id'] or 0),
+        })
+    # 2) 待我会签的测试用例。
+    try:
         marks = ','.join('?' * len(aliases))
         rows = D.q(
             'SELECT cr.case_id, cs.code, cs.title, cs.campaign_id, cs.review_status, '
@@ -4978,8 +5041,7 @@ def my_todos(db, username):
             'ORDER BY cr.id' % (D.t('qt_case_reviewers'), D.t('qt_cases'), D.t('qt_campaigns'), marks),
             ('pending',) + tuple(aliases))
     except Exception:
-        return []
-    out = []
+        rows = []
     for r in rows:
         out.append({
             'id': r['case_id'],
@@ -4994,6 +5056,35 @@ def my_todos(db, username):
             'level': 'none',
             'url': '/quality_testing/campaigns/%d/cases/%d/review' % (r['campaign_id'] or 0, r['case_id']),
         })
+    # 3) 指派给我的未关闭缺陷。
+    try:
+        marks = ','.join('?' * len(aliases))
+        bugs = D.q(
+            'SELECT d.id, d.bug_no, d.description, d.status, d.severity, d.assignee, '
+            '       c.name AS campaign_name '
+            'FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id '
+            'WHERE d.status NOT IN ("已关闭","已解决") AND d.assignee IN (%s) '
+            'ORDER BY d.id DESC LIMIT 40' % (D.t('qt_defects'), D.t('qt_campaigns'), marks),
+            tuple(aliases))
+    except Exception:
+        bugs = []
+    for b in bugs:
+        out.append({
+            'id': b['id'],
+            'title': '%s %s' % (b.get('bug_no') or ('BUG-%04d' % b['id']),
+                                (b.get('description') or '')[:48]),
+            'project': '部门测试 · %s' % (b.get('campaign_name') or '缺陷'),
+            'code': b.get('bug_no') or '',
+            'action': '修复缺陷',
+            'status': b.get('status') or '',
+            'todo': '修复缺陷',
+            'due': '',
+            'days_left': None,
+            'level': 'none',
+            'url': '/quality_testing/defects?q=%s' % quote(b.get('bug_no') or '', safe=''),
+        })
+    order = {'overdue': 0, 'soon': 1, 'near': 2, 'later': 3, 'none': 4}
+    out.sort(key=lambda x: order.get(x.get('level'), 9))
     return out
 
 # v17.8.9.0 精简版页面（必须放在文件末尾，避免与旧路由循环导入）

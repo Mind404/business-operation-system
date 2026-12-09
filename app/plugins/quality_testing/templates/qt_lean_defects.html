@@ -24,12 +24,12 @@
       <button class="qt-btn">筛选</button>
     </form>
     <div class="qt-table-wrap">
-      <table class="qt-table">
-        <thead><tr><th style="width:110px">编号</th><th>描述 / 属性</th><th style="width:170px">任务 / 迭代</th><th style="width:180px">需求 / 用例</th><th style="width:150px">状态 / 处理</th><th style="width:85px">更新</th></tr></thead>
+      <table class="qt-table qt-defect-table">
+        <thead><tr><th style="width:165px">编号</th><th>描述 / 属性</th><th style="width:170px">任务 / 迭代</th><th style="width:180px">需求 / 用例</th><th style="width:125px">处理人 / 状态</th><th style="width:90px">更新</th></tr></thead>
         <tbody>
         {% for d in rows %}
           <tr>
-            <td><div class="qt-strong">{{ d.display_no }}</div><div class="bug-context">{{ d.created_at or '' }}</div></td>
+            <td><div class="qt-strong" style="white-space:nowrap">{{ d.display_no }}</div><div class="bug-context">{{ d.created_at or '' }}</div></td>
             <td>
               <div class="qt-strong">{{ d.description or '—' }}</div>
               <div style="margin-top:5px"><span class="bug-sev {{ d.severity or '一般' }}">{{ d.severity or '一般' }}</span> <span class="qt-tag t-gray">{{ d.priority or 'P2' }}</span> <span class="qt-tag t-gray">{{ d.defect_type or '功能' }}</span>{% if d.environment %} <span class="qt-tag t-gray">{{ d.environment }}</span>{% endif %}</div>
@@ -38,11 +38,9 @@
             <td class="bug-context"><b>{{ d.campaign_name or '—' }}</b><br>{{ d.round_version or d.round_name or '—' }}</td>
             <td class="bug-context">{% if d.req_code %}<b>{{ d.req_code }}</b> {{ d.req_title or '' }}{% else %}—{% endif %}<br>{% if d.case_code %}<b>{{ d.case_code }}</b> {{ d.case_title or '' }}{% else %}—{% endif %}</td>
             <td>
-              <span class="qt-tag {{ 't-green' if d.status=='已关闭' else ('t-red' if d.status=='重新打开' else 't-amber') }}">{{ d.status }}</span>
-              <div class="bug-context" style="margin-top:4px">{{ d.assignee or '未指定处理人' }}</div>
-              <form method="post" action="{{ url_for('quality_testing.defect_status', bid=d.id) }}" class="qt-inline" style="margin-top:6px;gap:4px">
-                <select class="qt-input" name="status" style="width:88px;font-size:11px;padding:3px 5px">{% for s in defect_status %}<option value="{{ s }}" {{ 'selected' if d.status==s }}>{{ s }}</option>{% endfor %}</select>
-                <button class="qt-btn qt-btn-sm">改状态</button>
+              <div class="bug-context">{{ d.assignee or '未指定处理人' }}</div>
+              <form method="post" action="{{ url_for('quality_testing.defect_status', bid=d.id) }}" style="margin-top:5px">
+                <select class="qt-input" name="status" onchange="this.form.submit()" style="width:100px;font-size:11px;padding:3px 5px">{% for s in defect_status %}<option value="{{ s }}" {{ 'selected' if d.status==s }}>{{ s }}</option>{% endfor %}</select>
               </form>
             </td>
             <td class="bug-context">{{ (d.updated_at or '')[5:16] }}

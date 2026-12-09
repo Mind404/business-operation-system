@@ -14,7 +14,7 @@
   <div class="qt-card">
     <div class="qt-table-wrap">
       <table class="qt-table">
-        <thead><tr><th>任务</th><th>产品 / 版本</th><th>软件版本编号</th><th>确认状态</th><th>轮次</th><th>用例</th><th>执行</th><th>通过率</th><th></th></tr></thead>
+        <thead><tr><th>任务</th><th>产品 / 版本</th><th>软件版本编号</th><th>确认状态</th><th>轮次</th><th>用例</th><th>执行</th><th>执行率</th><th></th></tr></thead>
         <tbody>
         {% for x in rows %}
           <tr>
@@ -25,7 +25,7 @@
             <td>{% if x.round %}<div class="qt-small qt-muted">{{ x.round_count }} 轮迭代{% if x.release_round %} · 发布 {{ x.release_round.version_no }}{% endif %}</div><a href="{{ url_for('quality_testing.task_detail', cid=x.camp.id, rid=x.round.id) }}">{{ x.round.name }}</a><div class="qt-small qt-muted">当前 · {{ x.round.status }}</div>{% else %}—{% endif %}</td>
             <td class="num">{{ x.stats.case_total }}</td>
             <td class="num">{{ x.stats.executed }}</td>
-            <td class="num">{{ x.stats.progress }}%</td>
+            <td class="num">{% if x.stats.executed %}{{ x.stats.progress }}%{% else %}<span class="qt-muted">未开始</span>{% endif %}</td>
             <td class="qt-right"><a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.task_detail', cid=x.camp.id) }}">打开任务</a></td>
           </tr>
         {% else %}

@@ -510,7 +510,8 @@ def seed_testing(demand_rows):
         batch_id = insert(t, 'dt_batches', {
             'batch_no': 'BT-2026-1208-%03d' % (len(batch_rows) + 1),
             'name': campaign_name, 'version_no': ver, 'product_code': product,
-            'status': '测试完成' if round_status == '已完成' else '测试中',
+            'status': ('待测试' if confirm_status not in ('已接收', '已完成') else
+                       ('测试完成' if round_status == '已完成' else '测试中')),
             'total': total_cases, 'passed': passed, 'failed': failed, 'blocked': 0,
             'conclusion': conclusion,
             'scope_json': json.dumps([{'no': d['no'], 'title': d['title']} for d in demands], ensure_ascii=False),

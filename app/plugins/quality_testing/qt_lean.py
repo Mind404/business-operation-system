@@ -667,16 +667,37 @@ def task_exec_save(cid):
                         % D.t('qt_executions'), (r['id'], case_id) + values)
     defect = D.one('SELECT * FROM %s WHERE exec_id=?' % D.t('qt_defects'), (exec_id,))
     if result in ('fail', 'blocked'):
-        desc = remark or actual or ('%s 执行未通过' % (case.get('title') or ''))
+        detail = remark or actual
+        desc = ('%s 执行不通过' % (case.get('title') or case.get('code') or '')) + (('：' + detail) if detail else '')
+        effective_bug = bug_no or (defect.get('bug_no') if defect else '')
+        req = D.one('SELECT developer, req_type FROM %s WHERE id=?' % D.t('qt_requirements'),
+                    (int(case.get('requirement_id') or 0),)) or {}
+        assignee = (req.get('developer') or '').strip()
+        dtype = (req.get('req_type') or '功能').strip() or '功能'
         if defect:
-            D.run('UPDATE %s SET description=?, bug_no=?, status=?, updated_at=? WHERE id=?'
-                  % D.t('qt_defects'), (desc, bug_no, '待修复', _now(), defect['id']))
+            D.run('UPDATE %s SET description=?, bug_no=?, status=?, '
+                  'severity=COALESCE(NULLIF(severity,""),"一般"), priority=COALESCE(NULLIF(priority,""),"P2"), '
+                  'defect_type=?, environment=COALESCE(NULLIF(environment,""),?), '
+                  'assignee=COALESCE(NULLIF(assignee,""),?), '
+                  'found_version=COALESCE(NULLIF(found_version,""),?), updated_at=? WHERE id=?'
+                  % D.t('qt_defects'), (desc, effective_bug, '待修复', dtype,
+                  case.get('test_env') or '内场', assignee,
+                  r.get('version_no') or camp.get('target_version') or '', _now(), defect['id']))
+            defect_id = defect['id']
         else:
-            D.run('INSERT INTO %s(campaign_id, round_id, requirement_id, case_id, point_id, bug_no, description, '
-                  'zentao_url, status, exec_id, created_by, created_at, updated_at) '
-                  'VALUES (?,?,?,?,0,?,?,"",?,?,"测试执行",?,?)' % D.t('qt_defects'),
-                  (cid, r['id'], int(case.get('requirement_id') or 0), case_id, bug_no, desc,
-                   '待修复', exec_id, _now(), _now()))
+            defect_id = D.run('INSERT INTO %s(campaign_id, round_id, requirement_id, case_id, point_id, bug_no, description, '
+                  'zentao_url, status, exec_id, severity, priority, defect_type, environment, assignee, found_version, '
+                  'created_by, created_at, updated_at) '
+                  'VALUES (?,?,?,?,0,?,?,"",?,?,?,?,?,?,?,?,"测试执行",?,?)' % D.t('qt_defects'),
+                  (cid, r['id'], int(case.get('requirement_id') or 0), case_id, effective_bug, desc,
+                   '待修复', exec_id, '一般', 'P2', dtype, case.get('test_env') or '内场',
+                   assignee, r.get('version_no') or camp.get('target_version') or '', _now(), _now()))
+        if not effective_bug and defect_id:
+            effective_bug = 'BUG-%s-%03d' % (datetime.now().strftime('%Y-%m%d'), defect_id)
+            D.run('UPDATE %s SET bug_no=? WHERE id=?' % D.t('qt_defects'), (effective_bug, defect_id))
+        if effective_bug:
+            D.run('UPDATE %s SET bug_no=?, updated_at=? WHERE id=?' % D.t('qt_executions'),
+                  (effective_bug, _now(), exec_id))
     elif defect and (defect.get('created_by') or '') == '测试执行':
         D.run('UPDATE %s SET status="已关闭", verified_by=?, verified_at=?, updated_at=? WHERE id=?'
               % D.t('qt_defects'), (D.my_name(), _now(), _now(), defect['id']))
@@ -866,17 +887,28 @@ def task_defect_add(cid):
         e = D.one('SELECT * FROM %s WHERE round_id=? AND case_id=?' % D.t('qt_executions'), (r['id'], case_id))
         exec_id = int(e['id']) if e else 0
     rid = int((r or {}).get('id') or 0)
+    if exec_id:
+        ex = D.one('SELECT id,bug_no FROM %s WHERE exec_id=? ORDER BY id LIMIT 1' % D.t('qt_defects'), (exec_id,))
+        if ex:
+            flash('该用例本轮已有缺陷 %s，请直接编辑那一条' % (ex.get('bug_no') or ('BUG-%04d' % ex['id'])), 'error')
+            return redirect(url_for('quality_testing.task_detail', cid=cid, tab='defects', rid=rid or None))
     found_version = (f.get('found_version') or '').strip() or (r or {}).get('version_no') or camp.get('target_version') or ''
-    D.run('INSERT INTO %s(campaign_id, round_id, requirement_id, case_id, point_id, bug_no, description, '
+    bug_no = (f.get('bug_no') or '').strip()
+    did = D.run('INSERT INTO %s(campaign_id, round_id, requirement_id, case_id, point_id, bug_no, description, '
           'zentao_url, status, exec_id, severity, priority, defect_type, assignee, environment, found_version, '
           'reproduce_steps, expected_result, actual_result, resolution, created_by, created_at, updated_at) '
           'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % D.t('qt_defects'),
-          (cid, rid, req_id, case_id, point_id, (f.get('bug_no') or '').strip(), desc,
+          (cid, rid, req_id, case_id, point_id, bug_no, desc,
            (f.get('zentao_url') or '').strip(), status, exec_id, severity, priority, defect_type,
            (f.get('assignee') or '').strip(), (f.get('environment') or '').strip(), found_version,
            (f.get('reproduce_steps') or '').strip(), (f.get('expected_result') or '').strip(),
            (f.get('actual_result') or '').strip(), (f.get('resolution') or '').strip(),
            D.my_name(), _now(), _now()))
+    if not bug_no and did:
+        bug_no = 'BUG-%s-%03d' % (datetime.now().strftime('%Y-%m%d'), did)
+        D.run('UPDATE %s SET bug_no=? WHERE id=?' % D.t('qt_defects'), (bug_no, did))
+    if exec_id and bug_no:
+        D.run('UPDATE %s SET bug_no=?, updated_at=? WHERE id=?' % D.t('qt_executions'), (bug_no, _now(), exec_id))
     if rid:
         D.sync_round(rid)
     flash('缺陷已登记', 'success')
