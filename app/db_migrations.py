@@ -180,6 +180,7 @@ MIGRATIONS = [
     (18, 'v17.8.7: WBS 任务级版本与版本全链路', None),
     (19, 'v17.8.27: WBS 项目组标签（按【组名】前缀回填，仅展示/筛选）', None),
     (20, 'v17.8.28: 锁定变更审批（方案/测试方案/版本范围的解除申请）', None),
+    (21, 'v17.8.28.5: 用户注册申请与平台管理员审批', None),
 ]
 
 
@@ -342,6 +343,21 @@ def run_migrations():
                 if len(versions) == 1:
                     db.execute('UPDATE wbs_projects SET version_no=?, version_product=? WHERE id=?',
                                (versions[0]['version_no'], versions[0]['version_product'], proj['id']))
+        elif ver == 21:
+            # v17.8.28.5：公开注册只落申请，不直接写 users；平台管理员审批通过后才建账号。
+            db.execute('''CREATE TABLE IF NOT EXISTS user_registrations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL,
+                display_name TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                status TEXT DEFAULT '待审批',
+                reject_reason TEXT DEFAULT '',
+                reviewed_by TEXT DEFAULT '',
+                reviewed_at TEXT DEFAULT '',
+                created_at TEXT DEFAULT (datetime('now','localtime'))
+            )''')
+            db.execute('CREATE INDEX IF NOT EXISTS idx_user_reg_status ON user_registrations(status, id)')
+            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_user_reg_pending ON user_registrations(username) WHERE status='待审批'")
         elif ver == 20:
             # v17.8.28.0：锁定变更审批。所有「已锁定/已冻结」对象要改，先申请、管理员审批。
             # 申请单放平台主库，避免需求工单库和版本库各自维护一套审批口径。

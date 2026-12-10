@@ -573,7 +573,7 @@ def require_login():
     # v17.8.23.0：开放接口走 API Key 或会话自校验，不能把机器调用重定向到登录页
     if request.path.startswith('/api/open/v1/'):
         return None
-    if ep in ('login', 'static', 'healthz') or ep.endswith('.static'):
+    if ep in ('login', 'register', 'static', 'healthz') or ep.endswith('.static'):
         return None
     if 'user_id' not in session:
         return redirect(url_for('login', next=request.path))
@@ -719,6 +719,57 @@ def login():
         if request.args.get('kicked') else None
     return render_template('login.html', next=request.args.get('next', '/'), error=kicked_msg)
 
+@app.route('/register', methods=['GET', 'POST'])
+def register():
+    """公开注册：只提交申请，不直接建账号；系统管理员审批通过后才写入 users。"""
+    if session.get('user_id'):
+        flash('当前已登录，无需重复注册', 'info')
+        return redirect(url_for('index'))
+    form = {'username': '', 'display_name': ''}
+    error = None
+    if request.method == 'POST':
+        username = (request.form.get('username') or '').strip()
+        display_name = (request.form.get('display_name') or '').strip()
+        password = request.form.get('password') or ''
+        form = {'username': username, 'display_name': display_name}
+        if (request.form.get('company') or '').strip():
+            error = '提交失败，请重试'
+        elif not re.match(r'^[A-Za-z0-9._-]{3,32}$', username):
+            error = '登录账号需为 3–32 位字母、数字、点、下划线或短横线'
+        elif not display_name or len(display_name) > 30:
+            error = '姓名必填，且不超过 30 个字'
+        elif len(password) < 6 or len(password) > 64:
+            error = '密码需为 6–64 位'
+        if not error:
+            db = get_db()
+            exists = db.execute('SELECT id FROM users WHERE username=? COLLATE NOCASE',
+                                (username,)).fetchone()
+            pending = db.execute("SELECT id FROM user_registrations "
+                                 "WHERE username=? COLLATE NOCASE AND status='待审批'",
+                                 (username,)).fetchone()
+            if exists:
+                error = '该登录账号已被使用，请换一个；忘记密码请联系系统管理员重置'
+            elif pending:
+                error = '该账号已有注册申请在等待审批，请勿重复提交'
+            else:
+                now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+                try:
+                    db.execute('INSERT INTO user_registrations '
+                               '(username, display_name, password_hash, status, created_at) '
+                               'VALUES (?,?,?,?,?)',
+                               (username, display_name, generate_password_hash(password),
+                                '待审批', now))
+                    db.commit()
+                    log_operation('用户注册', '提交申请',
+                                  f'注册申请 {username}（{display_name}）等待系统管理员审批', username)
+                    flash('注册申请已提交，等待系统管理员审批。审批通过后即可用该账号登录。', 'success')
+                    return redirect(url_for('login'))
+                except sqlite3.IntegrityError:
+                    db.rollback()
+                    error = '该账号已有注册申请在等待审批，请勿重复提交'
+    return render_template('register.html', error=error, form=form)
+
+
 @app.route('/logout')
 def logout():
     username = session.get('username', 'unknown')
@@ -759,7 +810,13 @@ def admin_users():
         return redirect(url_for('index'))
     db = get_db()
     users = db.execute('SELECT * FROM users WHERE COALESCE(deleted,0)=0 ORDER BY id').fetchall()
-    return render_template('user_manage.html', users=users, current_username=session.get('username'))
+    pending_regs = db.execute(
+        "SELECT * FROM user_registrations WHERE status='待审批' ORDER BY id").fetchall()
+    recent_regs = db.execute(
+        "SELECT * FROM user_registrations WHERE status<>'待审批' "
+        "ORDER BY reviewed_at DESC, id DESC LIMIT 10").fetchall()
+    return render_template('user_manage.html', users=users, current_username=session.get('username'),
+                           pending_regs=pending_regs, recent_regs=recent_regs)
 
 @app.route('/admin/users/export')
 def admin_users_export():
@@ -786,6 +843,68 @@ def admin_users_export():
     log_operation('系统', '导出', '导出人员信息 %d 条' % len(rows), session.get('username', ''))
     return send_file(io.BytesIO(data), mimetype='text/csv; charset=utf-8',
                      as_attachment=True, download_name=fname)
+
+
+def _review_registration(rid, result, reason=''):
+    """系统管理员审批注册申请；通过时把申请里的密码哈希直接迁到 users。"""
+    if not _require_admin():
+        flash('无权限审批注册申请', 'error')
+        return redirect(url_for('index'))
+    db = get_db()
+    reg = db.execute('SELECT * FROM user_registrations WHERE id=?', (rid,)).fetchone()
+    if not reg:
+        flash('注册申请不存在或已被处理', 'error')
+        return redirect(url_for('admin_users'))
+    if reg['status'] != '待审批':
+        flash('该注册申请已处理，不能重复审批', 'error')
+        return redirect(url_for('admin_users'))
+    now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    if result == 'approve':
+        exists = db.execute('SELECT id FROM users WHERE username=? COLLATE NOCASE',
+                            (reg['username'],)).fetchone()
+        if exists:
+            db.execute("UPDATE user_registrations SET status='已驳回', reject_reason=?, "
+                       "password_hash='', reviewed_by=?, reviewed_at=? WHERE id=?",
+                       ('登录账号已被占用，未创建账号；如需恢复历史账号请用「创建新用户」', session.get('username'), now, rid))
+            db.commit()
+            flash('账号 %s 已被占用，已自动驳回该申请' % reg['username'], 'error')
+            return redirect(url_for('admin_users'))
+        try:
+            db.execute('INSERT INTO users (username, password, display_name, role, is_active, '
+                       'created_at, department) VALUES (?,?,?,?,1,?,?)',
+                       (reg['username'], reg['password_hash'], reg['display_name'], 'user', now, ''))
+        except sqlite3.IntegrityError:
+            db.rollback()
+            flash('创建账号失败：登录账号已存在', 'error')
+            return redirect(url_for('admin_users'))
+        db.execute("UPDATE user_registrations SET status='已通过', reject_reason='', password_hash='', "
+                   "reviewed_by=?, reviewed_at=? WHERE id=?",
+                   (session.get('username'), now, rid))
+        db.commit()
+        log_operation('用户管理', '注册审批', f'通过注册 {reg["username"]}（{reg["display_name"]}）并创建普通用户',
+                      session.get('username'))
+        flash(f'已通过 {reg["display_name"]}（{reg["username"]}）的注册申请，账号已进入用户管理', 'success')
+        return redirect(url_for('admin_users'))
+    reason = (reason or '').strip()[:100]
+    db.execute("UPDATE user_registrations SET status='已驳回', reject_reason=?, password_hash='', "
+               "reviewed_by=?, reviewed_at=? WHERE id=?",
+               (reason, session.get('username'), now, rid))
+    db.commit()
+    log_operation('用户管理', '注册审批',
+                  f'驳回注册 {reg["username"]}（{reg["display_name"]}）：{reason or "未填写原因"}',
+                  session.get('username'))
+    flash(f'已驳回 {reg["display_name"]}（{reg["username"]}）的注册申请', 'success')
+    return redirect(url_for('admin_users'))
+
+
+@app.route('/admin/users/registrations/<int:rid>/approve', methods=['POST'])
+def admin_registration_approve(rid):
+    return _review_registration(rid, 'approve')
+
+
+@app.route('/admin/users/registrations/<int:rid>/reject', methods=['POST'])
+def admin_registration_reject(rid):
+    return _review_registration(rid, 'reject', request.form.get('reason') or '')
 
 
 @app.route('/admin/users/create', methods=['POST'])

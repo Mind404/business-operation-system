@@ -55,6 +55,13 @@
             transition: all 0.2s;
         }
         .btn-login:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(59,130,246,0.4); }
+        .btn-register {
+            display: block; margin-top: 12px; padding: 10px;
+            border: 1px solid #bfdbfe; border-radius: 8px;
+            color: #1d4ed8; background: #eff6ff;
+            font-size: 14px; font-weight: 500; text-align: center; text-decoration: none;
+        }
+        .btn-register:hover { background: #dbeafe; }
         .error-box {
             background: #fef2f2; border: 1px solid #fecaca;
             color: #991b1b; padding: 12px 16px; border-radius: 8px;
@@ -97,10 +104,7 @@
                 <input type="password" name="password" class="form-control" placeholder="请输入密码" required>
             </div>
             <button type="submit" class="btn-login">登 录</button>
-            <p style="margin:14px 0 0;font-size:12.5px;line-height:1.8;color:#6b7280;text-align:center">
-                账号由管理员分配。忘记密码或需要调整权限，请找系统管理员重置。<br>
-                同一账号只允许一台设备登录；在别处登录后，本设备会自动下线。
-            </p>
+            <a href="{{ url_for('register') }}" class="btn-register">注册账号</a>
         </form>
     </div>
 </body>

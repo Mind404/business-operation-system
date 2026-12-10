@@ -52,6 +52,19 @@ CREATE TABLE IF NOT EXISTS users (
     created_at TEXT DEFAULT (datetime('now','localtime')),
     deleted INTEGER DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS user_registrations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL COLLATE NOCASE,
+    display_name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    status TEXT DEFAULT '待审批',
+    reject_reason TEXT DEFAULT '',
+    reviewed_by TEXT DEFAULT '',
+    reviewed_at TEXT DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_user_reg_status ON user_registrations(status, id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_user_reg_pending ON user_registrations(username) WHERE status='待审批';
 CREATE TABLE IF NOT EXISTS plugin_registry (
     id TEXT PRIMARY KEY, name TEXT, icon TEXT, grp TEXT, core INTEGER DEFAULT 0,
     description TEXT, endpoint TEXT, tables TEXT DEFAULT '[]'

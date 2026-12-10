@@ -810,7 +810,52 @@ def test_v17820_chain_entry():
     c.commit(); c.close()
 
 
+def test_v17828_registration():
+    """v17.8.28.5：自助注册只落申请，系统管理员审批通过后才进入用户表。"""
+    uname = 'reg.check01'
+    C.get('/logout')
+    pg = page('/login', (200,), 'login no footnote')
+    if pg is not None:
+        html = pg.get_data(as_text=True)
+        ok('账号由管理员分配' not in html and '同一账号只允许一台设备登录' not in html
+           and '注册账号' in html, 'login footnote/link state wrong')
+    pg = page('/register', (200,), 'register page')
+    ok(pg is not None and '提交注册申请' in pg.get_data(as_text=True), 'register page missing form')
+    r = post('/register', {'username': uname, 'display_name': '回归注册', 'password': 'abc123'},
+             (302,), 'register submit')
+    reg = one(B, 'SELECT * FROM user_registrations WHERE username=?', (uname,))
+    ok(reg is not None and reg['status'] == '待审批' and reg['password_hash']
+       and one(B, 'SELECT COUNT(*) c FROM users WHERE username=?', (uname,))['c'] == 0,
+       'registration not pending-only: %s' % reg)
+    r = post('/register', {'username': uname.upper(), 'display_name': '重复', 'password': 'abc123'},
+             (200,), 'register duplicate')
+    ok(r is not None and '已有注册申请' in r.get_data(as_text=True), 'duplicate registration not blocked')
+    r = C.post('/login', data={'username': uname, 'password': 'abc123'}, follow_redirects=True)
+    ok('用户名或密码错误' in r.get_data(as_text=True), 'pending registration can login')
+    login()
+    pg = page('/admin/users', (200,), 'admin pending registration')
+    ok(pg is not None and uname in pg.get_data(as_text=True) and '待审批注册' in pg.get_data(as_text=True),
+       'pending registration not shown in user management')
+    post('/admin/users/registrations/%s/approve' % reg['id'], expected=(302,), label='approve registration')
+    usr = one(B, 'SELECT * FROM users WHERE username=?', (uname,))
+    reg2 = one(B, 'SELECT status,password_hash,reviewed_by FROM user_registrations WHERE id=?', (reg['id'],))
+    ok(usr is not None and usr['role'] == 'user' and usr['is_active'] == 1
+       and reg2['status'] == '已通过' and not reg2['password_hash'], 'approval create/clear wrong: %s %s' % (usr, reg2))
+    C.get('/logout')
+    r = C.post('/login', data={'username': uname, 'password': 'abc123'}, follow_redirects=True)
+    ok(r.status_code == 200 and '工作台' in r.get_data(as_text=True), 'approved account cannot login')
+    C.get('/logout')
+    login()
+    c = conn(B)
+    c.execute('DELETE FROM users WHERE username=?', (uname,))
+    c.execute('DELETE FROM user_registrations WHERE username=?', (uname,))
+    c.commit(); c.close()
+
+
 def main():
+    with A.app.app_context():
+        from db_migrations import run_migrations
+        run_migrations()
     login()
     test_counts_and_integrity()
     test_pages()
@@ -822,6 +867,7 @@ def main():
     test_pure_regression_flow()
     test_wbs_consistency()
     test_v17820_chain_entry()
+    test_v17828_registration()
     print('\nCHECKS=%d FAILURES=%d' % (checks, len(failures)))
     if failures:
         for f in failures[:80]:
