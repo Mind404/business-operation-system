@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>V13 数据转换器</title>
+<style>
+:root{--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--bg:#f5f8fc;--card:#fff;--blue:#2563eb;--green:#0e9f6e;--amber:#d97706;--red:#dc2626;--shadow:0 12px 36px rgba(15,23,42,.08)}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(900px 420px at 8% -10%,rgba(37,99,235,.12),transparent 60%),radial-gradient(700px 360px at 96% 0%,rgba(14,159,110,.08),transparent 55%),var(--bg);color:var(--ink);font:14px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}
+.shell{max-width:1080px;margin:0 auto;padding:26px 24px 36px}
+header{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:18px}
+.brand{display:flex;align-items:center;gap:14px}
+.logo{width:50px;height:50px;border-radius:14px;background:linear-gradient(145deg,#1d4ed8,#3b82f6);display:grid;place-items:center;color:#fff;font-weight:800;font-size:18px;letter-spacing:.5px;box-shadow:0 8px 22px rgba(37,99,235,.28)}
+h1{margin:0;font-size:23px;letter-spacing:-.4px}
+.sub{margin:3px 0 0;color:var(--muted);font-size:13px}
+.top-actions{display:flex;align-items:center;gap:10px}
+.pill{display:inline-flex;align-items:center;gap:7px;padding:7px 11px;border:1px solid var(--line);background:#fff;border-radius:999px;color:#475569;font-size:12px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 0 4px rgba(14,159,110,.12)}
+.ghost{border:1px solid var(--line);background:#fff;color:#475569;border-radius:9px;padding:8px 12px;cursor:pointer;font-size:13px}
+.ghost:hover{border-color:#cbd5e1;background:#f8fafc}
+.notice{display:flex;gap:12px;align-items:flex-start;background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;border-radius:13px;padding:13px 16px;margin-bottom:18px;font-size:13px}
+.notice .ico{flex:0 0 auto;width:26px;height:26px;border-radius:8px;background:#dbeafe;display:grid;place-items:center;font-size:15px;font-weight:700}
+.layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(270px,.72fr);gap:18px;align-items:start}
+.card{background:var(--card);border:1px solid rgba(226,232,240,.9);border-radius:16px;box-shadow:var(--shadow)}
+.form-card{padding:22px}
+.card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;margin-bottom:18px}
+.card-head h2{margin:0;font-size:18px}
+.card-head p{margin:4px 0 0;color:var(--muted);font-size:12.5px}
+.tag{font-size:11px;color:#1d4ed8;background:#eff6ff;border:1px solid #bfdbfe;padding:4px 9px;border-radius:999px;white-space:nowrap}
+.field{margin-bottom:17px}
+.label{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.label span:first-child{font-weight:650;font-size:13px}
+.optional{font-size:11px;color:#94a3b8;font-weight:400}
+.hint{margin:6px 0 0;color:#94a3b8;font-size:11.5px}
+.input-row{display:flex;gap:8px}
+.input{width:100%;border:1px solid #cbd5e1;border-radius:10px;padding:10px 12px;font-size:13px;color:var(--ink);background:#fff;outline:none;transition:.15s}
+.input:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(37,99,235,.12)}
+.input::placeholder{color:#a8b3c4}
+.browse{flex:0 0 auto;border:1px solid #cbd5e1;background:#f8fafc;border-radius:10px;padding:0 13px;cursor:pointer;color:#334155;font-size:12.5px;white-space:nowrap}
+.browse:hover{border-color:#93c5fd;background:#eff6ff;color:#1d4ed8}
+.checkline{display:flex;align-items:flex-start;gap:9px;background:#f8fafc;border:1px dashed #dbe3ee;border-radius:10px;padding:10px 12px}
+.checkline input{margin-top:3px}
+.checkline label{font-size:12.5px;color:#475569;cursor:pointer}
+.checkline small{display:block;color:#94a3b8;margin-top:1px}
+.actions{display:flex;gap:10px;align-items:center;margin-top:20px;padding-top:17px;border-top:1px solid #f1f5f9}
+.btn{border:0;border-radius:10px;padding:11px 17px;font-size:13.5px;font-weight:650;cursor:pointer;transition:.15s}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn-primary{background:linear-gradient(135deg,#2563eb,#3b82f6);color:#fff;box-shadow:0 8px 18px rgba(37,99,235,.22)}
+.btn-primary:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 10px 22px rgba(37,99,235,.28)}
+.btn-secondary{background:#fff;border:1px solid #cbd5e1;color:#334155}
+.btn-secondary:hover:not(:disabled){background:#f8fafc}
+.btn-ghost{background:transparent;color:#64748b;padding-left:8px;padding-right:8px}
+.spacer{flex:1}
+.action-note{font-size:11.5px;color:#94a3b8}
+.side{display:grid;gap:14px}
+.scope{padding:18px}
+.scope h3{margin:0 0 10px;font-size:14px}
+.scope ul{margin:0;padding:0;list-style:none;display:grid;gap:9px}
+.scope li{display:flex;gap:9px;align-items:flex-start;font-size:12.5px;color:#475569}
+.badge-yes{flex:0 0 auto;width:18px;height:18px;border-radius:6px;background:#ecfdf5;color:#047857;display:grid;place-items:center;font-size:11px;font-weight:700}
+.scope .no{color:#94a3b8}
+.scope .no .badge-yes{background:#f8fafc;color:#94a3b8}
+.split{height:1px;background:#f1f5f9;margin:14px 0}
+.mini{font-size:11.5px;color:#94a3b8;line-height:1.65}
+.steps{padding:18px}
+.steps h3{margin:0 0 12px;font-size:14px}
+.step{display:flex;gap:10px;margin-bottom:12px}
+.step:last-child{margin-bottom:0}
+.num{flex:0 0 auto;width:20px;height:20px;border-radius:50%;background:#eff6ff;color:#1d4ed8;display:grid;place-items:center;font-size:11px;font-weight:700}
+.step p{margin:0;font-size:12px;color:#64748b}
+.step strong{display:block;color:#334155;font-size:12.5px;font-weight:600}
+.panel{grid-column:1/-1;display:none}
+.panel.show{display:block}
+.panel-card{padding:18px 20px}
+.panel-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:13px}
+.panel-head h3{margin:0;font-size:15px}
+.badge{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:4px 9px;font-size:11.5px;font-weight:600}
+.badge.ok{background:#ecfdf5;color:#047857}
+.badge.warn{background:#fffbeb;color:#b45309}
+.badge.err{background:#fef2f2;color:#b91c1c}
+.badge.run{background:#eff6ff;color:#1d4ed8}
+.summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:13px}
+.metric{border:1px solid #eef2f7;background:#fbfdff;border-radius:11px;padding:11px 12px}
+.metric small{display:block;color:#94a3b8;font-size:11px;margin-bottom:2px}
+.metric b{font-size:20px;letter-spacing:-.5px}
+.metric span{font-size:11px;color:#64748b;margin-left:3px}
+.detail{display:grid;gap:7px;font-size:12.5px;color:#475569}
+.detail-row{display:flex;gap:8px;align-items:flex-start}
+.detail-row .k{flex:0 0 82px;color:#94a3b8}
+.detail-row .v{word-break:break-all}
+.warn-list{margin:12px 0 0;padding:10px 12px;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;color:#92400e;font-size:12px}
+.warn-list ul{margin:5px 0 0;padding-left:17px}
+.error-box{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:10px;padding:11px 13px;font-size:12.5px;white-space:pre-wrap;margin-top:11px}
+.progress{margin-top:14px;display:none}
+.progress.show{display:block}
+.bar{height:8px;background:#eff6ff;border-radius:999px;overflow:hidden;margin:10px 0 8px}
+.bar i{display:block;height:100%;width:42%;background:linear-gradient(90deg,#2563eb,#60a5fa);border-radius:999px;animation:slide 1.4s ease-in-out infinite}
+@keyframes slide{0%{transform:translateX(-65%)}50%{transform:translateX(90%)}100%{transform:translateX(160%)}}
+.progress-text{font-size:12px;color:#64748b;display:flex;justify-content:space-between}
+.result-ok{display:flex;gap:14px;align-items:flex-start}
+.check{width:42px;height:42px;flex:0 0 auto;border-radius:50%;background:#ecfdf5;color:#059669;display:grid;place-items:center;font-size:20px;border:1px solid #a7f3d0}
+.result-ok h4{margin:0;font-size:16px}
+.result-ok p{margin:3px 0 0;color:#64748b;font-size:12.5px}
+.result-actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px}
+.modal-mask{position:fixed;inset:0;background:rgba(15,23,42,.38);backdrop-filter:blur(3px);display:none;align-items:center;justify-content:center;padding:20px;z-index:20}
+.modal-mask.show{display:flex}
+.modal{width:min(490px,100%);background:#fff;border-radius:16px;box-shadow:0 24px 70px rgba(15,23,42,.25);padding:20px}
+.modal h3{margin:0 0 6px;font-size:17px}
+.modal p{margin:0;color:#64748b;font-size:12.5px}
+.modal .target{background:#f8fafc;border:1px solid #e2e8f0;border-radius:9px;padding:9px 10px;margin:12px 0;font-size:12px;word-break:break-all;color:#334155}
+.modal .warn{background:#fffbeb;border:1px solid #fde68a;color:#92400e;border-radius:9px;padding:9px 10px;font-size:12px;margin-bottom:14px}
+.modal-actions{display:flex;justify-content:flex-end;gap:9px}
+footer{margin-top:22px;text-align:center;color:#94a3b8;font-size:11.5px}
+@media(max-width:820px){.layout{grid-template-columns:1fr}.summary{grid-template-columns:repeat(2,1fr)}.top-actions .pill{display:none}.shell{padding:18px 14px 26px}.form-card{padding:18px}}
+</style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <div class="brand">
+      <div class="logo">V13</div>
+      <div><h1>V13 数据转换器</h1><p class="sub">选旧版大目录 → 选新版 app → 自动识别、转换、搬移</p></div>
+    </div>
+    <div class="top-actions">
+      <span class="pill"><i class="dot"></i>本机运行 · 数据不出电脑</span>
+      <button class="ghost" onclick="shutdown()">退出工具</button>
+    </div>
+  </header>
+
+  <div class="notice">
+    <div class="ico">✓</div>
+    <div><b>不用再单独找 business.db 和附件。</b> 直接选旧包<b>最外层大目录</b>，工具自动找旧包 <b>app 文件夹里的 business.db</b> 和旧附件；转换后直接写进<b>新版 app 的 business.db</b>，附件自动放到<b>新版 app 的 wbs 上传目录</b>。原新库自动备份。</div>
+  </div>
+
+  <div class="layout">
+    <section class="card form-card">
+      <div class="card-head">
+        <div><h2>只选两个目录</h2><p>旧版选最外层；新版选 app 文件夹。找库、找附件、搬移都交给工具。</p></div>
+        <span class="tag">全自动识别</span>
+      </div>
+
+      <div class="field">
+        <div class="label"><span>旧版最外层大目录 <em style="color:#dc2626;font-style:normal">*</em></span><span class="optional">里面有 app 文件夹和 business.db</span></div>
+        <div class="input-row">
+          <input id="source_root" class="input" placeholder="例如：D:\业务系统v13.0.0.35" autocomplete="off">
+          <button class="browse" onclick="browse('dir','source_root')">选择大目录</button>
+        </div>
+        <p class="hint">选旧包解压后的最外层文件夹，不要只选 app，也不要选 python 文件夹。工具会自己找旧包 app 里的 business.db。</p>
+      </div>
+
+      <div class="field">
+        <div class="label"><span>新版 app 目录 <em style="color:#dc2626;font-style:normal">*</em></span><span class="optional">里面有 app.py 和 config.py</span></div>
+        <div class="input-row">
+          <input id="target_app" class="input" placeholder="例如：D:\业务系统v17.8.29.3\app" autocomplete="off">
+          <button class="browse" onclick="browse('dir','target_app')">选择新版 app</button>
+        </div>
+        <p class="hint">转换结果直接写到这里：替换 app 里的 business.db，附件放进 app 的 wbs 上传目录。旧库会自动备份。</p>
+      </div>
+
+      <div class="checkline">
+        <input id="allow_missing" type="checkbox">
+        <label for="allow_missing">附件缺失时继续转换
+          <small>只用于旧附件本来就有坏链的情况；报告会列出缺失清单，不静默丢失。</small>
+        </label>
+      </div>
+
+      <div class="actions">
+        <button id="previewBtn" class="btn btn-secondary" onclick="doPreview()">只读检查</button>
+        <button id="convertBtn" class="btn btn-primary" onclick="askConvert()" disabled>开始转换并搬移</button>
+        <span class="spacer"></span>
+        <span id="actionNote" class="action-note">先检查，再转换</span>
+      </div>
+      <div id="formError" class="error-box" style="display:none"></div>
+    </section>
+
+    <aside class="side">
+      <section class="card scope">
+        <h3>工具自动做的事</h3>
+        <ul>
+          <li><span class="badge-yes">1</span><span><b>找旧库</b><br>优先找旧包 app 里的 business.db，避开 backups</span></li>
+          <li><span class="badge-yes">2</span><span><b>找旧附件</b><br>自动扫 app 下的 uploads / wbs_uploads</span></li>
+          <li><span class="badge-yes">3</span><span><b>生成新库</b><br>只写用户、WBS 项目和任务</span></li>
+          <li><span class="badge-yes">4</span><span><b>搬进新 app</b><br>替换 app 里的 business.db，附件落到 app 的 wbs 上传目录</span></li>
+        </ul>
+        <div class="split"></div>
+        <p class="mini">需求工单、版本规划、部门测试、共享表格不迁移。新库基于标准空白模板，不夹带旧系统其它数据。</p>
+      </section>
+      <section class="card steps">
+        <h3>操作顺序</h3>
+        <div class="step"><span class="num">1</span><p><strong>关闭两个系统</strong>包括残留的 python.exe</p></div>
+        <div class="step"><span class="num">2</span><p><strong>选旧版大目录</strong>最外层，不是 app 里</p></div>
+        <div class="step"><span class="num">3</span><p><strong>选新版 app</strong>转换结果直接写进去</p></div>
+        <div class="step"><span class="num">4</span><p><strong>检查 → 转换</strong>完成后启动新系统，用旧账号登录</p></div>
+      </section>
+    </aside>
+
+    <section id="panel" class="panel">
+      <div class="card panel-card">
+        <div class="panel-head"><h3 id="panelTitle">检查结果</h3><span id="panelBadge" class="badge ok">通过</span></div>
+        <div id="summary" class="summary"></div>
+        <div id="details" class="detail"></div>
+        <div id="warnings" class="warn-list" style="display:none"></div>
+        <div id="panelError" class="error-box" style="display:none"></div>
+        <div id="progress" class="progress">
+          <div class="bar"><i></i></div>
+          <div class="progress-text"><span id="progressStage">正在读取旧库…</span><span id="progressTime">0 秒</span></div>
+        </div>
+        <div id="resultActions" class="result-actions" style="display:none">
+          <button class="btn btn-secondary" onclick="openFolder()">打开新版 app 目录</button>
+          <button class="btn btn-ghost" onclick="resetAll()">再转一个</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <footer>V13 数据转换器 · 图形版 1.2 · 只在本机 127.0.0.1 运行，不上传任何文件</footer>
+</div>
+
+<div id="modal" class="modal-mask">
+  <div class="modal">
+    <h3>确认转换并搬移到新版 app？</h3>
+    <p>工具会复制标准空白库，写入旧库的用户和 WBS，然后直接替换新版 app 的 business.db。已有同名库会先自动备份。</p>
+    <div id="modalTarget" class="target"></div>
+    <div class="warn">请确认旧系统和新系统都已关闭，特别是残留的 python.exe。转换期间不要打开新系统，否则 business.db 会被占用。</div>
+    <div class="modal-actions">
+      <button class="btn btn-secondary" onclick="closeModal()">再想想</button>
+      <button id="confirmBtn" class="btn btn-primary" onclick="startConvert()">确认转换并搬移</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const TOKEN='{{TOKEN}}';
+let previewData=null,lastPayload='',currentJob='',timer=null,resultJob='';
+function $(id){return document.getElementById(id)}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function payload(){return {source_root:$('source_root').value.trim(),target_app:$('target_app').value.trim(),allow_missing:$('allow_missing').checked}}
+async function api(path,data){
+  const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Token':TOKEN},body:JSON.stringify(data||{})});
+  let j;try{j=await r.json()}catch(e){throw new Error('工具返回异常，请重新启动')}
+  if(!j.ok)throw new Error(j.error||'操作失败');return j
+}
+function showError(msg){$('formError').style.display='block';$('formError').textContent=msg}
+function clearError(){$('formError').style.display='none';$('formError').textContent=''}
+function invalidate(){previewData=null;lastPayload='';$('convertBtn').disabled=true;$('panel').classList.remove('show');$('actionNote').textContent='路径已变更，请重新检查'}
+['source_root','target_app','allow_missing'].forEach(id=>{const el=$(id);el.addEventListener('input',invalidate);el.addEventListener('change',invalidate)});
+async function browse(kind,id){
+  clearError();
+  try{const j=await api('/api/browse',{kind,purpose:id});if(!j.cancelled&&j.path)$(id).value=j.path}catch(e){showError(e.message)}
+}
+function metric(label,value,unit){return '<div class="metric"><small>'+label+'</small><b>'+esc(value==null?'-':value)+'</b><span>'+(unit||'')+'</span></div>'}
+function pathList(list){return (list&&list.length)?list.map(esc).join('<br>'):'<span style="color:#b45309">未找到</span>'}
+async function doPreview(){
+  clearError();$('previewBtn').disabled=true;$('previewBtn').textContent='检查中…';
+  try{
+    const j=await api('/api/preview',payload());previewData=j.preview;lastPayload=JSON.stringify(payload());
+    const c=previewData.source_counts||{},roots=previewData.attachment_roots||[],refCount=previewData.attachment_ref_count||0;
+    $('panel').classList.add('show');$('panelTitle').textContent='只读检查通过';
+    $('panelBadge').className='badge ok';$('panelBadge').textContent='可以转换';
+    $('summary').innerHTML=metric('用户账号',c.users,'人')+metric('WBS 项目',c.wbs_projects,'个')+metric('WBS 任务',c.wbs_tasks,'条')+metric('源库完整性',previewData.source_integrity_check||'-','');
+    $('details').innerHTML=
+      '<div class="detail-row"><span class="k">自动找到旧库</span><span class="v">'+esc(previewData.source_db)+'</span></div>'+
+      '<div class="detail-row"><span class="k">自动找附件</span><span class="v">'+pathList(roots)+(refCount?'（旧库 '+refCount+' 个附件引用）':'（旧库没有附件引用）')+'</span></div>'+
+      '<div class="detail-row"><span class="k">新版 app</span><span class="v">'+esc(previewData.target_app)+(previewData.target_version?'（v'+esc(previewData.target_version)+'）':'')+'</span></div>'+
+      '<div class="detail-row"><span class="k">将写入</span><span class="v">'+esc(previewData.target_db)+'<br>'+esc(previewData.target_attachments)+'</span></div>';
+    $('warnings').style.display='none';$('warnings').innerHTML='';$('panelError').style.display='none';$('progress').classList.remove('show');$('resultActions').style.display='none';
+    const blocked=refCount>0&&roots.length===0&&!$('allow_missing').checked;
+    $('convertBtn').disabled=blocked;
+    if(blocked){
+      $('panelBadge').className='badge warn';$('panelBadge').textContent='需要补附件';$('actionNote').textContent='旧库有附件引用，但没找到旧附件目录';
+      $('warnings').style.display='block';$('warnings').innerHTML='<b>提示：</b>旧库里有 '+refCount+' 个附件引用，但旧版大目录里没找到 uploads。请确认旧包完整；如果旧附件本来就有坏链，勾选“附件缺失时继续转换”后再检查。';
+    }else if(refCount>0&&roots.length===0){
+      $('panelBadge').className='badge warn';$('panelBadge').textContent='将跳过附件';$('actionNote').textContent='已允许缺失，继续转换';
+      $('warnings').style.display='block';$('warnings').innerHTML='<b>注意：</b>旧库里有 '+refCount+' 个附件引用，但没找到附件目录；你已勾选允许缺失，转换会继续，但附件不会复制，报告会列出缺失清单。';
+    }else{$('actionNote').textContent='检查通过，可以转换并搬移'}
+  }catch(e){
+    $('panel').classList.add('show');$('panelTitle').textContent='检查未通过';$('panelBadge').className='badge err';$('panelBadge').textContent='需要处理';$('summary').innerHTML='';$('details').innerHTML='';$('warnings').style.display='none';$('panelError').style.display='block';$('panelError').textContent=e.message;$('convertBtn').disabled=true;
+  }finally{$('previewBtn').disabled=false;$('previewBtn').textContent='只读检查'}
+}
+function askConvert(){
+  clearError();
+  if(!previewData||JSON.stringify(payload())!==lastPayload){showError('路径已变更，请先重新做只读检查。');return}
+  $('modalTarget').innerHTML='<b>旧库：</b>'+esc(previewData.source_db)+'<br><b>新版 app：</b>'+esc(previewData.target_app)+'<br><b>将替换：</b>business.db（自动备份）<br><b>附件：</b>'+esc(previewData.target_attachments);
+  $('modal').classList.add('show');
+}
+function closeModal(){$('modal').classList.remove('show')}
+async function startConvert(){
+  closeModal();clearError();$('convertBtn').disabled=true;$('previewBtn').disabled=true;
+  $('panel').classList.add('show');$('panelTitle').textContent='正在转换并搬移';$('panelBadge').className='badge run';$('panelBadge').textContent='请勿关闭';
+  $('summary').innerHTML='';$('details').innerHTML='';$('warnings').style.display='none';$('panelError').style.display='none';$('resultActions').style.display='none';$('progress').classList.add('show');$('progressTime').textContent='0 秒';
+  try{
+    const j=await api('/api/convert',payload());currentJob=j.job_id;let sec=0;
+    timer=setInterval(async()=>{
+      sec++;$('progressTime').textContent=sec+' 秒';
+      $('progressStage').textContent=sec<5?'正在读取旧库并检查完整性…':sec<12?'正在复制标准空白库…':sec<20?'正在导入用户与 WBS…':'正在复制附件并替换新版 business.db…';
+      try{
+        const st=await(await fetch('/api/job?id='+encodeURIComponent(currentJob),{headers:{'X-Token':TOKEN}})).json();
+        if(st.status==='success'){clearInterval(timer);showSuccess(st.result)}
+        else if(st.status==='failed'){clearInterval(timer);showFailure(st.error)}
+      }catch(e){}
+    },1000);
+  }catch(e){showFailure(e.message)}
+}
+function showFailure(msg){
+  $('panelTitle').textContent='转换失败';$('panelBadge').className='badge err';$('panelBadge').textContent='未完成';$('progress').classList.remove('show');$('panelError').style.display='block';$('panelError').textContent=msg;$('convertBtn').disabled=false;$('previewBtn').disabled=false;$('actionNote').textContent='可修正后重试';
+}
+function showSuccess(r){
+  resultJob=currentJob;$('panelTitle').textContent='转换并搬移完成';$('panelBadge').className='badge ok';$('panelBadge').textContent='成功';$('progress').classList.remove('show');$('panelError').style.display='none';
+  const c=r.counts||{};
+  $('summary').innerHTML=metric('已导入用户',c.users,'人')+metric('已导入项目',c.wbs_projects,'个')+metric('已导入任务',c.wbs_tasks,'条')+metric('已复制附件',c.attachments_copied||0,'个');
+  $('details').innerHTML=
+    '<div class="result-ok"><div class="check">✓</div><div><h4>新库已直接写进新版 app</h4><p>用时 '+esc(r.elapsed)+' 秒。现在启动新系统，用旧账号登录，检查用户管理和计划管理即可。</p></div></div>'+
+    '<div class="detail" style="margin-top:12px">'+
+    '<div class="detail-row"><span class="k">新版 app</span><span class="v">'+esc(r.target_app)+(r.target_version?'（v'+esc(r.target_version)+'）':'')+'</span></div>'+
+    '<div class="detail-row"><span class="k">已替换库</span><span class="v">'+esc(r.target_db)+'</span></div>'+
+    '<div class="detail-row"><span class="k">附件目录</span><span class="v">'+esc(r.target_attachments)+'</span></div>'+
+    (r.backup?'<div class="detail-row"><span class="k">旧新库备份</span><span class="v">'+esc(r.backup)+'</span></div>':'')+
+    (r.attachments_backup?'<div class="detail-row"><span class="k">旧附件备份</span><span class="v">'+esc(r.attachments_backup)+'</span></div>':'')+
+    (r.report_path?'<div class="detail-row"><span class="k">迁移报告</span><span class="v">'+esc(r.report_path)+'</span></div>':'')+
+    (r.sha256?'<div class="detail-row"><span class="k">新库 SHA</span><span class="v">'+esc(r.sha256)+'</span></div>':'')+
+    '</div>';
+  const ws=r.warnings||[];
+  if(ws.length){$('warnings').style.display='block';$('warnings').innerHTML='<b>注意（'+ws.length+' 条）：</b><ul>'+ws.slice(0,8).map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>'}else{$('warnings').style.display='none';$('warnings').innerHTML=''}
+  $('resultActions').style.display='flex';$('actionNote').textContent='转换完成，可直接启动新系统';$('convertBtn').disabled=true;$('previewBtn').disabled=false;
+}
+async function openFolder(){if(!resultJob)return;try{await api('/api/open-folder',{job_id:resultJob})}catch(e){showFailure(e.message)}}
+function resetAll(){previewData=null;lastPayload='';currentJob='';resultJob='';clearInterval(timer);$('panel').classList.remove('show');$('progress').classList.remove('show');$('resultActions').style.display='none';$('convertBtn').disabled=true;$('previewBtn').disabled=false;$('actionNote').textContent='先检查，再转换';window.scrollTo({top:0,behavior:'smooth'})}
+async function shutdown(){try{await api('/api/shutdown',{})}catch(e){}window.close()}
+if(!TOKEN){showError('页面会话参数丢失，请关闭本页后重新双击“启动V13转换器.bat”。')}
+</script>
+</body>
+</html>

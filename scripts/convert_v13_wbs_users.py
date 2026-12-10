@@ -23,6 +23,12 @@
 
 也可以只预览：
   python scripts/convert_v13_wbs_users.py --source 旧.db --dry-run
+
+独立图形工具不再要求选择新系统 app 目录，改用随工具附带的空白库模板：
+  python converter/convert_v13_wbs_users.py ^
+      --source 旧.db --target 输出\\business.db ^
+      --template-db template/business_template.db ^
+      --target-attachments 输出\\plugins\\wbs\\uploads
 """
 import argparse
 import hashlib
@@ -111,6 +117,27 @@ def candidate_attachment_roots(source_db):
         os.path.join(os.path.dirname(base), 'plugins', 'wbs', 'uploads'),
     ]
     return [p for p in names if os.path.isdir(p)]
+
+
+def validate_template_db(path):
+    """校验随工具附带的空白模板：结构齐全，且用户/WBS 三张表为空。"""
+    con = sqlite3.connect(path)
+    try:
+        con.execute('PRAGMA query_only = ON')
+        required = {'users', 'wbs_projects', 'wbs_tasks'}
+        have = {r[0] for r in con.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")}
+        missing = required - have
+        if missing:
+            raise RuntimeError('空白库模板缺少表：%s' % ', '.join(sorted(missing)))
+        integrity = con.execute('PRAGMA integrity_check').fetchone()[0]
+        if integrity != 'ok':
+            raise RuntimeError('空白库模板完整性校验失败：%s' % integrity)
+        for table in ('users', 'wbs_projects', 'wbs_tasks'):
+            if con.execute('SELECT COUNT(*) FROM %s' % qident(table)).fetchone()[0]:
+                raise RuntimeError('空白库模板不是空的：%s 表有数据' % table)
+    finally:
+        con.close()
 
 
 def build_blank_db(target, app_version='unknown'):
@@ -489,9 +516,30 @@ def main():
                     help='输出附件根目录，默认与目标库同级的 wbs_uploads')
     ap.add_argument('--allow-missing-attachments', action='store_true',
                     help='附件缺失时继续，保留空引用并写报告')
+    ap.add_argument('--app-dir', default='',
+                    help='新系统 app 目录；用于按当前系统代码现场建空白库')
+    ap.add_argument('--template-db', default='',
+                    help='空白库模板；独立图形工具使用，复制模板后只写入用户与 WBS')
     ap.add_argument('--force', action='store_true', help='目标已存在时覆盖（先备份）')
     ap.add_argument('--dry-run', action='store_true', help='只检查旧库并生成报告，不写目标')
     args = ap.parse_args()
+
+    global APP_DIR
+    if args.app_dir:
+        APP_DIR = os.path.abspath(args.app_dir)
+        if not os.path.isfile(os.path.join(APP_DIR, 'app.py')):
+            raise SystemExit('--app-dir 不是新系统 app 目录：%s' % APP_DIR)
+
+    template_db = os.path.abspath(args.template_db) if args.template_db else ''
+    if template_db:
+        if not os.path.isfile(template_db):
+            raise SystemExit('空白库模板不存在：%s' % template_db)
+        try:
+            validate_template_db(template_db)
+        except Exception as e:
+            raise SystemExit(str(e))
+    if not args.dry_run and not template_db and not args.app_dir:
+        raise SystemExit('转换需要 --template-db 空白模板，或 --app-dir 新系统目录')
 
     source = os.path.abspath(args.source)
     target = os.path.abspath(args.target)
@@ -503,6 +551,7 @@ def main():
     report = {
         'source_db': source,
         'target_db': target,
+        'template_db': template_db,
         'started_at': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
         'counts': {},
         'warnings': [],
@@ -544,7 +593,10 @@ def main():
             backup_path = target + '.before_convert_%s.bak' % stamp
             shutil.copy2(target, backup_path)
             report['target_backup'] = backup_path
-        build_blank_db(tmp_db)
+        if template_db:
+            shutil.copy2(template_db, tmp_db)
+        else:
+            build_blank_db(tmp_db)
         if os.path.isdir(tmp_attach):
             shutil.rmtree(tmp_attach)
         os.makedirs(tmp_attach, exist_ok=True)
