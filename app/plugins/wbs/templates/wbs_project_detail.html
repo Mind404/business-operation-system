@@ -134,7 +134,7 @@
 <div style="padding:12px 16px;margin:8px 0;background:#f6f8ff;border:1px solid #c7d2fe;border-radius:6px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
     <span style="font-size:16px;">ℹ️</span>
     <span style="font-size:13px;color:#3730a3;line-height:1.7;">
-        检测到 WBS 编号不规范或跳号：
+        检测到 WBS 编号或父子关系需要整理：
         {% for g in code_gaps[:3] %}<b>{{ g.label }}</b>{% if not loop.last %}、{% endif %}{% endfor %}{% if code_gaps|length > 3 %} 等 {{ code_gaps|length }} 处{% endif %}。
         编号会影响页面缩进和阅读顺序，任务内容不受影响。
     </span>
@@ -205,9 +205,9 @@
 <table id="wbsTable" style="width:100%;min-width:1560px;border-collapse:collapse;font-size:13.8px;background:#fff;border:1px solid #dce6f3;table-layout:fixed;">
     <thead>
         <tr style="background:#f7faff;color:#33455f;">
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:60px;">WBS</th>
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:160px;">阶段/任务</th>
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:110px;">版本</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:110px;">WBS</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:180px;">阶段/任务</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:100px;">版本</th>
             <th style="padding:9px 6px;border:1px solid #d0d7e5;min-width:120px;">工作内容</th>
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:80px;">负责人</th>
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:100px;">协作/支撑</th>
@@ -217,28 +217,31 @@
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:80px;">状态</th>
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:150px;">进度</th>
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:60px;">进展</th>
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:130px;">产出物</th>
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:180px;">备注</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:110px;">产出物</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:150px;">备注</th>
             {% if current_role in ('admin','platform_admin') %}<th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:50px;">操作</th>{% endif %}
         </tr>
     </thead>
     <tbody>
     {% for t in tasks %}
         {% set is_phase = t.has_kids %}
-        {% set depth = (t.wbs_code or '').split('.')|length - 1 %}
-        {% set pad = depth * 18 %}
+        {% set depth = 0 if t.orphan else (t.depth if t.depth is defined else ((t.wbs_code or '').split('.')|length - 1)) %}
+        {% set pad = (depth if depth < 5 else 5) * 12 %}
         <tr data-tid="{{ t.id }}" data-code="{{ t.wbs_code or '' }}" data-status="{{ t.status or '' }}"
             class="{% if is_phase %}phase-row{% else %}task-row{% endif %}"
             style="{% if is_phase %}background:#d6e4f5;font-weight:600;{% else %}background:#fff;{% endif %}">
-            <td style="padding:7px 6px;border:1px solid #d0d7e5;text-align:center;">
+            <td data-pl="{{ pad + 8 }}" style="padding:7px 6px 7px {{ pad + 8 }}px;border:1px solid #d0d7e5;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
                 {% if current_role in ('admin','platform_admin') %}
                 <span class="cell" data-field="wbs_code" data-tid="{{ t.id }}">{{ t.wbs_code }}</span>
                 {% else %}{{ t.wbs_code }}{% endif %}
             </td>
-            <td style="padding:7px 6px;border:1px solid #d0d7e5;padding-left:{{ pad + 6 }}px;">
+            <td style="padding:7px 6px;border:1px solid #d0d7e5;">
                 {% if current_role in ('admin','platform_admin') %}
                 <span class="cell" data-field="name" data-tid="{{ t.id }}">{{ t.name }}</span>
                 {% else %}{{ t.name }}{% endif %}
+                {% if t.orphan %}
+                <span title="编号带父级前缀，但对应父任务不存在，当前挂在根级" style="margin-left:5px;font-size:10.5px;color:#b45309;background:#fff7e6;border:1px solid #fcd9a0;border-radius:4px;padding:0 4px;">父任务缺失</span>
+                {% endif %}
                 {% if t.task_type or t.version_no_display or t.demand_no %}
                 <div style="margin-top:3px;font-size:11px;color:#64748b;">
                   {% if t.task_type %}<span style="background:#eef2ff;color:#3730a3;padding:1px 6px;border-radius:4px;">{{ t.task_type }}</span>{% endif %}
@@ -1052,7 +1055,8 @@ document.querySelectorAll('.status-select').forEach(sel => {
                     if (res.linked.status) { sel.value = res.linked.status; sel.dataset.prev = res.linked.status; sel.style.background = res.linked.status==='已完成'?'#d4edda':res.linked.status==='进行中'?'#cce5ff':res.linked.status==='阻塞'?'#f8d7da':'#fff'; }
                     if (res.linked.progress !== undefined) wbsSetRow(sel.dataset.tid, null, res.linked.progress);
                 }
-                if (res.parent) wbsSetRow(res.parent.id, res.parent.status, res.parent.progress);
+                if (res.ancestors) { res.ancestors.forEach(a => wbsSetRow(a.id, a.status, a.progress)); }
+                else if (res.parent) wbsSetRow(res.parent.id, res.parent.status, res.parent.progress);
                 if (window.wbsRefreshStatus) window.wbsRefreshStatus();
             } else {
                 alert(res.msg || '保存失败');
@@ -1079,7 +1083,8 @@ document.querySelectorAll('.prog-range').forEach(r => {
             // v13.0.0.29：进度到 100 会自动转已完成；0-100 之间会把未开始转进行中；父任务同步上卷
             if (d.linked && d.linked.status) wbsSetRow(r.dataset.tid, d.linked.status, null);
             if (d.linked && d.linked.progress !== undefined) wbsSetRow(r.dataset.tid, null, d.linked.progress);
-            if (d.parent) wbsSetRow(d.parent.id, d.parent.status, d.parent.progress);
+            if (d.ancestors) { d.ancestors.forEach(a => wbsSetRow(a.id, a.status, a.progress)); }
+            else if (d.parent) wbsSetRow(d.parent.id, d.parent.status, d.parent.progress);
             if (window.wbsRefreshStatus) window.wbsRefreshStatus();
         });
     });
@@ -1290,7 +1295,14 @@ function setZoom(z) {
     // 单元格内边距：滚动档等比放大；页内档保持基准（避免内容最小宽度撑破容器产生横滚）
     tbl.querySelectorAll('th, td').forEach(function(c){
         var tag = c.tagName === 'TH' ? 9 : 7;
-        c.style.padding = scroll ? ((tag * z) + 'px ' + (6 * z) + 'px') : (tag + 'px 6px');
+        // v17.8.25.0：编号列的层级缩进写在 data-pl 上，缩放时按倍数还原，不能被统一内边距抹掉
+        var pl = c.getAttribute('data-pl');
+        if (pl) {
+            var lv = Math.round(parseFloat(pl) * z);
+            c.style.padding = (tag * z) + 'px ' + (6 * z) + 'px ' + (tag * z) + 'px ' + lv + 'px';
+        } else {
+            c.style.padding = scroll ? ((tag * z) + 'px ' + (6 * z) + 'px') : (tag + 'px 6px');
+        }
     });
     // 进度条：滚动模式等比放大；页内模式保持基准，避免挤破列宽
     tbl.querySelectorAll('.prog-range').forEach(function(r){

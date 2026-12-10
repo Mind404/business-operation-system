@@ -367,6 +367,13 @@ def run_migrations():
         _set_version(db, ver, note)
     # v12.5.11：无条件清洗存量日期格式
     _clean_wbs_date_format(db)
+    # v17.8.25.0：父任务日期是否由子任务自动推导（1=系统写的，0=人工填的）。
+    # 换父 / 删任务时，只有自动推导出来的父任务窗口才允许收窄；
+    # 人工填的窗口一律只扩不收，避免系统悄悄改掉用户排好的阶段时间。
+    try:
+        db.execute("ALTER TABLE wbs_tasks ADD COLUMN dates_auto INTEGER DEFAULT 0")
+    except sqlite3.OperationalError:
+        pass
     db.commit()
 
 

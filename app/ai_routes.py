@@ -585,16 +585,23 @@ def _search_wbs_rows(db, words, max_rows_proj=6, max_rows_task=12):
             stat_blocks = []
             for pid in pids[:2]:
                 prow = db.execute('SELECT name FROM wbs_projects WHERE id=?', (pid,)).fetchone()
-                pcnt = db.execute('SELECT COUNT(*) c FROM wbs_tasks WHERE project_id=?', (pid,)).fetchone()['c']
-                dist = db.execute('SELECT status, COUNT(*) n FROM wbs_tasks WHERE project_id=? '
-                                  'GROUP BY status ORDER BY n DESC', (pid,)).fetchall()
-                avgp = db.execute('SELECT AVG(progress) p FROM wbs_tasks WHERE project_id=?', (pid,)).fetchone()['p']
-                blk_n = db.execute("SELECT COUNT(*) c FROM wbs_tasks WHERE project_id=? AND status='阻塞'",
-                                   (pid,)).fetchone()['c']
-                blk = db.execute("SELECT name, plan_end, owner FROM wbs_tasks WHERE project_id=? AND status='阻塞' "
-                                 "ORDER BY plan_end LIMIT 10", (pid,)).fetchall()
-                line = '项目「%s」(#%s)：任务 %d 条；状态 %s；平均进度 %.1f%%；阻塞 %d 个' % (
+                # v17.8.25.0：三层以上时父任务与子任务都算一遍会重复计数，
+                # 这里统计口径统一到「叶子任务」（下面不再挂子任务），父任务单独报个数。
+                _leaf = ' AND NOT EXISTS (SELECT 1 FROM wbs_tasks c WHERE c.parent_id=t.id)'
+                pcnt = db.execute('SELECT COUNT(*) c FROM wbs_tasks t WHERE project_id=?'
+                                  + _leaf, (pid,)).fetchone()['c']
+                all_n = db.execute('SELECT COUNT(*) c FROM wbs_tasks WHERE project_id=?', (pid,)).fetchone()['c']
+                dist = db.execute('SELECT status, COUNT(*) n FROM wbs_tasks t WHERE project_id=?'
+                                  + _leaf + ' GROUP BY status ORDER BY n DESC', (pid,)).fetchall()
+                avgp = db.execute('SELECT AVG(progress) p FROM wbs_tasks t WHERE project_id=?'
+                                  + _leaf, (pid,)).fetchone()['p']
+                blk_n = db.execute("SELECT COUNT(*) c FROM wbs_tasks t WHERE project_id=? AND status='阻塞'"
+                                   + _leaf, (pid,)).fetchone()['c']
+                blk = db.execute("SELECT name, plan_end, owner FROM wbs_tasks t WHERE project_id=? AND status='阻塞'"
+                                 + _leaf + " ORDER BY plan_end LIMIT 10", (pid,)).fetchall()
+                line = '项目「%s」(#%s)：任务 %d 条%s；状态 %s；平均进度 %.1f%%；阻塞 %d 个' % (
                     (prow['name'] if prow else ''), pid, pcnt,
+                    (('（另有 %d 条父任务/阶段行，状态由子任务汇总）' % (all_n - pcnt)) if all_n > pcnt else ''),
                     '，'.join('%s=%d' % (x['status'] or '（空）', x['n']) for x in dist),
                     (avgp or 0), blk_n)
                 if blk:
@@ -1159,7 +1166,8 @@ def _overdue_report(brief=False):
             SELECT t.name AS task, t.plan_end, t.status, t.owner,
                    p.name AS project
             FROM wbs_tasks t LEFT JOIN wbs_projects p ON t.project_id = p.id
-            WHERE t.plan_end IS NOT NULL AND t.plan_end != '' AND (t.parent_id > 0 OR t.parent_id IS NULL)
+            WHERE t.plan_end IS NOT NULL AND t.plan_end != ''
+              AND NOT EXISTS (SELECT 1 FROM wbs_tasks c WHERE c.parent_id = t.id)
               AND t.approval_status = '已通过'
             ORDER BY t.plan_end
         ''').fetchall()

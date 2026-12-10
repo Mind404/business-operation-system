@@ -223,7 +223,7 @@ def meta():
         'defects': ['number', 'description', 'severity', 'status', 'assignee_name', 'campaign', 'version'],
         'versions': ['version', 'product', 'status', 'freeze_date', 'release_date', 'release_review_status', 'demand_count'],
         'wbs_projects': ['id', 'name', 'product', 'version', 'status', 'approval_status', 'owner_name'],
-        'wbs_tasks': ['project', 'code', 'name', 'status', 'progress', 'owner_name', 'plan_start', 'plan_end'],
+        'wbs_tasks': ['project', 'code', 'name', 'parent_code', 'depth', 'status', 'progress', 'owner_name', 'plan_start', 'plan_end'],
         'sheets': ['id', 'name', 'description', 'updated_at', 'content_url'],
     }
     data = {'version': _app_version(),
@@ -544,8 +544,9 @@ def wbs_tasks():
     pid = request.args.get('project', type=int)
     status = (request.args.get('status') or '').strip()
     owner = (request.args.get('owner') or '').strip()
-    sql = ('SELECT t.*, p.name AS project_name FROM wbs_tasks t '
-           'LEFT JOIN wbs_projects p ON p.id=t.project_id WHERE 1=1')
+    sql = ('SELECT t.*, p.name AS project_name, pt.wbs_code AS parent_code FROM wbs_tasks t '
+           'LEFT JOIN wbs_projects p ON p.id=t.project_id '
+           'LEFT JOIN wbs_tasks pt ON pt.id=t.parent_id WHERE 1=1')
     args = []
     if pid:
         sql += ' AND t.project_id=?'
@@ -565,6 +566,10 @@ def wbs_tasks():
     users = _users()
     items = [{'id': r['id'], 'project_id': _value(r, 'project_id'), 'project': _value(r, 'project_name'),
               'code': _value(r, 'wbs_code'), 'name': _value(r, 'name'),
+              # v17.8.25.0：给 AI 分析补上层级信息，便于还原三层以上的父子结构
+              'parent_code': _value(r, 'parent_code') or '',
+              'depth': (str(_value(r, 'wbs_code') or '').count('.')),
+              'parent_id': _value(r, 'parent_id') or 0,
               'status': _value(r, 'status'), 'progress': _value(r, 'progress'),
               'owner_name': _disp(_value(r, 'owner'), users),
               'collaborators_name': _disp(_value(r, 'collaborators'), users),

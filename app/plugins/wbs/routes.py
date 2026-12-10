@@ -587,10 +587,16 @@ def wbs_projects():
     today = date.today().isoformat()
     soon3 = (date.today() + timedelta(days=3)).isoformat()
     soon7 = (date.today() + timedelta(days=7)).isoformat()
-    # 口径与预警看板统一：只统计任务级(parent_id>0或NULL)审批已通过的任务，待审批/已驳回不纳入
-    overdue = db.execute("SELECT COUNT(*) FROM wbs_tasks WHERE plan_end IS NOT NULL AND plan_end!='' AND plan_end<? AND status NOT IN ('已完成','已取消') AND (parent_id>0 OR parent_id IS NULL) AND approval_status='已通过'", (today,)).fetchone()[0]
-    due3 = db.execute("SELECT COUNT(*) FROM wbs_tasks WHERE plan_end>=? AND plan_end<=? AND status NOT IN ('已完成','已取消') AND (parent_id>0 OR parent_id IS NULL) AND approval_status='已通过'", (today, soon3)).fetchone()[0]
-    due7 = db.execute("SELECT COUNT(*) FROM wbs_tasks WHERE plan_end>? AND plan_end<=? AND status NOT IN ('已完成','已取消') AND (parent_id>0 OR parent_id IS NULL) AND approval_status='已通过'", (soon3, soon7)).fetchone()[0]
+    # 口径与预警看板统一：只统计「叶子任务」（下面不再挂子任务），待审批/已驳回不纳入。
+    # v17.8.25.0：原口径用 parent_id>0 当任务级，三层以上时二层父任务也被算成任务，
+    # 逾期数会把父任务和它的子任务各算一遍，这里改成「没有子任务」才是任务。
+    _leaf = ' AND NOT EXISTS (SELECT 1 FROM wbs_tasks c WHERE c.parent_id=t.id)'
+    overdue = db.execute("SELECT COUNT(*) FROM wbs_tasks t WHERE t.plan_end IS NOT NULL AND t.plan_end!='' AND t.plan_end<? AND t.status NOT IN ('已完成','已取消') AND t.approval_status='已通过'"
+                         + _leaf, (today,)).fetchone()[0]
+    due3 = db.execute("SELECT COUNT(*) FROM wbs_tasks t WHERE t.plan_end>=? AND t.plan_end<=? AND t.status NOT IN ('已完成','已取消') AND t.approval_status='已通过'"
+                      + _leaf, (today, soon3)).fetchone()[0]
+    due7 = db.execute("SELECT COUNT(*) FROM wbs_tasks t WHERE t.plan_end>? AND t.plan_end<=? AND t.status NOT IN ('已完成','已取消') AND t.approval_status='已通过'"
+                      + _leaf, (soon3, soon7)).fetchone()[0]
     return render_template('wbs_projects.html', rows=rows, overdue=overdue, due3=due3, due7=due7, today=today)
 
 
@@ -606,19 +612,22 @@ def wbs_alerts():
     # 逾期（只统计任务级审批通过的任务，待审批/已驳回的不纳入预警）
     overdue = [_with_owner_disp(r) for r in db.execute('''SELECT t.*, p.name as project_name, p.id as project_id FROM wbs_tasks t
         JOIN wbs_projects p ON t.project_id=p.id
-        WHERE t.plan_end!='' AND t.plan_end<? AND t.status NOT IN ('已完成','已取消') AND (t.parent_id>0 OR t.parent_id IS NULL)
+        WHERE t.plan_end!='' AND t.plan_end<? AND t.status NOT IN ('已完成','已取消')
+          AND NOT EXISTS (SELECT 1 FROM wbs_tasks c WHERE c.parent_id=t.id)
           AND t.approval_status='已通过'
         ORDER BY t.plan_end ASC''', (today_s,)).fetchall()]
     # 3天内
     due3 = [_with_owner_disp(r) for r in db.execute('''SELECT t.*, p.name as project_name, p.id as project_id FROM wbs_tasks t
         JOIN wbs_projects p ON t.project_id=p.id
-        WHERE t.plan_end>=? AND t.plan_end<=? AND t.status NOT IN ('已完成','已取消') AND (t.parent_id>0 OR t.parent_id IS NULL)
+        WHERE t.plan_end>=? AND t.plan_end<=? AND t.status NOT IN ('已完成','已取消')
+          AND NOT EXISTS (SELECT 1 FROM wbs_tasks c WHERE c.parent_id=t.id)
           AND t.approval_status='已通过'
         ORDER BY t.plan_end ASC''', (today_s, soon3)).fetchall()]
     # 7天内
     due7 = [_with_owner_disp(r) for r in db.execute('''SELECT t.*, p.name as project_name, p.id as project_id FROM wbs_tasks t
         JOIN wbs_projects p ON t.project_id=p.id
-        WHERE t.plan_end>? AND t.plan_end<=? AND t.status NOT IN ('已完成','已取消') AND (t.parent_id>0 OR t.parent_id IS NULL)
+        WHERE t.plan_end>? AND t.plan_end<=? AND t.status NOT IN ('已完成','已取消')
+          AND NOT EXISTS (SELECT 1 FROM wbs_tasks c WHERE c.parent_id=t.id)
           AND t.approval_status='已通过'
         ORDER BY t.plan_end ASC''', (soon3, soon7)).fetchall()]
     return render_template('wbs_alerts.html', overdue=overdue, due3=due3, due7=due7, today=today_s)
@@ -887,8 +896,14 @@ def wbs_project_detail(pid):
                                   and bool(eff_no))
     # v13.0.0.30：标出「有子任务的行」，这类行的进度由子任务自动汇总，页面不再给可拖的进度条
     _pids = set(x['parent_id'] for x in tasks if x['parent_id'])
+    _codes = {(x['wbs_code'] or '').strip() for x in tasks}
     for x in tasks:
         x['has_kids'] = x['id'] in _pids
+        code = (x['wbs_code'] or '').strip()
+        pcode = _wbs_parent_code(code)
+        x['depth'] = code.count('.') if code else 0
+        # v17.8.25.0：编号带点号却没有父任务的孤儿行，页面上单独打标，避免误读成别人的子任务
+        x['orphan'] = bool(pcode) and pcode not in _codes
     # 分组：父任务（阶段）和子任务
     phases = [t for t in tasks if t['parent_id'] == 0]
     pending_count = db.execute("SELECT COUNT(*) FROM wbs_tasks WHERE project_id=? AND approval_status='待审批'", (pid,)).fetchone()[0]
@@ -1021,8 +1036,8 @@ def wbs_import_version(pid):
                 db.execute('''INSERT INTO wbs_tasks
                     (project_id, wbs_code, parent_id, name, work_content, owner, collaborators,
                      plan_start, plan_end, deliverable, priority, status, progress, approval_status,
-                     version_no, version_product, version_mode, task_type, demand_no)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                     version_no, version_product, version_mode, task_type, demand_no, dates_auto)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)''',
                     (pid, code, 0, '需求交付 · %s' % (d.get('title') or demand_no), content,
                      _to_username(d.get('dev_owner') or d.get('scheme_owner') or d.get('owner') or ''), '',
                      (p['start_date'] or ''), (d.get('expected_date') or p['end_date'] or ''),
@@ -1114,6 +1129,31 @@ def _natural_key(code):
 
 
 # ============ v16.0.8.2：WBS 编号与父任务一致性 ============
+# v17.8.25.0：编号是层级的唯一依据，所有写入路径统一走 _wbs_code_normalize +
+# _check_code_change，避免出现「编号看着是子级、parent_id 却是根级」的幽灵行。
+_WBS_CODE_RE = _re.compile(r'^\d+(?:\.\d+)*$')
+
+
+def _wbs_code_normalize(code):
+    """统一编号写法：去空格、全角点/顿号转半角点、去掉首尾点。"""
+    s = (code or '').strip()
+    s = _re.sub(r'\s+', '', s)
+    for ch in ('．', '。', '，'):
+        s = s.replace(ch, '.')
+    return s.strip('.')
+
+
+def _wbs_code_bad_reason(code):
+    """返回编号不合法的原因；合法返回空串。"""
+    if not code:
+        return 'WBS 编号不能为空'
+    if not _WBS_CODE_RE.match(code):
+        return '编号只能用数字和点，形如 1、1.2、1.2.3（不支持字母、空格、连续点）'
+    if len(code.split('.')) > 8:
+        return '层级不能超过 8 级'
+    return ''
+
+
 def _wbs_parent_code(code):
     """1.5 → 1；没有点号（阶段行）→ 空串。"""
     code = (code or '').strip()
@@ -1139,10 +1179,60 @@ def _resolve_parent_by_code(db, project_id, code, exclude_id=0):
     return row['id'] if row else 0
 
 
+def _ancestor_chain(db, project_id, tid, limit=10):
+    """返回某条任务的祖先链（由近到远），带最新状态与进度。
+    v17.8.25.0：三层以上时前端要把整条链都刷新，否则只改直接父任务、
+    祖父任务那一行还停在旧值，看起来像“没同步”。"""
+    out = []
+    seen = set()
+    cur = tid
+    while cur and cur not in seen and len(out) < limit:
+        seen.add(cur)
+        row = db.execute('SELECT parent_id FROM wbs_tasks WHERE id=? AND project_id=?',
+                         (cur, project_id)).fetchone()
+        if not row or not row['parent_id']:
+            break
+        cur = row['parent_id']
+        p = db.execute('SELECT id, wbs_code, status, progress FROM wbs_tasks WHERE id=?',
+                       (cur,)).fetchone()
+        if not p:
+            break
+        out.append({'id': p['id'], 'wbs_code': p['wbs_code'] or '',
+                    'status': p['status'] or '未开始', 'progress': int(p['progress'] or 0)})
+    return out
+
+
+def _check_code_change(db, project_id, tid, old_code, new_code):
+    """改编号前的整体校验：编号格式、自我嵌套、父编号缺失、成环。
+    返回错误文案（空串表示通过）。v17.8.25.0 新增：
+      1) 2.3.1 改成 2.3.1.5 这类「把自己挂到自己下面」直接拒绝——旧版会落成根级，
+         编号却仍带点号，页面按编号缩进，形成看不见的幽灵父子行；
+      2) 目标父编号不存在时拒绝，而不是默默落根级（要提层请直接改成 3 这类根级编号）；
+      3) 目标父任务若是自己的后代，同样拒绝（避免 parent_id 成环）。"""
+    reason = _wbs_code_bad_reason(new_code)
+    if reason:
+        return reason
+    if _wbs_is_descendant_code(new_code, old_code):
+        return f'不能把「{old_code}」改成自己的子编号「{new_code}」，任务不能挂在自己下面'
+    parent_code = _wbs_parent_code(new_code)
+    if not parent_code:
+        return ''
+    parent = db.execute('SELECT id, wbs_code FROM wbs_tasks WHERE project_id=? AND wbs_code=? AND id!=?',
+                        (project_id, parent_code, tid)).fetchone()
+    if not parent:
+        return (f'父编号「{parent_code}」不存在。要放进已有父任务，请先建「{parent_code}」；'
+                f'要提到根级，请直接用不带小数点的编号（如 3）')
+    if _wbs_is_descendant_code(parent['wbs_code'], old_code) or parent['id'] == tid:
+        return f'父编号「{parent_code}」在「{old_code}」的子任务里，不能这样挂（会形成循环层级）'
+    return ''
+
+
 def _reconcile_task_links(db, project_id):
     """按当前 WBS 编号校正全项目 parent_id。
     返回实际改动的行数；不改数据时零写入。
-    典型场景：1.5 改成 2.6 后 parent_id 仍指向 1；或者先建 2.6、后建 2。"""
+    典型场景：1.5 改成 2.6 后 parent_id 仍指向 1；或者先建 2.6、后建 2。
+    v17.8.25.0：增加成环检测——按 parent_id 往上走一圈仍回到自己时判为环，
+    这类行（历史脏数据）一律落到根级，避免上卷递归和页面缩进错乱。"""
     rows = db.execute('SELECT id, wbs_code, parent_id FROM wbs_tasks WHERE project_id=?',
                       (project_id,)).fetchall()
     if not rows:
@@ -1152,6 +1242,7 @@ def _reconcile_task_links(db, project_id):
         code = (r['wbs_code'] or '').strip()
         if code and code not in by_code:
             by_code[code] = r['id']
+    cur_parent = {r['id']: (r['parent_id'] or 0) for r in rows}
     changed = []
     for r in rows:
         code = (r['wbs_code'] or '').strip()
@@ -1162,6 +1253,13 @@ def _reconcile_task_links(db, project_id):
         # 防御脏数据：父编号指向自己或形成环时不挂，落根级
         if want == r['id']:
             want = 0
+        else:
+            walk, seen = want, {r['id']}
+            while walk and walk not in seen and len(seen) < 20:
+                seen.add(walk)
+                walk = cur_parent.get(walk, 0)
+            if walk == r['id']:
+                want = 0
         changed.append((want, r['id']))
     if changed:
         db.executemany('UPDATE wbs_tasks SET parent_id=? WHERE id=?', changed)
@@ -1169,24 +1267,53 @@ def _reconcile_task_links(db, project_id):
 
 
 def _wbs_code_gaps(db, project_id):
-    """检测同父任务下 WBS 末段是否从 1 开始连续。
+    """检测 WBS 编号的三个问题：跳号、孤儿行、错挂行。
     只报告、不自动改编号：WBS 编号可能被外部计划引用，是否重排必须由用户决定。
-    返回 [{'label': '1.2 下缺 1.2.3', 'missing': [...]}]。
+    返回 [{'label': ..., 'missing': [...], 'count': n}]。
+    v17.8.25.0：
+      · 孤儿行——编号带点号但父编号不存在（挂在根级），页面会把它缩进成子级却没人管它；
+      · 错挂行——parent_id 指着的父任务，编号并不是自己的上级（层级与归属两张皮）。
     """
     rows = db.execute('SELECT id, parent_id, wbs_code FROM wbs_tasks WHERE project_id=?',
                       (project_id,)).fetchall()
     by_id = {r['id']: r for r in rows}
+    by_code = {(r['wbs_code'] or '').strip(): r for r in rows if (r['wbs_code'] or '').strip()}
     groups = {}
     for r in rows:
         groups.setdefault(r['parent_id'] or 0, []).append(r)
     out = []
+    # 孤儿：编号自己带父编号，但父编号在库里没有对应任务
+    orphans = []
+    for r in rows:
+        code = (r['wbs_code'] or '').strip()
+        pcode = _wbs_parent_code(code)
+        if pcode and pcode not in by_code:
+            orphans.append(code)
+    if orphans:
+        head = '、'.join(orphans[:4])
+        more = f' 等 {len(orphans)} 条' if len(orphans) > 4 else ''
+        out.append({'parent': '根级', 'label': f'{head}{more}（父任务不存在，现挂在根级）',
+                    'missing': [], 'count': len(orphans)})
+    # 错挂：parent_id 指的人不是编号上的上级
+    mislinked = []
+    for r in rows:
+        code = (r['wbs_code'] or '').strip()
+        pcode = _wbs_parent_code(code)
+        p = by_id.get(r['parent_id'] or 0)
+        on_code = by_code.get(pcode)['id'] if pcode and pcode in by_code else 0
+        if (p['id'] if p else 0) != on_code:
+            mislinked.append(code)
+    if mislinked:
+        head = '、'.join(mislinked[:4])
+        more = f' 等 {len(mislinked)} 条' if len(mislinked) > 4 else ''
+        out.append({'parent': '根级', 'label': f'{head}{more}（父任务关系与编号不一致）',
+                    'missing': [], 'count': len(mislinked)})
     for parent_id, items in groups.items():
-        # 根级编号必须是不带小数点的 1、2、3；1.1 这类会被页面误判成子级缩进
-        if (parent_id or 0) == 0 and any('.' in ((r['wbs_code'] or '').strip()) for r in items):
-            out.append({'parent': '根级',
-                        'label': '根级编号应是 1、2、3（当前有 1.1 这类带小数点的编号）',
-                        'missing': [], 'count': 1})
-            continue
+        # 根级编号必须是不带小数点的 1、2、3；带点的孤儿行已在上面单独列出
+        if (parent_id or 0) == 0:
+            items = [r for r in items if '.' not in ((r['wbs_code'] or '').strip())]
+            if not items:
+                continue
         nums = []
         ok = True
         for r in items:
@@ -1278,6 +1405,9 @@ def _renumber_subtree(db, project_id, tid, old_code, new_code):
     for code, row_id in proposed:
         if not code:
             return [], 'WBS 编号不能为空'
+        bad = _wbs_code_bad_reason(code)
+        if bad:
+            return [], f'调整后的编号「{code}」不合法：{bad}'
         if code in seen:
             return [], f'调整后会出现重复编号「{code}」，请换一个编号'
         seen.add(code)
@@ -1307,11 +1437,15 @@ def wbs_task_add(pid):
         flash('仅管理员和平台管理员可添加任务，普通用户可通过导入Excel添加任务', 'error')
         return redirect(request.referrer or url_for('wbs.wbs_projects'))
     db = get_db()
-    code = (request.form.get('wbs_code') or '').strip()
+    code = _wbs_code_normalize(request.form.get('wbs_code'))
     name = (request.form.get('name') or '').strip()
     # v13.0.0.35：编号与名称必填；日期必须真实且结束不早于开始；进度非数字不再 500
     if not code or not name:
         flash('WBS编号和任务名称不能为空', 'error')
+        return redirect(url_for('wbs.wbs_project_detail', pid=pid))
+    bad = _wbs_code_bad_reason(code)
+    if bad:
+        flash(bad, 'error')
         return redirect(url_for('wbs.wbs_project_detail', pid=pid))
     start_date = (request.form.get('plan_start') or '').strip()
     end_date = (request.form.get('plan_end') or '').strip()
@@ -1341,6 +1475,13 @@ def wbs_task_add(pid):
     if dup:
         flash(f'WBS编号「{code}」已存在（任务：{dup["name"]}），请使用不同编号', 'error')
         return redirect(request.referrer or url_for('wbs.wbs_projects'))
+    # v17.8.25.0：带点号的编号必须有对应父任务，否则页面会缩进成子级却没人汇总
+    if '.' in code:
+        pcode = code.rsplit('.', 1)[0]
+        if not db.execute('SELECT id FROM wbs_tasks WHERE project_id=? AND wbs_code=?',
+                          (pid, pcode)).fetchone():
+            flash(f'父编号「{pcode}」不存在：请先建父任务，或把编号改成不带小数点的根级编号', 'error')
+            return redirect(url_for('wbs.wbs_project_detail', pid=pid))
     attach_file = request.files.get('attachment')
     req_len = request.content_length or 0
     if attach_file and attach_file.filename and req_len > MAX_UPLOAD_BYTES + 2048:
@@ -1367,15 +1508,16 @@ def wbs_task_add(pid):
     db.execute('''INSERT INTO wbs_tasks
         (project_id, wbs_code, parent_id, name, work_content, owner, collaborators,
          plan_start, plan_end, deliverable, priority, attachment_path, status, progress,
-         version_no, version_product, version_mode, task_type, demand_no)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+         version_no, version_product, version_mode, task_type, demand_no, dates_auto)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
         (pid, code, parent_id, name,
          request.form.get('work_content',''), _to_username(request.form.get('owner','')),
          request.form.get('collaborators',''),
          start_date, end_date,
          request.form.get('deliverable',''), request.form.get('priority','P2中'),
          attach, task_status, progress,
-         version_no, version_product, version_mode, task_type, demand_no))
+         version_no, version_product, version_mode, task_type, demand_no,
+         0 if (start_date or end_date) else 1))
     db.commit()
     # v16.0.8.2：新建父任务后，把此前因父编号不存在而落在根级的同编号子任务接回来
     if _reconcile_task_links(db, pid):
@@ -1430,6 +1572,8 @@ def wbs_task_delete(tid):
         # v13.0.0.22：删掉子任务后，父任务状态按剩下的子任务重新上卷
         if t['parent_id']:
             _rollup_by_parent(db, t['parent_id'])
+            # v17.8.25.0：被删子树的时间窗口也要从父任务上收掉
+            _refresh_dates_up(db, t['parent_id'])
         detach_note = f'，另有{len(stale_children)}条编号已改走的旧关联已解除' if stale_children else ''
         log_operation('WBS', '删除任务',
                       f'删除任务#{tid}「{t["name"]}」及{len(ids) - 1}个子任务→回收站(rid={rid}, 附件{moved}个){detach_note}',
@@ -1692,19 +1836,20 @@ def wbs_import(pid):
                     if _old['attachment_path'] or (_old['notes'] or '').strip():
                         risky_att += 1
                 db.execute('''UPDATE wbs_tasks SET name=?, work_content=?, owner=?, collaborators=?,
-                    plan_start=?, plan_end=?, deliverable=?, remark=?, status=?, progress=? WHERE id=?''',
+                    plan_start=?, plan_end=?, deliverable=?, remark=?, status=?, progress=?,
+                    dates_auto=? WHERE id=?''',
                     (name, work_content, owner, collab, p_start, p_end, deliverable, remark,
-                     status, progress, existing[code]))
+                     status, progress, 0 if (p_start or p_end) else 1, existing[code]))
                 updated.append((existing[code], code))
             else:
                 skip += 1
             continue
         cur = db.execute('''INSERT INTO wbs_tasks
             (project_id, wbs_code, parent_id, name, work_content, owner, collaborators,
-             plan_start, plan_end, deliverable, status, progress, approval_status, remark)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+             plan_start, plan_end, deliverable, status, progress, approval_status, remark, dates_auto)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
             (pid, code, 0, name, work_content, owner, collab, p_start, p_end, deliverable,
-             status, progress, approval, remark))
+             status, progress, approval, remark, 0 if (p_start or p_end) else 1))
         inserted.append((cur.lastrowid, code))
         existing[code] = cur.lastrowid
     # 第二遍：按 WBS 编号补挂父子关系（新增与更新的行都重挂，父行必然已存在）
@@ -1717,6 +1862,20 @@ def wbs_import(pid):
             if parent:
                 db.execute('UPDATE wbs_tasks SET parent_id=? WHERE id=?', (parent['id'], row_id))
     db.commit()
+    # v17.8.25.0：导入里父编号缺失的行不阻断导入，但结果里要点明（页面也会标「父任务缺失」）
+    orphan_codes = []
+    for row_id, code in touched:
+        if '.' in code:
+            pc = code.rsplit('.', 1)[0]
+            if not db.execute('SELECT 1 FROM wbs_tasks WHERE project_id=? AND wbs_code=?',
+                              (pid, pc)).fetchone():
+                orphan_codes.append(code)
+    orphan_note = ''
+    if orphan_codes:
+        _h = '、'.join(orphan_codes[:6])
+        _m = f' 等 {len(orphan_codes)} 条' if len(orphan_codes) > 6 else ''
+        orphan_note = (f'<br>另有 {len(orphan_codes)} 条任务的父编号不存在（{_h}{_m}），'
+                       f'已暂时挂在根级并标为「父任务缺失」；补齐父任务后会自动挂回去。')
     # 导入后同步父任务时间：让阶段时间自动覆盖所有子任务
     for row_id, code in touched:
         _sync_parent_dates(db, row_id)
@@ -1740,6 +1899,7 @@ def wbs_import(pid):
             picks = '、'.join(f'第{r}行「{n}」' for r, n in unmatched_owners[:8])
             more = f' 等 {len(unmatched_owners)} 处' if len(unmatched_owners) > 8 else ''
             msg += f'<br>以下负责人未匹配到平台用户，已按原文保存：{picks}{more}。可在任务行内编辑中改为平台人员。'
+        msg += orphan_note
         flash(msg, 'success')
         log_operation('WBS', '导入任务', f'P{pid} 新增{len(inserted)} 更新{len(updated)} 跳过{skip}', session.get('username','admin'))
     else:
@@ -1749,6 +1909,7 @@ def wbs_import(pid):
             picks = '、'.join(f'第{r}行「{n}」' for r, n in unmatched_owners[:8])
             more = f' 等 {len(unmatched_owners)} 处' if len(unmatched_owners) > 8 else ''
             msg += f'<br>以下负责人未匹配到平台用户，已按原文保存：{picks}{more}。'
+        msg += orphan_note
         flash(msg, 'success')
     return redirect(url_for('wbs.wbs_project_detail', pid=pid, snapshot=snapshot_name))
 
@@ -1828,11 +1989,14 @@ def wbs_task_inline(tid):
     # v12.7.10.22 修复：行内保存 WBS 编号必须做同项目唯一校验，否则会出现两行同编号、层级挂接歧义
     code_updates = []
     if field == 'wbs_code':
-        value = (value or '').strip()
+        value = _wbs_code_normalize(value)
         if not value:
             return jsonify({'ok': False, 'msg': 'WBS 编号不能为空'}), 400
         old_code = (t['wbs_code'] or '').strip()
         if value != old_code:
+            verr = _check_code_change(db, t['project_id'], tid, old_code, value)
+            if verr:
+                return jsonify({'ok': False, 'msg': verr}), 400
             dup = db.execute('SELECT id, name FROM wbs_tasks WHERE project_id=? AND wbs_code=? AND id!=?',
                              (t['project_id'], value, tid)).fetchone()
             if dup:
@@ -1845,6 +2009,10 @@ def wbs_task_inline(tid):
     # v13.0.0.29：状态与进度双向联动，避免出现「未开始 30%」「已完成 60%」这类自相矛盾的行
     extra = {}
     extra.update(version_extra)
+    if field in ('plan_start', 'plan_end'):
+        # v17.8.25.0：人工改过日期后，这条任务的窗口就不再当作“系统推导”，
+        # 后续父任务调整只扩不收，不能把用户排的时间改窄
+        extra['dates_auto'] = 0
     if field == 'progress':
         v = int(value)
         cur_st = (t['status'] or '未开始')
@@ -1892,11 +2060,16 @@ def wbs_task_inline(tid):
         db.execute('UPDATE wbs_tasks SET parent_id=? WHERE id=?', (new_parent, tid))
     db.commit()
     if field == 'wbs_code' and code_updates:
-        # 旧父任务掉了一个子任务、新父任务多了一个，两边都按剩余子任务重算
+        # 旧父任务掉了一个子任务、新父任务多了一个，两边都按剩余子任务重算状态与时间窗口
+        # v17.8.25.0：时间改按现存子任务包络重算（旧父任务不能一直挂着搬走的子任务的时间）
         for pid in (old_parent, new_parent):
             if pid:
                 _rollup_by_parent(db, pid)
-        _sync_parent_dates(db, tid)
+        _refresh_dates_up(db, new_parent)   # 新父任务按包络纳入搬入的子任务
+        _refresh_dates_up(db, old_parent)   # 旧父任务按剩余子任务收窄
+        # 子树整体迁移后再对账一次：确认没有任务因编号变化而错挂
+        if _reconcile_task_links(db, t['project_id']):
+            db.commit()
     if field in ('plan_start', 'plan_end'):
         _sync_parent_dates(db, tid)
     if field in ('status', 'progress'):
@@ -1914,12 +2087,12 @@ def wbs_task_inline(tid):
     # v13.0.0.29：状态/进度联动结果一并回给前端，行内控件即时对齐
     if extra:
         resp['linked'] = dict(extra)
-    _rp = db.execute('SELECT parent_id FROM wbs_tasks WHERE id=?', (tid,)).fetchone()
-    if _rp and _rp['parent_id']:
-        _p = db.execute('SELECT id, status, progress FROM wbs_tasks WHERE id=?',
-                        (_rp['parent_id'],)).fetchone()
-        if _p:
-            resp['parent'] = {'id': _p['id'], 'status': _p['status'], 'progress': _p['progress']}
+    # v17.8.25.0：把整条祖先链回给前端。三层以上只刷直接父任务时，
+    # 祖父那一行还停在旧值，用户会以为“没同步”。
+    chain = _ancestor_chain(db, t['project_id'], tid)
+    if chain:
+        resp['ancestors'] = chain
+        resp['parent'] = chain[0]
     return jsonify(resp)
 
 
@@ -1997,20 +2170,29 @@ def _rollup_target(kids):
     return st, prog
 
 
-def _rollup_by_parent(db, parent_id, quiet=False):
+def _rollup_by_parent(db, parent_id, quiet=False, _chain=None, depth=0):
     """按直接子任务重算父任务的状态与进度，并逐级向上。
     v13.0.0.22 初版只做了状态、且"只升不降"；v13.0.0.29 补齐：
       1) 状态可降（子任务从全部完成退回未开始/进行中，父任务跟着退，不再卡在已完成）；
       2) 父任务进度 = 直接子任务进度均值，父状态与进度不再各说各话；
-      3) 可升可降意味着页面加载时做一次对账即可自愈历史脏数据。"""
+      3) 可升可降意味着页面加载时做一次对账即可自愈历史脏数据。
+    v17.8.25.0：加链路上环检测与深度上限（12 层），脏数据里 2.3 与 2.3.1
+    互为父子时不会再把请求递归到爆栈。"""
     try:
+        parent_id = int(parent_id or 0)
+        if not parent_id or depth > 12:
+            return
+        _chain = set() if _chain is None else _chain
+        if parent_id in _chain:
+            return
+        _chain.add(parent_id)
         kids = db.execute('SELECT status, progress FROM wbs_tasks WHERE parent_id=?', (parent_id,)).fetchall()
         if not kids:
             return
         target, prog = _rollup_target(kids)
         if target is None:
             return
-        p = db.execute('SELECT status, progress, name FROM wbs_tasks WHERE id=?', (parent_id,)).fetchone()
+        p = db.execute('SELECT status, progress, name, parent_id FROM wbs_tasks WHERE id=?', (parent_id,)).fetchone()
         if not p:
             return
         cur_st = p['status'] or '未开始'
@@ -2022,9 +2204,8 @@ def _rollup_by_parent(db, parent_id, quiet=False):
                 log_operation('WBS', '父任务自动汇总',
                               f'父任务#{parent_id}「{p["name"]}」{cur_st}/{cur_pg}% → {target}/{prog}%（按子任务汇总）',
                               session.get('username', ''))
-        gp = db.execute('SELECT parent_id FROM wbs_tasks WHERE id=?', (parent_id,)).fetchone()
-        if gp and gp['parent_id']:
-            _rollup_by_parent(db, gp['parent_id'], quiet=quiet)
+        if p['parent_id']:
+            _rollup_by_parent(db, p['parent_id'], quiet=quiet, _chain=_chain, depth=depth + 1)
     except Exception as e:
         print('=== _rollup_by_parent ===', e)
 
@@ -2056,8 +2237,8 @@ def _reconcile_project_rollups(db, project_id):
             if (nst, npg) != (st, prog):
                 cur[tid] = [nst, npg]
         changed = []
-        # 最多向上推导 6 层（阶段→任务→子任务的实际深度远小于此），稳定即停
-        for _ in range(6):
+        # v17.8.25.0：向上推导层数由 6 提到 12，五层以上嵌套也能一次算到位
+        for _ in range(12):
             dirty = False
             for pid, kid_ids in kids_of.items():
                 kids = [{'status': cur[k][0], 'progress': cur[k][1]} for k in kid_ids if k in cur]
@@ -2095,27 +2276,63 @@ def _rollup_parent_status(db, tid):
         pass
 
 
-def _sync_parent_dates(db, child_id):
-    """子任务时间变更后，自动把父任务时间扩展到覆盖『父任务自身 + 所有直接子任务』的时间并集（只会扩张，不会收缩）"""
-    child = db.execute('SELECT * FROM wbs_tasks WHERE id=?', (child_id,)).fetchone()
-    if not child or not child['parent_id']:
+def _refresh_dates_up(db, node_id, _depth=0):
+    """从某条任务开始，按"现存子任务包络"重算它自己的时间窗口，再逐级向上。
+    v17.8.25.0：任务被搬走 / 删除后，旧父任务要用这个收窄窗口；
+    _sync_parent_dates 只能从「子任务」往上算，够不到已经没有这个子任务的旧父任务。
+    dates_auto=1（窗口是系统按子任务算出来的）才收窄；人工填的窗口只扩不收。"""
+    if not node_id or _depth > 12:
         return
-    pid = child['project_id']
+    node = db.execute('SELECT parent_id, plan_start, plan_end, dates_auto FROM wbs_tasks WHERE id=?',
+                      (node_id,)).fetchone()
+    if not node:
+        return
+    kids = db.execute('''SELECT MIN(plan_start) AS ms, MAX(plan_end) AS me FROM wbs_tasks
+                         WHERE parent_id=? AND plan_start!='' AND plan_end!='' ''',
+                      (node_id,)).fetchone()
+    auto = int(node['dates_auto'] or 0) == 1
+    if kids and kids['ms']:
+        if auto:
+            new_ms, new_me = kids['ms'], kids['me']
+        else:
+            new_ms = min([x for x in (node['plan_start'] or '', kids['ms']) if x])
+            new_me = max([x for x in (node['plan_end'] or '', kids['me']) if x])
+        if (new_ms, new_me) != (node['plan_start'], node['plan_end']):
+            db.execute('UPDATE wbs_tasks SET plan_start=?, plan_end=?, dates_auto=? WHERE id=?',
+                       (new_ms, new_me, 1 if auto else 0, node_id))
+            db.commit()
+    if node['parent_id'] and node['parent_id'] != node_id:
+        _refresh_dates_up(db, node['parent_id'], _depth=_depth + 1)
+
+
+def _sync_parent_dates(db, child_id, _depth=0):
+    """子任务时间变更后，把父任务时间扩展到覆盖「父任务 + 所有直接子任务」的时间并集。
+    父任务 dates_auto=1（窗口本就由子任务推导）时直接取子任务包络，可扩可收；
+    dates_auto=0（人工排的窗口）时只做并集扩张，绝不改窄用户填的时间。
+    另加深度上限与自环保护，避免脏数据的父子环把递归打死。"""
+    if _depth > 12:
+        return
+    child = db.execute('SELECT id, parent_id FROM wbs_tasks WHERE id=?', (child_id,)).fetchone()
+    if not child or not child['parent_id'] or child['parent_id'] == child_id:
+        return
     parent_id = child['parent_id']
-    # 取父任务自身 + 所有直接子任务中非空的最早开始和最晚结束
-    rows = db.execute('''SELECT MIN(plan_start) as ms, MAX(plan_end) as me FROM (
-                             SELECT plan_start, plan_end FROM wbs_tasks
-                             WHERE parent_id=? AND plan_start!='' AND plan_end!=''
-                             UNION ALL
-                             SELECT plan_start, plan_end FROM wbs_tasks
-                             WHERE id=? AND plan_start!='' AND plan_end!=''
-                         )''', (parent_id, parent_id)).fetchone()
-    if rows and rows['ms']:
-        db.execute('UPDATE wbs_tasks SET plan_start=?, plan_end=? WHERE id=?',
-                   (rows['ms'], rows['me'], parent_id))
-        db.commit()
-        # 递归往上同步祖父任务
-        _sync_parent_dates(db, parent_id)
+    parent = db.execute('SELECT plan_start, plan_end, dates_auto FROM wbs_tasks WHERE id=?',
+                        (parent_id,)).fetchone()
+    if parent:
+        kids = db.execute('''SELECT MIN(plan_start) AS ms, MAX(plan_end) AS me FROM wbs_tasks
+                             WHERE parent_id=? AND plan_start!='' AND plan_end!='' ''',
+                          (parent_id,)).fetchone()
+        if kids and kids['ms']:
+            if int(parent['dates_auto'] or 0) == 1:
+                new_ms, new_me = kids['ms'], kids['me']
+            else:
+                new_ms = min([x for x in (parent['plan_start'] or '', kids['ms']) if x])
+                new_me = max([x for x in (parent['plan_end'] or '', kids['me']) if x])
+            if (new_ms, new_me) != (parent['plan_start'], parent['plan_end']):
+                db.execute('UPDATE wbs_tasks SET plan_start=?, plan_end=? WHERE id=?',
+                           (new_ms, new_me, parent_id))
+                db.commit()
+    _sync_parent_dates(db, parent_id, _depth=_depth + 1)
 
 
 @blueprint.route('/wbs/<int:pid>/task/quickadd', methods=['POST'])
@@ -2126,10 +2343,13 @@ def wbs_task_quickadd(pid):
     if not _wbs_is_project_owner(get_db(), pid):
         return jsonify({'ok': False, 'msg': '仅项目负责人、管理员可快速新建任务，其他成员可通过导入Excel添加'}), 403
     db = get_db()
-    code = (request.form.get('wbs_code') or '').strip()
+    code = _wbs_code_normalize(request.form.get('wbs_code'))
     name = (request.form.get('name') or '').strip()
     if not code or not name:
         return jsonify({'ok': False, 'msg': 'WBS号和任务名必填'}), 400
+    bad = _wbs_code_bad_reason(code)
+    if bad:
+        return jsonify({'ok': False, 'msg': bad}), 400
     dup = db.execute('SELECT id, name FROM wbs_tasks WHERE project_id=? AND wbs_code=?',
                      (pid, code)).fetchone()
     if dup:
@@ -2141,6 +2361,11 @@ def wbs_task_quickadd(pid):
                             (pid, parent_code)).fetchone()
         if parent:
             parent_id = parent['id']
+        else:
+            # v17.8.25.0：父编号不存在时不能默默建一条「带点号却挂在根级」的幽灵行
+            return jsonify({'ok': False,
+                            'msg': f'父编号「{parent_code}」不存在：请先建「{parent_code}」，'
+                                   f'或把编号改成不带小数点的根级编号（如 3）'}), 400
     if _wbs_is_admin():
         approval = '已通过'
     else:
@@ -2167,14 +2392,15 @@ def wbs_task_quickadd(pid):
     db.execute('''INSERT INTO wbs_tasks
         (project_id, wbs_code, parent_id, name, work_content, owner, collaborators,
          plan_start, plan_end, deliverable, status, progress, approval_status, remark,
-         version_no, version_product, version_mode, task_type, demand_no)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+         version_no, version_product, version_mode, task_type, demand_no, dates_auto)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
         (pid, code, parent_id, name,
          request.form.get('work_content',''), _to_username(request.form.get('owner','')),
          request.form.get('collaborators',''), request.form.get('plan_start',''),
          request.form.get('plan_end',''), request.form.get('deliverable',''),
          '未开始', 0, approval, request.form.get('remark',''),
-         version_no, version_product, version_mode, task_type, demand_no))
+         version_no, version_product, version_mode, task_type, demand_no,
+         0 if (request.form.get('plan_start','') or request.form.get('plan_end','')) else 1))
     new_id = db.execute('SELECT last_insert_rowid()').fetchone()[0]
     db.commit()
     # v16.0.8.2：先建 2.6、后建 2 时，自动把 2.6 挂到新建的 2 下面
