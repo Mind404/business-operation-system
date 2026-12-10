@@ -30,6 +30,8 @@ manifest = {
     'menu': [
         {'name': '经典版', 'endpoint': 'quality_testing_classic.index', 'icon': '🧪'},
     ],
+    # v17.8.26.0：经典版是只读参考镜像，不参与 AI 分析，管理页不显示"未实现"黄标
+    'openapi_exempt': '参考镜像，不参与 AI 分析',
     'data_open': {
         'ai_readable': False,
         'tables': [],

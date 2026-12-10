@@ -76,7 +76,9 @@
                         {% if open_status and open_status.get(p.id) %}
                         {% set st = open_status.get(p.id) %}
                         <div style="font-size:11px;margin-top:3px;">
-                            {% if st.supported %}
+                            {% if st.exempt %}
+                            <span style="background:#f3f4f6;color:#6b7280;padding:1px 6px;border-radius:4px;">数据开放接口：不适用（{{ st.reason }}）</span>
+                            {% elif st.supported %}
                             <span style="background:#dcfce7;color:#166534;padding:1px 6px;border-radius:4px;">数据开放接口：已实现（AI 可读 {{ st.tables|length }} 个数据集）</span>
                             {% else %}
                             <span style="background:#fef3c7;color:#92400e;padding:1px 6px;border-radius:4px;">数据开放接口：未实现（AI 直读兜底，请按规范 §13 补齐）</span>
@@ -92,6 +94,9 @@
                         <span style="background:#ffedd5;color:#9a3412;padding:2px 8px;border-radius:4px;font-size:12px;">目录接入（外部）</span>
                         {% else %}
                         <span style="background:#f3f4f6;color:#374151;padding:2px 8px;border-radius:4px;font-size:12px;">平台内置</span>
+                        {% if p.data_mode == 'own_db' %}
+                        <div style="color:#6b7280;font-size:11px;margin-top:3px;">独立库 · 不可卸载</div>
+                        {% endif %}
                         {% endif %}
                         {% if not p.source_declared and p.install_type != 'builtin' %}
                         <div style="color:#b45309;font-size:11px;margin-top:3px;">未在 manifest 声明来源</div>

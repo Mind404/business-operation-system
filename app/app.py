@@ -1100,14 +1100,19 @@ def admin_plugins():
     registered = set(current_app.view_functions.keys())
     pending = [p for p in plugins if p.get('install_type') in ('upload', 'dir')
                and p.get('endpoint') not in registered]
-    # v12.7.10.10 上传插件的数据开放接口状态（供管理页显示是否达标）
+    # v17.8.26.0：数据开放接口体检覆盖"有独立库"的插件 + 外部接入插件。
+    # 主库插件（WBS、共享信息列表）由平台级 /api/open/v1 直出，不参与插件级 §13 体检，
+    # 否则会在管理页冒出与事实不符的黄色"未实现"标签。
     open_status = {}
     for _p in plugins:
-        if _p.get('install_type') in ('upload', 'dir'):
-            try:
-                open_status[_p['id']] = plugin_system.plugin_openapi_status(_p['id'])
-            except Exception:
-                pass
+        if not _p.get('endpoint'):
+            continue
+        if _p.get('data_mode') != 'own_db' and _p.get('install_type') not in ('upload', 'dir'):
+            continue
+        try:
+            open_status[_p['id']] = plugin_system.plugin_openapi_status(_p['id'])
+        except Exception:
+            pass
     return render_template('admin_plugins.html', plugins=plugins,
                            role_permissions=ROLE_PERMISSIONS, pending_restart=pending,
                            integrity_warnings=integrity_warnings, integrity_infos=integrity_infos,
@@ -1135,7 +1140,36 @@ def admin_open_api():
         ('共享信息列表', '/api/open/v1/sheets', '分页列出共享表格'),
         ('共享信息内容', '/api/open/v1/sheets/<id>', 'cellData 拍平成表头+行'),
     ]
-    return render_template('admin_open_api.html', key=key, mask=mask, host=host, datasets=datasets)
+    # v17.8.26.0：插件级 §13 接口清单（有独立库的插件各有两个只读接口），供管理员自检
+    plugin_datasets = []
+    try:
+        for src in plugin_system.plugin_data_sources():
+            st = src.get('openapi') or {}
+            if st.get('exempt'):
+                continue  # 参考镜像等豁免插件不列接口，避免给出不存在的地址
+            man = plugin_system.plugin_manifest(src.get('id'))
+            if str((man.get('data') or {}).get('mode') or '') == 'main_db_prefix':
+                continue  # 主库插件由平台级 /api/open/v1 直出，不列插件级接口，避免误报"未实现"
+            prefix = man.get('url_prefix') or (('/' + str(src.get('id'))) if src.get('id') else '')
+            if isinstance(prefix, (list, tuple)):
+                prefix = prefix[0] if prefix else ''
+            if not prefix:
+                continue
+            plugin_datasets.append({
+                'id': src.get('id'),
+                'name': src.get('name'),
+                'install_type': src.get('install_type'),
+                'datasets_url': str(prefix).rstrip('/') + '/__openapi/datasets',
+                'rows_url': str(prefix).rstrip('/') + '/__openapi/rows',
+                'supported': bool(st.get('supported')),
+                'exempt': bool(st.get('exempt')),
+                'exempt_reason': str(st.get('reason') or ''),
+                'count': len(st.get('tables') or []),
+            })
+    except Exception as _e:
+        print('[数据开放] 插件接口清单读取失败：%s' % _e)
+    return render_template('admin_open_api.html', key=key, mask=mask, host=host, datasets=datasets,
+                           plugin_datasets=plugin_datasets)
 
 
 @app.route('/admin/open-api/regenerate', methods=['POST'])
@@ -1287,7 +1321,9 @@ def _load_uploaded_plugin(plugin_id, target):
         # v12.7.10.10 数据开放接口检查：不阻断安装，但必须让管理员当场看到是否达标
         try:
             _st = plugin_system.plugin_openapi_status(plugin_id)
-            if _st.get('supported'):
+            if _st.get('exempt'):
+                _open_msg = '数据开放接口不适用（%s）' % _st.get('reason', '参考镜像插件')
+            elif _st.get('supported'):
                 _open_msg = '数据开放接口已实现（平台 AI 可读取其全部数据集）'
             else:
                 _open_msg = '数据开放接口未实现（%s），平台 AI 将直读独立库兜底；请按《插件开发规范》§13 补齐' % _st.get('reason', '原因未知')
@@ -3288,7 +3324,8 @@ def perform_backup(label='启动', only=None, heavy=True):
             import hashlib
             app_root = os.path.dirname(os.path.abspath(__file__))
             try:
-                pack_ids = sorted(plugin_system._upload_plugin_ids())
+                # v17.8.26.0：内置化的自有库插件也要进插件包快照，否则恢复后"数据在、代码缺"
+                pack_ids = sorted(plugin_system.own_db_plugin_ids())
             except Exception:
                 pack_ids = []
             if not pack_ids:
@@ -3477,7 +3514,9 @@ if __name__ == '__main__':
                 import sqlite3 as _sq
                 _db = _sq.connect(app.config['DATABASE'])
                 for _r in _db.execute("SELECT id, name, enabled, install_type FROM plugin_registry "
-                                      "WHERE install_type IN ('upload','dir') ORDER BY id").fetchall():
+                                      "WHERE id IN ('demand_order','version_plan','quality_testing',"
+                                      "'quality_testing_classic','univer_sheet','wbs','release_archive') "
+                                      "ORDER BY id").fetchall():
                     print('  插件 %-16s 启用=%s  接入方式=%s' % (_r[0], '是' if _r[2] else '否(导航会隐藏)',
                                                               _r[3]))
                 _db.close()

@@ -758,7 +758,7 @@ def _collect_db_context(question, max_chars=None):   # v12.7.10.30：默认不�
     head += (' 说明：univer_rooms 等系统表的行数只是"工作簿/插件/回收站的登记记录"，'
              '不代表业务数据量；回答"数据量/总量"时必须按上面的模块口径分别说明（云表格行数 + 任务条数），'
              '不得用系统表的行数代替。系统表（插件登记、回收站、用户、日志等）不参与业务分析，已略去。'
-             ' 外部插件数据见各插件区块。')
+             ' 插件数据见各插件区块。')
     # v12.7.0 数据隔离（方案B）：上传插件的数据表在独立库 app/data/<插件id>.db，跨库只读注入
     import os as _os
     data_dir = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'data')
@@ -807,7 +807,8 @@ def _collect_db_context(question, max_chars=None):   # v12.7.10.30：默认不�
                 plug_parts.append('插件「%s」开放接口已接通，但当前没有数据表有数据。' % name_p)
                 plug_files.append(_pid)
                 continue
-            lines = ['外部插件「%s」开放数据（OpenAPI v1 接口，%d 张有数据表）：' % (name_p, len(usable))]
+            _kind = '内置插件' if src.get('install_type') == 'builtin' else '外部插件'
+            lines = ['%s「%s」开放数据（OpenAPI v1 接口，%d 张有数据表）：' % (_kind, name_p, len(usable))]
             for d, t, cnt in usable:
                 # v12.7.10.27：插件表与当前问题的相关性判断。与问题无关的表只给
                 # 列画像概要（不展开极值行/样例），避免上百行无关明细把上下文预算吃满。
@@ -933,7 +934,7 @@ def _collect_db_context(question, max_chars=None):   # v12.7.10.30：默认不�
     # v12.7.10.30：插件数据不再截断（原先 9000 字符上限会丢掉后面插件的明细）
     extra = '\n\n'.join(plug_parts) if plug_parts else ''
     if plug_files:
-        head += '另有 %d 个外部插件的数据块（%s），是否有数据以各插件区块的标注为准。' % (len(plug_files), '、'.join(plug_files))
+        head += '另有 %d 个插件的数据块（%s），是否有数据以各插件区块的标注为准。' % (len(plug_files), '、'.join(plug_files))
     body = '\n\n'.join(parts) if parts else ''
     if skipped:
         # v12.7.10.29：明确告知覆盖度，不让模型把"没展开"当成"没数据"

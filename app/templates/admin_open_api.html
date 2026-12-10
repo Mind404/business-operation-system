@@ -55,6 +55,24 @@
   </div>
 
   <div class="oa-card">
+    <h2>插件级数据接口（OpenAPI v1）</h2>
+    <p class="sub">有独立库的插件各自提供两个只读接口，平台 AI 与外部脚本用它按逻辑表名取数；未实现的插件在插件管理页会标黄。</p>
+    <table class="oa-table">
+      <thead><tr><th style="width:190px">插件</th><th style="width:120px">身份</th><th>声明接口</th><th style="width:120px">状态</th></tr></thead>
+      <tbody>
+      {% for p in plugin_datasets %}
+        <tr>
+          <td><b>{{ p.name }}</b><div class="sub" style="margin:2px 0 0">{{ p.id }}</div></td>
+          <td>{% if p.install_type == 'builtin' %}平台内置{% else %}外部接入{% endif %}</td>
+          <td><code>{{ p.datasets_url }}</code><br><code>{{ p.rows_url }}?table=&amp;limit=&amp;offset=</code></td>
+          <td>{% if p.exempt %}<span style="color:#6b7280">不适用 · 参考镜像</span>{% elif p.supported %}<span style="color:#166534">已实现 · {{ p.count }} 个数据集</span>{% else %}<span style="color:#92400e">未实现</span>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="oa-card">
     <h2>调用示例</h2>
     <p class="sub">把 Key 放到请求头，AI 工具（Coze、Dify、Python 脚本）都能直接读。</p>
     <div class="oa-pre">curl -H "X-API-Key: {{ mask }}" \

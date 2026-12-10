@@ -124,11 +124,51 @@ def _invalidate_upload_cache():
     _upload_ids_cache = None
     _shell_ids_cache = None
 
+def _manifest_data_mode(plugin_id):
+    """插件声明的数据模式：own_db（独立库）/ main_db_prefix（主库）/ ''（未声明）"""
+    try:
+        man = _manifest_map().get(plugin_id) or {}
+        return str((man.get('data') or {}).get('mode') or '').strip()
+    except Exception:
+        return ''
+
+
 def _plugin_db_path(plugin_id):
-    """upload 插件 → app/data/<id>.db；内置/核心/未登记 → None（主库）"""
-    if not plugin_id or plugin_id not in _upload_plugin_ids():
+    """插件数据所在库路径；None = 平台主库。
+
+    v17.8.26.0：判定改为「数据模式优先」，与插件是内置还是外部接入解耦。
+    manifest 声明 data.mode=own_db 的插件（含内置化的需求工单、版本规划、部门测试）
+    始终用自己的 data/<id>.db；main_db_prefix 或未声明的，再按 install_type 兜底：
+    外部接入（upload/dir）→ 独立库，其余 → 主库。
+
+    这样把目录插件登记成「平台内置」不会改变它的数据落点，历史数据和备份路径都不动。
+    """
+    if not plugin_id:
+        return None
+    mode = _manifest_data_mode(plugin_id)
+    if mode == 'own_db':
+        return os.path.join(_app_dir(), 'data', plugin_id + '.db')
+    if mode == 'main_db_prefix':
+        return None
+    if plugin_id not in _upload_plugin_ids():
         return None
     return os.path.join(_app_dir(), 'data', plugin_id + '.db')
+
+
+def own_db_plugin_ids(app=None):
+    """所有使用独立库的插件 id（含内置化的自有库插件，供备份 / 自检 / 打包清单使用）"""
+    ids = set()
+    try:
+        for pid in _manifest_map().keys():
+            if _plugin_db_path(pid) is not None:
+                ids.add(pid)
+    except Exception:
+        pass
+    try:
+        ids |= set(_upload_plugin_ids())
+    except Exception:
+        pass
+    return ids
 
 def _endpoint_plugin_id():
     """当前请求所属插件 id（endpoint 前缀 = blueprint 名 = 插件 id）；非请求上下文返回 None"""
@@ -254,6 +294,17 @@ def init_plugin_tables():
              man.get('description', ''), man.get('endpoint', ''),
              json.dumps(man.get('tables', []), ensure_ascii=False),
              _manifest_install_type(pid, man)))
+    # v17.8.26.0：内置化归一——manifest 声明 source=builtin 的目录插件（需求工单、版本规划），
+    # 登记表统一记为 builtin：管理页显示「平台内置」，不可卸载（仍可停用）；
+    # 数据落点由 data.mode=own_db 决定，不受 install_type 影响，历史库照旧。
+    for _pid, _man in manifests.items():
+        try:
+            if str(_man.get('source') or '').strip().lower() != 'builtin':
+                continue
+            db.execute("UPDATE plugin_registry SET install_type='builtin' "
+                       "WHERE id=? AND install_type<>'builtin'", (_pid,))
+        except Exception:
+            pass
     # v12.7.10.15：历史误登记纠正——目录里的外部插件曾被写成 builtin，页面显示成"平台内置"。
     # 只纠正"目录里确实存在、且业务表没落在主库"的行，避免库切换后读不到历史数据。
     try:
@@ -265,6 +316,8 @@ def init_plugin_tables():
             pid = r['id']
             if pid in static_ids2 or pid in BUNDLED_DIR_PLUGINS or pid not in _mmp:
                 continue
+            if str((_mmp.get(pid) or {}).get('source') or '').strip().lower() == 'builtin':
+                continue  # 声明为平台内置的，本轮就是要保留 builtin，不再改回 dir
             pdb = _os.path.join(_data_dir, pid + '.db')
             has_own = _os.path.isfile(pdb) and _os.path.getsize(pdb) > 0
             n_tab = db.execute('SELECT COUNT(*) c FROM plugin_tables WHERE plugin_id=?', (pid,)).fetchone()
@@ -876,6 +929,12 @@ def plugin_openapi_status(pid):
     """探测插件开放接口是否可用，并取回数据集声明。结果按进程缓存。"""
     if pid in _openapi_status_cache:
         return _openapi_status_cache[pid]
+    man0 = _manifest_map().get(pid) or {}
+    if man0.get('openapi_exempt'):
+        st = {'supported': False, 'exempt': True, 'tables': [],
+              'reason': str(man0.get('openapi_exempt') or '参考镜像插件，不参与 AI 直读')}
+        _openapi_status_cache[pid] = st
+        return st
     has_rows = _openapi_endpoint(pid, _OPENAPI_SUFFIX_ROWS)[0] is not None
     ds = _openapi_call(pid, _OPENAPI_SUFFIX_DATASETS, {})
     if not has_rows:
@@ -934,6 +993,7 @@ def plugin_data_sources():
             'id': pid,
             'name': man.get('name', pid),
             'enabled': pid in enabled,
+            'install_type': _manifest_install_type(pid, man),
             'ai_readable': bool(decl.get('ai_readable', True)),
             'tables': tables,
             'db_path': os.path.join(data_dir, pid + '.db'),
@@ -1030,8 +1090,12 @@ def get_plugins_admin():
         try:
             _man = _manifest_map().get(pid) or {}
             item['source_declared'] = bool(str(_man.get('source') or '').strip())
+            item['source'] = str(_man.get('source') or '').strip()
+            item['data_mode'] = str((_man.get('data') or {}).get('mode') or '').strip()
         except Exception:
             item['source_declared'] = False
+            item['source'] = ''
+            item['data_mode'] = ''
         # v12.4.5 表登记：该插件在 plugin_tables 中的 逻辑名→实际名 映射
         item['table_map'] = []
         try:
@@ -1392,9 +1456,10 @@ def ensure_external_plugin_tables():
     for pid, mod in _pairs:
         try:
             man = getattr(mod, 'manifest', {}) or {}
-            it = _manifest_install_type(pid, man)
-            if it not in ('upload', 'dir'):
-                continue  # 内置插件表在 init_plugin_tables 里已建
+            # v17.8.26.0：按「有没有独立库」判断，而不是按 install_type。
+            # 内置化之后需求工单/版本规划仍是 own_db，仍需要在启动时建表、缺失时从种子库恢复。
+            if _plugin_db_path(pid) is None:
+                continue  # 主库插件（wbs/共享信息列表等）的表在 init_plugin_tables 里已建
             restored, note = restore_plugin_db_if_empty(pid)
             target = None
             try:

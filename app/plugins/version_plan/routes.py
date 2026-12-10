@@ -17,7 +17,7 @@ import re
 import sqlite3
 from datetime import date, datetime
 
-from flask import (Response, flash, redirect, render_template, request, session, url_for)
+from flask import (Response, flash, jsonify, redirect, render_template, request, session, url_for)
 
 from plugin_system import create_plugin_table, get_db, get_plugin_db
 from plugins.base import make_blueprint
@@ -2081,3 +2081,79 @@ def my_todos(db, username):
             'url': '/version_plan/versions/%s?product=%s' % (v['version_no'] or '', v['product_code'] or ''),
         })
     return out
+
+
+# ==================== 数据开放（OpenAPI v1，只读） ====================
+# 《插件开发规范》§13：平台 AI 按逻辑表名读取，不需要理解本插件内部结构。
+OPENAPI_TABLES = [
+    ('version_plan_products', '产品', [
+        'id', 'code', 'name', 'owner', 'status', 'description', 'created_at', 'updated_at']),
+    ('version_plan_versions', '版本', [
+        'id', 'version_no', 'vtype', 'product_code', 'base_version_no', 'freeze_date', 'test_date',
+        'release_date', 'modules', 'interface_change', 'regression_scope', 'known_issues',
+        'target_customers', 'upgrade_path', 'status', 'release_review_status', 'release_reviewer',
+        'released_at', 'created_at', 'updated_at']),
+    ('version_plan_customers', '客户与版本矩阵', [
+        'id', 'name', 'product_code', 'current_version_no', 'integrating_version_no',
+        'custom_branch_no', 'merge_target_no', 'merge_deadline', 'contact', 'note', 'updated_at']),
+    ('version_plan_releases', '发布说明', [
+        'id', 'version_no', 'product_code', 'content', 'status', 'finalized_by', 'rollback_plan',
+        'created_at', 'updated_at']),
+    ('version_plan_pool', '版本需求池', [
+        'id', 'order_id', 'product_code', 'state', 'note', 'prior_status', 'decided_by',
+        'created_at', 'updated_at']),
+    ('version_plan_logs', '操作日志', [
+        'id', 'obj_type', 'obj_no', 'action', 'detail', 'operator', 'created_at']),
+    ('version_plan_release_checks', '发布检查项', [
+        'id', 'version_no', 'product_code', 'item_no', 'label', 'result', 'evidence',
+        'checked_by', 'checked_at']),
+    ('version_plan_release_signoffs', '发布签核', [
+        'id', 'version_no', 'product_code', 'role', 'reviewer', 'verdict', 'comment', 'signed_at']),
+    ('version_plan_customer_products', '客户在用产品', [
+        'id', 'customer_id', 'product_code', 'in_use_version', 'upgrading_version']),
+]
+
+
+@blueprint.route('/version_plan/__openapi/datasets')
+def openapi_datasets():
+    _ensure()
+    con = get_plugin_db(PID)
+    try:
+        tables = []
+        for logical, label, fields in OPENAPI_TABLES:
+            name = _t(logical)
+            try:
+                cnt = con.execute('SELECT COUNT(*) FROM %s' % name).fetchone()[0]
+            except Exception:
+                cnt = 0
+            tables.append({'name': logical, 'label': label, 'fields': fields, 'count': cnt})
+        return jsonify({'openapi': 'v1', 'plugin': PID, 'tables': tables})
+    finally:
+        con.close()
+
+
+@blueprint.route('/version_plan/__openapi/rows')
+def openapi_rows():
+    logical = (request.args.get('table') or '').strip()
+    allowed = {x[0]: x[2] for x in OPENAPI_TABLES}
+    if logical not in allowed:
+        return jsonify({'error': 'unknown table', 'tables': list(allowed)}), 400
+    try:
+        limit = min(max(int(request.args.get('limit') or 200), 1), 1000)
+        offset = max(int(request.args.get('offset') or 0), 0)
+    except (TypeError, ValueError):
+        limit, offset = 200, 0
+    _ensure()
+    name = _t(logical)
+    con = get_plugin_db(PID)
+    try:
+        fields = [r[1] for r in con.execute('PRAGMA table_info(%s)' % name).fetchall()]
+        total = con.execute('SELECT COUNT(*) FROM %s' % name).fetchone()[0]
+        rows = con.execute('SELECT * FROM %s ORDER BY id LIMIT ? OFFSET ?' % name,
+                           (limit, offset)).fetchall()
+        keep = [f for f in allowed[logical] if f in fields]
+        return jsonify({'table': logical, 'fields': fields,
+                        'rows': [{k: r[k] for k in keep} for r in rows],
+                        'total': total, 'limit': limit, 'offset': offset})
+    finally:
+        con.close()

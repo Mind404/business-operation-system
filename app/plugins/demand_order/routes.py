@@ -19,7 +19,7 @@ import uuid
 from datetime import date, datetime, timedelta
 from urllib.parse import parse_qs, unquote, urlsplit, urlunparse
 
-from flask import (Response, abort, flash, g, has_request_context, redirect,
+from flask import (Response, abort, flash, g, has_request_context, jsonify, redirect,
                    render_template, request, send_file, send_from_directory, session, url_for)
 from markupsafe import escape as html_escape
 
@@ -4361,3 +4361,84 @@ def global_search(q, username):
         if len(out) >= 8:
             break
     return out
+
+
+# ==================== 数据开放（OpenAPI v1，只读） ====================
+# 《插件开发规范》§13：插件自带两个只读接口，平台 AI 与报表工具按逻辑表名读取。
+#   GET /demand_orders/__openapi/datasets -> 声明数据集、字段与行数
+#   GET /demand_orders/__openapi/rows?table=&limit=&offset= -> 分页取行
+# 平台侧在进程内直接调用视图函数，不经过 HTTP、不校验登录；外部直接访问仍受平台登录守卫。
+OPENAPI_TABLES = [
+    ('demand_order_orders', '需求工单', [
+        'id', 'no', 'title', 'source', 'product_code', 'customer_name', 'demand_type', 'priority',
+        'level', 'status', 'owner', 'scheme_owner', 'test_plan_owner', 'version_no', 'version_product',
+        'proposer', 'raised_at', 'expected_date', 'review_result', 'review_mode', 'confirmer',
+        'lead_group', 'dev_group', 'complete_date', 'accept_result', 'wbs_project_id', 'wbs_task_count',
+        'close_reason', 'close_source', 'created_by', 'created_at', 'updated_at']),
+    ('demand_order_schemes', '实现方案', [
+        'id', 'order_id', 'level', 'decider', 'dev_plan', 'change_scope', 'self_test_points',
+        'qa_test_points', 'scheme_output_date', 'dev_done_date', 'test_date', 'test_scope',
+        'test_plan_note', 'note', 'is_current', 'locked_by', 'locked_at', 'test_plan_owner',
+        'test_plan_output_date', 'test_plan_locked_at']),
+    ('demand_order_timeline', '流转记录', [
+        'id', 'order_id', 'action', 'detail', 'operator', 'created_at']),
+    ('demand_order_steps', '审批步骤', [
+        'id', 'order_id', 'action', 'action_label', 'from_status', 'to_status', 'submitter',
+        'submitted_at', 'approval_status', 'decided_by', 'decided_at', 'decision_note', 'created_at']),
+    ('demand_order_transfers', '转测交接', [
+        'id', 'order_id', 'campaign_id', 'round_id', 'campaign_name', 'req_item_id', 'point_count',
+        'last_stage', 'last_status', 'last_pass_rate', 'last_conclusion', 'last_sync_at',
+        'superseded', 'pushed_by', 'created_at']),
+    ('demand_order_attachments', '附件', [
+        'id', 'order_id', 'field', 'filename', 'original_name', 'size', 'uploaded_by', 'uploaded_at']),
+]
+
+
+def _openapi_conn():
+    """开放接口专用连接：显式取本插件库，不依赖当前请求的 endpoint 路由。"""
+    return get_plugin_db(PID)
+
+
+@blueprint.route('/__openapi/datasets')
+def openapi_datasets():
+    _ensure_tables()
+    con = _openapi_conn()
+    try:
+        tables = []
+        for logical, label, fields in OPENAPI_TABLES:
+            name = _t(logical)
+            try:
+                cnt = con.execute('SELECT COUNT(*) FROM %s' % name).fetchone()[0]
+            except Exception:
+                cnt = 0
+            tables.append({'name': logical, 'label': label, 'fields': fields, 'count': cnt})
+        return jsonify({'openapi': 'v1', 'plugin': PID, 'tables': tables})
+    finally:
+        con.close()
+
+
+@blueprint.route('/__openapi/rows')
+def openapi_rows():
+    logical = (request.args.get('table') or '').strip()
+    allowed = {x[0]: x[2] for x in OPENAPI_TABLES}
+    if logical not in allowed:
+        return jsonify({'error': 'unknown table', 'tables': list(allowed)}), 400
+    try:
+        limit = min(max(int(request.args.get('limit') or 200), 1), 1000)
+        offset = max(int(request.args.get('offset') or 0), 0)
+    except (TypeError, ValueError):
+        limit, offset = 200, 0
+    _ensure_tables()
+    name = _t(logical)
+    con = _openapi_conn()
+    try:
+        fields = [r[1] for r in con.execute('PRAGMA table_info(%s)' % name).fetchall()]
+        total = con.execute('SELECT COUNT(*) FROM %s' % name).fetchone()[0]
+        rows = con.execute('SELECT * FROM %s ORDER BY id LIMIT ? OFFSET ?' % name,
+                           (limit, offset)).fetchall()
+        keep = [f for f in allowed[logical] if f in fields]
+        return jsonify({'table': logical, 'fields': fields,
+                        'rows': [{k: r[k] for k in keep} for r in rows],
+                        'total': total, 'limit': limit, 'offset': offset})
+    finally:
+        con.close()
