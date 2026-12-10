@@ -416,11 +416,11 @@ select.qt-input[multiple] option { padding: 2px 4px; }
 .qt-exec-table .qt-upload-mini { width: 100%; max-width: 190px; font-size: 11.5px; }
 .qt-exec-table .qt-att-list .qt-tag { max-width: 185px; }
 
-/* 缺陷表：编号/时间不折行，描述列留足宽度 */
+/* 缺陷表：列宽统一由页面 colgroup 控制，避免这里写死第一列把九列挤歪 */
 .qt-defect-table { table-layout: fixed; width: 100%; }
+.qt-defect-table th { text-align: left; }
 .qt-defect-table td { vertical-align: top; }
-.qt-defect-table th:nth-child(1), .qt-defect-table td:nth-child(1) { width: 165px; }
-.qt-defect-table td:nth-child(1) .qt-strong { white-space: nowrap; font-size: 12.4px; }
+.qt-defect-table td:nth-child(1) .qt-strong { font-size: 12.4px; }
 .qt-defect-table .qt-code { white-space: nowrap; font-size: 12.4px; }
 .qt-defect-table td:first-child .qt-small { white-space: nowrap; font-size: 11.8px; color: #5f7087; }
 .qt-defect-table .desc { min-width: 0; line-height: 1.6; }

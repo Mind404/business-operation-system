@@ -217,6 +217,10 @@ def test_pages():
     ]
     for path, status in core:
         page(path, (status,))
+    pg = page('/demand_orders/new', (200,), 'new demand form')
+    html = pg.get_data(as_text=True) if pg is not None else ''
+    ok('应用侧需求' in html and '应用投需求' not in html, 'demand source typo remains')
+    ok('req-star' in html and '#dc2626' in html, 'global required-star style missing')
     for path in ['/dept_testing/campaigns', '/dept_testing/rounds/%s' % first_round]:
         page(path, (200,))
     page('/dept_testing/campaigns/new', (405,))
@@ -614,6 +618,8 @@ def test_v17815_new_flows():
         for token in ('缺陷台账', '关联需求', '关联测试点', '关联用例', '所属版本', '执行结果', '禅道'):
             ok(token in pg.text, 'defect page token missing: %s' % token)
         ok('＋ 登记缺陷' in pg.text, 'defect add entry missing')
+        ok(pg.text.count('<th') >= 9 and 'c-case' in pg.text,
+           'task defect ledger lost nine-column case field')
 
     pg = page('/dept_testing/library?tab=baseline', (200,), 'v17815 asset modal')
     if pg is not None:
@@ -872,6 +878,8 @@ def test_v178286_defect_task_filter_and_locked_form():
         ok(tr.status_code == 200 and 'spreadsheetml' in (tr.mimetype or ''),
            '待定位 status export failed: %s %s' % (tr.status_code, tr.mimetype))
         ok('bug-status-form' in html, 'inline defect status control missing')
+        ok('col class="c-case"' in html and 'col.c-case{display:none' not in html,
+           'defect list hides 关联用例 column at narrow width')
         ok('缺陷管理' in html and '＋ 登记缺陷' in html, 'defect management title/add button missing')
         pg = page('/dept_testing/defects/new', (200,), 'independent defect form')
         ok(pg is not None and '不关联测试任务' in pg.get_data(as_text=True)
@@ -894,6 +902,16 @@ def test_v178286_defect_task_filter_and_locked_form():
             if pg is not None:
                 h = pg.get_data(as_text=True)
                 ok('https://zentao.example/BUG-1' in h and '查看' in h, 'zentao link missing from defect row')
+                ok('/dept_testing/defects/%s/edit' % nd['id'] in h,
+                   'independent defect edit entry missing from row')
+            pg = page('/dept_testing/defects/%s/edit' % nd['id'], (200,), 'independent defect edit page')
+            ok(pg is not None and '编辑独立缺陷' in pg.get_data(as_text=True),
+               'independent defect edit page missing')
+            post('/dept_testing/defects/%s/status' % nd['id'], {'status': '修复中'}, (302,),
+                 'independent defect status update')
+            now = one(QT, 'SELECT status FROM qt_defects WHERE id=?', (nd['id'],))
+            ok(now and now['status'] == '修复中',
+               'independent defect status not persisted: %s' % now)
             con = conn(QT)
             con.execute('DELETE FROM qt_defects WHERE id=?', (nd['id'],))
             con.commit()
@@ -905,6 +923,9 @@ def test_v178286_defect_task_filter_and_locked_form():
         html0 = pg.get_data(as_text=True) if pg is not None else ''
         ok('没有符合条件的缺陷' in html0 and 'class="bug-row"' not in html0,
            'empty task filter still shows defects')
+        pgp = page('/admin/plugins', (200,), 'plugin table integrity warning')
+        ok(pgp is not None and '未走平台统一建表入口' not in pgp.get_data(as_text=True),
+           'plugin management still reports unregistered platform tables')
 
         d = one(QT, 'SELECT * FROM qt_defects WHERE campaign_id=? ORDER BY id LIMIT 1', (cid,))
         if d:

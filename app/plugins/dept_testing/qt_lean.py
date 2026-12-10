@@ -979,6 +979,17 @@ def scope_add_custom(cid):
 
 
 # ---------------- 缺陷 ----------------
+def _can_edit_defect(row):
+    """缺陷编辑权限：任务内跟任务负责人；独立缺陷归登记人，管理员可代管。"""
+    cid = int(row.get('campaign_id') or 0)
+    if cid:
+        camp = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (cid,))
+        return bool(camp and D.can_edit(camp))
+    if D.role() not in ('admin', 'user'):
+        return False
+    return bool(D.is_admin() or (row.get('created_by') or '') == D.my_name())
+
+
 @blueprint.route('/defects')
 def defects():
     status = (request.args.get('status') or '').strip()
@@ -1014,10 +1025,14 @@ def defects():
         if (r.get('status') or '') == '已解决':
             r['status'] = '待验证'
         cid = int(r.get('campaign_id') or 0)
-        if cid not in can_edit_cache:
-            camp = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (cid,)) if cid else None
-            can_edit_cache[cid] = bool(camp and D.can_edit(camp))
-        r['can_edit'] = can_edit_cache[cid]
+        if cid:
+            if cid not in can_edit_cache:
+                camp = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (cid,))
+                can_edit_cache[cid] = bool(camp and D.can_edit(camp))
+            r['can_edit'] = can_edit_cache[cid]
+        else:
+            # 独立缺陷不能共用任务缓存，否则一个登记人的权限会串给所有独立缺陷。
+            r['can_edit'] = _can_edit_defect(r)
     # 只列有缺陷的任务，按任务归集，避免下拉里塞进从未接测的版本。
     campaigns = D.q('SELECT c.id, c.name, c.product_code, c.target_version, COUNT(d.id) AS defect_count '
                     'FROM %s c JOIN %s d ON d.campaign_id=c.id '
@@ -1108,6 +1123,65 @@ def task_defect_delete(cid, bid):
     return redirect(url_for('dept_testing.task_detail', cid=cid, tab='defects', rid=rid or None))
 
 
+@blueprint.route('/defects/<int:bid>/edit', methods=['GET', 'POST'])
+def defect_standalone_edit(bid):
+    """独立缺陷编辑：不挂在测试任务下，避免登记后只能看不能改。"""
+    d = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=0' % D.t('qt_defects'), (bid,))
+    if not d:
+        flash('独立缺陷不存在', 'error')
+        return redirect(url_for('dept_testing.defects'))
+    if not _can_edit_defect(d):
+        flash('只有登记人、测试管理员可以编辑这条独立缺陷', 'error')
+        return redirect(url_for('dept_testing.defects', highlight=bid))
+    if request.method == 'POST':
+        f = request.form
+        desc = (f.get('description') or '').strip()
+        if not desc:
+            flash('缺陷描述必填', 'error')
+            return redirect(url_for('dept_testing.defect_standalone_edit', bid=bid))
+        status = (f.get('status') or d.get('status') or '待定位').strip()
+        if status not in DEFECT_STATUS:
+            status = d.get('status') or '待定位'
+        severity = (f.get('severity') or '').strip()
+        if severity not in D.DEFECT_SEVERITY:
+            severity = d.get('severity') or '一般'
+        priority = (f.get('priority') or '').strip()
+        if priority not in D.DEFECT_PRIORITY:
+            priority = d.get('priority') or 'P2'
+        defect_type = (f.get('defect_type') or '').strip()
+        if defect_type not in D.DEFECT_TYPE:
+            defect_type = d.get('defect_type') or '功能'
+        fields = {
+            'description': desc, 'bug_no': (f.get('bug_no') or '').strip(),
+            'zentao_url': (f.get('zentao_url') or '').strip(), 'status': status,
+            'severity': severity, 'priority': priority, 'defect_type': defect_type,
+            'assignee': (f.get('assignee') or '').strip(),
+            'environment': (f.get('environment') or '').strip(),
+            'found_version': (f.get('found_version') or '').strip(),
+            'reproduce_steps': (f.get('reproduce_steps') or '').strip(),
+            'expected_result': (f.get('expected_result') or '').strip(),
+            'actual_result': (f.get('actual_result') or '').strip(),
+            'resolution': (f.get('resolution') or '').strip(),
+        }
+        if status == '已关闭':
+            fields['verified_by'] = D.my_name()
+            fields['verified_at'] = _now()
+        else:
+            fields['verified_by'] = ''
+            fields['verified_at'] = ''
+            if (d.get('status') or '') in ('已关闭', '已解决'):
+                fields['reopen_count'] = int(d.get('reopen_count') or 0) + 1
+        sets = ', '.join('%s=?' % k for k in fields)
+        D.run('UPDATE %s SET %s, updated_at=? WHERE id=?' % (D.t('qt_defects'), sets),
+              tuple(fields[k] for k in fields) + (_now(), bid))
+        flash('独立缺陷已保存', 'success')
+        return redirect(url_for('dept_testing.defects', highlight=bid))
+    return render_template('qt_lean_defect_standalone_edit.html', **_ctx(
+        page='defects', defect=d, defect_status=DEFECT_STATUS,
+        defect_severity=D.DEFECT_SEVERITY, defect_priority=D.DEFECT_PRIORITY,
+        defect_type=D.DEFECT_TYPE))
+
+
 @blueprint.route('/defects/<int:bid>/status', methods=['POST'])
 def defect_status(bid):
     back = request.referrer or url_for('dept_testing.defects')
@@ -1124,9 +1198,13 @@ def defect_status(bid):
         return redirect(url_for('dept_testing.defects'))
     camp_id = int(row.get('campaign_id') or 0)
     if not D.is_admin():
-        camp = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (camp_id,)) if camp_id else None
-        if not camp or not D.can_edit(camp):
-            flash('只有任务负责人或测试管理员可以修改这条缺陷状态', 'error')
+        if camp_id:
+            camp = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (camp_id,))
+            if not camp or not D.can_edit(camp):
+                flash('只有任务负责人或测试管理员可以修改这条缺陷状态', 'error')
+                return redirect(back)
+        elif (row.get('created_by') or '') != D.my_name():
+            flash('独立缺陷只有登记人、测试管理员可以修改状态', 'error')
             return redirect(back)
     old_status = row.get('status') or ''
     extra = ''

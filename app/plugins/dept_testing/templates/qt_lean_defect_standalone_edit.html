@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}部门测试 · 编辑独立缺陷{% endblock %}
+{% block page_title %}编辑独立缺陷{% endblock %}
+{% block content %}
+{% include 'qt_nav.html' %}
+<style>
+  .defect-edit-form { width: 100%; }
+  .defect-edit-form .form-lead {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    padding: 0 0 14px; margin-bottom: 4px; border-bottom: 1px solid #edf2f8;
+  }
+  .defect-edit-form .form-lead h3 { margin: 0; }
+  .defect-edit-form .form-lead p { margin: 4px 0 0; color: #64748b; font-size: 12.5px; line-height: 1.6; }
+  .defect-edit-form .form-section { margin-top: 18px; padding-top: 2px; }
+  .defect-edit-form .form-section-title {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 13px; font-weight: 700; color: #334155; margin: 0 0 10px;
+  }
+  .defect-edit-form .form-section-title::before {
+    content: ""; width: 3px; height: 14px; border-radius: 2px; background: #2563eb;
+  }
+  .defect-edit-form .form-actions {
+    display: flex; align-items: center; gap: 10px; margin-top: 20px;
+    padding-top: 16px; border-top: 1px solid #edf2f8;
+  }
+  .defect-edit-form .form-actions .qt-help { margin-left: 4px; }
+  .defect-edit-form .standalone-note {
+    margin-top: 6px; padding: 9px 11px; border-radius: 9px;
+    background: #f7faff; border: 1px dashed #d7e4f7; color: #52637a;
+    font-size: 12px; line-height: 1.65;
+  }
+</style>
+<div class="qt-wrap">
+  <div class="qt-head">
+    <div>
+      <h1>编辑独立缺陷 · {{ defect.bug_no or ('BUG-%04d' % defect.id) }}</h1>
+      <p>该缺陷未关联测试任务，按登记人与测试管理员权限维护；状态、处理人和禅道链接都可以在这里更新。</p>
+    </div>
+    <div class="qt-head-actions">
+      <a class="qt-btn" href="{{ url_for('dept_testing.defects', highlight=defect.id) }}">← 返回缺陷管理</a>
+    </div>
+  </div>
+  <form class="qt-card defect-edit-form" method="post" action="{{ url_for('dept_testing.defect_standalone_edit', bid=defect.id) }}">
+    <div class="form-lead">
+      <div>
+        <h3>缺陷信息</h3>
+        <p>创建于 {{ defect.created_at or '—' }} · 登记人 {{ defect.created_by or '—' }} · 独立缺陷不关联测试任务、需求与用例。</p>
+      </div>
+    </div>
+
+    <div class="form-section">
+      <div class="form-section-title">问题描述</div>
+      <div class="qt-field">
+        <label>缺陷描述 *</label>
+        <textarea class="qt-textarea" name="description" rows="3" required placeholder="一句话说清现象">{{ defect.description or '' }}</textarea>
+      </div>
+      <div class="standalone-note">需要补关联需求或用例时，请先归入某个测试任务后从任务缺陷台账编辑；独立缺陷保留完整跟踪记录。</div>
+    </div>
+
+    <div class="form-section">
+      <div class="form-section-title">分级与归属</div>
+      <div class="qt-form-row three">
+        <div class="qt-field"><label>严重程度</label>
+          <select class="qt-select" name="severity">
+            {% for s in defect_severity %}<option value="{{ s }}" {{ 'selected' if (defect.severity or '一般') == s }}>{{ s }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="qt-field"><label>优先级</label>
+          <select class="qt-select" name="priority">
+            {% for p in defect_priority %}<option value="{{ p }}" {{ 'selected' if (defect.priority or 'P2') == p }}>{{ p }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="qt-field"><label>缺陷类型</label>
+          <select class="qt-select" name="defect_type">
+            {% for t in defect_type %}<option value="{{ t }}" {{ 'selected' if (defect.defect_type or '功能') == t }}>{{ t }}</option>{% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="qt-form-row three">
+        <div class="qt-field"><label>状态</label>
+          <select class="qt-select" name="status">
+            {% for s in defect_status %}<option value="{{ s }}" {{ 'selected' if defect.status == s }}>{{ s }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="qt-field"><label>发现环境</label><input class="qt-input" name="environment" value="{{ defect.environment or '' }}" placeholder="如 内场 / 外场 / 客户现场"></div>
+        <div class="qt-field"><label>处理人</label><input class="qt-input" name="assignee" value="{{ defect.assignee or '' }}" placeholder="默认当前登录人"></div>
+      </div>
+      <div class="qt-form-row three">
+        <div class="qt-field"><label>缺陷编号</label><input class="qt-input" name="bug_no" value="{{ defect.bug_no or '' }}"></div>
+        <div class="qt-field"><label>发现版本</label><input class="qt-input" name="found_version" value="{{ defect.found_version or '' }}" placeholder="如 1.0.0"></div>
+        <div class="qt-field"><label>禅道链接</label><input class="qt-input" name="zentao_url" value="{{ defect.zentao_url or '' }}" placeholder="http://zentao/..."></div>
+      </div>
+    </div>
+
+    <div class="form-section">
+      <div class="form-section-title">复现与结果</div>
+      <div class="qt-form-row three">
+        <div class="qt-field"><label>复现步骤</label><textarea class="qt-textarea" name="reproduce_steps" rows="3" placeholder="1. 打开…&#10;2. 操作…&#10;3. 观察到…">{{ defect.reproduce_steps or '' }}</textarea></div>
+        <div class="qt-field"><label>预期结果</label><textarea class="qt-textarea" name="expected_result" rows="3">{{ defect.expected_result or '' }}</textarea></div>
+        <div class="qt-field"><label>实际结果</label><textarea class="qt-textarea" name="actual_result" rows="3">{{ defect.actual_result or '' }}</textarea></div>
+      </div>
+      <div class="qt-field">
+        <label>解决方案 / 备注</label>
+        <textarea class="qt-textarea" name="resolution" rows="3">{{ defect.resolution or '' }}</textarea>
+      </div>
+    </div>
+
+    <div class="form-actions">
+      <button class="qt-btn qt-btn-primary" type="submit">保存缺陷</button>
+      <a class="qt-btn" href="{{ url_for('dept_testing.defects', highlight=defect.id) }}">取消</a>
+      <span class="qt-help">保存后会回到缺陷管理列表；关闭后可在列表重新打开。</span>
+    </div>
+  </form>
+</div>
+{% endblock %}

@@ -64,7 +64,7 @@ L_FILES = 'demand_order_attachments'
 L_UNLOCK_GRANTS = 'demand_order_unlock_grants'
 UPLOAD_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'uploads')
 
-SOURCES = ['系统建设需求', '应用投需求', '市场客户需求', '内部改进', '其他']
+SOURCES = ['系统建设需求', '应用侧需求', '市场客户需求', '内部改进', '其他']
 PRIORITIES = ['紧急', '高', '中', '低']
 DEMAND_TYPES = ['新功能', '功能变更', '缺陷修复', '性能优化', '定制化', '文档/工具', '其他']
 REVIEW_MODES = [('普通需求', '调度会集中评审'), ('紧急需求', '项目组临时组会')]
@@ -345,6 +345,8 @@ def _migrate_columns():
         # 旧库回填：评审驳回是唯一能确定来源的历史关闭；版本池和人工关闭保持空值，
         # 版本规划侧用 version_plan_pool.state 兜底识别“显式不做”。
         table = _T.get(L_ORDERS) or L_ORDERS
+        # 历史数据里的来源错别字统一纠正，避免存量单据与下拉选项对不上。
+        con.execute("UPDATE %s SET source=? WHERE source=?" % table, ('应用侧需求', '应用投需求'))
         con.execute("UPDATE %s SET close_source=? WHERE status=? AND review_result='rejected' "
                     "AND COALESCE(close_source,'')=''" % table,
                     (CLOSE_SOURCE_REVIEW, STATUS_CLOSED))

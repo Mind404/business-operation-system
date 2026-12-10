@@ -43,6 +43,13 @@
             ::view-transition-old(root), ::view-transition-new(root) { animation: none }
             body { animation: none }
         }
+
+    /* 必填星号统一红色：覆盖各插件历史遗留的灰星、em/span/b 写法 */
+    label .req, label .vp-req, label .do-req, label .qt-req,
+    label .required-mark, label .req-star,
+    .do-label .do-req, .vp-label .vp-req, .qt-label .qt-req,
+    label b.req-star { color: #dc2626 !important; font-style: normal; font-weight: 600; }
+    .req-star { color: #dc2626 !important; font-weight: 600; }
     </style>
     <!-- v12.7.10.16：鼠标悬停/按下导航时，浏览器预渲染目标页，点击后直接切换（省掉整页等待） -->
     <script type="speculationrules">
@@ -673,6 +680,41 @@
             var after = (e.clientY - rect.top) > rect.height / 2;
             a.parentElement.insertBefore(dragging, after ? a.nextSibling : a);
         });
+    })();
+    </script>
+
+    <script>
+    // 全局：把 label 里的 * 统一包成红色必填星，兼容历史模板的纯文本/span/em/b 写法。
+    (function () {
+        function paintRequiredStars() {
+            document.querySelectorAll('label, .do-label, .vp-label, .qt-label, .form-label').forEach(function (label) {
+                var walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT, null);
+                var nodes = [], n;
+                while ((n = walker.nextNode())) {
+                    if (n.nodeValue && n.nodeValue.indexOf('*') >= 0) nodes.push(n);
+                }
+                nodes.forEach(function (node) {
+                    var text = node.nodeValue;
+                    if (!text || text.indexOf('*') < 0) return;
+                    var frag = document.createDocumentFragment();
+                    text.split('*').forEach(function (part, i) {
+                        if (part) frag.appendChild(document.createTextNode(part));
+                        if (i < text.split('*').length - 1) {
+                            var star = document.createElement('span');
+                            star.className = 'req-star';
+                            star.textContent = '*';
+                            frag.appendChild(star);
+                        }
+                    });
+                    node.parentNode.replaceChild(frag, node);
+                });
+            });
+        }
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', paintRequiredStars);
+        } else {
+            paintRequiredStars();
+        }
     })();
     </script>
 </body>

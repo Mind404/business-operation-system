@@ -13,9 +13,9 @@
   .bug-meta { display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:6px; }
   .bug-meta .qt-tag { font-weight:600; }
   .bug-meta .bug-owner { color:#64748b;font-size:12px; }
-  .qt-defect-table { table-layout:fixed; width:100%; min-width:880px; font-size:13px; }
-  .qt-defect-table th { white-space:nowrap; }
-  .qt-defect-table th, .qt-defect-table td { padding:10px 8px; }
+  .qt-defect-table { table-layout:fixed; width:100%; min-width:860px; font-size:13px; }
+  .qt-defect-table th { white-space:nowrap; text-align:left !important; }
+  .qt-defect-table th, .qt-defect-table td { padding:9px 5px; }
   .qt-defect-table td { vertical-align:middle; }
   .qt-defect-table tbody tr.bug-row { cursor:pointer; }
   .qt-defect-table tbody tr.bug-row:hover td { background:#f8fbff; }
@@ -36,24 +36,16 @@
   .bug-status.s-closed { background:#ecfdf5;color:#047857; }
   .bug-status.s-reopen { background:#fdf2f8;color:#be185d; }
   .bug-status.s-hold { background:#f1f5f9;color:#52637a; }
-  .bug-status-form { display:grid;grid-template-columns:minmax(0,1fr) 26px;align-items:center;gap:4px;margin-top:6px; }
+  .bug-status-form { width:100%;display:grid;grid-template-columns:minmax(0,1fr) 24px;align-items:center;gap:4px;margin-top:6px; }
   .bug-status-form select { width:100%;min-width:0;height:26px;padding:1px 3px;border:1px solid #d6deea;border-radius:7px;background:#fff;font-size:11px;color:#334155; }
-  .bug-status-form button { width:26px;height:26px;padding:0;border:1px solid #d6deea;border-radius:7px;background:#f8fafc;color:#334155;font-size:11px;cursor:pointer; }
+  .bug-status-form button { width:24px;height:24px;padding:0;border:1px solid #d6deea;border-radius:7px;background:#f8fafc;color:#334155;font-size:11px;cursor:pointer; }
   .bug-status-form button:hover { border-color:#93b4f4;color:#1d4ed8;background:#eff6ff; }
   .bug-detail td { background:#fbfcfe;border-top:1px dashed #dfe6f1;padding:14px 16px 16px 150px; cursor:default; }
   .bug-detail-grid { display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:12px 24px; }
   .bug-detail-grid dt { font-size:12px;font-weight:700;color:#5d6d84;margin-bottom:3px; }
   .bug-detail-grid dd { font-size:13px;color:#0f1b2d;line-height:1.6;white-space:pre-wrap;word-break:break-word; }
   .bug-toggle { display:flex; gap:4px; flex-wrap:wrap; align-items:flex-start; }
-  @media(max-width:1450px){
-    .qt-defect-table .c-case { display:none; }
-    .qt-defect-table col.c-case { display:none; }
-    .qt-defect-table col.c-no{width:11%!important}.qt-defect-table col.c-desc{width:30%!important}
-    .qt-defect-table col.c-req{width:12%!important}.qt-defect-table col.c-ver{width:9%!important}
-    .qt-defect-table col.c-exec{width:7%!important}.qt-defect-table col.c-zentao{width:6%!important}
-    .qt-defect-table col.c-status{width:13%!important}.qt-defect-table col.c-ops{width:12%!important}
-  }
-  @media(max-width:1280px){ .qt-defect-table{font-size:12.5px} .qt-defect-table th,.qt-defect-table td{padding:9px 6px} }
+  @media(max-width:1280px){ .qt-defect-table{font-size:12px} .qt-defect-table th,.qt-defect-table td{padding:8px 4px} .qt-defect-table .c-ops .qt-btn-sm{padding:4px 5px;font-size:11px} }
   @media(max-width:1100px){ .bug-detail td{padding-left:16px} .bug-detail-grid{grid-template-columns:1fr 1fr} }
 </style>
 <div class="qt-wrap">
@@ -84,7 +76,7 @@
     <div class="qt-table-wrap">
       <table class="qt-defect-table">
         <colgroup>
-          <col class="c-no" style="width:10.5%"><col class="c-desc" style="width:27%"><col class="c-req" style="width:12.5%"><col class="c-case" style="width:12.5%"><col class="c-ver" style="width:8.5%"><col class="c-exec" style="width:5.5%"><col class="c-zentao" style="width:4%"><col class="c-status" style="width:11%"><col class="c-ops" style="width:8.5%">
+          <col class="c-no" style="width:10.5%"><col class="c-desc" style="width:26.5%"><col class="c-req" style="width:11%"><col class="c-case" style="width:10%"><col class="c-ver" style="width:8%"><col class="c-exec" style="width:6.5%"><col class="c-zentao" style="width:5%"><col class="c-status" style="width:12%"><col class="c-ops" style="width:10.5%">
         </colgroup>
         <thead><tr>
           <th class="c-no">缺陷编号</th><th class="c-desc">缺陷描述</th>
@@ -134,9 +126,9 @@
               </form>
               {% endif %}
             </td>
-            <td class="bug-toggle c-ops">
+            <td class="bug-toggle c-ops" style="white-space:nowrap">
               <button type="button" class="qt-btn qt-btn-sm bug-more" data-target="bd-{{ d.id }}" aria-expanded="false">详情</button>
-              {% if d.campaign_id and d.can_edit %}<a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.task_defect_edit', cid=d.campaign_id, bid=d.id) }}">修改</a>{% endif %}
+              {% if d.can_edit %}<a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.task_defect_edit', cid=d.campaign_id, bid=d.id) if d.campaign_id else url_for('dept_testing.defect_standalone_edit', bid=d.id) }}">修改</a>{% endif %}
             </td>
           </tr>
           <tr class="bug-detail" id="bd-{{ d.id }}" hidden><td colspan="9">

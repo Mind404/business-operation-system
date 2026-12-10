@@ -40,12 +40,15 @@
 .qt-defect-form .wide { grid-column:span 2; }
 .qt-defect-form .full { grid-column:1 / -1; }
 .qt-defect-table td { vertical-align:top; }
+.qt-defect-table th { text-align:left; white-space:normal; line-height:1.45; }
+.task-defect-table th.c-zentao { white-space:nowrap; }
+.task-defect-table .c-case b, .task-defect-table .c-req b { white-space:nowrap; font-size:11.5px; }
 .qt-defect-table .desc { line-height:1.55; overflow-wrap:anywhere; }
 .qt-defect-table .bug-no-cell { min-width:0; }
 .qt-defect-table .bug-no-cell .bug-id { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12px; line-height:1.45; font-weight:650; white-space:normal; overflow-wrap:anywhere; }
-.qt-defect-table .task-status-form { display:grid;grid-template-columns:minmax(0,1fr) 26px;gap:4px;margin-top:6px;align-items:center; }
+.qt-defect-table .task-status-form { width:100%;display:grid;grid-template-columns:minmax(0,1fr) 24px;gap:4px;margin-top:6px;align-items:center; }
 .qt-defect-table .task-status-form select { width:100%;min-width:0;font-size:11px;padding:2px 3px;height:26px; }
-.qt-defect-table .task-status-form button { width:26px;height:26px;padding:0;font-size:11px; }
+.qt-defect-table .task-status-form button { width:24px;height:24px;padding:0;font-size:11px; }
 .qt-context { font-size:11.5px; color:#66758a; line-height:1.55; }
 .qt-context b { color:#2b4058; }
 .qt-sev { display:inline-flex; align-items:center; border-radius:999px; padding:2px 8px; font-size:11px; font-weight:700; }
@@ -713,12 +716,12 @@
     <div class="qt-table-wrap">
       <table class="qt-table qt-defect-table task-defect-table" style="table-layout:fixed;width:100%;min-width:880px">
         <colgroup>
-          <col style="width:10.5%"><col style="width:30%"><col style="width:14%"><col style="width:9%"><col style="width:7%"><col style="width:6%"><col style="width:13%"><col style="width:10.5%">
+          <col style="width:10%"><col style="width:26%"><col style="width:10%"><col style="width:10%"><col style="width:7%"><col style="width:6%"><col style="width:5%"><col style="width:14%"><col style="width:12%">
         </colgroup>
         <thead><tr>
           <th>缺陷编号</th><th>缺陷描述</th>
-          <th>关联需求</th>
-          <th>所属版本</th><th>执行结果</th><th>禅道</th>
+          <th>关联需求</th><th>关联用例</th>
+          <th>所属版本</th><th>执行结果</th><th class="c-zentao">禅道</th>
           <th>缺陷状态</th><th>操作</th>
         </tr></thead>
         <tbody>
@@ -729,11 +732,11 @@
               <div class="qt-small qt-muted">{{ (d.created_at or '')[5:16] }}</div></td>
             <td class="desc">
               <div class="qt-strong">{{ d.description or '—' }}</div>
-              <div style="margin-top:5px"><span class="qt-sev sev-{{ d.severity or '一般' }}">{{ d.severity or '一般' }}</span> <span class="qt-tag t-gray">{{ d.priority or 'P2' }}</span> <span class="qt-tag t-gray">{{ d.defect_type or '功能' }}</span>{% if d.environment %} <span class="qt-tag t-gray">{{ d.environment }}</span>{% endif %}{% if d.case_code %} <span class="qt-tag t-gray" title="{{ d.case_title or '' }}">用例 {{ d.case_code }}</span>{% endif %}</div>
-              {% if d.reproduce_steps %}<div class="qt-context" style="margin-top:5px"><b>复现：</b>{{ d.reproduce_steps }}</div>{% endif %}
-              {% if d.actual_result %}<div class="qt-context"><b>实际：</b>{{ d.actual_result }}</div>{% endif %}
+              <div style="margin-top:5px"><span class="qt-sev sev-{{ d.severity or '一般' }}">{{ d.severity or '一般' }}</span> <span class="qt-tag t-gray">{{ d.priority or 'P2' }}</span> <span class="qt-tag t-gray">{{ d.defect_type or '功能' }}</span>{% if d.environment %} <span class="qt-tag t-gray">{{ d.environment }}</span>{% endif %}</div>
+
             </td>
-            <td class="qt-context">{% if d.req_code %}<b>{{ d.req_code }}</b><br>{{ d.req_title or '' }}{% else %}—{% endif %}</td>
+            <td class="qt-context c-req">{% if d.req_code %}<b>{{ d.req_code }}</b><br>{{ d.req_title or '' }}{% else %}—{% endif %}</td>
+            <td class="qt-small c-case">{% if d.case_code %}<b>{{ d.case_code }}</b><br><span class="qt-muted">{{ d.case_title or '' }}</span>{% else %}—{% endif %}</td>
             <td class="qt-small">{{ d.found_version or d.round_version or '—' }}</td>
             <td>{% set er = d.exec_result or '' %}<span class="qt-tag {{ 't-green' if er=='pass' else ('t-red' if er=='fail' else ('t-amber' if er=='blocked' else 't-gray')) }}">{{ {'pass':'PASS','fail':'FAIL','blocked':'BLOCKED'}.get(er, '—') }}</span></td>
             <td>{% if d.zentao_url %}<a class="qt-small" href="{{ d.zentao_url }}" target="_blank">打开</a>{% elif d.bug_no and d.bug_no.startswith('http') %}<a class="qt-small" href="{{ d.bug_no }}" target="_blank">打开</a>{% else %}—{% endif %}</td>
@@ -756,7 +759,7 @@
             </td>
           </tr>
         {% else %}
-          <tr><td colspan="8"><div class="qt-empty">暂无缺陷。点右上角“登记缺陷”，或在执行页对失败用例直接登记。</div></td></tr>
+          <tr><td colspan="9"><div class="qt-empty">暂无缺陷。点右上角“登记缺陷”，或在执行页对失败用例直接登记。</div></td></tr>
         {% endfor %}
         </tbody>
       </table>

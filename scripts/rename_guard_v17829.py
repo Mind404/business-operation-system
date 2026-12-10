@@ -31,6 +31,7 @@ B = os.path.join(APP_DIR, 'business.db')
 OLD = 'quality_testing'
 NEW = 'dept_testing'
 CLASSIC = 'quality_testing_classic'
+CLASSIC_INSTALLED = False
 
 failures = []
 checks = 0
@@ -90,11 +91,13 @@ def strip_classic(text):
 
 
 def test_registry_and_data():
+    global CLASSIC_INSTALLED
+    CLASSIC_INSTALLED = bool(one(B, 'SELECT 1 FROM plugin_registry WHERE id=?', (CLASSIC,)))
     reg = one(B, 'SELECT id,name,enabled,version,install_type FROM plugin_registry WHERE id=?', (NEW,))
     ok(bool(reg), 'plugin_registry missing %s' % NEW)
     if reg:
         ok(reg['enabled'] == 1, 'dept_testing not enabled')
-        ok(reg['version'] == '17.8.29.2', 'registry version=%s' % reg['version'])
+        ok(reg['version'] == '17.8.29.3', 'registry version=%s' % reg['version'])
     ok(not one(B, 'SELECT 1 FROM plugin_registry WHERE id=?', (OLD,)), 'old registry row still exists')
 
     tabs = all_rows(B, 'SELECT plugin_id, actual_name FROM plugin_tables ORDER BY actual_name')
@@ -115,7 +118,9 @@ def test_registry_and_data():
 
     # 迁移证据里的源/目标计数必须一致；当前库只会在测试后增长，不能反向变小。
     report_path = os.path.join(APP_DIR, 'data', 'dept_testing_migration_v22.json')
-    ok(os.path.isfile(report_path), 'migration report missing')
+    if CLASSIC_INSTALLED:
+        ok(os.path.isfile(report_path), 'migration report missing')
+    # 纯净包里经典版已被移除，迁移报告可以随插件一起清理；旧插件必须已不存在。
     if os.path.isfile(report_path):
         import json
         report = json.load(open(report_path, encoding='utf-8'))
@@ -135,7 +140,10 @@ def test_routes():
     classic_eps = sorted({r.endpoint for r in rules if r.endpoint.startswith(CLASSIC + '.')})
     ok(len(dept_eps) >= 100, 'dept_testing endpoints=%s < 100' % len(dept_eps))
     ok(not old_eps, 'old quality_testing endpoints still registered: %s' % old_eps[:5])
-    ok(len(classic_eps) >= 4, 'classic endpoints lost: %s' % len(classic_eps))
+    if CLASSIC_INSTALLED:
+        ok(len(classic_eps) >= 4, 'classic endpoints lost: %s' % len(classic_eps))
+    else:
+        ok(not classic_eps, 'classic endpoints remain in pure package: %s' % classic_eps[:4])
     bad_prefix = [r.rule for r in rules if r.endpoint.startswith(NEW + '.') and not r.rule.startswith('/dept_testing')]
     ok(not bad_prefix, 'dept_testing rule outside /dept_testing: %s' % bad_prefix[:5])
 
@@ -222,7 +230,7 @@ def test_pages_and_nav():
         body = strip_classic(adm.get_data(as_text=True))
         ok('dept_testing' in body, 'plugin admin page missing dept_testing')
         ok(OLD not in body, 'plugin admin page still contains old quality_testing')
-        ok('17.8.29.2' in body, 'plugin admin page does not show 17.8.29.0')
+        ok('17.8.29.3' in body, 'plugin admin page does not show 17.8.29.0')
 
     # 跨插件详情页的链接必须指向新插件。
     dem = one(os.path.join(APP_DIR, 'data', 'demand_order.db'),
