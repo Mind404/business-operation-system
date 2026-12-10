@@ -277,7 +277,7 @@ def init_plugin_tables():
             (p['id'], name, icon, grp, p['core'], desc, endpoint,
              json.dumps(tables, ensure_ascii=False)))
     # v12.1.0 目录自动发现：扫描 plugins/ 下带 manifest+blueprint 的插件，未登记则登记；
-    # 已登记但仍是旧身份（如 quality_testing 从外链套壳改成部门测试）则按 manifest 刷新，
+    # 已登记但仍是旧身份（如 dept_testing 从外链套壳改成部门测试）则按 manifest 刷新，
     # 只保留 enabled/install_type 两个平台管理字段。
     for pid, man in _manifest_map().items():
         if pid in [p['id'] for p in PLUGINS]:

@@ -114,7 +114,7 @@ def add_shared_test_design(demand_rows):
     否则版本虽然有需求，但需求侧从未录入测试方案，新建任务会出现“需求 3 条、范围 0 条”，
     既不真实，也掩盖转测复制链路的问题。
     """
-    t = S.db('data/quality_testing.db')
+    t = S.db('data/dept_testing.db')
     made_req = made_case = 0
     for idx, dem in enumerate(demand_rows, 1):
         if t.execute('SELECT 1 FROM qt_requirements WHERE campaign_id=0 AND demand_no=? AND deleted_at IS NULL',
@@ -165,8 +165,8 @@ def add_shared_test_design(demand_rows):
 
 def add_bundles_and_artifacts():
     """给每个测试任务补一个有效转测包与主包/配套文件，覆盖文件管理页。"""
-    root = os.path.join(S.ROOT, 'data', 'quality_testing_uploads', 'artifacts')
-    t = S.db('data/quality_testing.db')
+    root = os.path.join(S.ROOT, 'data', 'dept_testing_uploads', 'artifacts')
+    t = S.db('data/dept_testing.db')
     rows = t.execute('SELECT c.id cid, c.product_code, c.target_version, r.id rid, r.name rname '
                      'FROM qt_campaigns c JOIN qt_rounds r ON r.campaign_id=c.id '
                      'ORDER BY c.id, r.id').fetchall()
@@ -218,7 +218,7 @@ def add_bundles_and_artifacts():
 
 def add_extra_defects():
     """在种子已有 12 条缺陷基础上，按任务补全严重程度、优先级、环境、复现步骤等字段。"""
-    t = S.db('data/quality_testing.db')
+    t = S.db('data/dept_testing.db')
     rows = t.execute('SELECT c.id cid, c.product_code, c.target_version, r.id rid, r.status rstatus '
                      'FROM qt_campaigns c JOIN qt_rounds r ON r.campaign_id=c.id ORDER BY c.id').fetchall()
     extra = 0
@@ -266,14 +266,14 @@ def add_extra_defects():
 
 
 def add_reports():
-    t = S.db('data/quality_testing.db')
+    t = S.db('data/dept_testing.db')
     rows = t.execute("SELECT c.id cid, c.target_version, r.id rid FROM qt_campaigns c "
                      "JOIN qt_rounds r ON r.campaign_id=c.id WHERE r.status='已完成' ORDER BY c.id").fetchall()
     added = 0
     for row in rows:
         t.execute('INSERT INTO qt_reports(round_id, title, url, uploaded_by, uploaded_at) VALUES (?,?,?,?,?)',
                   (row['rid'], '%s %s 测试报告' % (row['target_version'], '版本'),
-                   '/quality_testing/rounds/%s/report.html' % row['rid'],
+                   '/dept_testing/rounds/%s/report.html' % row['rid'],
                    '王测试', S.NOW))
         added += 1
     t.commit(); t.close()
@@ -292,7 +292,7 @@ def main():
     bundles = add_bundles_and_artifacts()
     defects = add_extra_defects()
     reports = add_reports()
-    t = S.db('data/quality_testing.db')
+    t = S.db('data/dept_testing.db')
     counts = {
         'products': len(S.PRODUCTS),
         'versions': len(S.VERSIONS),

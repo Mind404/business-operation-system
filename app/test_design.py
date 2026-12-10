@@ -4,7 +4,7 @@
 设计口径
 --------
 1. 测试用例只在一个地方录入：需求工单「测试方案」页。
-2. 落库位置复用部门测试的公共资产库（quality_testing.qt_requirements / qt_cases，
+2. 落库位置复用部门测试的公共资产库（dept_testing.qt_requirements / qt_cases，
    campaign_id=0），因此部门测试、测试资产库、需求工单看到的是同一批数据。
 3. 版本转测时，把公共资产库里的需求、测试点、用例按版本复制一份快照到测试任务，
    部门测试不需要再次手工录入；复制以 ref_code 幂等，重复转测不会产生重复用例。
@@ -13,7 +13,7 @@
 """
 from datetime import datetime
 
-from plugins.quality_testing import qt_db as Q
+from plugins.dept_testing import qt_db as Q
 
 
 def now():

@@ -387,7 +387,7 @@ NAV_DEFAULT_ORDER = [
     'workbench',
     'wbs',
     'demand_order',
-    'quality_testing',
+    'dept_testing',
     'quality_testing_classic',
     'univer_sheet',
     'version_plan',
@@ -639,12 +639,12 @@ def _role_nav_rank():
     """
     dept = (session.get('department') or '').strip()
     orders = {
-        '产品部': ['demand_order', 'version_plan', 'wbs', 'quality_testing', 'univer_sheet'],
-        '质量部': ['quality_testing', 'demand_order', 'wbs', 'version_plan', 'univer_sheet'],
-        '研发一部': ['wbs', 'demand_order', 'quality_testing', 'version_plan', 'univer_sheet'],
-        '计划部': ['wbs', 'version_plan', 'demand_order', 'quality_testing', 'univer_sheet'],
+        '产品部': ['demand_order', 'version_plan', 'wbs', 'dept_testing', 'univer_sheet'],
+        '质量部': ['dept_testing', 'demand_order', 'wbs', 'version_plan', 'univer_sheet'],
+        '研发一部': ['wbs', 'demand_order', 'dept_testing', 'version_plan', 'univer_sheet'],
+        '计划部': ['wbs', 'version_plan', 'demand_order', 'dept_testing', 'univer_sheet'],
     }
-    base = orders.get(dept, ['wbs', 'demand_order', 'quality_testing', 'version_plan', 'univer_sheet'])
+    base = orders.get(dept, ['wbs', 'demand_order', 'dept_testing', 'version_plan', 'univer_sheet'])
     rank = {pid: i for i, pid in enumerate(base)}
     rank['quality_testing_classic'] = 99
     return rank
@@ -3744,7 +3744,7 @@ if __name__ == '__main__':
                 import sqlite3 as _sq
                 _db = _sq.connect(app.config['DATABASE'])
                 for _r in _db.execute("SELECT id, name, enabled, install_type FROM plugin_registry "
-                                      "WHERE id IN ('demand_order','version_plan','quality_testing',"
+                                      "WHERE id IN ('demand_order','version_plan','dept_testing',"
                                       "'quality_testing_classic','univer_sheet','wbs','release_archive') "
                                       "ORDER BY id").fetchall():
                     print('  插件 %-16s 启用=%s  接入方式=%s' % (_r[0], '是' if _r[2] else '否(导航会隐藏)',

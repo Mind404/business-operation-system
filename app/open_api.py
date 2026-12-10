@@ -348,7 +348,7 @@ def test_campaigns():
         args.append(status)
     sql, args = _like_filter(sql, args, request.args.get('q'),
                              ['name', 'product_code', 'target_version', 'description'])
-    con = _plugin_db('quality_testing')
+    con = _plugin_db('dept_testing')
     total = con.execute(sql.replace('SELECT * FROM', 'SELECT COUNT(*) FROM', 1), args).fetchone()[0]
     rows = con.execute(sql + ' ORDER BY id DESC LIMIT ? OFFSET ?', args + [limit, offset]).fetchall()
     # 每个任务聚合轮次与缺陷数
@@ -381,7 +381,7 @@ def test_rounds():
     if cid:
         sql += ' AND r.campaign_id=?'
         args.append(cid)
-    con = _plugin_db('quality_testing')
+    con = _plugin_db('dept_testing')
     total = con.execute(sql.replace('SELECT r.*, c.name AS campaign_name, c.product_code, c.target_version',
                                     'SELECT COUNT(*)', 1), args).fetchone()[0]
     rows = con.execute(sql + ' ORDER BY r.id DESC LIMIT ? OFFSET ?', args + [limit, offset]).fetchall()
@@ -409,7 +409,7 @@ def test_cases():
         sql += ' AND campaign_id=?'
         args.append(cid)
     sql, args = _like_filter(sql, args, request.args.get('q'), ['code', 'title', 'module', 'steps'])
-    con = _plugin_db('quality_testing')
+    con = _plugin_db('dept_testing')
     total = con.execute(sql.replace('SELECT * FROM', 'SELECT COUNT(*) FROM', 1), args).fetchone()[0]
     rows = con.execute(sql + ' ORDER BY id DESC LIMIT ? OFFSET ?', args + [limit, offset]).fetchall()
     con.close()
@@ -447,7 +447,7 @@ def defects():
         args.append(since)
     sql, args = _like_filter(sql, args, request.args.get('q'),
                              ['d.description', 'd.bug_no', 'd.reproduce_steps'])
-    con = _plugin_db('quality_testing')
+    con = _plugin_db('dept_testing')
     total = con.execute(sql.replace('SELECT d.*, c.name AS campaign_name, c.product_code, c.target_version',
                                     'SELECT COUNT(*)', 1), args).fetchone()[0]
     rows = con.execute(sql + ' ORDER BY d.id DESC LIMIT ? OFFSET ?', args + [limit, offset]).fetchall()

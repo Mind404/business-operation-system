@@ -17,7 +17,7 @@ with sync_playwright() as p:
     page = b.new_page(viewport={'width': 1440, 'height': 1000})
     login(page)
 
-    page.goto(BASE + '/quality_testing/tasks/new')
+    page.goto(BASE + '/dept_testing/tasks/new')
     page.select_option('select[name=product]', 'NB2')
     page.wait_for_load_state('networkidle')
     page.select_option('select[name=version]', '3.9.0')

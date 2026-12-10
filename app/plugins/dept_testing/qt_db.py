@@ -1,0 +1,1590 @@
+# -*- coding: utf-8 -*-
+"""部门测试（测试管理）数据层：建表、权限、范围推导、平台契约同步。
+
+设计要点
+- 数据落 data/dept_testing.db（插件独立库），全部表以 qt_ 前缀经平台统一入口登记。
+- 保留 dt_batches / dt_items 两张平台契约表：需求工单详情、版本规划发布门禁继续读它们。
+  批次由「迭代版本」自动派生，不再人工建批次。
+- 权限：平台管理员=测试管理员；其余账号=测试员（可看全部、只改自己创建的任务）；guest 只读。
+"""
+import json
+import os
+import re
+from datetime import datetime
+
+from plugin_system import create_plugin_table, get_plugin_db
+
+PID = 'dept_testing'
+
+# 逻辑表名 → 实际表名缓存
+_T = {}
+
+RESULTS = ['pass', 'fail', 'blocked', 'notrun']
+RESULT_LABEL = {'pass': '通过', 'fail': '不通过', 'blocked': '阻塞', 'notrun': '未执行'}
+RESULT_TO_DT = {'pass': '通过', 'fail': '不通过', 'blocked': '阻塞', 'notrun': '待测试'}
+RESULT_FROM_DT = {'通过': 'pass', '不通过': 'fail', '阻塞': 'blocked', '待测试': 'notrun'}
+
+ROUND_STATUS = ['准备中', '测试中', '已完成', '已归档']
+DEFECT_STATUS = ['待定位', '待修复', '已解决']
+DEFECT_SEVERITY = ['致命', '严重', '一般', '提示']
+DEFECT_PRIORITY = ['P0', 'P1', 'P2', 'P3']
+DEFECT_TYPE = ['功能', '性能', '兼容性', '安全', '文档', '其他']
+
+TABLES = [
+    ('qt_campaigns', '''CREATE TABLE IF NOT EXISTS qt_campaigns (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        product_code TEXT DEFAULT '',
+        target_version TEXT DEFAULT '',
+        owner TEXT DEFAULT '',
+        description TEXT DEFAULT '',
+        plan_release_date TEXT DEFAULT '',
+        status TEXT DEFAULT 'active',
+        created_by TEXT DEFAULT '',
+        created_at TEXT,
+        archived_at TEXT,
+        updated_at TEXT)'''),
+    ('qt_rounds', '''CREATE TABLE IF NOT EXISTS qt_rounds (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        campaign_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT DEFAULT '',
+        iteration_no INTEGER DEFAULT 0,
+        version_no TEXT DEFAULT '',
+        is_release INTEGER DEFAULT 0,
+        start_date TEXT DEFAULT '',
+        end_date TEXT DEFAULT '',
+        status TEXT DEFAULT '准备中',
+        conclusion TEXT DEFAULT '',
+        report_url TEXT DEFAULT '',
+        report_form TEXT DEFAULT '',
+        created_by TEXT DEFAULT '',
+        created_at TEXT,
+        completed_by TEXT DEFAULT '',
+        completed_at TEXT,
+        updated_at TEXT,
+        batch_id INTEGER DEFAULT 0,
+        case_snapshot TEXT DEFAULT '')'''),
+    ('qt_round_fix_defects', '''CREATE TABLE IF NOT EXISTS qt_round_fix_defects (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        round_id INTEGER NOT NULL,
+        defect_id INTEGER NOT NULL,
+        note TEXT DEFAULT '',
+        created_at TEXT,
+        UNIQUE(round_id, defect_id))'''),
+    ('qt_requirements', '''CREATE TABLE IF NOT EXISTS qt_requirements (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        campaign_id INTEGER NOT NULL,
+        code TEXT DEFAULT '',
+        title TEXT NOT NULL,
+        description TEXT DEFAULT '',
+        priority TEXT DEFAULT '中',
+        req_type TEXT DEFAULT '',
+        source TEXT DEFAULT '',
+        system_type TEXT DEFAULT '',
+        module TEXT DEFAULT '',
+        developer TEXT DEFAULT '',
+        tester TEXT DEFAULT '',
+        acceptance TEXT DEFAULT '',
+        dev_plan TEXT DEFAULT '',
+        change_scope TEXT DEFAULT '',
+        demand_no TEXT DEFAULT '',
+        demand_id INTEGER DEFAULT 0,
+        deleted_at TEXT,
+        deleted_by TEXT DEFAULT '',
+        created_at TEXT,
+        updated_at TEXT)'''),
+    ('qt_points', '''CREATE TABLE IF NOT EXISTS qt_points (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        campaign_id INTEGER NOT NULL,
+        code TEXT DEFAULT '',
+        requirement_id INTEGER DEFAULT 0,
+        title TEXT NOT NULL,
+        design_method TEXT DEFAULT '',
+        expected TEXT DEFAULT '',
+        deleted_at TEXT,
+        deleted_by TEXT DEFAULT '',
+        created_at TEXT,
+        updated_at TEXT)'''),
+    ('qt_cases', '''CREATE TABLE IF NOT EXISTS qt_cases (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        campaign_id INTEGER NOT NULL,
+        code TEXT DEFAULT '',
+        ref_code TEXT DEFAULT '',
+        title TEXT NOT NULL,
+        requirement_id INTEGER DEFAULT 0,
+        point_id INTEGER DEFAULT 0,
+        priority TEXT DEFAULT '中',
+        case_type TEXT DEFAULT '',
+        test_env TEXT DEFAULT '',
+        precondition TEXT DEFAULT '',
+        steps TEXT DEFAULT '',
+        expected TEXT DEFAULT '',
+        design_method TEXT DEFAULT '',
+        design_status TEXT DEFAULT 'draft',
+        demand_no TEXT DEFAULT '',
+        demand_id INTEGER DEFAULT 0,
+        review_status TEXT DEFAULT 'draft',
+        final_reviewed_at TEXT,
+        deleted_at TEXT,
+        deleted_by TEXT DEFAULT '',
+        created_at TEXT,
+        updated_at TEXT)'''),
+    ('qt_case_reviewers', '''CREATE TABLE IF NOT EXISTS qt_case_reviewers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        case_id INTEGER NOT NULL,
+        reviewer TEXT DEFAULT '',
+        decision TEXT DEFAULT 'pending',
+        remark TEXT DEFAULT '',
+        reviewed_at TEXT,
+        created_at TEXT)'''),
+    ('qt_case_review_logs', '''CREATE TABLE IF NOT EXISTS qt_case_review_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        case_id INTEGER NOT NULL,
+        action TEXT DEFAULT '',
+        operator TEXT DEFAULT '',
+        remark TEXT DEFAULT '',
+        created_at TEXT)'''),
+    ('qt_iter_reqs', '''CREATE TABLE IF NOT EXISTS qt_iter_reqs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        round_id INTEGER NOT NULL,
+        requirement_id INTEGER NOT NULL,
+        covered INTEGER DEFAULT 1,
+        updated_at TEXT,
+        UNIQUE(round_id, requirement_id))'''),
+    ('qt_iter_cases', '''CREATE TABLE IF NOT EXISTS qt_iter_cases (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        round_id INTEGER NOT NULL,
+        case_id INTEGER NOT NULL,
+        created_at TEXT,
+        UNIQUE(round_id, case_id))'''),
+    ('qt_iter_exclusions', '''CREATE TABLE IF NOT EXISTS qt_iter_exclusions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        round_id INTEGER NOT NULL,
+        case_id INTEGER NOT NULL,
+        created_at TEXT,
+        UNIQUE(round_id, case_id))'''),
+    ('qt_executions', '''CREATE TABLE IF NOT EXISTS qt_executions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        round_id INTEGER NOT NULL,
+        case_id INTEGER NOT NULL,
+        result TEXT DEFAULT 'notrun',
+        actual TEXT DEFAULT '',
+        executor TEXT DEFAULT '',
+        exec_date TEXT DEFAULT '',
+        bug_no TEXT DEFAULT '',
+        defect_status TEXT DEFAULT '待修复',
+        remark TEXT DEFAULT '',
+        updated_at TEXT,
+        UNIQUE(round_id, case_id))'''),
+    ('qt_exec_attachments', '''CREATE TABLE IF NOT EXISTS qt_exec_attachments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        exec_id INTEGER NOT NULL,
+        file_name TEXT DEFAULT '',
+        original_name TEXT DEFAULT '',
+        stored_name TEXT DEFAULT '',
+        size INTEGER DEFAULT 0,
+        created_at TEXT)'''),
+    ('qt_transfers', '''CREATE TABLE IF NOT EXISTS qt_transfers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        round_id INTEGER NOT NULL UNIQUE,
+        software_version TEXT DEFAULT '',
+        hw_sn TEXT DEFAULT '',
+        download_url TEXT DEFAULT '',
+        product_manager TEXT DEFAULT '',
+        test_manager TEXT DEFAULT '',
+        new_features TEXT DEFAULT '',
+        new_feature_req_ids TEXT DEFAULT '',
+        regression_defects TEXT DEFAULT '',
+        regression_defect_nos TEXT DEFAULT '',
+        basic_features TEXT DEFAULT '',
+        basic_feature_req_ids TEXT DEFAULT '',
+        focus_points TEXT DEFAULT '',
+        sections_json TEXT DEFAULT '',
+        new_feature_note TEXT DEFAULT '',
+        regression_note TEXT DEFAULT '',
+        dev_confirm_json TEXT DEFAULT '',
+        updated_by TEXT DEFAULT '',
+        updated_at TEXT)'''),
+    ('qt_req_case_links', '''CREATE TABLE IF NOT EXISTS qt_req_case_links (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        requirement_id INTEGER NOT NULL,
+        case_id INTEGER NOT NULL,
+        link_source TEXT DEFAULT 'design',
+        content_hash TEXT DEFAULT '',
+        created_by TEXT DEFAULT '',
+        created_at TEXT,
+        deleted_at TEXT,
+        UNIQUE(requirement_id, case_id))'''),
+    ('qt_case_suites', '''CREATE TABLE IF NOT EXISTS qt_case_suites (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        code TEXT DEFAULT '',
+        name TEXT NOT NULL,
+        product_code TEXT DEFAULT '',
+        module TEXT DEFAULT '',
+        owner TEXT DEFAULT '',
+        description TEXT DEFAULT '',
+        status TEXT DEFAULT 'active',
+        created_at TEXT,
+        updated_at TEXT)'''),
+    ('qt_case_suite_items', '''CREATE TABLE IF NOT EXISTS qt_case_suite_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        suite_id INTEGER NOT NULL,
+        case_id INTEGER NOT NULL,
+        seq INTEGER DEFAULT 0,
+        created_at TEXT,
+        UNIQUE(suite_id, case_id))'''),
+    ('qt_transfer_changes', '''CREATE TABLE IF NOT EXISTS qt_transfer_changes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        transfer_id INTEGER NOT NULL,
+        field TEXT DEFAULT '',
+        old_value TEXT DEFAULT '',
+        new_value TEXT DEFAULT '',
+        reason TEXT DEFAULT '',
+        operator TEXT DEFAULT '',
+        created_at TEXT)'''),
+    ('qt_reports', '''CREATE TABLE IF NOT EXISTS qt_reports (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        round_id INTEGER NOT NULL,
+        title TEXT DEFAULT '',
+        url TEXT DEFAULT '',
+        uploaded_by TEXT DEFAULT '',
+        uploaded_at TEXT)'''),
+    ('qt_release_note_drafts', '''CREATE TABLE IF NOT EXISTS qt_release_note_drafts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        campaign_id INTEGER NOT NULL UNIQUE,
+        version_type TEXT DEFAULT '正式版',
+        release_scope TEXT DEFAULT '全量用户',
+        overview TEXT DEFAULT '',
+        incompatibles TEXT DEFAULT '',
+        upgrade_notes TEXT DEFAULT '',
+        support_info TEXT DEFAULT '',
+        updated_by TEXT DEFAULT '',
+        updated_at TEXT)'''),
+    ('qt_defects', '''CREATE TABLE IF NOT EXISTS qt_defects (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        campaign_id INTEGER DEFAULT 0,
+        round_id INTEGER DEFAULT 0,
+        requirement_id INTEGER DEFAULT 0,
+        case_id INTEGER DEFAULT 0,
+        point_id INTEGER DEFAULT 0,
+        bug_no TEXT DEFAULT '',
+        description TEXT DEFAULT '',
+        zentao_url TEXT DEFAULT '',
+        status TEXT DEFAULT '待修复',
+        exec_id INTEGER DEFAULT 0,
+        severity TEXT DEFAULT '一般',
+        priority TEXT DEFAULT 'P2',
+        defect_type TEXT DEFAULT '功能',
+        assignee TEXT DEFAULT '',
+        environment TEXT DEFAULT '',
+        found_version TEXT DEFAULT '',
+        reproduce_steps TEXT DEFAULT '',
+        expected_result TEXT DEFAULT '',
+        actual_result TEXT DEFAULT '',
+        resolution TEXT DEFAULT '',
+        created_by TEXT DEFAULT '',
+        created_at TEXT,
+        updated_at TEXT)'''),
+    ('qt_defect_mutes', '''CREATE TABLE IF NOT EXISTS qt_defect_mutes (
+        exec_id INTEGER PRIMARY KEY,
+        created_by TEXT DEFAULT '',
+        created_at TEXT)'''),
+    ('qt_defect_mute_rules', '''CREATE TABLE IF NOT EXISTS qt_defect_mute_rules (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        campaign_id INTEGER NOT NULL,
+        description TEXT NOT NULL,
+        round_id INTEGER DEFAULT 0,
+        created_by TEXT DEFAULT '',
+        created_at TEXT,
+        UNIQUE(campaign_id, description))'''),
+    ('qt_campaign_reports', '''CREATE TABLE IF NOT EXISTS qt_campaign_reports (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        campaign_id INTEGER NOT NULL,
+        title TEXT DEFAULT '',
+        file_name TEXT DEFAULT '',
+        stored_name TEXT DEFAULT '',
+        artifact_id INTEGER DEFAULT 0,
+        size INTEGER DEFAULT 0,
+        generated_by TEXT DEFAULT '',
+        generated_at TEXT)'''),
+    ('qt_release_notes', '''CREATE TABLE IF NOT EXISTS qt_release_notes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        campaign_id INTEGER NOT NULL,
+        title TEXT DEFAULT '',
+        file_name TEXT DEFAULT '',
+        stored_name TEXT DEFAULT '',
+        artifact_id INTEGER DEFAULT 0,
+        size INTEGER DEFAULT 0,
+        generated_by TEXT DEFAULT '',
+        generated_at TEXT)'''),
+    ('qt_legacy_map', '''CREATE TABLE IF NOT EXISTS qt_legacy_map (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source_db TEXT DEFAULT '',
+        source_table TEXT DEFAULT '',
+        legacy_id TEXT DEFAULT '',
+        target_table TEXT DEFAULT '',
+        target_id INTEGER DEFAULT 0,
+        created_at TEXT,
+        UNIQUE(source_db, source_table, legacy_id))'''),
+    ('qt_members', '''CREATE TABLE IF NOT EXISTS qt_members (
+        username TEXT PRIMARY KEY,
+        display_name TEXT DEFAULT '',
+        qt_role TEXT DEFAULT 'user',
+        updated_at TEXT)'''),
+    ('qt_settings', '''CREATE TABLE IF NOT EXISTS qt_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT DEFAULT '')'''),
+    ('qt_transfer_bundles', '''CREATE TABLE IF NOT EXISTS qt_transfer_bundles (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        bundle_no TEXT NOT NULL UNIQUE,
+        campaign_id INTEGER NOT NULL,
+        round_id INTEGER NOT NULL,
+        version_no TEXT DEFAULT '',
+        status TEXT DEFAULT '有效',
+        primary_artifact_id INTEGER DEFAULT 0,
+        external_link TEXT DEFAULT '',
+        external_note TEXT DEFAULT '',
+        note TEXT DEFAULT '',
+        created_by TEXT DEFAULT '',
+        created_at TEXT,
+        superseded_at TEXT,
+        superseded_by INTEGER DEFAULT 0)'''),
+    ('qt_artifacts', '''CREATE TABLE IF NOT EXISTS qt_artifacts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        campaign_id INTEGER NOT NULL,
+        round_id INTEGER DEFAULT 0,
+        bundle_id INTEGER DEFAULT 0,
+        category TEXT DEFAULT '发布版本包',
+        title TEXT DEFAULT '',
+        file_name TEXT DEFAULT '',
+        stored_name TEXT DEFAULT '',
+        size INTEGER DEFAULT 0,
+        sha256 TEXT DEFAULT '',
+        is_primary INTEGER DEFAULT 0,
+        file_role TEXT DEFAULT '',
+        note TEXT DEFAULT '',
+        uploaded_by TEXT DEFAULT '',
+        uploaded_at TEXT)'''),
+    ('qt_feedbacks', '''CREATE TABLE IF NOT EXISTS qt_feedbacks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        campaign_id INTEGER DEFAULT 0,
+        round_id INTEGER DEFAULT 0,
+        category TEXT DEFAULT '使用问题',
+        content TEXT DEFAULT '',
+        page_path TEXT DEFAULT '',
+        contact TEXT DEFAULT '',
+        status TEXT DEFAULT '待处理',
+        reply TEXT DEFAULT '',
+        created_by TEXT DEFAULT '',
+        replied_by TEXT DEFAULT '',
+        replied_at TEXT,
+        created_at TEXT,
+        updated_at TEXT)'''),
+    ('qt_migrations', '''CREATE TABLE IF NOT EXISTS qt_migrations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source TEXT DEFAULT '',
+        stats TEXT DEFAULT '',
+        created_at TEXT)'''),
+]
+
+# dt_* 平台契约表所需补充列（老库可能没有）
+DT_EXTRA = {
+    'qt_defects': [('bug_no', 'TEXT DEFAULT ""'),
+                   ('found_round', 'INTEGER DEFAULT 0'), ('verified_round', 'INTEGER DEFAULT 0'),
+                   ('verified_by', 'TEXT DEFAULT ""'), ('verified_at', 'TEXT DEFAULT ""'),
+                   ('reopen_count', 'INTEGER DEFAULT 0'),
+                   ('severity', 'TEXT DEFAULT "一般"'), ('priority', 'TEXT DEFAULT "P2"'),
+                   ('defect_type', 'TEXT DEFAULT "功能"'), ('assignee', 'TEXT DEFAULT ""'),
+                   ('environment', 'TEXT DEFAULT ""'), ('found_version', 'TEXT DEFAULT ""'),
+                   ('reproduce_steps', 'TEXT DEFAULT ""'), ('expected_result', 'TEXT DEFAULT ""'),
+                   ('actual_result', 'TEXT DEFAULT ""'), ('resolution', 'TEXT DEFAULT ""')],
+    'qt_requirements': [('dev_plan', 'TEXT DEFAULT ""'), ('change_scope', 'TEXT DEFAULT ""')],
+    'qt_cases': [('design_method', 'TEXT DEFAULT ""'), ('design_status', 'TEXT DEFAULT "draft"'),
+                 ('demand_no', 'TEXT DEFAULT ""'), ('demand_id', 'INTEGER DEFAULT 0'),
+                 ('case_kind', 'TEXT DEFAULT "requirement"'), ('product_code', 'TEXT DEFAULT ""'),
+                 ('module', 'TEXT DEFAULT ""'), ('maintainer', 'TEXT DEFAULT ""'),
+                 ('status', 'TEXT DEFAULT "active"'), ('origin', 'TEXT DEFAULT "legacy"'),
+                 ('content_hash', 'TEXT DEFAULT ""'), ('last_result', 'TEXT DEFAULT ""'),
+                 ('last_executed_at', 'TEXT DEFAULT ""'), ('origin_case_id', 'INTEGER DEFAULT 0')],
+    'qt_campaigns': [('software_version_code', 'TEXT DEFAULT ""'), ('confirm_status', 'TEXT DEFAULT ""')],
+    'qt_rounds': [('scope_mode', 'TEXT DEFAULT "全量"'), ('started_at', 'TEXT DEFAULT ""'),
+                  ('closed_at', 'TEXT DEFAULT ""'), ('pure_regression', 'INTEGER DEFAULT 0'),
+                  ('pure_regression_reason', 'TEXT DEFAULT ""'), ('waiver_note', 'TEXT DEFAULT ""'),
+                  ('open_defects_at_complete', 'INTEGER DEFAULT 0')],
+    'qt_transfers': [('software_version_code', 'TEXT DEFAULT ""'), ('confirm_status', 'TEXT DEFAULT ""'),
+                     ('dev_confirm_by', 'TEXT DEFAULT ""'), ('dev_confirm_at', 'TEXT DEFAULT ""'),
+                     ('test_accept_by', 'TEXT DEFAULT ""'), ('test_accept_at', 'TEXT DEFAULT ""'),
+                     ('scope_snapshot', 'TEXT DEFAULT ""'), ('change_version', 'INTEGER DEFAULT 0'),
+                     ('dev_confirm_json', 'TEXT DEFAULT ""'),
+                     ('new_feature_note', 'TEXT DEFAULT ""'), ('regression_note', 'TEXT DEFAULT ""')],
+    'dt_batches': [('round_id', 'INTEGER DEFAULT 0'), ('campaign_id', 'INTEGER DEFAULT 0'),
+                   ('report_url', 'TEXT DEFAULT ""'), ('source', 'TEXT DEFAULT ""'),
+                   ('confirm_status', 'TEXT DEFAULT ""'), ('software_version_code', 'TEXT DEFAULT ""'),
+                   ('test_owner', 'TEXT DEFAULT ""')],
+    'dt_items': [('requirement_id', 'INTEGER DEFAULT 0'), ('demand_no', 'TEXT DEFAULT ""'),
+                 ('case_total', 'INTEGER DEFAULT 0'), ('case_pass', 'INTEGER DEFAULT 0'),
+                 ('case_fail', 'INTEGER DEFAULT 0'), ('case_blocked', 'INTEGER DEFAULT 0')],
+}
+
+DT_BATCHES_DDL = '''CREATE TABLE IF NOT EXISTS dt_batches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    batch_no TEXT UNIQUE,
+    name TEXT,
+    version_no TEXT,
+    product_code TEXT,
+    status TEXT,
+    total INTEGER DEFAULT 0,
+    passed INTEGER DEFAULT 0,
+    failed INTEGER DEFAULT 0,
+    blocked INTEGER DEFAULT 0,
+    conclusion TEXT,
+    scope_json TEXT,
+    created_by TEXT,
+    created_at TEXT,
+    completed_by TEXT,
+    completed_at TEXT,
+    updated_at TEXT,
+    round_id INTEGER DEFAULT 0,
+    campaign_id INTEGER DEFAULT 0,
+    report_url TEXT DEFAULT "",
+    source TEXT DEFAULT "")'''
+
+DT_ITEMS_DDL = '''CREATE TABLE IF NOT EXISTS dt_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    batch_id INTEGER,
+    order_id INTEGER,
+    order_no TEXT,
+    title TEXT,
+    version_no TEXT,
+    acceptance TEXT,
+    test_points TEXT,
+    result TEXT,
+    note TEXT,
+    tested_by TEXT,
+    tested_at TEXT,
+    requirement_id INTEGER DEFAULT 0,
+    demand_no TEXT DEFAULT "",
+    case_total INTEGER DEFAULT 0,
+    case_pass INTEGER DEFAULT 0,
+    case_fail INTEGER DEFAULT 0,
+    case_blocked INTEGER DEFAULT 0)'''
+
+
+def now():
+    return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+
+
+def today():
+    return datetime.now().strftime('%Y-%m-%d')
+
+
+def db():
+    """同一请求内复用连接：get_plugin_db 每次都会建目录/连接，页面逐行查询时开销极大。"""
+    try:
+        from flask import g, has_app_context
+        if has_app_context():
+            con = getattr(g, '_qt_db_con', None)
+            if con is None:
+                con = get_plugin_db(PID)
+                g._qt_db_con = con
+            return con
+    except Exception:
+        pass
+    return get_plugin_db(PID)
+
+
+def ensure():
+    """幂等建表：新表走平台统一入口，dt_* 保持原有契约并补列。"""
+    if _T:
+        return _T
+    for logical, ddl in TABLES:
+        actual = create_plugin_table(PID, logical, ddl)
+        _T[logical] = actual
+    _T['dt_batches'] = create_plugin_table(PID, 'dt_batches', DT_BATCHES_DDL)
+    _T['dt_items'] = create_plugin_table(PID, 'dt_items', DT_ITEMS_DDL)
+    con = db()
+    for name, table, cols in (
+            ('idx_qt_rounds_campaign', 'qt_rounds', 'campaign_id'),
+            ('idx_qt_reqs_campaign', 'qt_requirements', 'campaign_id, deleted_at'),
+            ('idx_qt_points_campaign', 'qt_points', 'campaign_id, requirement_id'),
+            ('idx_qt_cases_campaign', 'qt_cases', 'campaign_id, requirement_id'),
+            ('idx_qt_exec_round', 'qt_executions', 'round_id, case_id'),
+            ('idx_qt_defects_round', 'qt_defects', 'round_id, campaign_id'),
+            ('idx_dt_items_batch', 'dt_items', 'batch_id'),
+            ('idx_dt_batches_round', 'dt_batches', 'round_id'),
+            ('idx_qt_artifacts_camp', 'qt_artifacts', 'campaign_id, round_id'),
+            ('idx_qt_bundles_round', 'qt_transfer_bundles', 'round_id, status'),
+            ('idx_qt_artifacts_bundle', 'qt_artifacts', 'bundle_id'),
+            ('idx_qt_feedbacks_status', 'qt_feedbacks', 'status, campaign_id'),
+            ('idx_qt_campaign_reports', 'qt_campaign_reports', 'campaign_id'),
+            ('idx_qt_release_notes', 'qt_release_notes', 'campaign_id'),
+            ('idx_qt_legacy_map', 'qt_legacy_map', 'source_db, source_table, legacy_id')):
+        try:
+            con.execute('CREATE INDEX IF NOT EXISTS %s ON %s(%s)' % (name, _T[table], cols))
+        except Exception:
+            pass
+    for logical, cols in DT_EXTRA.items():
+        have = {r[1] for r in con.execute('PRAGMA table_info(%s)' % _T[logical])}
+        for name, ddl in cols:
+            if name not in have:
+                try:
+                    con.execute('ALTER TABLE %s ADD COLUMN %s %s' % (_T[logical], name, ddl))
+                except Exception:
+                    pass
+    # v17.8.3.2：缺陷记录拆分 bug_no 与人类可读描述。历史自动缺陷把编号存在 description，
+    # 这里一次性迁到 bug_no，description 留给真正的现象/复现步骤。
+    try:
+        con.execute("UPDATE %s SET bug_no=description, description='' "
+                    "WHERE COALESCE(bug_no,'')='' AND COALESCE(description,'')<>'' AND created_by='自动'" % _T['qt_defects'])
+    except Exception:
+        pass
+    # 已完成迭代冻结用例集：完成后新增用例不得倒灌进历史迭代
+    have = {r[1] for r in con.execute('PRAGMA table_info(%s)' % _T['qt_rounds'])}
+    for name, ddl in (('case_snapshot', 'TEXT DEFAULT ""'), ('report_form', 'TEXT DEFAULT ""')):
+        if name not in have:
+            try:
+                con.execute('ALTER TABLE %s ADD COLUMN %s %s' % (_T['qt_rounds'], name, ddl))
+            except Exception:
+                pass
+    have = {r[1] for r in con.execute('PRAGMA table_info(%s)' % _T['qt_transfers'])}
+    for name, ddl in (('sections_json', 'TEXT DEFAULT ""'), ('bundle_id', 'INTEGER DEFAULT 0')):
+        if name not in have:
+            try:
+                con.execute('ALTER TABLE %s ADD COLUMN %s %s' % (_T['qt_transfers'], name, ddl))
+            except Exception:
+                pass
+    have = {r[1] for r in con.execute('PRAGMA table_info(%s)' % _T['qt_artifacts'])}
+    for name, ddl in (('bundle_id', 'INTEGER DEFAULT 0'), ('sha256', 'TEXT DEFAULT ""'),
+                      ('is_primary', 'INTEGER DEFAULT 0'), ('file_role', 'TEXT DEFAULT ""')):
+        if name not in have:
+            try:
+                con.execute('ALTER TABLE %s ADD COLUMN %s %s' % (_T['qt_artifacts'], name, ddl))
+            except Exception:
+                pass
+    # v17.8.9.0：转测双确认与软件版本编号。历史转测单默认视为已接收，避免卡住存量任务。
+    try:
+        con.execute("UPDATE %s SET confirm_status='已接收' WHERE COALESCE(confirm_status,'')='' "
+                    "AND COALESCE(software_version_code,'')=''" % _T['qt_transfers'])
+        con.execute("UPDATE %s SET dev_confirm_by=COALESCE(NULLIF(dev_confirm_by,''),'系统迁移'), "
+                    "test_accept_by=COALESCE(NULLIF(test_accept_by,''),'系统迁移') "
+                    "WHERE COALESCE(confirm_status,'')='已接收'" % _T['qt_transfers'])
+        con.execute("UPDATE %s SET confirm_status='已接收' WHERE COALESCE(confirm_status,'')=''" % _T['dt_batches'])
+        con.execute("UPDATE %s SET origin='legacy' WHERE COALESCE(origin,'')=''" % _T['qt_cases'])
+        try:
+            con.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_qt_swcode ON %s(software_version_code) "
+                        "WHERE COALESCE(software_version_code,'')<>''" % _T['qt_transfers'])
+        except Exception:
+            # 历史库可能已有重复编号：保留应用层校验，不阻断其它索引补建。
+            pass
+        con.execute('CREATE INDEX IF NOT EXISTS idx_qt_req_links ON %s(requirement_id, case_id)'
+                    % _T['qt_req_case_links'])
+        con.execute('CREATE INDEX IF NOT EXISTS idx_qt_suite_items ON %s(suite_id, case_id)'
+                    % _T['qt_case_suite_items'])
+        con.execute('CREATE INDEX IF NOT EXISTS idx_qt_transfer_changes ON %s(transfer_id)'
+                    % _T['qt_transfer_changes'])
+    except Exception:
+        pass
+    # v17.8.28.3：测试用例“已锁定”必须与需求工单的 test_plan_locked_at 同时成立。
+    # 演示/历史数据里存在“方案没评审、测试方案没锁定，用例却已 locked”的脏数据，
+    # 会让待评审工单提前显示锁定用例。这里只重置挂在具体需求上的脏状态，不动公共基础库（demand_no 为空）。
+    try:
+        dcon = get_plugin_db('demand_order')
+        rows = dcon.execute('SELECT no, test_plan_locked_at FROM demand_order_orders').fetchall()
+        locked_nos = {(r['no'] or '').strip() for r in rows
+                      if (r['test_plan_locked_at'] or '').strip()}
+        dirty = con.execute(
+            "SELECT DISTINCT demand_no FROM %s WHERE design_status='locked' "
+            "AND COALESCE(demand_no,'')<>''" % _T['qt_cases']).fetchall()
+        dirty_nos = [(r[0] or '').strip() for r in dirty if (r[0] or '').strip() not in locked_nos]
+        for no in dirty_nos:
+            con.execute("UPDATE %s SET design_status='draft', review_status='draft', "
+                        "final_reviewed_at=NULL WHERE demand_no=? AND design_status='locked'"
+                        % _T['qt_cases'], (no,))
+    except Exception:
+        pass
+    con.commit()
+    return _T
+
+
+def t(logical):
+    if not _T:
+        ensure()
+    return _T.get(logical, logical)
+
+
+# ---------------- 基础查询 ----------------
+def q(sql, args=()):
+    return [dict(r) for r in db().execute(sql, args).fetchall()]
+
+
+def one(sql, args=()):
+    r = db().execute(sql, args).fetchone()
+    return dict(r) if r else None
+
+
+def scalar(sql, args=(), default=0):
+    r = db().execute(sql, args).fetchone()
+    return r[0] if r and r[0] is not None else default
+
+
+def run(sql, args=()):
+    con = db()
+    cur = con.execute(sql, args)
+    con.commit()
+    return cur.lastrowid
+
+
+def jloads(raw, default):
+    try:
+        v = json.loads(raw or '')
+        return v if isinstance(v, (list, dict)) else default
+    except Exception:
+        return default
+
+
+def tname(kind):
+    return {'requirement': 'qt_requirements', 'point': 'qt_points',
+            'case': 'qt_cases', 'baseline': 'qt_cases'}.get(kind, kind)
+
+
+def next_code(kind):
+    """全库递增业务编号：REQ-001 / TP-001 / TC-001 / BC-001。"""
+    prefix = {'requirement': 'REQ', 'point': 'TP', 'case': 'TC', 'baseline': 'BC'}[kind]
+    table = tname(kind)
+    rows = db().execute('SELECT code FROM %s WHERE code LIKE ?' % t(table), (prefix + '-%',)).fetchall()
+    mx = 0
+    for (c,) in rows:
+        tail = (c or '')[len(prefix) + 1:]
+        if tail.isdigit():
+            mx = max(mx, int(tail))
+    return '%s-%03d' % (prefix, mx + 1)
+
+
+def normalize_version(v):
+    v = (v or '').strip()
+    return re.sub(r'^[Vv](?=\d)', '', v)
+
+
+# ---------------- 权限 ----------------
+def me():
+    from flask import session
+    return (session.get('username') or '').strip()
+
+
+def my_name():
+    from flask import session
+    return (session.get('display_name') or session.get('user_name') or me()).strip()
+
+
+def platform_role():
+    from flask import session
+    return (session.get('user_role') or session.get('role') or '').strip()
+
+
+def is_admin():
+    return platform_role() in ('admin', 'platform_admin')
+
+
+def role():
+    if is_admin():
+        return 'admin'
+    row = one('SELECT qt_role FROM %s WHERE username=?' % t('qt_members'), (me(),))
+    return (row or {}).get('qt_role') or 'user'
+
+
+def can_view():
+    return bool(me()) and role() in ('admin', 'user', 'guest')
+
+
+def can_edit_library():
+    """共享资产库编辑权：管理员/研发可编辑，访客只读（与经典版 require_library 一致）。"""
+    return role() in ('admin', 'user')
+
+
+def can_edit(campaign=None, round_row=None):
+    """任务编辑权；传入 round_row 时把「迭代创建人」也算进来。"""
+    r = role()
+    if campaign and campaign.get('status') == 'archived':
+        return False
+    if r == 'admin':
+        return True
+    if r != 'user':
+        return False
+    if round_row is not None and not campaign:
+        campaign = one('SELECT * FROM %s WHERE id=?' % t('qt_campaigns'), (round_row['campaign_id'],))
+    mine = {me(), my_name()}
+    if round_row is not None and round_row.get('created_by') in mine:
+        return True
+    if not campaign:
+        return True
+    return (campaign.get('created_by') in mine) or (campaign.get('owner') in mine)
+
+
+def can_edit_round(round_row):
+    if not round_row:
+        return False
+    campaign = one('SELECT * FROM %s WHERE id=?' % t('qt_campaigns'), (round_row['campaign_id'],))
+    return can_edit(campaign, round_row=round_row)
+
+
+def task_requirement_ids(cid):
+    """任务资产口径：任务自建需求 + 各迭代转测单/手工引用到的共享需求。"""
+    ids = {x['id'] for x in q('SELECT id FROM %s WHERE campaign_id=? AND deleted_at IS NULL'
+                              % t('qt_requirements'), (cid,))}
+    for r in q('SELECT id FROM %s WHERE campaign_id=?' % t('qt_rounds'), (cid,)):
+        ids |= scope_requirement_ids(r['id'])
+    return ids
+
+
+def task_case_ids(cid):
+    ids = {x['id'] for x in q('SELECT id FROM %s WHERE campaign_id=? AND deleted_at IS NULL'
+                              % t('qt_cases'), (cid,))}
+    for r in q('SELECT id FROM %s WHERE campaign_id=?' % t('qt_rounds'), (cid,)):
+        ids |= effective_case_ids(r['id'])
+    return ids
+
+
+def task_requirements(cid):
+    ids = task_requirement_ids(cid)
+    if not ids:
+        return []
+    marks = ','.join('?' * len(ids))
+    return q('SELECT * FROM %s WHERE deleted_at IS NULL AND id IN (%s) ORDER BY id'
+             % (t('qt_requirements'), marks), tuple(ids))
+
+
+def task_points(cid):
+    ids = task_requirement_ids(cid)
+    own = 'campaign_id=?'
+    if not ids:
+        return q('SELECT * FROM %s WHERE deleted_at IS NULL AND campaign_id=? ORDER BY requirement_id, id'
+                 % t('qt_points'), (cid,))
+    marks = ','.join('?' * len(ids))
+    return q('SELECT * FROM %s WHERE deleted_at IS NULL AND (campaign_id=? OR requirement_id IN (%s)) '
+             'ORDER BY requirement_id, id' % (t('qt_points'), marks), (cid,) + tuple(ids))
+
+
+def task_cases(cid):
+    ids = task_case_ids(cid)
+    if not ids:
+        return []
+    marks = ','.join('?' * len(ids))
+    return q('SELECT * FROM %s WHERE deleted_at IS NULL AND id IN (%s) ORDER BY requirement_id, id'
+             % (t('qt_cases'), marks), tuple(ids))
+
+
+def members():
+    out = q('SELECT * FROM %s ORDER BY CASE qt_role WHEN "admin" THEN 0 WHEN "user" THEN 1 ELSE 2 END, username'
+            % t('qt_members'))
+    return out
+
+
+def upsert_member(username, display_name, qt_role):
+    run('INSERT INTO %s(username, display_name, qt_role, updated_at) VALUES (?,?,?,?) '
+        'ON CONFLICT(username) DO UPDATE SET display_name=excluded.display_name, '
+        'qt_role=excluded.qt_role, updated_at=excluded.updated_at' % t('qt_members'),
+        (username, display_name or '', qt_role, now()))
+
+
+# ---------------- 缺陷删除墓碑 ----------------
+def defect_no(d):
+    did = d if isinstance(d, int) else (d.get('id') if d else 0)
+    return 'BUG-%04d' % int(did or 0)
+
+
+def defect_is_muted(cid, description, exec_id=0):
+    if cid and description and one('SELECT 1 FROM %s WHERE campaign_id=? AND description=?'
+                                   % t('qt_defect_mute_rules'), (cid, description)):
+        return True
+    if exec_id and one('SELECT 1 FROM %s WHERE exec_id=?' % t('qt_defect_mutes'), (exec_id,)):
+        return True
+    return False
+
+
+def mute_defect(cid, description, round_id=0, exec_id=0):
+    if cid and description:
+        run('INSERT OR IGNORE INTO %s(campaign_id, description, round_id, created_by, created_at) '
+            'VALUES (?,?,?,?,?)' % t('qt_defect_mute_rules'), (cid, description, round_id or 0, my_name(), now()))
+    if exec_id:
+        run('INSERT OR REPLACE INTO %s(exec_id, created_by, created_at) VALUES (?,?,?)'
+            % t('qt_defect_mutes'), (exec_id, me(), now()))
+
+
+def clear_defect_mute(cid, description='', exec_id=0):
+    if cid and description:
+        run('DELETE FROM %s WHERE campaign_id=? AND description=?' % t('qt_defect_mute_rules'),
+            (cid, description))
+    if exec_id:
+        run('DELETE FROM %s WHERE exec_id=?' % t('qt_defect_mutes'), (exec_id,))
+
+
+def clear_mutes_for_exec(exec_id):
+    e = one('SELECT * FROM %s WHERE id=?' % t('qt_executions'), (exec_id,))
+    rows = q('SELECT * FROM %s WHERE exec_id=?' % t('qt_defects'), (exec_id,))
+    for d in rows:
+        key = d.get('bug_no') or d.get('description')
+        if d.get('campaign_id') and key:
+            run('DELETE FROM %s WHERE campaign_id=? AND description=?' % t('qt_defect_mute_rules'),
+                (d['campaign_id'], key))
+    run('DELETE FROM %s WHERE exec_id=?' % t('qt_defect_mutes'), (exec_id,))
+    return e
+
+
+# ---------------- 转测任务 / 迭代 ----------------
+def campaign_stats(cid):
+    # 与任务页/总览/报告统一：任务自建 + 迭代引用的共享资产，跨任务按 id 去重
+    reqs = len(task_requirement_ids(cid))
+    cases = len(task_case_ids(cid))
+    rounds = scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=?' % t('qt_rounds'), (cid,))
+    defects = scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=? AND status!="已解决"' % t('qt_defects'), (cid,))
+    done = scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=? AND status IN ("已完成","已归档")' % t('qt_rounds'), (cid,))
+    return {'reqs': reqs, 'cases': cases, 'rounds': rounds, 'done_rounds': done, 'open_defects': defects}
+
+
+def campaign_progress(cid):
+    """任务级进度：按各迭代范围并集去重，沿用「最近一次执行」口径。
+
+    旧版任务列表的 13 列依赖这组数：需求项/测试点/用例库/执行/执行率/通过率。
+    迭代已完成时 effective_case_ids 会读冻结快照，新增用例不会改变历史结论。
+    """
+    rounds = q('SELECT id, status, is_release FROM %s WHERE campaign_id=? ORDER BY iteration_no, id'
+               % t('qt_rounds'), (cid,))
+    scope_reqs, scope_cases = set(), set()
+    for r in rounds:
+        sc = scope_requirement_ids(r['id'])
+        scope_reqs |= sc
+        # 任务累计必须包含本轮全部范围（含 BASE 基础回归用例）；传 sc 会漏掉基础用例，
+        # 出现“任务累计 10 条 < 当前迭代 14 条”的倒挂。
+        scope_cases |= effective_case_ids(r['id'])
+    points = 0
+    if scope_reqs:
+        marks = ','.join('?' * len(scope_reqs))
+        points = scalar('SELECT COUNT(*) FROM %s WHERE deleted_at IS NULL AND requirement_id IN (%s)'
+                        % (t('qt_points'), marks), tuple(scope_reqs))
+    execution_total = 0
+    if rounds:
+        marks = ','.join('?' * len(rounds))
+        execution_total = scalar('SELECT COUNT(*) FROM %s WHERE round_id IN (%s)'
+                                 % (t('qt_executions'), marks), tuple(r['id'] for r in rounds))
+    executed = passed = failed = blocked = 0
+    if scope_cases and rounds:
+        cmarks = ','.join('?' * len(scope_cases))
+        rmarks = ','.join('?' * len(rounds))
+        rows = q('SELECT e.result FROM %s e JOIN (SELECT case_id, MAX(id) mid FROM %s '
+                 'WHERE round_id IN (%s) AND case_id IN (%s) GROUP BY case_id) x ON x.mid=e.id'
+                 % (t('qt_executions'), t('qt_executions'), rmarks, cmarks),
+                 tuple(r['id'] for r in rounds) + tuple(scope_cases))
+        for x in rows:
+            if x['result'] in ('pass', 'fail', 'blocked'):
+                executed += 1
+                if x['result'] == 'pass':
+                    passed += 1
+                elif x['result'] == 'fail':
+                    failed += 1
+                else:
+                    blocked += 1
+    done = sum(1 for r in rounds if r['status'] in ('已完成', '已归档'))
+    release_round = next((r for r in rounds if r['is_release']), None)
+    blockers = []
+    if not rounds:
+        blockers.append('还没有迭代版本')
+    elif done != len(rounds):
+        blockers.append('还有 %d 个迭代未完成' % (len(rounds) - done))
+    if not release_round:
+        blockers.append('还没有标记发布版本')
+    else:
+        report_count = scalar('SELECT COUNT(*) FROM %s WHERE round_id=?' % t('qt_reports'),
+                              (release_round['id'],))
+        artifact_count = scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=? AND round_id=? '
+                                'AND category IN ("测试报告","发布版本包","测试原始数据")'
+                                % t('qt_artifacts'), (cid, release_round['id']))
+        if not report_count and not artifact_count:
+            blockers.append('发布版本还没有测试报告或发布产物')
+    return {
+        'iterations_total': len(rounds), 'iterations_done': done,
+        'requirement_count': len(scope_reqs), 'test_point_count': points,
+        'case_total': len(scope_cases), 'execution_total': execution_total,
+        'scope_case_count': len(scope_cases), 'executed_case_count': executed,
+        'pass_count': passed, 'fail_count': failed, 'blocked_count': blocked,
+        'exec_rate': round(executed * 100.0 / len(scope_cases), 1) if scope_cases else 0,
+        'pass_rate': round(passed * 100.0 / executed, 1) if executed else 0,
+        'can_archive': not blockers,
+        'archive_blockers': blockers,
+    }
+
+
+def round_fix_defects(rid):
+    """本迭代声明要修复/回归的缺陷。缺陷本身仍保留原发现轮次，不覆盖 round_id。"""
+    return q('SELECT d.* FROM %s d JOIN %s x ON x.defect_id=d.id '
+             'WHERE x.round_id=? ORDER BY d.id' % (t('qt_defects'), t('qt_round_fix_defects')), (int(rid),))
+
+
+def set_round_fix_defects(rid, defect_ids):
+    """覆盖本迭代的缺陷清单；只接受当前任务内真实存在的缺陷。"""
+    rid = int(rid or 0)
+    if not rid:
+        return 0
+    run('DELETE FROM %s WHERE round_id=?' % t('qt_round_fix_defects'), (rid,))
+    ids = []
+    for raw in defect_ids or []:
+        try:
+            did = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if did and did not in ids:
+            ids.append(did)
+    if not ids:
+        return 0
+    campaign_id = scalar('SELECT campaign_id FROM %s WHERE id=?' % t('qt_rounds'), (rid,))
+    marks = ','.join('?' * len(ids))
+    valid = [x['id'] for x in q('SELECT id FROM %s WHERE campaign_id=? AND id IN (%s)'
+                                % (t('qt_defects'), marks), (campaign_id,) + tuple(ids))]
+    for did in valid:
+        run('INSERT OR IGNORE INTO %s(round_id, defect_id, created_at) VALUES (?,?,?)'
+            % t('qt_round_fix_defects'), (rid, did, now()))
+    return len(valid)
+
+
+def round_stats(rid):
+    scope = scope_requirement_ids(rid)
+    # 轮次范围 = 需求关联用例 + 手动带入的基础回归用例；基础用例也占执行条目。
+    case_ids = effective_case_ids(rid)
+    case_total = len(case_ids)
+    # 只统计当前范围内的用例：移出范围/已删除用例的历史执行不能抬高完成度
+    if case_ids:
+        marks = ','.join('?' * len(case_ids))
+        rows = q('SELECT result, COUNT(*) c FROM %s WHERE round_id=? AND case_id IN (%s) GROUP BY result'
+                 % (t('qt_executions'), marks), (rid,) + tuple(case_ids))
+    else:
+        rows = []
+    m = {r['result']: r['c'] for r in rows}
+    executed = sum(m.get(k, 0) for k in ('pass', 'fail', 'blocked'))
+    d = {
+        'case_total': case_total,
+        'pass': m.get('pass', 0), 'fail': m.get('fail', 0), 'blocked': m.get('blocked', 0),
+        'notrun': max(case_total - executed, 0), 'executed': executed,
+        'reqs': len(scope),
+        'defects': scalar('SELECT COUNT(*) FROM %s WHERE round_id=? AND status!="已解决"' % t('qt_defects'), (rid,)),
+    }
+    d['rate'] = round(d['pass'] * 100.0 / executed, 1) if executed else 0
+    d['progress'] = round(executed * 100.0 / case_total, 1) if case_total else 0
+    d['points'] = 0
+    if scope:
+        marks = ','.join('?' * len(scope))
+        d['points'] = scalar('SELECT COUNT(*) FROM %s WHERE deleted_at IS NULL AND requirement_id IN (%s)'
+                             % (t('qt_points'), marks), tuple(scope))
+    return d
+
+
+def campaign_round_rows(cid=None, status=''):
+    sql = ('SELECT r.*, c.name AS campaign_name, c.product_code, c.target_version, c.owner, c.created_by AS camp_created_by '
+           'FROM %s r JOIN %s c ON c.id=r.campaign_id WHERE 1=1' % (t('qt_rounds'), t('qt_campaigns')))
+    args = []
+    if cid:
+        sql += ' AND r.campaign_id=?'
+        args.append(cid)
+    if status:
+        sql += ' AND r.status=?'
+        args.append(status)
+    sql += ' ORDER BY r.campaign_id DESC, r.iteration_no DESC, r.id DESC'
+    return q(sql, args)
+
+
+# ---------------- 范围推导（转测单三项 + 手动增补） ----------------
+def transfer_of(rid):
+    row = one('SELECT * FROM %s WHERE round_id=?' % t('qt_transfers'), (rid,))
+    return row or {}
+
+
+# ---------------- 转测包（被测文件） ----------------
+BUNDLE_STATUS = ['有效', '已被替代']
+
+
+def bundle_by_id(bid):
+    if not bid:
+        return None
+    return one('SELECT * FROM %s WHERE id=?' % t('qt_transfer_bundles'), (bid,))
+
+
+def active_bundle(rid):
+    """本轮当前有效的转测包；无有效包时返回最近一条，便于展示历史失效包。"""
+    row = one('SELECT * FROM %s WHERE round_id=? AND status="有效" ORDER BY id DESC LIMIT 1'
+              % t('qt_transfer_bundles'), (rid,))
+    if row:
+        return row
+    return one('SELECT * FROM %s WHERE round_id=? ORDER BY id DESC LIMIT 1'
+               % t('qt_transfer_bundles'), (rid,))
+
+
+def bundle_files(bid):
+    if not bid:
+        return []
+    return q('SELECT * FROM %s WHERE bundle_id=? ORDER BY is_primary DESC, id'
+             % t('qt_artifacts'), (bid,))
+
+
+def next_bundle_no(cid):
+    """系统生成可读编号：QT-产品代号-日期-序号。编号只生成一次，之后不再改。"""
+    camp = one('SELECT * FROM %s WHERE id=?' % t('qt_campaigns'), (cid,)) or {}
+    prefix = re.sub(r'[^A-Za-z0-9]', '', (camp.get('product_code') or '')).upper()[:10]
+    if not prefix:
+        prefix = 'T%s' % cid
+    base = 'QT-%s-%s-' % (prefix, datetime.now().strftime('%Y%m%d'))
+    seq = scalar('SELECT COUNT(*) FROM %s WHERE bundle_no LIKE ?' % t('qt_transfer_bundles'),
+                 (base + '%',)) + 1
+    while one('SELECT 1 FROM %s WHERE bundle_no=?' % t('qt_transfer_bundles'), (base + '%03d' % seq,)):
+        seq += 1
+    return base + '%03d' % seq
+
+
+def regression_links(r):
+    o = transfer_of(r['id'])
+    raw = [str(x).strip() for x in jloads(o.get('regression_defect_nos'), []) if str(x).strip()]
+    if not raw:
+        return set(), set()
+    ids, descs = [], []
+    for x in raw:
+        m = re.match(r'^BUG-(\d+)$', x, re.I)
+        if m:
+            ids.append(int(m.group(1)))
+        else:
+            descs.append(x)
+    rows = []
+    if ids:
+        rows += q('SELECT requirement_id, case_id FROM %s WHERE id IN (%s)'
+                  % (t('qt_defects'), ','.join('?' * len(ids))), tuple(ids))
+    if descs:
+        rows += q('SELECT requirement_id, case_id FROM %s WHERE description IN (%s)'
+                  % (t('qt_defects'), ','.join('?' * len(descs))), tuple(descs))
+    req_ids = {x['requirement_id'] for x in rows if x['requirement_id']}
+    case_ids = {x['case_id'] for x in rows if x['case_id']}
+    for c in q('SELECT id, requirement_id, point_id FROM %s WHERE id IN (%s)' % (t('qt_cases'), ','.join('?' * len(case_ids))), tuple(case_ids)) if case_ids else []:
+        rid = c['requirement_id'] or (one('SELECT requirement_id FROM %s WHERE id=?' % t('qt_points'), (c['point_id'],)) or {}).get('requirement_id')
+        if rid:
+            req_ids.add(rid)
+    return req_ids, case_ids
+
+
+def scope_source_map(rid):
+    """需求进入范围的原因：new_feature > baseline > defect > manual。"""
+    o = transfer_of(rid)
+    m = {}
+    for i in jloads(o.get('new_feature_req_ids'), []):
+        m[int(i)] = 'new_feature'
+    for i in jloads(o.get('basic_feature_req_ids'), []):
+        m.setdefault(int(i), 'baseline')
+    defect_reqs, _ = regression_links({'id': rid})
+    for i in defect_reqs:
+        m.setdefault(int(i), 'defect')
+    for row in q('SELECT requirement_id FROM %s WHERE round_id=?' % t('qt_iter_reqs'), (rid,)):
+        m.setdefault(int(row['requirement_id']), 'manual')
+    r = one('SELECT campaign_id FROM %s WHERE id=?' % t('qt_rounds'), (rid,)) or {}
+    alive = {x['id'] for x in q('SELECT id FROM %s WHERE deleted_at IS NULL AND (campaign_id=? OR campaign_id=0)'
+                                % t('qt_requirements'), (r.get('campaign_id') or 0,))}
+    return {k: v for k, v in m.items() if k in alive}
+
+
+def scope_requirement_ids(rid):
+    return set(scope_source_map(rid).keys())
+
+
+def excluded_case_ids(rid):
+    return {x['case_id'] for x in q('SELECT case_id FROM %s WHERE round_id=?' % t('qt_iter_exclusions'), (rid,))}
+
+
+def effective_case_ids(rid, scope_ids=None):
+    """测试范围内需求关联的全部用例（含测试点挂载）+ 回归缺陷直接关联用例 − 手动移出 + 手动增补。
+
+    已完成/已归档迭代优先使用完成时冻结的 case_snapshot，后续新增用例不会改变历史结论。
+    """
+    r = one('SELECT status, case_snapshot FROM %s WHERE id=?' % t('qt_rounds'), (rid,)) or {}
+    if r.get('status') in ('已完成', '已归档') and r.get('case_snapshot'):
+        snap = {int(x) for x in jloads(r['case_snapshot'], []) if str(x).isdigit()}
+        if not snap:
+            return set()
+        marks = ','.join('?' * len(snap))
+        return {x['id'] for x in q('SELECT id FROM %s WHERE deleted_at IS NULL AND id IN (%s)'
+                                   % (t('qt_cases'), marks), tuple(snap))}
+    explicit_scope = scope_ids is not None
+    if scope_ids is None:
+        scope_ids = scope_requirement_ids(rid)
+    ids = set()
+    if scope_ids:
+        marks = ','.join('?' * len(scope_ids))
+        ids |= {x['id'] for x in q('SELECT id FROM %s WHERE deleted_at IS NULL AND (requirement_id IN (%s) OR point_id IN (SELECT id FROM %s WHERE requirement_id IN (%s)))'
+                                   % (t('qt_cases'), marks, t('qt_points'), marks), tuple(scope_ids) + tuple(scope_ids))}
+    _, defect_cases = regression_links({'id': rid})
+    ids |= defect_cases
+    if explicit_scope:
+        # 按单条需求取用例时，只取挂在该需求（或其测试点）下的轮次用例；
+        # 不能把本轮所有增补用例都算进来，否则每个需求组会重复展示全部用例。
+        marks = ','.join('?' * len(scope_ids))
+        iter_rows = q('SELECT DISTINCT c.id FROM %s i JOIN %s c ON c.id=i.case_id '
+                      'WHERE i.round_id=? AND c.deleted_at IS NULL AND c.requirement_id IN (%s)'
+                      % (t('qt_iter_cases'), t('qt_cases'), marks),
+                      (rid,) + tuple(scope_ids))
+        ids |= {x['id'] for x in iter_rows}
+    else:
+        ids |= {x['case_id'] for x in q('SELECT case_id FROM %s WHERE round_id=?' % t('qt_iter_cases'), (rid,))}
+    ids -= excluded_case_ids(rid)
+    return ids
+
+
+# ---------------- 平台契约同步 ----------------
+def _demand_db():
+    try:
+        return get_plugin_db('demand_order')
+    except Exception:
+        return None
+
+
+def demand_options(product='', version=''):
+    """平台需求工单候选（同产品/同版本优先），供手工关联。"""
+    con = _demand_db()
+    if con is None:
+        return []
+    try:
+        rows = con.execute('SELECT id, no, title, status, version_no, version_product FROM demand_order_orders ORDER BY id DESC').fetchall()
+    except Exception:
+        return []
+    out = []
+    for r in rows:
+        d = dict(r)
+        d['match'] = (d.get('version_no') or '') == (version or '') and (d.get('version_product') or '') == (product or '')
+        out.append(d)
+    out.sort(key=lambda x: (not x['match'], -x['id']))
+    return out
+
+
+def link_demand(campaign_id):
+    """自动关联：需求标题 + 版本 + 产品与平台工单一致时写入 demand_no/demand_id。"""
+    camp = one('SELECT * FROM %s WHERE id=?' % t('qt_campaigns'), (campaign_id,))
+    if not camp:
+        return 0
+    con = _demand_db()
+    if con is None:
+        return 0
+    try:
+        rows = con.execute('SELECT id, no, title, version_no, version_product FROM demand_order_orders').fetchall()
+    except Exception:
+        return 0
+    index = {}
+    loose = {}
+    for r in rows:
+        title = (r['title'] or '').strip()
+        ver = normalize_version(r['version_no'])
+        prod = (r['version_product'] or '').strip()
+        index.setdefault((title, ver, prod), (r['id'], r['no'], prod))
+        loose.setdefault((title, ver), (r['id'], r['no'], prod))
+    n = 0
+    product = (camp.get('product_code') or '').strip()
+    for req in q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NULL' % t('qt_requirements'), (campaign_id,)):
+        if req.get('demand_no'):
+            continue
+        title = (req['title'] or '').strip()
+        ver = normalize_version(camp.get('target_version'))
+        hit = index.get((title, ver, product))
+        if not hit and not product:
+            hit = loose.get((title, ver))
+        if not hit:
+            continue
+        run('UPDATE %s SET demand_id=?, demand_no=?, updated_at=? WHERE id=?' % t('qt_requirements'),
+            (hit[0], hit[1], now(), req['id']))
+        n += 1
+        if not product and hit[2]:
+            product = hit[2]
+            run('UPDATE %s SET product_code=?, updated_at=? WHERE id=?' % t('qt_campaigns'), (product, now(), campaign_id))
+    return n
+
+
+def _item_result(rid, req_id, case_ids):
+    if not case_ids:
+        return 'notrun', (0, 0, 0, 0)
+    marks = ','.join('?' * len(case_ids))
+    rows = q('SELECT result, COUNT(*) c FROM %s WHERE round_id=? AND case_id IN (%s) GROUP BY result'
+             % (t('qt_executions'), marks), (rid,) + tuple(case_ids))
+    m = {r['result']: r['c'] for r in rows}
+    total, p, f, b = len(case_ids), m.get('pass', 0), m.get('fail', 0), m.get('blocked', 0)
+    if f:
+        res = 'fail'
+    elif b:
+        res = 'blocked'
+    elif p >= total:
+        res = 'pass'
+    else:
+        res = 'notrun'
+    return res, (total, p, f, b)
+
+
+def sync_round(rid, write_back=False):
+    """把迭代的用例执行结果投影到 dt_batches/dt_items（平台只读契约）。"""
+    ensure()
+    r = one('SELECT * FROM %s WHERE id=?' % t('qt_rounds'), (rid,))
+    if not r:
+        return None
+    camp = one('SELECT * FROM %s WHERE id=?' % t('qt_campaigns'), (r['campaign_id'],)) or {}
+    version = normalize_version(r['version_no'] or camp.get('target_version') or '')
+    product = camp.get('product_code') or ''
+    con = db()
+    batch = None
+    if r.get('batch_id'):
+        batch = one('SELECT * FROM %s WHERE id=?' % t('dt_batches'), (r['batch_id'],))
+    if not batch:
+        batch = one('SELECT * FROM %s WHERE round_id=? AND COALESCE(source,"")="qt"' % t('dt_batches'), (rid,))
+    if not batch:
+        batch_no = 'QT-%s-%04d' % (datetime.now().strftime('%Y%m%d'), rid)
+        bid = run('INSERT INTO %s(batch_no, name, version_no, product_code, status, total, passed, failed, blocked, '
+                  'conclusion, scope_json, created_by, created_at, updated_at, round_id, campaign_id, source) '
+                  'VALUES (?,?,?,?,?,0,0,0,0,"",?,?,?,?,?,?,"qt")' % t('dt_batches'),
+                  (batch_no, '%s / %s' % (camp.get('name') or '', r['name']), version, product,
+                   '测试中', json.dumps(['新增设计', '基线回归'], ensure_ascii=False), r.get('created_by') or '',
+                   now(), now(), rid, r['campaign_id']))
+        run('UPDATE %s SET batch_id=? WHERE id=?' % t('qt_rounds'), (bid, rid))
+        batch = one('SELECT * FROM %s WHERE id=?' % t('dt_batches'), (bid,))
+    # 同步批次主信息（验收退回产生的「已作废」批次不得被自动同步复活）
+    voided = bool(batch) and batch.get('status') == '已作废'
+    if voided:
+        status = '已作废'
+    elif r['status'] in ('已完成', '已归档'):
+        status = '测试完成'
+    elif r['status'] == '测试中' or round_stats(rid)['executed']:
+        # 已接测但尚未执行也要显示“测试中”，不能停在“待测试”与双确认状态矛盾。
+        status = '测试中'
+    else:
+        status = '待测试'
+    con.execute('UPDATE %s SET name=?, version_no=?, product_code=?, status=?, round_id=?, campaign_id=?, updated_at=? WHERE id=?'
+                % t('dt_batches'),
+                ('%s / %s' % (camp.get('name') or '', r['name']), version, product, status, rid,
+                 r['campaign_id'], now(), batch['id']))
+    con.commit()
+    # 需求 → 明细
+    scope = scope_source_map(rid)
+    existing = {x['requirement_id']: x for x in q('SELECT * FROM %s WHERE batch_id=?' % t('dt_items'), (batch['id'],)) if x.get('requirement_id')}
+    seen = set()
+    for req_id, source in scope.items():
+        req = one('SELECT * FROM %s WHERE id=?' % t('qt_requirements'), (req_id,))
+        if not req:
+            continue
+        seen.add(req_id)
+        case_ids = {c['id'] for c in q('SELECT id FROM %s WHERE deleted_at IS NULL AND (requirement_id=? OR point_id IN (SELECT id FROM %s WHERE requirement_id=?))'
+                                       % (t('qt_cases'), t('qt_points')), (req_id, req_id))}
+        case_ids = case_ids & effective_case_ids(rid, {req_id})
+        res, (total, p, f, b) = _item_result(rid, req_id, case_ids)
+        pts = [x['title'] for x in q('SELECT title FROM %s WHERE requirement_id=? AND deleted_at IS NULL ORDER BY id LIMIT 8' % t('qt_points'), (req_id,))]
+        values = (req.get('demand_id') or 0, req.get('demand_no') or '', req['title'], version, req.get('acceptance') or '',
+                  '、'.join(pts), RESULT_TO_DT[res], ('来源：%s' % source), total, p, f, b)
+        old = existing.get(req_id)
+        if old:
+            con.execute('UPDATE %s SET order_id=?, order_no=?, title=?, version_no=?, acceptance=?, test_points=?, '
+                        'result=?, note=?, case_total=?, case_pass=?, case_fail=?, case_blocked=? WHERE id=?'
+                        % t('dt_items'), values + (old['id'],))
+        else:
+            con.execute('INSERT INTO %s(batch_id, order_id, order_no, title, version_no, acceptance, test_points, result, note, '
+                        'case_total, case_pass, case_fail, case_blocked, requirement_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
+                        % t('dt_items'), (batch['id'],) + values + (req_id,))
+    # 范围外明细清理（执行历史留在 qt_executions，批次投影不应继续计数）
+    for req_id, item in existing.items():
+        if req_id not in seen:
+            con.execute('DELETE FROM %s WHERE id=?' % t('dt_items'), (item['id'],))
+    con.commit()
+    _recount_batch(batch['id'])
+    if write_back:
+        _write_back_demands(batch['id'])
+    return batch['id']
+
+
+def _recount_batch(bid):
+    items = q('SELECT * FROM %s WHERE batch_id=?' % t('dt_items'), (bid,))
+    total = len(items)
+    p = sum(1 for x in items if x['result'] == '通过')
+    f = sum(1 for x in items if x['result'] == '不通过')
+    b = sum(1 for x in items if x['result'] == '阻塞')
+    batch = one('SELECT * FROM %s WHERE id=?' % t('dt_batches'), (bid,))
+    conclusion = batch.get('conclusion') or ''
+    executed = sum(1 for x in items if x['result'] != '待测试')
+    if batch.get('status') == '已作废':
+        pass
+    elif not conclusion or batch.get('status') != '测试完成':
+        if not total or not executed:
+            conclusion = '待测试'
+        else:
+            conclusion = '通过' if p == total else ('不通过' if f else ('部分阻塞' if b else '测试中'))
+    con = db()
+    con.execute('UPDATE %s SET total=?, passed=?, failed=?, blocked=?, conclusion=?, updated_at=? WHERE id=?'
+                % t('dt_batches'), (total, p, f, b, conclusion, now(), bid))
+    con.commit()
+    return total, p, f, b
+
+
+def _set_demand_status(order_id, status, note):
+    con = _demand_db()
+    if con is None or not order_id:
+        return False
+    rank = {'待评审': 0, '待方案': 1, '待测试方案': 2, '方案已定': 3, '交付中': 4,
+            '待验收确认': 5, '验收通过': 6, '已发布': 7, '已关闭': 9}
+    try:
+        row = con.execute('SELECT status FROM demand_order_orders WHERE id=?', (order_id,)).fetchone()
+        allow_reopen = bool(row) and status == '交付中' and row['status'] == '待验收确认'
+        if row and not allow_reopen and rank.get(status, 0) <= rank.get(row['status'], 0):
+            return False
+        con.execute('UPDATE demand_order_orders SET status=?, updated_at=? WHERE id=?', (status, now(), order_id))
+        con.execute('INSERT INTO demand_order_timeline (order_id, action, detail, operator, created_at) VALUES (?,?,?,?,?)',
+                    (order_id, '部门测试结论', note, my_name() or me(), now()))
+        con.commit()
+        return True
+    except Exception:
+        return False
+
+
+def _write_back_demands(bid):
+    batch = one('SELECT batch_no FROM %s WHERE id=?' % t('dt_batches'), (bid,)) or {}
+    label = batch.get('batch_no') or ('#%s' % bid)
+    for item in q('SELECT * FROM %s WHERE batch_id=?' % t('dt_items'), (bid,)):
+        if not item.get('order_id'):
+            continue
+        target = '待验收确认' if item['result'] == '通过' else '交付中'
+        if item['result'] == '待测试':
+            continue
+        _set_demand_status(item['order_id'], target, '测试批次 %s：%s' % (label, item['result']))
+
+
+def open_defect_count(campaign_id, round_id=None):
+    """本任务未关闭缺陷数（已关闭之外都算未关闭）。"""
+    sql = 'SELECT COUNT(*) FROM %s WHERE campaign_id=? AND COALESCE(status,"")<>"已关闭"' % t('qt_defects')
+    args = [campaign_id]
+    if round_id:
+        sql += ' AND (COALESCE(round_id,0)=? OR COALESCE(round_id,0)=0)'
+        args.append(round_id)
+    return scalar(sql, tuple(args))
+
+
+def complete_round(rid, conclusion='', waiver=''):
+    """完成迭代：状态置完成、写回需求、刷新批次。返回 (是否成功, 失败原因)。
+
+    「通过 / 有条件通过」允许带缺陷通过，但必须写明遗留风险说明；否则只能判「不通过」。
+    """
+    r = one('SELECT * FROM %s WHERE id=?' % t('qt_rounds'), (rid,))
+    if not r:
+        return False, '迭代不存在'
+    if r.get('batch_id'):
+        b = one('SELECT status FROM %s WHERE id=?' % t('dt_batches'), (r['batch_id'],)) or {}
+        if b.get('status') == '已作废':
+            return False, '该批次已被验收退回作废，不能再次完成；请新建迭代重新转测'
+    stats = round_stats(rid)
+    if not stats['case_total']:
+        return False, '测试范围内还没有用例，不能完成迭代'
+    if stats['notrun']:
+        return False, '还有 %d 条用例未执行，不能完成迭代' % stats['notrun']
+    uncovered = []
+    for req_id in scope_requirement_ids(rid):
+        if not effective_case_ids(rid, {req_id}):
+            req = one('SELECT code, title FROM %s WHERE id=?' % t('qt_requirements'), (req_id,)) or {}
+            uncovered.append((req.get('code') or '').strip() or (req.get('title') or '')[:20] or str(req_id))
+    if uncovered:
+        return False, '以下需求还没有用例：%s' % '、'.join(uncovered[:5])
+    if not conclusion:
+        conclusion = '通过' if stats['fail'] == 0 and stats['blocked'] == 0 else (
+            '不通过' if stats['fail'] else '部分阻塞')
+    waiver = (waiver or '').strip()
+    open_defects = open_defect_count(r.get('campaign_id'), rid)
+    if conclusion in ('通过', '有条件通过') and (stats['fail'] or open_defects):
+        if len(waiver) < 10:
+            detail = []
+            if stats['fail']:
+                detail.append('%d 条用例不通过' % stats['fail'])
+            if open_defects:
+                detail.append('%d 条缺陷未关闭' % open_defects)
+            return False, ('本轮还有%s。允许带缺陷通过，但必须填写至少 10 个字的遗留风险说明'
+                           '（影响范围、临时规避办法、后续处理计划），或改判「不通过」' % '、'.join(detail))
+    snapshot = json.dumps(sorted(effective_case_ids(rid)), ensure_ascii=False)
+    run('UPDATE %s SET status="已完成", conclusion=?, completed_by=?, completed_at=?, case_snapshot=?, '
+        'waiver_note=?, open_defects_at_complete=?, updated_at=? WHERE id=?'
+        % t('qt_rounds'), (conclusion, my_name(), now(), snapshot, waiver, open_defects, now(), rid))
+    bid = sync_round(rid, write_back=True)
+    con = db()
+    con.execute('UPDATE %s SET status="测试完成", conclusion=?, completed_by=?, completed_at=?, updated_at=? WHERE id=?'
+                % t('dt_batches'), (conclusion, my_name(), now(), now(), bid))
+    con.commit()
+    _recount_batch(bid)
+    # 测试完成即按事实推进版本主状态：测试中 → 待发布评审。
+    try:
+        campaign = one('SELECT product_code, target_version FROM %s WHERE id=?' % t('qt_campaigns'),
+                       (r.get('campaign_id'),)) or {}
+        product = campaign.get('product_code') or ''
+        version = campaign.get('target_version') or r.get('version_no') or ''
+        if product and version:
+            import version_chain
+            version_chain.reconcile_version_status(version, product)
+    except Exception:
+        pass
+    return True, ''
+
+
+def recompute_round_status(rid):
+    r = one('SELECT * FROM %s WHERE id=?' % t('qt_rounds'), (rid,))
+    if not r or r['status'] in ('已完成', '已归档'):
+        return
+    st = round_stats(rid)
+    new = '测试中' if (st['executed'] or r['status'] == '测试中') else '准备中'
+    run('UPDATE %s SET status=?, updated_at=? WHERE id=?' % t('qt_rounds'), (new, now(), rid))
+
+
+# ---------------- v17.8.9.0：基础用例 / 套件 / 引用 / 双确认 ----------------
+def sha(text):
+    import hashlib
+    return hashlib.sha1((text or '').encode('utf-8')).hexdigest()[:16]
+
+
+def case_hash(row):
+    """用例内容指纹：标题 + 前置 + 步骤 + 预期 + 设计方法。"""
+    if not row:
+        return ''
+    parts = [row.get('title'), row.get('precondition'), row.get('steps'),
+             row.get('expected'), row.get('design_method')]
+    return sha('\x1f'.join((p or '').strip() for p in parts))
+
+
+def refresh_case_hash(case_id):
+    c = one('SELECT * FROM %s WHERE id=?' % t('qt_cases'), (case_id,))
+    if not c:
+        return ''
+    h = case_hash(c)
+    run('UPDATE %s SET content_hash=?, updated_at=? WHERE id=?' % t('qt_cases'), (h, now(), case_id))
+    return h
+
+
+def case_by_id(case_id):
+    return one('SELECT * FROM %s WHERE id=? AND deleted_at IS NULL' % t('qt_cases'), (case_id,))
+
+
+def swcode_owner(code, exclude_transfer_id=0):
+    """软件版本编号全公司唯一：返回占用它的转测单与任务。"""
+    code = (code or '').strip()
+    if not code:
+        return None
+    row = one('SELECT * FROM %s WHERE software_version_code=?' % t('qt_transfers'), (code,))
+    if row and int(row['id']) != int(exclude_transfer_id or 0):
+        return row
+    return None
+
+
+def req_links(req_id, include_deleted=False):
+    sql = ('SELECT l.*, c.code AS case_code, c.title AS case_title, c.priority, c.case_type, '
+           'c.test_env, c.precondition, c.steps, c.expected, c.content_hash AS live_hash, '
+           'c.status AS case_status, c.product_code, c.module '
+           'FROM %s l JOIN %s c ON c.id=l.case_id '
+           'WHERE l.requirement_id=?' % (t('qt_req_case_links'), t('qt_cases'))) + ('' if include_deleted else ' AND l.deleted_at IS NULL')
+    rows = q(sql + ' ORDER BY l.id', (req_id or 0,))
+    for r in rows:
+        r['drift'] = bool(r.get('content_hash')) and (r.get('content_hash') != (r.get('live_hash') or ''))
+    return rows
+
+
+def link_baseline(req_id, case_id, actor=''):
+    c = case_by_id(case_id)
+    if not c:
+        return False, '基础用例不存在'
+    if (c.get('case_kind') or '') != 'baseline':
+        return False, '只能引用基础用例'
+    old = one('SELECT * FROM %s WHERE requirement_id=? AND case_id=?' % t('qt_req_case_links'),
+              (req_id, case_id))
+    if old:
+        run('UPDATE %s SET deleted_at=NULL, content_hash=?, link_source="design", created_by=?, created_at=? '
+            'WHERE id=?' % t('qt_req_case_links'),
+            (c.get('content_hash') or case_hash(c), actor, now(), old['id']))
+        return True, ''
+    run('INSERT INTO %s(requirement_id, case_id, link_source, content_hash, created_by, created_at) '
+        'VALUES (?,?,?,?,?,?)' % t('qt_req_case_links'),
+        (req_id, case_id, 'design', c.get('content_hash') or case_hash(c), actor, now()))
+    return True, ''
+
+
+def unlink_baseline(req_id, case_id):
+    run('UPDATE %s SET deleted_at=? WHERE requirement_id=? AND case_id=? AND deleted_at IS NULL'
+        % t('qt_req_case_links'), (now(), req_id, case_id))
+
+
+def relock_links(req_id, case_ids, actor=''):
+    """重新锁定引用：按当前基础用例内容刷新指纹。"""
+    for cid in case_ids or []:
+        c = case_by_id(cid)
+        if not c:
+            continue
+        run('UPDATE %s SET content_hash=?, created_by=? WHERE requirement_id=? AND case_id=? AND deleted_at IS NULL'
+            % t('qt_req_case_links'), (c.get('content_hash') or case_hash(c), actor, req_id, cid))
+
+
+def baseline_cases(product_code='', module='', keyword='', include_disabled=False):
+    sql = ('SELECT * FROM %s WHERE campaign_id=0 AND deleted_at IS NULL AND case_kind="baseline"'
+           % t('qt_cases'))
+    args = []
+    if product_code:
+        sql += ' AND (COALESCE(product_code,"")=? OR COALESCE(product_code,"")="")'
+        args.append(product_code)
+    if module:
+        sql += ' AND COALESCE(module,"")=?'
+        args.append(module)
+    if keyword:
+        sql += ' AND (title LIKE ? OR code LIKE ?)'
+        args += ['%%%s%%' % keyword, '%%%s%%' % keyword]
+    if not include_disabled:
+        sql += ' AND COALESCE(status,"active")="active"'
+    return q(sql + ' ORDER BY COALESCE(module,""), code', tuple(args))
+
+
+def suites(product_code=''):
+    sql = 'SELECT * FROM %s' % t('qt_case_suites')
+    args = ()
+    if product_code:
+        sql += ' WHERE COALESCE(product_code,"")=? OR COALESCE(product_code,"")=""'
+        args = (product_code,)
+    rows = q(sql + ' ORDER BY id', args)
+    for s in rows:
+        s['case_count'] = len(q('SELECT id FROM %s WHERE suite_id=?' % t('qt_case_suite_items'),
+                                (s['id'],)))
+    return rows
+
+
+def suite_cases(suite_id):
+    return q('SELECT c.* FROM %s i JOIN %s c ON c.id=i.case_id '
+             'WHERE i.suite_id=? AND c.deleted_at IS NULL ORDER BY i.seq, i.id'
+             % (t('qt_case_suite_items'), t('qt_cases')), (suite_id,))
+
+
+def next_suite_code():
+    rows = q('SELECT code FROM %s' % t('qt_case_suites'))
+    mx = 0
+    for r in rows:
+        tail = (r.get('code') or '')[-3:]
+        if tail.isdigit():
+            mx = max(mx, int(tail))
+    return 'BS-%03d' % (mx + 1)
+
+
+def add_suite_to_round(rid, suite_id):
+    """把套件成员挂到轮次的增补清单（qt_iter_cases），按已存在幂等。"""
+    r = one('SELECT * FROM %s WHERE id=?' % t('qt_rounds'), (rid,))
+    if not r:
+        return 0
+    added = 0
+    for c in suite_cases(suite_id):
+        ex = one('SELECT 1 FROM %s WHERE round_id=? AND case_id=?' % t('qt_iter_cases'),
+                 (rid, c['id']))
+        if ex:
+            continue
+        run('INSERT INTO %s(round_id, case_id, created_at) VALUES (?,?,?)'
+            % t('qt_iter_cases'), (rid, c['id'], now()))
+        added += 1
+    return added
+
+
+def transfer_confirm(rid):
+    tr = transfer_of(rid) or {}
+    st = (tr.get('confirm_status') or '').strip()
+    return st or '已接收'
+
+
+def round_ready(rid):
+    """只有转测单已完成双确认，轮次才允许执行。"""
+    return transfer_confirm(rid) == '已接收'

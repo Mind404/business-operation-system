@@ -110,7 +110,7 @@
       <div class="cs-bar"><i style="width:{{ chain.wbs.percent }}%"></i></div>
     </a>
     <a class="vp-chain-step {{ 'ok' if chain.test_state.done else ('doing' if chain.test_state.total else 'blocked') }}"
-       href="{% if chain.test_state.latest and chain.test_state.latest.campaign_id %}{{ url_for('quality_testing.task_detail', cid=chain.test_state.latest.campaign_id, tab='transfer') }}{% else %}{{ url_for('quality_testing.index') }}{% endif %}">
+       href="{% if chain.test_state.latest and chain.test_state.latest.campaign_id %}{{ url_for('dept_testing.task_detail', cid=chain.test_state.latest.campaign_id, tab='transfer') }}{% else %}{{ url_for('dept_testing.index') }}{% endif %}">
       <div class="cs-top"><span class="cs-no">3</span><span class="cs-name">部门测试</span><span class="cs-pct">{{ chain.test_state.percent }}%</span></div>
       <div class="cs-main">{{ chain.test_state.done }}/{{ chain.test_state.total }} 批次完成 · 用例执行 {{ chain.test_state.case_executed }}/{{ chain.test_state.case_total }} {{ chain.test_state.case_unit or '用例' }}</div>
       <div class="cs-sub">{% if chain.test_state.latest %}{{ chain.test_state.latest.batch_no }} · {{ chain.test_state.latest.status }}{% else %}还没有测试批次{% endif %}</div>
@@ -322,7 +322,7 @@
 <div class="vp-card">
   <div class="vp-card-hd">
     <h3 style="margin:0">🧪 部门测试批次</h3>
-    <a class="vp-btn" href="{{ url_for('quality_testing.index') }}">去部门测试 →</a>
+    <a class="vp-btn" href="{{ url_for('dept_testing.index') }}">去部门测试 →</a>
   </div>
   {% if test_batches %}
   <div class="vp-table-wrap" style="max-height:none">
@@ -331,7 +331,7 @@
       <tbody>
       {% for b in test_batches %}
       <tr>
-        <td><a href="{{ url_for('quality_testing.batch_detail', bid=b['id']) }}">{{ b['batch_no'] }}</a><div class="vp-muted">{{ b['name'] or '' }}</div></td>
+        <td><a href="{{ url_for('dept_testing.batch_detail', bid=b['id']) }}">{{ b['batch_no'] }}</a><div class="vp-muted">{{ b['name'] or '' }}</div></td>
         <td><span class="vp-tag {{ 't-done' if b['status']=='测试完成' else 't-wait' }}">{{ b['status'] }}</span></td>
         <td>{{ b['passed'] }}</td><td>{{ b['failed'] }}</td><td>{{ b['blocked'] }}</td>
         <td style="max-width:320px">{{ b['conclusion'] or '—' }}</td>

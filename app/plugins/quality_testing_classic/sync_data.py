@@ -16,8 +16,8 @@ from . import launcher
 
 BASE_DIR = Path(__file__).resolve().parent
 APP_DIR = BASE_DIR.parents[1]
-CURRENT_DB = APP_DIR / "data" / "quality_testing.db"
-CURRENT_UPLOADS = APP_DIR / "data" / "quality_testing_uploads"
+CURRENT_DB = APP_DIR / "data" / "dept_testing.db"
+CURRENT_UPLOADS = APP_DIR / "data" / "dept_testing_uploads"
 CLASSIC_BACKEND = BASE_DIR / "classic" / "backend"
 CLASSIC_UPLOADS = launcher.UPLOAD_DIR
 
@@ -560,7 +560,7 @@ def push_to_current():
         # 停旧系统后重建 dt_* 投影；sync_round 会按迭代生成批次与需求条目
         try:
             from flask import current_app
-            from plugins.quality_testing import qt_db as D
+            from plugins.dept_testing import qt_db as D
             with current_app.app_context():
                 D.ensure()
                 for r in cc.execute("SELECT id FROM qt_rounds ORDER BY id").fetchall():

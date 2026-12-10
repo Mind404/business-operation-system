@@ -573,7 +573,7 @@
       {% if test_summary.drift %}
       <div class="do-flow-note" style="border-color:#f59e0b;background:#fffbeb;margin-top:14px">
         <b>引用的基础用例已更新</b>
-        <span>{% for r in test_summary.drift %}<a href="{{ url_for('quality_testing.assets') }}?q={{ r['case_code'] }}">{{ r['case_code'] }} {{ r['case_title'] }}</a>{% if not loop.last %}、{% endif %}{% endfor %} 的内容和锁定时的指纹不一致，请复核后重新锁定。</span>
+        <span>{% for r in test_summary.drift %}<a href="{{ url_for('dept_testing.assets') }}?q={{ r['case_code'] }}">{{ r['case_code'] }} {{ r['case_title'] }}</a>{% if not loop.last %}、{% endif %}{% endfor %} 的内容和锁定时的指纹不一致，请复核后重新锁定。</span>
         {% if can_test_design_edit %}
         <form method="post" action="{{ url_for('demand_order.test_design_relock', order_id=row['id']) }}" style="display:inline">
           <button class="do-btn" type="submit">复核并重新锁定</button>
@@ -670,7 +670,7 @@
       <p class="do-muted" style="margin:0 0 10px">需求信息、实现方案和 {{ test_summary.locked_count }} 条测试用例已同步到部门测试公共资产库；转测时会复制到对应版本的测试任务。</p>
       <div class="do-actions">
         <a class="do-btn" href="{{ url_for('version_plan.pool') }}">去版本规划需求池</a>
-        <a class="do-btn" href="{{ url_for('quality_testing.assets') }}">查看部门测试资产库</a>
+        <a class="do-btn" href="{{ url_for('dept_testing.assets') }}">查看部门测试资产库</a>
       </div>
     </div>
     {% endif %}
@@ -805,8 +805,8 @@
       <div class="loop-source-head">
         <div><h2 style="margin:0">部门测试 <span class="do-muted" style="font-weight:400">对应版本测试到哪一步？本需求是否测试通过？</span></h2></div>
         <div class="loop-source-actions">
-          {% if lq['batch_id'] %}<a class="do-btn" href="{{ url_for('quality_testing.batch_detail', bid=lq['batch_id']) }}">打开测试批次</a>{% endif %}
-          <a class="do-btn ghost" href="/quality_testing/">打开测试列表</a>
+          {% if lq['batch_id'] %}<a class="do-btn" href="{{ url_for('dept_testing.batch_detail', bid=lq['batch_id']) }}">打开测试批次</a>{% endif %}
+          <a class="do-btn ghost" href="/dept_testing/">打开测试列表</a>
           {% if can_loop %}<form method="post" action="{{ url_for('demand_order.urge', order_id=row['id']) }}" class="loop-urge-form">
             <input type="hidden" name="target" value="test">
             <input class="do-input loop-urge-input" name="urge_note" placeholder="催办说明（可不填）">
@@ -833,7 +833,7 @@
       {% if lq['batches'] and lq['batches']|length > 1 %}
       <div class="loop-batch-line">
         <span class="do-muted">同版本其他批次：</span>
-        {% for b in lq['batches'][:4] %}<a href="{{ url_for('quality_testing.batch_detail', bid=b['id']) }}">{{ b['batch_no'] }} · {{ b['status'] }}</a>{% endfor %}
+        {% for b in lq['batches'][:4] %}<a href="{{ url_for('dept_testing.batch_detail', bid=b['id']) }}">{{ b['batch_no'] }} · {{ b['status'] }}</a>{% endfor %}
       </div>
       {% endif %}
     </div>

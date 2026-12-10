@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}部门测试管理 · 跨任务追溯{% endblock %}
+{% block page_title %}部门测试管理 · 跨任务追溯{% endblock %}
+{% block content %}
+{% include 'qt_nav.html' %}
+<div class="qt-wrap">
+  <div class="qt-head">
+    <div>
+      <h1>跨任务追溯矩阵</h1>
+      <p>按任务汇总「需求 → 测试点 → 用例 → 最近执行」，默认只看缺口：没测试点、没用例、没执行、执行不通过或阻塞。每个任务最多展示 200 条，完整数据到任务内追溯页。</p>
+    </div>
+    <div class="qt-head-actions">
+      <a class="qt-btn" href="{{ url_for('dept_testing.library_trace', gap=0 if gap else 1) }}">{{ '查看全部链路' if gap else '只看缺口' }}</a>
+      <a class="qt-btn" href="{{ url_for('dept_testing.library') }}">返回测试资产</a>
+    </div>
+  </div>
+
+  {% for it in items %}
+  <div class="qt-card qt-mt">
+    <div class="qt-card-hd">
+      <div>
+        <h3>{{ it.c.name }}</h3>
+        <p class="qt-small qt-muted">{{ it.c.product_code or '未指定产品' }} · {{ it.c.target_version or '-' }} · 需求 {{ it.summary.reqs }} / 测试点 {{ it.summary.points }} / 用例 {{ it.summary.cases }}</p>
+      </div>
+      <a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.campaign_trace', cid=it.c.id) }}">任务内追溯</a>
+    </div>
+    <div class="qt-inline" style="margin-bottom:10px">
+      <span class="qt-tag t-blue">需求覆盖率 {{ it.summary.coverage }}%</span>
+      <span class="qt-tag {{ 't-green' if it.summary.rate >= 90 else ('t-amber' if it.summary.rate >= 60 else 't-red') }}">执行通过率 {{ it.summary.rate }}%</span>
+      <span class="qt-tag t-amber">无测试点需求 {{ it.summary.reqs_no_point }}</span>
+      <span class="qt-tag t-amber">无用例需求 {{ it.summary.reqs_no_case }}</span>
+      <span class="qt-tag t-amber">无用例测试点 {{ it.summary.points_no_case }}</span>
+      <span class="qt-tag t-gray">孤立用例 {{ it.summary.orphan_cases }}</span>
+    </div>
+    {% if it.rows %}
+    <div class="qt-table-wrap qt-scroll">
+      <table class="qt-table">
+        <thead><tr><th>需求</th><th>测试点</th><th>用例</th><th>最近执行</th><th>结果</th></tr></thead>
+        <tbody>
+        {% for x in it.rows %}
+          <tr>
+            <td class="qt-small">{% if x.req %}<div class="qt-strong">{{ x.req.title }}</div><div class="qt-small qt-muted qt-mono">{{ x.req.demand_no or x.req.code }}</div>{% else %}<span class="qt-muted">无需求</span>{% endif %}</td>
+            <td class="qt-small">{% if x.point %}<div>{{ x.point.title }}</div><div class="qt-small qt-muted qt-mono">{{ x.point.code }}</div>{% else %}<span class="qt-muted">无测试点</span>{% endif %}</td>
+            <td class="qt-small">{% if x.case %}<div>{{ x.case.title }}</div><div class="qt-small qt-muted qt-mono">{{ x.case.code }}</div>{% else %}<span class="qt-muted">无用例</span>{% endif %}</td>
+            <td class="qt-small qt-muted">{{ (x.exec or {}).executed_at or '-' }}</td>
+            <td>
+              {% set r = x.result %}
+              <span class="qt-tag {{ 't-green' if r == 'pass' else ('t-red' if r == 'fail' else ('t-amber' if r == 'blocked' else 't-gray')) }}">{{ {'pass':'通过','fail':'不通过','blocked':'阻塞','notrun':'未执行'}.get(r, r) }}</span>
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if it.more %}<p class="qt-small qt-muted">还有 {{ it.more }} 条未展示，请到任务内追溯页查看。</p>{% endif %}
+    {% else %}
+    <div class="qt-empty">当前口径下没有缺口。</div>
+    {% endif %}
+  </div>
+  {% else %}
+  <div class="qt-card qt-mt"><div class="qt-empty">还没有转测任务。</div></div>
+  {% endfor %}
+</div>
+{% endblock %}

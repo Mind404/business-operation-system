@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """部门测试·经典版（quality_testing_classic）。
 
-并行入口：当前原生 quality_testing 保持不变，本插件把旧 Gitee「版本测试系统」
+并行入口：当前原生 dept_testing 保持不变，本插件把旧 Gitee「版本测试系统」
 （FastAPI + Vue3）原样内置为一个独立进程，通过平台导航 + SSO 免登进入。
 
 按用户口径只裁掉三类功能：

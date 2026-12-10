@@ -28,7 +28,7 @@ A.app.config['TESTING'] = True
 A.app.config['PROPAGATE_EXCEPTIONS'] = False
 C = A.app.test_client()
 
-QT = os.path.join(APP_DIR, 'data', 'quality_testing.db')
+QT = os.path.join(APP_DIR, 'data', 'dept_testing.db')
 DEM = os.path.join(APP_DIR, 'data', 'demand_order.db')
 VP = os.path.join(APP_DIR, 'data', 'version_plan.db')
 B = os.path.join(APP_DIR, 'business.db')
@@ -94,14 +94,14 @@ def main():
 
     # 只选产品时不能把“今天”当成计划发布日期；选完版本后才由版本规划带出。
     login('zhang.pm')
-    pg0 = C.get('/quality_testing/tasks/new?product=%s' % PRODUCT, follow_redirects=True)
+    pg0 = C.get('/dept_testing/tasks/new?product=%s' % PRODUCT, follow_redirects=True)
     html0 = pg0.get_data(as_text=True)
     ok('name="plan_release_date" value=""' in html0,
        'product-only page should not default plan release to today')
     ok('请选择该产品下的版本' in html0, 'product-only version hint missing')
 
     # 产品/版本空 GET 参数也必须带出版本规划默认值，不能被空值覆盖。
-    qs = ('/quality_testing/tasks/new?product=%s&version=%s&owner=&software_version_code=&'
+    qs = ('/dept_testing/tasks/new?product=%s&version=%s&owner=&software_version_code=&'
           'test_start_date=&test_end_date=&product_manager=&test_manager=&download_url=&'
           'focus_points=&basic_features=&new_features=&regression_defects=&extra_items=') % (PRODUCT, VERSION)
     pg = C.get(qs, follow_redirects=True)
@@ -130,7 +130,7 @@ def main():
         'new_feature_present': '1', 'new_feature_codes': [d['no'] for d in demands],
         'regression_present': '1', 'regression_defects': '', 'extra_items': '',
     }
-    r = C.post('/quality_testing/tasks/new', data=data, follow_redirects=True)
+    r = C.post('/dept_testing/tasks/new', data=data, follow_redirects=True)
     ok(r.status_code == 200, 'create task -> %s' % r.status_code)
     body = r.get_data(as_text=True)
     ok('测试任务已创建' in body or '转测单' in body, 'create task response missing success/detail')
@@ -163,7 +163,7 @@ def main():
 
     # 未指定确认人时，产品负责人不能自己代确认三个方向
     login('zhang.pm')
-    blocked = C.post('/quality_testing/tasks/%s/transfer/dev-confirm-direction' % cid, data={
+    blocked = C.post('/dept_testing/tasks/%s/transfer/dev-confirm-direction' % cid, data={
         'direction': 'protocol', 'dev_protocol': '试图代确认', 'dev_ok_protocol': '1'}, follow_redirects=True)
     ok('还没有指定研发确认人' in blocked.get_data(as_text=True),
        'product owner should be blocked before assignees are set')
@@ -187,7 +187,7 @@ def main():
         'dev_protocol': '协议栈只改状态机，不改射频参数', 'dev_iot': '物联网侧只改配置下发，不改空口协议',
         'dev_platform': '平台侧只改日志字段，不改接口返回结构', 'extra_items': '',
     }
-    rs = C.post('/quality_testing/tasks/%s/transfer/save' % cid, data=save, follow_redirects=True)
+    rs = C.post('/dept_testing/tasks/%s/transfer/save' % cid, data=save, follow_redirects=True)
     ok(rs.status_code == 200, 'save transfer -> %s' % rs.status_code)
     tr1 = one(QT, "SELECT confirm_status,dev_confirm_json FROM qt_transfers WHERE round_id=?", (rid,))
     ok((tr1 or {}).get('confirm_status') == '待研发确认', 'save transfer status=%s' % (tr1 or {}).get('confirm_status'))
@@ -198,7 +198,7 @@ def main():
     # 三个方向必须由三个不同的人各自登录确认；产品负责人不能代确认
     for key, user in (('protocol', 'li.dev'), ('iot', 'wu.dev'), ('platform', 'zhao.dev')):
         login(user)
-        rr = C.post('/quality_testing/tasks/%s/transfer/dev-confirm-direction' % cid, data={
+        rr = C.post('/dept_testing/tasks/%s/transfer/dev-confirm-direction' % cid, data={
             'direction': key, 'dev_%s' % key: '%s 方向修改边界：仅本版本范围，回滚方案已确认' % key,
             'dev_ok_%s' % key: '1'}, follow_redirects=True)
         ok(rr.status_code == 200, 'dev confirm %s by %s -> %s' % (key, user, rr.status_code))
@@ -211,7 +211,7 @@ def main():
 
     # 测试负责人接测
     login('wang.qa')
-    ra = C.post('/quality_testing/tasks/%s/transfer/test-accept' % cid,
+    ra = C.post('/dept_testing/tasks/%s/transfer/test-accept' % cid,
                 data={'accept_check': '1'}, follow_redirects=True)
     ok(ra.status_code == 200, 'test accept -> %s' % ra.status_code)
     body2 = ra.get_data(as_text=True)

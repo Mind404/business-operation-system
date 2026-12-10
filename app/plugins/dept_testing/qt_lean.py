@@ -1,0 +1,1357 @@
+# -*- coding: utf-8 -*-
+"""部门测试精简版页面与动作（v17.8.9.0）。
+
+菜单口径：质量总览 / 测试任务 / 用例库 / 缺陷 / 设置。
+流程口径：版本转测 → 双确认 → 执行用例 → 缺陷与报告 → 完成（版本发布评审在版本规划）。
+"""
+import json
+import re
+from datetime import datetime
+
+from flask import flash, redirect, render_template, request, url_for
+
+from plugins.dept_testing import qt_db as D
+import test_assets
+import test_design
+from .routes import blueprint, _ctx, _platform_users
+
+CONFIRM_DEV = '待研发确认'
+CONFIRM_TEST = '待测试接收'
+CONFIRM_OK = '已接收'
+CONFIRM_CHANGE = '变更中'
+DEFECT_STATUS = ['待定位', '待修复', '修复中', '待验证', '已关闭', '重新打开', '挂起']
+SWCODE_RE = re.compile(r'^[A-Za-z0-9._/\- ]{1,64}$')
+
+
+def _now():
+    return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+
+
+def _same(a, b):
+    return bool(a) and bool(b) and (a or '').strip() == (b or '').strip()
+
+
+def _task(cid):
+    return D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (int(cid),))
+
+
+def _rounds(cid):
+    return D.q('SELECT * FROM %s WHERE campaign_id=? ORDER BY id DESC' % D.t('qt_rounds'), (int(cid),))
+
+
+def _round(cid, rid=0):
+    rows = _rounds(cid)
+    if not rows:
+        return None
+    if rid:
+        for r in rows:
+            if int(r['id']) == int(rid):
+                return r
+        return None
+    return rows[0]
+
+
+def _task_back(cid, tab):
+    """回跳精简版任务页时保留当前迭代，避免错误/提示后跳回最新一轮。"""
+    try:
+        rid = int(request.form.get('round_id') or request.args.get('rid') or 0)
+    except (TypeError, ValueError):
+        rid = 0
+    return url_for('dept_testing.task_detail', cid=cid, tab=tab, rid=rid or None)
+
+
+def _round_for(cid):
+    """POST 必须使用页面当前迭代，不能默认取最新一轮。"""
+    try:
+        rid = int(request.form.get('round_id') or request.args.get('rid') or 0)
+    except (TypeError, ValueError):
+        rid = 0
+    return _round(cid, rid)
+
+
+def _product_owner(code):
+    try:
+        from plugin_system import get_plugin_db
+        con = get_plugin_db('version_plan')
+        row = con.execute('SELECT owner FROM version_plan_products WHERE code=?', (code or '',)).fetchone()
+        return (row['owner'] if row else '') or ''
+    except Exception:
+        return ''
+
+
+def _is_product_owner(code):
+    if D.is_admin():
+        return True
+    owner = _product_owner(code)
+    return bool(owner) and (_same(D.my_name(), owner) or _same(D.me(), owner))
+
+
+def _is_test_owner(camp):
+    return bool(camp) and (D.is_admin() or _same(D.my_name(), camp.get('owner')) or _same(D.me(), camp.get('owner')))
+
+
+def _transfer(cid, rid=0):
+    tr = D.transfer_of(rid) if rid else {}
+    return tr or {}
+
+
+def _status_of_transfer(tr):
+    # 没有转测单的新迭代是「待研发确认」，不是「已接收」；否则第一次保存会被自己的状态拦截。
+    if not tr:
+        return CONFIRM_DEV
+    return (tr.get('confirm_status') or '').strip() or CONFIRM_DEV
+
+
+def _progress(cid):
+    rows = _rounds(cid)
+    if not rows:
+        return {'case_total': 0, 'executed': 0, 'pass': 0, 'fail': 0, 'blocked': 0, 'notrun': 0, 'progress': 0, 'rate': 0}
+    r = rows[0]
+    st = D.round_stats(r['id'])
+    return st
+
+
+def _task_progress(cid):
+    """任务列表口径：跨迭代并集，避免只显示最新一轮。"""
+    p = D.campaign_progress(cid)
+    return {
+        'case_total': p['case_total'], 'executed': p['executed_case_count'],
+        'pass': p['pass_count'], 'fail': p['fail_count'], 'blocked': p['blocked_count'],
+        'notrun': max(p['case_total'] - p['executed_case_count'], 0),
+        'progress': p['exec_rate'], 'rate': p['pass_rate'], 'defects': p.get('open_defects', 0),
+    }
+
+
+def _case_exec_map(rid):
+    rows = D.q('SELECT * FROM %s WHERE round_id=?' % D.t('qt_executions'), (int(rid),))
+    return {int(x['case_id']): x for x in rows}
+
+
+def _exec_attachment_map(rid):
+    rows = D.q('SELECT a.*, e.case_id FROM %s a JOIN %s e ON e.id=a.exec_id WHERE e.round_id=? ORDER BY a.id'
+               % (D.t('qt_exec_attachments'), D.t('qt_executions')), (int(rid),))
+    out = {}
+    for a in rows:
+        out.setdefault(int(a['case_id']), []).append(a)
+    return out
+
+
+def _bundle_context(rid):
+    bundle = D.active_bundle(rid) if rid else None
+    files = D.bundle_files(bundle['id']) if bundle else []
+    history = D.q('SELECT * FROM %s WHERE round_id=? ORDER BY id DESC' % D.t('qt_transfer_bundles'), (rid,)) if rid else []
+    primary = next((x for x in files if x.get('is_primary')), files[0] if files else None)
+    return bundle, files, history, primary
+
+
+def _task_defects(cid):
+    rows = D.q(
+        'SELECT d.*, c.name AS campaign_name, c.target_version, rd.name AS round_name, '
+        'rd.version_no AS round_version, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code, r.title AS req_title, '
+        'p.code AS point_code, p.title AS point_title, cs.code AS case_code, cs.title AS case_title, '
+        'e.result AS exec_result, e.remark AS exec_remark '
+        'FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id '
+        'LEFT JOIN %s rd ON rd.id=d.round_id '
+        'LEFT JOIN %s r ON r.id=d.requirement_id '
+        'LEFT JOIN %s p ON p.id=d.point_id '
+        'LEFT JOIN %s cs ON cs.id=d.case_id '
+        'LEFT JOIN %s e ON e.id=d.exec_id '
+        'WHERE d.campaign_id=? ORDER BY CASE d.status WHEN "已关闭" THEN 2 WHEN "已解决" THEN 2 ELSE 0 END, d.id DESC'
+        % (D.t('qt_defects'), D.t('qt_campaigns'), D.t('qt_rounds'), D.t('qt_requirements'),
+           D.t('qt_points'), D.t('qt_cases'), D.t('qt_executions')), (int(cid),))
+    for d in rows:
+        d['display_no'] = d.get('bug_no') or D.defect_no(d)
+    return rows
+
+
+def _version_info(product, version):
+    try:
+        from plugin_system import get_plugin_db
+        con = get_plugin_db('version_plan')
+        row = con.execute('SELECT * FROM version_plan_versions WHERE version_no=? AND COALESCE(product_code,"")=?',
+                          (version or '', product or '')).fetchone()
+        return dict(row) if row else {}
+    except Exception:
+        return {}
+
+
+DEV_DIRECTIONS = [('protocol', '协议栈'), ('iot', '物联网'), ('platform', '平台侧')]
+
+
+def _parse_dev_confirm(form, old=None):
+    """兼容旧入口：只解析三个方向的文本；确认状态/确认人沿用旧数据。"""
+    old = old or {}
+    data = {}
+    for key, _label in DEV_DIRECTIONS:
+        text = (form.get('dev_' + key) or '').strip()
+        items = [x.strip(' -•') for x in text.splitlines() if x.strip(' -•')]
+        prev = old.get(key) or {}
+        data[key] = {'rows': items,
+                     'confirmed': bool(prev.get('confirmed')),
+                     'by': prev.get('by') or '',
+                     'at': prev.get('at') or ''}
+    data['assignees'] = dict(old.get('assignees') or {})
+    return data
+
+
+def _load_dev_confirm(raw, fallback_by='', fallback_at=''):
+    try:
+        data = json.loads(raw or '{}')
+    except Exception:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    # v17.8.17：研发三方向从「协议栈 / 物理层 / 平台」改为「协议栈 / 物联网 / 平台侧」。
+    # 老数据里的 physical 迁到 iot，页面和确认门禁才能继续识别。
+    if data.get('physical') and not data.get('iot'):
+        data['iot'] = data.get('physical')
+    out = {'assignees': {}}
+    raw_assignees = data.get('assignees') or {}
+    if isinstance(raw_assignees, dict):
+        for key, _label in DEV_DIRECTIONS:
+            val = (raw_assignees.get(key) or '').strip()
+            if val:
+                out['assignees'][key] = val
+    for key, _label in DEV_DIRECTIONS:
+        item = data.get(key) or {}
+        if isinstance(item, list):
+            item = {'rows': item, 'confirmed': False}
+        item = item if isinstance(item, dict) else {}
+        rows = (item.get('rows') if isinstance(item, dict) else []) or (item.get('items') if isinstance(item, dict) else [])
+        out[key] = {
+            'rows': [str(x) for x in (rows or []) if str(x).strip()],
+            'confirmed': bool(item.get('confirmed')) if isinstance(item, dict) else False,
+            'by': (item.get('by') or fallback_by or '').strip() if isinstance(item, dict) else '',
+            'at': (item.get('at') or fallback_at or '').strip() if isinstance(item, dict) else '',
+        }
+    return out
+
+
+def _dev_assignee(data, key):
+    """返回某方向的确认人；未指定时由产品负责人兜底，保证演示/单负责人场景可流转。"""
+    val = ((data.get('assignees') or {}).get(key) or '').strip()
+    return val
+
+
+def _dev_confirm_ready(data):
+    return all((data.get(k) or {}).get('rows') and (data.get(k) or {}).get('confirmed')
+               for k, _ in DEV_DIRECTIONS)
+
+
+def _accept_gate(r, tr, bundle, bundle_files, req_count, case_total):
+    """接测前的六项事实门禁，不能只靠一个勾选框。
+
+    v17.8.18：纯回归/纯补丁版本允许 0 条版本规划需求，但必须显式标记，
+    避免“忘了挂需求”被误放行。
+    """
+    r = r or {}
+    tr = tr or {}
+    bundle = bundle or {}
+    pure_regression = bool(int(r.get('pure_regression') or 0))
+    req_ok = int(req_count or 0) >= 1 or pure_regression
+    checks = [
+        {'key': 'change', 'label': '版本改动点', 'ok': bool((r.get('description') or '').strip()),
+         'hint': '本迭代修改点为空，请先在「编辑当前迭代」补充'},
+        {'key': 'swcode', 'label': '软件版本编号', 'ok': bool((tr.get('software_version_code') or '').strip()),
+         'hint': '转测单缺少全公司唯一的软件版本编号'},
+        {'key': 'files', 'label': '被测文件', 'ok': bool(bundle_files or (bundle.get('external_link') or '').strip()),
+         'hint': '还没有上传主包/配套文件，也没有外部获取链接'},
+        {'key': 'period', 'label': '测试周期', 'ok': bool((r.get('start_date') or '').strip() and (r.get('end_date') or '').strip()),
+         'hint': '迭代开始/结束日期未填，测试周期无法约束'},
+        {'key': 'reqs', 'label': '版本规划需求', 'ok': req_ok,
+         'hint': '本迭代没有带入版本规划需求；纯回归/纯补丁版本请在迭代设置里勾选「纯回归」，并写明原因'},
+        {'key': 'cases', 'label': '测试用例', 'ok': int(case_total or 0) >= 1,
+         'hint': '用例范围为 0，请先带入基础套件或新增用例'},
+    ]
+    return {'checks': checks, 'ok': all(x['ok'] for x in checks),
+            'missing': [x['label'] for x in checks if not x['ok']]}
+
+
+def _parse_sections(raw):
+    out = []
+    for line in (raw or '').splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = [p.strip() for p in line.split('|')]
+        out.append({'section': parts[0] if parts else '', 'item': parts[1] if len(parts) > 1 else '',
+                    'note': parts[2] if len(parts) > 2 else ''})
+    return out
+
+
+def _scope_snapshot(rid):
+    req_ids = sorted(D.scope_requirement_ids(rid))
+    case_ids = sorted(D.effective_case_ids(rid))
+    return json.dumps({'requirements': req_ids, 'cases': case_ids,
+                       'requirement_count': len(req_ids), 'case_count': len(case_ids)},
+                      ensure_ascii=False)
+
+
+def _selected_req_ids(form, cid):
+    """转测单勾选的需求：只接受当前任务下的有效需求，去重保序。"""
+    valid = {int(x['id']): x for x in D.q(
+        'SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NULL' % D.t('qt_requirements'), (int(cid),))}
+    out = []
+    for raw in form.getlist('new_feature_req_ids'):
+        try:
+            rid = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if rid in valid and rid not in out:
+            out.append(rid)
+    codes = [str(x).strip() for x in form.getlist('new_feature_codes') if str(x).strip()]
+    for code in codes:
+        for rid, req in valid.items():
+            if (req.get('code') or '') == code and rid not in out:
+                out.append(rid)
+    return out, valid
+
+
+def _write_change(transfer, field, old, new, reason=''):
+    D.run('INSERT INTO %s(transfer_id, field, old_value, new_value, reason, operator, created_at) '
+          'VALUES (?,?,?,?,?,?,?)' % D.t('qt_transfer_changes'),
+          (int(transfer['id']), field, str(old or '')[:2000], str(new or '')[:2000], reason or '',
+           D.my_name(), _now()))
+
+
+def _sync_campaign_confirm(cid, status, code=''):
+    D.run('UPDATE %s SET confirm_status=?, software_version_code=CASE WHEN ?<>"" THEN ? ELSE software_version_code END, '
+          'updated_at=? WHERE id=?' % D.t('qt_campaigns'), (status, code or '', code or '', _now(), int(cid)))
+
+
+def _sync_batch_confirm(cid, status, code='', rid=0):
+    sql = 'SELECT id FROM %s WHERE campaign_id=?' % D.t('dt_batches')
+    args = [int(cid)]
+    if rid:
+        sql += ' AND round_id=?'
+        args.append(int(rid))
+    for b in D.q(sql, tuple(args)):
+        D.run('UPDATE %s SET confirm_status=?, software_version_code=CASE WHEN ?<>"" THEN ? ELSE software_version_code END, '
+              'test_owner=COALESCE(NULLIF(test_owner,""),?), updated_at=? WHERE id=?'
+              % D.t('dt_batches'),
+              (status, code or '', code or '', (_task(cid) or {}).get('owner') or '', _now(), b['id']))
+
+
+def _set_version_status(product, version, status):
+    try:
+        from plugin_system import get_plugin_db
+        con = get_plugin_db('version_plan')
+        con.execute('UPDATE version_plan_versions SET status=?, updated_at=? WHERE version_no=? AND COALESCE(product_code,"")=?',
+                    (status, _now(), version or '', product or ''))
+        con.commit()
+    except Exception:
+        pass
+
+
+# ---------------- 总览 ----------------
+@blueprint.route('/home')
+def home():
+    camps = D.q('SELECT * FROM %s ORDER BY CASE status WHEN "active" THEN 0 ELSE 1 END, id DESC'
+                % D.t('qt_campaigns'))
+    rows = []
+    pending_confirm = 0
+    for c in camps:
+        p = _progress(c['id'])
+        tr = _transfer(c['id'], (_round(c['id']) or {}).get('id', 0))
+        st = _status_of_transfer(tr)
+        if st in (CONFIRM_DEV, CONFIRM_TEST):
+            pending_confirm += 1
+        rows.append({'camp': c, 'stats': p, 'confirm': st,
+                     'round': _round(c['id'])})
+    open_defects = D.scalar('SELECT COUNT(*) FROM %s WHERE status NOT IN ("已关闭","已解决")' % D.t('qt_defects'))
+    due = D.scalar('SELECT COUNT(*) FROM %s WHERE status!="已关闭"' % D.t('qt_defects'))
+    baseline_count = D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=0 AND case_kind="baseline" '
+                              'AND deleted_at IS NULL' % D.t('qt_cases'))
+    return render_template('qt_lean_home.html', **_ctx(
+        page='overview', tasks=rows, open_defects=open_defects, pending_confirm=pending_confirm,
+        baseline_count=baseline_count, camps=len(camps)))
+
+
+# ---------------- 测试任务 ----------------
+@blueprint.route('/tasks')
+def tasks():
+    camps = D.q('SELECT * FROM %s ORDER BY CASE status WHEN "active" THEN 0 ELSE 1 END, id DESC'
+                % D.t('qt_campaigns'))
+    rows = []
+    for c in camps:
+        r = _round(c['id'])
+        rows.append({'camp': c, 'round': r, 'stats': _task_progress(c['id']),
+                     'round_count': D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=?' % D.t('qt_rounds'), (c['id'],)),
+                     'release_round': D.one('SELECT * FROM %s WHERE campaign_id=? AND is_release=1 ORDER BY id DESC LIMIT 1'
+                                            % D.t('qt_rounds'), (c['id'],)),
+                     'confirm': _status_of_transfer(_transfer(c['id'], (r or {}).get('id', 0)))})
+    return render_template('qt_lean_tasks.html', **_ctx(page='tasks', rows=rows))
+
+
+@blueprint.route('/tasks/<int:cid>')
+def task_detail(cid):
+    camp = _task(cid)
+    if not camp:
+        flash('测试任务不存在', 'error')
+        return redirect(url_for('dept_testing.tasks'))
+    rid = int(request.args.get('rid') or 0)
+    r = _round(cid, rid)
+    if rid and not r:
+        flash('迭代不存在或不属于当前任务', 'error')
+        return redirect(url_for('dept_testing.task_detail', cid=cid))
+    tab = (request.args.get('tab') or 'transfer').strip()
+    if tab not in ('transfer', 'scope', 'exec', 'report', 'defects'):
+        tab = 'transfer'
+    tr = _transfer(cid, (r or {}).get('id', 0))
+    st = _status_of_transfer(tr)
+    version = ((r or {}).get('version_no') or camp.get('target_version') or '')
+    snap = {}
+    try:
+        import version_chain
+        version_chain.reconcile_version_status(version, camp.get('product_code') or '')
+        snap = version_chain.version_snapshot(version, camp.get('product_code') or '')
+    except Exception:
+        snap = {}
+    vinfo = _version_info(camp.get('product_code'), version)
+    stats = D.round_stats(r['id']) if r else {'total': 0, 'executed': 0}
+    task_stats = D.campaign_progress(cid)
+    reqs, base_cases = test_assets.scope_rows(r['id']) if r else ([], [])
+    exec_map = _case_exec_map(r['id']) if r else {}
+    exec_atts = _exec_attachment_map(r['id']) if r else {}
+    defects = _task_defects(cid)
+    fix_defects = D.round_fix_defects(r['id']) if r else []
+    fix_ids = [int(x['id']) for x in fix_defects]
+    regression_selected_ids = []
+    if tr:
+        for x in D.jloads(tr.get('regression_defect_nos'), []):
+            m = re.match(r'^BUG-(\d+)$', str(x or '').strip(), re.I)
+            if m:
+                regression_selected_ids.append(int(m.group(1)))
+    if not regression_selected_ids:
+        regression_selected_ids = list(fix_ids)
+    # 新增设计：优先用结构化需求 ID；老数据回退到文本里的需求编号。
+    transfer_reqs = D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NULL '
+                        'ORDER BY COALESCE(NULLIF(module,""),"未分模块"), id'
+                        % D.t('qt_requirements'), (cid,))
+    new_req_ids = []
+    if tr:
+        new_req_ids = [int(x) for x in D.jloads(tr.get('new_feature_req_ids'), []) if str(x).isdigit()]
+        if not new_req_ids:
+            text = (tr.get('new_features') or '')
+            for req in transfer_reqs:
+                if req.get('code') and re.search(r'\b%s\b' % re.escape(req['code']), text):
+                    new_req_ids.append(int(req['id']))
+    dev_confirm = _load_dev_confirm((tr or {}).get('dev_confirm_json'),
+                                    (tr or {}).get('dev_confirm_by') or '',
+                                    (tr or {}).get('dev_confirm_at') or '')
+    default_dev_owner = ''
+    dev_can_confirm = {}
+    for _key, _label in DEV_DIRECTIONS:
+        _assignee = _dev_assignee(dev_confirm, _key)
+        dev_can_confirm[_key] = bool(st == CONFIRM_DEV and not dev_confirm[_key]['confirmed']
+                                     and (_same(D.my_name(), _assignee) or _same(D.me(), _assignee)
+                                          or D.is_admin()))
+    bundle, bundle_files, bundle_history, bundle_primary = _bundle_context(r['id'] if r else 0)
+    accept_gate = _accept_gate(r, tr, bundle, bundle_files,
+                               len(D.scope_requirement_ids(r['id'])) if r else 0,
+                               (stats or {}).get('case_total') or 0)
+    round_cards = [{'row': x, 'stats': D.round_stats(x['id']),
+                    'fix_count': D.scalar('SELECT COUNT(*) FROM %s WHERE round_id=?'
+                                          % D.t('qt_round_fix_defects'), (x['id'],)),
+                    'confirm': _status_of_transfer(_transfer(cid, x['id']))} for x in _rounds(cid)]
+    points = D.q('SELECT p.*, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code, r.title AS req_title FROM %s p '
+                 'LEFT JOIN %s r ON r.id=p.requirement_id WHERE p.deleted_at IS NULL '
+                 'AND (p.campaign_id=? OR p.campaign_id=0) ORDER BY p.requirement_id, p.id'
+                 % (D.t('qt_points'), D.t('qt_requirements')), (cid,))
+    case_options = []
+    for x in reqs:
+        for cs in x['cases']:
+            case_options.append({'id': cs['id'], 'label': '%s · %s' % (cs.get('code') or '', cs.get('title') or ''),
+                                 'req_id': x['req']['id']})
+    for cs in base_cases:
+        case_options.append({'id': cs['id'], 'label': '%s · %s（基础）' % (cs.get('code') or '', cs.get('title') or ''),
+                             'req_id': 0})
+    suites = D.suites(camp.get('product_code') or '')
+    baseline = D.baseline_cases(product_code=camp.get('product_code') or '')
+    extra = []
+    try:
+        extra = json.loads(tr.get('sections_json') or '[]')
+    except Exception:
+        extra = []
+    extra_text = '\n'.join('%s|%s|%s' % (x.get('section') or '', x.get('item') or '', x.get('note') or '')
+                            for x in extra if isinstance(x, dict))
+    changes = D.q('SELECT * FROM %s WHERE transfer_id=? ORDER BY id DESC LIMIT 12'
+                  % D.t('qt_transfer_changes'), (int(tr.get('id') or 0),)) if tr else []
+    can_dev = _is_product_owner(camp.get('product_code')) and st == CONFIRM_DEV
+    can_accept = _is_test_owner(camp) and st == CONFIRM_TEST
+    can_edit_transfer = bool((_is_test_owner(camp) or _is_product_owner(camp.get('product_code'))
+                              or D.can_edit(camp)) and st == CONFIRM_DEV)
+    can_exec = st == CONFIRM_OK and _is_test_owner(camp) and r and r['status'] not in ('已完成', '已归档')
+    can_prepare = bool(D.can_edit(camp) or _is_test_owner(camp) or _is_product_owner(camp.get('product_code')))
+    can_scope = bool(_is_test_owner(camp) and r and r['status'] not in ('已完成', '已归档'))
+    round_done = bool(r and r['status'] in ('已完成', '已归档'))
+    report_count = D.scalar('SELECT COUNT(*) FROM %s WHERE round_id=?' % D.t('qt_reports'), (r['id'],)) if r else 0
+    report_rows = D.q('SELECT * FROM %s WHERE round_id=? ORDER BY id DESC LIMIT 8' % D.t('qt_reports'), (r['id'],)) if r else []
+    has_report = bool(report_count)
+    product_label = (camp.get('product_code') or (camp.get('name') or '').split(' ')[0] or '—')
+    status_label = '已完成' if round_done else st
+    accepted = st in (CONFIRM_OK, '测试中', '测试完成', '已完成') or round_done
+    return render_template('qt_lean_task.html', **_ctx(
+        page='tasks', camp=camp, round=r, rounds=_rounds(cid), round_cards=round_cards, tab=tab,
+        transfer=tr, confirm_status=st, status_label=status_label, accepted=accepted,
+        version=version, vinfo=vinfo, snap=snap, stats=stats, task_stats=task_stats, report_count=report_count, report_rows=report_rows, reqs=reqs, base_cases=base_cases,
+        open_defects=D.open_defect_count(cid) if not round_done else int((r or {}).get('open_defects_at_complete') or 0),
+        exec_map=exec_map, exec_atts=exec_atts, defects=defects, defect_status=DEFECT_STATUS,
+        fix_defects=fix_defects, fix_ids=fix_ids, regression_selected_ids=regression_selected_ids,
+        transfer_reqs=transfer_reqs, new_req_ids=new_req_ids, dev_confirm=dev_confirm,
+        dev_directions=DEV_DIRECTIONS, dev_ready=_dev_confirm_ready(dev_confirm),
+        dev_can_confirm=dev_can_confirm, dev_users=_platform_users(), default_dev_owner=default_dev_owner,
+        scope_sources=D.scope_source_map(r['id']) if r else {},
+        defect_severity=D.DEFECT_SEVERITY, defect_priority=D.DEFECT_PRIORITY, defect_type=D.DEFECT_TYPE,
+        suites=suites, baseline=baseline, changes=changes, extra_text=extra_text, points=points, case_options=case_options,
+        bundle=bundle, bundle_files=bundle_files, bundle_history=bundle_history, bundle_primary=bundle_primary,
+        accept_gate=accept_gate,
+        can_dev=can_dev, can_accept=can_accept, can_edit_transfer=can_edit_transfer, can_exec=can_exec,
+        can_scope=can_scope, can_manage_round=can_prepare, has_report=has_report, product_label=product_label,
+        is_test_owner=_is_test_owner(camp), is_product_owner=_is_product_owner(camp.get('product_code'))))
+
+
+@blueprint.route('/tasks/<int:cid>/transfer/save', methods=['POST'])
+def transfer_save(cid):
+    camp = _task(cid)
+    r = _round_for(cid)
+    if not camp or not r:
+        flash('任务或轮次不存在', 'error')
+        return redirect(url_for('dept_testing.tasks'))
+    tr = _transfer(cid, r['id'])
+    if _status_of_transfer(tr) != CONFIRM_DEV:
+        flash('转测单已提交，修改关键字段请先退回研发确认', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    if not (_is_test_owner(camp) or _is_product_owner(camp.get('product_code')) or D.can_edit(camp)):
+        flash('只有产品负责人、任务负责人或测试管理员可以填写转测单', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    f = request.form
+    code = (f.get('software_version_code') or '').strip()
+    if not code:
+        flash('软件版本编号必填（公司规则人工填写，全公司唯一）', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    if not SWCODE_RE.match(code):
+        flash('软件版本编号只能包含字母、数字和 - _ . / 空格，长度 1–64', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    owner = D.swcode_owner(code, int(tr.get('id') or 0))
+    if owner:
+        flash('软件版本编号「%s」已被转测单 %s 使用，全公司不能重复' % (code, owner.get('software_version') or owner.get('id')),
+              'error')
+        return redirect(_task_back(cid, 'transfer'))
+    # 本迭代修复/回归缺陷：从台账多选，转成 BUG 编号存入转测单；范围推导直接复用。
+    if f.get('regression_present'):
+        defect_ids = []
+        for raw in f.getlist('regression_defect_ids'):
+            try:
+                did = int(raw)
+            except (TypeError, ValueError):
+                continue
+            if did and did not in defect_ids:
+                defect_ids.append(did)
+    else:
+        defect_ids = [int(x['id']) for x in D.round_fix_defects(r['id'])]
+    defect_rows = D.q('SELECT * FROM %s WHERE campaign_id=? AND id IN (%s)'
+                      % (D.t('qt_defects'), ','.join('?' * len(defect_ids))),
+                      (cid,) + tuple(defect_ids)) if defect_ids else []
+    bug_nos = [D.defect_no(d) for d in defect_rows]
+    D.set_round_fix_defects(r['id'], defect_ids)
+    new_ids, req_map = _selected_req_ids(f, cid)
+    new_note = (f.get('new_features') or '').strip()
+    regression_note = (f.get('regression_defects') or '').strip()
+    new_text = '\n'.join('- %s %s' % (req_map[x].get('code') or '', req_map[x].get('title') or '')
+                          for x in new_ids if x in req_map)
+    if new_note:
+        new_text = (new_text + '\n' if new_text else '') + '临时新增/说明：' + new_note
+    regression_text = '\n'.join('- %s %s' % (D.defect_no(d), (d.get('description') or '')[:120])
+                                 for d in defect_rows)
+    if regression_note:
+        regression_text = (regression_text + '\n' if regression_text else '') + '说明：' + regression_note
+
+    fields = {
+        'confirm_status': CONFIRM_DEV,
+        'software_version_code': code,
+        'download_url': (f.get('download_url') or '').strip(),
+        'product_manager': (f.get('product_manager') or '').strip() or _product_owner(camp.get('product_code')),
+        'test_manager': (f.get('test_manager') or '').strip() or (camp.get('owner') or ''),
+        'new_features': new_text,
+        'new_feature_req_ids': json.dumps(new_ids),
+        'new_feature_note': new_note,
+        'regression_defects': regression_text,
+        'regression_defect_nos': json.dumps(bug_nos, ensure_ascii=False),
+        'regression_note': regression_note,
+        'basic_features': (f.get('basic_features') or '').strip(),
+        'focus_points': (f.get('focus_points') or '').strip(),
+        'sections_json': json.dumps(_parse_sections(f.get('extra_items')), ensure_ascii=False),
+        'updated_by': D.my_name(), 'updated_at': _now(),
+    }
+    if tr:
+        old = tr
+        sets = ', '.join('%s=?' % k for k in fields)
+        D.run('UPDATE %s SET %s WHERE id=?' % (D.t('qt_transfers'), sets),
+              tuple(fields[k] for k in fields) + (int(tr['id']),))
+        for key in ('software_version_code', 'download_url', 'test_manager'):
+            if (old.get(key) or '') != fields[key]:
+                _write_change(tr, key, old.get(key), fields[key], '转测单修改')
+    else:
+        cols = ', '.join(fields.keys())
+        marks = ','.join('?' * len(fields))
+        D.run('INSERT INTO %s(round_id, %s) VALUES (?, %s)' % (D.t('qt_transfers'), cols, marks),
+              (int(r['id']),) + tuple(fields[k] for k in fields))
+        tr = D.transfer_of(r['id'])
+    if _is_product_owner(camp.get('product_code')) and f.get('dev_scope_present'):
+        old_dev = _load_dev_confirm(tr.get('dev_confirm_json'), tr.get('dev_confirm_by') or '',
+                                    tr.get('dev_confirm_at') or '')
+        new_dev = _parse_dev_confirm(f, old_dev)
+        # 产品负责人只维护修改边界和确认人；已确认的方向不被一次保存重新勾选/覆盖。
+        owners = []
+        valid_names = {x for u in _platform_users() for x in ((u.get('username') or ''),
+                                                              (u.get('display_name') or '')) if x}
+        for key, _label in DEV_DIRECTIONS:
+            if old_dev[key]['confirmed']:
+                new_dev[key]['rows'] = old_dev[key]['rows']
+                new_dev[key]['confirmed'] = True
+                new_dev[key]['by'] = old_dev[key]['by']
+                new_dev[key]['at'] = old_dev[key]['at']
+            owner = (f.get('dev_owner_' + key) or '').strip()
+            if owner and owner not in valid_names:
+                flash('研发确认人「%s」不是系统有效账号，请重新选择' % owner, 'error')
+                return redirect(_task_back(cid, 'transfer'))
+            if not owner:
+                owner = (old_dev.get('assignees') or {}).get(key) or ''
+            new_dev['assignees'][key] = owner
+            owners.append(owner)
+        # 三方向必须是三个不同的人；不允许产品负责人把三个方向都挂给同一个人，
+        # 否则“独立确认”会退化成一个人代所有人确认。
+        if len(set(owners)) < 3 or any(not x for x in owners):
+            flash('请为协议栈、物联网、平台侧分别指定三个不同的研发确认人，不能同一个人代确认', 'error')
+            return redirect(_task_back(cid, 'transfer'))
+        D.run('UPDATE %s SET dev_confirm_json=?, updated_at=? WHERE id=?'
+              % D.t('qt_transfers'), (json.dumps(new_dev, ensure_ascii=False), _now(), int(tr['id'])))
+        tr = D.transfer_of(r['id'])
+    _sync_campaign_confirm(cid, CONFIRM_DEV, code)
+    _sync_batch_confirm(cid, CONFIRM_DEV, code, r['id'])
+    flash('转测单已保存，已通知产品负责人做研发侧确认；三个确认人都确认后才能接测', 'success')
+    return redirect(url_for('dept_testing.task_detail', cid=cid, tab='transfer', rid=r['id']))
+
+
+def _advance_after_dev_confirm(camp, r, tr, dev_data):
+    """三个方向都确认后自动转测试接测；任何一方未确认都停在待研发确认。"""
+    if not _dev_confirm_ready(dev_data):
+        D.run('UPDATE %s SET dev_confirm_json=?, updated_at=? WHERE id=?'
+              % D.t('qt_transfers'), (json.dumps(dev_data, ensure_ascii=False), _now(), int(tr['id'])))
+        return False
+    names = '；'.join('%s %s' % (label, dev_data[key].get('by') or '已确认')
+                     for key, label in DEV_DIRECTIONS)
+    D.run('UPDATE %s SET confirm_status=?, dev_confirm_json=?, dev_confirm_by=?, dev_confirm_at=?, '
+          'scope_snapshot=?, updated_at=? WHERE id=?'
+          % D.t('qt_transfers'), (CONFIRM_TEST, json.dumps(dev_data, ensure_ascii=False), names,
+                                  _now(), _scope_snapshot(r['id']), _now(), int(tr['id'])))
+    _write_change(tr, '确认状态', CONFIRM_DEV, CONFIRM_TEST, '研发三方向确认')
+    _sync_campaign_confirm(camp['id'], CONFIRM_TEST)
+    _sync_batch_confirm(camp['id'], CONFIRM_TEST, '', r['id'])
+    return True
+
+
+@blueprint.route('/tasks/<int:cid>/transfer/dev-confirm', methods=['POST'])
+def transfer_dev_confirm(cid):
+    """汇总入口（兼容旧页面）：只检查三个方向是否已经各自确认，不再由产品负责人一键代确认。"""
+    camp = _task(cid)
+    r = _round_for(cid)
+    tr = _transfer(cid, (r or {}).get('id', 0))
+    if not camp or not r or not tr:
+        flash('转测单不存在', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    if not _is_product_owner(camp.get('product_code')):
+        flash('只有产品负责人可以提交研发确认汇总', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    if _status_of_transfer(tr) != CONFIRM_DEV:
+        flash('当前状态不是「待研发确认」', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    dev_data = _load_dev_confirm(tr.get('dev_confirm_json'))
+    if not _dev_confirm_ready(dev_data):
+        missing = [label for key, label in DEV_DIRECTIONS if not dev_data[key]['confirmed']]
+        flash('还有方向没有由确认人确认：%s' % '、'.join(missing), 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    if _advance_after_dev_confirm(camp, r, tr, dev_data):
+        flash('三个方向都已确认，已转测试负责人接测', 'success')
+    return redirect(_task_back(cid, 'transfer'))
+
+
+@blueprint.route('/tasks/<int:cid>/transfer/dev-confirm-direction', methods=['POST'])
+def transfer_dev_confirm_direction(cid):
+    """同一页面内按方向确认：协议栈、物联网、平台侧各自留痕，最后由系统自动汇总。"""
+    camp = _task(cid)
+    r = _round_for(cid)
+    tr = _transfer(cid, (r or {}).get('id', 0))
+    if not camp or not r or not tr:
+        flash('转测单不存在', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    if _status_of_transfer(tr) != CONFIRM_DEV:
+        flash('当前状态不是「待研发确认」', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    key = (request.form.get('direction') or '').strip()
+    labels = {k: str(v) for k, v in DEV_DIRECTIONS}
+    label = labels.get(key, '')
+    if key not in labels:
+        flash('未知的研发方向', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    dev_data = _load_dev_confirm(tr.get('dev_confirm_json'))
+    # v17.8.20：没有指定确认人时不能回退到产品负责人，否则一个人可以把三个方向全确认，
+    # “三方向独立确认”形同虚设。必须先在转测单里给每个方向指定不同的确认人。
+    owner = _dev_assignee(dev_data, key)
+    if not owner:
+        flash('「%s」还没有指定研发确认人；请产品负责人先保存转测单，给三个方向各指定一名不同的确认人'
+              % label, 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    if not (_same(D.my_name(), owner) or _same(D.me(), owner) or D.is_admin()):
+        flash('「%s」由 %s 确认；当前账号不能代确认。请让确认人登录，或由产品负责人先改确认人。'
+              % (label, owner), 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    if dev_data[key]['confirmed']:
+        flash('「%s」已经确认，无需重复提交' % label, 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    text = (request.form.get('dev_' + key) or '').strip()
+    rows = [x.strip(' -•') for x in text.splitlines() if x.strip(' -•')]
+    if not rows:
+        flash('「%s」至少要写 1 条修改边界' % label, 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    if not request.form.get('dev_ok_' + key):
+        flash('请勾选「我确认%s的修改方向与边界」' % label, 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    dev_data[key] = {'rows': rows, 'confirmed': True, 'by': D.my_name(), 'at': _now()}
+    advanced = _advance_after_dev_confirm(camp, r, tr, dev_data)
+    if advanced:
+        flash('「%s」已确认；三个方向全部确认，已自动转测试负责人接测' % label, 'success')
+    else:
+        waiting = [label for k, label in DEV_DIRECTIONS if not dev_data[k]['confirmed']]
+        flash('「%s」已确认并留痕；等待 %s 确认' % (label, '、'.join(waiting)), 'success')
+    return redirect(_task_back(cid, 'transfer'))
+
+
+@blueprint.route('/tasks/<int:cid>/transfer/dev-reset', methods=['POST'])
+def transfer_dev_reset(cid):
+    """产品负责人撤回某个方向的确认（例如确认人换人），不影响另外两个方向。"""
+    camp = _task(cid)
+    r = _round_for(cid)
+    tr = _transfer(cid, (r or {}).get('id', 0))
+    if not camp or not r or not tr or _status_of_transfer(tr) != CONFIRM_DEV:
+        flash('当前不能撤回研发确认', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    if not _is_product_owner(camp.get('product_code')):
+        flash('只有产品负责人可以撤回研发方向确认', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    key = (request.form.get('direction') or '').strip()
+    if key not in dict(DEV_DIRECTIONS):
+        flash('未知的研发方向', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    dev_data = _load_dev_confirm(tr.get('dev_confirm_json'))
+    dev_data[key]['confirmed'] = False
+    dev_data[key]['by'] = ''
+    dev_data[key]['at'] = ''
+    D.run('UPDATE %s SET dev_confirm_json=?, updated_at=? WHERE id=?'
+          % D.t('qt_transfers'), (json.dumps(dev_data, ensure_ascii=False), _now(), int(tr['id'])))
+    flash('已撤回「%s」确认，可重新指定确认人后再次确认' % dict(DEV_DIRECTIONS)[key], 'success')
+    return redirect(_task_back(cid, 'transfer'))
+
+
+@blueprint.route('/tasks/<int:cid>/transfer/test-accept', methods=['POST'])
+def transfer_test_accept(cid):
+    camp = _task(cid)
+    r = _round_for(cid)
+    tr = _transfer(cid, (r or {}).get('id', 0))
+    if not camp or not r or not tr:
+        flash('转测单不存在', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    if not _is_test_owner(camp):
+        flash('只有任务负责人（测试负责人）可以接测确认', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    if _status_of_transfer(tr) != CONFIRM_TEST:
+        flash('当前状态不是「待测试接收」', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    # 接测不是点一下按钮：测试负责人要核对版本改动点、被测文件、周期、需求与用例范围，
+    # 并至少带入 1 条用例；否则接测后执行页是空的，问题会拖到下一环节才暴露。
+    if not request.form.get('accept_check'):
+        flash('请先勾选「我已核对版本改动点、被测文件、测试周期与用例范围」', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    bundle, bundle_files, _history, _primary = _bundle_context(r['id'])
+    gate = _accept_gate(r, tr, bundle, bundle_files,
+                        len(D.scope_requirement_ids(r['id'])),
+                        (D.round_stats(r['id']) or {}).get('case_total') or 0)
+    if not gate['ok']:
+        flash('接测前核对未通过：%s。请逐项补齐后再接测。' % '、'.join(gate['missing']), 'error')
+        target = 'scope' if all(x['ok'] or x['key'] == 'cases' for x in gate['checks']) else 'transfer'
+        return redirect(_task_back(cid, target))
+    D.run('UPDATE %s SET confirm_status=?, test_accept_by=?, test_accept_at=?, updated_at=? WHERE id=?'
+          % D.t('qt_transfers'), (CONFIRM_OK, D.my_name(), _now(), _now(), int(tr['id'])))
+    D.run('UPDATE %s SET status="测试中", started_at=COALESCE(NULLIF(started_at,""),?), updated_at=? WHERE id=?'
+          % D.t('qt_rounds'), (_now(), _now(), int(r['id'])))
+    _write_change(tr, '确认状态', CONFIRM_TEST, CONFIRM_OK, '测试侧接测确认')
+    _sync_campaign_confirm(cid, CONFIRM_OK)
+    _sync_batch_confirm(cid, CONFIRM_OK, '', r['id'])
+    _set_version_status(camp.get('product_code'), camp.get('target_version') or r.get('version_no'), '测试中')
+    D.sync_round(r['id'])
+    flash('已接测，任务可以开始执行', 'success')
+    return redirect(url_for('dept_testing.task_detail', cid=cid, tab='exec', rid=r['id']))
+
+
+@blueprint.route('/tasks/<int:cid>/transfer/reopen', methods=['POST'])
+def transfer_reopen(cid):
+    camp = _task(cid)
+    r = _round_for(cid)
+    tr = _transfer(cid, (r or {}).get('id', 0))
+    if not camp or not r or not tr:
+        flash('转测单不存在', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    if not (_is_test_owner(camp) or _is_product_owner(camp.get('product_code'))):
+        flash('只有产品负责人或任务负责人可以发起变更', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    st = _status_of_transfer(tr)
+    if st == CONFIRM_DEV:
+        flash('研发侧还未提交确认，不需要退回', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    reason = (request.form.get('reason') or '').strip()
+    if not reason:
+        flash('请填写变更原因', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    D.run('UPDATE %s SET confirm_status=?, change_version=COALESCE(change_version,0)+1, updated_at=? WHERE id=?'
+          % D.t('qt_transfers'), (CONFIRM_DEV, _now(), int(tr['id'])))
+    _write_change(tr, '确认状态', _status_of_transfer(tr), CONFIRM_DEV, reason)
+    _sync_campaign_confirm(cid, CONFIRM_DEV)
+    _sync_batch_confirm(cid, CONFIRM_DEV, '', r['id'])
+    flash('已退回研发侧修改，修改后需重新做三方向确认再交测试接测', 'warning')
+    return redirect(url_for('dept_testing.task_detail', cid=cid, tab='transfer', rid=r['id']))
+
+
+# ---------------- 执行 ----------------
+def _sync_exec_bug_nos(exec_id):
+    """一条用例可以挂多条缺陷；执行记录里汇总成“BUG-…、BUG-…”便于列表扫视。"""
+    if not exec_id:
+        return
+    rows = D.q('SELECT bug_no FROM %s WHERE exec_id=? AND COALESCE(bug_no,"")!="" ORDER BY id'
+               % D.t('qt_defects'), (int(exec_id),))
+    text = '、'.join([(x.get('bug_no') or '').strip() for x in rows if (x.get('bug_no') or '').strip()])
+    D.run('UPDATE %s SET bug_no=?, updated_at=? WHERE id=?' % D.t('qt_executions'), (text, _now(), int(exec_id)))
+
+
+@blueprint.route('/tasks/<int:cid>/exec/save', methods=['POST'])
+def task_exec_save(cid):
+    camp = _task(cid)
+    r = _round_for(cid)
+    if not camp or not r:
+        flash('任务或轮次不存在', 'error')
+        return redirect(url_for('dept_testing.tasks'))
+    if _status_of_transfer(_transfer(cid, r['id'])) != CONFIRM_OK:
+        flash('转测单还没完成双确认，不能执行', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    if r['status'] in ('已完成', '已归档'):
+        flash('轮次已完成，不能修改执行结果', 'error')
+        return redirect(_task_back(cid, 'exec'))
+    if not _is_test_owner(camp):
+        flash('只有这个版本的测试负责人或测试管理员可以填写执行结果', 'error')
+        return redirect(_task_back(cid, 'exec'))
+    f = request.form
+    case_id = int(f.get('case_id') or 0)
+    if case_id not in D.effective_case_ids(r['id']):
+        flash('用例不在本任务测试范围内', 'error')
+        return redirect(_task_back(cid, 'exec'))
+    case = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_cases'), (case_id,)) or {}
+    result = (f.get('result') or 'notrun').strip()
+    if result not in D.RESULTS:
+        result = 'notrun'
+    actual = (f.get('actual') or '').strip()
+    remark = (f.get('remark') or '').strip()
+    bug_no = (f.get('bug_no') or '').strip()
+    old = D.one('SELECT * FROM %s WHERE round_id=? AND case_id=?' % D.t('qt_executions'),
+                (r['id'], case_id))
+    values = (result, actual, D.my_name(), D.today(), bug_no, '待修复' if result in ('fail', 'blocked') else '待修复',
+              remark, _now())
+    if old:
+        D.run('UPDATE %s SET result=?, actual=?, executor=?, exec_date=?, bug_no=?, defect_status=?, remark=?, '
+              'updated_at=? WHERE id=?' % D.t('qt_executions'), values + (old['id'],))
+        exec_id = old['id']
+    else:
+        exec_id = D.run('INSERT INTO %s(round_id, case_id, result, actual, executor, exec_date, bug_no, '
+                        'defect_status, remark, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)'
+                        % D.t('qt_executions'), (r['id'], case_id) + values)
+    defect = D.one('SELECT * FROM %s WHERE exec_id=? AND COALESCE(created_by,"")="测试执行" ORDER BY id LIMIT 1'
+                   % D.t('qt_defects'), (exec_id,))
+    if result in ('fail', 'blocked'):
+        detail = remark or actual
+        desc = ('%s 执行不通过' % (case.get('title') or case.get('code') or '')) + (('：' + detail) if detail else '')
+        effective_bug = bug_no or (defect.get('bug_no') if defect else '')
+        req = D.one('SELECT developer, req_type FROM %s WHERE id=?' % D.t('qt_requirements'),
+                    (int(case.get('requirement_id') or 0),)) or {}
+        assignee = (req.get('developer') or '').strip()
+        dtype = (req.get('req_type') or '功能').strip() or '功能'
+        if defect:
+            D.run('UPDATE %s SET description=?, bug_no=?, status=?, '
+                  'severity=COALESCE(NULLIF(severity,""),"一般"), priority=COALESCE(NULLIF(priority,""),"P2"), '
+                  'defect_type=?, environment=COALESCE(NULLIF(environment,""),?), '
+                  'assignee=COALESCE(NULLIF(assignee,""),?), '
+                  'found_version=COALESCE(NULLIF(found_version,""),?), updated_at=? WHERE id=?'
+                  % D.t('qt_defects'), (desc, effective_bug, '待修复', dtype,
+                  case.get('test_env') or '内场', assignee,
+                  r.get('version_no') or camp.get('target_version') or '', _now(), defect['id']))
+            defect_id = defect['id']
+        else:
+            defect_id = D.run('INSERT INTO %s(campaign_id, round_id, requirement_id, case_id, point_id, bug_no, description, '
+                  'zentao_url, status, exec_id, severity, priority, defect_type, environment, assignee, found_version, '
+                  'created_by, created_at, updated_at) '
+                  'VALUES (?,?,?,?,0,?,?,"",?,?,?,?,?,?,?,?,"测试执行",?,?)' % D.t('qt_defects'),
+                  (cid, r['id'], int(case.get('requirement_id') or 0), case_id, effective_bug, desc,
+                   '待修复', exec_id, '一般', 'P2', dtype, case.get('test_env') or '内场',
+                   assignee, r.get('version_no') or camp.get('target_version') or '', _now(), _now()))
+        if not effective_bug and defect_id:
+            effective_bug = 'BUG-%s-%03d' % (datetime.now().strftime('%Y-%m%d'), defect_id)
+            D.run('UPDATE %s SET bug_no=? WHERE id=?' % D.t('qt_defects'), (effective_bug, defect_id))
+        _sync_exec_bug_nos(exec_id)
+    elif defect:
+        D.run('UPDATE %s SET status="已关闭", verified_by=?, verified_at=?, updated_at=? WHERE id=?'
+              % D.t('qt_defects'), (D.my_name(), _now(), _now(), defect['id']))
+        _sync_exec_bug_nos(exec_id)
+    D.recompute_round_status(r['id'])
+    D.sync_round(r['id'])
+    flash('已保存：%s / %s' % (case.get('code') or case_id, D.RESULT_LABEL.get(result, result)), 'success')
+    return redirect(url_for('dept_testing.task_detail', cid=cid, tab='exec', rid=r['id']))
+
+
+@blueprint.route('/tasks/<int:cid>/scope/suite', methods=['POST'])
+def scope_add_suite(cid):
+    camp = _task(cid)
+    r = _round_for(cid)
+    if not camp or not r or not _is_test_owner(camp):
+        flash('测试范围由这个版本的测试负责人维护；产品负责人只准备转测材料', 'error')
+        return redirect(_task_back(cid, 'exec'))
+    if r['status'] in ('已完成', '已归档'):
+        flash('轮次已结束，不能再调整测试范围', 'error')
+        return redirect(_task_back(cid, 'exec'))
+    sid = int(request.form.get('suite_id') or 0)
+    n = D.add_suite_to_round(r['id'], sid)
+    flash('已把基础回归套件 %d 条用例带入本轮' % n, 'success')
+    return redirect(url_for('dept_testing.task_detail', cid=cid, tab='exec', rid=r['id']))
+
+
+@blueprint.route('/tasks/<int:cid>/scope/cases', methods=['POST'])
+def scope_add_cases(cid):
+    camp = _task(cid)
+    r = _round_for(cid)
+    if not camp or not r or not _is_test_owner(camp):
+        flash('测试范围由这个版本的测试负责人维护；产品负责人只准备转测材料', 'error')
+        return redirect(_task_back(cid, 'exec'))
+    if r['status'] in ('已完成', '已归档'):
+        flash('轮次已结束，不能再调整测试范围', 'error')
+        return redirect(_task_back(cid, 'exec'))
+    n = 0
+    for raw in request.form.getlist('case_ids'):
+        try:
+            cid2 = int(raw)
+        except (TypeError, ValueError):
+            continue
+        row = D.case_by_id(cid2)
+        if row and (row.get('case_kind') or '') == 'baseline':
+            D.run('INSERT OR IGNORE INTO %s(round_id, case_id, created_at) VALUES (?,?,?)'
+                  % D.t('qt_iter_cases'), (r['id'], cid2, _now()))
+            n += 1
+    flash('已增补 %d 条基础用例' % n, 'success')
+    return redirect(url_for('dept_testing.task_detail', cid=cid, tab='exec', rid=r['id']))
+
+
+@blueprint.route('/tasks/<int:cid>/scope/custom', methods=['POST'])
+def scope_add_custom(cid):
+    camp = _task(cid)
+    r = _round_for(cid)
+    if not camp or not r or not _is_test_owner(camp):
+        flash('测试范围由这个版本的测试负责人维护；产品负责人只准备转测材料', 'error')
+        return redirect(_task_back(cid, 'exec'))
+    if r['status'] in ('已完成', '已归档'):
+        flash('轮次已结束，不能再新增用例', 'error')
+        return redirect(_task_back(cid, 'exec'))
+    req_id = int(request.form.get('requirement_id') or 0)
+    if not req_id:
+        flash('请选择这条用例对应的需求', 'error')
+        return redirect(_task_back(cid, 'exec'))
+    cid2, msg = test_assets.save_supplement(cid, req_id, request.form, D.my_name(), round_id=r['id'])
+    if msg:
+        flash(msg, 'error')
+    else:
+        flash('已增补定制用例并回写需求工单测试方案（标记：测试补充）', 'success')
+    return redirect(url_for('dept_testing.task_detail', cid=cid, tab='exec', rid=r['id']))
+
+
+# ---------------- 缺陷 ----------------
+@blueprint.route('/defects')
+def defects():
+    status = (request.args.get('status') or '').strip()
+    keyword = (request.args.get('q') or '').strip()
+    campaign = (request.args.get('campaign') or '').strip()
+    sql = ('SELECT d.*, c.name AS campaign_name, c.target_version, rd.name AS round_name, '
+           'rd.version_no AS round_version, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code, r.title AS req_title, '
+           'cs.code AS case_code, cs.title AS case_title, e.result AS exec_result '
+           'FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id '
+           'LEFT JOIN %s rd ON rd.id=d.round_id '
+           'LEFT JOIN %s r ON r.id=d.requirement_id '
+           'LEFT JOIN %s cs ON cs.id=d.case_id '
+           'LEFT JOIN %s e ON e.id=d.exec_id WHERE 1=1'
+           % (D.t('qt_defects'), D.t('qt_campaigns'), D.t('qt_rounds'), D.t('qt_requirements'),
+              D.t('qt_cases'), D.t('qt_executions')))
+    args = []
+    if campaign:
+        sql += ' AND d.campaign_id=?'
+        args.append(campaign)
+    if status:
+        sql += ' AND d.status=?'
+        args.append(status)
+    if keyword:
+        sql += (' AND (d.description LIKE ? OR d.bug_no LIKE ? OR r.code LIKE ? OR r.demand_no LIKE ? '
+                'OR cs.code LIKE ?)')
+        args += ['%%%s%%' % keyword] * 5
+    rows = D.q(sql + ' ORDER BY CASE d.status WHEN "已关闭" THEN 2 WHEN "已解决" THEN 2 ELSE 0 END, d.id DESC LIMIT 300',
+               tuple(args))
+    # 任务筛选和状态快捷更新都跟任务负责人权限走，避免普通用户跨任务改别人缺陷。
+    can_edit_cache = {}
+    for r in rows:
+        r['display_no'] = r.get('bug_no') or D.defect_no(r)
+        if (r.get('status') or '') == '已解决':
+            r['status'] = '待验证'
+        cid = int(r.get('campaign_id') or 0)
+        if cid not in can_edit_cache:
+            camp = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (cid,)) if cid else None
+            can_edit_cache[cid] = bool(camp and D.can_edit(camp))
+        r['can_edit'] = can_edit_cache[cid]
+    # 只列有缺陷的任务，按任务归集，避免下拉里塞进从未接测的版本。
+    campaigns = D.q('SELECT c.id, c.name, c.product_code, c.target_version, COUNT(d.id) AS defect_count '
+                    'FROM %s c JOIN %s d ON d.campaign_id=c.id '
+                    'GROUP BY c.id, c.name, c.product_code, c.target_version ORDER BY c.id DESC'
+                    % (D.t('qt_campaigns'), D.t('qt_defects')))
+    return render_template('qt_lean_defects.html', **_ctx(
+        page='defects', rows=rows, status=status, keyword=keyword, campaign=campaign,
+        campaigns=campaigns, defect_status=DEFECT_STATUS))
+
+
+@blueprint.route('/tasks/<int:cid>/defects/<int:bid>/delete', methods=['POST'])
+def task_defect_delete(cid, bid):
+    camp = _task(cid)
+    d = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=?' % D.t('qt_defects'), (bid, cid))
+    if not camp or not d:
+        flash('缺陷不存在或不属于当前任务', 'error')
+        return redirect(_task_back(cid, 'defects'))
+    if not D.can_edit(camp):
+        flash('只有任务负责人或测试管理员可以删除缺陷', 'error')
+        return redirect(_task_back(cid, 'defects'))
+    rid = int(d.get('round_id') or 0)
+    D.run('DELETE FROM %s WHERE id=?' % D.t('qt_defects'), (bid,))
+    if d.get('exec_id'):
+        _sync_exec_bug_nos(int(d['exec_id']))
+    if rid:
+        D.sync_round(rid)
+    flash('缺陷 %s 已删除' % (d.get('bug_no') or D.defect_no(d)), 'success')
+    return redirect(url_for('dept_testing.task_detail', cid=cid, tab='defects', rid=rid or None))
+
+
+@blueprint.route('/defects/<int:bid>/status', methods=['POST'])
+def defect_status(bid):
+    back = request.referrer or url_for('dept_testing.defects')
+    if D.role() not in ('admin', 'user'):
+        flash('无权修改缺陷状态', 'error')
+        return redirect(back)
+    status = (request.form.get('status') or '').strip()
+    if status not in DEFECT_STATUS:
+        flash('状态不合法', 'error')
+        return redirect(back)
+    row = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_defects'), (bid,))
+    if not row:
+        flash('缺陷不存在', 'error')
+        return redirect(url_for('dept_testing.defects'))
+    camp_id = int(row.get('campaign_id') or 0)
+    if not D.is_admin():
+        camp = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (camp_id,)) if camp_id else None
+        if not camp or not D.can_edit(camp):
+            flash('只有任务负责人或测试管理员可以修改这条缺陷状态', 'error')
+            return redirect(back)
+    old_status = row.get('status') or ''
+    extra = ''
+    vals = [status]
+    if status == '已关闭':
+        extra = ', verified_by=?, verified_at=?, reopen_count=COALESCE(reopen_count,0)'
+        vals += [D.my_name(), _now()]
+    elif old_status in ('已关闭', '已解决'):
+        # 从关闭态重新打开时计一次重开，同时清掉旧验收人，避免状态回退后仍显示已验收。
+        extra = ', reopen_count=COALESCE(reopen_count,0)+1, verified_by="", verified_at=""'
+    else:
+        extra = ', verified_by="", verified_at=""'
+    vals += [_now(), bid]
+    D.run('UPDATE %s SET status=?%s, updated_at=? WHERE id=?' % (D.t('qt_defects'), extra),
+          tuple(vals))
+    if row.get('exec_id'):
+        D.run('UPDATE %s SET defect_status=?, updated_at=? WHERE id=?'
+              % D.t('qt_executions'), (status, _now(), int(row['exec_id'])))
+    if row.get('round_id'):
+        D.sync_round(int(row['round_id']))
+    flash('缺陷状态已更新为「%s」' % status, 'success')
+    return redirect(back)
+
+
+@blueprint.route('/tasks/<int:cid>/defects/add', methods=['POST'])
+def task_defect_add(cid):
+    camp = _task(cid)
+    r = _round_for(cid)
+    if not camp or not D.can_edit(camp):
+        flash('无权新增缺陷', 'error')
+        return redirect(_task_back(cid, 'defects'))
+    f = request.form
+    desc = (f.get('description') or '').strip()
+    if not desc:
+        flash('缺陷描述必填', 'error')
+        return redirect(_task_back(cid, 'defects'))
+    req_id = int(f.get('requirement_id') or 0)
+    case_id = int(f.get('case_id') or 0)
+    point_id = int(f.get('point_id') or 0)
+    if req_id and not D.one('SELECT 1 FROM %s WHERE id=? AND campaign_id=? AND deleted_at IS NULL'
+                            % D.t('qt_requirements'), (req_id, cid)):
+        flash('关联需求不属于当前任务', 'error')
+        return redirect(_task_back(cid, 'defects'))
+    if case_id and not D.one('SELECT 1 FROM %s WHERE id=? AND deleted_at IS NULL AND (campaign_id=? OR campaign_id=0)'
+                             % D.t('qt_cases'), (case_id, cid)):
+        flash('关联用例不属于当前任务或公共用例库', 'error')
+        return redirect(_task_back(cid, 'defects'))
+    if point_id and not D.one('SELECT 1 FROM %s WHERE id=? AND deleted_at IS NULL AND (campaign_id=? OR campaign_id=0)'
+                              % D.t('qt_points'), (point_id, cid)):
+        flash('关联测试点不属于当前任务或公共用例库', 'error')
+        return redirect(_task_back(cid, 'defects'))
+    status = (f.get('status') or '待修复').strip()
+    if status not in DEFECT_STATUS:
+        status = '待修复'
+    severity = (f.get('severity') or '一般').strip()
+    if severity not in D.DEFECT_SEVERITY:
+        severity = '一般'
+    priority = (f.get('priority') or 'P2').strip()
+    if priority not in D.DEFECT_PRIORITY:
+        priority = 'P2'
+    defect_type = (f.get('defect_type') or '功能').strip()
+    if defect_type not in D.DEFECT_TYPE:
+        defect_type = '功能'
+    exec_id = 0
+    if r and case_id:
+        e = D.one('SELECT * FROM %s WHERE round_id=? AND case_id=?' % D.t('qt_executions'), (r['id'], case_id))
+        exec_id = int(e['id']) if e else 0
+    rid = int((r or {}).get('id') or 0)
+    found_version = (f.get('found_version') or '').strip() or (r or {}).get('version_no') or camp.get('target_version') or ''
+    bug_no = (f.get('bug_no') or '').strip()
+    did = D.run('INSERT INTO %s(campaign_id, round_id, requirement_id, case_id, point_id, bug_no, description, '
+          'zentao_url, status, exec_id, severity, priority, defect_type, assignee, environment, found_version, '
+          'reproduce_steps, expected_result, actual_result, resolution, created_by, created_at, updated_at) '
+          'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % D.t('qt_defects'),
+          (cid, rid, req_id, case_id, point_id, bug_no, desc,
+           (f.get('zentao_url') or '').strip(), status, exec_id, severity, priority, defect_type,
+           (f.get('assignee') or '').strip(), (f.get('environment') or '').strip(), found_version,
+           (f.get('reproduce_steps') or '').strip(), (f.get('expected_result') or '').strip(),
+           (f.get('actual_result') or '').strip(), (f.get('resolution') or '').strip(),
+           D.my_name(), _now(), _now()))
+    if not bug_no and did:
+        bug_no = 'BUG-%s-%03d' % (datetime.now().strftime('%Y-%m%d'), did)
+        D.run('UPDATE %s SET bug_no=? WHERE id=?' % D.t('qt_defects'), (bug_no, did))
+    if exec_id:
+        _sync_exec_bug_nos(exec_id)
+    if rid:
+        D.sync_round(rid)
+    flash('缺陷已登记', 'success')
+    return redirect(url_for('dept_testing.task_detail', cid=cid, tab='defects', rid=rid or None))
+
+
+@blueprint.route('/tasks/<int:cid>/defects/<int:bid>/edit', methods=['GET', 'POST'])
+def task_defect_edit(cid, bid):
+    camp = _task(cid)
+    d = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=?' % D.t('qt_defects'), (bid, cid))
+    if not camp or not d:
+        flash('缺陷不存在或不属于当前任务', 'error')
+        return redirect(_task_back(cid, 'defects'))
+    if not D.can_edit(camp):
+        flash('只有任务负责人或测试管理员可以编辑缺陷', 'error')
+        return redirect(url_for('dept_testing.task_detail', cid=cid, tab='defects', rid=d.get('round_id') or None))
+    if request.method == 'POST':
+        f = request.form
+        desc = (f.get('description') or '').strip()
+        if not desc:
+            flash('缺陷描述必填', 'error')
+            return redirect(url_for('dept_testing.task_defect_edit', cid=cid, bid=bid))
+        status = (f.get('status') or d.get('status') or '待修复').strip()
+        if status not in DEFECT_STATUS:
+            status = d.get('status') or '待修复'
+        severity = (f.get('severity') or '').strip()
+        if severity not in D.DEFECT_SEVERITY:
+            severity = d.get('severity') or '一般'
+        priority = (f.get('priority') or '').strip()
+        if priority not in D.DEFECT_PRIORITY:
+            priority = d.get('priority') or 'P2'
+        defect_type = (f.get('defect_type') or '').strip()
+        if defect_type not in D.DEFECT_TYPE:
+            defect_type = d.get('defect_type') or '功能'
+        req_id = int(f.get('requirement_id') or 0)
+        point_id = int(f.get('point_id') or 0)
+        case_id = int(f.get('case_id') or 0)
+        if req_id and not D.one('SELECT 1 FROM %s WHERE id=? AND campaign_id=? AND deleted_at IS NULL'
+                                % D.t('qt_requirements'), (req_id, cid)):
+            flash('关联需求不属于当前任务', 'error')
+            return redirect(url_for('dept_testing.task_defect_edit', cid=cid, bid=bid))
+        if case_id and not D.one('SELECT 1 FROM %s WHERE id=? AND deleted_at IS NULL AND (campaign_id=? OR campaign_id=0)'
+                                 % D.t('qt_cases'), (case_id, cid)):
+            flash('关联用例不属于当前任务或公共用例库', 'error')
+            return redirect(url_for('dept_testing.task_defect_edit', cid=cid, bid=bid))
+        fields = {
+            'description': desc, 'bug_no': (f.get('bug_no') or '').strip(),
+            'zentao_url': (f.get('zentao_url') or '').strip(), 'status': status,
+            'severity': severity, 'priority': priority, 'defect_type': defect_type,
+            'assignee': (f.get('assignee') or '').strip(), 'environment': (f.get('environment') or '').strip(),
+            'found_version': (f.get('found_version') or '').strip(),
+            'reproduce_steps': (f.get('reproduce_steps') or '').strip(),
+            'expected_result': (f.get('expected_result') or '').strip(),
+            'actual_result': (f.get('actual_result') or '').strip(),
+            'resolution': (f.get('resolution') or '').strip(),
+            'requirement_id': req_id, 'point_id': point_id, 'case_id': case_id,
+        }
+        if status == '已关闭':
+            fields['verified_by'] = D.my_name()
+            fields['verified_at'] = _now()
+        else:
+            # 从关闭态重新打开/回退时清掉旧验收信息，并按一次重开计数。
+            fields['verified_by'] = ''
+            fields['verified_at'] = ''
+            if (d.get('status') or '') in ('已关闭', '已解决'):
+                fields['reopen_count'] = int(d.get('reopen_count') or 0) + 1
+        sets = ', '.join('%s=?' % k for k in fields)
+        D.run('UPDATE %s SET %s, updated_at=? WHERE id=?' % (D.t('qt_defects'), sets),
+              tuple(fields[k] for k in fields) + (_now(), bid))
+        if d.get('exec_id'):
+            _sync_exec_bug_nos(int(d['exec_id']))
+        if d.get('round_id'):
+            D.sync_round(int(d['round_id']))
+        flash('缺陷已保存', 'success')
+        return redirect(url_for('dept_testing.task_detail', cid=cid, tab='defects', rid=d.get('round_id') or None))
+    reqs = D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NULL ORDER BY code, id'
+               % D.t('qt_requirements'), (cid,))
+    cases = D.q('SELECT cs.*, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code FROM %s cs LEFT JOIN %s r ON r.id=cs.requirement_id '
+                'WHERE cs.deleted_at IS NULL AND (cs.campaign_id=? OR cs.campaign_id=0) ORDER BY cs.id'
+                % (D.t('qt_cases'), D.t('qt_requirements')), (cid,))
+    points = D.q('SELECT p.*, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code FROM %s p LEFT JOIN %s r ON r.id=p.requirement_id '
+                 'WHERE p.deleted_at IS NULL AND (p.campaign_id=? OR p.campaign_id=0) ORDER BY p.id'
+                 % (D.t('qt_points'), D.t('qt_requirements')), (cid,))
+    return render_template('qt_lean_defect_edit.html', **_ctx(
+        page='tasks', camp=camp, defect=d, reqs=reqs, cases=cases, points=points,
+        defect_status=DEFECT_STATUS, defect_severity=D.DEFECT_SEVERITY,
+        defect_priority=D.DEFECT_PRIORITY, defect_type=D.DEFECT_TYPE))
+
+
+
+@blueprint.route('/tasks/<int:cid>/complete', methods=['POST'])
+def task_complete(cid):
+    camp = _task(cid)
+    r = _round_for(cid)
+    if not camp or not r:
+        flash('任务或轮次不存在', 'error')
+        return redirect(url_for('dept_testing.tasks'))
+    if not _is_test_owner(camp):
+        flash('只有这个版本的测试负责人或测试管理员可以完成本轮测试', 'error')
+        return redirect(_task_back(cid, 'exec'))
+    if _status_of_transfer(_transfer(cid, r['id'])) != CONFIRM_OK:
+        flash('转测单未完成双确认，不能完成', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    conclusion = (request.form.get('conclusion') or '').strip()
+    if conclusion not in ('通过', '有条件通过', '不通过'):
+        conclusion = ''
+    ok, msg = D.complete_round(r['id'], conclusion, request.form.get('waiver') or '')
+    if not ok:
+        flash(msg, 'error')
+        return redirect(_task_back(cid, 'defects'))
+    D.run('UPDATE %s SET confirm_status="已完成", updated_at=? WHERE round_id=?' % D.t('dt_batches'),
+          (_now(), r['id']))
+    # 转测单也收口，避免任务和轮次已完成、转测单却还显示“已接收”
+    D.run('UPDATE %s SET confirm_status="已完成", updated_at=? WHERE round_id=?' % D.t('qt_transfers'),
+          (_now(), r['id']))
+    # 轮次完成后确认状态同步收口：列表与任务页不再显示“已接收”，避免已完成任务看起来还在等接测。
+    _sync_campaign_confirm(cid, '已完成')
+    flash('轮次已完成，结论：%s。可以回到版本规划提交发布评审' % (conclusion or '自动判定'), 'success')
+    return redirect(url_for('dept_testing.task_detail', cid=cid, tab='defects', rid=r['id']))
+
+
+# ---------------- 用例库 ----------------
+@blueprint.route('/assets')
+def assets():
+    tab = (request.args.get('tab') or 'baseline').strip()
+    keyword = (request.args.get('q') or '').strip()
+    product = (request.args.get('product') or '').strip()
+    module = (request.args.get('module') or '').strip()
+    all_baseline = D.baseline_cases(product_code=product, module=module, keyword=keyword, include_disabled=True)
+    try:
+        page_no = max(1, int(request.args.get('page') or 1))
+    except (TypeError, ValueError):
+        page_no = 1
+    per_page = 25
+    total = len(all_baseline)
+    pages = max(1, (total + per_page - 1) // per_page)
+    page_no = min(page_no, pages)
+    baseline = all_baseline[(page_no - 1) * per_page:page_no * per_page]
+    suites = D.suites(product)
+    for s in suites:
+        s['items'] = D.suite_cases(s['id'])
+    edit_id = int(request.args.get('edit') or 0)
+    edit = next((b for b in all_baseline if int(b['id']) == edit_id), None) if edit_id else None
+    return render_template('qt_lean_assets.html', **_ctx(
+        page='assets', tab=tab, baseline=baseline, baseline_picker=all_baseline, baseline_total=total, page_no=page_no, pages=pages,
+        per_page=per_page, suites=suites, keyword=keyword, product=product,
+        module=module, edit=edit, products=[x.get('code') for x in D.q(
+            'SELECT DISTINCT product_code FROM %s WHERE campaign_id=0 AND COALESCE(product_code,"")<>"" ORDER BY product_code'
+            % D.t('qt_cases'))]))
+
+
+@blueprint.route('/assets/baseline/save', methods=['POST'])
+def asset_baseline_save():
+    if D.role() not in ('admin', 'user'):
+        flash('无权维护基础用例', 'error')
+        return redirect(url_for('dept_testing.assets'))
+    case_id = int(request.form.get('case_id') or 0)
+    cid, msg = test_assets.save_baseline(request.form, case_id, D.my_name())
+    if msg:
+        flash(msg, 'error')
+    else:
+        flash('基础用例已保存：%s' % cid, 'success')
+    return redirect(url_for('dept_testing.assets'))
+
+
+@blueprint.route('/assets/baseline/<int:case_id>/toggle', methods=['POST'])
+def asset_baseline_toggle(case_id):
+    if D.role() not in ('admin', 'user'):
+        flash('无权操作', 'error')
+        return redirect(url_for('dept_testing.assets'))
+    ok, msg = test_assets.toggle_baseline(case_id, D.my_name())
+    flash(msg or '已切换启停状态', 'success' if ok else 'error')
+    return redirect(url_for('dept_testing.assets'))
+
+
+@blueprint.route('/assets/suite/save', methods=['POST'])
+def asset_suite_save():
+    if D.role() not in ('admin', 'user'):
+        flash('无权维护套件', 'error')
+        return redirect(url_for('dept_testing.assets', tab='suites'))
+    sid, msg = test_assets.save_suite(request.form, int(request.form.get('suite_id') or 0), D.my_name())
+    if msg:
+        flash(msg, 'error')
+    else:
+        flash('基础回归套件已保存', 'success')
+    return redirect(url_for('dept_testing.assets', tab='suites'))
+
+
+@blueprint.route('/assets/suite/<int:sid>/add', methods=['POST'])
+def asset_suite_add(sid):
+    if D.role() not in ('admin', 'user'):
+        flash('无权操作', 'error')
+        return redirect(url_for('dept_testing.assets', tab='suites'))
+    ok, msg = test_assets.add_suite_case(sid, int(request.form.get('case_id') or 0))
+    flash(msg or '已加入套件', 'success' if ok else 'error')
+    return redirect(url_for('dept_testing.assets', tab='suites'))
+
+
+@blueprint.route('/assets/suite/<int:sid>/remove/<int:case_id>', methods=['POST'])
+def asset_suite_remove(sid, case_id):
+    test_assets.remove_suite_case(sid, case_id)
+    flash('已从套件移除', 'success')
+    return redirect(url_for('dept_testing.assets', tab='suites'))

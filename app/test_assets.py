@@ -10,7 +10,7 @@
 """
 from datetime import datetime
 
-from plugins.quality_testing import qt_db as Q
+from plugins.dept_testing import qt_db as Q
 
 BASELINE_REQUIRED = ('title', 'precondition', 'steps', 'expected')
 

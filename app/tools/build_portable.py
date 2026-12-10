@@ -15,9 +15,11 @@ import os
 import shutil
 import zipfile
 
-EXCLUDE_DIRS = {'__pycache__', 'backups', '.git', 'release_archive', 'quality_testing_uploads'}
+EXCLUDE_DIRS = {'__pycache__', 'backups', '.git', 'release_archive',
+                'dept_testing_uploads', 'quality_testing_uploads'}
 ZIP_EXCLUDE_DIRS = {'__pycache__', 'backups', '.git', 'release_archive'}
-EXCLUDE_NAMES = {'secret.key', 'https_启动日志.txt', 'business.db'}
+EXCLUDE_NAMES = {'secret.key', 'https_启动日志.txt', 'business.db',
+                 'dept_testing_migration_v22.json'}
 EXCLUDE_SUFFIX = ('.pyc', '.db-wal', '.db-shm', '.log')
 
 
@@ -25,6 +27,8 @@ def ignore_app(_dir, names):
     skip = set()
     for n in names:
         if n in EXCLUDE_DIRS or n in EXCLUDE_NAMES:
+            skip.add(n)
+        elif n.startswith('_orphan_backup_'):
             skip.add(n)
         elif n.endswith('.db') or n.endswith(EXCLUDE_SUFFIX) or n.startswith('version_plan-') and n.endswith('.zip'):
             skip.add(n)
@@ -51,14 +55,40 @@ def copy_demo(demo_src, app_dir):
     os.makedirs(data_dir, exist_ok=True)
     # 演示包必须把演示库里全部业务 DB 一起带上，避免出现菜单在、数据空的半套演示。
     src_data = os.path.join(demo_src, 'data')
+    has_legacy_qt = os.path.isfile(os.path.join(src_data, 'quality_testing.db'))
     if os.path.isdir(src_data):
         for name in sorted(os.listdir(src_data)):
             p = os.path.join(src_data, name)
             if os.path.isfile(p) and name.endswith('.db'):
+                # data/business.db 只是历史遗留的 0 字节占位，带上会在启动时被当孤岛库移走
+                if name == 'business.db':
+                    continue
+                # 有旧 quality_testing.db 时故意不带已迁移的 dept_testing.db，
+                # 让新环境首次启动真正走 schema 22 迁移，并生成迁移报告。
+                if name == 'dept_testing.db' and has_legacy_qt:
+                    continue
                 shutil.copy2(p, os.path.join(data_dir, name))
-    up = os.path.join(src_data, 'quality_testing_uploads')
-    if os.path.isdir(up):
-        shutil.copytree(up, os.path.join(app_dir, 'data', 'quality_testing_uploads'), dirs_exist_ok=True)
+    # 升级包同时带旧/新两套附件目录：旧目录由启动迁移复制到新 id，不能漏。
+    # 有旧目录时不带新目录，避免把上一次测试环境里的新目录一起打进升级包。
+    has_legacy_up = os.path.isdir(os.path.join(src_data, 'quality_testing_uploads'))
+    for up_name in ('dept_testing_uploads', 'quality_testing_uploads'):
+        if up_name == 'dept_testing_uploads' and has_legacy_up:
+            continue
+        up = os.path.join(src_data, up_name)
+        if os.path.isdir(up):
+            shutil.copytree(up, os.path.join(app_dir, 'data', up_name), dirs_exist_ok=True)
+
+
+def copy_converter(root, app_src):
+    """把 V13 转换器、批处理入口和速查说明放进便携包 scripts/。"""
+    repo_root = os.path.dirname(os.path.abspath(app_src))
+    names = ('convert_v13_wbs_users.py', '转换V13数据.bat', 'V13数据转换说明.txt')
+    dst_dir = os.path.join(root, 'scripts')
+    for n in names:
+        src = os.path.join(repo_root, 'scripts', n)
+        if os.path.isfile(src):
+            os.makedirs(dst_dir, exist_ok=True)
+            shutil.copy2(src, os.path.join(dst_dir, n))
 
 
 def write_launchers(root, version):
@@ -110,16 +140,13 @@ def readme(version, demo):
         '【停止】双击 停止系统.bat',
         '【默认账号】admin / admin123（首次登录后请改密）',
         '',
-        '【本版变化】',
-        '1. 版本状态由需求、WBS、部门测试和发布评审的实际数据自动推进，不再靠手工点按钮。',
-        '2. 版本页顶部只保留全链路总控台；冻结需求范围、发布后归档放到页面底部“流程边界操作”。',
-        '3. WBS 需求任务全部完成时，版本显示“计划已排且完成·待发起测试”。',
-        '4. 测试批次完成后，版本自动进入“待发布评审”；评审驳回自动回到“测试中”。',
-        '5. 发布说明改为发布评审通过后由系统按测试结论和需求/缺陷勾选结果生成，未发布前不可编辑。',
-        '6. “版本计划输入（元数据）”只维护时间线、测试影响面和发布风险，不再承担发布说明。',
-        '7. 版本级 WBS 交付任务和需求级 WBS 统一纳入总控台，避免“WBS 有任务、版本页 0/0”。',
-        '8. 纯回归版本允许 0 条需求直接发起测试；作废测试批次不再把版本卡在“测试中”。',
-        '9. 平台版本升至 v%s。' % version,
+        '【本版变化 v17.8.29.0】',
+        '1. 部门测试插件编号由 quality_testing 改为 dept_testing，入口地址同步改为 /dept_testing。',
+        '2. 首次启动自动把旧部门测试库、附件、表登记和订阅迁到新编号，旧库只归档不删除。',
+        '3. 经典版 quality_testing_classic 编号、入口和数据保持不变。',
+        '4. 新增改名专项检查 106 项，和主回归 651 项、端到端 64 项一起通过。',
+        '5. 安装包内新增 V13 数据转换器，见 scripts\\V13数据转换说明.txt。',
+        '6. 平台版本升至 v%s。' % version,
         '',
         '【数据】%s' % ('含脱敏演示数据，可直接登录体验。' if demo else
                           '首次启动自动创建空库，不携带任何演示账号或业务数据。'),
@@ -161,6 +188,7 @@ def main():
     if os.path.exists(app_dir):
         shutil.rmtree(app_dir)
     copy_app(args.app, app_dir)
+    copy_converter(root, args.app)
 
     demo = bool(args.demo_src)
     if demo:

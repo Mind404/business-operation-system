@@ -1907,7 +1907,7 @@ def _workflow_maps():
     test_map = {}
     con = None
     try:
-        con = get_plugin_db('quality_testing')
+        con = get_plugin_db('dept_testing')
         if con is not None:
             tm_expr = _test_manager_expr(con)
             rows = con.execute(
@@ -2542,7 +2542,7 @@ def new():
 def _test_info(order_id):
     """读取部门测试最近一条需求结论（跨插件只读，表不存在时返回 None）。"""
     try:
-        db = get_plugin_db('quality_testing')
+        db = get_plugin_db('dept_testing')
         tm_expr = _test_manager_expr(db)
         r = db.execute(
             "SELECT i.result, i.note, i.tested_by, i.tested_at, b.id AS batch_id, "
@@ -2705,7 +2705,7 @@ def _quality_loop_info(row):
     order_id = row['id']
     con = None
     try:
-        con = get_plugin_db('quality_testing')
+        con = get_plugin_db('dept_testing')
         if con is None:
             return info
         tm_expr = _test_manager_expr(con)
@@ -3824,7 +3824,7 @@ def _reopen_after_rework(row, note):
     if version_no:
         # 1) 本版本所有未作废批次：旧结论失效，必须重新建批次。
         try:
-            qdb = get_plugin_db('quality_testing')
+            qdb = get_plugin_db('dept_testing')
             rows = qdb.execute(
                 "SELECT id FROM dt_batches WHERE version_no=? AND COALESCE(product_code,'')=? "
                 "AND status IN ('测试中','测试完成','已完成')",

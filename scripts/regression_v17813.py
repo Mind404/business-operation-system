@@ -14,6 +14,7 @@ import re
 import sqlite3
 import sys
 import traceback
+import uuid
 
 APP_DIR = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else '.')
 sys.path.insert(0, APP_DIR)
@@ -25,7 +26,7 @@ A.app.config['TESTING'] = True
 A.app.config['PROPAGATE_EXCEPTIONS'] = False
 C = A.app.test_client()
 
-QT = os.path.join(APP_DIR, 'data', 'quality_testing.db')
+QT = os.path.join(APP_DIR, 'data', 'dept_testing.db')
 DEM = os.path.join(APP_DIR, 'data', 'demand_order.db')
 VP = os.path.join(APP_DIR, 'data', 'version_plan.db')
 B = os.path.join(APP_DIR, 'business.db')
@@ -187,23 +188,23 @@ def test_pages():
     first_wbs = one(B, 'SELECT id FROM wbs_projects ORDER BY id LIMIT 1')['id']
 
     core = [
-        ('/healthz', 200), ('/quality_testing/home', 200), ('/quality_testing/', 200),
-        ('/quality_testing/tasks', 200), ('/quality_testing/tasks/new', 200),
-        ('/quality_testing/tasks/new?product=NB2&version=4.0.0', 200),
-        ('/quality_testing/assets', 200), ('/quality_testing/assets?tab=suites', 200),
-        ('/quality_testing/assets?tab=baseline&page=3', 200),
-        ('/quality_testing/defects', 200), ('/quality_testing/defects?status=已关闭', 200),
-        ('/quality_testing/bugs', 200), ('/quality_testing/analytics', 200),
-        ('/quality_testing/library', 200), ('/quality_testing/library/trace', 200),
-        ('/quality_testing/settings', 200), ('/quality_testing/whitepaper', 200),
-        ('/quality_testing/tasks/%s?tab=transfer&rid=%s' % (first_camp, first_round), 200),
-        ('/quality_testing/tasks/%s?tab=scope&rid=%s' % (first_camp, first_round), 200),
-        ('/quality_testing/tasks/%s?tab=exec&rid=%s' % (first_camp, first_round), 200),
-        ('/quality_testing/tasks/%s?tab=defects&rid=%s' % (first_camp, first_round), 200),
-        ('/quality_testing/tasks/%s?tab=report&rid=%s' % (first_camp, first_round), 200),
-        ('/quality_testing/rounds/%s' % first_round, 200),
-        ('/quality_testing/rounds/%s/report.html' % first_round, 200),
-        ('/quality_testing/batch/%s' % one(QT, 'SELECT id FROM dt_batches WHERE round_id=?', (first_round,))['id'], 200),
+        ('/healthz', 200), ('/dept_testing/home', 200), ('/dept_testing/', 200),
+        ('/dept_testing/tasks', 200), ('/dept_testing/tasks/new', 200),
+        ('/dept_testing/tasks/new?product=NB2&version=4.0.0', 200),
+        ('/dept_testing/assets', 200), ('/dept_testing/assets?tab=suites', 200),
+        ('/dept_testing/assets?tab=baseline&page=3', 200),
+        ('/dept_testing/defects', 200), ('/dept_testing/defects?status=已关闭', 200),
+        ('/dept_testing/bugs', 200), ('/dept_testing/analytics', 200),
+        ('/dept_testing/library', 200), ('/dept_testing/library/trace', 200),
+        ('/dept_testing/settings', 200), ('/dept_testing/whitepaper', 200),
+        ('/dept_testing/tasks/%s?tab=transfer&rid=%s' % (first_camp, first_round), 200),
+        ('/dept_testing/tasks/%s?tab=scope&rid=%s' % (first_camp, first_round), 200),
+        ('/dept_testing/tasks/%s?tab=exec&rid=%s' % (first_camp, first_round), 200),
+        ('/dept_testing/tasks/%s?tab=defects&rid=%s' % (first_camp, first_round), 200),
+        ('/dept_testing/tasks/%s?tab=report&rid=%s' % (first_camp, first_round), 200),
+        ('/dept_testing/rounds/%s' % first_round, 200),
+        ('/dept_testing/rounds/%s/report.html' % first_round, 200),
+        ('/dept_testing/batch/%s' % one(QT, 'SELECT id FROM dt_batches WHERE round_id=?', (first_round,))['id'], 200),
         ('/demand_orders/', 200), ('/demand_orders/overview', 200),
         ('/demand_orders/%s' % first_demand, 200), ('/demand_orders/my', 200),
         ('/version_plan/', 200), ('/version_plan/versions', 200),
@@ -216,15 +217,15 @@ def test_pages():
     ]
     for path, status in core:
         page(path, (status,))
-    for path in ['/quality_testing/campaigns', '/quality_testing/rounds/%s' % first_round]:
+    for path in ['/dept_testing/campaigns', '/dept_testing/rounds/%s' % first_round]:
         page(path, (200,))
-    page('/quality_testing/campaigns/new', (405,))
-    post('/quality_testing/campaigns/new', expected=(302,), label='old campaign create post')
+    page('/dept_testing/campaigns/new', (405,))
+    post('/dept_testing/campaigns/new', expected=(302,), label='old campaign create post')
     # 全部任务五页签
     for c in rows(QT, 'SELECT c.id, r.id rid FROM qt_campaigns c JOIN qt_rounds r ON r.campaign_id=c.id'):
         for tab in ('transfer', 'scope', 'exec', 'defects', 'report'):
-            page('/quality_testing/tasks/%s?tab=%s&rid=%s' % (c['id'], tab, c['rid']), (200,))
-        page('/quality_testing/campaigns/%s/trace' % c['id'], (200,), 'trace %s' % c['id'])
+            page('/dept_testing/tasks/%s?tab=%s&rid=%s' % (c['id'], tab, c['rid']), (200,))
+        page('/dept_testing/campaigns/%s/trace' % c['id'], (200,), 'trace %s' % c['id'])
     # 全部版本、需求、WBS 项目与批次
     for v in rows(VP, 'SELECT version_no FROM version_plan_versions ORDER BY id'):
         page('/version_plan/versions/%s' % v['version_no'], (200,), 'version %s' % v['version_no'])
@@ -233,13 +234,13 @@ def test_pages():
     for w in rows(B, 'SELECT id FROM wbs_projects ORDER BY id'):
         page('/wbs/%s' % w['id'], (200,), 'wbs %s' % w['id'])
     for b in rows(QT, 'SELECT id FROM dt_batches ORDER BY id'):
-        page('/quality_testing/batch/%s' % b['id'], (200,), 'batch %s' % b['id'])
+        page('/dept_testing/batch/%s' % b['id'], (200,), 'batch %s' % b['id'])
     # 文件下载
     for a in rows(QT, 'SELECT id, stored_name, campaign_id, round_id FROM qt_artifacts LIMIT 40'):
-        page('/quality_testing/artifacts/%s/download' % a['id'], (200,), 'artifact %s' % a['id'])
+        page('/dept_testing/artifacts/%s/download' % a['id'], (200,), 'artifact %s' % a['id'])
     # 缺陷全部可打开详情
     for d in rows(QT, 'SELECT id, campaign_id FROM qt_defects LIMIT 50'):
-        page('/quality_testing/tasks/%s/defects/%s/edit' % (d['campaign_id'], d['id']), (200,), 'defect %s' % d['id'])
+        page('/dept_testing/tasks/%s/defects/%s/edit' % (d['campaign_id'], d['id']), (200,), 'defect %s' % d['id'])
 
 
 def test_asset_edit():
@@ -249,10 +250,10 @@ def test_asset_edit():
         ok(False, 'no active baseline case for edit test')
         return
     before = one(QT, 'SELECT COUNT(*) c FROM qt_cases WHERE case_kind="baseline"')['c']
-    post('/quality_testing/assets/baseline/%s/toggle' % base['id'], expected=(302,), label='baseline disable')
+    post('/dept_testing/assets/baseline/%s/toggle' % base['id'], expected=(302,), label='baseline disable')
     after = one(QT, 'SELECT status FROM qt_cases WHERE id=?', (base['id'],))
     ok(after['status'] == 'disabled', 'baseline toggle disable failed: %s' % after)
-    post('/quality_testing/assets/baseline/%s/toggle' % base['id'], expected=(302,), label='baseline enable')
+    post('/dept_testing/assets/baseline/%s/toggle' % base['id'], expected=(302,), label='baseline enable')
     ok(one(QT, 'SELECT status FROM qt_cases WHERE id=?', (base['id'],))['status'] == 'active',
        'baseline toggle enable failed')
 
@@ -263,7 +264,7 @@ def test_asset_edit():
         'precondition': '基线包已烧录', 'steps': '1. 上电；2. 检查业务；3. 查看日志',
         'expected': '业务正常、日志完整',
     }
-    post('/quality_testing/assets/baseline/save', data=payload, expected=(302,), label='baseline create')
+    post('/dept_testing/assets/baseline/save', data=payload, expected=(302,), label='baseline create')
     ok(one(QT, 'SELECT COUNT(*) c FROM qt_cases WHERE case_kind="baseline"')['c'] == before + 1,
        'baseline create count mismatch')
 
@@ -275,15 +276,33 @@ def create_task_e2e():
     接测后会自动写回测试中，供后面的发布评审用例继续使用。
     """
     product, version = 'NB2', '4.0.0'
+    # 回归可重复执行：上一轮会把 4.0.0 走到“已发布”，并留下一个活动测试任务。
+    # 先把历史回归任务归档、版本退回开发中，确保这一轮仍从“首次转测”开始，
+    # 不依赖演示库恰好停在某个状态。
+    qc = conn(QT)
+    archived_version = version + '#REG-ARCHIVE'
+    qc.execute("UPDATE qt_campaigns SET archived_at=COALESCE(NULLIF(archived_at,''),datetime('now','localtime')), "
+               "target_version=? WHERE COALESCE(product_code,'')=? AND COALESCE(target_version,'')=?",
+               (archived_version, product, version))
+    qc.execute("UPDATE qt_rounds SET version_no=? WHERE campaign_id IN "
+               "(SELECT id FROM qt_campaigns WHERE target_version=?)", (archived_version, archived_version))
+    qc.execute("UPDATE dt_batches SET version_no=? WHERE campaign_id IN "
+               "(SELECT id FROM qt_campaigns WHERE target_version=?)", (archived_version, archived_version))
+    qc.commit(); qc.close()
+    vc = conn(VP)
+    vc.execute("UPDATE version_plan_versions SET status='开发中', release_review_status='', "
+               "release_reviewer='', release_review_note='', status_override='' "
+               "WHERE version_no=? AND product_code=?", (version, product))
+    vc.commit(); vc.close()
     before = one(QT, 'SELECT COUNT(*) c FROM qt_campaigns')['c']
-    r = page('/quality_testing/tasks/new?product=%s&version=%s' % (product, version), (200,), 'new preview')
+    r = page('/dept_testing/tasks/new?product=%s&version=%s' % (product, version), (200,), 'new preview')
     if r is not None:
         text = r.get_data(as_text=True)
         ok('4.0.0' in text and '已有测试任务' not in text, 'new preview did not show ready version')
 
     data = {
         'product': product, 'version': version,
-        'software_version_code': 'NB2-400-REG-001',
+        'software_version_code': 'NB2-400-REG-%s' % uuid.uuid4().hex[:8].upper(),
         'owner': 'admin', 'product_manager': '张产品', 'test_manager': '王测试',
         'plan_release_date': '2027-04-05', 'test_start_date': '2027-03-20', 'test_end_date': '2027-03-30',
         'description': '回归专用：NB2 4.0.0',
@@ -294,11 +313,11 @@ def create_task_e2e():
         'files': (io.BytesIO(b'REG-E2E-PACKAGE'), 'NB2_4.0.0_reg.zip'),
         'file_note': '回归专用主包',
     }
-    rr = post('/quality_testing/tasks/new', data=data, expected=(302,), label='create task')
+    rr = post('/dept_testing/tasks/new', data=data, expected=(302,), label='create task')
     if rr is None:
         return
     loc = rr.headers.get('Location', '')
-    ok('/quality_testing/tasks/' in loc, 'create task did not redirect to task: %s' % loc)
+    ok('/dept_testing/tasks/' in loc, 'create task did not redirect to task: %s' % loc)
     after = one(QT, 'SELECT COUNT(*) c FROM qt_campaigns')['c']
     ok(after == before + 1, 'campaign count not increased after create: %s -> %s' % (before, after))
     cid = int(loc.split('/tasks/')[1].split('?')[0]) if '/tasks/' in loc else 0
@@ -310,8 +329,8 @@ def create_task_e2e():
 
     # 再提交同版本，应被已有任务拦截，不能新增（不能复用已消费的文件流）
     payload2 = {k: v for k, v in data.items() if k not in ('files', 'file_note')}
-    payload2['software_version_code'] = 'NB2-400-REG-002'
-    rr2 = post('/quality_testing/tasks/new', data=payload2, expected=(302,), label='duplicate create')
+    payload2['software_version_code'] = data['software_version_code'] + '-2'
+    rr2 = post('/dept_testing/tasks/new', data=payload2, expected=(302,), label='duplicate create')
     ok(one(QT, 'SELECT COUNT(*) c FROM qt_campaigns')['c'] == after, 'duplicate create added a campaign')
 
     # 产品负责人把三个方向挂给同一个人，必须被拒；三方向必须是三个不同确认人
@@ -323,50 +342,50 @@ def create_task_e2e():
         'dev_platform': '平台侧：仅新增回滚入口，不改升级主流程',
         'dev_owner_protocol': 'zhang.pm', 'dev_owner_iot': 'zhang.pm', 'dev_owner_platform': 'zhang.pm',
     }
-    rsame = C.post('/quality_testing/tasks/%s/transfer/save' % cid, data=dev_form, follow_redirects=True)
+    rsame = C.post('/dept_testing/tasks/%s/transfer/save' % cid, data=dev_form, follow_redirects=True)
     ok(rsame.status_code == 200 and '三个不同的研发确认人' in rsame.get_data(as_text=True),
        'same dev assignee was not rejected')
     ok(one(QT, 'SELECT dev_confirm_json FROM qt_transfers WHERE id=?', (tr['id'],))['dev_confirm_json'] == (tr.get('dev_confirm_json') or ''),
        'rejected dev assignee still wrote confirmation json')
     dev_form.update({'dev_owner_protocol': 'admin', 'dev_owner_iot': 'wu.dev', 'dev_owner_platform': 'zhao.dev'})
-    post('/quality_testing/tasks/%s/transfer/save' % cid, data=dev_form, expected=(302,), label='distinct dev assignees')
+    post('/dept_testing/tasks/%s/transfer/save' % cid, data=dev_form, expected=(302,), label='distinct dev assignees')
     tr = one(QT, 'SELECT * FROM qt_transfers WHERE round_id=?', (rid,))
     dev = _json_g.loads(tr.get('dev_confirm_json') or '{}')
     ok((dev.get('assignees') or {}).get('iot') == 'wu.dev' and (dev.get('assignees') or {}).get('platform') == 'zhao.dev',
        'distinct dev assignees not saved: %s' % (dev.get('assignees')))
     login_as('admin')
-    post('/quality_testing/tasks/%s/transfer/dev-confirm-direction' % cid, data={
+    post('/dept_testing/tasks/%s/transfer/dev-confirm-direction' % cid, data={
         'direction': 'protocol', 'dev_protocol': '协议栈：仅改重连状态机，不改报文格式', 'dev_ok_protocol': '1',
     }, expected=(302,), label='dev confirm protocol')
     tr = one(QT, 'SELECT * FROM qt_transfers WHERE round_id=?', (rid,))
     ok(tr['confirm_status'] == '待研发确认', 'one dev direction advanced status=%s' % tr['confirm_status'])
     ok('"confirmed": true' in (tr.get('dev_confirm_json') or ''), 'protocol confirmation not recorded')
     login_as('wu.dev')
-    post('/quality_testing/tasks/%s/transfer/dev-confirm-direction' % cid, data={
+    post('/dept_testing/tasks/%s/transfer/dev-confirm-direction' % cid, data={
         'direction': 'iot', 'dev_iot': '物联网：仅调整重传阈值，不改射频参数', 'dev_ok_iot': '1',
     }, expected=(302,), label='dev confirm iot')
     tr = one(QT, 'SELECT * FROM qt_transfers WHERE round_id=?', (rid,))
     ok(tr['confirm_status'] == '待研发确认', 'two dev directions advanced status=%s' % tr['confirm_status'])
     login_as('zhao.dev')
-    post('/quality_testing/tasks/%s/transfer/dev-confirm-direction' % cid, data={
+    post('/dept_testing/tasks/%s/transfer/dev-confirm-direction' % cid, data={
         'direction': 'platform', 'dev_platform': '平台侧：仅新增回滚入口，不改升级主流程', 'dev_ok_platform': '1',
     }, expected=(302,), label='dev confirm platform')
     tr = one(QT, 'SELECT * FROM qt_transfers WHERE round_id=?', (rid,))
     ok(tr['confirm_status'] == '待测试接收', 'three direction confirm status=%s' % tr['confirm_status'])
     login_as('admin')
-    post('/quality_testing/tasks/%s/transfer/test-accept' % cid, data={'accept_check': '1'}, expected=(302,), label='test accept')
+    post('/dept_testing/tasks/%s/transfer/test-accept' % cid, data={'accept_check': '1'}, expected=(302,), label='test accept')
     tr = one(QT, 'SELECT * FROM qt_transfers WHERE round_id=?', (rid,))
     ok(tr['confirm_status'] == '已接收', 'test accept status=%s' % tr['confirm_status'])
 
     # 新任务的版本没有预先做定制用例时，从测试范围带入基础回归套件
     suite = one(QT, "SELECT id FROM qt_case_suites WHERE product_code='NB2' AND status='active' ORDER BY id LIMIT 1")
     if suite:
-        post('/quality_testing/tasks/%s/scope/suite' % cid, data={'suite_id': suite['id']},
+        post('/dept_testing/tasks/%s/scope/suite' % cid, data={'suite_id': suite['id']},
              expected=(302,), label='scope suite')
     cases = rows(QT, 'SELECT case_id FROM qt_iter_cases WHERE round_id=? ORDER BY case_id', (rid,))
     ok(len(cases) >= 8, 'new task scope too small=%s' % len(cases))
     for x in cases:
-        post('/quality_testing/tasks/%s/exec/save' % cid,
+        post('/dept_testing/tasks/%s/exec/save' % cid,
              data={'case_id': x['case_id'], 'result': 'pass', 'actual': '回归通过', 'remark': 'REG_E2E'},
              expected=(302,), label='exec case %s' % x['case_id'])
 
@@ -380,19 +399,19 @@ def create_task_e2e():
     }
     if req:
         d['requirement_id'] = req['id']
-    post('/quality_testing/tasks/%s/defects/add' % cid, data=d, expected=(302,), label='defect add')
+    post('/dept_testing/tasks/%s/defects/add' % cid, data=d, expected=(302,), label='defect add')
     defect = one(QT, 'SELECT * FROM qt_defects WHERE campaign_id=? ORDER BY id DESC LIMIT 1', (cid,))
     ok(defect and defect['severity'] == '严重' and defect['expected_result'] == '30s 内恢复',
        'new defect fields missing: %s' % defect)
 
-    post('/quality_testing/tasks/%s/complete' % cid,
+    post('/dept_testing/tasks/%s/complete' % cid,
          data={'conclusion': '通过', 'waiver': '回归用例：1 条缺陷待研发修复，影响单场景，已记录风险并转下版。'},
          expected=(302,), label='complete')
     rd = one(QT, 'SELECT * FROM qt_rounds WHERE id=?', (rid,))
     ok(rd and rd['status'] == '已完成', 'round not completed: %s' % rd)
     tr = one(QT, 'SELECT * FROM qt_transfers WHERE round_id=?', (rid,))
     ok(tr['confirm_status'] == '已完成', 'completed transfer status=%s' % tr['confirm_status'])
-    page('/quality_testing/rounds/%s/report.html' % rid, (200,), 'new report')
+    page('/dept_testing/rounds/%s/report.html' % rid, (200,), 'new report')
 
 
 def test_iteration_change_fields():
@@ -401,7 +420,7 @@ def test_iteration_change_fields():
     camp = one(QT, 'SELECT * FROM qt_campaigns WHERE id=?', (cid,))
     ok(camp and camp['target_version'] == '2.0.0', 'iteration seed campaign missing')
     before = one(QT, 'SELECT COUNT(*) c FROM qt_rounds WHERE campaign_id=?', (cid,))['c']
-    rr = post('/quality_testing/campaigns/%s/rounds/new' % cid,
+    rr = post('/dept_testing/campaigns/%s/rounds/new' % cid,
               data={'version_no': '2.0.1-REG',
                     'name': '2.0.1 回归迭代',
                     'description': '回归修复：低温启动失败、远程诊断通道加固',
@@ -423,10 +442,10 @@ def test_iteration_change_fields():
     scoped = one(QT, 'SELECT COUNT(*) c FROM qt_iter_cases WHERE round_id=?', (rid,))['c']
     ok(scoped > 0, 'new iteration inherited scope is empty')
 
-    pg = page('/quality_testing/tasks/%s?tab=transfer&rid=%s' % (cid, rid), (200,), 'iteration fields page')
+    pg = page('/dept_testing/tasks/%s?tab=transfer&rid=%s' % (cid, rid), (200,), 'iteration fields page')
     if pg is not None:
         ok('本迭代修改点' in pg.text and 'BUG-0008' in pg.text, 'iteration fields not rendered')
-    post('/quality_testing/tasks/%s/transfer/save' % cid,
+    post('/dept_testing/tasks/%s/transfer/save' % cid,
          data={'round_id': rid,'software_version_code': 'CM5-201-REG-001',
                'hw_sn': 'CM5-SN-201', 'download_url': 'http://build.local/cm5/2.0.1',
                'product_manager': '张产品', 'test_manager': '王测试',
@@ -444,7 +463,7 @@ def test_iteration_change_fields():
     case157 = one(QT, 'SELECT 1 FROM qt_iter_cases WHERE round_id=? AND case_id=157', (rid,))
     ok(bool(case157), 'regression defect case 157 not in iteration scope')
     # 同任务内版本号重复必须被拦截
-    rr2 = post('/quality_testing/campaigns/%s/rounds/new' % cid,
+    rr2 = post('/dept_testing/campaigns/%s/rounds/new' % cid,
                data={'version_no': '2.0.1-REG', 'description': '重复版本'}, expected=(302,), label='duplicate iteration')
     ok(one(QT, 'SELECT COUNT(*) c FROM qt_rounds WHERE campaign_id=?', (cid,))['c'] == before + 1,
        'duplicate iteration added a round')
@@ -468,7 +487,7 @@ def test_new_guards_and_release():
     before_scope = one(QT, 'SELECT COUNT(*) c FROM qt_iter_cases WHERE round_id=4')['c']
     login_as('zhang.pm')
     if case:
-        post('/quality_testing/tasks/4/scope/cases?rid=4', data={'case_ids': str(case['id'])},
+        post('/dept_testing/tasks/4/scope/cases?rid=4', data={'case_ids': str(case['id'])},
              expected=(302,), label='product owner cannot change scope')
     after_scope = one(QT, 'SELECT COUNT(*) c FROM qt_iter_cases WHERE round_id=4')['c']
     ok(after_scope == before_scope, 'product owner changed test scope: %s -> %s' % (before_scope, after_scope))
@@ -476,7 +495,7 @@ def test_new_guards_and_release():
     # 1) 新建测试任务是公开业务：普通用户也能发起，建好后按 owner 收口
     before = one(QT, "SELECT COUNT(*) c FROM qt_campaigns WHERE target_version='4.4.0'")['c']
     login_as('wang.qa')
-    post('/quality_testing/tasks/new', data={
+    post('/dept_testing/tasks/new', data={
         'product': 'GW2', 'version': '4.4.0', 'owner': 'wang.qa',
         'test_start_date': '2027-02-25', 'test_end_date': '2027-03-05',
         'software_version_code': 'GW2-REG-OPEN-CREATE'}, expected=(302,), label='tester can create task')
@@ -486,7 +505,7 @@ def test_new_guards_and_release():
     # 2) 测试负责人不能填一个不存在的人，避免任务没人能接测
     before = after
     login_as('admin')
-    post('/quality_testing/tasks/new', data={
+    post('/dept_testing/tasks/new', data={
         'product': 'GW2', 'version': '4.4.0', 'owner': '查无此人',
         'test_start_date': '2027-02-25', 'test_end_date': '2027-03-05',
         'software_version_code': 'GW2-REG-BAD-OWNER'}, expected=(200, 302), label='invalid owner blocked')
@@ -495,7 +514,7 @@ def test_new_guards_and_release():
 
     # 3) 待测试接收阶段，测试负责人可以把包退回研发修改
     login_as('wang.qa')
-    post('/quality_testing/tasks/11/transfer/reopen?rid=11', data={
+    post('/dept_testing/tasks/11/transfer/reopen?rid=11', data={
         'reason': '回归：转测包版本号与转测单不一致'}, expected=(302,), label='reopen before accept')
     tr = one(QT, 'SELECT confirm_status FROM qt_transfers WHERE round_id=11')
     ok(tr and tr['confirm_status'] == '待研发确认', 'reopen before accept status=%s' % (tr or {}))
@@ -583,20 +602,20 @@ def test_v17815_new_flows():
                 'resolution', 'zentao_url', 'exec_id'):
         ok(col in df_cols, 'defect column missing: %s' % col)
 
-    pg = page('/quality_testing/tasks/12?tab=transfer&rid=12', (200,), 'v17815 transfer page')
+    pg = page('/dept_testing/tasks/12?tab=transfer&rid=12', (200,), 'v17815 transfer page')
     if pg is not None:
         for token in ('研发侧确认：协议栈 / 物联网 / 平台侧修改边界', '协议栈', '物联网', '平台侧',
                       '新增设计', '回归缺陷 / 本迭代修复项', '被测文件（自动带出）'):
             ok(token in pg.text, 'transfer page token missing: %s' % token)
         ok('接收并执行</b>' not in pg.text, 'old third confirm step still rendered')
 
-    pg = page('/quality_testing/tasks/12?tab=defects&rid=12', (200,), 'v17815 defect ledger')
+    pg = page('/dept_testing/tasks/12?tab=defects&rid=12', (200,), 'v17815 defect ledger')
     if pg is not None:
         for token in ('缺陷台账', '关联需求', '关联测试点', '关联用例', '所属版本', '执行结果', '禅道'):
             ok(token in pg.text, 'defect page token missing: %s' % token)
         ok('＋ 登记缺陷' in pg.text, 'defect add entry missing')
 
-    pg = page('/quality_testing/library?tab=baseline', (200,), 'v17815 asset modal')
+    pg = page('/dept_testing/library?tab=baseline', (200,), 'v17815 asset modal')
     if pg is not None:
         ok('case-dialog' in pg.text and '＋ 新增用例' in pg.text, 'case dialog or add button missing')
         ok('不强制挂需求' in pg.text or '不要求和需求工单挂钩' in pg.text, 'case modal copy missing')
@@ -605,7 +624,7 @@ def test_v17815_new_flows():
     rid = one(QT, "SELECT id FROM qt_rounds WHERE campaign_id=12 ORDER BY id DESC LIMIT 1")['id']
     before = one(QT, 'SELECT confirm_status FROM qt_transfers WHERE round_id=?', (rid,))['confirm_status']
     login_as('chen.pm')
-    post('/quality_testing/tasks/12/transfer/dev-confirm-direction', data={
+    post('/dept_testing/tasks/12/transfer/dev-confirm-direction', data={
         'direction': 'protocol', 'dev_protocol': '仅协议栈说明', 'dev_ok_protocol': '1'}, expected=(302,), label='v17815 dev gate partial')
     after = one(QT, 'SELECT confirm_status FROM qt_transfers WHERE round_id=?', (rid,))['confirm_status']
     ok(after == before, 'partial dev confirm advanced status: %s -> %s' % (before, after))
@@ -634,10 +653,10 @@ def test_pure_regression_flow():
     ok(snap.get('regression_only') is True, 'pure regression flag not in snapshot')
     ok(len(snap.get('demands') or []) == 0, 'pure regression should have zero demands')
     login_as('zhang.pm')
-    pg = page('/quality_testing/tasks/new?product=NB2&version=9.9.9', (200,), 'pure regression task preview')
+    pg = page('/dept_testing/tasks/new?product=NB2&version=9.9.9', (200,), 'pure regression task preview')
     if pg is not None:
         ok('纯回归' in pg.text, 'pure regression marker missing in task preview')
-    r = C.post('/quality_testing/tasks/new', data={
+    r = C.post('/dept_testing/tasks/new', data={
         'product': 'NB2', 'version': '9.9.9', 'software_version_code': 'NB2-999-PURE-001',
         'owner': 'admin', 'product_manager': '张产品', 'test_manager': '王测试',
         'plan_release_date': '2026-12-20', 'test_start_date': '2026-12-05', 'test_end_date': '2026-12-15',
@@ -656,14 +675,14 @@ def test_pure_regression_flow():
        'pure regression did not inherit baseline cases')
     # v17.8.20：三个方向必须先各指定一名不同的研发确认人，再由本人登录确认。
     login_as('zhang.pm')
-    post('/quality_testing/tasks/%s/transfer/dev-confirm-direction' % cid, data={
+    post('/dept_testing/tasks/%s/transfer/dev-confirm-direction' % cid, data={
         'direction': 'protocol', 'dev_protocol': '试图由产品负责人代确认', 'dev_ok_protocol': '1'},
         expected=(302,), label='pure dev blocked before assignees')
     tr_blocked = one(QT, 'SELECT confirm_status FROM qt_transfers WHERE round_id=?', (rid,))
     ok(tr_blocked and tr_blocked['confirm_status'] == '待研发确认',
        'pure product owner changed status before assignees: %s' % (tr_blocked or {}).get('confirm_status'))
     assignees = {'protocol': 'li.dev', 'iot': 'wu.dev', 'platform': 'zhao.dev'}
-    post('/quality_testing/tasks/%s/transfer/save' % cid, data={
+    post('/dept_testing/tasks/%s/transfer/save' % cid, data={
         'round_id': str(rid), 'software_version_code': 'NB2-999-PURE-001',
         'download_url': '', 'product_manager': '张产品', 'test_manager': '王测试',
         'focus_points': '全量回归', 'basic_features': '核心业务、升级回滚',
@@ -676,17 +695,17 @@ def test_pure_regression_flow():
     for direction, label, user in (('protocol', '协议栈', 'li.dev'), ('iot', '物联网', 'wu.dev'),
                                    ('platform', '平台侧', 'zhao.dev')):
         login_as(user)
-        post('/quality_testing/tasks/%s/transfer/dev-confirm-direction' % cid, data={
+        post('/dept_testing/tasks/%s/transfer/dev-confirm-direction' % cid, data={
             'direction': direction, 'dev_%s' % direction: '%s：纯回归不改代码' % label,
             'dev_ok_%s' % direction: '1'}, expected=(302,), label='pure dev %s' % direction)
     login_as('admin')
     tr = one(QT, 'SELECT confirm_status FROM qt_transfers WHERE round_id=?', (rid,))
     ok(tr and tr['confirm_status'] == '待测试接收', 'pure dev confirm status=%s' % (tr or {}).get('confirm_status'))
-    pg = page('/quality_testing/tasks/%s?tab=transfer&rid=%s' % (cid, rid), (200,), 'pure accept page')
+    pg = page('/dept_testing/tasks/%s?tab=transfer&rid=%s' % (cid, rid), (200,), 'pure accept page')
     if pg is not None:
         ok('纯回归，允许 0 条' in pg.text, 'pure regression gate hint missing')
         ok('disabled title="先补齐接测核对项"' not in pg.text, 'pure accept still blocked')
-    post('/quality_testing/tasks/%s/transfer/test-accept' % cid, data={'accept_check': '1'},
+    post('/dept_testing/tasks/%s/transfer/test-accept' % cid, data={'accept_check': '1'},
          expected=(302,), label='pure test accept')
     tr = one(QT, 'SELECT confirm_status, test_accept_by FROM qt_transfers WHERE round_id=?', (rid,))
     ok(tr and tr['confirm_status'] == '已接收', 'pure accept status=%s' % ((tr or {}).get('confirm_status')))
@@ -776,7 +795,7 @@ def test_v17820_chain_entry():
     ok('已发布' in (snap_pub.get('transfer_blocker') or ''), 'published blocker=%s' % snap_pub.get('transfer_blocker'))
 
     # 空 GET 参数模拟浏览器自动预览：不能被空值覆盖，必须带出版本规划默认值。
-    qs = ('/quality_testing/tasks/new?product=NB2&version=3.9.0&owner=&software_version_code=&'
+    qs = ('/dept_testing/tasks/new?product=NB2&version=3.9.0&owner=&software_version_code=&'
           'test_start_date=&test_end_date=&product_manager=&test_manager=&download_url=&'
           'focus_points=&basic_features=&new_features=&regression_defects=&extra_items=')
     pg = page(qs, (200,), 'chain task prefill')
@@ -828,12 +847,12 @@ def test_v178286_defect_task_filter_and_locked_form():
         total = camp['c']
         all_status = [r['status'] for r in rows(QT, 'SELECT DISTINCT status FROM qt_defects '
                                                        'WHERE COALESCE(status,"")<>""')]
-        pg = page('/quality_testing/defects', (200,), 'defect status dictionary coverage')
+        pg = page('/dept_testing/defects', (200,), 'defect status dictionary coverage')
         html_all = pg.get_data(as_text=True) if pg is not None else ''
         for st in all_status:
             ok('<option value="%s"' % st in html_all,
                'defect status %s missing from inline dropdown' % st)
-        pg = page('/quality_testing/defects?campaign=%s' % cid, (200,), 'defect task filter')
+        pg = page('/dept_testing/defects?campaign=%s' % cid, (200,), 'defect task filter')
         html = pg.get_data(as_text=True) if pg is not None else ''
         ok('全部测试任务' in html and '关联测试点' not in html and '所属版本' in html
            and '执行结果' in html and '禅道' in html and '缺陷状态' in html,
@@ -842,18 +861,18 @@ def test_v178286_defect_task_filter_and_locked_form():
            'reproduce/expected/actual fields missing')
         ok(html.count('class="bug-row"') == total,
            'task filter row count=%s expected=%s' % (html.count('class="bug-row"'), total))
-        xr = C.get('/quality_testing/bugs/export?campaign=%s' % cid)
+        xr = C.get('/dept_testing/bugs/export?campaign=%s' % cid)
         ok(xr.status_code == 200 and 'spreadsheetml' in (xr.mimetype or ''),
            'defect export failed: %s %s' % (xr.status_code, xr.mimetype))
         triage_n = one(QT, 'SELECT COUNT(*) c FROM qt_defects WHERE status=?', ('待定位',))['c']
-        tr = C.get('/quality_testing/defects', query_string={'status': '待定位'})
+        tr = C.get('/dept_testing/defects', query_string={'status': '待定位'})
         ok(tr.status_code == 200 and tr.get_data(as_text=True).count('class="bug-row"') == triage_n,
            '待定位 status filter count mismatch (expected %s)' % triage_n)
-        tr = C.get('/quality_testing/bugs/export', query_string={'status': '待定位'})
+        tr = C.get('/dept_testing/bugs/export', query_string={'status': '待定位'})
         ok(tr.status_code == 200 and 'spreadsheetml' in (tr.mimetype or ''),
            '待定位 status export failed: %s %s' % (tr.status_code, tr.mimetype))
         ok('bug-status-form' in html, 'inline defect status control missing')
-        pg = page('/quality_testing/defects?campaign=999999', (200,), 'defect empty task filter')
+        pg = page('/dept_testing/defects?campaign=999999', (200,), 'defect empty task filter')
         html0 = pg.get_data(as_text=True) if pg is not None else ''
         ok('没有符合条件的缺陷' in html0 and 'class="bug-row"' not in html0,
            'empty task filter still shows defects')
@@ -862,20 +881,20 @@ def test_v178286_defect_task_filter_and_locked_form():
         if d:
             old = d['status'] or '待修复'
             new = '待修复' if old != '待修复' else '待验证'
-            post('/quality_testing/defects/%s/status' % d['id'], {'status': new}, (302,),
+            post('/dept_testing/defects/%s/status' % d['id'], {'status': new}, (302,),
                  'defect status update')
             now = one(QT, 'SELECT status FROM qt_defects WHERE id=?', (d['id'],))
             ok(now and now['status'] == new, 'defect status not persisted: %s -> %s' % (old, now))
-            post('/quality_testing/defects/%s/status' % d['id'], {'status': old}, (302,),
+            post('/dept_testing/defects/%s/status' % d['id'], {'status': old}, (302,),
                  'defect status restore')
 
         d2 = one(QT, 'SELECT * FROM qt_defects WHERE status=? ORDER BY id LIMIT 1', ('待定位',))
         if d2:
-            post('/quality_testing/defects/%s/status' % d2['id'], {'status': '待修复'}, (302,),
+            post('/dept_testing/defects/%s/status' % d2['id'], {'status': '待修复'}, (302,),
                  '待定位 status accepted')
             now2 = one(QT, 'SELECT status FROM qt_defects WHERE id=?', (d2['id'],))
             ok(now2 and now2['status'] == '待修复', '待定位 status rejected or not persisted: %s' % now2)
-            post('/quality_testing/defects/%s/status' % d2['id'], {'status': '待定位'}, (302,),
+            post('/dept_testing/defects/%s/status' % d2['id'], {'status': '待定位'}, (302,),
                  '待定位 status restore')
 
         # 普通用户不能跨任务修改别人负责的缺陷状态（管理员之外的权限边界）。
@@ -888,7 +907,7 @@ def test_v178286_defect_task_filter_and_locked_form():
                 C.get('/logout')
                 C.post('/login', data={'username': 'guest.qa', 'password': '123456'},
                        follow_redirects=True)
-                post('/quality_testing/defects/%s/status' % d3['id'], {'status': bad}, (302,),
+                post('/dept_testing/defects/%s/status' % d3['id'], {'status': bad}, (302,),
                      'cross-task defect status blocked')
                 after = one(QT, 'SELECT status FROM qt_defects WHERE id=?', (d3['id'],))['status']
                 ok(after == before, 'ordinary user changed another task defect: %s -> %s' % (before, after))

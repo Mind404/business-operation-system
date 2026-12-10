@@ -620,7 +620,7 @@ def wbs_version_transfer():
     """v17.8.12.0：WBS 不再单独创建测试任务，统一跳到部门测试新建页。"""
     product = (request.form.get('product') or '').strip()
     ver = (request.form.get('version') or '').strip()
-    return redirect(url_for('quality_testing.task_new', product=product, version=ver))
+    return redirect(url_for('dept_testing.task_new', product=product, version=ver))
 
 
 

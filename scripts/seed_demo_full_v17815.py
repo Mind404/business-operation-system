@@ -34,7 +34,7 @@ def dt(day, hour=9, minute=0):
 
 def points():
     """给每条需求补两个测试点，并把已有用例挂到测试点上。"""
-    t = con('data/quality_testing.db')
+    t = con('data/dept_testing.db')
     reqs = t.execute("SELECT id, campaign_id, code, title, acceptance FROM qt_requirements "
                      "WHERE deleted_at IS NULL ORDER BY id").fetchall()
     made = 0
@@ -325,7 +325,7 @@ def normalize_wbs_codes():
 
 
 def review_and_feedback():
-    t = con('data/quality_testing.db')
+    t = con('data/dept_testing.db')
     t.execute('DELETE FROM qt_case_reviewers')
     t.execute('DELETE FROM qt_case_review_logs')
     cases = t.execute("SELECT id, campaign_id, title, created_at FROM qt_cases "
@@ -354,13 +354,13 @@ def review_and_feedback():
     t.execute('DELETE FROM qt_feedbacks')
     feeds = [
         ('使用问题', '新建测试任务时版本下拉能带出需求，但提交后确认状态一直停在待研发确认，不知道下一步该找谁。',
-         '/quality_testing/tasks/new', 'wang.qa', '已处理', '转测单提交后由产品负责人做三方向确认，确认后自动流转到测试接测。'),
+         '/dept_testing/tasks/new', 'wang.qa', '已处理', '转测单提交后由产品负责人做三方向确认，确认后自动流转到测试接测。'),
         ('优化建议', '测试任务列表里未开始的任务也显示 0.0%，容易被理解成执行了但全部失败。',
-         '/quality_testing/tasks', 'zhang.pm', '待处理', ''),
+         '/dept_testing/tasks', 'zhang.pm', '待处理', ''),
         ('使用问题', '版本详情里的部门测试批次显示 0/1 完成，但任务页已经在执行了，口径看不懂。',
          '/version_plan/versions', 'zhou.plan', '待处理', ''),
         ('优化建议', '希望缺陷列表能直接看到需求编号和用例编号，排查时不用来回跳。',
-         '/quality_testing/defects', 'li.dev', '已处理', '已在缺陷列增加需求/用例列，并支持按编号搜索。'),
+         '/dept_testing/defects', 'li.dev', '已处理', '已在缺陷列增加需求/用例列，并支持按编号搜索。'),
         ('其他', '共享信息列表里希望预置客户交付跟踪表，周会直接看。',
          '/univer/', 'wang.qa', '已处理', '已增加客户版本交付跟踪表与十二月质量周报数据。'),
         ('使用问题', 'WBS 项目里所有任务都显示已完成，看不出哪些版本还在推进。',
@@ -368,10 +368,10 @@ def review_and_feedback():
         ('优化建议', '工作台待办只有需求测试方案，没有转测确认和接测提醒。',
          '/', 'wang.qa', '已处理', '工作台已增加转测单研发确认、测试接测和待修复缺陷待办。'),
         ('其他', '白皮书里的端口和部署方式和现在平台不一致，新同事看了会混淆。',
-         '/quality_testing/whitepaper', 'li.dev', '待处理', ''),
+         '/dept_testing/whitepaper', 'li.dev', '待处理', ''),
     ]
-    page_campaign = {'/quality_testing/tasks/new': 12, '/quality_testing/tasks': 4,
-                     '/version_plan/versions': 4, '/quality_testing/defects': 12}
+    page_campaign = {'/dept_testing/tasks/new': 12, '/dept_testing/tasks': 4,
+                     '/version_plan/versions': 4, '/dept_testing/defects': 12}
     feedback_campaign = {}
     for cid in set(page_campaign.values()):
         r = t.execute('SELECT id FROM qt_rounds WHERE campaign_id=? ORDER BY id DESC LIMIT 1', (cid,)).fetchone()
@@ -391,7 +391,7 @@ def review_and_feedback():
 
 def spread_times():
     """把任务、迭代、需求、用例、缺陷、执行、附件的创建时间摊到真实周期里。"""
-    t = con('data/quality_testing.db')
+    t = con('data/dept_testing.db')
     camps = t.execute('SELECT id, status, created_at FROM qt_campaigns ORDER BY id').fetchall()
     for c in camps:
         r = t.execute('SELECT start_date, end_date, status FROM qt_rounds WHERE campaign_id=? '
@@ -478,7 +478,7 @@ def spread_times():
 
 
 def batch_status():
-    t = con('data/quality_testing.db')
+    t = con('data/dept_testing.db')
     t.execute("UPDATE dt_batches SET status='待测试' "
               "WHERE confirm_status IN ('待研发确认','待测试接收')")
     t.commit(); t.close()
@@ -508,7 +508,7 @@ def product_owner_accounts():
 
 def sync_version_statuses():
     """版本状态必须跟随当前测试轮次，不能出现“研发未确认但版本已待发布评审”。"""
-    t = con('data/quality_testing.db')
+    t = con('data/dept_testing.db')
     v = con('data/version_plan.db')
     fixed = 0
     for c in t.execute("SELECT c.product_code, c.target_version, r.status FROM qt_campaigns c "
@@ -538,7 +538,7 @@ def sync_version_statuses():
 
 def sync_transfer_owners():
     """转测单的研发/产品负责人必须等于该产品线的真实负责人，否则待办会派错人。"""
-    t = con('data/quality_testing.db')
+    t = con('data/dept_testing.db')
     v = con('data/version_plan.db')
     b = con('business.db')
     fixed = 0
@@ -623,7 +623,7 @@ def sync_demand_lifecycles():
 def sync_released_batch_dates():
     """已发布版本的测试批次不能晚于发布时间；批次号按实际创建日重写。"""
     v = con('data/version_plan.db')
-    t = con('data/quality_testing.db')
+    t = con('data/dept_testing.db')
     versions = {(r['version_no'], r['product_code']): dict(r)
                 for r in v.execute("SELECT version_no,product_code,status,test_date,release_date "
                                    "FROM version_plan_versions").fetchall()}
@@ -669,7 +669,7 @@ def main():
     # 复核关键数据量
     b = con('business.db')
     v = con('data/version_plan.db')
-    t = con('data/quality_testing.db')
+    t = con('data/dept_testing.db')
     # 演示数据也要符合真实发起人：测试任务由产品负责人建，测试负责人负责接测/执行。
     for row in v.execute('SELECT code, owner FROM version_plan_products WHERE COALESCE(owner,"")!=""'):
         t.execute('UPDATE qt_campaigns SET created_by=? WHERE product_code=?',

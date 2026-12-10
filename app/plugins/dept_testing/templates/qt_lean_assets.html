@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% block title %}部门测试 · 用例库{% endblock %}
+{% block page_title %}用例库{% endblock %}
+{% block content %}
+{% include 'qt_nav.html' %}
+<div class="qt-wrap">
+  <div class="qt-head">
+    <div><h1>用例库</h1><p>两层用例：基础用例跨版本复用；需求定制用例在需求工单里编写并锁定。</p></div>
+    <div class="qt-head-actions">
+      {% if tab == 'baseline' %}<button type="button" class="qt-btn qt-btn-primary" onclick="document.getElementById('case-dialog').showModal()">＋ 新增用例</button>{% endif %}
+      <a class="qt-btn {{ 'qt-btn-primary' if tab=='baseline' }}" href="?tab=baseline">基础用例</a>
+      <a class="qt-btn {{ 'qt-btn-primary' if tab=='suites' }}" href="?tab=suites">基础回归套件</a>
+    </div>
+  </div>
+
+  {% if tab == 'baseline' %}
+  <div class="qt-card">
+    <form method="get" class="qt-inline" style="margin-bottom:12px">
+      <input type="hidden" name="tab" value="baseline">
+      <input class="qt-input" name="q" value="{{ keyword }}" placeholder="编号 / 标题" style="max-width:220px">
+      <select class="qt-input" name="product" style="max-width:180px"><option value="">全部产品</option>{% for p in products %}<option value="{{ p }}" {{ 'selected' if p==product }}>{{ p }}</option>{% endfor %}</select>
+      <select class="qt-input" name="module" style="max-width:150px">
+        <option value="">全部模块</option>{% for m in ['协议栈','物理层','平台'] %}<option value="{{ m }}" {{ 'selected' if m==module }}>{{ m }}</option>{% endfor %}
+      </select>
+      <button class="qt-btn">筛选</button>
+    </form>
+    <div class="qt-table-wrap">
+      <table class="qt-table">
+        <thead><tr><th>编号</th><th>标题 / 测试方法</th><th>产品 / 模块</th><th>优先级</th><th>类型</th><th>环境</th><th>负责人</th><th>状态</th><th></th></tr></thead>
+        <tbody>
+        {% for c in baseline %}
+          <tr class="{{ 'qt-muted' if c.status == 'disabled' }}">
+            <td class="qt-strong">{{ c.code }}</td>
+            <td>{{ c.title }}<div class="qt-small qt-muted">{{ c.design_method or '' }}</div></td>
+            <td>{{ c.product_code or '—' }} / {{ c.module or '—' }}</td>
+            <td>{{ c.priority }}</td><td>{{ c.case_type or '—' }}</td><td>{{ c.test_env or '—' }}</td>
+            <td>{{ c.maintainer|disp or '—' }}</td>
+            <td><span class="qt-tag {{ 't-green' if c.status == 'active' else 't-gray' }}">{{ '启用' if c.status == 'active' else '停用' }}</span></td>
+            <td class="qt-right">
+              <a class="qt-btn qt-btn-sm" href="?tab=baseline&edit={{ c.id }}#case-dialog">编辑</a>
+              <form method="post" action="{{ url_for('dept_testing.asset_baseline_toggle', case_id=c.id) }}" style="display:inline">
+                <button class="qt-btn qt-btn-sm">{{ '停用' if c.status == 'active' else '启用' }}</button>
+              </form>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="9"><div class="qt-empty">还没有基础用例。先在下方新增。</div></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="qt-inline" style="justify-content:flex-end;margin-top:10px;gap:8px">
+      <span class="qt-muted">共 {{ baseline_total }} 条 · 第 {{ page_no }}/{{ pages }} 页</span>
+      {% if page_no > 1 %}<a class="qt-btn qt-btn-sm" href="?tab=baseline&page={{ page_no-1 }}&q={{ keyword|urlencode }}&product={{ product|urlencode }}&module={{ module|urlencode }}">上一页</a>{% endif %}
+      {% if page_no < pages %}<a class="qt-btn qt-btn-sm" href="?tab=baseline&page={{ page_no+1 }}&q={{ keyword|urlencode }}&product={{ product|urlencode }}&module={{ module|urlencode }}">下一页</a>{% endif %}
+    </div>
+  </div>
+
+  <dialog id="case-dialog" class="qt-dialog">
+    <div class="qt-dialog-head">
+      <h3>{{ '编辑用例' if edit else '新增用例' }} <span class="qt-muted" style="font-weight:400;font-size:12px">测试人员自建，不强制挂需求</span></h3>
+      <button type="button" class="qt-dialog-close" onclick="this.closest('dialog').close()">×</button>
+    </div>
+    <div class="qt-dialog-body">
+    <p class="qt-small qt-muted" style="margin:0 0 12px">这类用例进入公共用例库/基础回归，不要求和需求工单挂钩；需要挂需求时去需求工单的测试方案里写。</p>
+    <form method="post" action="{{ url_for('dept_testing.asset_baseline_save') }}">
+      <input type="hidden" name="case_id" value="{{ edit.id if edit else 0 }}">
+      <div class="qt-grid" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+        <div class="qt-field" style="grid-column:span 2"><label>用例标题 *</label><input class="qt-input" name="title" value="{{ edit.title if edit else '' }}" required></div>
+        <div class="qt-field"><label>优先级</label><select class="qt-input" name="priority">{% for p in ['高','中','低'] %}<option value="{{ p }}" {{ 'selected' if edit and edit.priority==p or (not edit and p=='中') }}>{{ p }}</option>{% endfor %}</select></div>
+        <div class="qt-field"><label>产品</label><input class="qt-input" name="product_code" value="{{ edit.product_code if edit else product }}"></div>
+        <div class="qt-field"><label>模块</label><select class="qt-input" name="module">{% for m in ['协议栈','物理层','平台'] %}<option value="{{ m }}" {{ 'selected' if edit and edit.module==m or (not edit and m==module) }}>{{ m }}</option>{% endfor %}</select></div>
+        <div class="qt-field"><label>负责人</label><input class="qt-input" name="maintainer" value="{{ edit.maintainer if edit else '' }}"></div>
+        <div class="qt-field"><label>用例类型</label><select class="qt-input" name="case_type">{% for t in ['手动','自动化'] %}<option value="{{ t }}" {{ 'selected' if edit and edit.case_type==t or (not edit and t=='手动') }}>{{ t }}</option>{% endfor %}</select></div>
+        <div class="qt-field"><label>测试环境</label><select class="qt-input" name="test_env">{% for e in ['内场','外场'] %}<option value="{{ e }}" {{ 'selected' if edit and edit.test_env==e or (not edit and e=='内场') }}>{{ e }}</option>{% endfor %}</select></div>
+        <div class="qt-field"><label>状态</label><select class="qt-input" name="status"><option value="active" {{ 'selected' if not edit or edit.status=='active' }}>启用</option><option value="disabled" {{ 'selected' if edit and edit.status=='disabled' }}>停用</option></select></div>
+        <div class="qt-field" style="grid-column:span 3"><label>测试方法</label><input class="qt-input" name="design_method" value="{{ edit.design_method if edit else '' }}" placeholder="等价类 / 边界值 / 故障注入"></div>
+        <div class="qt-field" style="grid-column:span 3"><label>前置条件 *</label><textarea class="qt-input" name="precondition" rows="2" required>{{ edit.precondition if edit else '' }}</textarea></div>
+        <div class="qt-field" style="grid-column:span 2"><label>步骤 *</label><textarea class="qt-input" name="steps" rows="5" required>{{ edit.steps if edit else '' }}</textarea></div>
+        <div class="qt-field"><label>预期结果 *</label><textarea class="qt-input" name="expected" rows="5" required>{{ edit.expected if edit else '' }}</textarea></div>
+      </div>
+      <div class="qt-actions" style="margin-top:12px">
+        <button class="qt-btn qt-btn-primary">保存</button>
+        <button type="button" class="qt-btn" onclick="this.closest('dialog').close()">取消</button>
+        {% if edit %}<a class="qt-btn" href="?tab=baseline">取消编辑</a>{% endif %}
+      </div>
+    </form>
+    </div>
+  </dialog>
+  {% if edit %}
+  <script>document.addEventListener('DOMContentLoaded',function(){var d=document.getElementById('case-dialog'); d&&d.showModal();});</script>
+  {% endif %}
+
+  {% else %}
+  <div class="qt-card">
+    <div class="qt-card-hd"><h3>基础回归套件</h3><span class="qt-sub">按产品 + 模块打包，转测时一键带入</span></div>
+    {% for s in suites %}
+    <div class="qt-card" style="margin-bottom:12px">
+      <div class="qt-card-hd"><h3>{{ s.code }} · {{ s.name }}</h3><span class="qt-sub">{{ s.product_code or '通用' }} / {{ s.module or '未分模块' }} · {{ s.case_count }} 条</span></div>
+      <div class="qt-table-wrap">
+        <table class="qt-table">
+          <tbody>
+          {% for c in s['items'] %}
+            <tr><td class="qt-strong">{{ c.code }}</td><td>{{ c.title }}</td><td>{{ c.module or '—' }}</td><td>{{ c.priority }}</td>
+              <td class="qt-right"><form method="post" action="{{ url_for('dept_testing.asset_suite_remove', sid=s.id, case_id=c.id) }}"><button class="qt-btn qt-btn-sm">移出</button></form></td></tr>
+          {% else %}<tr><td colspan="5"><div class="qt-empty">套件里还没有用例。</div></td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <form method="post" action="{{ url_for('dept_testing.asset_suite_add', sid=s.id) }}" class="qt-inline">
+        <select class="qt-input" name="case_id" style="flex:1">{% for b in baseline_picker %}<option value="{{ b.id }}">{{ b.code }} · {{ b.title }}</option>{% endfor %}</select>
+        <button class="qt-btn">加入套件</button>
+      </form>
+    </div>
+    {% else %}
+    <div class="qt-empty" style="margin-bottom:14px">还没有基础回归套件。</div>
+    {% endfor %}
+  </div>
+
+  <div class="qt-card" style="margin-top:14px">
+    <div class="qt-card-hd"><h3>新建套件</h3><span class="qt-sub">可稍后逐条加入用例</span></div>
+    <form method="post" action="{{ url_for('dept_testing.asset_suite_save') }}" class="qt-grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+      <div class="qt-field"><label>名称 *</label><input class="qt-input" name="name" required></div>
+      <div class="qt-field"><label>产品</label><input class="qt-input" name="product_code" value="{{ product }}"></div>
+      <div class="qt-field"><label>模块</label><select class="qt-input" name="module"><option value="">通用</option>{% for m in ['协议栈','物理层','平台'] %}<option value="{{ m }}">{{ m }}</option>{% endfor %}</select></div>
+      <div class="qt-field"><label>负责人</label><input class="qt-input" name="owner"></div>
+      <div class="qt-field" style="grid-column:span 3"><label>说明</label><input class="qt-input" name="description"></div>
+      <div class="qt-field"><label>状态</label><select class="qt-input" name="status"><option value="active">启用</option><option value="disabled">停用</option></select></div>
+      <div class="qt-actions"><button class="qt-btn qt-btn-primary">保存套件</button></div>
+    </form>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

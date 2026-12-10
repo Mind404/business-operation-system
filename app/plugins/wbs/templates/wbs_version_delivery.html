@@ -91,7 +91,7 @@
     </div>
     {% if can_transfer and not chain.test_state.latest %}
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 12px;border:1px solid #bfdbfe;background:#eff6ff;border-radius:8px">
-      <a class="wvd-btn" href="{{ url_for('quality_testing.task_new', product=current_product, version=current_version) }}" style="background:#2563eb;border-color:#2563eb;color:#fff;font-weight:600">去部门测试发起转测 →</a>
+      <a class="wvd-btn" href="{{ url_for('dept_testing.task_new', product=current_product, version=current_version) }}" style="background:#2563eb;border-color:#2563eb;color:#fff;font-weight:600">去部门测试发起转测 →</a>
       <span style="font-size:12px;color:#475569">版本转测统一在“部门测试管理 → 新建测试任务”完成：选版本、带需求、上传被测文件、填写转测单并提交研发确认。WBS 不再单独创建测试任务。</span>
     </div>
     {% elif chain.transfer_ready %}
@@ -108,7 +108,7 @@
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
       <a class="wvd-btn" href="{{ url_for('version_plan.version_detail', no=current_version, product=current_product) }}">打开版本详情总控台 →</a>
       {% if chain.test_state.latest and chain.test_state.latest.round_id %}
-      <a class="wvd-btn" href="{{ url_for('quality_testing.task_detail', cid=chain.test_state.latest.campaign_id, rid=chain.test_state.latest.round_id, tab='transfer') }}">打开部门测试任务 →</a>
+      <a class="wvd-btn" href="{{ url_for('dept_testing.task_detail', cid=chain.test_state.latest.campaign_id, rid=chain.test_state.latest.round_id, tab='transfer') }}">打开部门测试任务 →</a>
       {% endif %}
     </div>
   </div>

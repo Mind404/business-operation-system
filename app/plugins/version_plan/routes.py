@@ -1379,7 +1379,7 @@ def _review_users():
 def _test_batches(no, product):
     """读部门测试插件里这个版本的批次；插件没装/没表时返回空。"""
     try:
-        con = get_plugin_db('quality_testing')
+        con = get_plugin_db('dept_testing')
         rows = con.execute(
             'SELECT * FROM dt_batches WHERE version_no=? AND COALESCE(product_code, "")=? ORDER BY id DESC',
             (no, product or '')).fetchall()
@@ -1402,7 +1402,7 @@ def _release_submitter_allowed(v):
     if _is_admin():
         return True
     try:
-        con = get_plugin_db('quality_testing')
+        con = get_plugin_db('dept_testing')
         rows = con.execute(
             'SELECT owner FROM qt_campaigns WHERE COALESCE(target_version,"")=? '
             'AND COALESCE(product_code,"")=? AND COALESCE(archived_at,"")=""',
@@ -1420,7 +1420,7 @@ def _release_reviewer_allowed(v):
 def _release_defects(version_no, product_code=''):
     """本版本部门测试任务下的全部缺陷，按任务/版本归属。"""
     try:
-        con = get_plugin_db('quality_testing')
+        con = get_plugin_db('dept_testing')
         rows = con.execute(
             'SELECT d.*, c.name AS campaign_name, c.target_version, r.code AS req_code, r.title AS req_title, '
             'cs.code AS case_code, cs.title AS case_title FROM qt_defects d '
@@ -1523,7 +1523,7 @@ def _release_test_package(no, product):
     优先取最新已完成批次对应的有效转测包及其主文件；找不到返回空。
     """
     try:
-        con = get_plugin_db('quality_testing')
+        con = get_plugin_db('dept_testing')
         batches = [dict(r) for r in con.execute(
             'SELECT * FROM dt_batches WHERE version_no=? AND COALESCE(product_code, "")=? '
             'AND COALESCE(status, "") IN ("测试完成", "已完成", "有条件通过") '
@@ -1549,7 +1549,7 @@ def _release_test_package(no, product):
                 artifact = {'file_name': '外部下载链接', 'sha256': '', 'id': None}
             download_url = ''
             if artifact and artifact.get('id'):
-                download_url = url_for('quality_testing.artifact_download', aid=artifact['id'])
+                download_url = url_for('dept_testing.artifact_download', aid=artifact['id'])
             return {
                 'batch': batch, 'bundle': bundle, 'artifact': artifact or {},
                 'download_url': download_url,
@@ -1713,7 +1713,7 @@ def version_release_review(no):
         # 产品负责人勾选“缺陷已关闭”的，落库为已关闭；未勾选的保持原状态。
         if defects:
             try:
-                qcon = get_plugin_db('quality_testing')
+                qcon = get_plugin_db('dept_testing')
                 for d in defects:
                     if int(d['id']) in checked_defects and (d.get('status') or '') != '已关闭':
                         qcon.execute('UPDATE qt_defects SET status=?, verified_by=?, verified_at=?, updated_at=? '
@@ -1789,7 +1789,7 @@ def version_release_leftover_close(no):
                         '版本 %s 有条件发布后，需求已关闭并随版本补齐' % no)
         label = '%s %s' % (item.get('no') or '', item.get('title') or '')
     else:
-        qcon = get_plugin_db('quality_testing')
+        qcon = get_plugin_db('dept_testing')
         try:
             qcon.execute('UPDATE qt_defects SET status=?, verified_by=?, verified_at=?, updated_at=? WHERE id=?',
                          ('已关闭', _my_name(), _now(), _now(), item_id))

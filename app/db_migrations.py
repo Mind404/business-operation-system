@@ -6,7 +6,10 @@
   1) 兼容历史库的幂等兜底（CREATE TABLE IF NOT EXISTS，重复执行无副作用）
   2) 增量迁移 run_migrations（未来新版本只在此追加 ALTER/新增列，不回改 schema.sql）
 """
+import json
+import os
 import re
+import shutil
 import sqlite3
 from datetime import datetime
 
@@ -181,6 +184,7 @@ MIGRATIONS = [
     (19, 'v17.8.27: WBS 项目组标签（按【组名】前缀回填，仅展示/筛选）', None),
     (20, 'v17.8.28: 锁定变更审批（方案/测试方案/版本范围的解除申请）', None),
     (21, 'v17.8.28.5: 用户注册申请与平台管理员审批', None),
+    (22, 'v17.8.29: 部门测试插件编号 quality_testing → dept_testing（库/附件/表登记/订阅/启停）', None),
 ]
 
 
@@ -188,6 +192,150 @@ def _clean_wbs_date_format(db):
     """v12.5.11：历史数据中 plan_start/plan_end 带 '00:00:00' 的统一归一化为 YYYY-MM-DD（幂等，无条件执行）"""
     for col in ('plan_start', 'plan_end'):
         db.execute(f"UPDATE wbs_tasks SET {col}=substr({col},1,10) WHERE {col} LIKE '____-__-__ __:__:__'")
+
+
+def _copy_sqlite_snapshot(src_path, dst_path):
+    """用 SQLite backup API 复制运行中的库，避免只拷主文件漏掉 WAL 里的数据。"""
+    if not os.path.isfile(src_path) or os.path.exists(dst_path):
+        return False
+    os.makedirs(os.path.dirname(dst_path), exist_ok=True)
+    src = sqlite3.connect(src_path, timeout=10.0)
+    dst = sqlite3.connect(dst_path, timeout=10.0)
+    try:
+        src.backup(dst)
+        dst.commit()
+        dst.execute('PRAGMA integrity_check').fetchone()
+    finally:
+        dst.close()
+        src.close()
+    return True
+
+
+def _db_table_counts(path, tables):
+    if not path or not os.path.isfile(path):
+        return {}
+    out = {}
+    con = sqlite3.connect(path, timeout=10.0)
+    try:
+        for t in tables:
+            try:
+                out[t] = con.execute('SELECT COUNT(*) FROM %s' % t).fetchone()[0]
+            except sqlite3.Error:
+                out[t] = None
+    finally:
+        con.close()
+    return out
+
+
+def _dir_file_count(path):
+    if not path or not os.path.isdir(path):
+        return 0
+    return sum(len(files) for _, _, files in os.walk(path))
+
+
+def _migrate_v22_quality_testing_to_dept(db, note=''):
+    """v17.8.29.0：部门测试插件编号 quality_testing → dept_testing。
+
+    插件 id 同时决定蓝图名、URL 前缀、独立库文件名和附件目录；只改目录名会
+    导致新插件读到空库。本迁移在插件注册/建表之前执行：
+      1. 复制独立库（SQLite 一致性快照，不覆盖已存在的 dept_testing.db）；
+      2. 复制附件目录（不删除旧目录，失败可回退）；
+      3. 把 plugin_tables 的逻辑表登记整体换到新 id，保留 qt_* 实际表名；
+      4. 把用户订阅、启停状态迁到新 id；
+      5. 旧库留在 data/ 下，由既有孤岛清理逻辑归档，不直接删除。
+    """
+    app_dir = os.path.dirname(os.path.abspath(__file__))
+    data_dir = os.path.join(app_dir, 'data')
+    old_id, new_id = 'quality_testing', 'dept_testing'
+    old_db = os.path.join(data_dir, old_id + '.db')
+    new_db = os.path.join(data_dir, new_id + '.db')
+    old_up = os.path.join(data_dir, old_id + '_uploads')
+    new_up = os.path.join(data_dir, new_id + '_uploads')
+    report_path = os.path.join(data_dir, new_id + '_migration_v22.json')
+    actions = []
+    tables = ('qt_campaigns', 'qt_rounds', 'qt_cases', 'qt_defects', 'qt_artifacts', 'qt_reports')
+    source_counts = _db_table_counts(old_db, tables)
+    source_files = _dir_file_count(old_up)
+
+    try:
+        if _copy_sqlite_snapshot(old_db, new_db):
+            actions.append('复制独立库 %s → %s' % (os.path.basename(old_db), os.path.basename(new_db)))
+    except Exception as e:
+        # 迁移失败不能静默继续，否则新插件会读空库。抛出让启动显式失败。
+        raise RuntimeError('部门测试独立库迁移失败：%s' % e)
+
+    try:
+        if os.path.isdir(old_up) and not os.path.isdir(new_up):
+            shutil.copytree(old_up, new_up)
+            actions.append('复制附件目录 %s → %s' % (os.path.basename(old_up), os.path.basename(new_up)))
+    except Exception as e:
+        raise RuntimeError('部门测试附件目录迁移失败：%s' % e)
+
+    # 表登记：实际表名不变，只换归属插件。若新 id 下已有登记则保留新登记，不覆盖。
+    try:
+        has_new_tables = db.execute(
+            'SELECT 1 FROM plugin_tables WHERE plugin_id=? LIMIT 1', (new_id,)).fetchone()
+        if not has_new_tables:
+            db.execute('UPDATE plugin_tables SET plugin_id=? WHERE plugin_id=?', (new_id, old_id))
+            actions.append('plugin_tables 登记切换到 %s' % new_id)
+    except Exception as e:
+        actions.append('plugin_tables 迁移跳过：%s' % e)
+
+    # 用户订阅：先合并新 id，再删旧 id，避免主键冲突。
+    try:
+        db.execute('''INSERT OR IGNORE INTO user_plugins (user_id, plugin_id, subscribed_at)
+                      SELECT user_id, ?, subscribed_at FROM user_plugins WHERE plugin_id=?''',
+                   (new_id, old_id))
+        db.execute('DELETE FROM user_plugins WHERE plugin_id=?', (old_id,))
+    except Exception as e:
+        actions.append('user_plugins 迁移跳过：%s' % e)
+
+    # 插件注册表：保留原 enabled/install_type，避免升级后插件被停用。
+    try:
+        has_new = db.execute('SELECT 1 FROM plugin_registry WHERE id=?', (new_id,)).fetchone()
+        if not has_new:
+            db.execute('UPDATE plugin_registry SET id=? WHERE id=?', (new_id, old_id))
+            actions.append('plugin_registry 行切换到 %s' % new_id)
+        else:
+            old = db.execute('SELECT enabled FROM plugin_registry WHERE id=?', (old_id,)).fetchone()
+            if old and old['enabled'] is not None:
+                db.execute('UPDATE plugin_registry SET enabled=? WHERE id=?', (old['enabled'], new_id))
+            db.execute('DELETE FROM plugin_registry WHERE id=?', (old_id,))
+            actions.append('plugin_registry 旧行合并到 %s' % new_id)
+    except Exception as e:
+        actions.append('plugin_registry 迁移跳过：%s' % e)
+
+    # 迁移证据：记录切换瞬间的源/目标计数。后续测试数据和附件还会增长，
+    # 不能拿“现在的数字”去和旧库比，必须以这份快照为准。
+    if source_counts and not os.path.exists(report_path):
+        try:
+            report = {
+                'from': old_id,
+                'to': new_id,
+                'migrated_at': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+                'source_db': old_db,
+                'target_db': new_db,
+                'source_counts': source_counts,
+                'target_counts': _db_table_counts(new_db, tables),
+                'source_upload_files': source_files,
+                'target_upload_files': _dir_file_count(new_up),
+                'actions': actions,
+            }
+            with open(report_path, 'w', encoding='utf-8') as fh:
+                json.dump(report, fh, ensure_ascii=False, indent=2)
+            actions.append('写入迁移证据 %s' % os.path.basename(report_path))
+        except Exception as e:
+            actions.append('迁移证据写入失败：%s' % e)
+
+    try:
+        db.execute('''INSERT INTO operation_logs (module, action, detail, operator)
+                      VALUES ('平台', '插件编号迁移', ?, '系统')''',
+                   ('部门测试：quality_testing → dept_testing；' + '；'.join(actions),))
+    except Exception:
+        pass
+    db.commit()
+    if actions:
+        print('[插件迁移] 部门测试编号切换：' + '；'.join(actions), flush=True)
 
 
 def run_migrations():
@@ -343,6 +491,8 @@ def run_migrations():
                 if len(versions) == 1:
                     db.execute('UPDATE wbs_projects SET version_no=?, version_product=? WHERE id=?',
                                (versions[0]['version_no'], versions[0]['version_product'], proj['id']))
+        elif ver == 22:
+            _migrate_v22_quality_testing_to_dept(db, note)
         elif ver == 21:
             # v17.8.28.5：公开注册只落申请，不直接写 users；平台管理员审批通过后才建账号。
             db.execute('''CREATE TABLE IF NOT EXISTS user_registrations (

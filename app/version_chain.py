@@ -251,7 +251,7 @@ def wbs_summary(demand_nos, version_no='', product_code=''):
 
 def test_batches_of_version(version_no, product_code=''):
     try:
-        con = get_plugin_db('quality_testing')
+        con = get_plugin_db('dept_testing')
         rows = con.execute(
             'SELECT id, batch_no, name, version_no, product_code, status, total, passed, failed, '
             'blocked, conclusion, created_at, completed_at, round_id, campaign_id '
@@ -268,7 +268,7 @@ def test_transfer_status(batch):
     if not batch:
         return ''
     try:
-        con = get_plugin_db('quality_testing')
+        con = get_plugin_db('dept_testing')
         row = con.execute('SELECT confirm_status FROM qt_transfers WHERE round_id=? ORDER BY id DESC LIMIT 1',
                           (int(batch.get('round_id') or 0),)).fetchone()
         return (row['confirm_status'] or '') if row else ''
@@ -319,7 +319,7 @@ def version_snapshot(version_no, product_code=''):
     counted = False
     if rids:
         try:
-            qcon = get_plugin_db('quality_testing')
+            qcon = get_plugin_db('dept_testing')
             ph = ','.join(['?'] * len(rids))
             case_total = int(qcon.execute(
                 'SELECT COUNT(DISTINCT case_id) c FROM qt_iter_cases WHERE round_id IN (%s)' % ph,
@@ -684,7 +684,7 @@ def _bind_round_requirements(rid, req_ids):
 
 
 def _qt():
-    from plugins.quality_testing import qt_db as Q
+    from plugins.dept_testing import qt_db as Q
     return Q
 
 

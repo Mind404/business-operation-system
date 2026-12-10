@@ -5,7 +5,7 @@
     python scripts/seed_demo_v17810.py <环境根目录>
 
 环境根目录需包含 business.db 与 data/demand_order.db、data/version_plan.db、
-data/quality_testing.db。脚本只清空业务域数据，不动用户、插件注册和系统设置。
+data/dept_testing.db。脚本只清空业务域数据，不动用户、插件注册和系统设置。
 生成的数据覆盖：4 个产品、11 个版本、66 条需求、8 个 WBS 项目、5 个测试任务、
 60 条基础用例、50 条需求用例、5 套基础回归套件、20 条缺陷，并保持需求单号
 在需求工单 / 版本规划 / WBS / 部门测试四处一致。
@@ -174,7 +174,7 @@ def clear_all():
               'version_plan_releases_rk_mig', 'version_plan_customers'])
     v.commit(); v.close()
 
-    t = db('data/quality_testing.db')
+    t = db('data/dept_testing.db')
     purge(t, ['qt_campaigns', 'qt_rounds', 'qt_round_fix_defects', 'qt_requirements', 'qt_points', 'qt_cases',
               'qt_case_reviewers', 'qt_case_review_logs', 'qt_iter_reqs', 'qt_iter_cases',
               'qt_iter_exclusions', 'qt_executions', 'qt_exec_attachments', 'qt_transfers',
@@ -441,7 +441,7 @@ def seed_wbs(demand_rows):
 
 
 def seed_testing(demand_rows):
-    t = db('data/quality_testing.db')
+    t = db('data/dept_testing.db')
     demand_by_no = {d['no']: d for d in demand_rows}
     versions = {(v[0], v[1]): v for v in VERSIONS}
     campaigns = {}
@@ -664,7 +664,7 @@ def seed_testing(demand_rows):
 
 
 def seed_defects(campaigns, campaign_rows, req_cases):
-    t = db('data/quality_testing.db')
+    t = db('data/dept_testing.db')
     # 为每个失败执行补缺陷；再补充不同状态的历史缺陷
     bug_seq = 0
     defect_specs = [
@@ -718,7 +718,7 @@ def seed_defects(campaigns, campaign_rows, req_cases):
 
 
 def seed_transfer_changes(campaigns):
-    t = db('data/quality_testing.db')
+    t = db('data/dept_testing.db')
     camp = campaigns.get(('NB2', '3.6.0'))
     if not camp:
         return

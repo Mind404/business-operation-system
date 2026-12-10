@@ -1,0 +1,51 @@
+V13 business.db 转换说明（只保留用户 + WBS 计划）
+=====================================================
+
+适用：把 V13.0.0.35 的 app\business.db 转到 v17.8.29.0 新包。
+会保留：用户账号、WBS 项目、WBS 任务、任务附件。
+不会保留：需求工单、版本规划、部门测试、共享表格等其它业务数据。
+
+一、转换前必须做
+1. 关闭旧系统和新系统，确认两个黑色命令行窗口都已退出。
+2. 备份旧包的 app\business.db 和 app\plugins\wbs\uploads。
+3. 备份新包的 app\business.db 和 app\plugins\wbs\uploads。
+4. 新包建议放在英文或中文路径都可以，但路径里不要有特殊符号。
+
+二、最简单的方法（推荐）
+双击新包根目录的“转换V13数据.bat”，按窗口提示：
+- 把旧包 app\business.db 拖进窗口，回车；
+- 把旧包 app\plugins\wbs\uploads 拖进窗口，回车；没有附件就直接回车；
+- 先看只读检查结果，确认没有报错；
+- 输入 Y 正式转换。
+转换成功后，启动新系统，用旧账号登录，检查“计划管理”和“用户管理”。
+
+三、手工命令（和 bat 等价）
+在“新包根目录”打开命令行，执行：
+
+python\python.exe scripts\convert_v13_wbs_users.py ^
+  --source "旧包\app\business.db" ^
+  --target "新包\app\business.db" ^
+  --attachments "旧包\app\plugins\wbs\uploads" ^
+  --target-attachments "新包\app\plugins\wbs\uploads" ^
+  --dry-run
+
+只读检查通过后，把最后的 --dry-run 换成 --force 再执行一次。
+注意：--target-attachments 要写到 app\plugins\wbs\uploads，不要写到里面的 wbs 子目录。
+
+四、转换后检查
+1. 用旧账号登录，账号密码不变。
+2. 打开“计划管理”，项目数、任务数应与迁移报告一致。
+3. 打开一个带附件的任务，确认附件能下载。
+4. 打开“用户管理”，确认用户数和角色正确。
+5. 迁移报告在 app\business.db.migration_report_日期时间.json，重点看 success、counts、warnings。
+
+五、失败怎么办
+- 源库缺少 users / wbs_projects / wbs_tasks：说明选错了库，不是 V13 business.db。
+- 目标已存在：加 --force，程序会先备份目标库和附件目录。
+- 附件缺失：先确认旧包 app\plugins\wbs\uploads 是否存在；历史坏链可加 --allow-missing-attachments，但报告会列出来。
+- database is locked：系统没关干净，关掉所有业务系统窗口再重试。
+- 转换失败：目标库不会被破坏；用 app\business.db.before_convert_*.bak 和附件目录的 .before_convert_* 备份恢复。
+
+六、重要提醒
+这个转换器只处理主库 business.db。部门测试插件库、版本规划库、需求工单库不在转换范围内；
+如果新包用的是“含演示数据”包，转换后这些插件仍保留演示数据，正式试用请改用“Windows便携版”纯净包。

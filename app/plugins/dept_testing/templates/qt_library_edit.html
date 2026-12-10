@@ -1,0 +1,203 @@
+{% extends "base.html" %}
+{% block title %}部门测试管理 · 编辑资产{% endblock %}
+{% block page_title %}部门测试管理 · 编辑资产{% endblock %}
+{% block styles %}
+<style>
+.qt-edit-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.qt-edit-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.qt-edit-grid .qt-field{display:flex;flex-direction:column;gap:5px}
+.qt-edit-grid label{font-size:12px;color:#6b7280}
+.qt-edit-grid label b{color:#dc2626;font-weight:600;margin-left:2px}
+.qt-edit-grid .full{grid-column:1/-1}
+.qt-edit-grid .span2{grid-column:span 2}
+.qt-edit-grid textarea{min-height:80px}
+.qt-edit-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:#f3f4f6;border:1px solid #e5e7eb;border-radius:6px;padding:7px 9px;color:#374151;font-size:12px}
+.qt-edit-hint{font-size:12px;color:#6b7280;line-height:19px}
+@media(max-width:900px){.qt-edit-grid{grid-template-columns:1fr}.qt-edit-grid .span2{grid-column:1/-1}}
+</style>
+{% endblock %}
+{% block content %}
+{% include 'qt_nav.html' %}
+<div class="qt-wrap">
+  <div class="qt-head qt-edit-head">
+    <div>
+      <h1>编辑{{ {'requirement':'需求','point':'测试点','case':'用例'}[kind] }}</h1>
+      <p class="qt-muted">
+        {{ item.code or '-' }} ·
+        {% if shared %}<span class="qt-badge qt-badge-green">公共资产</span> 未挂任务，任务通过转测单引用{% else %}<span class="qt-badge">任务资产</span> {{ campaign.name if campaign else '' }}{% endif %}
+      </p>
+      <div class="qt-edit-hint">编号由系统生成，不可修改。关联范围必须与当前资产一致：公共资产只能挂公共资产，任务资产只能挂同一任务资产。</div>
+    </div>
+    <div class="qt-head-actions">
+      <a class="qt-btn" href="{{ url_for('dept_testing.library', kind=kind ~ 's' if kind != 'requirement' else 'requirements', campaign='0' if shared else (campaign.id if campaign else '')) }}">返回资产库</a>
+    </div>
+  </div>
+
+  <form method="post" class="qt-card" action="{{ url_for('dept_testing.library_item_update', kind=kind, item_id=item.id) }}">
+    <input type="hidden" name="next" value="{{ url_for('dept_testing.library', kind=kind ~ 's' if kind != 'requirement' else 'requirements', campaign='0' if shared else (campaign.id if campaign else '')) }}">
+    <div class="qt-edit-grid">
+      <div class="qt-field full">
+        <label>编号</label>
+        <div class="qt-edit-code">{{ item.code or '-' }}</div>
+      </div>
+
+      {% if kind == 'requirement' %}
+      <div class="qt-field span2">
+        <label>需求标题<b>*</b></label>
+        <input class="qt-input" name="title" required maxlength="200" value="{{ item.title or '' }}">
+      </div>
+      <div class="qt-field">
+        <label>优先级<b>*</b></label>
+        <select class="qt-select" name="priority" required>
+          {% for x in req_priorities %}<option value="{{ x }}" {{ 'selected' if item.priority == x }}>{{ x }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="qt-field">
+        <label>需求类别<b>*</b></label>
+        <select class="qt-select" name="source" required>
+          <option value="">请选择</option>
+          {% for x in req_sources %}<option value="{{ x }}" {{ 'selected' if item.source == x }}>{{ x }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="qt-field">
+        <label>需求类型<b>*</b></label>
+        <select class="qt-select" name="req_type" required>
+          <option value="">请选择</option>
+          {% for x in req_types %}<option value="{{ x }}" {{ 'selected' if item.req_type == x }}>{{ x }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="qt-field">
+        <label>体制类型<b>*</b></label>
+        <select class="qt-select" name="system_type" required>
+          <option value="">请选择</option>
+          {% for x in req_system_types %}<option value="{{ x }}" {{ 'selected' if item.system_type == x }}>{{ x }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="qt-field">
+        <label>所属模块<b>*</b></label>
+        <select class="qt-select" name="module" required>
+          <option value="">请选择</option>
+          {% for x in req_modules %}<option value="{{ x }}" {{ 'selected' if item.module == x }}>{{ x }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="qt-field">
+        <label>研发负责人</label>
+        <input class="qt-input" name="developer" value="{{ item.developer or '' }}" placeholder="可选">
+      </div>
+      <div class="qt-field">
+        <label>测试负责人</label>
+        <input class="qt-input" name="tester" value="{{ item.tester or '' }}" placeholder="可选">
+      </div>
+      <div class="qt-field full">
+        <label>需求描述</label>
+        <textarea class="qt-input" name="description" placeholder="业务背景、范围、约束">{{ item.description or '' }}</textarea>
+      </div>
+      <div class="qt-field full">
+        <label>验收标准</label>
+        <textarea class="qt-input" name="acceptance" placeholder="可验证的验收条件">{{ item.acceptance or '' }}</textarea>
+      </div>
+
+      {% elif kind == 'point' %}
+      <div class="qt-field span2">
+        <label>测试点描述<b>*</b></label>
+        <input class="qt-input" name="title" required maxlength="300" value="{{ item.title or '' }}">
+      </div>
+      <div class="qt-field">
+        <label>所属需求</label>
+        <select class="qt-select" name="requirement_id">
+          <option value="0">不关联</option>
+          {% for r in reqs %}<option value="{{ r.id }}" {{ 'selected' if item.requirement_id == r.id }}>{{ r.code }} {{ r.title }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="qt-field">
+        <label>设计方法</label>
+        <select class="qt-select" name="design_method">
+          <option value="">请选择</option>
+          {% for x in design_methods %}<option value="{{ x }}" {{ 'selected' if item.design_method == x }}>{{ x }}</option>{% endfor %}
+          {% if item.design_method and item.design_method not in design_methods %}<option value="{{ item.design_method }}" selected>{{ item.design_method }}（历史值）</option>{% endif %}
+        </select>
+      </div>
+      <div class="qt-field full">
+        <label>预期结果</label>
+        <textarea class="qt-input" name="expected">{{ item.expected or '' }}</textarea>
+      </div>
+
+      {% else %}
+      <div class="qt-field span2">
+        <label>用例标题<b>*</b></label>
+        <input class="qt-input" name="title" required maxlength="300" value="{{ item.title or '' }}">
+      </div>
+      <div class="qt-field">
+        <label>第三方用例编号</label>
+        <input class="qt-input" name="ref_code" value="{{ item.ref_code or '' }}" placeholder="外部系统编号，可选">
+      </div>
+      <div class="qt-field">
+        <label>关联需求</label>
+        <select class="qt-select" name="requirement_id" id="qtCaseReq" onchange="qtFilterPoints()">
+          <option value="0">不关联</option>
+          {% for r in reqs %}<option value="{{ r.id }}" {{ 'selected' if item.requirement_id == r.id }}>{{ r.code }} {{ r.title }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="qt-field">
+        <label>关联测试点</label>
+        <select class="qt-select" name="point_id" id="qtCasePoint">
+          <option value="0" data-req="0">不关联</option>
+          {% for p in points %}<option value="{{ p.id }}" data-req="{{ p.requirement_id or 0 }}" {{ 'selected' if item.point_id == p.id }}>{{ p.code }} {{ p.title }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="qt-field">
+        <label>优先级<b>*</b></label>
+        <select class="qt-select" name="priority" required>
+          {% for x in req_priorities %}<option value="{{ x }}" {{ 'selected' if item.priority == x }}>{{ x }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="qt-field">
+        <label>用例类型<b>*</b></label>
+        <select class="qt-select" name="case_type" required>
+          <option value="">请选择</option>
+          {% for x in case_types %}<option value="{{ x }}" {{ 'selected' if item.case_type == x }}>{{ x }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="qt-field">
+        <label>测试环境<b>*</b></label>
+        <select class="qt-select" name="test_env" required>
+          <option value="">请选择</option>
+          {% for x in test_envs %}<option value="{{ x }}" {{ 'selected' if item.test_env == x }}>{{ x }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="qt-field full">
+        <label>前置条件</label>
+        <textarea class="qt-input" name="precondition">{{ item.precondition or '' }}</textarea>
+      </div>
+      <div class="qt-field full">
+        <label>测试步骤</label>
+        <textarea class="qt-input" name="steps" style="min-height:120px">{{ item.steps or '' }}</textarea>
+      </div>
+      <div class="qt-field full">
+        <label>预期结果</label>
+        <textarea class="qt-input" name="expected">{{ item.expected or '' }}</textarea>
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="qt-toolbar" style="margin-top:14px">
+      <button class="qt-btn qt-btn-primary" type="submit">保存</button>
+      <a class="qt-btn" href="{{ url_for('dept_testing.library', kind=kind ~ 's' if kind != 'requirement' else 'requirements', campaign='0' if shared else (campaign.id if campaign else '')) }}">取消</a>
+    </div>
+  </form>
+</div>
+<script>
+function qtFilterPoints(){
+  var req = document.getElementById('qtCaseReq');
+  var point = document.getElementById('qtCasePoint');
+  if(!req || !point) return;
+  var rid = req.value;
+  Array.prototype.forEach.call(point.options, function(opt){
+    if(opt.value === '0'){ opt.hidden = false; return; }
+    opt.hidden = !!(rid && rid !== '0' && opt.getAttribute('data-req') !== rid);
+  });
+  if(point.selectedOptions.length && point.selectedOptions[0].hidden){ point.value = '0'; }
+}
+document.addEventListener('DOMContentLoaded', qtFilterPoints);
+</script>
+{% endblock %}
