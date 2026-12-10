@@ -4,7 +4,8 @@ import sqlite3
 from datetime import datetime, date, timedelta
 import os, json, time, random, io, re as _re
 from plugin_system import log_operation, get_plugin_db
-from version_chain import (demand_version_map, demands_of_version, reconcile_version_status, version_snapshot)
+from version_chain import (demand_version_map, demands_of_version, reconcile_version_status, version_snapshot,
+                          _task_demand_no)
 
 blueprint = make_blueprint('wbs', __name__)
 
@@ -89,6 +90,21 @@ def _wbs_project_approved(db, pid):
     if st != '已通过':
         return False, '项目《%s》当前审批状态为「%s」，任务不可编辑' % (p['name'], st or '未提交')
     return True, ''
+
+
+_WBS_GROUP_PREFIX_RE = _re.compile(r'【([^】]{1,20})】|\[([^\]]{1,20})\]')
+
+
+def _wbs_group_tag(name, given=''):
+    """v17.8.27.0：组标签。组织里没有独立“组”实体，组由项目名【物理层】这类前缀表达。
+    仅用于展示与筛选，不参与权限、审批、统计口径。"""
+    given = (given or '').strip()
+    if given:
+        return given[:20]
+    m = _WBS_GROUP_PREFIX_RE.search(name or '')
+    if m:
+        return ((m.group(1) or m.group(2) or '').strip())[:20]
+    return ''
 
 
 def _fmt_date(v):
@@ -469,11 +485,14 @@ def version_delivery():
     all_versions = _version_options()
     rows = db.execute('''SELECT t.*, p.name AS project_name,
                                 p.version_no AS project_version_no,
-                                p.version_product AS project_version_product
+                                p.version_product AS project_version_product,
+                                COALESCE(p.group_tag,'') AS project_group_tag
                          FROM wbs_tasks t
                          LEFT JOIN wbs_projects p ON p.id = t.project_id
                          ORDER BY t.project_id, t.sort_order, t.id''').fetchall()
     dmap = demand_version_map([(dict(r).get('demand_no') or '') for r in rows])
+    row_dicts = {x['id']: dict(x) for x in rows}
+    group_filter = (request.args.get('group') or '').strip()
     tasks = []
     for r in rows:
         d = dict(r)
@@ -490,7 +509,19 @@ def version_delivery():
         d['version_mode'] = (d.get('version_mode') or 'demand').strip()
         d['version_inherited'] = (d['version_mode'] == 'demand' and bool(d.get('demand_no')))
         d['group_key'] = '%s|%s' % (eff_product, eff_no)
+        # v17.8.27.0：组标签只来自“项目名”所在的一组，不单独建组实体。
+        d['group_tag'] = (d.get('project_group_tag') or '').strip()
+        d['group_disp'] = d['group_tag'] or '未标组'
+        d['demand_eff'] = _task_demand_no(d, row_dicts) or (d.get('demand_no') or '')
         tasks.append(d)
+    # 组筛选（只影响列表与矩阵，不影响转测门禁口径）
+    version_tasks = list(tasks)
+    all_group_opts = sorted({t['group_tag'] for t in tasks if t['group_tag']})
+    has_untagged = any(not t['group_tag'] for t in tasks)
+    if group_filter == '__none__':
+        tasks = [t for t in tasks if not t['group_tag']]
+    elif group_filter:
+        tasks = [t for t in tasks if t['group_tag'] == group_filter]
     grouped = {}
     for t in tasks:
         grouped.setdefault(t['group_key'], []).append(t)
@@ -518,6 +549,48 @@ def version_delivery():
             'smoke': sum(1 for x in items if x.get('task_type') == '冒烟'),
             'transfer': sum(1 for x in items if x.get('task_type') == '转测准备'),
         }
+    # v17.8.27.0：需求×组 覆盖矩阵（只读）。行=本版本需求，列=有任务的专业组。
+    # 无“声明参与组”概念，系统不知道“应该有几个组”，所以单组覆盖只做浅橙提示，不拦转测。
+    matrix = None
+    matrix_untasked = 0
+    if ver:
+        try:
+            dem_rows = demands_of_version(ver, product)
+        except Exception:
+            dem_rows = []
+        dem_titles = {str(x.get('no') or ''): (x.get('title') or '') for x in dem_rows}
+        cell_map = {}
+        for t in version_tasks:
+            dno = t.get('demand_eff') or ''
+            if not dno:
+                continue
+            gname = t['group_disp']
+            cell = cell_map.setdefault(dno, {}).setdefault(gname, {'total': 0, 'done': 0})
+            cell['total'] += 1
+            if t.get('status') == '已完成' or (t.get('progress') or 0) >= 100:
+                cell['done'] += 1
+        m_groups = sorted({g for cells in cell_map.values() for g in cells})
+        # 组筛选只收敛展示列；“单组覆盖”仍按全量判断，避免筛完以后所有行都被误标成单组。
+        if group_filter:
+            m_groups = [g for g in m_groups if g == (group_filter if group_filter != '__none__' else '未标组')]
+        m_rows = []
+        for dno in sorted(cell_map.keys(), key=lambda x: (len(x), x)):
+            cells = cell_map[dno]
+            total = sum(c['total'] for c in cells.values())
+            done = sum(c['done'] for c in cells.values())
+            m_rows.append({
+                'demand_no': dno,
+                'title': dem_titles.get(dno, '') or '（需求标题未取到）',
+                'cells': cells,
+                'groups': len(cells),
+                'total': total, 'done': done,
+                'pct': int(done * 100 / total) if total else 0,
+                # 全部项目都还没标组时，单列“未标组”不代表覆盖面窄，不标橙，避免误报。
+                'single': (len(cells) == 1 and '未标组' not in cells),
+            })
+        matrix_untasked = len([d for d in dem_titles if d not in cell_map])
+        matrix = {'rows': m_rows, 'groups': m_groups,
+                  'single_count': sum(1 for x in m_rows if x['single'])}
     chain = None
     version_status = ''
     if ver:
@@ -536,7 +609,10 @@ def version_delivery():
                            tasks=page_tasks, grouped=page_grouped, stats=stats,
                            page=page, pages=pages, total_versions=total_versions,
                            total_tasks=total_tasks, page_size=page_size,
-                           chain=chain, version_status=version_status)
+                           chain=chain, version_status=version_status,
+                           group_options=all_group_opts, current_group=group_filter,
+                           has_untagged=has_untagged, matrix=matrix,
+                           matrix_untasked=matrix_untasked)
 
 
 @blueprint.route('/wbs/version-transfer', methods=['POST'])
@@ -579,10 +655,18 @@ def wbs_projects():
             return (0,)
     rows = sorted(rows, key=lambda r: ((r['version_product'] or r['product_code'] or '~').lower(),
                                        tuple(-x for x in _ver_key(r['version_no']))))
-    rows = [dict(r, task_count=count_map.get(r['id'], 0),
+    group_filter = (request.args.get('group') or '').strip()
+    group_options = sorted({(r['group_tag'] or _wbs_group_tag(r['name'], '')) for r in rows
+                            if (r['group_tag'] or _wbs_group_tag(r['name'], ''))})
+    rows = [dict(r, group_tag=(r['group_tag'] or _wbs_group_tag(r['name'], '')),
+                 task_count=count_map.get(r['id'], 0),
                  leaf_count=prog.get(r['id'], [0, 0])[0], done_count=prog.get(r['id'], [0, 0])[1],
                  product_disp=(r['version_product'] or r['product_code'] or ''),
                  owner_disp=_resolve_display(r['owner']), participants_disp=_resolve_display(r['participants'])) for r in rows]
+    if group_filter == '__none__':
+        rows = [r for r in rows if not r['group_tag']]
+    elif group_filter:
+        rows = [r for r in rows if r['group_tag'] == group_filter]
     # 预警统计
     today = date.today().isoformat()
     soon3 = (date.today() + timedelta(days=3)).isoformat()
@@ -597,7 +681,8 @@ def wbs_projects():
                       + _leaf, (today, soon3)).fetchone()[0]
     due7 = db.execute("SELECT COUNT(*) FROM wbs_tasks t WHERE t.plan_end>? AND t.plan_end<=? AND t.status NOT IN ('已完成','已取消') AND t.approval_status='已通过'"
                       + _leaf, (soon3, soon7)).fetchone()[0]
-    return render_template('wbs_projects.html', rows=rows, overdue=overdue, due3=due3, due7=due7, today=today)
+    return render_template('wbs_projects.html', rows=rows, overdue=overdue, due3=due3, due7=due7,
+                           today=today, group_options=group_options, current_group=group_filter)
 
 
 @blueprint.route('/wbs/alerts')
@@ -658,11 +743,13 @@ def wbs_project_add():
                     return redirect(url_for('wbs.wbs_projects'))
         owner = ','.join(request.form.getlist('owner'))
         participants = ','.join(request.form.getlist('participants'))
-        db.execute('''INSERT INTO wbs_projects (name, description, owner, participants, start_date, end_date, status, approver, approval_status, version_no, version_product, created_at, updated_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
-            (request.form.get('name',''), request.form.get('description',''), owner, participants,
+        pname = (request.form.get('name','') or '').strip()
+        group_tag = _wbs_group_tag(pname, request.form.get('group_tag',''))
+        db.execute('''INSERT INTO wbs_projects (name, description, owner, participants, start_date, end_date, status, approver, approval_status, version_no, version_product, group_tag, created_at, updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+            (pname, request.form.get('description',''), owner, participants,
              request.form.get('start_date',''), request.form.get('end_date',''),
-             request.form.get('status','进行中'), approver, approval_status, '', '', now, now))
+             request.form.get('status','进行中'), approver, approval_status, '', '', group_tag, now, now))
         pid = db.execute('SELECT last_insert_rowid()').fetchone()[0]
         db.commit()
         log_operation('WBS', '新建项目', request.form.get('name',''), session.get('username','admin'))
@@ -714,10 +801,11 @@ def wbs_project_edit(pid):
             # v12.5.11：人员名单变更仅管理员，防止成员自行拉人造成权限扩散
             owner = p['owner'] or ''
             participants = p['participants'] or ''
+        group_tag = _wbs_group_tag(name, request.form.get('group_tag',''))
         db.execute('''UPDATE wbs_projects SET name=?, description=?, owner=?, participants=?,
-            start_date=?, end_date=?, updated_at=? WHERE id=?''',
+            start_date=?, end_date=?, group_tag=?, updated_at=? WHERE id=?''',
             (name, request.form.get('description',p['description']),
-             owner, participants, start_date, end_date, now, pid))
+             owner, participants, start_date, end_date, group_tag, now, pid))
         db.commit()
         return redirect(url_for('wbs.wbs_project_detail', pid=pid))
     owner_sel = [n.strip() for n in (p['owner'] or '').replace('，', ',').split(',') if n.strip()]

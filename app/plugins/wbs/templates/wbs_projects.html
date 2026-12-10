@@ -46,6 +46,7 @@
 .wbs-more-menu{position:absolute;right:0;top:32px;z-index:40;min-width:132px;padding:6px;background:#fff;border:1px solid #dfe6f1;border-radius:9px;box-shadow:0 10px 26px rgba(15,23,42,.14)}
 .wbs-more-danger{display:block;width:100%;padding:7px 10px;border:0;background:none;border-radius:6px;color:#b42318;font-size:13px;font-weight:600;text-align:left;cursor:pointer;white-space:nowrap}
 .wbs-more-danger:hover{background:#fef2f2}
+.wbs-tag-group{display:inline-block;padding:1px 8px;border-radius:10px;background:#eef2ff;color:#3730a3;font-size:12px;border:1px solid #dbe2f5;white-space:nowrap}
 </style>
 <script>
 document.addEventListener('click', function (e) {
@@ -65,6 +66,16 @@ document.addEventListener('click', function (e) {
     {% if current_role in ('admin','platform_admin') %}
     <a class="wbs-btn" href="{{ url_for('wbs.wbs_recycle') }}">🗑 回收站</a>
     {% endif %}
+    <form method="get" style="display:flex;gap:6px;align-items:center;">
+        <select name="group" onchange="this.form.submit()" title="按组筛选（组标签来自项目名【】前缀，仅用于展示与筛选）"
+                style="height:32px;padding:0 8px;border:1px solid #ccd2e0;border-radius:6px;background:#fff;font-size:13px;color:#33415c;min-width:120px;">
+            <option value="">全部组</option>
+            {% for g in group_options %}
+            <option value="{{ g }}" {{ 'selected' if current_group==g }}>{{ g }}</option>
+            {% endfor %}
+            <option value="__none__" {{ 'selected' if current_group=='__none__' }}>未标组</option>
+        </select>
+    </form>
     {% if overdue > 0 or due3 > 0 or due7 > 0 %}
     <a class="wbs-btn wbs-btn-warn" href="{{ url_for('wbs.wbs_alerts') }}" title="统计口径：仅审批通过的具体任务，不含阶段节点、未审批/已驳回任务">
         ⚠️ 到期预警
@@ -76,10 +87,16 @@ document.addEventListener('click', function (e) {
     <span style="margin-left:auto;color:#6b7280;font-size:12px;">共 {{ rows|length }} 个项目</span>
 </div>
 
+{% if not group_options %}
+<div style="margin:0 0 10px;padding:8px 11px;background:#f8fafc;border:1px dashed #dbe3ee;border-radius:7px;font-size:12px;color:#64748b;">
+  当前项目都还没有组标签。把项目名写成「【物理层】工作计划」这种前缀，或在编辑项目时填「组标签」，这里就能按组筛选，版本交付页也会按组展开覆盖矩阵。组标签只用于展示和筛选，不影响权限与审批。
+</div>
+{% endif %}
 <table class="wbs-list">
     <thead>
         <tr>
             <th>项目名称</th>
+            <th>组</th>
             <th>产品</th>
             <th>负责人</th>
             <th>时间范围</th>
@@ -94,7 +111,7 @@ document.addEventListener('click', function (e) {
     {% for r in rows %}
         {% set prod = r.product_disp or '未关联产品' %}
         {% if prod != ns.last %}
-        <tr class="wbs-group"><td colspan="8">{{ prod }}</td></tr>
+        <tr class="wbs-group"><td colspan="9">{{ prod }}</td></tr>
         {% set ns.last = prod %}
         {% endif %}
         <tr class="wbs-row{% if r.approval_status == '待审批' %} is-pending{% elif r.approval_status == '已驳回' %} is-rejected{% endif %}">
@@ -103,7 +120,7 @@ document.addEventListener('click', function (e) {
                 {% if r.approval_status == '待审批' %}<span class="wbs-flag pending">待审批</span>
                 {% elif r.approval_status == '已驳回' %}<span class="wbs-flag rejected">已驳回</span>{% endif %}
             </td>
-            <td><span class="wbs-ver">{{ r.version_no or '—' }}</span></td>
+            <td>{% if r.group_tag %}<span class="wbs-tag-group">{{ r.group_tag }}</span>{% else %}<span style="color:#9aa4b2">—</span>{% endif %}</td>
             <td>{{ r.owner_disp or '' }}</td>
             <td class="wbs-dates">{{ r.start_date or '' }} ~ {{ r.end_date or '' }}</td>
             <td>
@@ -141,7 +158,7 @@ document.addEventListener('click', function (e) {
             </td>
         </tr>
     {% else %}
-        <tr><td colspan="8" style="padding:30px;text-align:center;color:#5d6d84;">暂无项目，点击「新建项目」开始</td></tr>
+        <tr><td colspan="9" style="padding:30px;text-align:center;color:#5d6d84;">暂无项目，点击「新建项目」开始</td></tr>
     {% endfor %}
     </tbody>
 </table>

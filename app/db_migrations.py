@@ -178,6 +178,7 @@ MIGRATIONS = [
     (16, 'v17.1.4: 修正自动任务 WBS 编号并回填需求单号', None),
     (17, 'v17.8.6: WBS 项目默认版本与任务继承', None),
     (18, 'v17.8.7: WBS 任务级版本与版本全链路', None),
+    (19, 'v17.8.27: WBS 项目组标签（按【组名】前缀回填，仅展示/筛选）', None),
 ]
 
 
@@ -340,6 +341,19 @@ def run_migrations():
                 if len(versions) == 1:
                     db.execute('UPDATE wbs_projects SET version_no=?, version_product=? WHERE id=?',
                                (versions[0]['version_no'], versions[0]['version_product'], proj['id']))
+        elif ver == 19:
+            # v17.8.27.0：组标签。组织里没有独立“组”实体，组靠项目名【物理层】这类前缀表达。
+            # 这里只做展示/筛选用的轻量字段：从项目名前缀回填，不做权限、不做审批。
+            try:
+                db.execute("ALTER TABLE wbs_projects ADD COLUMN group_tag TEXT DEFAULT ''")
+            except sqlite3.OperationalError:
+                pass
+            import re as _re_g
+            for pj in db.execute("SELECT id, name FROM wbs_projects").fetchall():
+                nm = (pj['name'] or '')
+                m = _re_g.search(r'【([^】]{1,20})】', nm) or _re_g.search(r'\[([^\]]{1,20})\]', nm)
+                if m:
+                    db.execute("UPDATE wbs_projects SET group_tag=? WHERE id=?", (m.group(1).strip(), pj['id']))
         elif ver == 18:
             # v17.8.7：版本不再继承计划，改成任务级三选一：
             # demand=跟随来源需求 / explicit=任务指定 / none=不关联。

@@ -22,7 +22,9 @@
 .wvd-empty{padding:30px;text-align:center;color:#64748b;border:1px dashed #d8e0ec;border-radius:10px;background:#fbfcff}
 .wvd-pager{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:4px 0 14px;color:#64748b;font-size:12px}
 .wvd-pager .links{display:flex;gap:6px;align-items:center}
-.wvd-pager a,.wvd-pager span.cur{display:inline-flex;align-items:center;height:30px;padding:0 11px;border:1px solid #d0d7e5;border-radius:7px;background:#fff;color:#334155;text-decoration:none}
+.wvd-pager a,.wvd-progress-mini{height:4px;background:#eef2f7;border-radius:3px;margin-top:3px;overflow:hidden}
+.wvd-progress-mini span{display:block;height:100%;background:#2563eb}
+.wvd-pager span.cur{display:inline-flex;align-items:center;height:30px;padding:0 11px;border:1px solid #d0d7e5;border-radius:7px;background:#fff;color:#334155;text-decoration:none}
 .wvd-pager span.cur{background:#eef2ff;border-color:#c7d2fe;color:#3730a3}
 </style>
 <div class="wvd">
@@ -34,6 +36,13 @@
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <a class="wvd-btn" href="{{ url_for('wbs.wbs_projects') }}">← 返回项目列表</a>
       <form method="get" style="display:flex;gap:6px;align-items:center">
+        <select class="wvd-select" name="group" title="按组筛选（只影响本页列表与矩阵，不影响转测门禁）">
+          <option value="">全部组</option>
+          {% for g in group_options %}
+          <option value="{{ g }}" {{ 'selected' if current_group==g }}>{{ g }}</option>
+          {% endfor %}
+          {% if has_untagged %}<option value="__none__" {{ 'selected' if current_group=='__none__' }}>未标组</option>{% endif %}
+        </select>
         <select class="wvd-select" name="version">
           <option value="">全部版本</option>
           {% for v in versions %}
@@ -43,6 +52,11 @@
         <button class="wvd-btn" type="submit">筛选</button>
       </form>
     </div>
+  </div>
+
+  <div style="display:flex;gap:8px;align-items:flex-start;padding:10px 12px;margin-bottom:14px;border:1px solid #e2e8f0;background:#f8fafc;border-radius:9px;font-size:12px;color:#475569;line-height:1.7;">
+    <span style="flex:none;font-weight:600;color:#334155;">统计口径</span>
+    <span>这里只统计<b>关联到本版本</b>的任务（跟随需求或指定版本）。组内自研、预研、试验、能力提升等<b>未关联版本</b>的任务不计入本页，也不进转测门禁；要看各组实际人力投入，请回到组内的 WBS 项目。完成率按该版本内的任务数计算，同一需求跨组引用的任务会分别计数。</span>
   </div>
 
   {% if chain %}
@@ -107,13 +121,71 @@
   </div>
   {% endif %}
 
+  {% if matrix and matrix.rows %}
+  <div class="wvd-card">
+    <h2 style="justify-content:space-between;flex-wrap:wrap">
+      <span>🧩 需求 × 组 覆盖矩阵 <span style="font-size:12px;color:#64748b;font-weight:400;">（只读 · 仅本版本 {{ current_product or '' }} {{ current_version }}）</span></span>
+      <span class="wvd-kv" style="margin:0">
+        <span>需求 {{ matrix.rows|length }}</span>
+        <span>覆盖组 {{ matrix.groups|length }}</span>
+        <span style="background:#fff7ed;border-color:#fed7aa;color:#9a3412">单组覆盖 {{ matrix.single_count }}</span>
+        {% if matrix_untasked %}<span>本版本另有 {{ matrix_untasked }} 条需求未铺任务</span>{% endif %}
+      </span>
+    </h2>
+    <div style="font-size:12px;color:#64748b;margin:0 0 10px;">
+      行是一条需求，列是接了这条需求的专业组（项目组标签）。单元格为「已完成 / 本组任务数 · 完成率」。
+      <span style="display:inline-block;width:9px;height:9px;background:#fed7aa;border:1px solid #fdba74;border-radius:2px;vertical-align:middle;margin:0 3px 0 6px"></span>
+      浅橙 = 只有 1 个组接了该需求，系统<b>只提示</b>，不拦转测（因为没有“声明参与组”，系统无法判断应有几个组）。
+      {% if current_group %}<span style="color:#b45309">当前已按「{{ current_group if current_group!='__none__' else '未标组' }}」筛选，矩阵同步只显示该组。</span>{% endif %}
+    </div>
+    <div style="overflow-x:auto">
+    <table class="wvd-table" style="min-width:640px">
+      <thead>
+        <tr>
+          <th style="min-width:260px">需求</th>
+          <th style="width:80px">覆盖组数</th>
+          {% for g in matrix.groups %}<th style="text-align:center;white-space:nowrap">{{ g }}</th>{% endfor %}
+          <th style="width:130px">合计</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for m in matrix.rows %}
+        <tr>
+          <td>
+            <a href="{{ url_for('demand_order.detail_by_no', no=m.demand_no) }}" class="wvd-code" style="text-decoration:none">{{ m.demand_no }}</a>
+            <div style="color:#334155;margin-top:2px">{{ m.title }}</div>
+          </td>
+          <td>
+            <span class="wvd-tag {{ 'wait' if m.single else 'ok' }}">{{ m.groups }} 组</span>
+          </td>
+          {% for g in matrix.groups %}
+            {% set c = m.cells.get(g) %}
+            <td style="text-align:center;{% if c and m.single %}background:#fff7ed{% endif %}">
+              {% if c %}
+                <div style="font-weight:600;color:#0f172a">{{ c.done }} / {{ c.total }}</div>
+                <div style="font-size:11px;color:#64748b">{{ (c.done * 100 // c.total) if c.total else 0 }}%</div>
+              {% else %}<span style="color:#cbd5e1">—</span>{% endif %}
+            </td>
+          {% endfor %}
+          <td style="white-space:nowrap">
+            <div style="font-weight:600">{{ m.done }} / {{ m.total }} · {{ m.pct }}%</div>
+            <div class="wvd-progress-mini"><span style="width:{{ m.pct }}%"></span></div>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </div>
+  {% endif %}
+
   {% if total_versions %}
   <div class="wvd-pager">
     <div>共 {{ total_versions }} 个版本 / {{ total_tasks }} 条任务，每页 {{ page_size }} 个版本，当前第 {{ page }} / {{ pages }} 页</div>
     <div class="links">
-      {% if page > 1 %}<a href="{{ url_for('wbs.version_delivery', page=page-1) ~ ('&version=' ~ (current_key|urlencode) if current_key else '') }}">← 上一页</a>{% endif %}
+      {% if page > 1 %}<a href="{{ url_for('wbs.version_delivery', page=page-1) ~ ('&version=' ~ (current_key|urlencode) if current_key else '') ~ ('&group=' ~ (current_group|urlencode) if current_group else '') }}">← 上一页</a>{% endif %}
       <span class="cur">{{ page }} / {{ pages }}</span>
-      {% if page < pages %}<a href="{{ url_for('wbs.version_delivery', page=page+1) ~ ('&version=' ~ (current_key|urlencode) if current_key else '') }}">下一页 →</a>{% endif %}
+      {% if page < pages %}<a href="{{ url_for('wbs.version_delivery', page=page+1) ~ ('&version=' ~ (current_key|urlencode) if current_key else '') ~ ('&group=' ~ (current_group|urlencode) if current_group else '') }}">下一页 →</a>{% endif %}
     </div>
   </div>
   {% endif %}
@@ -143,7 +215,7 @@
           {% if t.deliverable %}<div style="color:#64748b;font-size:12px;margin-top:3px">{{ t.deliverable }}</div>{% endif %}
         </td>
         <td>{% if t.task_type %}<span class="wvd-tag">{{ t.task_type }}</span>{% else %}—{% endif %}</td>
-        <td>{{ t.project_name or '' }}</td>
+        <td>{{ t.project_name or '' }}{% if t.group_tag %}<div style="margin-top:3px"><span style="display:inline-block;padding:1px 7px;border-radius:9px;background:#eef2ff;color:#3730a3;font-size:11px;border:1px solid #dbe2f5">{{ t.group_tag }}</span></div>{% endif %}</td>
         <td>{{ t.owner_disp or t.owner or '' }}</td>
         <td><span class="wvd-tag {{ 'ok' if t.status=='已完成' else 'wait' }}">{{ t.status or '未开始' }}</span></td>
         <td>{{ t.progress or 0 }}%</td>
@@ -159,9 +231,9 @@
   {% if pages > 1 %}
   <div class="wvd-pager" style="justify-content:flex-end">
     <div class="links">
-      {% if page > 1 %}<a href="{{ url_for('wbs.version_delivery', page=page-1) ~ ('&version=' ~ (current_key|urlencode) if current_key else '') }}">← 上一页</a>{% endif %}
+      {% if page > 1 %}<a href="{{ url_for('wbs.version_delivery', page=page-1) ~ ('&version=' ~ (current_key|urlencode) if current_key else '') ~ ('&group=' ~ (current_group|urlencode) if current_group else '') }}">← 上一页</a>{% endif %}
       <span class="cur">{{ page }} / {{ pages }}</span>
-      {% if page < pages %}<a href="{{ url_for('wbs.version_delivery', page=page+1) ~ ('&version=' ~ (current_key|urlencode) if current_key else '') }}">下一页 →</a>{% endif %}
+      {% if page < pages %}<a href="{{ url_for('wbs.version_delivery', page=page+1) ~ ('&version=' ~ (current_key|urlencode) if current_key else '') ~ ('&group=' ~ (current_group|urlencode) if current_group else '') }}">下一页 →</a>{% endif %}
     </div>
   </div>
   {% endif %}
