@@ -214,7 +214,7 @@ footer{margin-top:22px;text-align:center;color:#94a3b8;font-size:11.5px}
     </section>
   </div>
 
-  <footer>V13 数据转换器 · 图形版 1.2 · 只在本机 127.0.0.1 运行，不上传任何文件</footer>
+  <footer>V13 数据转换器 · 图形版 1.3 · 只在本机 127.0.0.1 运行，不上传任何文件</footer>
 </div>
 
 <div id="modal" class="modal-mask">
@@ -256,24 +256,38 @@ async function doPreview(){
   try{
     const j=await api('/api/preview',payload());previewData=j.preview;lastPayload=JSON.stringify(payload());
     const c=previewData.source_counts||{},roots=previewData.attachment_roots||[],refCount=previewData.attachment_ref_count||0;
-    $('panel').classList.add('show');$('panelTitle').textContent='只读检查通过';
-    $('panelBadge').className='badge ok';$('panelBadge').textContent='可以转换';
+    const stats=previewData.attachment_preview||{},missing=Number(stats.missing||0),ambiguous=Number(stats.ambiguous||0),found=Number(stats.found||0),external=Number(stats.external||0);
+    $('panel').classList.add('show');
     $('summary').innerHTML=metric('用户账号',c.users,'人')+metric('WBS 项目',c.wbs_projects,'个')+metric('WBS 任务',c.wbs_tasks,'条')+metric('源库完整性',previewData.source_integrity_check||'-','');
     $('details').innerHTML=
       '<div class="detail-row"><span class="k">自动找到旧库</span><span class="v">'+esc(previewData.source_db)+'</span></div>'+
       '<div class="detail-row"><span class="k">自动找附件</span><span class="v">'+pathList(roots)+(refCount?'（旧库 '+refCount+' 个附件引用）':'（旧库没有附件引用）')+'</span></div>'+
+      '<div class="detail-row"><span class="k">附件核对</span><span class="v">'+(refCount?'找到 '+found+' 个 / 引用 '+refCount+' 个'+(external?'（外链 '+external+' 个）':'')+(missing?'，<b style="color:#b45309">缺 '+missing+' 个</b>':''):'无附件引用')+'</span></div>'+
       '<div class="detail-row"><span class="k">新版 app</span><span class="v">'+esc(previewData.target_app)+(previewData.target_version?'（v'+esc(previewData.target_version)+'）':'')+'</span></div>'+
       '<div class="detail-row"><span class="k">将写入</span><span class="v">'+esc(previewData.target_db)+'<br>'+esc(previewData.target_attachments)+'</span></div>';
     $('warnings').style.display='none';$('warnings').innerHTML='';$('panelError').style.display='none';$('progress').classList.remove('show');$('resultActions').style.display='none';
-    const blocked=refCount>0&&roots.length===0&&!$('allow_missing').checked;
-    $('convertBtn').disabled=blocked;
-    if(blocked){
-      $('panelBadge').className='badge warn';$('panelBadge').textContent='需要补附件';$('actionNote').textContent='旧库有附件引用，但没找到旧附件目录';
+    const noRoots=refCount>0&&roots.length===0;
+    let blocked=false;
+    if(ambiguous>0){
+      blocked=true;$('panelTitle').textContent='检查未通过：附件重名';$('panelBadge').className='badge err';$('panelBadge').textContent='需先处理';
+      $('convertBtn').disabled=true;$('actionNote').textContent='同附件名在多个目录内容不同，工具拒绝猜测';
+      $('warnings').style.display='block';$('warnings').innerHTML='<b>附件重名：</b>有 '+ambiguous+' 个引用对应多个不同文件，请整理旧附件目录后再检查。';
+    }else if(noRoots&&!$('allow_missing').checked){
+      blocked=true;$('panelTitle').textContent='检查未通过：没找到附件';$('panelBadge').className='badge warn';$('panelBadge').textContent='需要补附件';
+      $('convertBtn').disabled=true;$('actionNote').textContent='旧库有附件引用，但没找到旧附件目录';
       $('warnings').style.display='block';$('warnings').innerHTML='<b>提示：</b>旧库里有 '+refCount+' 个附件引用，但旧版大目录里没找到 uploads。请确认旧包完整；如果旧附件本来就有坏链，勾选“附件缺失时继续转换”后再检查。';
-    }else if(refCount>0&&roots.length===0){
-      $('panelBadge').className='badge warn';$('panelBadge').textContent='将跳过附件';$('actionNote').textContent='已允许缺失，继续转换';
-      $('warnings').style.display='block';$('warnings').innerHTML='<b>注意：</b>旧库里有 '+refCount+' 个附件引用，但没找到附件目录；你已勾选允许缺失，转换会继续，但附件不会复制，报告会列出缺失清单。';
-    }else{$('actionNote').textContent='检查通过，可以转换并搬移'}
+    }else if(missing>0&&!$('allow_missing').checked){
+      blocked=true;$('panelTitle').textContent='检查完成：附件缺失 '+missing+' 个';$('panelBadge').className='badge warn';$('panelBadge').textContent='缺 '+missing+' 个';
+      $('convertBtn').disabled=true;$('actionNote').textContent='补齐附件，或勾选“附件缺失时继续转换”';
+      const items=(stats.missing_items||[]).slice(0,8).map(x=>'任务 '+esc(x.task_id)+'：'+esc(x.path)).join('<br>');
+      $('warnings').style.display='block';$('warnings').innerHTML='<b>这些附件在旧版大目录里找不到：</b><br>'+items+((stats.missing_items||[]).length<missing?'<br>……还有 '+(missing-(stats.missing_items||[]).length)+' 个，完整清单见迁移报告':'')+'<br>如果旧系统本来就缺这些文件，勾选允许缺失后继续；否则把旧附件目录补齐再检查。';
+    }else if(missing>0){
+      $('panelTitle').textContent='检查完成：将跳过 '+missing+' 个附件';$('panelBadge').className='badge warn';$('panelBadge').textContent='将跳过 '+missing+' 个';$('convertBtn').disabled=false;$('actionNote').textContent='已允许缺失，继续转换';
+      const items=(stats.missing_items||[]).slice(0,8).map(x=>'任务 '+esc(x.task_id)+'：'+esc(x.path)).join('<br>');
+      $('warnings').style.display='block';$('warnings').innerHTML='<b>注意：</b>以下 '+missing+' 个附件不会复制，迁移报告会记录：<br>'+items;
+    }else{
+      $('panelTitle').textContent='只读检查通过';$('panelBadge').className='badge ok';$('panelBadge').textContent='可以转换';$('convertBtn').disabled=false;$('actionNote').textContent='检查通过，可以转换并搬移';
+    }
   }catch(e){
     $('panel').classList.add('show');$('panelTitle').textContent='检查未通过';$('panelBadge').className='badge err';$('panelBadge').textContent='需要处理';$('summary').innerHTML='';$('details').innerHTML='';$('warnings').style.display='none';$('panelError').style.display='block';$('panelError').textContent=e.message;$('convertBtn').disabled=true;
   }finally{$('previewBtn').disabled=false;$('previewBtn').textContent='只读检查'}

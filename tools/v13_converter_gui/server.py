@@ -10,11 +10,12 @@ import sys
 import threading
 import time
 import traceback
+import unicodedata
 import webbrowser
 from datetime import datetime
 from glob import glob
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import unquote, urlparse, parse_qs
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 CONVERTER = os.path.join(ROOT, 'converter', 'convert_v13_wbs_users.py')
@@ -185,25 +186,59 @@ def count_files(root):
     return total
 
 
+def _ref_basename(raw):
+    name = os.path.basename(unquote(str(raw or '')).replace('\\', '/'))
+    return unicodedata.normalize('NFC', name).casefold()
+
+
 def choose_attachment_roots(root, source_db, refs):
     candidates = candidate_upload_dirs(root, source_db)
-    if not candidates:
-        return [], []
-    ref_names = {os.path.basename(x.replace('\\', '/')) for x in refs if x}
-    assessed = []
+    ref_names = {_ref_basename(x) for x in refs if x}
+    # 旧附件不一定只放在 uploads 目录；再扫一遍 app/data，按文件名找命中目录。
+    if ref_names:
+        scan_roots = [os.path.join(root, 'app'), os.path.join(root, 'data')]
+        if os.path.basename(root).lower() == 'app':
+            scan_roots = [root]
+        skip_names = {'backups', 'backup', '.git', '__pycache__', 'node_modules', 'python'}
+        for scan in scan_roots:
+            if not os.path.isdir(scan):
+                continue
+            for dirpath, dirnames, files in os.walk(scan):
+                dirnames[:] = [d for d in dirnames if d.lower() not in skip_names]
+                names = {unicodedata.normalize('NFC', f).casefold() for f in files}
+                if ref_names & names:
+                    candidates.append(dirpath)
+    # 去重
+    unique = []
+    seen = set()
     for p in candidates:
+        key = os.path.normcase(os.path.realpath(p))
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(p)
+    if not unique:
+        return [], []
+    assessed = []
+    for p in unique:
         names = set()
         for _, _, files in os.walk(p):
             for f in files:
-                names.add(f)
+                names.add(unicodedata.normalize('NFC', f).casefold())
         hits = len(ref_names & names) if ref_names else 0
         assessed.append({'path': p, 'hits': hits, 'files': count_files(p)})
     assessed.sort(key=lambda x: (-x['hits'], x['path']))
     if refs:
         positive = [x for x in assessed if x['hits'] > 0]
         if positive:
-            # 附件可能分散在多个 uploads 目录，全部交给转换器做文件名索引。
-            return [x['path'] for x in positive], assessed
+            # 父目录已经覆盖子目录时，不再重复传入子目录。
+            keep = []
+            for x in sorted(positive, key=lambda y: (len(y['path']), y['path'])):
+                if any(os.path.normcase(x['path']).startswith(os.path.normcase(k) + os.sep) for k in keep):
+                    continue
+                keep.append(x['path'])
+            # 附件可能分散在多个目录，全部交给转换器做文件名索引。
+            return keep, assessed
         return [assessed[0]['path']], assessed
     return [assessed[0]['path']], assessed
 
@@ -343,6 +378,7 @@ def run_preview(ctx):
         'attachment_roots': ctx['attachment_roots'],
         'attachment_candidates': ctx['attachment_candidates'],
         'attachment_ref_count': ctx['attachment_ref_count'],
+        'attachment_preview': report.get('attachment_preview') or {},
     }
 
 
@@ -454,7 +490,7 @@ def open_folder(path):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = 'V13ConverterGUI/1.2'
+    server_version = 'V13ConverterGUI/1.3'
 
     def log_message(self, fmt, *args):
         pass

@@ -39,8 +39,9 @@ import sqlite3
 import sys
 import tempfile
 import time
+import unicodedata
 from datetime import datetime
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 # 允许从仓库根目录或 app 目录运行
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -91,14 +92,84 @@ def sha256_file(path):
 
 
 def normalize_path(raw):
-    raw = str(raw or '').strip().replace('\\', '/')
+    """把旧库里的附件路径统一成可比较的相对路径。"""
+    raw = unquote(str(raw or '')).replace('\\', '/').strip()
     while raw.startswith('./'):
         raw = raw[2:]
+    raw = unicodedata.normalize('NFC', raw)
     if raw.startswith('uploads/'):
         raw = raw[len('uploads/'):]
     if raw.startswith('wbs_uploads/'):
         raw = 'wbs/' + raw[len('wbs_uploads/'):]
     return raw
+
+
+def path_keys(raw):
+    """生成附件匹配用的键：兼容 URL 编码、大小写、uploads/ 与 wbs/ 前缀。"""
+    rel = normalize_path(raw)
+    keys = {rel.casefold(), os.path.basename(rel).casefold()}
+    if rel.startswith('uploads/'):
+        keys.add(rel[len('uploads/'):].casefold())
+    if rel.startswith('wbs/'):
+        keys.add(rel[4:].casefold())
+    if rel.startswith('wbs_uploads/'):
+        keys.add(('wbs/' + rel[len('wbs_uploads/'):]).casefold())
+    return {k for k in keys if k}
+
+
+def build_attachment_index(roots):
+    """给旧附件目录建索引，键包含相对路径和文件名。"""
+    index = {}
+    for root in roots:
+        if not os.path.isdir(root):
+            continue
+        for dirpath, _, filenames in os.walk(root):
+            for fname in filenames:
+                full = os.path.join(dirpath, fname)
+                rel = os.path.relpath(full, root).replace('\\', '/')
+                for key in {rel.casefold(), fname.casefold()}:
+                    index.setdefault(key, []).append(full)
+    return index
+
+
+def find_attachment_candidates(raw, index):
+    uniq = []
+    for key in path_keys(raw):
+        for full in index.get(key, []):
+            if full not in uniq:
+                uniq.append(full)
+    return uniq
+
+
+def attachment_preview(refs, roots):
+    """只读核对附件：返回引用数、找到数、缺失清单、歧义清单。"""
+    index = build_attachment_index(roots)
+    result = {
+        'total': len(refs), 'found': 0, 'external': 0, 'missing': 0,
+        'ambiguous': 0, 'missing_items': [], 'ambiguous_items': [],
+    }
+    for task_id, raw in refs:
+        if is_external(raw):
+            result['external'] += 1
+            continue
+        candidates = find_attachment_candidates(raw, index)
+        if not candidates:
+            result['missing'] += 1
+            if len(result['missing_items']) < 50:
+                result['missing_items'].append({'task_id': task_id, 'path': raw})
+            continue
+        if len(candidates) > 1:
+            try:
+                hashes = {sha256_file(x) for x in candidates}
+            except Exception:
+                hashes = set()
+            if len(hashes) > 1:
+                result['ambiguous'] += 1
+                if len(result['ambiguous_items']) < 20:
+                    result['ambiguous_items'].append({'task_id': task_id, 'path': raw})
+                continue
+        result['found'] += 1
+    return result
 
 
 def is_external(raw):
@@ -347,6 +418,16 @@ def collect_attachment_refs(tasks):
     return refs
 
 
+def attachment_refs_from_db(con):
+    refs = []
+    for row in con.execute("SELECT id, attachment_path FROM wbs_tasks WHERE COALESCE(attachment_path,'')<>'' ORDER BY id"):
+        for item in str(row['attachment_path'] or '').split(';'):
+            item = item.strip()
+            if item:
+                refs.append((row['id'], item))
+    return refs
+
+
 def copy_attachments(refs, source_db, roots, target_root, allow_missing, report):
     """把旧附件复制到 target_root/wbs，返回任务附件路径映射。"""
     if not refs:
@@ -362,15 +443,8 @@ def copy_attachments(refs, source_db, roots, target_root, allow_missing, report)
             return {}
         raise RuntimeError('未找到附件目录，请用 --attachments 指定旧包 app/plugins/wbs/uploads')
 
-    # 建索引：相对路径 + 文件名
-    index = {}
-    for root in roots:
-        for dirpath, _, filenames in os.walk(root):
-            for fname in filenames:
-                full = os.path.join(dirpath, fname)
-                rel = os.path.relpath(full, root).replace('\\', '/')
-                index.setdefault(rel, []).append(full)
-                index.setdefault(fname, []).append(full)
+    # 建索引：相对路径 + 文件名（兼容编码、大小写和前缀差异）
+    index = build_attachment_index(roots)
 
     os.makedirs(os.path.join(target_root, 'wbs'), exist_ok=True)
     mapping = {}
@@ -382,16 +456,8 @@ def copy_attachments(refs, source_db, roots, target_root, allow_missing, report)
             report['warnings'].append('任务 %s 的附件是外链，未复制：%s' % (task_id, raw))
             mapping.setdefault(task_id, []).append(raw)
             continue
-        rel = normalize_path(raw)
-        base = os.path.basename(rel)
-        candidates = []
-        # 精确相对路径优先
-        if rel in index:
-            candidates.extend(index[rel])
-        # 再去掉 wbs/ 前缀、按文件名找
-        if rel.startswith('wbs/'):
-            candidates.extend(index.get(rel[4:], []))
-        candidates.extend(index.get(base, []))
+        base = os.path.basename(normalize_path(raw))
+        candidates = find_attachment_candidates(raw, index)
         # 去重
         uniq = []
         for c in candidates:
@@ -409,13 +475,13 @@ def copy_attachments(refs, source_db, roots, target_root, allow_missing, report)
             if not same_hash:
                 raise RuntimeError('附件 %s 在多个目录存在且内容不同，拒绝猜测：%s' % (raw, uniq))
         src = uniq[0]
-        target_name = base
+        target_name = os.path.basename(src)
         target_path = os.path.join(target_root, 'wbs', target_name)
         if os.path.exists(target_path):
             if sha256_file(target_path) == sha256_file(src):
                 reused += 1
             else:
-                stem, ext = os.path.splitext(base)
+                stem, ext = os.path.splitext(target_name)
                 target_name = '%s_%s%s' % (stem, sha256_file(src)[:8], ext)
                 target_path = os.path.join(target_root, 'wbs', target_name)
                 shutil.copy2(src, target_path)
@@ -576,6 +642,8 @@ def main():
         'wbs_tasks': scalar(src, 'SELECT COUNT(*) FROM wbs_tasks'),
     }
     report['_attachment_roots'] = args.attachments or candidate_attachment_roots(source)
+    refs = attachment_refs_from_db(src)
+    report['attachment_preview'] = attachment_preview(refs, report['_attachment_roots'])
     if args.dry_run:
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return
