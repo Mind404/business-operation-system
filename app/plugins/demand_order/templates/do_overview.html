@@ -74,7 +74,7 @@
           <span class="dov-prod-code">{{ p.code or '—' }}</span>
           <div class="dov-prod-name">
             <h3 title="{{ p.name }}">{{ p.name }}</h3>
-            <p>{% if p.owner %}负责人 {{ p.owner }}{% else %}产品档案未设负责人{% endif %}</p>
+            <p>{% if p.owner %}负责人 {{ p.owner|disp }}{% else %}产品档案未设负责人{% endif %}</p>
           </div>
           <div class="dov-prod-total">
             <b>{{ p.total }}</b>
@@ -167,7 +167,7 @@
                   <span class="dov-matrix-code">{{ p.code or '—' }}</span>
                   <div style="min-width:0">
                     <div class="dov-matrix-name" title="{{ p.name }}">{{ p.name }}</div>
-                    <span class="dov-matrix-owner">{{ p.owner or '负责人未设置' }}</span>
+                    <span class="dov-matrix-owner">{{ p.owner|disp or '负责人未设置' }}</span>
                   </div>
                 </div>
               </td>
@@ -217,7 +217,7 @@
           <span class="dov-attn-no">{{ r.no or ('#' ~ r.id) }}</span>
           <span class="dov-attn-main">
             <span class="dov-attn-title">{{ r.title }}</span>
-            <span class="dov-attn-meta">{{ r._product_name }} · {{ r.status }}{% if r.expected_date %} · 期望 {{ r.expected_date }}{% endif %}{% if r.owner %} · {{ r.owner }}{% endif %}</span>
+            <span class="dov-attn-meta">{{ r._product_name }} · {{ r.status }}{% if r.expected_date %} · 期望 {{ r.expected_date }}{% endif %}{% if r.owner %} · {{ r.owner|disp }}{% endif %}</span>
             <span class="dov-attn-tags">
               {% for t in r._tags %}<span class="dov-tag {{ t.kind }}">{{ t.text }}</span>{% endfor %}
             </span>

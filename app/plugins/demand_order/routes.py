@@ -690,13 +690,13 @@ def _can_review(row):
     """当前需求确认人可以评审；系统管理员是显式超级权限，可代评审。
 
     业务上管理员默认不担任确认人；一旦管理员代评审，必须由路由写操作日志和时间线，
-    保留“谁在什么时间替谁做了决定”的痕迹。提出人/登记人仍不能以普通身份自审，
-    但系统管理员作为唯一超级管理员可以兜底，避免单管理员部署时流程卡死。
+    保留“谁在什么时间替谁做了决定”的痕迹。只有需求提出人不能自审；一人多岗下，
+    计划岗代他人登记后再作为确认人评审是正常业务，登记人不再被当作自审拦截。
     """
     me = _me()
     if _is_admin():
         return True
-    if _same_user(me, row['proposer']) or _same_user(me, row['created_by']):
+    if _same_user(me, row['proposer']):
         return False
     confirmer = (row['confirmer'] or row['owner'] or '').strip()
     if confirmer:
@@ -744,9 +744,10 @@ def _can_scheme_role(row):
     me = _me()
     if _same_user(me, row['scheme_owner']) or _in_people(me, row['scheme_participants']):
         return True
-    # 老数据没有方案责任人时，才由管理员/原编辑人兜底，避免历史工单无人可改。
+    # 老数据没有方案责任人时，只有管理员可兜底；普通用户不能因为“没有负责人”
+    # 被误判成方案角色，否则待评审阶段会出现“已锁定/不能修改”的错误提示。
     if not (row['scheme_owner'] or '').strip():
-        return _is_admin() or _can_edit(row)
+        return _is_admin()
     return False
 
 
@@ -2917,14 +2918,13 @@ def detail(order_id):
     confirmer_raw = (row['confirmer'] or '').strip()
     effective_confirmer = confirmer_raw or (row['owner'] or '').strip()
     reviewer_label = _display_name(effective_confirmer) or '未指定确认人'
-    self_review = bool(effective_confirmer) and (
-        _same_user(effective_confirmer, row['proposer']) or _same_user(effective_confirmer, row['created_by']))
+    self_review = bool(effective_confirmer) and _same_user(effective_confirmer, row['proposer'])
     admin_override_review = bool(_is_admin() and row['status'] == STATUS_NEW
                                  and effective_confirmer and not _same_user(_me(), effective_confirmer))
     review_blocked_reason = ''
     if row['status'] == STATUS_NEW and not can_review and self_review:
-        review_blocked_reason = ('未指定独立确认人，当前兜底确认人是提出人/登记人，不能自审'
-                                  if not confirmer_raw else '当前确认人与提出人/登记人相同，不能自审')
+        review_blocked_reason = ('当前确认人是需求提出人，不能评审自己的需求；请转交其他确认人'
+                                  if confirmer_raw else '未指定独立确认人，当前兜底确认人是需求提出人，不能自审')
     elif row['status'] == STATUS_NEW and not can_review and not effective_confirmer:
         review_blocked_reason = '未指定需求确认人，无法评审'
     transfer_users = [u for u in _users()
@@ -3086,8 +3086,8 @@ def review(order_id):
     _ensure_tables()
     row = _get(order_id)
     if not _can_review(row):
-        if _same_user(_me(), row['proposer']) or _same_user(_me(), row['created_by']):
-            flash('提出人/登记人不能评审自己的需求，请先转交给其他确认人', 'error')
+        if _same_user(_me(), row['proposer']):
+            flash('提出人不能评审自己的需求，请先转交给其他确认人', 'error')
         else:
             flash('只有当前需求确认人可以评审这张需求；如需更换确认人，请先转交', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id))

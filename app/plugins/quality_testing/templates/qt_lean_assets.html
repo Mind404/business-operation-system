@@ -34,7 +34,7 @@
             <td>{{ c.title }}<div class="qt-small qt-muted">{{ c.design_method or '' }}</div></td>
             <td>{{ c.product_code or '—' }} / {{ c.module or '—' }}</td>
             <td>{{ c.priority }}</td><td>{{ c.case_type or '—' }}</td><td>{{ c.test_env or '—' }}</td>
-            <td>{{ c.maintainer or '—' }}</td>
+            <td>{{ c.maintainer|disp or '—' }}</td>
             <td><span class="qt-tag {{ 't-green' if c.status == 'active' else 't-gray' }}">{{ '启用' if c.status == 'active' else '停用' }}</span></td>
             <td class="qt-right">
               <a class="qt-btn qt-btn-sm" href="?tab=baseline&edit={{ c.id }}#case-dialog">编辑</a>

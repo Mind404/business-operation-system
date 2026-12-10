@@ -24,7 +24,7 @@
 <h2>一、基本信息</h2>
 <table class="kv">
   <tr><td>产品 / 目标版本</td><td>{{ c.product_code or '-' }} / {{ c.target_version or '-' }}</td></tr>
-  <tr><td>负责人 / 登记人</td><td>{{ c.owner or '-' }} / {{ c.created_by or '-' }}</td></tr>
+  <tr><td>负责人 / 登记人</td><td>{{ c.owner|disp or '-' }} / {{ c.created_by|disp or '-' }}</td></tr>
   <tr><td>迭代数 / 已完成</td><td>{{ stats.rounds }} / {{ stats.done_rounds }}</td></tr>
   <tr><td>需求 / 用例</td><td>{{ stats.reqs }} / {{ stats.cases }}</td></tr>
   <tr><td>未关闭缺陷</td><td>{{ stats.open_defects }}</td></tr>

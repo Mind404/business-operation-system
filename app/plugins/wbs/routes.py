@@ -687,13 +687,16 @@ def wbs_projects():
 
 @blueprint.route('/wbs/alerts')
 def wbs_alerts():
-    """跨项目到期预警看板"""
+    """跨项目到期预警看板（支持“我的 / 全系统”切换）"""
     from datetime import date, timedelta
     db = get_db()
     today = date.today()
     today_s = today.isoformat()
     soon3 = (today + timedelta(days=3)).isoformat()
     soon7 = (today + timedelta(days=7)).isoformat()
+    scope = (request.args.get('scope') or 'global').strip()
+    if scope not in ('mine', 'global'):
+        scope = 'global'
     # 逾期（只统计任务级审批通过的任务，待审批/已驳回的不纳入预警）
     overdue = [_with_owner_disp(r) for r in db.execute('''SELECT t.*, p.name as project_name, p.id as project_id FROM wbs_tasks t
         JOIN wbs_projects p ON t.project_id=p.id
@@ -715,7 +718,17 @@ def wbs_alerts():
           AND NOT EXISTS (SELECT 1 FROM wbs_tasks c WHERE c.parent_id=t.id)
           AND t.approval_status='已通过'
         ORDER BY t.plan_end ASC''', (soon3, soon7)).fetchall()]
-    return render_template('wbs_alerts.html', overdue=overdue, due3=due3, due7=due7, today=today_s)
+    me = (session.get('username') or '').strip()
+    me_name = (session.get('user_name') or '').strip()
+    if scope == 'mine':
+        def _is_mine(t):
+            owners = [x.strip() for x in (t.get('owner') or '').split(',') if x.strip()]
+            return bool(owners) and (me in owners or me_name in owners)
+        overdue = [t for t in overdue if _is_mine(t)]
+        due3 = [t for t in due3 if _is_mine(t)]
+        due7 = [t for t in due7 if _is_mine(t)]
+    return render_template('wbs_alerts.html', overdue=overdue, due3=due3, due7=due7,
+                           today=today_s, scope=scope, me_name=me_name or me)
 
 
 @blueprint.route('/wbs/add', methods=['GET', 'POST'])
@@ -2064,9 +2077,16 @@ def wbs_task_inline(tid):
             version_extra = {'version_mode': 'explicit'}
     if field == 'progress':
         try:
-            value = max(0, min(100, int(value)))
-        except Exception:
-            value = 0
+            if isinstance(value, bool):
+                raise ValueError
+            num = float(value)
+            if num < 0 or num > 100:
+                raise ValueError
+            value = int(round(num))
+        except (TypeError, ValueError):
+            return jsonify({'ok': False, 'msg': '进度必须是 0–100 的整数，未保存'}), 400
+    if field == 'status' and value not in ('未开始', '进行中', '已完成', '阻塞', '已取消'):
+        return jsonify({'ok': False, 'msg': '任务状态不合法，未保存'}), 400
     if field in ('plan_start', 'plan_end'):
         value = _fmt_date(value)
         if value is None:

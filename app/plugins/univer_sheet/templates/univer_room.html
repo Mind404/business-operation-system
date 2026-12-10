@@ -73,7 +73,13 @@ console.log('[polyfill] toSorted supported:', typeof Array.prototype.toSorted);
   #uv-save:disabled { background: #6b7280; cursor: not-allowed; }
   #uv-hint { color: #6b7280; font-size: 11px; }
   /* Univer 容器占满剩余高度 */
-  #univer-container { position: fixed; top: 36px; left: 0; right: 0; bottom: 0; }
+  #univer-container { position: fixed; top: 36px; left: 0; right: 0; bottom: 0; background:#fff; }
+  #uv-loading-box { position:absolute; inset:0; z-index:99; background:#fff;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px;
+    color:#64748b; font-size:14px; }
+  #uv-loading-box .uv-spinner { width:26px; height:26px; border:3px solid #e5e7eb; border-top-color:#2563eb;
+    border-radius:50%; animation:uvspin .8s linear infinite; }
+  @keyframes uvspin { to { transform:rotate(360deg); } }
 </style>
 <style>@view-transition { navigation: none; }</style>
 </head>
@@ -86,9 +92,9 @@ console.log('[polyfill] toSorted supported:', typeof Array.prototype.toSorted);
   <a id="uv-export" href="{{ url_for('univer_sheet.export_room', rid=room.id, fmt='xlsx') }}"
      style="background:#059669;color:#fff;border:none;border-radius:5px;padding:4px 12px;font-size:12px;text-decoration:none;cursor:pointer;">⬇ 导出 Excel</a>
   <span id="uv-status">加载中…</span>
-  <span id="uv-hint">👤 {{ room.created_by }} 创建 · 全员可编辑 · 5 秒轮询同步</span>
+  <span id="uv-hint">👤 {{ room.created_by|disp }} 创建 · 全员可编辑 · 5 秒轮询同步</span>
 </div>
-<div id="univer-container"><div id="uv-loading-box" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#9ca3af;font-size:14px;gap:12px;">表格引擎加载中…</div></div>
+<div id="univer-container"><div id="uv-loading-box"><div class="uv-spinner"></div><div>正在加载表格引擎与数据…</div><div style="font-size:12px;color:#9ca3af">首次打开约 5–10 秒，请稍候</div></div></div>
 
 <script>
 /* v12.6.9 诊断：window.__uvDiag 实时记录加载状态 */

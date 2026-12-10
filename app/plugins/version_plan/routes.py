@@ -27,7 +27,7 @@ from demand_status import (CLOSE_SOURCE_LABELS, CLOSE_SOURCE_VERSION, DONE_STATU
                            PLAN_BUCKET_HINTS, PLAN_BUCKETS, PLAN_BUCKET_TAG, PLAN_EXCLUDED,
                            PLANNING_READY_STATUSES, PRE_PLAN_STATUSES, RISK_PLANNABLE_STATUSES,
                            STATUS_CLOSED, STATUS_HOLD, missing_plan_fields, plan_bucket_info)
-from version_chain import reconcile_version_status, version_snapshot
+from version_chain import reconcile_version_status, version_snapshot, wbs_summary
 
 blueprint = make_blueprint('version_plan', __name__)
 
@@ -346,6 +346,16 @@ def _owned_products():
     if _is_admin():
         return rows
     return [p for p in rows if (p.get('owner') or '').strip() in _me_aliases()]
+
+
+@blueprint.context_processor
+def _vp_template_context():
+    """版本模板统一判断能否新建/排期。非产品负责人只读，不再显示点了会被拒的按钮。"""
+    try:
+        can_manage = bool(_owned_products())
+    except Exception:
+        can_manage = False
+    return {'can_create_version': can_manage, 'can_manage_versions': can_manage}
 
 
 def _form(key, default=''):
@@ -1369,8 +1379,8 @@ def _is_product_owner(code):
 
 
 def _release_submitter_allowed(v):
-    """发布申请由测试侧发起：任务负责人、产品负责人、平台管理员都可以提交。"""
-    if _is_admin() or _can_manage_product(v.get('product_code') or ''):
+    """发布申请由测试侧发起：本版本测试任务负责人或平台管理员；产品负责人只审不交。"""
+    if _is_admin():
         return True
     try:
         con = get_plugin_db('quality_testing')
@@ -1497,6 +1507,12 @@ def _release_blockers(v):
         blockers.append('部门测试还没有已完成的批次')
     elif len(done_batches) < len(active_batches):
         blockers.append('还有 %d 个测试批次未完成' % (len(active_batches) - len(done_batches)))
+    # v17.8.28.3：版本级交付任务（客户验证包、发布材料）是发布前的实物，
+    # 不能出现“测试已完成、版本已发布，WBS 交付任务还剩一半”的自相矛盾状态。
+    wbs = wbs_summary([], no, product)
+    if wbs.get('version_total') and wbs.get('version_done') < wbs['version_total']:
+        blockers.append('版本交付任务还有 %d/%d 未完成；请先完成客户验证包与发布评审材料'
+                        % (wbs['version_total'] - wbs['version_done'], wbs['version_total']))
     # 发布说明在评审通过时由需求/缺陷勾选结果自动生成，提交评审前不要求提前填写。
     return blockers, demands, batches
 

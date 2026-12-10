@@ -585,6 +585,24 @@ def ensure():
                     % _T['qt_transfer_changes'])
     except Exception:
         pass
+    # v17.8.28.3：测试用例“已锁定”必须与需求工单的 test_plan_locked_at 同时成立。
+    # 演示/历史数据里存在“方案没评审、测试方案没锁定，用例却已 locked”的脏数据，
+    # 会让待评审工单提前显示锁定用例。这里只重置挂在具体需求上的脏状态，不动公共基础库（demand_no 为空）。
+    try:
+        dcon = get_plugin_db('demand_order')
+        rows = dcon.execute('SELECT no, test_plan_locked_at FROM demand_order_orders').fetchall()
+        locked_nos = {(r['no'] or '').strip() for r in rows
+                      if (r['test_plan_locked_at'] or '').strip()}
+        dirty = con.execute(
+            "SELECT DISTINCT demand_no FROM %s WHERE design_status='locked' "
+            "AND COALESCE(demand_no,'')<>''" % _T['qt_cases']).fetchall()
+        dirty_nos = [(r[0] or '').strip() for r in dirty if (r[0] or '').strip() not in locked_nos]
+        for no in dirty_nos:
+            con.execute("UPDATE %s SET design_status='draft', review_status='draft', "
+                        "final_reviewed_at=NULL WHERE demand_no=? AND design_status='locked'"
+                        % _T['qt_cases'], (no,))
+    except Exception:
+        pass
     con.commit()
     return _T
 

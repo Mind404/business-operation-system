@@ -8,11 +8,17 @@
     <p>需求状态只认需求工单；本页只做规划归属和规划处置。待过滤里的原因标签会告诉你该去评审、补方案、补资料还是补排期。</p>
   </div>
   <div class="vp-head-actions">
-    <a class="vp-btn vp-btn-primary" href="{{ url_for('version_plan.version_new', product=product) if product else url_for('version_plan.version_new') }}">＋ 去新建版本</a>
+    {% if can_create_version %}<a class="vp-btn vp-btn-primary" href="{{ url_for('version_plan.version_new', product=product) if product else url_for('version_plan.version_new') }}">＋ 去新建版本</a>{% endif %}
     <a class="vp-btn" href="{{ url_for('demand_order.index') }}">🧾 去需求工单</a>
     <a class="vp-btn" href="{{ url_for('version_plan.versions') }}">🗓️ 去版本与排期</a>
   </div>
 </div>
+
+{% if not can_create_version %}
+<div class="vp-note" style="margin-bottom:12px">
+  当前账号不是任何产品的负责人，需求池只显示你所负责产品的需求，因此这里可能为空；版本列表仍可只读查看。如需参与规划，请让平台管理员在产品档案里把负责人设为你。
+</div>
+{% endif %}
 
 {% set active = 'pool' %}
 {% include 'vp_nav.html' with context %}
@@ -37,7 +43,7 @@
   </div>
   <select class="vp-select" name="product" style="max-width:220px" onchange="this.form.submit()">
     <option value="">全部产品</option>
-    {% for p in products %}<option value="{{ p['code'] }}" {{ 'selected' if product == p['code'] }}>{{ p['name'] }}{% if p['owner'] %} · {{ p['owner'] }}{% endif %}</option>{% endfor %}
+    {% for p in products %}<option value="{{ p['code'] }}" {{ 'selected' if product == p['code'] }}>{{ p['name'] }}{% if p['owner']|disp %} · {{ p['owner']|disp }}{% endif %}</option>{% endfor %}
   </select>
   <input class="vp-input" name="q" value="{{ q }}" placeholder="搜索工单号、标题、客户或来源" style="max-width:280px">
   <button class="vp-btn vp-btn-primary" type="submit">筛选</button>
@@ -204,7 +210,7 @@
             <td>{{ d['priority'] or '—' }}</td>
             <td><span class="vp-tag t-done">已发布 / 归档</span></td>
             <td>{{ d['version_no'] or '版本异常' }}</td>
-            <td>{{ d['owner'] or '—' }}</td>
+            <td>{{ d['owner']|disp or '—' }}</td>
             <td>{{ d['status'] }}</td>
           </tr>
         {% endfor %}
@@ -241,7 +247,7 @@
       <div class="vp-kan-foot">
         <span class="vp-tag {{ PLAN_STATE_TAG.get(s, '') }}">{{ d.plan_reason or s }}</span>
         {% if d['version_no'] %}<span class="vp-tag t-plan">{{ d['version_no'] }}</span>{% endif %}
-        {% if d['owner'] %}<span class="vp-muted">{{ d['owner'] }}</span>{% endif %}
+        {% if d['owner'] %}<span class="vp-muted">{{ d['owner']|disp }}</span>{% endif %}
         {% if d['expected_date'] %}<span class="vp-muted">{{ d['expected_date'] }}</span>{% endif %}
         {% if d['missing'] %}<span class="vp-missing">缺 {{ d['missing']|join('、') }}</span>{% else %}<span class="vp-ok">资料齐</span>{% endif %}
       </div>

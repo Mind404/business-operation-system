@@ -156,7 +156,7 @@
     <div class="dq-table-wrap" style="margin-top:8px">
       <table class="dq-table dq-plan-table dq-plan-history-table">
         <thead><tr><th style="width:12%">工单</th><th>需求</th><th style="width:8%">产品</th><th style="width:10%">版本</th><th style="width:8%">负责人</th><th style="width:8%">状态</th></tr></thead>
-        <tbody>{% for r in plan_history_rows %}<tr><td><a class="dq-plan-link" href="{{ url_for('demand_order.detail', order_id=r['id'], return_to=request.full_path) }}" data-dq-return="1">{{ r['no'] }}</a></td><td>{{ r['title'] }}</td><td>{{ r['product_code'] or '—' }}</td><td>{{ r['version_no'] or '版本异常' }}</td><td>{{ r['owner'] or '—' }}</td><td>{{ r['status'] }}</td></tr>{% endfor %}</tbody>
+        <tbody>{% for r in plan_history_rows %}<tr><td><a class="dq-plan-link" href="{{ url_for('demand_order.detail', order_id=r['id'], return_to=request.full_path) }}" data-dq-return="1">{{ r['no'] }}</a></td><td>{{ r['title'] }}</td><td>{{ r['product_code'] or '—' }}</td><td>{{ r['version_no'] or '版本异常' }}</td><td>{{ r['owner']|disp or '—' }}</td><td>{{ r['status'] }}</td></tr>{% endfor %}</tbody>
       </table>
     </div>
   </details>
@@ -176,7 +176,7 @@
         <span>按优先级和预计需求时间排序，点击整行查看或处理</span>
       </div>
       <div class="dq-table-tools">
-        <span class="dq-table-note">点击整行进入详情 · 需求名称与当前卡点为视觉重点</span>
+        <span class="dq-table-note">点击整行进入详情 · 需求名称与响应状态为视觉重点</span>
       </div>
     </div>
     <div class="dq-table-wrap">
@@ -186,7 +186,7 @@
             <th style="width:38%" data-col="demand">需求（编号 / 名称 / 内容）</th>
             <th style="width:13%" data-col="source">来源 / 单位</th>
             <th style="width:12%" data-col="response">版本响应</th>
-            <th style="width:17%" data-col="node">当前卡点 / 责任人</th>
+            <th style="width:17%" data-col="node">响应状态 / 责任人</th>
             <th style="width:5%" data-col="adopted">采纳</th>
             <th style="width:5%" data-col="closed">闭环</th>
             <th style="width:10%" data-col="expected">预计时间</th>

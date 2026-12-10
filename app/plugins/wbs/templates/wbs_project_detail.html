@@ -272,7 +272,7 @@
             <td style="padding:7px 6px;border:1px solid #d0d7e5;">
                 {% if current_role in ('admin','platform_admin') %}
                 <span class="cell" data-field="collaborators" data-tid="{{ t.id }}">{{ t.collaborators or '' }}</span>
-                {% else %}{{ t.collaborators or '' }}{% endif %}
+                {% else %}{{ t.collaborators|disp or '' }}{% endif %}
             </td>
             <td style="padding:7px 6px;border:1px solid #d0d7e5;">
                 {% if current_role in ('admin','platform_admin') %}

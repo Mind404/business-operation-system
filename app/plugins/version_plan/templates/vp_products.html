@@ -50,7 +50,7 @@
         </tr>
         </form>
         {% else %}
-        <tr><td><b>{{ p['code'] }}</b></td><td>{{ p['name'] }}</td><td>{{ p['owner'] or '-' }}</td><td>{{ p['status'] }}</td><td>{{ p['description'] or '-' }}</td></tr>
+        <tr><td><b>{{ p['code'] }}</b></td><td>{{ p['name'] }}</td><td>{{ p['owner']|disp or '-' }}</td><td>{{ p['status'] }}</td><td>{{ p['description'] or '-' }}</td></tr>
         {% endif %}
       {% endfor %}
       </tbody>

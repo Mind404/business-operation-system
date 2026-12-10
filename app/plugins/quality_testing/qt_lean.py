@@ -147,7 +147,7 @@ def _bundle_context(rid):
 def _task_defects(cid):
     rows = D.q(
         'SELECT d.*, c.name AS campaign_name, c.target_version, rd.name AS round_name, '
-        'rd.version_no AS round_version, r.code AS req_code, r.title AS req_title, '
+        'rd.version_no AS round_version, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code, r.title AS req_title, '
         'p.code AS point_code, p.title AS point_title, cs.code AS case_code, cs.title AS case_title, '
         'e.result AS exec_result, e.remark AS exec_remark '
         'FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id '
@@ -454,7 +454,7 @@ def task_detail(cid):
                     'fix_count': D.scalar('SELECT COUNT(*) FROM %s WHERE round_id=?'
                                           % D.t('qt_round_fix_defects'), (x['id'],)),
                     'confirm': _status_of_transfer(_transfer(cid, x['id']))} for x in _rounds(cid)]
-    points = D.q('SELECT p.*, r.code AS req_code, r.title AS req_title FROM %s p '
+    points = D.q('SELECT p.*, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code, r.title AS req_title FROM %s p '
                  'LEFT JOIN %s r ON r.id=p.requirement_id WHERE p.deleted_at IS NULL '
                  'AND (p.campaign_id=? OR p.campaign_id=0) ORDER BY p.requirement_id, p.id'
                  % (D.t('qt_points'), D.t('qt_requirements')), (cid,))
@@ -984,7 +984,7 @@ def defects():
     status = (request.args.get('status') or '').strip()
     keyword = (request.args.get('q') or '').strip()
     sql = ('SELECT d.*, c.name AS campaign_name, c.target_version, rd.name AS round_name, '
-           'rd.version_no AS round_version, r.code AS req_code, r.title AS req_title, '
+           'rd.version_no AS round_version, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code, r.title AS req_title, '
            'p.code AS point_code, p.title AS point_title, '
            'cs.code AS case_code, cs.title AS case_title, e.result AS exec_result '
            'FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id '
@@ -1192,10 +1192,10 @@ def task_defect_edit(cid, bid):
         return redirect(url_for('quality_testing.task_detail', cid=cid, tab='defects', rid=d.get('round_id') or None))
     reqs = D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NULL ORDER BY code, id'
                % D.t('qt_requirements'), (cid,))
-    cases = D.q('SELECT cs.*, r.code AS req_code FROM %s cs LEFT JOIN %s r ON r.id=cs.requirement_id '
+    cases = D.q('SELECT cs.*, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code FROM %s cs LEFT JOIN %s r ON r.id=cs.requirement_id '
                 'WHERE cs.deleted_at IS NULL AND (cs.campaign_id=? OR cs.campaign_id=0) ORDER BY cs.id'
                 % (D.t('qt_cases'), D.t('qt_requirements')), (cid,))
-    points = D.q('SELECT p.*, r.code AS req_code FROM %s p LEFT JOIN %s r ON r.id=p.requirement_id '
+    points = D.q('SELECT p.*, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code FROM %s p LEFT JOIN %s r ON r.id=p.requirement_id '
                  'WHERE p.deleted_at IS NULL AND (p.campaign_id=? OR p.campaign_id=0) ORDER BY p.id'
                  % (D.t('qt_points'), D.t('qt_requirements')), (cid,))
     return render_template('qt_lean_defect_edit.html', **_ctx(

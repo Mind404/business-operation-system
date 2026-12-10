@@ -463,7 +463,7 @@
         <tbody>
         {% for item in reqs %}
           <tr>
-            <td class="qt-strong" style="white-space:nowrap">{{ item.req.code }}</td>
+            <td class="qt-strong" style="white-space:nowrap">{{ item.req.demand_no or item.req.code }}</td>
             <td>{{ item.req.title }}
               {% set src = scope_sources.get(item.req.id) %}
               {% if src %}<span class="qt-tag {{ 't-blue' if src=='new_feature' else ('t-gray' if src=='baseline' else ('t-red' if src=='defect' else 't-green')) }}" style="margin-left:5px">{{ {'new_feature':'新增需求','baseline':'基线','defect':'回归缺陷','manual':'继承/人工'}.get(src, src) }}</span>{% endif %}
@@ -497,7 +497,7 @@
       <form method="post" action="{{ url_for('quality_testing.scope_add_custom', cid=camp.id) }}" class="qt-field">
         <input type="hidden" name="round_id" value="{{ round.id if round else 0 }}">
         <label>新增定制用例（回写需求工单）</label>
-        <select class="qt-input" name="requirement_id">{% for x in reqs %}<option value="{{ x.req.id }}">{{ x.req.code }} · {{ x.req.title }}</option>{% endfor %}</select>
+        <select class="qt-input" name="requirement_id">{% for x in reqs %}<option value="{{ x.req.id }}">{{ x.req.demand_no or x.req.code }} · {{ x.req.title }}</option>{% endfor %}</select>
         <input class="qt-input" name="title" placeholder="用例标题 *">
         <div class="qt-inline" style="display:grid;grid-template-columns:1fr 1fr">
           <select class="qt-input" name="priority"><option>高</option><option selected>中</option><option>低</option></select>
@@ -546,8 +546,8 @@
         {% for x in reqs %}
           <tr class="qt-req-row">
             <td colspan="5">
-              <span class="code">{{ x.req.code }}</span><span class="title">{{ x.req.title }}</span>
-              <span class="meta">模块 {{ x.req.module or '—' }} · 研发 {{ x.req.developer or '—' }}</span>
+              <span class="code">{{ x.req.demand_no or x.req.code }}</span><span class="title">{{ x.req.title }}</span>
+              <span class="meta">模块 {{ x.req.module or '—' }} · 研发 {{ x.req.developer|disp or '—' }}</span>
               <span class="count">{{ x.cases|length }} 条用例</span>
             </td>
           </tr>
@@ -692,7 +692,7 @@
         <div class="qt-field"><label>发现版本</label><input class="qt-input" name="found_version" value="{{ round.version_no if round else version }}"></div>
         <div class="qt-field"><label>测试环境</label><input class="qt-input" name="environment" placeholder="如 内场 / 外场 / 客户现场"></div>
         <div class="qt-field"><label>缺陷号 / 禅道链接</label><input class="qt-input" name="bug_no" placeholder="BUG-001 或 http://zentao/..."></div>
-        <div class="qt-field wide"><label>关联需求</label><select class="qt-input" name="requirement_id"><option value="0">不关联</option>{% for x in reqs %}<option value="{{ x.req.id }}" {{ 'selected' if request.args.get('req_id')|string == x.req.id|string }}>{{ x.req.code }} · {{ x.req.title }}</option>{% endfor %}</select></div>
+        <div class="qt-field wide"><label>关联需求</label><select class="qt-input" name="requirement_id"><option value="0">不关联</option>{% for x in reqs %}<option value="{{ x.req.id }}" {{ 'selected' if request.args.get('req_id')|string == x.req.id|string }}>{{ x.req.demand_no or x.req.code }} · {{ x.req.title }}</option>{% endfor %}</select></div>
         <div class="qt-field wide"><label>关联用例</label><select class="qt-input" name="case_id"><option value="0">不关联</option>{% for c in case_options %}<option value="{{ c.id }}" {{ 'selected' if request.args.get('case_id')|string == c.id|string }}>{{ c.label }}</option>{% endfor %}</select></div>
         <div class="qt-field wide"><label>关联测试点</label><select class="qt-input" name="point_id"><option value="0">不关联</option>{% for p in points %}<option value="{{ p.id }}">{{ p.code or '' }} · {{ p.title }}</option>{% endfor %}</select></div>
         <div class="qt-field wide"><label>外部链接</label><input class="qt-input" name="zentao_url" placeholder="https://..."></div>
@@ -787,7 +787,7 @@
     {% endif %}
     {% if round and (round.status or '').strip() not in ('已完成','已归档','完成') %}
       {% if stats.notrun %}
-      <div class="qt-reason">还有 {{ stats.notrun }} 条用例未执行；完成本轮前必须全部执行。可先补执行，或说明阻塞原因。</div>
+      <div class="qt-reason">还有 {{ stats.notrun }} 条用例未执行；完成本轮前需全部执行。可先补执行，或在下方「遗留风险说明」中写明阻塞原因。</div>
       {% endif %}
       {% if is_test_owner %}
       <form method="post" action="{{ url_for('quality_testing.task_complete', cid=camp.id) }}" onsubmit="return confirm('完成后本轮冻结，未执行用例不能再补。确定？')">

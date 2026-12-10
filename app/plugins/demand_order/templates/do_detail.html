@@ -48,7 +48,10 @@
       </p>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-      {% if row['status'] == '待评审' %}<span class="do-btn ghost" style="cursor:default">等评审</span>{% endif %}
+      {% if row['status'] == '待评审' %}
+        {% if can_review %}<a class="do-btn primary" href="#review">去评审 →</a>
+        {% else %}<span class="do-btn ghost" style="cursor:default" title="{{ review_blocked_reason or '等待当前需求确认人评审' }}">待 {{ reviewer_label }} 评审</span>{% endif %}
+      {% endif %}
       {% if row['status'] != STATUS_CLOSED and can_close %}
       <button class="do-btn danger" type="button" onclick="document.getElementById('closeBox').style.display='block'">关闭工单</button>
       {% elif row['status'] != STATUS_CLOSED and row['version_no'] %}
@@ -105,8 +108,8 @@
     <div>优先级<b><span class="do-pill p-{{ row['priority'] }}">{{ row['priority'] }}</span></b></div>
     <div>提出人<b>{{ (row['proposer'] or row['created_by'])|disp or '—' }}</b></div>
     <div>需求确认人<b>{{ (row['confirmer'] or row['owner'])|disp or '—' }}</b></div>
-    <div>方案负责人<b>{% if row['scheme_owner'] %}{{ row['scheme_owner']|disp }}{% elif row['status'] == '待评审' %}待评审指定{% else %}{{ row['owner'] or '—' }}{% endif %}</b></div>
-    <div>测试方案确认人<b>{{ row['test_plan_owner'] or '待方案锁定时指定' }}</b></div>
+    <div>方案负责人<b>{% if row['scheme_owner'] %}{{ row['scheme_owner']|disp }}{% elif row['status'] == '待评审' %}待评审指定{% else %}未指定{% endif %}</b></div>
+    <div>测试方案确认人<b>{% if row['test_plan_owner'] %}{{ row['test_plan_owner']|disp }}{% else %}待方案锁定时指定{% endif %}</b></div>
     <div>产品<b>{{ row['product_code'] or '—' }}</b></div>
     <div>客户 / 来源<b>{{ row['customer_name'] or row['source_ref'] or row['source'] or '—' }}</b></div>
     <div>预计需求时间<b>{{ row['expected_date'] or '—' }}</b></div>
@@ -139,7 +142,7 @@
   <div class="do-tabs">
     <a class="do-tab {{ 'on' if tab=='overview' }}" href="?tab=overview{% if request.args.get('return_to') %}&return_to={{ request.args.get('return_to')|urlencode }}{% endif %}">概览</a>
     <a class="do-tab {{ 'on' if tab=='scheme' }}" href="?tab=scheme{% if request.args.get('return_to') %}&return_to={{ request.args.get('return_to')|urlencode }}{% endif %}">方案与验收</a>
-    <a class="do-tab {{ 'on' if tab=='test_design' }}" href="?tab=test_design{% if request.args.get('return_to') %}&return_to={{ request.args.get('return_to')|urlencode }}{% endif %}">测试方案{% if test_summary and test_summary.case_total %}<span class="do-tab-count">{{ test_summary.case_total }}</span>{% endif %}</a>
+    <a class="do-tab {{ 'on' if tab=='test_design' }}" href="?tab=test_design{% if request.args.get('return_to') %}&return_to={{ request.args.get('return_to')|urlencode }}{% endif %}">测试方案{% if scheme_locked and test_summary and test_summary.case_total %}<span class="do-tab-count">{{ test_summary.case_total }}</span>{% endif %}</a>
     <a class="do-tab {{ 'on' if tab=='confirm' }}" href="?tab=confirm{% if request.args.get('return_to') %}&return_to={{ request.args.get('return_to')|urlencode }}{% endif %}">需求闭环确认</a>
     <a class="do-tab {{ 'on' if tab=='records' }}" href="?tab=records{% if request.args.get('return_to') %}&return_to={{ request.args.get('return_to')|urlencode }}{% endif %}">历史明细</a>
   </div>
@@ -225,7 +228,7 @@
     </form>
 
     {% if row['status'] == '待评审' %}
-    <div class="do-card" style="border-color:#fed7aa;background:#fffdf7">
+    <div class="do-card" id="review" style="border-color:#fed7aa;background:#fffdf7">
       <h2>评审分流 · 结论：做 / 不做</h2>
       <p class="do-muted" style="margin:-4px 0 12px">先看上面完整需求，再由需求确认人判断是否要做、方案等级与优先级。评审通过后，指定方案与验收标准的负责人、参与人和输出时间。</p>
       <datalist id="userlist">{% for u in users %}<option value="{{ u.username }}">{{ u.display_name }}</option>{% endfor %}</datalist>
@@ -331,7 +334,7 @@
       <h2>方案编制任务 <span class="do-muted" style="font-weight:400">评审通过时已指定</span></h2>
       <div class="do-grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
         <div class="do-field"><label class="do-label">需求确认人</label><div class="do-readonly">{{ (row['confirmer'] or row['owner'])|disp or '—' }}</div></div>
-        <div class="do-field"><label class="do-label">方案负责人</label><div class="do-readonly">{{ (row['scheme_owner'] or row['owner'])|disp or '未指定' }}</div></div>
+        <div class="do-field"><label class="do-label">方案负责人</label><div class="do-readonly">{{ row['scheme_owner']|disp or '评审通过时指定' }}</div></div>
         <div class="do-field"><label class="do-label">参与人</label><div class="do-readonly">{{ row['scheme_participants'] or '—' }}</div></div>
         <div class="do-field"><label class="do-label">方案输出时间</label><div class="do-readonly">{{ row['scheme_output_date'] or (scheme['scheme_output_date'] if scheme else '') or '评审时未指定' }}</div></div>
       </div>
@@ -345,7 +348,7 @@
         <b>方案已固定，普通用户只读</b>
         <span>标题、产品、客户、需求描述、验收标准与实现方案都已冻结。需要调整时提交「申请解除方案固定」，由系统管理员审批通过后才进入限时修改窗口。</span>
       </div>
-      {% elif not can_scheme_edit %}<p class="do-muted" style="margin:10px 0 0">{% if scheme_status_locked %}当前工单已进入交付/验收，方案与验收标准已锁定，不能修改或增删附件。{% else %}当前账号不是这条需求的方案负责人/参与人，方案内容只读；需要调整责任人请联系需求确认人或管理员。{% endif %}</p>{% endif %}
+      {% elif not can_scheme_edit %}<p class="do-muted" style="margin:10px 0 0">{% if scheme_status_locked %}方案已锁定，方案与验收标准只读；需要修改请提交「申请解除方案固定」。{% else %}当前账号不是这条需求的方案负责人/参与人，方案内容只读；需要调整责任人请联系需求确认人或管理员。{% endif %}</p>{% endif %}
     </div>
 
     <div class="do-card">
@@ -393,7 +396,7 @@
       <div class="do-sec">
         <div class="do-sec-head"><span class="do-sec-no">3</span><div><b>验收与自测</b><span>验收标准要能逐条判断；自测点一行一条，后续转测直接引用</span></div></div>
         <div class="do-grid">
-          <div class="do-field do-span3"><label class="do-label">验收标准 <em class="do-req">*</em><span class="do-hint">需求人逐条确认，锁定前必填</span></label><textarea class="do-textarea" name="acceptance" form="schemeForm" style="min-height:96px" {{ 'disabled' if not can_scheme_edit }}>{{ row['acceptance'] or '' }}</textarea></div>
+          <div class="do-field do-span3"><label class="do-label">验收标准 <em class="do-req">*</em><span class="do-hint">需求人逐条确认，锁定前必填</span></label><textarea class="do-textarea" name="acceptance" form="schemeForm" style="min-height:{{ 96 if can_scheme_edit else 200 }}px" {{ 'disabled' if not can_scheme_edit }}>{{ row['acceptance'] or '' }}</textarea></div>
           <div class="do-field"><label class="do-label">开发自测点 <em class="do-req">*</em><span class="do-hint">一行一条，附件可选</span></label><textarea class="do-textarea" name="self_test_points" form="schemeForm" style="min-height:140px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['self_test_points'] if scheme else '' }}</textarea>
             {{ scheme_attachment('self_test_points', '开发自测点', scheme_files.get('self_test_points', []), row['id'], can_scheme_edit, '可上传：自测清单、自测截图、运行日志；只填上方文本也可以。') }}</div>
           <div class="do-field do-span2"><label class="do-label">测试要点摘要（可选，详细用例在「测试方案」页）</label><textarea class="do-textarea" name="qa_test_points" form="schemeForm" style="min-height:140px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['qa_test_points'] if scheme else '' }}</textarea>
@@ -443,13 +446,20 @@
     </div>
 
   {% elif tab == 'test_design' %}
+    {% if not scheme_locked %}
+    <div class="do-card" style="border-color:#e2e8f0;background:#fcfdff">
+      <h2>测试方案尚未开始</h2>
+      <p class="do-muted" style="margin:0 0 8px">当前工单状态「{{ STATUS_LABELS.get(row['status'], row['status']) }}」。方案评审通过并锁定后，系统才会把测试方案交给确认人编写；此时不展示历史用例、锁定状态或缺口，避免把后续阶段的数据误读成当前卡点。</p>
+      <p class="do-muted" style="margin:0">下一步：{% if row['status'] == '待评审' %}需求确认人完成评审并指定方案负责人{% elif row['status'] == '待方案' %}方案负责人完成方案并锁定{% else %}按当前工单状态推进{% endif %}。</p>
+    </div>
+    {% else %}
     <div class="do-card" style="border-color:#dbeafe;background:#f8fbff">
       <h2>测试方案确认任务 <span class="do-muted" style="font-weight:400">方案锁定后由方案制定人指定</span></h2>
       <div class="do-grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
-        <div class="do-field"><label class="do-label">测试方案确认人</label><div class="do-readonly">{{ row['test_plan_owner'] or '未指定' }}</div></div>
+        <div class="do-field"><label class="do-label">测试方案确认人</label><div class="do-readonly">{{ row['test_plan_owner']|disp or '未指定' }}</div></div>
         <div class="do-field"><label class="do-label">参与人</label><div class="do-readonly">{{ row['test_plan_participants'] or '—' }}</div></div>
         <div class="do-field"><label class="do-label">测试方案输出时间</label><div class="do-readonly">{{ row['test_plan_output_date'] or row['scheme_output_date'] or '—' }}</div></div>
-        <div class="do-field"><label class="do-label">当前状态</label><div class="do-readonly">{% if row['test_plan_locked_at'] %}已锁定 · {{ row['test_plan_locked_by'] }} · {{ row['test_plan_locked_at'] }}{% elif row['status'] == '待测试方案' %}待编写/锁定{% else %}{{ STATUS_LABELS.get(row['status'], row['status']) }}{% endif %}</div></div>
+        <div class="do-field"><label class="do-label">当前状态</label><div class="do-readonly">{% if row['test_plan_locked_at'] %}已锁定 · {{ row['test_plan_locked_by']|disp }} · {{ row['test_plan_locked_at'] }}{% elif row['status'] == '待测试方案' %}待编写/锁定{% else %}{{ STATUS_LABELS.get(row['status'], row['status']) }}{% endif %}</div></div>
       </div>
       {% if test_unlock.grant %}
       <div class="do-flow-note" style="border-color:#f59e0b;background:#fffbeb">
@@ -665,7 +675,16 @@
     </div>
     {% endif %}
 
+    {% endif %}
+
   {% elif tab == 'confirm' %}
+    {% if not scheme_locked and row['status'] in ('待评审', '待方案') %}
+    <div class="do-card" style="border-color:#e2e8f0;background:#fcfdff">
+      <h2>需求闭环确认尚未开始</h2>
+      <p class="do-muted" style="margin:0 0 8px">当前工单还在「{{ STATUS_LABELS.get(row['status'], row['status']) }}」阶段，尚未进入版本规划、WBS 和部门测试。这里不展示后续阶段的缺口红卡，避免把“还没开始”误读成“流程已出问题”。</p>
+      <p class="do-muted" style="margin:0">评审通过、方案锁定并进入交付后，这里会自动汇总版本、WBS 和测试结论。</p>
+    </div>
+    {% else %}
     {% set lv = loop['version'] %}{% set lw = loop['wbs'] %}{% set lq = loop['quality'] %}
     <div class="do-card loop-hero">
       <div class="loop-hero-top">
@@ -723,7 +742,7 @@
         <div><span>产品</span><b>{{ lv['product_code'] or '—' }}</b></div>
         <div><span>版本状态</span><b><span class="loop-state {{ 'ok' if lv['released'] else 'wait' }}">{{ lv['status'] }}</span></b></div>
         <div><span>发布状态</span><b>{{ lv['release_status'] or '未提交' }}</b></div>
-        <div><span>版本负责人</span><b>{{ lv['owner'] or '—' }}</b></div>
+        <div><span>版本负责人</span><b>{{ lv['owner']|disp or '—' }}</b></div>
         <div><span>冻结日期</span><b>{{ lv['freeze_date'] or '—' }}</b></div>
         <div><span>计划发布</span><b>{{ lv['release_date'] or '—' }}</b></div>
         <div><span>需求池状态</span><b>{{ lv['pool_state'] or '—' }}</b></div>
@@ -801,7 +820,7 @@
         <div><span>批次状态</span><b>{{ lq['batch_status'] or '—' }}</b></div>
         <div><span>本需求结论</span><b><span class="loop-state {{ 'ok' if lq['passed'] else 'warn' }}">{{ lq['result'] }}</span></b></div>
         <div><span>批次通过 / 失败 / 阻塞</span><b>{{ lq['passed_n'] }} / {{ lq['failed_n'] }} / {{ lq['blocked_n'] }}</b></div>
-        <div><span>测试负责人</span><b>{{ lq['owner'] or '—' }}</b></div>
+        <div><span>测试负责人</span><b>{{ lq['owner']|disp or '—' }}</b></div>
         <div><span>测试时间</span><b>{{ lq['tested_at'] or '—' }}</b></div>
         <div class="loop-span2"><span>测试结论</span><b>{{ lq['conclusion'] or '—' }}</b></div>
       </div>
@@ -886,6 +905,8 @@
       </div>
       {% endif %}
     </div>
+
+    {% endif %}
 
   {% elif tab == 'records' %}
     <div class="do-card">

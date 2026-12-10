@@ -633,6 +633,23 @@ def _force_static_mime(resp):
     return resp
 
 
+def _role_nav_rank():
+    """按部门给出“我的工作”默认聚焦顺序；不改权限，只改导航顺序。
+    参考类插件（部门测试经典版）统一沉底，避免每个角色首屏都看到“参考”入口。
+    """
+    dept = (session.get('department') or '').strip()
+    orders = {
+        '产品部': ['demand_order', 'version_plan', 'wbs', 'quality_testing', 'univer_sheet'],
+        '质量部': ['quality_testing', 'demand_order', 'wbs', 'version_plan', 'univer_sheet'],
+        '研发一部': ['wbs', 'demand_order', 'quality_testing', 'version_plan', 'univer_sheet'],
+        '计划部': ['wbs', 'version_plan', 'demand_order', 'quality_testing', 'univer_sheet'],
+    }
+    base = orders.get(dept, ['wbs', 'demand_order', 'quality_testing', 'version_plan', 'univer_sheet'])
+    rank = {pid: i for i, pid in enumerate(base)}
+    rank['quality_testing_classic'] = 99
+    return rank
+
+
 @app.context_processor
 def inject_user():
     """所有模板可访问当前用户 + 插件导航上下文"""
@@ -646,6 +663,13 @@ def inject_user():
         for key in ('nav_core', 'nav_biz', 'nav_ext'):
             if nav.get(key):
                 nav[key] = _apply_nav_order(nav[key], order)
+        # v17.8.28.3：按部门聚焦“我的工作”。管理员保留全局顺序；普通角色只调整顺序，
+        # 不隐藏任何入口，也不改变权限。
+        if nav.get('nav_biz') and session.get('user_role') != 'platform_admin':
+            rank = _role_nav_rank()
+            nav['nav_biz'] = [p for _, p in sorted(
+                enumerate(nav['nav_biz']),
+                key=lambda it: (rank.get((it[1] or {}).get('id'), 50), it[0]))]
         ctx.update(nav)
         ctx['nav_admin'] = _apply_nav_order(list(NAV_ADMIN_ITEMS), order)
         ctx['nav_order'] = order
@@ -681,6 +705,7 @@ def login():
             session['user_name'] = user['display_name'] or user['username']
             session['user_role'] = user['role']
             session['username'] = user['username']
+            session['department'] = (user['department'] if 'department' in user.keys() else '') or ''
             # v12.7.10.10：绑定本次登录令牌，同账号在其他设备的旧会话随即失效
             _bind_login_session(user['id'])
             _record_login_success(username)
@@ -2951,6 +2976,13 @@ def index():
                               (LOG_PAGE_SIZE,)).fetchall() if is_admin else [])
     # 我的待办任务
     current_user = session.get('username', '')
+    current_user_name = session.get('user_name') or current_user
+    my_wbs_overdue = db.execute(
+        "SELECT COUNT(*) FROM wbs_tasks t WHERE t.plan_end IS NOT NULL AND t.plan_end!='' "
+        "AND t.plan_end < date('now','localtime') AND t.status NOT IN ('已完成','已取消') "
+        "AND t.approval_status='已通过' AND (t.owner=? OR t.owner=?) "
+        "AND NOT EXISTS (SELECT 1 FROM wbs_tasks c WHERE c.parent_id=t.id)",
+        (current_user, current_user_name)).fetchone()[0]
     my_tasks = db.execute("SELECT * FROM tasks WHERE assignee=? AND status IN ('待处理','进行中') ORDER BY priority DESC, due_date ASC LIMIT 8", (current_user,)).fetchall()
     my_tasks_count = db.execute("SELECT COUNT(*) FROM tasks WHERE assignee=? AND status IN ('待处理','进行中')", (current_user,)).fetchone()[0]
     # v13.0.0.13 跨插件「我的待办」：遍历已启用插件，各自按 my_todos 契约返回，
@@ -3005,7 +3037,7 @@ def index():
                            my_tasks=my_tasks, my_tasks_count=my_tasks_count,
                            **lock_ctx,
                            todo_groups=todo_groups, todo_total=todo_total, todo_overdue=todo_overdue,
-                           todo_stats=todo_stats,
+                           todo_stats=todo_stats, my_wbs_overdue=my_wbs_overdue,
                            now_day=now.day, now_month=now.month, now_week=week_map[now.weekday()],
                            now_date=now.strftime('%Y-%m-%d'), wbs_on=wbs_on)
 

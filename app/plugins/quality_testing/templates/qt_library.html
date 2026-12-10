@@ -126,11 +126,11 @@
           </select></div>
         <div class="qt-field"><label>研发</label>
           <select class="qt-select" name="developer"><option value="">全部</option>
-            {% for v in filter_options.developers %}<option value="{{ v }}" {{ 'selected' if request.args.get('developer') == v }}>{{ v }}</option>{% endfor %}
+            {% for v in filter_options.developers %}<option value="{{ v }}" {{ 'selected' if request.args.get('developer') == v }}>{{ v|disp }}</option>{% endfor %}
           </select></div>
         <div class="qt-field"><label>测试</label>
           <select class="qt-select" name="tester"><option value="">全部</option>
-            {% for v in filter_options.testers %}<option value="{{ v }}" {{ 'selected' if request.args.get('tester') == v }}>{{ v }}</option>{% endfor %}
+            {% for v in filter_options.testers %}<option value="{{ v }}" {{ 'selected' if request.args.get('tester') == v }}>{{ v|disp }}</option>{% endfor %}
           </select></div>
         {% if kind == 'cases' %}
         <div class="qt-field"><label>评审状态</label>
@@ -291,7 +291,7 @@
                 <span class="qt-mini">体制 <b>{{ x.system_type or '-' }}</b></span>
                 <span class="qt-mini">类型 <b>{{ x.req_type or '-' }}</b></span>
                 <span class="qt-mini">模块 <b>{{ x.module or '未分模块' }}</b></span>
-                <span class="qt-mini">研发 <b>{{ x.developer or '-' }}</b> / 测试 <b>{{ x.tester or '-' }}</b></span>
+                <span class="qt-mini">研发 <b>{{ x.developer|disp or '-' }}</b> / 测试 <b>{{ x.tester|disp or '-' }}</b></span>
                 <span class="qt-mini">测试点 <b>{{ x.point_count }}</b> · 用例 <b>{{ x.case_count }}</b> · 已通过 <b>{{ x.approved_count }}</b></span>
                 {% if x.review_names %}<span class="qt-mini">评审人 <b>{{ x.review_names }}</b></span>{% endif %}
               </div>
@@ -384,7 +384,7 @@
             <td class="qt-small">{{ x.case_type or '-' }}</td>
             <td class="qt-small">{{ x.test_env or '-' }}</td>
             <td class="qt-small"><span class="qt-tag {{ 't-green' if x.review_status == 'approved' else ('t-amber' if x.review_status == 'reviewing' else ('t-red' if x.review_status == 'rejected' else 't-gray')) }}">{{ {'draft':'草稿','reviewing':'评审中','approved':'已通过','rejected':'已打回'}.get(x.review_status, x.review_status or '草稿') }}</span>
-              <div class="qt-muted">{{ x.reviewers_text or '未指定评审人' }}</div>
+              <div class="qt-muted">{{ x.reviewers_text|disp or '未指定评审人' }}</div>
               <div class="qt-muted">{{ x.reviewed_at or '' }}</div></td>
             <td class="qt-right nowrap">
               <a class="qt-btn qt-btn-sm" href="{{ url_for('quality_testing.library_item_edit', kind='case', item_id=x.id) }}">编辑</a>

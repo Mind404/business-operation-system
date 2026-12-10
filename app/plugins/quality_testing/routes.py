@@ -64,6 +64,7 @@ def _ctx(**kw):
         'qt_username': D.me(),
         'qt_admin': D.is_admin(),
         'qt_can_edit': D.role() in ('admin', 'user'),
+        'can_create_task_any': _can_create_any_task(),
         'today': D.today(),
         'req_priorities': REQ_PRIORITIES,
         'req_types': REQ_TYPES,
@@ -511,6 +512,23 @@ def _is_product_owner_code(product_code):
         return owner in (D.me(), D.my_name())
     except Exception:
         return False
+
+
+def _can_create_any_task():
+    """当前用户是否至少负责一个产品（决定列表页是否显示“新建测试任务”）。"""
+    if D.is_admin():
+        return True
+    try:
+        con = get_plugin_db('version_plan')
+        me = (D.me() or '').strip()
+        name = (D.my_name() or '').strip()
+        for row in con.execute('SELECT owner FROM version_plan_products').fetchall():
+            owner = (row['owner'] or '').strip()
+            if owner and owner in (me, name):
+                return True
+    except Exception:
+        pass
+    return False
 
 
 def _save_bundle_files(cid, rid, bundle, files, note=''):
@@ -1043,7 +1061,7 @@ def round_detail(rid):
     cases_all = []
     if case_ids:
         marks = ','.join('?' * len(case_ids))
-        rows = D.q('SELECT cs.*, r.code AS req_code, r.title AS req_title, p.code AS point_code, p.title AS point_title '
+        rows = D.q('SELECT cs.*, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code, r.title AS req_title, p.code AS point_code, p.title AS point_title '
                    'FROM %s cs LEFT JOIN %s r ON r.id=cs.requirement_id LEFT JOIN %s p ON p.id=cs.point_id '
                    'WHERE cs.id IN (%s) ORDER BY cs.requirement_id, cs.id'
                    % (D.t('qt_cases'), D.t('qt_requirements'), D.t('qt_points'), marks), tuple(case_ids))
@@ -1054,7 +1072,7 @@ def round_detail(rid):
             row['result'] = row['exec']['result'] or 'notrun'
             cases_all.append(row)
     # 用例级范围维护：旧版「测试范围」页可在总库勾选增补，也可勾选移出本迭代
-    all_task_cases = D.q('SELECT cs.*, r.code AS req_code, r.title AS req_title, p.code AS point_code, p.title AS point_title '
+    all_task_cases = D.q('SELECT cs.*, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code, r.title AS req_title, p.code AS point_code, p.title AS point_title '
                          'FROM %s cs LEFT JOIN %s r ON r.id=cs.requirement_id LEFT JOIN %s p ON p.id=cs.point_id '
                          'WHERE cs.deleted_at IS NULL AND (cs.campaign_id=? OR cs.campaign_id=0) '
                          'ORDER BY cs.requirement_id, cs.id'
@@ -1085,7 +1103,7 @@ def round_detail(rid):
         atts.setdefault(a['exec_id'], []).append(a)
     for row in cases_all:
         row['attachments'] = atts.get(row['exec'].get('id') or 0, [])
-    points = D.q('SELECT p.*, r.code AS req_code, r.title AS req_title FROM %s p LEFT JOIN %s r ON r.id=p.requirement_id '
+    points = D.q('SELECT p.*, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code, r.title AS req_title FROM %s p LEFT JOIN %s r ON r.id=p.requirement_id '
                  'WHERE p.deleted_at IS NULL AND (p.campaign_id=? OR p.campaign_id=0) '
                  'ORDER BY p.requirement_id, p.id'
                  % (D.t('qt_points'), D.t('qt_requirements')), (c['id'],))
@@ -2390,7 +2408,7 @@ def export_kind(cid, kind):
                                r['acceptance'], r['source'], r['system_type']] for r in rows], '需求')
         name = '需求导出.xlsx'
     elif kind == 'req-points':
-        rows = D.q('SELECT p.*, r.code AS req_code, r.title AS req_title, r.description, r.acceptance, r.priority, '
+        rows = D.q('SELECT p.*, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code, r.title AS req_title, r.description, r.acceptance, r.priority, '
                    'r.req_type, r.source, r.system_type, r.module, r.developer, r.tester FROM %s p LEFT JOIN %s r '
                    'ON r.id=p.requirement_id WHERE p.campaign_id=? AND p.deleted_at IS NULL ORDER BY p.requirement_id, p.id'
                    % (D.t('qt_points'), D.t('qt_requirements')), (cid,))
@@ -2425,7 +2443,7 @@ def export_executions(rid):
     rows = []
     if case_ids:
         marks = ','.join('?' * len(case_ids))
-        cases = D.q('SELECT cs.*, r.code AS req_code, r.title AS req_title FROM %s cs LEFT JOIN %s r ON r.id=cs.requirement_id '
+        cases = D.q('SELECT cs.*, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code, r.title AS req_title FROM %s cs LEFT JOIN %s r ON r.id=cs.requirement_id '
                     'WHERE cs.id IN (%s) ORDER BY cs.id' % (D.t('qt_cases'), D.t('qt_requirements'), marks), tuple(case_ids))
         execs = {x['case_id']: x for x in D.q('SELECT * FROM %s WHERE round_id=?' % D.t('qt_executions'), (rid,))}
         for c in cases:
@@ -2622,7 +2640,7 @@ def bugs():
     pages = max((total + per - 1) // per, 1)
     page = min(page, pages)
     rows = D.q('SELECT d.*, c.name AS campaign_name, cs.title AS case_title, cs.code AS case_code, '
-               'r.title AS req_title, r.code AS req_code, p.title AS point_title, p.code AS point_code, '
+               'r.title AS req_title, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code, p.title AS point_title, p.code AS point_code, '
                'rd.version_no, e.result AS exec_result '
                + base + ' ORDER BY CASE d.status WHEN "待定位" THEN 0 WHEN "待修复" THEN 1 ELSE 2 END, d.id DESC'
                ' LIMIT ? OFFSET ?', args + [per, (page - 1) * per])
@@ -2645,7 +2663,7 @@ def bugs():
     edit_bug = None
     if edit_id.isdigit():
         edit_bug = D.one('SELECT d.*, c.name AS campaign_name, cs.title AS case_title, cs.code AS case_code, '
-                         'r.title AS req_title, r.code AS req_code, p.title AS point_title, p.code AS point_code, '
+                         'r.title AS req_title, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code, p.title AS point_title, p.code AS point_code, '
                          'rd.version_no FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id '
                          'LEFT JOIN %s cs ON cs.id=d.case_id LEFT JOIN %s r ON r.id=d.requirement_id '
                          'LEFT JOIN %s p ON p.id=d.point_id LEFT JOIN %s rd ON rd.id=d.round_id WHERE d.id=?'
@@ -2746,7 +2764,7 @@ def bug_export():
     rid = request.args.get('round') or ''
     q = (request.args.get('q') or '').strip()
     sql = ('SELECT d.*, c.name AS campaign_name, cs.code AS case_code, cs.title AS case_title, '
-           'rd.version_no, qr.code AS req_code, qr.title AS req_title, qp.code AS point_code, qp.title AS point_title FROM %s d '
+           'rd.version_no, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code, qr.title AS req_title, qp.code AS point_code, qp.title AS point_title FROM %s d '
            'LEFT JOIN %s c ON c.id=d.campaign_id LEFT JOIN %s cs ON cs.id=d.case_id '
            'LEFT JOIN %s rd ON rd.id=d.round_id '
            'LEFT JOIN %s qr ON qr.id=d.requirement_id LEFT JOIN %s qp ON qp.id=d.point_id WHERE 1=1'
@@ -2982,7 +3000,7 @@ def library():
         total = D.scalar('SELECT COUNT(*) ' + base, args)
         pages = max((total + per - 1) // per, 1)
         page = min(page, pages)
-        rows = D.q('SELECT x.*, c.name AS campaign_name, rq.code AS req_code, rq.title AS req_title, rq.module AS req_module, '
+        rows = D.q('SELECT x.*, c.name AS campaign_name, CASE WHEN rq.demand_no IS NULL OR length(rq.demand_no)=0 THEN rq.code ELSE rq.demand_no END AS req_code, rq.title AS req_title, rq.module AS req_module, '
                    'rq.source AS req_source ' + base +
                    ' ORDER BY x.id DESC LIMIT %d OFFSET %d' % (per, (page - 1) * per), args)
         for x in rows:
@@ -2994,7 +3012,7 @@ def library():
         total = D.scalar('SELECT COUNT(*) ' + base, args)
         pages = max((total + per - 1) // per, 1)
         page = min(page, pages)
-        rows = D.q('SELECT x.*, c.name AS campaign_name, rq.code AS req_code, rq.title AS req_title, rq.module AS req_module, '
+        rows = D.q('SELECT x.*, c.name AS campaign_name, CASE WHEN rq.demand_no IS NULL OR length(rq.demand_no)=0 THEN rq.code ELSE rq.demand_no END AS req_code, rq.title AS req_title, rq.module AS req_module, '
                    'rq.source AS req_source, p.title AS point_title ' + base +
                    ' ORDER BY x.id DESC LIMIT %d OFFSET %d' % (per, (page - 1) * per), args)
         ids = [x['id'] for x in rows]
@@ -3031,7 +3049,7 @@ def library():
                                                     library_editable=D.can_edit_library(),
                                                     library_admin=D.is_admin(),
                                                     shared_reqs=D.q('SELECT id, code, title FROM %s WHERE campaign_id=0 AND deleted_at IS NULL ORDER BY id DESC LIMIT 500' % D.t('qt_requirements')),
-                                                    shared_points=D.q('SELECT p.id, p.code, p.title, r.code AS req_code FROM %s p LEFT JOIN %s r ON r.id=p.requirement_id WHERE p.campaign_id=0 AND p.deleted_at IS NULL ORDER BY p.id DESC LIMIT 500' % (D.t('qt_points'), D.t('qt_requirements'))),
+                                                    shared_points=D.q('SELECT p.id, p.code, p.title, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code FROM %s p LEFT JOIN %s r ON r.id=p.requirement_id WHERE p.campaign_id=0 AND p.deleted_at IS NULL ORDER BY p.id DESC LIMIT 500' % (D.t('qt_points'), D.t('qt_requirements'))),
                                                     users=_platform_users()))
 
 
@@ -3391,7 +3409,7 @@ def library_export():
     _cid, clauses, args = _library_where(kind)
     where = ' AND '.join(clauses)
     if kind == 'cases':
-        rows = D.q('SELECT x.*, c.name AS campaign_name, rq.code AS req_code, p.title AS point_title '
+        rows = D.q('SELECT x.*, c.name AS campaign_name, CASE WHEN rq.demand_no IS NULL OR length(rq.demand_no)=0 THEN rq.code ELSE rq.demand_no END AS req_code, p.title AS point_title '
                    'FROM %s x LEFT JOIN %s c ON c.id=x.campaign_id LEFT JOIN %s rq ON rq.id=x.requirement_id '
                    'LEFT JOIN %s p ON p.id=x.point_id WHERE %s ORDER BY x.id'
                    % (D.t('qt_cases'), D.t('qt_campaigns'), D.t('qt_requirements'), D.t('qt_points'), where), args)
@@ -3402,7 +3420,7 @@ def library_export():
                  x.get('expected') or ''] for x in rows]
         name = '测试资产_用例.csv'
     elif kind == 'points':
-        rows = D.q('SELECT x.*, c.name AS campaign_name, rq.code AS req_code, rq.title AS req_title '
+        rows = D.q('SELECT x.*, c.name AS campaign_name, CASE WHEN rq.demand_no IS NULL OR length(rq.demand_no)=0 THEN rq.code ELSE rq.demand_no END AS req_code, rq.title AS req_title '
                    'FROM %s x LEFT JOIN %s c ON c.id=x.campaign_id LEFT JOIN %s rq ON rq.id=x.requirement_id '
                    'WHERE %s ORDER BY x.id'
                    % (D.t('qt_points'), D.t('qt_campaigns'), D.t('qt_requirements'), where), args)
@@ -4498,7 +4516,7 @@ def _round_report_data(rid):
     cases = []
     if case_ids:
         marks = ','.join('?' * len(case_ids))
-        cases = D.q('SELECT cs.*, rq.code AS req_code, rq.title AS req_title FROM %s cs '
+        cases = D.q('SELECT cs.*, CASE WHEN rq.demand_no IS NULL OR length(rq.demand_no)=0 THEN rq.code ELSE rq.demand_no END AS req_code, rq.title AS req_title FROM %s cs '
                     'LEFT JOIN %s rq ON rq.id=cs.requirement_id WHERE cs.id IN (%s) ORDER BY cs.requirement_id, cs.id'
                     % (D.t('qt_cases'), D.t('qt_requirements'), marks), tuple(case_ids))
     execs = {x['case_id']: x for x in D.q('SELECT * FROM %s WHERE round_id=?' % D.t('qt_executions'), (rid,))}

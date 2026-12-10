@@ -39,7 +39,7 @@
         <tbody>
         {% for x in it.rows %}
           <tr>
-            <td class="qt-small">{% if x.req %}<span class="qt-mono">{{ x.req.code }}</span> {{ x.req.title }}{% else %}<span class="qt-muted">无需求</span>{% endif %}</td>
+            <td class="qt-small">{% if x.req %}<span class="qt-mono">{{ x.req.demand_no or x.req.code }}</span> {{ x.req.title }}{% else %}<span class="qt-muted">无需求</span>{% endif %}</td>
             <td class="qt-small">{% if x.point %}<span class="qt-mono">{{ x.point.code }}</span> {{ x.point.title }}{% else %}<span class="qt-muted">无测试点</span>{% endif %}</td>
             <td class="qt-small">{% if x.case %}<span class="qt-mono">{{ x.case.code }}</span> {{ x.case.title }}{% else %}<span class="qt-muted">无用例</span>{% endif %}</td>
             <td class="qt-small qt-muted">{{ (x.exec or {}).executed_at or '-' }}</td>

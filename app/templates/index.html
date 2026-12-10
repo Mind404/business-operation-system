@@ -13,9 +13,9 @@
             <span class="hero-date">{{ now_month }}月{{ now_day }}日 {{ now_week }}</span>
             <span class="hero-focus">从需求到发布：需求 → 版本 → WBS → 转测 → 发布</span>
         </div>
-        <a class="hero-alert {{ 'is-danger' if stats.wbs_tasks_overdue > 0 }}" href="{{ url_for('wbs.wbs_alerts') }}"
-           title="统计口径：仅审批通过的具体任务，不含阶段节点、未审批/已驳回任务">
-            <b>{{ stats.wbs_tasks_overdue }}</b><span>项 WBS 任务逾期</span><i>查看 ›</i>
+        <a class="hero-alert {{ 'is-danger' if my_wbs_overdue > 0 }}" href="{{ url_for('wbs.wbs_alerts', scope='mine') }}"
+           title="统计口径：仅当前用户负责、审批通过的具体任务；不含阶段节点、未审批/已驳回任务">
+            <b>{{ my_wbs_overdue }}</b><span>项我的 WBS 任务逾期</span><i>查看 ›</i>
         </a>
     </div>
     {% endif %}

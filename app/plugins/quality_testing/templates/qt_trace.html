@@ -53,7 +53,7 @@
               {% set ns.req = x.req.id %}{% set ns.point = None %}
               <td rowspan="{{ x.req_span }}" style="min-width:190px">
                 <div class="qt-strong">{{ x.req.title }}</div>
-                <div class="qt-small qt-muted qt-mono">{{ x.req.code }}</div>
+                <div class="qt-small qt-muted qt-mono">{{ x.req.demand_no or x.req.code }}</div>
                 <div class="qt-small qt-muted">{{ x.req.req_type or x.req.source or '未分类' }}{% if x.req.module %} · {{ x.req.module }}{% endif %}</div>
               </td>
             {% elif not x.req %}

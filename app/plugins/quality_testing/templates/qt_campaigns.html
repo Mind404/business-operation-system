@@ -59,7 +59,7 @@
         <input type="hidden" name="status" value="{{ status }}">
         <select class="qt-select" name="owner" style="width:130px">
           <option value="">全部负责人</option>
-          {% for o in owners %}<option value="{{ o }}" {{ 'selected' if owner == o }}>{{ o }}</option>{% endfor %}
+          {% for o in owners %}<option value="{{ o|disp }}" {{ 'selected' if owner == o }}>{{ o|disp }}</option>{% endfor %}
         </select>
         <input class="qt-input" name="q" value="{{ q }}" placeholder="搜索任务名称 / 目标版本" style="width:220px">
         <button class="qt-btn qt-btn-sm">查询</button>
@@ -113,7 +113,7 @@
               </div>
               {% else %}<span class="qt-muted">—</span>{% endif %}
             </td>
-            <td class="nowrap">{{ c.owner or '—' }}</td>
+            <td class="nowrap">{{ c.owner|disp or '—' }}</td>
             <td>
               {% if c.task_state == 'archived' %}<span class="qt-tag t-gray">已归档</span>
               {% elif c.task_state == 'pending' %}<span class="qt-tag t-amber">待归档</span>

@@ -385,7 +385,9 @@ def create_task_e2e():
     ok(defect and defect['severity'] == '严重' and defect['expected_result'] == '30s 内恢复',
        'new defect fields missing: %s' % defect)
 
-    post('/quality_testing/tasks/%s/complete' % cid, data={'conclusion': '通过'}, expected=(302,), label='complete')
+    post('/quality_testing/tasks/%s/complete' % cid,
+         data={'conclusion': '通过', 'waiver': '回归用例：1 条缺陷待研发修复，影响单场景，已记录风险并转下版。'},
+         expected=(302,), label='complete')
     rd = one(QT, 'SELECT * FROM qt_rounds WHERE id=?', (rid,))
     ok(rd and rd['status'] == '已完成', 'round not completed: %s' % rd)
     tr = one(QT, 'SELECT * FROM qt_transfers WHERE round_id=?', (rid,))
@@ -499,6 +501,11 @@ def test_new_guards_and_release():
 
     # 4) 测试侧提交发布审批，产品负责人只勾部分需求/缺陷 → 有条件发布
     login_as('admin')
+    # v17.8.28.3：版本交付任务未完成时不允许提交发布；回归前先按事实完成客户验证包与发布材料。
+    c = conn(B)
+    c.execute("UPDATE wbs_tasks SET status='已完成', progress=100 "
+              "WHERE version_no='4.0.0' AND version_product='NB2'")
+    c.commit(); c.close()
     post('/version_plan/versions/4.0.0/release?product=NB2', data={
         'content': 'NB2 4.0.0 回归发布说明：温度分级降频、运营商配置自适应、出厂参数校验。',
         'rollback_plan': '回滚到 3.6.0，保留旧配置包。'}, expected=(302,), label='release note')
@@ -740,13 +747,13 @@ def test_wbs_consistency():
         c.commit(); c.close()
         pg = page('/wbs/%s' % pid, (200,), 'wbs gap page')
         if pg is not None:
-            ok('检测到 WBS 编号不规范或跳号' in pg.get_data(as_text=True), 'WBS gap banner missing')
+            ok('检测到 WBS 编号或父子关系需要整理' in pg.get_data(as_text=True), 'WBS gap banner missing')
         post('/wbs/%s/compact-codes' % pid, expected=(302,), label='WBS compact codes')
         roots = rows(B, 'SELECT wbs_code,parent_id FROM wbs_tasks WHERE project_id=? AND parent_id=0 ORDER BY id', (pid,))
         ok([x['wbs_code'] for x in roots] == ['1', '2'], 'WBS compact roots=%s' % roots)
         pg = page('/wbs/%s' % pid, (200,), 'wbs gap gone page')
         if pg is not None:
-            ok('检测到 WBS 编号不规范或跳号' not in pg.get_data(as_text=True), 'WBS gap banner still shown')
+            ok('检测到 WBS 编号或父子关系需要整理' not in pg.get_data(as_text=True), 'WBS gap banner still shown')
     finally:
         c = conn(B)
         c.execute('DELETE FROM wbs_tasks WHERE project_id=?', (pid,))

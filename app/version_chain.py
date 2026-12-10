@@ -472,6 +472,10 @@ def version_auto_target(snap):
     wbs = snap.get('wbs') or {}
     if wbs.get('total'):
         return '开发中'
+    # 冻结是产品负责人显式做的范围确认，不能因为“还没有 WBS”被自动降回规划中；
+    # 一旦 WBS 任务出现，上面的分支会自然推进到开发中。
+    if current == '已冻结':
+        return '已冻结'
     meta = snap.get('version_meta') or {}
     # 纯回归版本没有需求 WBS 是正常状态；已在开发/冻结的不要被自动降回规划。
     if meta.get('regression_only') and current in ('开发中', '测试中', '已冻结'):

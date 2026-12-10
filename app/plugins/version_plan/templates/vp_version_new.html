@@ -22,7 +22,7 @@
   </div>
   <form method="get" action="{{ url_for('version_plan.version_new') }}" class="vp-toolbar" style="margin:0">
     <select class="vp-select" name="product" style="max-width:320px" onchange="this.form.submit()">
-      {% for p in products %}<option value="{{ p['code'] }}" {{ 'selected' if product_code == p['code'] }}>{{ p['name'] }}（{{ p['code'] }} · {{ p['owner'] or '无负责人' }}）</option>{% endfor %}
+      {% for p in products %}<option value="{{ p['code'] }}" {{ 'selected' if product_code == p['code'] }}>{{ p['name'] }}（{{ p['code'] }} · {{ p['owner']|disp or '无负责人' }}）</option>{% endfor %}
     </select>
     <noscript><button class="vp-btn" type="submit">加载候选需求</button></noscript>
   </form>

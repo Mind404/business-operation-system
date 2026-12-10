@@ -48,7 +48,7 @@
           <td>{{ d['customer_name'] or '-' }}</td>
           <td>{{ d['priority'] or '-' }}</td>
           <td>{{ d['status'] }}</td>
-          <td>{{ d['owner'] or '-' }}</td>
+          <td>{{ d['owner']|disp or '-' }}</td>
         </tr>
       {% endfor %}
       </tbody>

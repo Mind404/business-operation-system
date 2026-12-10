@@ -15,7 +15,7 @@
   <div class="qt-head">
     <div><h1>测试任务</h1><p>每个版本一个任务。任务内四段：转测单 → 测试范围 → 用例执行 → 测试报告；缺陷单独成台账。</p></div>
     <div class="qt-head-actions">
-      {% if qt_role in ('admin','user') %}<a class="qt-btn qt-btn-primary" href="{{ url_for('quality_testing.task_new') }}">＋ 新建测试任务</a>{% endif %}
+      {% if can_create_task_any %}<a class="qt-btn qt-btn-primary" href="{{ url_for('quality_testing.task_new') }}">＋ 新建测试任务</a>{% endif %}
       <a class="qt-btn" href="{{ url_for('version_plan.versions') }}">去版本规划</a>
     </div>
   </div>

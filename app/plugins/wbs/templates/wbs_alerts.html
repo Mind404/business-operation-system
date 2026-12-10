@@ -16,6 +16,10 @@
 
 <div class="wbs-toolbar" style="display:flex;align-items:center;gap:8px;padding:8px 12px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;margin-bottom:14px;">
     <a class="wbs-btn" href="{{ url_for('wbs.wbs_projects') }}">← 返回项目列表</a>
+    <span style="width:1px;height:18px;background:#e2e8f0"></span>
+    <a class="wbs-btn {{ 'wbs-btn-primary' if scope == 'mine' else '' }}" href="{{ url_for('wbs.wbs_alerts', scope='mine') }}">我的逾期</a>
+    <a class="wbs-btn {{ 'wbs-btn-primary' if scope == 'global' else '' }}" href="{{ url_for('wbs.wbs_alerts', scope='global') }}">全系统</a>
+    <span style="margin-left:8px;color:#64748b;font-size:12px">当前范围：{{ '我的任务（' ~ me_name ~ '）' if scope == 'mine' else '全系统（所有负责人）' }}</span>
 </div>
 
 <!-- 逾期 -->

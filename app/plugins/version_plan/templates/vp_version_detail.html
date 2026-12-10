@@ -97,7 +97,7 @@
   </div>
   <div class="vp-chain">
     <a class="vp-chain-step {{ 'ok' if chain.regression_only or (chain.demand_state.total and chain.demand_state.accepted == chain.demand_state.total) else 'doing' }}" href="#version-demands">
-      <div class="cs-top"><span class="cs-no">1</span><span class="cs-name">需求范围</span><span class="cs-pct">{{ '纯回归' if chain.regression_only else chain.demand_state.percent ~ '%' }}</span></div>
+      <div class="cs-top"><span class="cs-no">1</span><span class="cs-name">需求范围</span><span class="cs-pct" title="按验收/发布数量统计，不是需求范围为空">{{ '纯回归' if chain.regression_only else '验收 ' ~ chain.demand_state.accepted ~ '/' ~ chain.demand_state.total }}</span></div>
       <div class="cs-main">{{ '纯回归版本（无新增需求）' if chain.regression_only else chain.demand_state.total ~ ' 条需求' }}</div>
       <div class="cs-sub">{% if chain.regression_only %}{{ chain.regression_reason or '已标记纯回归，可 0 条需求转测' }}{% else %}已验收 {{ chain.demand_state.accepted }} · 已发布 {{ chain.demand_state.published }}{% endif %}</div>
       <div class="cs-bar"><i style="width:{{ 100 if chain.regression_only else chain.demand_state.percent }}%"></i></div>
@@ -142,7 +142,7 @@
         <button class="vp-btn" type="submit">补齐部门测试承接</button>
       </form>
       {% else %}
-      <span class="vp-chain-ok">WBS 已全部完成，部门测试已承接。</span>
+      <span class="vp-chain-ok">需求 WBS 已全部完成，部门测试已承接；版本交付任务 {{ chain.wbs.version_done }}/{{ chain.wbs.version_total }}{% if chain.wbs.version_total and chain.wbs.version_done < chain.wbs.version_total %} 未完成{% endif %}。</span>
       {% endif %}
     {% else %}
     <div class="vp-chain-block"><b>当前卡点：</b>{{ chain.transfer_blocker }}
@@ -369,7 +369,7 @@
     <div class="vp-table-wrap" style="max-height:360px;margin-top:8px">
       <table class="vp-table vp-history-table">
         <thead><tr><th style="width:120px">工单</th><th>需求</th><th style="width:90px">负责人</th><th style="width:100px">状态</th><th style="width:110px">承诺完成</th></tr></thead>
-        <tbody>{% for d in done_demands %}<tr><td><a class="vp-code" href="{{ url_for('demand_order.detail', order_id=d['id'], return_to=request.full_path) }}" data-vp-return="1">{{ d['no'] }}</a></td><td>{{ d['title'] }}</td><td>{{ d['owner'] or '-' }}</td><td>{{ d['status'] }}</td><td>{{ d['complete_date'] or '-' }}</td></tr>{% endfor %}</tbody>
+        <tbody>{% for d in done_demands %}<tr><td><a class="vp-code" href="{{ url_for('demand_order.detail', order_id=d['id'], return_to=request.full_path) }}" data-vp-return="1">{{ d['no'] }}</a></td><td>{{ d['title'] }}</td><td>{{ d['owner']|disp or '-' }}</td><td>{{ d['status'] }}</td><td>{{ d['complete_date'] or '-' }}</td></tr>{% endfor %}</tbody>
       </table>
     </div>
   </details>

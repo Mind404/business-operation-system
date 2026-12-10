@@ -297,7 +297,7 @@
                 {% for req in g.reqs %}
                 <label class="qt-check qt-req-item">
                   <input type="checkbox" name="{{ req_name }}" value="{{ req.id }}" {{ 'checked' if req.id in order[selected_key] }}>
-                  <span><b class="qt-mono">{{ req.code }}</b> {{ req.title }}{% if not req.campaign_id %}<span class="qt-tag t-gray" style="margin-left:4px">共享</span>{% endif %}</span>
+                  <span><b class="qt-mono">{{ req.demand_no or req.code }}</b> {{ req.title }}{% if not req.campaign_id %}<span class="qt-tag t-gray" style="margin-left:4px">共享</span>{% endif %}</span>
                 </label>
                 {% endfor %}
               </div>
@@ -395,7 +395,7 @@
         <tbody>
         {% for req in scope_reqs %}
           <tr>
-            <td><div class="qt-strong"><span class="qt-mono">{{ req.code }}</span> {{ req.title }}</div>
+            <td><div class="qt-strong"><span class="qt-mono">{{ req.demand_no or req.code }}</span> {{ req.title }}</div>
               <div class="qt-small qt-muted">{{ req.source or '未分类' }}{% if req.module %} · {{ req.module }}{% endif %}{% if req.demand_no %} · 工单 {{ req.demand_no }}{% endif %}</div></td>
             <td><span class="qt-tag {{ 't-blue' if req.scope_source == '新增设计' else ('t-gray' if req.scope_source == '基线功能' else ('t-red' if req.scope_source == '回归缺陷' else 't-purple')) }}">{{ req.scope_source }}</span></td>
             <td class="num">{{ req.case_count }}</td>
@@ -505,7 +505,7 @@
         {% set scope_ids = scope_reqs|map(attribute='id')|list %}
         {% for req in reqs %}
           {% if req.id not in scope_ids %}
-          <tr><td class="qt-mono">{{ req.code }}</td><td>{{ req.title }}</td><td>{{ req.priority }}</td>
+          <tr><td class="qt-mono">{{ req.demand_no or req.code }}</td><td>{{ req.title }}</td><td>{{ req.priority }}</td>
             <td>{% if can_edit %}
               <form method="post" action="{{ url_for('quality_testing.req_toggle', rid=r.id, req_id=req.id) }}" style="display:inline">
                 <button class="qt-btn qt-btn-sm">加入范围</button>
@@ -526,7 +526,7 @@
         <thead><tr><th>编号</th><th>需求</th><th>类别</th><th>模块</th><th>操作</th></tr></thead>
         <tbody>
         {% for req in shared_reqs %}
-          <tr><td class="qt-mono">{{ req.code }}</td><td>{{ req.title }}</td><td>{{ req.source or '—' }}</td><td>{{ req.module or '—' }}</td>
+          <tr><td class="qt-mono">{{ req.demand_no or req.code }}</td><td>{{ req.title }}</td><td>{{ req.source or '—' }}</td><td>{{ req.module or '—' }}</td>
             <td>{% if can_edit %}
               <form method="post" action="{{ url_for('quality_testing.req_toggle', rid=r.id, req_id=req.id) }}" style="display:inline">
                 <button class="qt-btn qt-btn-sm">引用到本迭代</button>
@@ -573,7 +573,7 @@
       </select>
       <select class="qt-select" name="req" style="max-width:220px">
         <option value="">全部需求</option>
-        {% for req in scope_reqs %}<option value="{{ req.id }}" {{ 'selected' if req_filter == req.id|string }}>{{ req.code }} {{ req.title }}</option>{% endfor %}
+        {% for req in scope_reqs %}<option value="{{ req.id }}" {{ 'selected' if req_filter == req.id|string }}>{{ req.demand_no or req.code }} {{ req.title }}</option>{% endfor %}
       </select>
       <select class="qt-select" name="point" style="max-width:200px">
         <option value="">全部测试点</option>
@@ -792,7 +792,7 @@
         <div class="qt-bars">
           {% for req in scope_reqs %}
           <div class="qt-bar-row">
-            <span class="qt-bar-label" title="{{ req.title }}">{{ req.code }} {{ req.title }}</span>
+            <span class="qt-bar-label" title="{{ req.title }}">{{ req.demand_no or req.code }} {{ req.title }}</span>
             <span class="qt-bar-track"><i style="width:{{ req.rate }}%;background:{{ '#0f9d58' if req.rate == 100 else ('#dc2626' if req.exec.fail else '#2563eb') }}"></i></span>
             <b class="qt-bar-value">{{ req.rate }}%</b>
             <em class="qt-bar-sub">{{ req.exec.pass }}/{{ req.case_count }}</em>
