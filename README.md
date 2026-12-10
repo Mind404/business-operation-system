@@ -52,7 +52,7 @@
 安装包与校验值：
 
 - 飞书下载：[业务系统v17.8.29.3-资料中心-Windows便携版.zip](https://my.feishu.cn/file/WbJjbtEeYoAbCRxXryHc0it7nSg)
-- SHA256：`b1088a2e7b83c0ba11545dd3de59f30682d97c4c51968dbc13c36b634ff399ed`
+- SHA256：`22760e00945bd073cb902f9b96d6b718fbc61cf424a1ca36eac77af60aaa25b3`
 - 旧纯净包（不含资料中心）：[业务系统v17.8.29.3-Windows便携版.zip](https://my.feishu.cn/file/CAxjbdmW5oamMixEiOScBAUlnld)
 
 ### 方式二：从源码运行（Windows）
