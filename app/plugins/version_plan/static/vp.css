@@ -526,3 +526,6 @@
 .vp-nav-item { padding: 8px 12px 9px; border-radius: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; font-size: 13.5px; color: #5d6d84; }
 .vp-nav-item:hover { background: transparent; color: #1d4ed8; }
 .vp-nav-item.on { background: transparent; color: #1d4ed8; font-weight: 700; border-bottom-color: #2455d6; }
+
+.vp-btn-danger-solid { background: #b91c1c; border-color: #b91c1c; color: #fff; font-weight: 600; }
+.vp-btn-danger-solid:hover { background: #991b1b; border-color: #991b1b; color: #fff; }

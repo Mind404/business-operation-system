@@ -515,7 +515,7 @@
         {% else %}
         <form method="post" action="{{ url_for('version_plan.version_unfreeze_request', no=v['version_no'], product=v['product_code']) }}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <input class="vp-input" name="reason" required minlength="5" placeholder="解除冻结原因（要增删哪些需求）" style="max-width:260px">
-          <button class="vp-btn vp-btn-primary" type="submit">申请解除冻结</button>
+          <button class="vp-btn vp-btn-danger-solid" type="submit">⚠ 申请解除冻结</button>
         </form>
         <span class="vp-muted">普通用户只能申请，系统管理员审批通过后才回到「规划中」并允许增删需求</span>
         {% endif %}

@@ -430,7 +430,7 @@
           <form method="post" action="{{ url_for('demand_order.request_unlock', order_id=row['id']) }}" style="flex:1;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
             <input type="hidden" name="scope" value="scheme">
             <input class="do-input" name="reason" required minlength="5" placeholder="写清为什么要改方案（影响范围/原因）" style="flex:1;min-width:260px">
-            <button class="do-btn" type="submit">申请解除方案固定</button>
+            <button class="do-btn danger-solid" type="submit">⚠ 申请解除方案固定</button>
           </form>
           {% if scheme_unlock.latest and scheme_unlock.latest['status'] in ('已驳回', '已失效') %}
           <div class="do-muted" style="width:100%">上次申请 #{{ scheme_unlock.latest['id'] }}：{{ scheme_unlock.latest['status'] }}{% if scheme_unlock.latest['review_comment'] %} · {{ scheme_unlock.latest['review_comment'] }}{% endif %}</div>
@@ -476,11 +476,38 @@
         <form method="post" action="{{ url_for('demand_order.request_unlock', order_id=row['id']) }}" style="flex:1;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <input type="hidden" name="scope" value="test_plan">
           <input class="do-input" name="reason" required minlength="5" placeholder="写清为什么要改测试方案（新增场景/需求变更）" style="flex:1;min-width:260px">
-          <button class="do-btn" type="submit">申请解除测试方案固定</button>
+          <button class="do-btn danger-solid" type="submit">⚠ 申请解除测试方案固定</button>
         </form>
         {% endif %}
       </div>
       {% endif %}
+      {% endif %}
+    </div>
+
+    <div class="do-card" style="border-color:#e6edf7;background:#fbfcff">
+      <h2>方案约定（只读参考） <span class="do-muted" style="font-weight:400">写测试方案时直接对照，不用来回切页</span></h2>
+      {% if scheme %}
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">
+        <div>
+          <div class="do-label">变更范围 / 变更点</div>
+          <div class="do-readonly" style="white-space:pre-wrap;line-height:1.7">{{ scheme['change_scope'] or '方案未填写变更范围' }}</div>
+        </div>
+        <div>
+          <div class="do-label">验收标准</div>
+          <div class="do-readonly" style="white-space:pre-wrap;line-height:1.7">{{ row['acceptance'] or '方案未填写验收标准' }}</div>
+        </div>
+        <div>
+          <div class="do-label">开发自测点</div>
+          <div class="do-readonly" style="white-space:pre-wrap;line-height:1.7">{{ scheme['self_test_points'] or '方案未填写开发自测点' }}</div>
+        </div>
+        <div>
+          <div class="do-label">测试要点摘要</div>
+          <div class="do-readonly" style="white-space:pre-wrap;line-height:1.7">{{ scheme['qa_test_points'] or '方案未填写测试要点' }}</div>
+        </div>
+      </div>
+      <p class="do-muted" style="margin:10px 0 0">这里是方案页的只读副本；需要修改时回「方案与验收」，由方案负责人按解除审批流程处理。</p>
+      {% else %}
+      <p class="do-muted" style="margin:0">方案还没生成，暂时没有可对照的变更点和验收信息。</p>
       {% endif %}
     </div>
 
