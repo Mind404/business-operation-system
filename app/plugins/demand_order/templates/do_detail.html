@@ -147,7 +147,7 @@
   {% if tab == 'overview' %}
     <form method="post" action="{{ url_for('demand_order.edit', order_id=row['id']) }}" class="do-card">
       <input type="hidden" name="section" value="basic">
-      <h2>需求定义 <span class="do-muted" style="font-weight:400">{% if can_edit %}可直接修改，保存后留痕{% elif edit_status_locked %}只读（工单进入交付/验收后，需求定义已锁定）{% else %}只读（无编辑权）{% endif %}</span></h2>
+      <h2>需求定义 <span class="do-muted" style="font-weight:400">{% if can_edit %}可直接修改，保存后留痕{% elif edit_status_locked %}只读（方案已固定或工单已交付，需求定义冻结；需管理员审批解除）{% else %}只读（无编辑权）{% endif %}</span></h2>
       <div class="do-grid">
         <div class="do-field do-span2">
           <label class="do-label">需求标题</label>
@@ -335,7 +335,17 @@
         <div class="do-field"><label class="do-label">参与人</label><div class="do-readonly">{{ row['scheme_participants'] or '—' }}</div></div>
         <div class="do-field"><label class="do-label">方案输出时间</label><div class="do-readonly">{{ row['scheme_output_date'] or (scheme['scheme_output_date'] if scheme else '') or '评审时未指定' }}</div></div>
       </div>
-      {% if not can_scheme_edit %}<p class="do-muted" style="margin:10px 0 0">{% if scheme_status_locked %}当前工单已进入交付/验收，方案与验收标准已锁定，不能修改或增删附件。{% else %}当前账号不是这条需求的方案负责人/参与人，方案内容只读；需要调整责任人请联系需求确认人或管理员。{% endif %}</p>{% endif %}
+      {% if scheme_unlock.grant %}
+      <div class="do-flow-note" style="border-color:#f59e0b;background:#fffbeb">
+        <b>管理员已批准临时修改</b>
+        <span>修改窗口至 {{ scheme_unlock.grant['expires_at'][:16] }}（审批人 {{ scheme_unlock.grant['granted_by'] }}）。窗口内普通用户可以改方案与需求定义；改完请点「重新固定方案」，窗口立即收回，逾期自动失效。</span>
+      </div>
+      {% elif scheme_locked and scheme_role_ok and not can_scheme_edit %}
+      <div class="do-flow-note" style="border-color:#e2e8f0;background:#f8fafc">
+        <b>方案已固定，普通用户只读</b>
+        <span>标题、产品、客户、需求描述、验收标准与实现方案都已冻结。需要调整时提交「申请解除方案固定」，由系统管理员审批通过后才进入限时修改窗口。</span>
+      </div>
+      {% elif not can_scheme_edit %}<p class="do-muted" style="margin:10px 0 0">{% if scheme_status_locked %}当前工单已进入交付/验收，方案与验收标准已锁定，不能修改或增删附件。{% else %}当前账号不是这条需求的方案负责人/参与人，方案内容只读；需要调整责任人请联系需求确认人或管理员。{% endif %}</p>{% endif %}
     </div>
 
     <div class="do-card">
@@ -396,7 +406,35 @@
           <button class="do-btn" type="submit" form="schemeForm">保存方案</button>
           {% if row['status'] == '待方案' %}
           <button class="do-btn primary" type="submit" form="schemeForm" name="lock" value="1"
-                  onclick="return confirm('锁定后方案和验收标准生效，并指派测试方案确认人；版本规划要等测试方案锁定后才能纳入，确定？')">锁定方案并指派测试方案确认人</button>
+                  onclick="return confirm('固定后方案和验收标准生效，并指派测试方案确认人；普通用户不能再改，需管理员审批才能解除。确定？')">固定方案并指派测试方案确认人</button>
+          {% elif scheme_unlock.grant %}
+          <button class="do-btn primary" type="submit" form="schemeForm" name="lock" value="1"
+                  onclick="return confirm('重新固定后修改窗口立即收回，测试方案需要按新方案重新编写并固定，确定？')">重新固定方案（收回修改窗口）</button>
+          {% endif %}
+        </div>
+        {% elif scheme_role_ok and scheme_locked %}
+        <div class="do-actions" style="align-items:flex-start">
+          {% if scheme_unlock.pending %}
+          <div style="flex:1;min-width:260px">
+            <div class="do-flow-note" style="border-color:#f59e0b;background:#fffbeb;margin:0">
+              <b>解除申请待审批 · #{{ scheme_unlock.pending['id'] }}</b>
+              <span>{{ scheme_unlock.pending['requester'] }} 提交：{{ scheme_unlock.pending['reason'] }}。管理员审批前方案保持只读。</span>
+            </div>
+          </div>
+          <form method="post" action="{{ url_for('demand_order.cancel_unlock', order_id=row['id']) }}">
+            <input type="hidden" name="scope" value="scheme">
+            <input type="hidden" name="request_id" value="{{ scheme_unlock.pending['id'] }}">
+            <button class="do-btn" type="submit">撤回申请</button>
+          </form>
+          {% else %}
+          <form method="post" action="{{ url_for('demand_order.request_unlock', order_id=row['id']) }}" style="flex:1;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <input type="hidden" name="scope" value="scheme">
+            <input class="do-input" name="reason" required minlength="5" placeholder="写清为什么要改方案（影响范围/原因）" style="flex:1;min-width:260px">
+            <button class="do-btn" type="submit">申请解除方案固定</button>
+          </form>
+          {% if scheme_unlock.latest and scheme_unlock.latest['status'] in ('已驳回', '已失效') %}
+          <div class="do-muted" style="width:100%">上次申请 #{{ scheme_unlock.latest['id'] }}：{{ scheme_unlock.latest['status'] }}{% if scheme_unlock.latest['review_comment'] %} · {{ scheme_unlock.latest['review_comment'] }}{% endif %}</div>
+          {% endif %}
           {% endif %}
         </div>
         {% endif %}
@@ -413,8 +451,36 @@
         <div class="do-field"><label class="do-label">测试方案输出时间</label><div class="do-readonly">{{ row['test_plan_output_date'] or row['scheme_output_date'] or '—' }}</div></div>
         <div class="do-field"><label class="do-label">当前状态</label><div class="do-readonly">{% if row['test_plan_locked_at'] %}已锁定 · {{ row['test_plan_locked_by'] }} · {{ row['test_plan_locked_at'] }}{% elif row['status'] == '待测试方案' %}待编写/锁定{% else %}{{ STATUS_LABELS.get(row['status'], row['status']) }}{% endif %}</div></div>
       </div>
-      {% if not can_test_design_edit %}
-      <p class="do-muted" style="margin:10px 0 0">{% if test_design_role_ok and row['status'] != '待测试方案' %}测试方案已锁定，用例只读；部门测试转测时会自动带出这批判例。{% else %}当前账号不是测试方案确认人/参与人，测试方案只读；需要调整责任人请联系方案制定人或管理员。{% endif %}</p>
+      {% if test_unlock.grant %}
+      <div class="do-flow-note" style="border-color:#f59e0b;background:#fffbeb">
+        <b>管理员已批准临时修改</b>
+        <span>测试方案修改窗口至 {{ test_unlock.grant['expires_at'][:16] }}（审批人 {{ test_unlock.grant['granted_by'] }}）。改完请点「重新固定测试方案」，窗口立即收回。</span>
+      </div>
+      {% elif not can_test_design_edit %}
+      <p class="do-muted" style="margin:10px 0 0">{% if test_design_role_ok and test_locked %}测试方案已固定，用例只读；部门测试转测时会自动带出这批判例。需要调整请提交解除申请。{% else %}当前账号不是测试方案确认人/参与人，测试方案只读；需要调整责任人请联系方案制定人或管理员。{% endif %}</p>
+      {% if test_design_role_ok and test_locked %}
+      <div class="do-actions" style="align-items:flex-start;margin-top:10px">
+        {% if test_unlock.pending %}
+        <div style="flex:1;min-width:260px">
+          <div class="do-flow-note" style="border-color:#f59e0b;background:#fffbeb;margin:0">
+            <b>解除申请待审批 · #{{ test_unlock.pending['id'] }}</b>
+            <span>{{ test_unlock.pending['requester'] }} 提交：{{ test_unlock.pending['reason'] }}。管理员审批前测试方案保持只读。</span>
+          </div>
+        </div>
+        <form method="post" action="{{ url_for('demand_order.cancel_unlock', order_id=row['id']) }}">
+          <input type="hidden" name="scope" value="test_plan">
+          <input type="hidden" name="request_id" value="{{ test_unlock.pending['id'] }}">
+          <button class="do-btn" type="submit">撤回申请</button>
+        </form>
+        {% else %}
+        <form method="post" action="{{ url_for('demand_order.request_unlock', order_id=row['id']) }}" style="flex:1;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <input type="hidden" name="scope" value="test_plan">
+          <input class="do-input" name="reason" required minlength="5" placeholder="写清为什么要改测试方案（新增场景/需求变更）" style="flex:1;min-width:260px">
+          <button class="do-btn" type="submit">申请解除测试方案固定</button>
+        </form>
+        {% endif %}
+      </div>
+      {% endif %}
       {% endif %}
     </div>
 
@@ -471,7 +537,7 @@
       <div class="do-flow-note" style="border-color:#f59e0b;background:#fffbeb;margin-top:14px">
         <b>引用的基础用例已更新</b>
         <span>{% for r in test_summary.drift %}<a href="{{ url_for('quality_testing.assets') }}?q={{ r['case_code'] }}">{{ r['case_code'] }} {{ r['case_title'] }}</a>{% if not loop.last %}、{% endif %}{% endfor %} 的内容和锁定时的指纹不一致，请复核后重新锁定。</span>
-        {% if row['status'] in ['待测试方案','方案已定'] and (is_admin or test_design_role_ok) %}
+        {% if can_test_design_edit %}
         <form method="post" action="{{ url_for('demand_order.test_design_relock', order_id=row['id']) }}" style="display:inline">
           <button class="do-btn" type="submit">复核并重新锁定</button>
         </form>
@@ -549,12 +615,12 @@
       </form>
     </div>
 
-    {% if row['status'] == '待测试方案' %}
+    {% if can_test_design_edit and (row['status'] == '待测试方案' or test_unlock.grant) %}
     <div class="do-card" style="border-color:#bbf7d0;background:#f7fffb">
-      <h2>锁定测试方案 <span class="do-muted" style="font-weight:400">锁定后需求才进入版本规划候选</span></h2>
-      <p class="do-muted" style="margin:-4px 0 10px">锁定前请确认：至少 1 条用例；每条用例都有标题、测试方法、操作步骤、预期结果；用例已覆盖需求与变更点。锁定后部门测试转测会直接带出这批判例。</p>
-      <form method="post" action="{{ url_for('demand_order.test_design_lock', order_id=row['id']) }}" onsubmit="return confirm('锁定测试方案后用例只读，需求进入版本规划候选，确定？')">
-        <button class="do-btn primary" type="submit" {{ 'disabled' if not test_summary.case_total }}>锁定测试方案（定制 {{ test_summary.custom_count }} + 引用 {{ test_summary.ref_count }}）</button>
+      <h2>{{ '重新固定测试方案' if test_unlock.grant else '固定测试方案' }} <span class="do-muted" style="font-weight:400">{{ '改完立即收回修改窗口' if test_unlock.grant else '固定后需求才进入版本规划候选' }}</span></h2>
+      <p class="do-muted" style="margin:-4px 0 10px">固定前请确认：至少 1 条用例；每条用例都有标题、测试方法、操作步骤、预期结果；用例已覆盖需求与变更点。固定后部门测试转测会直接带出这批判例；普通用户如需再改，必须走管理员审批。</p>
+      <form method="post" action="{{ url_for('demand_order.test_design_lock', order_id=row['id']) }}" onsubmit="return confirm('固定测试方案后用例只读，普通用户需管理员审批才能再改，确定？')">
+        <button class="do-btn primary" type="submit" {{ 'disabled' if not test_summary.case_total }}>{{ '重新固定测试方案' if test_unlock.grant else '固定测试方案' }}（定制 {{ test_summary.custom_count }} + 引用 {{ test_summary.ref_count }}）</button>
         {% if not test_summary.case_total %}<span class="do-muted" style="margin-left:8px">先保存定制用例或引用基础用例</span>{% endif %}
       </form>
     </div>

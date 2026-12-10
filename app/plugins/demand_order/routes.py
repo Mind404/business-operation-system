@@ -40,6 +40,7 @@ def _request_cache():
     return cache
 
 from plugin_system import create_plugin_table, get_db, get_plugin_db, log_operation
+import lock_service
 from demand_status import (ACTIVE_STATUSES, CLOSE_SOURCE_LABELS, CLOSE_SOURCE_LOOP, CLOSE_SOURCE_MANUAL, STATUS_LABELS,
                            CLOSE_SOURCE_REVIEW, LEGACY_STATUS_MAP, NEXT_STEP, STAGE_BY_STATUS,
                            STAGE_CLOSED, STAGE_GROUPS, STATUS_CLOSED, STATUS_FLOW, STATUS_HOLD,
@@ -60,6 +61,7 @@ L_TIMELINE = 'demand_order_timeline'
 L_TRANSFERS = 'demand_order_transfers'
 L_STEPS = 'demand_order_steps'
 L_FILES = 'demand_order_attachments'
+L_UNLOCK_GRANTS = 'demand_order_unlock_grants'
 UPLOAD_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'uploads')
 
 SOURCES = ['系统建设需求', '应用投需求', '市场客户需求', '内部改进', '其他']
@@ -250,6 +252,17 @@ DDL = [
         size INTEGER DEFAULT 0,
         uploaded_by TEXT DEFAULT '',
         uploaded_at TEXT)'''),
+    (L_UNLOCK_GRANTS, '''CREATE TABLE IF NOT EXISTS demand_order_unlock_grants (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_id INTEGER NOT NULL,
+        scope TEXT DEFAULT '',
+        request_id INTEGER DEFAULT 0,
+        granted_by TEXT DEFAULT '',
+        granted_at TEXT DEFAULT '',
+        expires_at TEXT DEFAULT '',
+        used_at TEXT DEFAULT '',
+        revoked_at TEXT DEFAULT '',
+        reason TEXT DEFAULT '')'''),
 ]
 
 _T = {}
@@ -603,27 +616,74 @@ def _can_edit(row):
 
 
 def _can_view(row):
-    """详情可见性：管理员、产品负责人、以及这条需求的关系人。"""
-    if not row:
-        return False
-    if _is_admin():
-        return True
-    me = _me()
-    keys = row.keys() if hasattr(row, 'keys') else ()
-    if any(_same_user(me, row[k]) for k in ('created_by', 'confirmer', 'owner', 'scheme_owner',
-                                             'dev_owner', 'proposer', 'test_plan_owner') if k in keys):
-        return True
-    if _in_people(me, row['scheme_participants'] if 'scheme_participants' in keys else ''):
-        return True
-    if _in_people(me, row['test_plan_participants'] if 'test_plan_participants' in keys else ''):
-        return True
-    product_code = (row['product_code'] or '').strip()
-    if not product_code:
-        return False
-    for p in _product_options(active_only=False):
-        if (p.get('code') or '') == product_code and _same_user(me, p.get('owner') or ''):
-            return True
-    return False
+    """详情可见性：v17.8.28.0 起对全部已登录用户开放。
+
+    需求工单是跨部门协作对象：开发、测试、计划、采购都要能看到需求原文才能干活。
+    早先按「关系人白名单」限制查看，导致非责任人打开列表处处“无查看权限”，业务无法开展。
+    查看开放不等于编辑开放：修改仍由 _can_edit / _can_scheme_edit / _can_test_design_edit 控制。
+    """
+    return bool(row) and bool(_me())
+
+
+# ---------------------------------------------------------------- 解锁申请与临时修改窗口
+def _unlock_grant(order_id, scope):
+    """取当前有效的解锁授权；过期/已用/已撤销一律视为没有。"""
+    try:
+        row = get_db().execute(
+            'SELECT * FROM %s WHERE order_id=? AND scope=? AND COALESCE(used_at,"")="" '
+            'AND COALESCE(revoked_at,"")="" AND expires_at>? ORDER BY id DESC LIMIT 1'
+            % _t(L_UNLOCK_GRANTS), (order_id, scope, _now())).fetchone()
+        return dict(row) if row else None
+    except Exception:
+        return None
+
+
+def _grant_hours():
+    try:
+        from flask import current_app
+        return max(1, min(int(current_app.config.get('LOCK_UNLOCK_HOURS', 72)), 24 * 30))
+    except Exception:
+        return 72
+
+
+def _grant_until():
+    return (datetime.now() + timedelta(hours=_grant_hours())).strftime('%Y-%m-%d %H:%M:%S')
+
+
+def _grant_rows(order_id, scope):
+    return [dict(r) for r in get_db().execute(
+        'SELECT * FROM %s WHERE order_id=? AND scope=? ORDER BY id DESC LIMIT 5'
+        % _t(L_UNLOCK_GRANTS), (order_id, scope)).fetchall()]
+
+
+def _insert_grant(order_id, scope, request_id, granted_by, reason, expires_at, db=None):
+    db = db or get_db()
+    db.execute('INSERT INTO %s (order_id, scope, request_id, granted_by, granted_at, expires_at, reason) '
+               'VALUES (?,?,?,?,?,?,?)' % _t(L_UNLOCK_GRANTS),
+               (order_id, scope, int(request_id or 0), granted_by, _now(), expires_at, reason or ''))
+    db.commit()
+
+
+def _close_unlock_window(order_id, scope):
+    """重新固定后立即收回审批窗口：本地授权置为已用，平台申请单同步置为「已使用」。"""
+    grant = _unlock_grant(order_id, scope)
+    if grant:
+        try:
+            lock_service.mark_used(grant.get('request_id'))
+        except Exception:
+            pass
+    _consume_grant(order_id, scope)
+
+
+def _consume_grant(order_id, scope):
+    try:
+        db = get_db()
+        db.execute('UPDATE %s SET used_at=? WHERE order_id=? AND scope=? '
+                   'AND COALESCE(used_at,"")="" AND COALESCE(revoked_at,"")=""'
+                   % _t(L_UNLOCK_GRANTS), (_now(), order_id, scope))
+        db.commit()
+    except Exception:
+        pass
 
 
 def _can_review(row):
@@ -655,12 +715,20 @@ def _can_transfer(row):
 
 
 def _can_basic_edit(row):
-    """需求定义编辑权：有编辑权且工单仍在评审/方案阶段；进入交付后仅管理员可改。"""
+    """需求定义编辑权。
+
+    v17.8.28.0：方案一旦锁定，标题/产品/客户/需求描述/验收标准也随方案一起冻结；
+    普通用户只能通过「申请解除方案锁定」拿到限时窗口后再改，管理员保留超级权限。
+    """
     if not _can_edit(row):
         return False
     if _is_admin():
         return True
-    return row['status'] in (STATUS_NEW, '待方案', STATUS_TEST_PLAN, '方案已定')
+    if row['status'] in (STATUS_NEW, '待方案'):
+        return True
+    if not _can_scheme_role(row):
+        return False
+    return bool(_unlock_grant(row['id'], 'scheme'))
 
 
 def _in_people(me, text):
@@ -683,17 +751,21 @@ def _can_scheme_role(row):
 
 
 def _can_scheme_edit(row):
-    """方案与验收标准默认只归评审指定的负责人/参与人，且只在待方案/方案已定阶段可写。
+    """方案与验收标准默认只归评审指定的负责人/参与人，且只在待方案阶段可写。
 
-    系统管理员保留超级权限，可在方案责任人缺位时代写；代写会进入操作日志。
+    v17.8.28.0：方案锁定后普通用户不能直接改，必须先申请解除锁定；
+    管理员审批通过后产生一条限时授权（demand_order_unlock_grants），在窗口内可改，
+    改完重新锁定即收回窗口。系统管理员保留超级权限。
     """
     if row['status'] == STATUS_CLOSED:
         return False
     if _is_admin():
         return True
-    if row['status'] != '待方案':
+    if not _can_scheme_role(row):
         return False
-    return _can_scheme_role(row)
+    if row['status'] == '待方案':
+        return True
+    return bool(_unlock_grant(row['id'], 'scheme'))
 
 
 def _can_test_design_role(row):
@@ -703,14 +775,151 @@ def _can_test_design_role(row):
 
 
 def _can_test_design_edit(row):
-    """测试方案只在「待测试方案」阶段，由测试方案确认人/参与人或管理员编写。"""
+    """测试方案默认只在「待测试方案」阶段由确认人/参与人编写。
+
+    v17.8.28.0：锁定后如需修改，先申请解除锁定，管理员审批通过后在限时窗口内可改，
+    改完必须重新锁定；管理员保留超级权限。
+    """
     if row['status'] == STATUS_CLOSED:
         return False
     if _is_admin():
         return True
-    if row['status'] != STATUS_TEST_PLAN:
+    if not _can_test_design_role(row):
         return False
-    return _can_test_design_role(row)
+    if row['status'] == STATUS_TEST_PLAN:
+        return True
+    return bool(_unlock_grant(row['id'], 'test_plan'))
+
+
+# ---------------------------------------------------------------- 解除固定：申请 / 撤回 / 审批执行器
+UNLOCK_SCOPES = {
+    'scheme': {'kind': 'demand_scheme_unlock', 'label': '方案固定', 'tab': 'scheme'},
+    'test_plan': {'kind': 'demand_test_plan_unlock', 'label': '测试方案固定', 'tab': 'test_design'},
+}
+
+
+def _scheme_is_locked(row):
+    if (row['status'] or '') not in (STATUS_NEW, '待方案'):
+        return True
+    cur = _current_scheme(row['id'])
+    return bool(cur and (cur['locked_at'] or '').strip())
+
+
+def _unlock_view(order_id, scope):
+    """详情页展示解除固定状态：有效窗口、待审批申请、最近一次结果。"""
+    info = UNLOCK_SCOPES[scope]
+    grant = _unlock_grant(order_id, scope)
+    pending = lock_service.pending_for_target(info['kind'], str(order_id))
+    latest = lock_service.latest_for_target(info['kind'], str(order_id))
+    return {'scope': scope, 'grant': grant, 'pending': pending, 'latest': latest,
+            'kind': info['kind'], 'label': info['label'], 'tab': info['tab']}
+
+
+@blueprint.route('/<int:order_id>/unlock-request', methods=['POST'])
+def request_unlock(order_id):
+    """普通用户提交解除固定申请；管理员审批通过前，锁定事实不变。"""
+    _ensure_tables()
+    row = _get(order_id)
+    if not _can_view(row):
+        abort(403)
+    scope = _form('scope')
+    if scope not in UNLOCK_SCOPES:
+        flash('解除范围不合法', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id))
+    info = UNLOCK_SCOPES[scope]
+    if _is_admin():
+        flash('系统管理员可直接修改，无需提交解除申请', 'info')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab=info['tab']))
+    if scope == 'scheme':
+        if not _can_scheme_role(row):
+            flash('只有方案负责人/参与人可以申请解除方案固定', 'error')
+            return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+        if not _scheme_is_locked(row):
+            flash('方案尚未固定，可以直接修改', 'error')
+            return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+    else:
+        if not _can_test_design_role(row):
+            flash('只有测试方案确认人/参与人可以申请解除测试方案固定', 'error')
+            return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+        if not (row['test_plan_locked_at'] or '').strip():
+            flash('测试方案尚未固定，可以直接修改', 'error')
+            return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    if _unlock_grant(order_id, scope):
+        flash('当前已在管理员批准的修改窗口内，可以直接修改；改完请重新固定', 'info')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab=info['tab']))
+    reason = _form('reason')
+    if len(reason) < 5:
+        flash('请写清解除固定的原因（至少 5 个字），方便管理员判断影响范围', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab=info['tab']))
+    tab_url = url_for('demand_order.detail', order_id=order_id, tab=info['tab'])
+    ok, msg, req_id = lock_service.submit_request(
+        info['kind'], 'demand_order', order_id, str(order_id),
+        '%s %s · %s' % (row['no'] or '#%s' % order_id, row['title'] or '', info['label']),
+        reason, _my_name(), session.get('user_role') or '', {'url': tab_url})
+    if not ok:
+        flash(msg, 'error')
+        return redirect(tab_url)
+    _tl(order_id, '提交解除%s申请' % info['label'], '申请单 #%s；原因：%s' % (req_id, reason))
+    log_operation('demand_order', 'unlock_request',
+                  '工单 #%s 提交解除%s申请 #%s' % (order_id, info['label'], req_id), operator=_my_name())
+    flash('解除申请已提交，等待系统管理员审批；通过后可在限时窗口内修改', 'success')
+    return redirect(tab_url)
+
+
+@blueprint.route('/<int:order_id>/unlock-cancel', methods=['POST'])
+def cancel_unlock(order_id):
+    req_id = request.form.get('request_id', type=int)
+    row = _get(order_id)
+    if not row or not req_id:
+        abort(404)
+    scope = _form('scope')
+    tab = UNLOCK_SCOPES.get(scope, {}).get('tab', 'scheme')
+    ok, msg = lock_service.cancel_request(req_id, _my_name())
+    flash(msg, 'success' if ok else 'error')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab=tab))
+
+
+@lock_service.register_executor('demand_scheme_unlock')
+def _exec_demand_scheme_unlock(req, reviewer):
+    # 审批入口在平台主库，这里必须显式取需求工单插件库，不能依赖请求上下文路由。
+    con = get_plugin_db('demand_order')
+    try:
+        order_id = int(req.get('target_id') or 0)
+        row = con.execute('SELECT * FROM %s WHERE id=?' % L_ORDERS, (order_id,)).fetchone()
+        if not row:
+            return False, '需求工单不存在或已删除', None
+        if row['status'] == STATUS_CLOSED:
+            return False, '工单已关闭，不能再解除方案固定', None
+        expires = lock_service.grant_until()
+        _insert_grant(order_id, 'scheme', req['id'], reviewer, req.get('reason') or '', expires, db=con)
+        _tl(order_id, '解除方案固定审批通过',
+            '%s 批准，修改窗口至 %s；原因：%s' % (reviewer, expires, req.get('reason') or ''), db=con)
+    finally:
+        con.close()
+    log_operation('demand_order', 'unlock_approved',
+                  '工单 #%s 解除方案固定审批通过，窗口至 %s' % (order_id, expires), operator=reviewer)
+    return True, '已批准，方案可在 %s 前修改；改完请重新固定' % expires, {'valid_until': expires}
+
+
+@lock_service.register_executor('demand_test_plan_unlock')
+def _exec_demand_test_plan_unlock(req, reviewer):
+    con = get_plugin_db('demand_order')
+    try:
+        order_id = int(req.get('target_id') or 0)
+        row = con.execute('SELECT * FROM %s WHERE id=?' % L_ORDERS, (order_id,)).fetchone()
+        if not row:
+            return False, '需求工单不存在或已删除', None
+        if row['status'] == STATUS_CLOSED:
+            return False, '工单已关闭，不能再解除测试方案固定', None
+        expires = lock_service.grant_until()
+        _insert_grant(order_id, 'test_plan', req['id'], reviewer, req.get('reason') or '', expires, db=con)
+        _tl(order_id, '解除测试方案固定审批通过',
+            '%s 批准，修改窗口至 %s；原因：%s' % (reviewer, expires, req.get('reason') or ''), db=con)
+    finally:
+        con.close()
+    log_operation('demand_order', 'unlock_approved',
+                  '工单 #%s 解除测试方案固定审批通过，窗口至 %s' % (order_id, expires), operator=reviewer)
+    return True, '已批准，测试方案可在 %s 前修改；改完请重新固定' % expires, {'valid_until': expires}
 
 
 def _business_assignee(row):
@@ -2694,6 +2903,9 @@ def detail(order_id):
     can_edit_basic = _can_basic_edit(row)
     scheme_role_ok = _can_scheme_role(row)
     scheme_editable = _can_scheme_edit(row)
+    scheme_locked = _scheme_is_locked(row)
+    scheme_unlock = _unlock_view(order_id, 'scheme')
+    test_unlock = _unlock_view(order_id, 'test_plan')
     test_design_editable = _can_test_design_edit(row)
     test_cases = test_design.cases_for(dict(row))
     test_summary = test_design.summary_for(dict(row))
@@ -2729,7 +2941,10 @@ def detail(order_id):
                            reviewer_label=reviewer_label, review_blocked_reason=review_blocked_reason,
                            transfer_users=transfer_users,
                            can_scheme_edit=scheme_editable,
+                           scheme_role_ok=scheme_role_ok,
                            scheme_status_locked=bool(scheme_role_ok and not scheme_editable),
+                           scheme_locked=scheme_locked, scheme_unlock=scheme_unlock,
+                           test_unlock=test_unlock, test_locked=bool((row['test_plan_locked_at'] or '').strip()),
                            scheme_files=_scheme_files(order_id),
                            can_test_design_edit=test_design_editable,
                            test_design_role_ok=_can_test_design_role(row),
@@ -2789,9 +3004,8 @@ def edit(order_id):
     if section == 'basic' and not _product_valid(_form('product_code')):
         flash('产品必须从版本规划的产品档案中选择；如档案里没有，请先在版本规划新增产品', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='overview'))
-    if section == 'basic' and row['status'] not in (STATUS_NEW, '待方案', STATUS_TEST_PLAN, '方案已定') \
-            and not _is_admin():
-        flash('工单已进入「%s」，基本信息只有管理员能改' % row['status'], 'error')
+    if section == 'basic' and not _can_basic_edit(row):
+        flash('方案已锁定，需求定义已冻结；如需修改请先提交「申请解除方案锁定」，管理员审批通过后再改', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id))
 
     changed = []
@@ -3102,16 +3316,18 @@ def scheme(order_id):
     _ensure_tables()
     row = _get(order_id)
     admin_override = bool(_is_admin() and not _can_scheme_role(row))
+    grant = _unlock_grant(order_id, 'scheme')
     if not _can_scheme_edit(row):
-        flash('只有方案负责人、参与人或管理员可以修改方案', 'error')
+        flash('只有方案负责人、参与人或管理员可以修改方案；方案锁定后请先提交解除锁定申请', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
-    if row['status'] not in ('待方案', STATUS_TEST_PLAN, '方案已定', STATUS_CLOSED) and not _is_admin():
+    if row['status'] not in ('待方案', STATUS_TEST_PLAN, '方案已定', STATUS_CLOSED) \
+            and not _is_admin() and not grant:
         flash('当前状态「%s」不能修改方案' % row['status'], 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
-    if not _is_admin() and row['status'] != '待方案':
-        flash('方案已锁定；如需修改请由管理员在测试方案锁定前处理', 'error')
+    if not _is_admin() and row['status'] != '待方案' and not grant:
+        flash('方案已锁定；如需修改请提交「申请解除方案锁定」，管理员审批通过后再改', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
-    if _form('lock') and row['status'] != '待方案':
+    if _form('lock') and row['status'] != '待方案' and not grant and not _is_admin():
         flash('当前工单已进入「%s」，不能重复锁定方案' % row['status'], 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
     level = _form('level')
@@ -3181,9 +3397,14 @@ def scheme(order_id):
                    'locked_by, locked_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)' % _t(L_SCHEMES),
                    (order_id,) + data + ((_my_name(), _now()) if lock else ('', '')))
     if lock:
+        # 首次锁定进入「待测试方案」；审批解锁后的重新锁定沿用业务状态，
+        # 但方案内容变了，测试方案必须重做，因此清空测试方案锁定事实。
+        target_status = STATUS_TEST_PLAN if row['status'] in ('待方案', STATUS_TEST_PLAN, '方案已定') else row['status']
+        clear_test = ', test_plan_locked_by="", test_plan_locked_at=""' if target_status == STATUS_TEST_PLAN else ''
         db.execute('UPDATE %s SET status=?, level=?, level_source=?, acceptance=?, test_plan_owner=?, '
-                   'test_plan_participants=?, test_plan_output_date=?, updated_at=? WHERE id=?' % _t(L_ORDERS),
-                   (STATUS_TEST_PLAN, level, '方案锁定', _form('acceptance', row['acceptance']),
+                   'test_plan_participants=?, test_plan_output_date=?, updated_at=?%s WHERE id=?'
+                   % (_t(L_ORDERS), clear_test),
+                   (target_status, level, '方案锁定', _form('acceptance', row['acceptance']),
                     test_plan_owner, test_plan_participants, test_plan_output_date, _now(), order_id))
     else:
         reopen = row['status'] == '方案已定'
@@ -3199,6 +3420,8 @@ def scheme(order_id):
         if reopen:
             flash('方案内容已修改，测试方案已退回「待测试方案」，请测试方案确认人复核用例后重新锁定', 'warning')
     db.commit()
+    if lock:
+        _close_unlock_window(order_id, 'scheme')
     locked_row = dict(row)
     locked_row.update({'test_plan_owner': test_plan_owner, 'test_plan_participants': test_plan_participants,
                        'test_plan_output_date': test_plan_output_date,
@@ -3238,11 +3461,8 @@ def scheme(order_id):
 def test_case_save(order_id):
     _ensure_tables()
     row = _get(order_id)
-    if row['status'] != STATUS_TEST_PLAN:
-        flash('只有「待测试方案」阶段可以编写测试用例', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
     if not _can_test_design_edit(row):
-        flash('只有测试方案确认人/参与人或管理员可以编写测试用例', 'error')
+        flash('测试方案已固定或当前账号无权限；如需修改请先提交「申请解除测试方案固定」并由管理员审批', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
     case_id = int(_form('case_id') or 0)
     try:
@@ -3263,11 +3483,8 @@ def test_case_save(order_id):
 def test_case_delete(order_id, case_id):
     _ensure_tables()
     row = _get(order_id)
-    if row['status'] != STATUS_TEST_PLAN:
-        flash('只有「待测试方案」阶段可以删除测试用例', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
     if not _can_test_design_edit(row):
-        flash('只有测试方案确认人/参与人或管理员可以删除测试用例', 'error')
+        flash('测试方案已固定或当前账号无权限；如需删除请先申请解除测试方案固定', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
     try:
         test_design.delete_case(dict(row), case_id)
@@ -3283,11 +3500,8 @@ def test_case_delete(order_id, case_id):
 def test_design_lock(order_id):
     _ensure_tables()
     row = _get(order_id)
-    if row['status'] != STATUS_TEST_PLAN:
-        flash('只有「待测试方案」阶段可以锁定测试方案，当前：%s' % row['status'], 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
     if not _can_test_design_edit(row):
-        flash('只有测试方案确认人/参与人或管理员可以锁定测试方案', 'error')
+        flash('只有测试方案确认人/参与人，或已获管理员批准的修改窗口，才能锁定测试方案', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
     summary = test_assets.plan_summary(dict(row))
     if summary['drift']:
@@ -3308,6 +3522,7 @@ def test_design_lock(order_id):
     db.execute('UPDATE %s SET test_plan_locked_by=?, test_plan_locked_at=? WHERE order_id=? AND is_current=1'
                % _t(L_SCHEMES), (_my_name(), _now(), order_id))
     db.commit()
+    _close_unlock_window(order_id, 'test_plan')
     _tl(order_id, '测试方案锁定', '共 %d 条测试用例；锁定人 %s' % (locked, _my_name()))
     log_operation('demand_order', 'test_design_lock',
                   '工单 %s 测试方案锁定，用例 %d 条' % (row['no'] or order_id, locked),
@@ -3324,11 +3539,8 @@ def test_case_ref_add(order_id):
     """引用一条基础用例：只建立关系与内容指纹，不复制内容。"""
     _ensure_tables()
     row = _get(order_id)
-    if row['status'] != STATUS_TEST_PLAN:
-        flash('只有「待测试方案」阶段可以引用基础用例', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
     if not _can_test_design_edit(row):
-        flash('只有测试方案确认人/参与人或管理员可以引用基础用例', 'error')
+        flash('测试方案已固定或当前账号无权限；如需调整请先申请解除测试方案固定', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
     case_id = int(_form('case_id') or 0)
     req_id = test_design.sync_demand_requirement(dict(row))
@@ -3345,8 +3557,8 @@ def test_case_ref_add(order_id):
 def test_case_ref_remove(order_id, case_id):
     _ensure_tables()
     row = _get(order_id)
-    if row['status'] != STATUS_TEST_PLAN or not _can_test_design_edit(row):
-        flash('当前状态下不能移除引用', 'error')
+    if not _can_test_design_edit(row):
+        flash('测试方案已固定或当前账号无权限；如需调整请先申请解除测试方案固定', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
     req = test_design.requirement_for(dict(row))
     if req:
@@ -3361,11 +3573,8 @@ def test_design_relock(order_id):
     """基础用例内容变更后由测试方案确认人复核并重新锁定。"""
     _ensure_tables()
     row = _get(order_id)
-    if row['status'] not in (STATUS_TEST_PLAN, '方案已定'):
-        flash('当前状态不能重新锁定测试方案', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
-    if not (_is_admin() or _can_test_design_role(row)):
-        flash('只有测试方案确认人/参与人或管理员可以重新锁定', 'error')
+    if not _can_test_design_edit(row):
+        flash('只有测试方案确认人/参与人，或已获管理员批准的修改窗口，才能重新锁定', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
     ok, msg = test_assets.relock_plan(dict(row), _my_name())
     if not ok:
@@ -3376,6 +3585,7 @@ def test_design_relock(order_id):
         db.execute('UPDATE %s SET status=?, test_plan_locked_by=?, test_plan_locked_at=?, updated_at=? WHERE id=?'
                    % _t(L_ORDERS), ('方案已定', _my_name(), _now(), _now(), order_id))
         db.commit()
+    _close_unlock_window(order_id, 'test_plan')
     _tl(order_id, '复核并重新锁定测试方案', '基础用例内容已更新，按当前内容刷新引用指纹')
     flash('测试方案已按当前用例内容重新锁定', 'success')
     return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))

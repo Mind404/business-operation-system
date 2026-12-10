@@ -36,6 +36,8 @@ try:
 except Exception:
     APP_VERSION = '13.0.0.11'
 
+import lock_service  # v17.8.28.0：锁定变更审批（需求方案/测试方案/版本范围）
+
 # v12.7.2 性能优化：WSGI 层 gzip 压缩中间件（静态文件也能压缩，15MB manifest→~4MB）
 class GzipMiddleware:
     """轻量 gzip 中间件：对文本类型响应自动压缩，减少局域网传输时间。"""
@@ -1181,6 +1183,59 @@ def admin_open_api_regenerate():
     _oa.regenerate_key()
     flash('已生成新的 API Key，旧 Key 立即失效；用到旧 Key 的脚本需要同步更新。', 'success')
     return redirect(url_for('admin_open_api'))
+
+
+# ============================================================
+# v17.8.28.0 锁定变更审批：方案/测试方案固定、版本需求冻结后的解除申请
+# 普通用户只能提交申请，管理员在这里审批；通过后才产生限时修改窗口或解冻事实。
+# ============================================================
+def _can_review_lock_change():
+    """系统管理员（平台管理员/业务管理员）可审批锁定变更。"""
+    return session.get('user_role') in ('admin', 'platform_admin')
+
+
+@app.route('/admin/lock-requests')
+def admin_lock_requests():
+    if not _can_review_lock_change():
+        flash('无权限访问变更审批', 'error')
+        return redirect(url_for('index'))
+    status = (request.args.get('status') or '待审批').strip()
+    kind = (request.args.get('kind') or '').strip()
+    rows = lock_service.list_requests(status=None if status == '全部' else status,
+                                      kind=kind or None, limit=300)
+    for r in rows:
+        try:
+            r['extra_obj'] = json.loads(r.get('extra') or '{}')
+        except Exception:
+            r['extra_obj'] = {}
+    counts = {s: len(lock_service.list_requests(status=s, limit=1000))
+              for s in ('待审批', '已通过', '已驳回', '已取消', '已使用', '已失效')}
+    return render_template('lock_requests.html', rows=rows, status=status, kind=kind,
+                           counts=counts, kind_labels=lock_service.KIND_LABELS,
+                           statuses=('待审批', '已通过', '已驳回', '已取消', '已使用', '已失效'))
+
+
+@app.route('/admin/lock-requests/<int:req_id>/review', methods=['POST'])
+def admin_lock_request_review(req_id):
+    if not _can_review_lock_change():
+        flash('无权限审批变更申请', 'error')
+        return redirect(url_for('index'))
+    decision = (request.form.get('decision') or '').strip()
+    comment = (request.form.get('comment') or '').strip()
+    if decision not in ('approve', 'reject'):
+        flash('审批动作不合法', 'error')
+        return redirect(url_for('admin_lock_requests'))
+    if decision == 'reject' and not comment:
+        flash('驳回必须填写原因', 'error')
+        return redirect(url_for('admin_lock_requests'))
+    ok, msg = lock_service.review_request(req_id, decision == 'approve',
+                                          session.get('display_name') or session.get('username') or '',
+                                          comment)
+    flash(msg, 'success' if ok else 'error')
+    next_url = (request.form.get('next') or '').strip()
+    if not next_url.startswith('/admin/lock-requests'):
+        next_url = url_for('admin_lock_requests')
+    return redirect(next_url)
 
 
 @app.route('/admin/db-cleanup')
@@ -2518,12 +2573,19 @@ def submit_status_change(plugin_id, record_type, record_id, new_status, payload_
 @app.context_processor
 def inject_permissions():
     """向模板注入权限相关变量"""
+    lock_pending = 0
+    if session.get('user_role') in ('admin', 'platform_admin'):
+        try:
+            lock_pending = lock_service.pending_count()
+        except Exception:
+            lock_pending = 0
     return {
         'current_role': get_current_role(),
         'role_name': ROLE_PERMISSIONS.get(get_current_role(), {}).get('name', '未知'),
         'has_module_access': has_module_access,
         'is_readonly_module': is_readonly_module,
         'can_write': can_write,
+        'lock_pending_count': lock_pending,
     }
 
 # ============================================================

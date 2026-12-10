@@ -505,6 +505,24 @@
       </form>
     {% elif v['status'] in ('规划中', '开发中', '测试中', '待发布评审') and can_manage and v['frozen_at'] %}
       <span class="vp-muted">需求范围已于 {{ v['frozen_at'][:16] }} 冻结{% if v['frozen_by'] %}（{{ v['frozen_by']|disp }}）{% endif %}，构成已锁定</span>
+      {% if not is_admin and v['status'] != '规划中' %}
+        {% if unfreeze_info.pending %}
+        <span class="vp-muted">解除申请 #{{ unfreeze_info.pending['id'] }} 待审批：{{ unfreeze_info.pending['reason'] }}</span>
+        <form method="post" action="{{ url_for('version_plan.version_unfreeze_cancel', no=v['version_no'], product=v['product_code']) }}">
+          <input type="hidden" name="request_id" value="{{ unfreeze_info.pending['id'] }}">
+          <button class="vp-btn" type="submit">撤回申请</button>
+        </form>
+        {% else %}
+        <form method="post" action="{{ url_for('version_plan.version_unfreeze_request', no=v['version_no'], product=v['product_code']) }}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <input class="vp-input" name="reason" required minlength="5" placeholder="解除冻结原因（要增删哪些需求）" style="max-width:260px">
+          <button class="vp-btn vp-btn-primary" type="submit">申请解除冻结</button>
+        </form>
+        <span class="vp-muted">普通用户只能申请，系统管理员审批通过后才回到「规划中」并允许增删需求</span>
+        {% endif %}
+        {% if unfreeze_info.latest and unfreeze_info.latest['status'] in ('已驳回', '已失效') %}
+        <span class="vp-muted">上次申请 #{{ unfreeze_info.latest['id'] }}：{{ unfreeze_info.latest['status'] }}{% if unfreeze_info.latest['review_comment'] %} · {{ unfreeze_info.latest['review_comment'] }}{% endif %}</span>
+        {% endif %}
+      {% endif %}
     {% elif v['status'] == '已发布' and can_manage %}
       <form method="post" action="{{ url_for('version_plan.version_status', no=v['version_no'], product=v['product_code']) }}" onsubmit="return confirm('确认归档这个已发布版本？归档后流程结束。')">
         <input type="hidden" name="to" value="已归档">

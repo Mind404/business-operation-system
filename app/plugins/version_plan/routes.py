@@ -17,10 +17,11 @@ import re
 import sqlite3
 from datetime import date, datetime
 
-from flask import (Response, flash, jsonify, redirect, render_template, request, session, url_for)
+from flask import (Response, abort, flash, jsonify, redirect, render_template, request, session, url_for)
 
 from plugin_system import create_plugin_table, get_db, get_plugin_db
 from plugins.base import make_blueprint
+import lock_service
 from demand_status import (CLOSE_SOURCE_LABELS, CLOSE_SOURCE_VERSION, DONE_STATUSES,
                            NORMAL_PLANNABLE_STATUSES, OPEN_STATUSES, PLANNABLE_STATUSES,
                            PLAN_BUCKET_HINTS, PLAN_BUCKETS, PLAN_BUCKET_TAG, PLAN_EXCLUDED,
@@ -1176,6 +1177,7 @@ def version_detail(no):
                            can_submit_release=_release_submitter_allowed(v),
                            can_review_release=_release_reviewer_allowed(v),
                            product_owner_name=_product_owner_name(v.get('product_code')),
+                           unfreeze_info=_version_unfreeze_view(v),
                            can_manage=_can_manage_version(v), today=_today(), chain=chain)
 
 
@@ -1308,6 +1310,14 @@ def version_status(no):
         db.execute('UPDATE %s SET status=?, status_override="", updated_at=? WHERE id=?' % _t(L_VERSIONS),
                    (target, _now(), v['id']))
     db.commit()
+    if target == '已冻结':
+        # 重新冻结即收回上次审批的解冻窗口，避免第二次解冻被旧“已通过”申请卡住。
+        try:
+            active = lock_service.active_for_target('version_scope_unfreeze', _version_lock_key(v))
+            if active:
+                lock_service.mark_used(active['id'])
+        except Exception:
+            pass
     # v17.1 收敛：需求工单不手动点「开始交付」。版本真正进入开发后，由这里统一回写为交付中。
     if target in ('开发中', '测试中'):
         for d in _orders_of_version(no, v['product_code'] or ''):
@@ -1720,6 +1730,99 @@ def version_release_leftover_close(no):
     return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
 
 
+def _version_lock_key(v):
+    return '%s|%s' % ((v.get('product_code') or '').strip(), (v.get('version_no') or '').strip())
+
+
+def _version_unfreeze_view(v):
+    """版本详情页的解除冻结状态：待审批申请 + 最近一次结果。"""
+    key = _version_lock_key(v)
+    return {'pending': lock_service.pending_for_target('version_scope_unfreeze', key),
+            'latest': lock_service.latest_for_target('version_scope_unfreeze', key),
+            'kind': 'version_scope_unfreeze'}
+
+
+@blueprint.route('/version_plan/versions/<no>/unfreeze-request', methods=['POST'])
+def version_unfreeze_request(no):
+    """普通产品负责人提交解除需求冻结申请；管理员审批通过后才回到规划中。"""
+    _ensure()
+    v = _get_version(no, _ver_product() or None)
+    if not v:
+        flash('版本不存在', 'error')
+        return redirect(url_for('version_plan.versions'))
+    if not _can_manage_version(v):
+        flash('你不是产品「%s」的负责人，不能申请解除冻结' % (v['product_code'] or '未指定'), 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    if _is_admin():
+        flash('系统管理员可直接强制解冻，无需提交申请', 'info')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    if v['status'] == '规划中' and not (v['frozen_at'] or '').strip():
+        flash('版本当前是「规划中」，需求构成未冻结，可以直接增删需求', 'info')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    if v['status'] == '已归档':
+        flash('已归档版本不能再解除冻结', 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    key = _version_lock_key(v)
+    if lock_service.active_for_target('version_scope_unfreeze', key):
+        flash('当前已有管理员批准的窗口，可以直接增删需求；调整完请重新冻结', 'info')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    reason = _form('reason')
+    if len(reason) < 5:
+        flash('请写清为什么要解除冻结（新增/移出哪些需求及原因），至少 5 个字', 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    detail_url = url_for('version_plan.version_detail', no=no, product=v['product_code'])
+    ok, msg, req_id = lock_service.submit_request(
+        'version_scope_unfreeze', 'version_plan', v['id'], key,
+        '%s / %s · 解除需求冻结' % (v['product_code'] or '未指定产品', no), reason,
+        _my_name(), session.get('user_role') or '', {'url': detail_url})
+    if not ok:
+        flash(msg, 'error')
+        return redirect(detail_url)
+    _log('version', no, '提交解除冻结申请', '申请单 #%s：%s' % (req_id, reason))
+    flash('解除冻结申请已提交，等待系统管理员审批；通过后版本回到「规划中」', 'success')
+    return redirect(detail_url)
+
+
+@blueprint.route('/version_plan/versions/<no>/unfreeze-cancel', methods=['POST'])
+def version_unfreeze_cancel(no):
+    _ensure()
+    v = _get_version(no, _ver_product() or None)
+    if not v:
+        abort(404)
+    req_id = request.form.get('request_id', type=int)
+    ok, msg = lock_service.cancel_request(req_id, _my_name())
+    flash(msg, 'success' if ok else 'error')
+    return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+
+
+@lock_service.register_executor('version_scope_unfreeze')
+def _exec_version_scope_unfreeze(req, reviewer):
+    # 审批入口在平台主库；版本规划有自己的库，必须显式取插件库执行解冻与留痕。
+    con = get_plugin_db('version_plan')
+    try:
+        vid = int(req.get('target_id') or 0)
+        row = con.execute('SELECT * FROM %s WHERE id=?' % _t(L_VERSIONS), (vid,)).fetchone()
+        if not row:
+            return False, '版本不存在或已删除', None
+        v = dict(row)
+        if v['status'] == '已归档':
+            return False, '已归档版本不能再解除冻结', None
+        if v['status'] == '规划中' and not (v['frozen_at'] or '').strip():
+            return False, '版本当前已是「规划中」，无需解冻', None
+        logline = '[%s] %s 审批解除冻结：%s\n' % (_now(), reviewer, req.get('reason') or '')
+        con.execute('UPDATE %s SET status=?, status_override=?, frozen_at="", frozen_by="", '
+                    'scope_frozen_at="", unfreeze_log=COALESCE(unfreeze_log,"")||?, updated_at=? WHERE id=?'
+                    % _t(L_VERSIONS), ('规划中', '规划中', logline, _now(), vid))
+        con.execute('INSERT INTO %s (obj_type, obj_no, action, detail, operator, created_at) VALUES (?,?,?,?,?,?)'
+                    % _t(L_LOGS), ('version', v['version_no'], '审批解除冻结',
+                                   '%s（产品 %s）' % (req.get('reason') or '', v['product_code'] or '未填'),
+                                   reviewer, _now()))
+        con.commit()
+    finally:
+        con.close()
+    return True, '已批准，版本回到「规划中」，可以增删需求；调整完请重新冻结', {'valid_until': ''}
+
+
 @blueprint.route('/version_plan/versions/<no>/unfreeze', methods=['POST'])
 def version_unfreeze(no):
     _ensure()
@@ -1733,11 +1836,14 @@ def version_unfreeze(no):
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     db = get_db()
     logline = '[%s] %s 强制解冻：%s\n' % (_now(), _my_name(), reason)
-    db.execute('UPDATE %s SET status=?, status_override=?, unfreeze_log=COALESCE(unfreeze_log,"")||?, updated_at=? WHERE id=?'
+    # v17.8.28.0：解冻必须清掉冻结事实，否则页面会继续按 frozen_at 认为“已冻结”，
+    # 导致解冻后重新冻结入口消失（残留状态）。冻结日志保留在 unfreeze_log。
+    db.execute('UPDATE %s SET status=?, status_override=?, frozen_at="", frozen_by="", '
+               'scope_frozen_at="", unfreeze_log=COALESCE(unfreeze_log,"")||?, updated_at=? WHERE id=?'
                % _t(L_VERSIONS), ('规划中', '规划中', logline, _now(), v['id']))
     db.commit()
     _log('version', no, '强制解冻', '%s（产品 %s）' % (reason, v['product_code'] or '未填'))
-    flash('已强制解冻，版本回到「规划中」', 'success')
+    flash('已强制解冻，版本回到「规划中」；调整完需求后可重新冻结', 'success')
     return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
 
 

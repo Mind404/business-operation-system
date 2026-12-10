@@ -85,6 +85,12 @@
                         <span class="nav-icon">{{ p.icon }}</span> {{ p.name }}
                     </a>
                     {% endfor %}
+                    {% if session.get('user_role') in ('admin', 'platform_admin') %}
+                    <a href="{{ url_for('admin_lock_requests') }}" data-nav-key="lock_requests" class="nav-item {% if request.path.startswith('/admin/lock-requests') %}active{% endif %}">
+                        <span class="nav-icon">🔒</span> 变更审批
+                        {% if lock_pending_count %}<span style="margin-left:6px;background:#f59e0b;color:#fff;border-radius:9px;padding:1px 6px;font-size:10.5px">{{ lock_pending_count }}</span>{% endif %}
+                    </a>
+                    {% endif %}
                 </div>
                 {% endif %}
 

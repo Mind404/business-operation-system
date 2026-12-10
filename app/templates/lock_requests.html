@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}变更审批 · 业务运转系统{% endblock %}
+{% block page_title %}变更审批{% endblock %}
+{% block content %}
+<style>
+  .lk-wrap { max-width: 1180px; }
+  .lk-head h1 { font-size: 24px; margin: 0 0 6px; letter-spacing: -.2px; }
+  .lk-head p { margin: 0 0 16px; color: #5d6d84; font-size: 13.5px; line-height: 1.7; }
+  .lk-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+  .lk-tab { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 16px;
+            border: 1px solid #dfe7f2; background: #fff; color: #43536b; font-size: 12.5px; text-decoration: none; }
+  .lk-tab.on { background: #2455d6; border-color: #2455d6; color: #fff; }
+  .lk-tab .n { font-weight: 700; }
+  .lk-card { background: #fff; border: 1px solid #e3eaf5; border-radius: 14px; padding: 4px 0; box-shadow: 0 1px 3px rgba(20,40,80,.05); }
+  .lk-row { padding: 16px 20px; border-bottom: 1px solid #eef3f9; }
+  .lk-row:last-child { border-bottom: 0; }
+  .lk-row-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+  .lk-kind { font-size: 12px; color: #2455d6; background: #eff5ff; border-radius: 6px; padding: 3px 8px; }
+  .lk-status { font-size: 12px; border-radius: 6px; padding: 3px 8px; background: #f1f5f9; color: #475569; }
+  .lk-status.pending { background: #fff7e6; color: #a35c00; }
+  .lk-status.approved { background: #eaf7ef; color: #137a3d; }
+  .lk-status.rejected { background: #fdecec; color: #b42318; }
+  .lk-title { font-size: 14.5px; font-weight: 700; color: #16233b; }
+  .lk-meta { color: #66788f; font-size: 12.5px; margin: 3px 0; }
+  .lk-reason { margin: 8px 0; padding: 9px 12px; background: #f8fafc; border-left: 3px solid #cfdcf0; border-radius: 6px;
+               color: #33445c; font-size: 13px; line-height: 1.7; white-space: pre-wrap; }
+  .lk-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+  .lk-input { height: 32px; padding: 0 10px; border: 1px solid #dfe7f2; border-radius: 8px; font-size: 12.5px; min-width: 220px; }
+  .lk-btn { height: 32px; padding: 0 14px; border-radius: 8px; border: 1px solid #cfdcf0; background: #fff;
+            color: #2455d6; font-size: 12.5px; cursor: pointer; }
+  .lk-btn.ok { background: #137a3d; border-color: #137a3d; color: #fff; }
+  .lk-btn.no { color: #b42318; border-color: #f3c9c9; }
+  .lk-empty { padding: 40px; text-align: center; color: #7b8aa3; font-size: 13px; }
+  .lk-note { background: #f7faff; border: 1px solid #dfe7f2; border-radius: 10px; padding: 10px 13px;
+             color: #43536b; font-size: 12.5px; line-height: 1.7; margin-top: 14px; }
+</style>
+<div class="lk-wrap">
+  <div class="lk-head">
+    <h1>锁定变更审批</h1>
+    <p>需求方案、测试方案固定后，普通用户只能提交解除申请；版本需求范围冻结后同理。审批通过才产生限时修改窗口或解冻，改完必须重新固定。系统管理员可直接在业务页处理，不占用这里。</p>
+  </div>
+
+  <div class="lk-tabs">
+    {% for s in ['待审批', '已通过', '已驳回', '已使用', '已失效', '已取消', '全部'] %}
+    <a class="lk-tab {{ 'on' if status == s }}" href="{{ url_for('admin_lock_requests', status=s, kind=kind) }}">
+      {{ s }} <span class="n">{{ counts.get(s, '') if s != '全部' else '' }}</span>
+    </a>
+    {% endfor %}
+  </div>
+
+  <div class="lk-card">
+    {% for r in rows %}
+    <div class="lk-row">
+      <div class="lk-row-top">
+        <span class="lk-kind">{{ kind_labels.get(r['kind'], r['kind']) }}</span>
+        <span class="lk-status {{ 'pending' if r['status'] == '待审批' else ('approved' if r['status'] == '已通过' else ('rejected' if r['status'] == '已驳回' else '')) }}">{{ r['status'] }}</span>
+        <span class="lk-title">#{{ r['id'] }} {{ r['title'] or r['target_key'] }}</span>
+      </div>
+      <div class="lk-meta">
+        申请人：{{ r['requester'] or '—' }}{% if r['requester_role'] %}（{{ r['requester_role'] }}）{% endif %}
+        · 提交 {{ r['created_at'] }}
+        {% if r['reviewed_at'] %}· 审批 {{ r['reviewed_at'] }} · {{ r['reviewer'] or '—' }}{% endif %}
+        {% if r['valid_until'] %}· 修改窗口至 {{ r['valid_until'][:16] }}{% endif %}
+      </div>
+      <div class="lk-reason">{{ r['reason'] or '未填写原因' }}</div>
+      {% if r['review_comment'] %}<div class="lk-meta">审批意见：{{ r['review_comment'] }}</div>{% endif %}
+      {% if r['status'] == '待审批' %}
+      <div class="lk-actions">
+        <form method="post" action="{{ url_for('admin_lock_request_review', req_id=r['id']) }}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <input type="hidden" name="next" value="{{ request.full_path }}">
+          <input class="lk-input" name="comment" placeholder="审批意见（驳回必填）">
+          <button class="lk-btn ok" type="submit" name="decision" value="approve" onclick="return confirm('批准后申请人会获得限时修改窗口，确认？')">批准</button>
+          <button class="lk-btn no" type="submit" name="decision" value="reject" onclick="return confirm('确认驳回这条申请？')">驳回</button>
+        </form>
+      </div>
+      {% endif %}
+      {% if r.get('extra_obj', {}).get('url') %}
+      <div class="lk-meta" style="margin-top:8px"><a href="{{ r['extra_obj']['url'] }}" style="color:#2455d6">打开业务对象 →</a></div>
+      {% endif %}
+    </div>
+    {% else %}
+    <div class="lk-empty">当前筛选下没有申请。普通用户在已固定/已冻结的业务页提交申请后，会出现在这里。</div>
+    {% endfor %}
+  </div>
+  <div class="lk-note">审批通过后的窗口默认 72 小时（配置项 LOCK_UNLOCK_HOURS）。窗口内可以改，改完请在业务页重新固定；重新固定后窗口立即失效。逾期未改的窗口自动失效，需要重新申请。</div>
+</div>
+{% endblock %}

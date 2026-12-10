@@ -179,6 +179,7 @@ MIGRATIONS = [
     (17, 'v17.8.6: WBS 项目默认版本与任务继承', None),
     (18, 'v17.8.7: WBS 任务级版本与版本全链路', None),
     (19, 'v17.8.27: WBS 项目组标签（按【组名】前缀回填，仅展示/筛选）', None),
+    (20, 'v17.8.28: 锁定变更审批（方案/测试方案/版本范围的解除申请）', None),
 ]
 
 
@@ -341,6 +342,32 @@ def run_migrations():
                 if len(versions) == 1:
                     db.execute('UPDATE wbs_projects SET version_no=?, version_product=? WHERE id=?',
                                (versions[0]['version_no'], versions[0]['version_product'], proj['id']))
+        elif ver == 20:
+            # v17.8.28.0：锁定变更审批。所有「已锁定/已冻结」对象要改，先申请、管理员审批。
+            # 申请单放平台主库，避免需求工单库和版本库各自维护一套审批口径。
+            db.execute('''CREATE TABLE IF NOT EXISTS lock_change_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL,
+                plugin TEXT DEFAULT '',
+                target_id INTEGER DEFAULT 0,
+                target_key TEXT DEFAULT '',
+                title TEXT DEFAULT '',
+                reason TEXT DEFAULT '',
+                extra TEXT DEFAULT '',
+                status TEXT DEFAULT '待审批',
+                requester TEXT DEFAULT '',
+                requester_role TEXT DEFAULT '',
+                reviewer TEXT DEFAULT '',
+                review_comment TEXT DEFAULT '',
+                valid_until TEXT DEFAULT '',
+                used_at TEXT DEFAULT '',
+                created_at TEXT DEFAULT (datetime('now','localtime')),
+                reviewed_at TEXT DEFAULT ''
+            )''')
+            db.execute('CREATE INDEX IF NOT EXISTS idx_lock_req_status '
+                       'ON lock_change_requests(status, kind)')
+            db.execute('CREATE INDEX IF NOT EXISTS idx_lock_req_target '
+                       'ON lock_change_requests(kind, target_key)')
         elif ver == 19:
             # v17.8.27.0：组标签。组织里没有独立“组”实体，组靠项目名【物理层】这类前缀表达。
             # 这里只做展示/筛选用的轻量字段：从项目名前缀回填，不做权限、不做审批。
