@@ -2751,12 +2751,12 @@ def bug_export():
     rid = request.args.get('round') or ''
     q = (request.args.get('q') or '').strip()
     sql = ('SELECT d.*, c.name AS campaign_name, cs.code AS case_code, cs.title AS case_title, '
-           'rd.version_no, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code, qr.title AS req_title, qp.code AS point_code, qp.title AS point_title FROM %s d '
+           'rd.version_no, CASE WHEN qr.demand_no IS NULL OR length(qr.demand_no)=0 THEN qr.code ELSE qr.demand_no END AS req_code, qr.title AS req_title FROM %s d '
            'LEFT JOIN %s c ON c.id=d.campaign_id LEFT JOIN %s cs ON cs.id=d.case_id '
            'LEFT JOIN %s rd ON rd.id=d.round_id '
-           'LEFT JOIN %s qr ON qr.id=d.requirement_id LEFT JOIN %s qp ON qp.id=d.point_id WHERE 1=1'
+           'LEFT JOIN %s qr ON qr.id=d.requirement_id WHERE 1=1'
            % (D.t('qt_defects'), D.t('qt_campaigns'), D.t('qt_cases'), D.t('qt_rounds'),
-              D.t('qt_requirements'), D.t('qt_points')))
+              D.t('qt_requirements')))
     args = []
     if cid:
         sql += ' AND d.campaign_id=?'
@@ -2768,12 +2768,13 @@ def bug_export():
         sql += ' AND d.round_id=?'
         args.append(rid)
     if q:
-        sql += ' AND (d.description LIKE ? OR d.bug_no LIKE ? OR qr.code LIKE ? OR cs.code LIKE ?)'
-        args += ['%%%s%%' % q] * 4
+        sql += (' AND (d.description LIKE ? OR d.bug_no LIKE ? OR qr.code LIKE ? OR qr.demand_no LIKE ? '
+                'OR cs.code LIKE ?)')
+        args += ['%%%s%%' % q] * 5
     rows = D.q(sql + ' ORDER BY d.id DESC', args)
     data = _excel().build_sheet(
         ['平台编号', '缺陷编号', '缺陷描述', '严重程度', '优先级', '缺陷类型', '状态', '处理人',
-         '任务', '版本', '轮次', '关联需求', '关联测试点', '关联用例', '复现步骤',
+         '任务', '版本', '轮次', '关联需求', '关联用例', '复现步骤',
          '预期结果', '实际结果', '解决说明', '禅道链接', '环境', '重开次数', '登记人', '登记时间', '更新时间'],
         [[_defect_no(d), d.get('bug_no') or '', d['description'] or '', d.get('severity') or '',
           d.get('priority') or '', d.get('defect_type') or '', d.get('status') or '',
@@ -2781,7 +2782,6 @@ def bug_export():
           d['campaign_name'] or '', d.get('found_version') or d.get('version_no') or '',
           d.get('round_name') or '',
           ((d['req_code'] + ' ' if d['req_code'] else '') + (d['req_title'] or '')).strip(),
-          ((d['point_code'] + ' ' if d['point_code'] else '') + (d['point_title'] or '')).strip(),
           ((d['case_code'] + ' ' if d['case_code'] else '') + (d['case_title'] or '')).strip(),
           d.get('reproduce_steps') or '', d.get('expected_result') or '', d.get('actual_result') or '',
           d.get('resolution') or '', d['zentao_url'] or '', d.get('environment') or '',

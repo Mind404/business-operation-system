@@ -2908,9 +2908,12 @@ def detail(order_id):
     scheme_unlock = _unlock_view(order_id, 'scheme')
     test_unlock = _unlock_view(order_id, 'test_plan')
     test_design_editable = _can_test_design_edit(row)
+    test_locked = bool((row['test_plan_locked_at'] or '').strip())
+    # 方案已固定后不再展示新增/编辑用例窗口；只有管理员批准的限时解除窗口才重新开放。
+    test_design_form_editable = bool(test_design_editable and (not test_locked or test_unlock.get('grant')))
     test_cases = test_design.cases_for(dict(row))
     test_summary = test_design.summary_for(dict(row))
-    edit_case_id = int(request.args.get('edit_case') or 0) if test_design_editable else 0
+    edit_case_id = int(request.args.get('edit_case') or 0) if test_design_form_editable else 0
     edit_case = next((c for c in test_cases if int(c['id']) == edit_case_id), None)
     baseline_keyword = (request.args.get('baseline_q') or '').strip()
     baseline_list = test_assets.Q.baseline_cases(keyword=baseline_keyword)
@@ -2944,9 +2947,10 @@ def detail(order_id):
                            scheme_role_ok=scheme_role_ok,
                            scheme_status_locked=bool(scheme_role_ok and not scheme_editable),
                            scheme_locked=scheme_locked, scheme_unlock=scheme_unlock,
-                           test_unlock=test_unlock, test_locked=bool((row['test_plan_locked_at'] or '').strip()),
+                           test_unlock=test_unlock, test_locked=test_locked,
                            scheme_files=_scheme_files(order_id),
                            can_test_design_edit=test_design_editable,
+                           test_design_form_editable=test_design_form_editable,
                            test_design_role_ok=_can_test_design_role(row),
                            test_cases=test_cases, test_summary=test_summary,
                            baseline_cases=baseline_list, baseline_keyword=baseline_keyword,

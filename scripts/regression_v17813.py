@@ -810,6 +810,52 @@ def test_v17820_chain_entry():
     c.commit(); c.close()
 
 
+def test_v178286_defect_task_filter_and_locked_form():
+    """v17.8.28.6：锁定方案不再显示新增用例窗口；缺陷可按测试任务筛选并改状态。"""
+    cand = one(DEM, "SELECT id,no FROM demand_order_orders WHERE COALESCE(test_plan_locked_at,'')!='' "
+                     "AND status='方案已定' ORDER BY id DESC LIMIT 1")
+    if cand:
+        pg = page('/demand_orders/%s?tab=test_design' % cand['id'], (200,), 'locked test-plan form hidden')
+        if pg is not None:
+            html = pg.get_data(as_text=True)
+            ok('新增测试用例' not in html and 'id="case-form"' not in html,
+               'locked test plan still renders case form')
+            ok('测试方案已锁定' in html, 'locked test plan notice missing')
+
+    camp = one(QT, 'SELECT campaign_id, COUNT(*) c FROM qt_defects GROUP BY campaign_id ORDER BY c DESC LIMIT 1')
+    if camp:
+        cid = camp['campaign_id']
+        total = camp['c']
+        pg = page('/quality_testing/defects?campaign=%s' % cid, (200,), 'defect task filter')
+        html = pg.get_data(as_text=True) if pg is not None else ''
+        ok('全部测试任务' in html and '关联测试点' not in html and '所属版本' in html
+           and '执行结果' in html and '禅道' in html and '缺陷状态' in html,
+           'classic defect columns/filter wrong (test point should be removed)')
+        ok('复现步骤' in html and '预期结果' in html and '实际结果' in html,
+           'reproduce/expected/actual fields missing')
+        ok(html.count('class="bug-row"') == total,
+           'task filter row count=%s expected=%s' % (html.count('class="bug-row"'), total))
+        xr = C.get('/quality_testing/bugs/export?campaign=%s' % cid)
+        ok(xr.status_code == 200 and 'spreadsheetml' in (xr.mimetype or ''),
+           'defect export failed: %s %s' % (xr.status_code, xr.mimetype))
+        ok('bug-status-form' in html, 'inline defect status control missing')
+        pg = page('/quality_testing/defects?campaign=999999', (200,), 'defect empty task filter')
+        html0 = pg.get_data(as_text=True) if pg is not None else ''
+        ok('没有符合条件的缺陷' in html0 and 'class="bug-row"' not in html0,
+           'empty task filter still shows defects')
+
+        d = one(QT, 'SELECT * FROM qt_defects WHERE campaign_id=? ORDER BY id LIMIT 1', (cid,))
+        if d:
+            old = d['status'] or '待修复'
+            new = '待修复' if old != '待修复' else '待验证'
+            post('/quality_testing/defects/%s/status' % d['id'], {'status': new}, (302,),
+                 'defect status update')
+            now = one(QT, 'SELECT status FROM qt_defects WHERE id=?', (d['id'],))
+            ok(now and now['status'] == new, 'defect status not persisted: %s -> %s' % (old, now))
+            post('/quality_testing/defects/%s/status' % d['id'], {'status': old}, (302,),
+                 'defect status restore')
+
+
 def test_v17828_registration():
     """v17.8.28.5：自助注册只落申请，系统管理员审批通过后才进入用户表。"""
     uname = 'reg.check01'
@@ -867,6 +913,7 @@ def main():
     test_pure_regression_flow()
     test_wbs_consistency()
     test_v17820_chain_entry()
+    test_v178286_defect_task_filter_and_locked_form()
     test_v17828_registration()
     print('\nCHECKS=%d FAILURES=%d' % (checks, len(failures)))
     if failures:

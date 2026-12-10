@@ -466,8 +466,8 @@
         <b>管理员已批准临时修改</b>
         <span>测试方案修改窗口至 {{ test_unlock.grant['expires_at'][:16] }}（审批人 {{ test_unlock.grant['granted_by'] }}）。改完请点「重新固定测试方案」，窗口立即收回。</span>
       </div>
-      {% elif not can_test_design_edit %}
-      <p class="do-muted" style="margin:10px 0 0">{% if test_design_role_ok and test_locked %}测试方案已固定，用例只读；部门测试转测时会自动带出这批判例。需要调整请提交解除申请。{% else %}当前账号不是测试方案确认人/参与人，测试方案只读；需要调整责任人请联系方案制定人或管理员。{% endif %}</p>
+      {% elif not test_design_form_editable %}
+      <p class="do-muted" style="margin:10px 0 0">{% if test_locked %}测试方案已固定，用例只读，部门测试转测时会自动带出这批判例；需要调整请走解除固定审批。{% elif test_design_role_ok %}当前账号暂时没有测试方案编辑权，测试方案只读；需要调整请联系方案制定人或管理员。{% else %}当前账号不是测试方案确认人/参与人，测试方案只读；需要调整请联系方案制定人或管理员。{% endif %}</p>
       {% if test_design_role_ok and test_locked %}
       <div class="do-actions" style="align-items:flex-start;margin-top:10px">
         {% if test_unlock.pending %}
@@ -538,7 +538,7 @@
       {% if test_cases %}
       <div style="overflow-x:auto">
         <table class="do-case-table">
-          <thead><tr><th style="width:86px">编号</th><th>用例标题 / 测试方法</th><th style="width:54px">优先级</th><th style="width:64px">类型</th><th style="width:76px">环境</th><th style="width:92px">步骤 / 预期</th><th style="width:72px">状态</th>{% if can_test_design_edit %}<th style="width:104px">操作</th>{% endif %}</tr></thead>
+          <thead><tr><th style="width:86px">编号</th><th>用例标题 / 测试方法</th><th style="width:54px">优先级</th><th style="width:64px">类型</th><th style="width:76px">环境</th><th style="width:92px">步骤 / 预期</th><th style="width:72px">状态</th>{% if test_design_form_editable %}<th style="width:104px">操作</th>{% endif %}</tr></thead>
           <tbody>
           {% for c in test_cases %}
             <tr>
@@ -551,7 +551,7 @@
 
 预期：{{ c['expected'] }}{% endif %}</div></details></td>
               <td><span class="do-case-status {{ 'locked' if c['design_status']=='locked' }}">{{ '已锁定' if c['design_status']=='locked' else '草稿' }}</span></td>
-              {% if can_test_design_edit %}
+              {% if test_design_form_editable %}
               <td><div class="do-case-actions">
                 {% if c['design_status'] != 'locked' %}
                 <a class="do-btn" style="padding:3px 8px;font-size:11px" href="?tab=test_design&edit_case={{ c['id'] }}#case-form">编辑</a>
@@ -586,7 +586,7 @@
       {% if test_summary.refs %}
       <div style="overflow-x:auto">
         <table class="do-case-table">
-          <thead><tr><th style="width:86px">编号</th><th>用例标题</th><th style="width:64px">模块</th><th style="width:56px">优先级</th><th style="width:92px">步骤 / 预期</th><th style="width:84px">内容状态</th>{% if can_test_design_edit %}<th style="width:76px">操作</th>{% endif %}</tr></thead>
+          <thead><tr><th style="width:86px">编号</th><th>用例标题</th><th style="width:64px">模块</th><th style="width:56px">优先级</th><th style="width:92px">步骤 / 预期</th><th style="width:84px">内容状态</th>{% if test_design_form_editable %}<th style="width:76px">操作</th>{% endif %}</tr></thead>
           <tbody>
           {% for r in test_summary.refs %}
             <tr>
@@ -598,7 +598,7 @@
 
 预期：{{ r['expected'] }}{% endif %}</div></details></td>
               <td>{% if r['drift'] %}<span class="do-case-status">已变更</span>{% else %}<span class="do-case-status locked">一致</span>{% endif %}</td>
-              {% if can_test_design_edit %}
+              {% if test_design_form_editable %}
               <td><form method="post" action="{{ url_for('demand_order.test_case_ref_remove', order_id=row['id'], case_id=r['case_id']) }}" onsubmit="return confirm('移除这条基础用例引用？')"><button class="do-btn danger" type="submit" style="padding:3px 8px;font-size:11px">移除</button></form></td>
               {% endif %}
             </tr>
@@ -610,7 +610,7 @@
       <p class="do-muted" style="margin:0">还没有引用基础用例。基础回归能覆盖的，优先引用，避免重复造用例。</p>
       {% endif %}
 
-      {% if can_test_design_edit and baseline_cases %}
+      {% if test_design_form_editable and baseline_cases %}
       <div style="margin-top:14px;padding:12px;border:1px dashed #cbd5e1;border-radius:8px;background:#f8fafc">
         <form method="get" style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
           <input type="hidden" name="tab" value="test_design">
@@ -630,7 +630,7 @@
       {% endif %}
     </div>
 
-    {% if can_test_design_edit %}
+    {% if test_design_form_editable %}
     <div class="do-card" id="case-form">
       <h2>{{ '编辑测试用例' if edit_case else '新增测试用例' }} <span class="do-muted" style="font-weight:400">用例编号保存后自动生成</span></h2>
       <form method="post" action="{{ url_for('demand_order.test_case_save', order_id=row['id']) }}" class="do-case-form">

@@ -983,34 +983,49 @@ def scope_add_custom(cid):
 def defects():
     status = (request.args.get('status') or '').strip()
     keyword = (request.args.get('q') or '').strip()
+    campaign = (request.args.get('campaign') or '').strip()
     sql = ('SELECT d.*, c.name AS campaign_name, c.target_version, rd.name AS round_name, '
            'rd.version_no AS round_version, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code, r.title AS req_title, '
-           'p.code AS point_code, p.title AS point_title, '
            'cs.code AS case_code, cs.title AS case_title, e.result AS exec_result '
            'FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id '
            'LEFT JOIN %s rd ON rd.id=d.round_id '
            'LEFT JOIN %s r ON r.id=d.requirement_id '
-           'LEFT JOIN %s p ON p.id=d.point_id '
            'LEFT JOIN %s cs ON cs.id=d.case_id '
            'LEFT JOIN %s e ON e.id=d.exec_id WHERE 1=1'
            % (D.t('qt_defects'), D.t('qt_campaigns'), D.t('qt_rounds'), D.t('qt_requirements'),
-              D.t('qt_points'), D.t('qt_cases'), D.t('qt_executions')))
+              D.t('qt_cases'), D.t('qt_executions')))
     args = []
+    if campaign:
+        sql += ' AND d.campaign_id=?'
+        args.append(campaign)
     if status:
         sql += ' AND d.status=?'
         args.append(status)
     if keyword:
-        sql += ' AND (d.description LIKE ? OR d.bug_no LIKE ? OR r.code LIKE ? OR cs.code LIKE ?)'
-        args += ['%%%s%%' % keyword] * 4
+        sql += (' AND (d.description LIKE ? OR d.bug_no LIKE ? OR r.code LIKE ? OR r.demand_no LIKE ? '
+                'OR cs.code LIKE ?)')
+        args += ['%%%s%%' % keyword] * 5
     rows = D.q(sql + ' ORDER BY CASE d.status WHEN "已关闭" THEN 2 WHEN "已解决" THEN 2 ELSE 0 END, d.id DESC LIMIT 300',
                tuple(args))
+    # 任务筛选和状态快捷更新都跟任务负责人权限走，避免普通用户跨任务改别人缺陷。
+    can_edit_cache = {}
     for r in rows:
         r['display_no'] = r.get('bug_no') or D.defect_no(r)
         if (r.get('status') or '') == '已解决':
             r['status'] = '待验证'
+        cid = int(r.get('campaign_id') or 0)
+        if cid not in can_edit_cache:
+            camp = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (cid,)) if cid else None
+            can_edit_cache[cid] = bool(camp and D.can_edit(camp))
+        r['can_edit'] = can_edit_cache[cid]
+    # 只列有缺陷的任务，按任务归集，避免下拉里塞进从未接测的版本。
+    campaigns = D.q('SELECT c.id, c.name, c.product_code, c.target_version, COUNT(d.id) AS defect_count '
+                    'FROM %s c JOIN %s d ON d.campaign_id=c.id '
+                    'GROUP BY c.id, c.name, c.product_code, c.target_version ORDER BY c.id DESC'
+                    % (D.t('qt_campaigns'), D.t('qt_defects')))
     return render_template('qt_lean_defects.html', **_ctx(
-        page='defects', rows=rows, status=status, keyword=keyword, defect_status=DEFECT_STATUS,
-        can_edit_defect=D.role() in ('admin', 'user')))
+        page='defects', rows=rows, status=status, keyword=keyword, campaign=campaign,
+        campaigns=campaigns, defect_status=DEFECT_STATUS))
 
 
 @blueprint.route('/tasks/<int:cid>/defects/<int:bid>/delete', methods=['POST'])
@@ -1035,29 +1050,45 @@ def task_defect_delete(cid, bid):
 
 @blueprint.route('/defects/<int:bid>/status', methods=['POST'])
 def defect_status(bid):
-    if not D.role() in ('admin', 'user'):
+    back = request.referrer or url_for('quality_testing.defects')
+    if D.role() not in ('admin', 'user'):
         flash('无权修改缺陷状态', 'error')
-        return redirect(url_for('quality_testing.defects'))
+        return redirect(back)
     status = (request.form.get('status') or '').strip()
     if status not in DEFECT_STATUS:
         flash('状态不合法', 'error')
-        return redirect(url_for('quality_testing.defects'))
+        return redirect(back)
     row = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_defects'), (bid,))
     if not row:
         flash('缺陷不存在', 'error')
         return redirect(url_for('quality_testing.defects'))
+    camp_id = int(row.get('campaign_id') or 0)
+    if not D.is_admin():
+        camp = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (camp_id,)) if camp_id else None
+        if not camp or not D.can_edit(camp):
+            flash('只有任务负责人或测试管理员可以修改这条缺陷状态', 'error')
+            return redirect(back)
+    old_status = row.get('status') or ''
     extra = ''
     vals = [status]
     if status == '已关闭':
-        extra = ', verified_by=?, verified_at=?'
+        extra = ', verified_by=?, verified_at=?, reopen_count=COALESCE(reopen_count,0)'
         vals += [D.my_name(), _now()]
-    elif status == '重新打开':
-        extra = ', reopen_count=COALESCE(reopen_count,0)+1'
+    elif old_status in ('已关闭', '已解决'):
+        # 从关闭态重新打开时计一次重开，同时清掉旧验收人，避免状态回退后仍显示已验收。
+        extra = ', reopen_count=COALESCE(reopen_count,0)+1, verified_by="", verified_at=""'
+    else:
+        extra = ', verified_by="", verified_at=""'
     vals += [_now(), bid]
     D.run('UPDATE %s SET status=?%s, updated_at=? WHERE id=?' % (D.t('qt_defects'), extra),
           tuple(vals))
+    if row.get('exec_id'):
+        D.run('UPDATE %s SET defect_status=?, updated_at=? WHERE id=?'
+              % D.t('qt_executions'), (status, _now(), int(row['exec_id'])))
+    if row.get('round_id'):
+        D.sync_round(int(row['round_id']))
     flash('缺陷状态已更新为「%s」' % status, 'success')
-    return redirect(request.referrer or url_for('quality_testing.defects'))
+    return redirect(back)
 
 
 @blueprint.route('/tasks/<int:cid>/defects/add', methods=['POST'])
@@ -1181,6 +1212,12 @@ def task_defect_edit(cid, bid):
         if status == '已关闭':
             fields['verified_by'] = D.my_name()
             fields['verified_at'] = _now()
+        else:
+            # 从关闭态重新打开/回退时清掉旧验收信息，并按一次重开计数。
+            fields['verified_by'] = ''
+            fields['verified_at'] = ''
+            if (d.get('status') or '') in ('已关闭', '已解决'):
+                fields['reopen_count'] = int(d.get('reopen_count') or 0) + 1
         sets = ', '.join('%s=?' % k for k in fields)
         D.run('UPDATE %s SET %s, updated_at=? WHERE id=?' % (D.t('qt_defects'), sets),
               tuple(fields[k] for k in fields) + (_now(), bid))
