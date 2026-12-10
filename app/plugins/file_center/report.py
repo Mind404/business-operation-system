@@ -42,12 +42,16 @@ def _date(s):
 
 def _closed_status(status):
     s = status or ''
-    return any(x in s for x in ('已关闭', '已完成', '已验收', '已验证', '已发布', '验收通过', '关闭'))
+    if any(x in s for x in ('未关闭', '待关闭', '关闭中')):
+        return False
+    return any(x in s for x in ('已关闭', '已完成', '已验收', '已验证', '已发布', '验收通过'))
 
 
 def _defect_closed(status):
     s = status or ''
-    return '关闭' in s or '已验证' in s or s in ('已解决',)
+    if any(x in s for x in ('未关闭', '待关闭', '关闭中')):
+        return False
+    return s in ('关闭', '已解决') or s.startswith('已关闭') or s.startswith('已验证')
 
 
 def _product_name(code):
@@ -120,7 +124,10 @@ def _test_context(product, version):
         execs = _safe_rows(con, 'SELECT result,COUNT(*) n FROM qt_executions WHERE round_id=? GROUP BY result', (rid,))
         defects = _safe_rows(con, 'SELECT * FROM qt_defects WHERE round_id=? ORDER BY id', (rid,))
         if not defects:
-            defects = _safe_rows(con, 'SELECT * FROM qt_defects WHERE campaign_id=? ORDER BY id', (cid,))
+            # 仅在轮次没有缺陷时，补该测试任务下未挂轮次的历史缺陷；
+            # 不能把同任务其他轮次的缺陷算进本版本。
+            defects = _safe_rows(con, 'SELECT * FROM qt_defects WHERE campaign_id=? '
+                                      'AND (round_id=0 OR round_id IS NULL) ORDER BY id', (cid,))
         arts = _safe_rows(con, 'SELECT * FROM qt_artifacts WHERE campaign_id=? AND (round_id=? OR round_id=0) ORDER BY id',
                           (cid, rid))
         reports = _safe_rows(con, 'SELECT * FROM qt_reports WHERE round_id=? ORDER BY id DESC', (rid,))

@@ -50,9 +50,9 @@ manifest = {
         'tables': ['fc_files', 'fc_bundles', 'fc_events'],
         'description': ('fc_files 一行=一个被索引的文件（source_plugin 来源插件，source_type 来源类型，category 分类，'
                         'title 展示名，business_no 业务单号，product_code/version_no 归属，status active/missing，'
-                        'stored_path 平台内相对路径，source_url 原插件下载入口，context_json 业务上下文）；'
+                        'source_url 原插件下载入口，context_json 业务上下文）；'
                         'fc_bundles 一行=一个版本资料包（phase review/final，status review/frozen/stale/incomplete/failed，'
-                        'zip_path 包文件，report_html_path 版本测试报告，missing_json 缺失项）；'
+                        'bundle_no 资料包编号，sha256/size 包文件，missing_json 缺失项）；'
                         'fc_events 一行=一次资料事件（indexed/missing/recovered/content_changed/bundle_created/bundle_frozen/download）'),
     },
 }
@@ -117,8 +117,21 @@ def _send_local(path, name='', inline=False):
     p = _safe_local(path)
     if not os.path.isfile(p):
         abort(404)
-    return send_file(p, as_attachment=not inline, download_name=name or os.path.basename(p),
-                     mimetype='text/html' if inline and p.lower().endswith(('.html', '.htm')) else None)
+    is_html = inline and p.lower().endswith(('.html', '.htm'))
+    resp = send_file(p, as_attachment=not inline, download_name=name or os.path.basename(p),
+                     mimetype='text/html' if is_html else None)
+    if is_html:
+        # 上传的 HTML 属于不可信内容，预览时放进沙箱，避免同源脚本读取会话。
+        resp.headers['Content-Security-Policy'] = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
+        resp.headers['X-Content-Type-Options'] = 'nosniff'
+    return resp
+
+
+def _public_context(plugin, ctx):
+    """目录兜底文件只展示索引方式，不回显真实上传目录。"""
+    if (plugin or '') == 'file_system' and isinstance(ctx, dict):
+        return {k: v for k, v in ctx.items() if k not in ('目录', '路径', '存储路径', 'path', 'stored_path')}
+    return ctx
 
 
 def _stats():
@@ -162,7 +175,10 @@ def files():
     status = (request.args.get('status') or 'active').strip()
     product = (request.args.get('product') or '').strip()
     version = (request.args.get('version') or '').strip()
-    page = max(int(request.args.get('page') or 1), 1)
+    try:
+        page = max(int(request.args.get('page') or 1), 1)
+    except (TypeError, ValueError):
+        page = 1
     size = 60
     where, args = ['1=1'], []
     if status:
@@ -207,9 +223,9 @@ def file_detail(fid):
         evs = _rows(con, 'SELECT * FROM fc_events WHERE file_id=? ORDER BY id DESC LIMIT 40', (fid,))
     finally:
         con.close()
-    f['context'] = json_load(f.get('context_json'), {})
+    f['context'] = _public_context(f.get('source_plugin'), json_load(f.get('context_json'), {}))
     for l in links:
-        l['detail'] = json_load(l.get('detail_json'), {})
+        l['detail'] = _public_context(l.get('plugin'), json_load(l.get('detail_json'), {}))
     return render_template('fc_detail.html', f=f, links=links, events=evs)
 
 
@@ -228,12 +244,13 @@ def file_download(fid):
         f = dict(row)
     finally:
         con.close()
-    _download_log(f, '下载')
-    if f.get('source_url') and f['source_url'].startswith('/') and not f['source_url'].startswith('/file_center'):
-        return redirect(f['source_url'])
     if f.get('status') == 'missing' or not f.get('stored_path'):
         flash('原文件已缺失，无法下载；可查看来源与关键节点。', 'error')
         return redirect(url_for('file_center.file_detail', fid=fid))
+    _download_log(f, '下载')
+    src = f.get('source_url') or ''
+    if src and any(src.startswith(prefix) for prefix in ('/demand_orders/', '/wbs/', '/dept_testing/')):
+        return redirect(src)
     return _send_local(f['stored_path'], f.get('original_name') or os.path.basename(f.get('stored_path') or ''))
 
 
@@ -335,8 +352,14 @@ def generate():
     product = (request.form.get('product') or '').strip()
     version = (request.form.get('version') or '').strip()
     phase = (request.form.get('phase') or 'review').strip()
+    if phase not in ('review', 'final'):
+        phase = 'review'
     force = (request.form.get('force') or '') == '1'
     try:
+        known = {(v.get('product_code'), v.get('version_no')) for v in bundle_mod.version_list()}
+        if (product, version) not in known:
+            flash('未找到该产品与版本，未生成资料包。', 'error')
+            return redirect(url_for('file_center.versions'))
         scan_all()
         row = bundle_mod.ensure_bundle(product, version, phase, _op(), force=force)
         flash('已生成资料包：%s' % row.get('bundle_no'), 'ok')
@@ -372,16 +395,15 @@ def health_page():
 # OpenAPI v1（本插件自己的库）
 # --------------------------------------------------------------------------
 OPENAPI_TABLES = [
-    ('fc_files', '全平台资料索引', ['id', 'source_key', 'sha256', 'size', 'ext', 'original_name', 'stored_path',
+    ('fc_files', '全平台资料索引', ['id', 'sha256', 'size', 'ext', 'original_name',
                                      'source_plugin', 'source_type', 'source_id', 'source_url', 'page_url', 'category',
                                      'title', 'business_no', 'product_code', 'version_no', 'owner', 'participants',
                                      'uploader', 'source_time', 'first_seen', 'last_seen', 'status', 'context_json',
                                      'note']),
     ('fc_bundles', '版本资料包', ['id', 'bundle_key', 'bundle_no', 'product_code', 'version_no', 'phase', 'status',
                                   'review_status', 'review_submitted_by', 'review_submitted_at', 'released_at',
-                                  'zip_path', 'report_html_path', 'report_docx_path', 'notes_html_path',
-                                  'notes_docx_path', 'sha256', 'size', 'missing_json', 'generated_at', 'frozen_at']),
-    ('fc_events', '资料事件', ['id', 'file_id', 'bundle_id', 'event_type', 'actor', 'at', 'detail_json']),
+                                  'sha256', 'size', 'missing_json', 'generated_at', 'frozen_at']),
+    ('fc_events', '资料事件', ['id', 'file_id', 'bundle_id', 'event_type', 'actor', 'at']),
 ]
 
 
@@ -416,8 +438,16 @@ def openapi_rows():
         total = con.execute('SELECT COUNT(*) FROM %s' % logical).fetchone()[0]
         rows = con.execute('SELECT * FROM %s ORDER BY id LIMIT ? OFFSET ?' % logical, (limit, offset)).fetchall()
         keep = [f for f in allowed[logical] if f in rows[0].keys()] if rows else allowed[logical]
-        return jsonify({'table': logical, 'fields': keep,
-                        'rows': [{k: r[k] for k in keep} for r in rows],
+        out_rows = []
+        for r in rows:
+            row = {k: r[k] for k in keep}
+            if logical == 'fc_files' and row.get('source_plugin') == 'file_system':
+                row['source_id'] = ''
+                row['context_json'] = json.dumps(
+                    _public_context('file_system', json_load(r['context_json'], {})),
+                    ensure_ascii=False)
+            out_rows.append(row)
+        return jsonify({'table': logical, 'fields': keep, 'rows': out_rows,
                         'total': total, 'limit': limit, 'offset': offset})
     finally:
         con.close()

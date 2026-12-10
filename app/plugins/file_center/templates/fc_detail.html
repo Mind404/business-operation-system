@@ -40,7 +40,6 @@
       <div class="k">文件大小</div><div class="v">{{ f.size }} 字节</div>
       <div class="k">格式</div><div class="v">{{ f.ext or '未知' }}</div>
       <div class="k">SHA256</div><div class="v fc-code">{{ f.sha256 or '未计算' }}</div>
-      <div class="k">平台内路径</div><div class="v fc-code">{{ f.stored_path or '缺失' }}</div>
     </div>
     {% if f.note %}<p class="fc-muted" style="margin:10px 0 0">{{ f.note }}</p>{% endif %}
   </div>

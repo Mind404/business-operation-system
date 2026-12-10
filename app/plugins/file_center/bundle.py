@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 from .db import abspath, app_root, connect, ensure_schema, event, json_load, now, rel, release_root, safe_json
 from .report import build_data, build_docx, render_html
 from . import docx_builder
-from .sources import DEPT_DB, DEPT_ROOTS, _ro, _rows, _dept_file
+from .sources import DEPT_DB, _ro, _rows, _dept_file, _dept_report_file, _dept_exec_file
 
 VERSION_DB = 'data/version_plan.db'
 _BUNDLE_LOCK = threading.RLock()
@@ -143,13 +143,7 @@ def _dept_report_path(report_id):
         con.close()
         if not row:
             return ''
-        u = row['url'] or ''
-        stored = u.split('local:', 1)[1] if u.startswith('local:') else u.rsplit('/', 1)[-1]
-        for root in DEPT_ROOTS:
-            p = os.path.join(root, 'reports', stored)
-            if os.path.isfile(abspath(p)):
-                return p
-        return os.path.join(DEPT_ROOTS[0], 'reports', stored)
+        return _dept_report_file(dict(row))
     except Exception:
         return ''
 
@@ -157,7 +151,12 @@ def _dept_report_path(report_id):
 def _round_attachments(rid):
     try:
         con = _ro(DEPT_DB)
-        rows = _rows(con.execute('SELECT * FROM qt_exec_attachments WHERE round_id=? ORDER BY id', (rid,)))
+        rows = _rows(con.execute(
+            'SELECT a.*, e.round_id AS round_id, rd.campaign_id AS campaign_id '
+            'FROM qt_exec_attachments a '
+            'JOIN qt_executions e ON e.id=a.exec_id '
+            'JOIN qt_rounds rd ON rd.id=e.round_id '
+            'WHERE e.round_id=? ORDER BY a.id', (rid,)))
         con.close()
         return rows
     except Exception:
@@ -222,7 +221,8 @@ def _insert_bundle(con, key, no, product, version, phase, v, release):
 def _save_bundle_item(con, bundle_id, item):
     con.execute('''INSERT INTO fc_bundle_items(bundle_id,file_id,role,rel_path,sha256,size,status,note,created_at)
         VALUES (?,?,?,?,?,?,?,?,?)''',
-                (bundle_id, int(item.get('file_id') or 0), item.get('role') or '', item.get('path') or '',
+                (bundle_id, int(item.get('file_id') or 0), item.get('role') or '',
+                 item.get('bundle_rel') or os.path.basename(item.get('path') or ''),
                  item.get('sha256') or '', int(item.get('size') or 0), item.get('status') or 'ok',
                  item.get('note') or '', now()))
 
@@ -281,6 +281,11 @@ def _ensure_bundle(product, version, phase='review', actor='system', force=False
         existing = _get_bundle(con, key)
         if existing and not force and existing.get('status') not in ('failed', 'stale'):
             return existing
+        # 重建一个已经成功生成的资料包时换新 key，避免 UNIQUE 冲突；
+        # 旧包保留为历史（评审稿会在下面标 stale，终稿保持 frozen）。
+        if existing and force and existing.get('status') not in ('failed', 'stale'):
+            key = key + '|regen:' + secrets.token_hex(4)
+            existing = None
         # 评审重提：旧评审稿标 stale，不删除历史
         if phase == 'review':
             con.execute("UPDATE fc_bundles SET status='stale',updated_at=? WHERE product_code=? AND version_no=? "
@@ -295,6 +300,8 @@ def _ensure_bundle(product, version, phase='review', actor='system', force=False
                                 datetime.now().strftime('%Y%m%d%H%M%S') + secrets.token_hex(2))
         if existing and existing.get('status') in ('failed', 'stale'):
             bid = existing['id']
+            # 复用一个失败/失效资料包时先清空旧明细，避免重复条目。
+            con.execute('DELETE FROM fc_bundle_items WHERE bundle_id=?', (bid,))
             con.execute('''UPDATE fc_bundles SET bundle_no=?,status='building',review_status=?,
                 review_submitted_by=?,review_submitted_at=?,review_note=?,released_at=?,error='',
                 created_at=?,updated_at=? WHERE id=?''',
@@ -400,7 +407,7 @@ def _ensure_bundle(product, version, phase='review', actor='system', force=False
                   note=a.get('category') or '测试产物', required=False)
         # 执行附件
         for a in _round_attachments(rid):
-            p = _dept_file(a.get('stored_name') or '', a.get('campaign_id'), a.get('round_id'), 'attachments')
+            p = _dept_exec_file(a.get('stored_name') or '', a.get('round_id'), a.get('exec_id'))
             _copy(abspath(p), os.path.join(out_dir, '04_测试证据', '执行附件'),
                   a.get('file_name') or a.get('stored_name') or ('attachment-%s' % a.get('id')),
                   '执行附件', items, missing, source_url='/dept_testing/attachments/%s' % a.get('id'),
@@ -450,7 +457,13 @@ def _ensure_bundle(product, version, phase='review', actor='system', force=False
                s.get('comment') or '', s.get('signed_at') or ''] for s in report['signoffs']])
         _add_item(items, spath, '评审签核', '06_评审记录/签核记录.csv', 'ok', '')
 
-        # MANIFEST
+        # MANIFEST：只暴露包内路径，不写平台内部存储路径。
+        manifest_items = []
+        for it in items:
+            m = {k: v for k, v in it.items() if k not in ('path', 'file_id')}
+            if it.get('path'):
+                m['bundle_rel'] = os.path.relpath(abspath(it['path']), out_dir).replace('\\', '/')
+            manifest_items.append(m)
         manifest = {
             'bundle_no': no, 'product_code': product, 'version_no': version, 'phase': phase,
             'status': '评审稿' if phase == 'review' else '发布终稿',
@@ -460,7 +473,7 @@ def _ensure_bundle(product, version, phase='review', actor='system', force=False
             'released_at': v.get('released_at') or '',
             'generated_at': now(), 'data_cutoff': now(),
             'missing': missing,
-            'items': items,
+            'items': manifest_items,
         }
         mpath = os.path.join(out_dir, 'MANIFEST.json')
         _write_text(mpath, json.dumps(manifest, ensure_ascii=False, indent=2))
@@ -481,9 +494,7 @@ def _ensure_bundle(product, version, phase='review', actor='system', force=False
         con = sqlite3.connect(rel('data/file_center.db'), timeout=20)
         con.row_factory = sqlite3.Row
         try:
-            for it in items:
-                _save_bundle_item(con, bid, it)
-            # 生成文件登记到索引
+            # 生成文件登记到索引；先拿 file_id，再写资料包明细，页面上才能直接点开。
             roles = {
                 '版本测试报告HTML': ('版本测试报告', '/file_center/bundles/%s/report' % bid, 'html'),
                 '版本测试报告Word': ('版本测试报告', '/file_center/bundles/%s/report.docx' % bid, 'docx'),
@@ -496,12 +507,17 @@ def _ensure_bundle(product, version, phase='review', actor='system', force=False
                 cat, surl, _ = roles.get(it.get('role'), ('发布资料', '', ''))
                 if it.get('role') in ('版本测试报告HTML', '版本测试报告Word', '版本说明HTML', '版本说明Word'):
                     it['file_id'] = _index_generated(con, bid, it, os.path.basename(it['path']), cat, surl)
+            for it in items:
+                if it.get('path'):
+                    it['bundle_rel'] = os.path.relpath(abspath(it['path']), out_dir).replace('\\', '/')
+                _save_bundle_item(con, bid, it)
             zip_item = {'role': '发布资料包', 'path': rel(zpath), 'sha256': zsha, 'size': zsize,
+                        'bundle_rel': os.path.basename(zpath),
                         'status': 'ok', 'source_url': '/file_center/bundles/%s/download' % bid,
                         'file_id': 0, 'note': '发布资料包 ZIP', 'name': os.path.basename(zpath)}
-            _save_bundle_item(con, bid, zip_item)
             zip_item['file_id'] = _index_generated(con, bid, zip_item, os.path.basename(zpath), '发布资料包',
                                                     '/file_center/bundles/%s/download' % bid)
+            _save_bundle_item(con, bid, zip_item)
             status = 'review' if phase == 'review' else 'frozen'
             con.execute('''UPDATE fc_bundles SET status=?,zip_path=?,manifest_path=?,report_html_path=?,
                 report_docx_path=?,notes_html_path=?,notes_docx_path=?,sha256=?,size=?,missing_json=?,
@@ -531,7 +547,7 @@ def _add_item(items, path, role, rel_path, status='ok', note=''):
     if not path or not os.path.isfile(path):
         return
     items.append({'role': role, 'path': rel(path), 'sha256': _sha(path), 'size': os.path.getsize(path),
-                  'status': status, 'source_url': '', 'file_id': 0, 'note': note,
+                  'bundle_rel': rel_path, 'status': status, 'source_url': '', 'file_id': 0, 'note': note,
                   'name': os.path.basename(path)})
 
 
@@ -580,6 +596,7 @@ def auto_pending(limit_final=2):
     rows = version_list()
     now_dt = datetime.now()
     made = []
+    finals = 0
     for v in rows:
         try:
             if v.get('status') == '待发布评审' and not v.get('review_bundle'):
@@ -593,18 +610,31 @@ def auto_pending(limit_final=2):
                             continue
                     except Exception:
                         pass
-                if len(made) < limit_final:
+                if finals < limit_final:
                     made.append(ensure_bundle(v.get('product_code'), v.get('version_no'), 'final', 'auto')['bundle_no'])
+                    finals += 1
         except Exception:
             continue
     return made
+
+
+def _visible_rel(p):
+    p = (p or '').replace('\\', '/')
+    if 'uploads/releases/' in p:
+        tail = p.split('uploads/releases/', 1)[1].split('/')
+        if len(tail) > 3:
+            return '/'.join(tail[3:])
+    return p
 
 
 def bundle_files(bundle_id):
     con = sqlite3.connect(rel('data/file_center.db'))
     con.row_factory = sqlite3.Row
     try:
-        return _rows(con.execute('SELECT * FROM fc_bundle_items WHERE bundle_id=? ORDER BY id', (bundle_id,)))
+        rows = _rows(con.execute('SELECT * FROM fc_bundle_items WHERE bundle_id=? ORDER BY id', (bundle_id,)))
+        for r in rows:
+            r['rel_path'] = _visible_rel(r.get('rel_path'))
+        return rows
     finally:
         con.close()
 

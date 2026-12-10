@@ -27,6 +27,8 @@ DEPT_ROOTS = ['data/dept_testing_uploads', 'dept_testing_uploads']
 
 SKIP_DIRS = {'__pycache__', '.git', 'backups', 'backup', 'tmp', 'temp', 'cache', 'logs'}
 _SCAN_LOCK = threading.Lock()
+_SHA_CACHE = {}
+_SHA_LOCK = threading.Lock()
 
 SKIP_EXT = {'.db', '.sqlite', '.sqlite3', '.log', '.pyc', '.pem', '.key', '.crt', '.cer'}
 
@@ -55,6 +57,16 @@ def _rows(cur):
 def _sha(path, limit_bytes=None):
     if not path or not os.path.isfile(path):
         return ''
+    try:
+        st = os.stat(path)
+        cache_key = (os.path.abspath(path), st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        if limit_bytes is None:
+            with _SHA_LOCK:
+                cached = _SHA_CACHE.get(cache_key)
+            if cached:
+                return cached
+    except OSError:
+        cache_key = None
     h = hashlib.sha256()
     with open(path, 'rb') as f:
         while True:
@@ -62,7 +74,13 @@ def _sha(path, limit_bytes=None):
             if not chunk:
                 break
             h.update(chunk)
-    return h.hexdigest()
+    digest = h.hexdigest()
+    if limit_bytes is None and cache_key:
+        with _SHA_LOCK:
+            if len(_SHA_CACHE) > 4000:
+                _SHA_CACHE.clear()
+            _SHA_CACHE[cache_key] = digest
+    return digest
 
 
 def _stat(path):
@@ -121,16 +139,22 @@ def collect_demand():
     items = []
     for a in rows:
         o = orders.get(a.get('order_id')) or {}
-        stored = a.get('stored_name') or a.get('filename') or ''
-        path = os.path.join(DEMAND_ROOT, 'demand_order', str(a.get('order_id') or ''), stored)
+        # 需求的 filename 存的是相对上传根的路径（demand_order/<id>/<uuid>.<ext>），
+        # original_name 才是用户看到的原始文件名。不能把 filename 再拼一层目录。
+        stored = a.get('filename') or a.get('stored_name') or ''
+        if stored.replace('\\', '/').startswith('demand_order/'):
+            path = os.path.join(DEMAND_ROOT, stored.replace('/', os.sep))
+        else:
+            path = os.path.join(DEMAND_ROOT, 'demand_order', str(a.get('order_id') or ''), stored)
+        original = a.get('original_name') or os.path.basename(stored) or stored
         no = o.get('no') or ('REQ-%s' % a.get('order_id'))
         items.append(_item(
             source_key='demand_order:attachment:%s' % a.get('id'),
             source_plugin='demand_order', source_type='需求附件', category='需求附件',
             source_id=str(a.get('id')), source_url='/demand_orders/%s/scheme/file/%s' % (a.get('order_id'), a.get('id')),
             page_url='/demand_orders/%s' % a.get('order_id'),
-            stored_path=path, original_name=a.get('filename') or stored,
-            title='%s · %s' % (no, a.get('filename') or stored),
+            stored_path=path, original_name=original,
+            title='%s · %s' % (no, original),
             business_no=no, product_code=o.get('product_code') or '', version_no=o.get('version_no') or '',
             owner=o.get('owner') or o.get('scheme_owner') or '',
             uploader=a.get('uploaded_by') or '', source_time=a.get('uploaded_at') or '',
@@ -180,36 +204,45 @@ def _wbs_status_logs(con):
 
 
 def _wbs_closure(task, logs):
+    """按当前状态和最后一次对应状态变更判定关闭结果。
+
+    任务可能被重开：实际开始取最早进入“进行中”，实际结束只取最后一次进入
+    当前关闭状态的时间，不能拿历史第一次完成时间冒充最终关闭时间。
+    """
     plan_end = (task.get('plan_end') or '')[:10]
     actual_start = ''
+    for x in logs:
+        if (x.get('new') or '') == '进行中':
+            actual_start = (x.get('at') or '')[:10]
+            break
+
+    status = task.get('status') or ''
     actual_end = ''
     close_kind = ''
-    for x in logs:
-        new = x.get('new') or ''
-        if new == '进行中' and not actual_start:
-            actual_start = (x.get('at') or '')[:10]
-        if new in ('已完成', '已取消') and not actual_end:
-            actual_end = (x.get('at') or '')[:10]
-            close_kind = '取消关闭' if new == '已取消' else '正常关闭'
-    status = task.get('status') or ''
-    if status == '已取消':
-        close_kind = '取消关闭'
-    elif status == '已完成':
-        close_kind = close_kind or '正常关闭'
-    if close_kind and plan_end and actual_end:
-        if actual_end > plan_end and close_kind == '正常关闭':
+    if status in ('已完成', '已取消'):
+        matched = [x for x in logs if (x.get('new') or '') == status]
+        if matched:
+            actual_end = (matched[-1].get('at') or '')[:10]
+        if status == '已取消':
+            close_kind = '取消关闭'
+        elif actual_end and plan_end and actual_end > plan_end:
             close_kind = '逾期关闭'
-    elif not close_kind and plan_end:
-        if status not in ('已完成', '已取消') and datetime.now().strftime('%Y-%m-%d') > plan_end:
+        else:
+            close_kind = '正常关闭'
+        if not actual_end:
+            close_kind += '（实际时间缺失）'
+    elif status != '已完成' and status != '已取消' and plan_end:
+        if datetime.now().strftime('%Y-%m-%d') > plan_end:
             close_kind = '逾期未关闭'
-    if status in ('已完成', '已取消') and not actual_end:
-        close_kind = (close_kind or '正常关闭') + '（实际时间缺失）'
-    elif actual_end and not logs:
-        close_kind += '（推断）'
+    if not close_kind:
+        if status == '进行中':
+            close_kind = '进行中'
+        elif status == '未开始':
+            close_kind = '未开始'
+        else:
+            close_kind = '无法判定'
     return dict(actual_start=actual_start or '缺失', actual_end=actual_end or '缺失',
-                closure=close_kind or ('进行中' if status == '进行中' else '无法判定'),
-                log_count=len(logs))
-
+                closure=close_kind, log_count=len(logs))
 
 def collect_wbs():
     dbf = rel_path('business.db')
@@ -232,15 +265,19 @@ def collect_wbs():
         hist = _wbs_closure(t, logs.get(t.get('id'), []))
         parts = '、'.join([x for x in [t.get('collaborators') or '', t.get('participants') or ''] if x])
         for fname in names:
-            path = os.path.join(WBS_ROOT, 'wbs', fname)
+            fname = fname.replace('\\', '/')
+            # 新数据存 wbs/<文件名>，历史数据可能只存文件名。统一成相对 uploads 根的路径。
+            download_name = fname if fname.startswith('wbs/') else ('wbs/' + fname)
+            display_name = os.path.basename(fname)
+            path = os.path.join(WBS_ROOT, download_name.replace('/', os.sep))
             items.append(_item(
                 source_key='wbs:task:%s:%s' % (t.get('id'), fname),
                 source_plugin='wbs', source_type='WBS产出物', category='WBS产出物',
                 source_id=str(t.get('id')),
-                source_url='/wbs/download/%s' % quote(fname, safe=''),
+                source_url='/wbs/download/%s' % quote(download_name, safe=''),
                 page_url='/wbs/projects/%s' % t.get('project_id'),
-                stored_path=path, original_name=fname,
-                title='%s · %s' % (t.get('name') or ('WBS#%s' % t.get('id')), fname),
+                stored_path=path, original_name=display_name,
+                title='%s · %s' % (t.get('name') or ('WBS#%s' % t.get('id')), display_name),
                 business_no=t.get('wbs_code') or ('WBS-%s' % t.get('id')),
                 product_code=t.get('version_product') or p.get('product_code') or '',
                 version_no=t.get('version_no') or p.get('version_no') or '',
@@ -253,7 +290,7 @@ def collect_wbs():
                     '计划开始': t.get('plan_start') or '缺失', '计划结束': t.get('plan_end') or '缺失',
                     '实际开始': hist['actual_start'], '实际结束': hist['actual_end'],
                     '关闭结果': hist['closure'], '状态变更记录条数': hist['log_count'],
-                    '审批状态': t.get('approval_status') or '', '关联需求': t.get('demand_no') or '',
+                    '文件名': display_name, '审批状态': t.get('approval_status') or '', '关联需求': t.get('demand_no') or '',
                     '版本': t.get('version_no') or '', '产品': t.get('version_product') or '',
                     '上传人': '缺失（WBS 未记录）', '上传时间': '缺失（WBS 未记录）',
                 },
@@ -267,6 +304,53 @@ def collect_wbs():
 # --------------------------------------------------------------------------
 def _dept_roots():
     return [x for x in DEPT_ROOTS if os.path.isdir(rel_path(x))]
+
+
+def _dept_exec_file(stored, round_id, exec_id):
+    """执行证明附件的实际目录是 <root>/<round>/<exec>/<file>，不是 attachments/。"""
+    roots = _dept_roots() or DEPT_ROOTS
+    for root in roots:
+        p = os.path.join(root, str(round_id), str(exec_id), stored)
+        if os.path.isfile(rel_path(p)):
+            return p
+    return os.path.join(roots[0], str(round_id), str(exec_id), stored)
+
+
+def _dept_report_file(report):
+    """解析部门测试报告实体路径。
+
+    新数据是 local:<round>_<时间>.html；历史/演示数据可能只写了路由地址
+    /dept_testing/rounds/<rid>/report.html。后者按轮次前缀回查报告目录，
+    避免把实际存在的报告误标为缺失。
+    """
+    roots = _dept_roots() or DEPT_ROOTS
+    u = (report.get('url') or '').strip()
+    rid = report.get('round_id')
+    if u.startswith(('http://', 'https://')):
+        return ''
+    names = []
+    if u.startswith('local:'):
+        names.append(u.split('local:', 1)[1])
+    else:
+        tail = u.split('?', 1)[0].rsplit('/', 1)[-1]
+        if tail and tail.lower() not in ('report.html', 'file') and '.' in tail:
+            names.append(tail)
+    for root in roots:
+        for name in names:
+            p = os.path.join(root, 'reports', name)
+            if os.path.isfile(rel_path(p)):
+                return p
+    if rid:
+        for root in roots:
+            d = rel_path(os.path.join(root, 'reports'))
+            if not os.path.isdir(d):
+                continue
+            prefix = '%s_' % rid
+            files = sorted(x for x in os.listdir(d)
+                           if x.startswith(prefix) and x.lower().endswith(('.html', '.htm')))
+            if files:
+                return os.path.join(root, 'reports', files[-1])
+    return os.path.join(roots[0], 'reports', names[0] if names else 'report.html')
 
 
 def _dept_file(stored, campaign_id, round_id, sub='artifacts'):
@@ -301,7 +385,13 @@ def collect_dept():
         reports = _rows(con.execute('SELECT * FROM qt_reports ORDER BY id'))
         atts = []
         try:
-            atts = _rows(con.execute('SELECT * FROM qt_exec_attachments ORDER BY id'))
+            # qt_exec_attachments 只有 exec_id，必须 join 出 round/campaign，
+            # 否则执行证明的目录和版本归属都会丢。
+            atts = _rows(con.execute(
+                'SELECT a.*, e.round_id AS round_id, rd.campaign_id AS campaign_id '
+                'FROM qt_exec_attachments a '
+                'JOIN qt_executions e ON e.id=a.exec_id '
+                'JOIN qt_rounds rd ON rd.id=e.round_id ORDER BY a.id'))
         except Exception:
             pass
     finally:
@@ -340,13 +430,16 @@ def collect_dept():
         b = batches.get(r.get('round_id')) or {}
         url = r.get('url') or ''
         stored = url.split('local:', 1)[1] if url.startswith('local:') else url.rsplit('/', 1)[-1]
-        path = os.path.join(DEPT_ROOTS[0], 'reports', stored)
+        path = _dept_report_file(r)
+        orig = _name(stored)
+        if not orig or orig.lower() in ('report.html', 'file'):
+            orig = os.path.basename(path)
         items.append(_item(
             source_key='dept_testing:report:%s' % r.get('id'),
             source_plugin='dept_testing', source_type='测试报告', category='测试报告',
             source_id=str(r.get('id')), source_url='/dept_testing/reports/%s/file' % r.get('id'),
             page_url='/dept_testing/rounds/%s' % r.get('round_id') if r.get('round_id') else '/dept_testing/campaigns/%s' % r.get('campaign_id'),
-            stored_path=path, original_name=_name(stored) or (r.get('title') or '测试报告') + '.html',
+            stored_path=path, original_name=orig or (r.get('title') or '测试报告') + '.html',
             title=r.get('title') or '测试报告', business_no=b.get('batch_no') or '',
             product_code=b.get('product_code') or c.get('product_code') or '',
             version_no=b.get('version_no') or c.get('version_no') or '',
@@ -365,7 +458,7 @@ def collect_dept():
         rd = rounds.get(a.get('round_id')) or {}
         b = batches.get(a.get('round_id')) or {}
         c = camps.get(a.get('campaign_id')) or {}
-        path = _dept_file(a.get('stored_name') or '', a.get('campaign_id'), a.get('round_id'), 'attachments')
+        path = _dept_exec_file(a.get('stored_name') or '', a.get('round_id'), a.get('exec_id'))
         items.append(_item(
             source_key='dept_testing:attachment:%s' % a.get('id'),
             source_plugin='dept_testing', source_type='执行附件', category='执行附件',
@@ -405,10 +498,23 @@ def _walk_files(root, limit=6000):
     return out
 
 
+def _legacy_upload_roots():
+    """动态收集历史上传根，避免在主代码里写死已退役的插件 id。"""
+    roots = []
+    for base in ('data', '.'):
+        p = rel_path(base)
+        if not os.path.isdir(p):
+            continue
+        for name in os.listdir(p):
+            if not name.endswith('_uploads') or name == 'dept_testing_uploads':
+                continue
+            roots.append(os.path.join(base, name))
+    return roots
+
+
 def collect_orphans(known_paths):
-    roots = ([DEMAND_ROOT, WBS_ROOT] + _dept_roots() +
-             ['data/quality_testing_uploads', 'quality_testing_uploads', 'uploads',
-              'plugins/version_plan/uploads', 'plugins/release_archive/uploads'])
+    roots = ([DEMAND_ROOT, WBS_ROOT] + _dept_roots() + _legacy_upload_roots() +
+             ['uploads', 'plugins/version_plan/uploads', 'plugins/release_archive/uploads'])
     items = []
     for root in roots:
         for p in _walk_files(root):
@@ -416,12 +522,13 @@ def collect_orphans(known_paths):
             if r in known_paths:
                 continue
             items.append(_item(
-                source_key='orphan:%s' % r,
+                source_key='orphan:%s' % hashlib.sha1(r.encode('utf-8')).hexdigest(),
                 source_plugin='file_system', source_type='目录内文件', category='未归属文件',
-                source_id=r, stored_path=r, original_name=os.path.basename(p),
+                source_id='', stored_path=r, original_name=os.path.basename(p),
                 title=os.path.basename(p), status='active', uploader='',
                 source_time=(_stat(p)[1]),
-                context_json={'目录': root, '说明': '未在旧插件业务表中找到引用，可能是历史文件或中间产物。'},
+                context_json={'索引方式': '上传目录兜底',
+                              '说明': '未在旧插件业务表中找到引用，可能是历史文件或中间产物。'},
                 note='目录兜底索引；仅供查找，不代表有业务归属。',
             ))
     return items
@@ -504,7 +611,7 @@ def _upsert(con, item):
                            payload['source_time'], now(), now(), payload['status'], payload['context_json'],
                            payload['note'], now(), now()))
         fid = cur.lastrowid
-        _add_event(con, fid, 'indexed', {'source': payload['source_plugin'], 'path': payload['stored_path']})
+        _add_event(con, fid, 'indexed', {'source': payload['source_plugin']})
     con.execute('DELETE FROM fc_links WHERE file_id=?', (fid,))
     con.execute('''INSERT INTO fc_links(file_id,plugin,entity_type,entity_id,business_no,product_code,
         version_no,relation,page_url,confidence,detail_json,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''',
@@ -531,7 +638,6 @@ def _scan_all():
         for item in items:
             _upsert(con, item)
             changed += 1
-        known_prefixes = ('demand_order:', 'wbs:', 'dept_testing:', 'orphan:')
         rows = con.execute("SELECT id,source_key,status FROM fc_files WHERE source_plugin IN ('demand_order','wbs','dept_testing','file_system')").fetchall()
         for r in rows:
             if r['source_key'] not in keys and r['status'] == 'active':

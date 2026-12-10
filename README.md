@@ -35,6 +35,8 @@
 - 纯净包移除部门测试经典版；任务台账和缺陷列表保留“禅道”跳转。
 
 > 2026-12-10 增补：新增“资料中心（`file_center`）”插件，只读汇总需求、WBS、部门测试的上传文件，按版本生成测试报告和发布资料包；不改动已有插件代码、库结构和页面。
+>
+> 2026-12-11 发布试运行前回归：主回归 672 项、端到端 64 项、改名专项 106 项全部通过；资料中心补齐真实附件路径、部门测试原始报告、WBS 关闭口径、终稿重建和下载/预览安全。
 
 更完整的版本记录见 [`app/CHANGELOG.md`](app/CHANGELOG.md)。
 
@@ -52,7 +54,7 @@
 安装包与校验值：
 
 - 飞书下载：[业务系统v17.8.29.3-资料中心-Windows便携版.zip](https://my.feishu.cn/file/WbJjbtEeYoAbCRxXryHc0it7nSg)
-- SHA256：`22760e00945bd073cb902f9b96d6b718fbc61cf424a1ca36eac77af60aaa25b3`
+- SHA256：`92a152330bf04bc2dace6cdcd0360da073ff2e67e2eec74282fe67bc89313779`
 - 旧纯净包（不含资料中心）：[业务系统v17.8.29.3-Windows便携版.zip](https://my.feishu.cn/file/CAxjbdmW5oamMixEiOScBAUlnld)
 
 ### 方式二：从源码运行（Windows）
