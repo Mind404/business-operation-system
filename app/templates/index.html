@@ -20,6 +20,58 @@
     </div>
     {% endif %}
 
+    {% if current_role == 'platform_admin' and lock_counts is defined %}
+    <!-- v17.8.28.1：锁定变更审批并入工作台，不再单独占左侧导航 -->
+    <div class="dash-panel lock-panel" id="lock-approval">
+        <div class="panel-head">
+            <h3 class="panel-title">🔒 变更审批</h3>
+            <span class="lock-sum">待审批 <b>{{ lock_counts.get('待审批', 0) }}</b> 条</span>
+        </div>
+        <p class="panel-sub">方案、测试方案固定或版本需求冻结后，普通用户只能提交解除申请。批准后才产生限时修改窗口或解冻，改完须重新固定。</p>
+        <div class="lock-tabs">
+            {% for s in lock_statuses %}
+            <a class="lock-tab {{ 'on' if lock_status == s }}" href="{{ url_for('index', lock_status=s, _anchor='lock-approval') }}">
+                {{ s }} <b>{{ lock_counts.get(s, 0) }}</b>
+            </a>
+            {% endfor %}
+            <a class="lock-tab {{ 'on' if lock_status == '全部' }}" href="{{ url_for('index', lock_status='全部', _anchor='lock-approval') }}">全部</a>
+        </div>
+        <div class="lock-list">
+            {% for r in lock_rows %}
+            <div class="lock-row">
+                <div class="lock-row-head">
+                    <span class="lock-kind">{{ lock_kind_labels.get(r['kind'], r['kind']) }}</span>
+                    <span class="lock-state {{ 'pending' if r['status'] == '待审批' else 'done' }}">{{ r['status'] }}</span>
+                    <span class="lock-title">{{ r['title'] or r['target_key'] }}</span>
+                    {% if r.get('extra_obj', {}).get('url') %}
+                    <a class="lock-open" href="{{ r['extra_obj']['url'] }}">打开对象 →</a>
+                    {% endif %}
+                </div>
+                <div class="lock-meta">
+                    {{ r['requester'] or '—' }}{% if r['requester_role'] %}（{{ r['requester_role'] }}）{% endif %}
+                    · {{ r['created_at'][:16] if r['created_at'] else '' }}
+                    {% if r['reviewed_at'] %} · 审批 {{ r['reviewed_at'][:16] }}{% endif %}
+                    {% if r['valid_until'] %} · 窗口至 {{ r['valid_until'][:16] }}{% endif %}
+                </div>
+                <div class="lock-reason">{{ r['reason'] or '未填写原因' }}</div>
+                {% if r['review_comment'] %}<div class="lock-meta">审批意见：{{ r['review_comment'] }}</div>{% endif %}
+                {% if r['status'] == '待审批' %}
+                <form class="lock-actions" method="post" action="{{ url_for('admin_lock_request_review', req_id=r['id']) }}">
+                    <input type="hidden" name="next" value="{{ url_for('index', lock_status=lock_status, _anchor='lock-approval') }}">
+                    <input class="lock-input" name="comment" placeholder="审批意见（驳回必填）">
+                    <button class="lock-btn ok" type="submit" name="decision" value="approve" onclick="return confirm('批准后申请人会获得限时修改窗口，确认？')">批准</button>
+                    <button class="lock-btn no" type="submit" name="decision" value="reject" onclick="return confirm('确认驳回这条申请？')">驳回</button>
+                </form>
+                {% endif %}
+            </div>
+            {% else %}
+            <div class="lock-empty">当前筛选下没有申请。普通用户在已固定或已冻结的业务页提交后会出现在这里。</div>
+            {% endfor %}
+        </div>
+        <div class="lock-note">修改窗口默认 72 小时（LOCK_UNLOCK_HOURS）。窗口内可改，改完在业务页重新固定；重新固定后窗口立即失效。</div>
+    </div>
+    {% endif %}
+
     <!-- 我的待办（v13.0.0.18：分组标题 + 可点击筛选统计 + 筛选式清单） -->
     <div class="dash-panel">
         <div class="panel-head">
@@ -441,6 +493,37 @@
 .qi-text { font-size: 14px; }
 .quick-item small { font-size: 12.5px; color: #5d6d84; }
 @media (max-width: 900px) { .hero-focus { display: none; } }
+
+.lock-panel { margin-bottom: 14px; }
+.lock-sum { font-size: 12.5px; color: #5d6d84; }
+.lock-sum b { color: #b45309; font-size: 15px; }
+.lock-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.lock-tab { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 11px; border: 1px solid #dfe7f2;
+            border-radius: 15px; color: #43536b; background: #fff; font-size: 12.5px; text-decoration: none; }
+.lock-tab.on { background: #2455d6; border-color: #2455d6; color: #fff; }
+.lock-tab b { font-weight: 700; }
+.lock-list { max-height: 430px; overflow: auto; border: 1px solid #e8edf5; border-radius: 10px; }
+.lock-row { padding: 12px 14px; border-bottom: 1px solid #eef3f9; }
+.lock-row:last-child { border-bottom: 0; }
+.lock-row-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.lock-kind { font-size: 11.5px; color: #2455d6; background: #eff5ff; border-radius: 5px; padding: 2px 7px; }
+.lock-state { font-size: 11.5px; color: #64748b; background: #f1f5f9; border-radius: 5px; padding: 2px 7px; }
+.lock-state.pending { color: #a35c00; background: #fff7e6; }
+.lock-state.done { color: #137a3d; background: #eaf7ef; }
+.lock-title { font-size: 13.5px; font-weight: 700; color: #16233b; }
+.lock-open { margin-left: auto; font-size: 12px; color: #2455d6; text-decoration: none; }
+.lock-meta { margin-top: 4px; color: #66788f; font-size: 12px; }
+.lock-reason { margin: 7px 0 0; padding: 7px 10px; background: #f8fafc; border-left: 3px solid #cfdcf0;
+               border-radius: 5px; color: #33445c; font-size: 12.5px; line-height: 1.65; white-space: pre-wrap; }
+.lock-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.lock-input { height: 30px; padding: 0 9px; border: 1px solid #dfe7f2; border-radius: 7px; font-size: 12.5px; min-width: 240px; }
+.lock-btn { height: 30px; padding: 0 13px; border-radius: 7px; border: 1px solid #cfdcf0; background: #fff;
+            color: #2455d6; font-size: 12.5px; cursor: pointer; }
+.lock-btn.ok { background: #137a3d; border-color: #137a3d; color: #fff; }
+.lock-btn.no { color: #b42318; border-color: #f3c9c9; }
+.lock-empty { padding: 30px 20px; text-align: center; color: #7b8aa3; font-size: 12.5px; }
+.lock-note { margin-top: 9px; padding: 8px 11px; border: 1px solid #dfe7f2; border-radius: 8px;
+             background: #f7faff; color: #43536b; font-size: 12px; line-height: 1.65; }
 </style>
 <script>
 // v13.0.0.18 我的待办：四个统计块即四个筛选，点击展开对应清单；再点同一块收起

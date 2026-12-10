@@ -1190,17 +1190,16 @@ def admin_open_api_regenerate():
 # 普通用户只能提交申请，管理员在这里审批；通过后才产生限时修改窗口或解冻事实。
 # ============================================================
 def _can_review_lock_change():
-    """系统管理员（平台管理员/业务管理员）可审批锁定变更。"""
-    return session.get('user_role') in ('admin', 'platform_admin')
+    """仅系统管理员（platform_admin）可审批锁定变更。"""
+    return session.get('user_role') == 'platform_admin'
 
 
-@app.route('/admin/lock-requests')
-def admin_lock_requests():
-    if not _can_review_lock_change():
-        flash('无权限访问变更审批', 'error')
-        return redirect(url_for('index'))
-    status = (request.args.get('status') or '待审批').strip()
-    kind = (request.args.get('kind') or '').strip()
+LOCK_STATUSES = ('待审批', '已通过', '已驳回', '已取消', '已使用', '已失效')
+
+
+def _lock_dashboard_context(status='待审批', kind=''):
+    """工作台内嵌审批面板的数据；不单独开页面。"""
+    status = status if status in LOCK_STATUSES or status == '全部' else '待审批'
     rows = lock_service.list_requests(status=None if status == '全部' else status,
                                       kind=kind or None, limit=300)
     for r in rows:
@@ -1209,10 +1208,19 @@ def admin_lock_requests():
         except Exception:
             r['extra_obj'] = {}
     counts = {s: len(lock_service.list_requests(status=s, limit=1000))
-              for s in ('待审批', '已通过', '已驳回', '已取消', '已使用', '已失效')}
-    return render_template('lock_requests.html', rows=rows, status=status, kind=kind,
-                           counts=counts, kind_labels=lock_service.KIND_LABELS,
-                           statuses=('待审批', '已通过', '已驳回', '已取消', '已使用', '已失效'))
+              for s in LOCK_STATUSES}
+    return dict(lock_rows=rows, lock_status=status, lock_kind=kind, lock_counts=counts,
+                lock_kind_labels=lock_service.KIND_LABELS, lock_statuses=LOCK_STATUSES)
+
+
+@app.route('/admin/lock-requests')
+def admin_lock_requests():
+    """兼容旧链接：审批已并入我的工作台，不再占用左侧导航。"""
+    if not _can_review_lock_change():
+        flash('无权限访问变更审批', 'error')
+        return redirect(url_for('index'))
+    status = (request.args.get('status') or '待审批').strip()
+    return redirect(url_for('index', lock_status=status, _anchor='lock-approval'))
 
 
 @app.route('/admin/lock-requests/<int:req_id>/review', methods=['POST'])
@@ -1224,17 +1232,17 @@ def admin_lock_request_review(req_id):
     comment = (request.form.get('comment') or '').strip()
     if decision not in ('approve', 'reject'):
         flash('审批动作不合法', 'error')
-        return redirect(url_for('admin_lock_requests'))
+        return redirect(url_for('index', lock_status='待审批', _anchor='lock-approval'))
     if decision == 'reject' and not comment:
         flash('驳回必须填写原因', 'error')
-        return redirect(url_for('admin_lock_requests'))
+        return redirect(url_for('index', lock_status='待审批', _anchor='lock-approval'))
     ok, msg = lock_service.review_request(req_id, decision == 'approve',
                                           session.get('display_name') or session.get('username') or '',
                                           comment)
     flash(msg, 'success' if ok else 'error')
     next_url = (request.form.get('next') or '').strip()
-    if not next_url.startswith('/admin/lock-requests'):
-        next_url = url_for('admin_lock_requests')
+    if (not next_url.startswith('/')) or next_url.startswith(('//', '/\\', '\\')):
+        next_url = url_for('index', lock_status='待审批', _anchor='lock-approval')
     return redirect(next_url)
 
 
@@ -2574,7 +2582,7 @@ def submit_status_change(plugin_id, record_type, record_id, new_status, payload_
 def inject_permissions():
     """向模板注入权限相关变量"""
     lock_pending = 0
-    if session.get('user_role') in ('admin', 'platform_admin'):
+    if session.get('user_role') == 'platform_admin':
         try:
             lock_pending = lock_service.pending_count()
         except Exception:
@@ -2983,10 +2991,19 @@ def index():
         wbs_on = bool(_row and _row['enabled'])
     except Exception:
         wbs_on = True
+    lock_ctx = {}
+    if is_admin:
+        try:
+            lock_ctx = _lock_dashboard_context(
+                status=(request.args.get('lock_status') or '待审批').strip(),
+                kind=(request.args.get('lock_kind') or '').strip())
+        except Exception:
+            lock_ctx = {}
     return render_template('index.html', stats=stats,
                            recent_logs=recent_logs, log_total=log_total,
                            log_pages=log_pages, log_page_size=LOG_PAGE_SIZE,
                            my_tasks=my_tasks, my_tasks_count=my_tasks_count,
+                           **lock_ctx,
                            todo_groups=todo_groups, todo_total=todo_total, todo_overdue=todo_overdue,
                            todo_stats=todo_stats,
                            now_day=now.day, now_month=now.month, now_week=week_map[now.weekday()],
