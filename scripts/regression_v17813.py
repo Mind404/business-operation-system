@@ -872,6 +872,35 @@ def test_v178286_defect_task_filter_and_locked_form():
         ok(tr.status_code == 200 and 'spreadsheetml' in (tr.mimetype or ''),
            '待定位 status export failed: %s %s' % (tr.status_code, tr.mimetype))
         ok('bug-status-form' in html, 'inline defect status control missing')
+        ok('缺陷管理' in html and '＋ 登记缺陷' in html, 'defect management title/add button missing')
+        pg = page('/dept_testing/defects/new', (200,), 'independent defect form')
+        ok(pg is not None and '不关联测试任务' in pg.get_data(as_text=True)
+           and '缺陷描述' in pg.get_data(as_text=True), 'independent defect form missing')
+        desc = '回归独立缺陷-' + uuid.uuid4().hex[:8]
+        r = C.post('/dept_testing/defects/new', data={
+            'description': desc, 'campaign_id': '0', 'severity': '一般', 'priority': 'P2',
+            'defect_type': '功能', 'status': '待定位', 'assignee': '系统管理员',
+            'environment': '客户现场', 'found_version': '1.0.0', 'bug_no': '',
+            'zentao_url': '', 'reproduce_steps': '1. 打开页面',
+            'expected_result': '正常显示', 'actual_result': '文案重叠',
+            'zentao_url': 'https://zentao.example/BUG-1',
+        }, follow_redirects=False)
+        ok(r.status_code == 302, 'independent defect create status=%s' % r.status_code)
+        nd = one(QT, 'SELECT * FROM qt_defects WHERE description=?', (desc,))
+        ok(bool(nd) and int(nd['campaign_id'] or 0) == 0 and (nd['bug_no'] or '').startswith('BUG-'),
+           'independent defect not persisted correctly: %s' % nd)
+        if nd:
+            pg = page('/dept_testing/defects?highlight=%s' % nd['id'], (200,), 'independent defect zentao link')
+            if pg is not None:
+                h = pg.get_data(as_text=True)
+                ok('https://zentao.example/BUG-1' in h and '查看' in h, 'zentao link missing from defect row')
+            con = conn(QT)
+            con.execute('DELETE FROM qt_defects WHERE id=?', (nd['id'],))
+            con.commit()
+            con.close()
+        pg = page('/dept_testing/defects?campaign=0', (200,), 'independent defect filter')
+        ok(pg is not None and '独立缺陷（未关联测试任务）' in pg.get_data(as_text=True),
+           'independent defect filter missing')
         pg = page('/dept_testing/defects?campaign=999999', (200,), 'defect empty task filter')
         html0 = pg.get_data(as_text=True) if pg is not None else ''
         ok('没有符合条件的缺陷' in html0 and 'class="bug-row"' not in html0,

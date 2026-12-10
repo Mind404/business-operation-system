@@ -1023,9 +1023,69 @@ def defects():
                     'FROM %s c JOIN %s d ON d.campaign_id=c.id '
                     'GROUP BY c.id, c.name, c.product_code, c.target_version ORDER BY c.id DESC'
                     % (D.t('qt_campaigns'), D.t('qt_defects')))
+    highlight = (request.args.get('highlight') or '').strip()
     return render_template('qt_lean_defects.html', **_ctx(
         page='defects', rows=rows, status=status, keyword=keyword, campaign=campaign,
-        campaigns=campaigns, defect_status=DEFECT_STATUS))
+        campaigns=campaigns, defect_status=DEFECT_STATUS, highlight=highlight))
+
+
+@blueprint.route('/defects/new', methods=['GET', 'POST'])
+def defect_new():
+    """独立缺陷登记：不强制挂在某次转测任务下。
+
+    转测过程中发现的缺陷仍从任务详情登记；这里用于线上、现场、巡检、
+    客诉等非转测场景，后续同样进入缺陷池跟踪。
+    """
+    if not D.can_edit_library():
+        flash('当前账号没有登记缺陷的权限', 'error')
+        return redirect(url_for('dept_testing.defects'))
+    campaigns = D.q('SELECT id, name, target_version, status FROM %s '
+                    'WHERE COALESCE(status, "") <> "archived" ORDER BY id DESC'
+                    % D.t('qt_campaigns'))
+    campaigns = [c for c in campaigns if D.can_edit(c)]
+    form = {
+        'campaign_id': '0', 'description': '', 'severity': '一般', 'priority': 'P2',
+        'defect_type': '功能', 'environment': '', 'assignee': D.my_name(),
+        'found_version': '', 'status': '待定位', 'bug_no': '', 'zentao_url': '',
+        'reproduce_steps': '', 'expected_result': '', 'actual_result': '',
+    }
+    if request.method == 'POST':
+        f = request.form
+        form.update({k: (f.get(k) or '').strip() for k in form.keys()})
+        desc = form['description']
+        if not desc:
+            flash('缺陷描述必填', 'error')
+        else:
+            cid = int(form['campaign_id'] or 0)
+            camp = _task(cid) if cid else None
+            if cid and (not camp or not D.can_edit(camp)):
+                flash('所选测试任务不存在，或你不是该任务负责人', 'error')
+                return redirect(url_for('dept_testing.defect_new'))
+            status = form['status'] if form['status'] in DEFECT_STATUS else '待定位'
+            severity = form['severity'] if form['severity'] in D.DEFECT_SEVERITY else '一般'
+            priority = form['priority'] if form['priority'] in D.DEFECT_PRIORITY else 'P2'
+            defect_type = form['defect_type'] if form['defect_type'] in D.DEFECT_TYPE else '功能'
+            did = D.run(
+                'INSERT INTO %s(campaign_id, round_id, requirement_id, case_id, point_id, bug_no, description, '
+                'zentao_url, status, exec_id, severity, priority, defect_type, assignee, environment, found_version, '
+                'reproduce_steps, expected_result, actual_result, resolution, created_by, created_at, updated_at) '
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % D.t('qt_defects'),
+                (cid, 0, 0, 0, 0, form['bug_no'], desc, form['zentao_url'], status, 0,
+                 severity, priority, defect_type, form['assignee'], form['environment'],
+                 form['found_version'], form['reproduce_steps'], form['expected_result'],
+                 form['actual_result'], '', D.my_name(), _now(), _now()))
+            if did and not form['bug_no']:
+                bug_no = 'BUG-%s-%03d' % (datetime.now().strftime('%Y-%m%d'), did)
+                D.run('UPDATE %s SET bug_no=? WHERE id=?' % D.t('qt_defects'), (bug_no, did))
+            flash('缺陷已登记，可在缺陷管理中继续跟踪', 'success')
+            args = {'highlight': did}
+            if cid:
+                args['campaign'] = cid
+            return redirect(url_for('dept_testing.defects', **args))
+    return render_template('qt_lean_defect_new.html', **_ctx(
+        page='defects', campaigns=campaigns, form=form, defect_status=DEFECT_STATUS,
+        defect_severity=D.DEFECT_SEVERITY, defect_priority=D.DEFECT_PRIORITY,
+        defect_types=D.DEFECT_TYPE))
 
 
 @blueprint.route('/tasks/<int:cid>/defects/<int:bid>/delete', methods=['POST'])

@@ -94,7 +94,7 @@ def test_registry_and_data():
     ok(bool(reg), 'plugin_registry missing %s' % NEW)
     if reg:
         ok(reg['enabled'] == 1, 'dept_testing not enabled')
-        ok(reg['version'] == '17.8.29.0', 'registry version=%s' % reg['version'])
+        ok(reg['version'] == '17.8.29.2', 'registry version=%s' % reg['version'])
     ok(not one(B, 'SELECT 1 FROM plugin_registry WHERE id=?', (OLD,)), 'old registry row still exists')
 
     tabs = all_rows(B, 'SELECT plugin_id, actual_name FROM plugin_tables ORDER BY actual_name')
@@ -222,7 +222,7 @@ def test_pages_and_nav():
         body = strip_classic(adm.get_data(as_text=True))
         ok('dept_testing' in body, 'plugin admin page missing dept_testing')
         ok(OLD not in body, 'plugin admin page still contains old quality_testing')
-        ok('17.8.29.0' in body, 'plugin admin page does not show 17.8.29.0')
+        ok('17.8.29.2' in body, 'plugin admin page does not show 17.8.29.0')
 
     # 跨插件详情页的链接必须指向新插件。
     dem = one(os.path.join(APP_DIR, 'data', 'demand_order.db'),
