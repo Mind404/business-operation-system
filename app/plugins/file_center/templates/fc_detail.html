@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}{{ f.title or f.original_name }} · 资料中心{% endblock %}
+{% block page_title %}🗂️ 资料详情{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('file_center.static', filename='fc.css') }}">
+<div class="fc-page">
+  <div class="fc-head">
+    <div>
+      <h1 style="font-size:22px">{{ f.title or f.original_name }}</h1>
+      <p>{{ f.source_type }} · {{ f.category }} · {{ f.product_code or '未标产品' }} {{ f.version_no or '' }}</p>
+    </div>
+    <div class="fc-actions">
+      {% if f.status == 'active' %}<a class="fc-btn primary" href="{{ url_for('file_center.file_download', fid=f.id) }}">下载原文件</a>{% endif %}
+      {% if f.status == 'active' and f.ext in ['.html','.htm','.pdf','.txt','.png','.jpg','.jpeg','.gif','.webp'] %}
+      <a class="fc-btn" href="{{ url_for('file_center.file_preview', fid=f.id) }}" target="_blank">预览</a>{% endif %}
+      {% if f.page_url %}<a class="fc-btn" href="{{ f.page_url }}">打开来源页面</a>{% endif %}
+      <a class="fc-btn" href="{{ url_for('file_center.files', q=f.original_name) }}">找同类文件</a>
+    </div>
+  </div>
+
+  {% if f.status == 'missing' %}
+  <div class="fc-err">原文件已缺失。索引保留了来源和业务上下文，但文件本体无法下载；请到原插件重新上传或从备份恢复。</div>
+  {% endif %}
+
+  <div class="fc-panel">
+    <h2>文件信息</h2>
+    <div class="fc-kv">
+      <div class="k">来源插件</div><div class="v">{{ fc_source_label(f.source_plugin) }}</div>
+      <div class="k">来源类型</div><div class="v">{{ f.source_type }}</div>
+      <div class="k">分类</div><div class="v">{{ f.category }}</div>
+      <div class="k">状态</div><div class="v">{{ '在库' if f.status == 'active' else '缺失' }}</div>
+      <div class="k">业务单号</div><div class="v">{{ f.business_no or '缺失' }}</div>
+      <div class="k">产品 / 版本</div><div class="v">{{ f.product_code or '缺失' }} / {{ f.version_no or '缺失' }}</div>
+      <div class="k">负责人</div><div class="v">{{ f.owner or '缺失' }}</div>
+      <div class="k">参与人</div><div class="v">{{ f.participants or '缺失' }}</div>
+      <div class="k">上传人</div><div class="v">{{ f.uploader or '缺失' }}</div>
+      <div class="k">来源时间</div><div class="v">{{ f.source_time or '缺失' }}</div>
+      <div class="k">首次索引</div><div class="v">{{ f.first_seen or '' }}</div>
+      <div class="k">最近扫描</div><div class="v">{{ f.last_seen or '' }}</div>
+      <div class="k">文件大小</div><div class="v">{{ f.size }} 字节</div>
+      <div class="k">格式</div><div class="v">{{ f.ext or '未知' }}</div>
+      <div class="k">SHA256</div><div class="v fc-code">{{ f.sha256 or '未计算' }}</div>
+      <div class="k">平台内路径</div><div class="v fc-code">{{ f.stored_path or '缺失' }}</div>
+    </div>
+    {% if f.note %}<p class="fc-muted" style="margin:10px 0 0">{{ f.note }}</p>{% endif %}
+  </div>
+
+  <div class="fc-two">
+    <div class="fc-panel">
+      <h2>来源与经历</h2>
+      {% for l in links %}
+      <div style="margin-bottom:14px">
+        <div><b>{{ l.relation or '来源' }}</b> <span class="fc-chip blue">{{ fc_source_label(l.plugin) }}</span> <span class="fc-chip">{{ l.entity_type }}</span></div>
+        <div class="fc-muted" style="font-size:12px;margin-top:3px">{{ l.business_no or '' }} {% if l.page_url %}<a href="{{ l.page_url }}">打开页面</a>{% endif %}</div>
+        {% if l.detail %}
+        <table class="fc-table" style="margin-top:7px">
+          <tbody>
+          {% for k,v in l.detail.items() %}
+            <tr><th style="width:140px">{{ k }}</th><td>{{ v if v not in [none,''] else '缺失' }}</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        {% endif %}
+      </div>
+      {% else %}
+      <div class="fc-muted">没有来源关联。</div>
+      {% endfor %}
+    </div>
+
+    <div class="fc-panel">
+      <h2>资料事件</h2>
+      {% for e in events %}
+      <div class="fc-event">
+        <span class="at">{{ e.at }}</span>
+        <span><b>{{ e.event_type }}</b>{% if e.actor %} · {{ e.actor }}{% endif %}</span>
+      </div>
+      {% else %}
+      <div class="fc-muted">暂无事件。</div>
+      {% endfor %}
+      <p class="fc-muted" style="font-size:12px;margin-top:10px">事件由资料中心记录：首次索引、缺失、恢复、内容变化、下载、资料包生成/冻结。旧插件的历史操作不在这里复制。</p>
+    </div>
+  </div>
+
+  <div class="fc-panel">
+    <h2>业务上下文</h2>
+    {% if f.context %}
+    <table class="fc-table">
+      <tbody>
+      {% for k,v in f.context.items() %}
+        <tr><th style="width:160px">{{ k }}</th><td>{{ v if v not in [none,''] else '缺失' }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="fc-muted">没有业务上下文。</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

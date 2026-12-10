@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}发布资料包 · 资料中心{% endblock %}
+{% block page_title %}🧾 发布资料包{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('file_center.static', filename='fc.css') }}">
+<div class="fc-page">
+  <div class="fc-head">
+    <div>
+      <h1>发布资料包</h1>
+      <p>每个版本每次评审/发布都有独立资料包；“终稿”冻结后不再覆盖，重新发布生成新序号。</p>
+    </div>
+    <div class="fc-actions">
+      <a class="fc-btn" href="{{ url_for('file_center.versions') }}">按版本查看</a>
+      <form method="post" action="{{ url_for('file_center.sync') }}"><button class="fc-btn primary" type="submit">同步并补齐</button></form>
+    </div>
+  </div>
+  {% set active = 'bundles' %}{% include 'fc_nav.html' %}
+
+  <table class="fc-table">
+    <thead><tr><th>资料包</th><th>产品 / 版本</th><th>阶段</th><th>状态</th><th>评审状态</th><th>生成时间</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for b in rows %}
+      <tr>
+        <td><b>{{ b.bundle_no }}</b>{% if b.missing_json not in ['[]',''] %}<br><span class="fc-chip amber">资料不完整</span>{% endif %}</td>
+        <td>{{ b.product_code }} / {{ b.version_no }}</td>
+        <td>{{ '评审稿' if b.phase == 'review' else '发布终稿' }}</td>
+        <td>
+          {% if b.status == 'frozen' %}<span class="fc-chip green">已冻结</span>
+          {% elif b.status == 'review' %}<span class="fc-chip blue">评审稿</span>
+          {% elif b.status == 'stale' %}<span class="fc-chip amber">已失效</span>
+          {% elif b.status == 'failed' %}<span class="fc-chip red">生成失败</span>
+          {% else %}<span class="fc-chip">{{ b.status }}</span>{% endif %}
+        </td>
+        <td>{{ b.review_status or '' }}</td>
+        <td class="fc-muted">{{ b.generated_at or b.created_at }}</td>
+        <td>
+          <a class="fc-btn sm" href="{{ url_for('file_center.bundle_detail', bid=b.id) }}">详情</a>
+          {% if b.zip_path %}<a class="fc-btn sm primary" href="{{ url_for('file_center.bundle_download', bid=b.id) }}">下载 ZIP</a>{% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7" class="fc-muted">还没有资料包。到「版本与资料包」选择版本生成。</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

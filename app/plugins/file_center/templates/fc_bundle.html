@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}{{ b.bundle_no }} · 资料包{% endblock %}
+{% block page_title %}🧾 发布资料包详情{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('file_center.static', filename='fc.css') }}">
+<div class="fc-page">
+  <div class="fc-head">
+    <div>
+      <h1 style="font-size:22px">{{ b.bundle_no }}</h1>
+      <p>{{ b.product_code }} / {{ b.version_no }} · {{ '评审稿' if b.phase == 'review' else '发布终稿' }} · {{ b.status }}</p>
+    </div>
+    <div class="fc-actions">
+      {% if b.zip_path %}<a class="fc-btn primary" href="{{ url_for('file_center.bundle_download', bid=b.id) }}">下载整套 ZIP</a>{% endif %}
+      {% if b.report_html_path %}<a class="fc-btn" href="{{ url_for('file_center.bundle_report', bid=b.id) }}" target="_blank">在线看测试报告</a>{% endif %}
+      {% if b.report_docx_path %}<a class="fc-btn" href="{{ url_for('file_center.bundle_report_docx', bid=b.id) }}">测试报告 Word</a>{% endif %}
+      {% if b.notes_html_path %}<a class="fc-btn" href="{{ url_for('file_center.bundle_notes', bid=b.id) }}" target="_blank">在线看版本说明</a>{% endif %}
+      {% if b.notes_docx_path %}<a class="fc-btn" href="{{ url_for('file_center.bundle_notes_docx', bid=b.id) }}">版本说明 Word</a>{% endif %}
+    </div>
+  </div>
+
+  {% if b.status == 'failed' %}<div class="fc-err">生成失败：{{ b.error }}</div>{% endif %}
+  {% if missing %}<div class="fc-warn"><b>资料不完整：</b>{{ missing|join('；') }}</div>{% endif %}
+
+  <div class="fc-panel">
+    <h2>资料包元信息</h2>
+    <div class="fc-kv">
+      <div class="k">阶段</div><div class="v">{{ '评审稿' if b.phase == 'review' else '发布终稿' }}</div>
+      <div class="k">状态</div><div class="v">{{ b.status }}</div>
+      <div class="k">评审状态</div><div class="v">{{ b.review_status or '未提交' }}</div>
+      <div class="k">发布时间</div><div class="v">{{ b.released_at or '未发布' }}</div>
+      <div class="k">生成时间</div><div class="v">{{ b.generated_at or '' }}</div>
+      <div class="k">冻结时间</div><div class="v">{{ b.frozen_at or '未冻结' }}</div>
+      <div class="k">ZIP SHA256</div><div class="v fc-code">{{ b.sha256 or '未生成' }}</div>
+      <div class="k">ZIP 大小</div><div class="v">{{ b.size }} 字节</div>
+    </div>
+  </div>
+
+  <div class="fc-panel">
+    <h2>包内资料</h2>
+    <table class="fc-table">
+      <thead><tr><th>角色</th><th>文件</th><th>路径</th><th>状态</th><th>大小</th><th>SHA256</th></tr></thead>
+      <tbody>
+      {% for it in items %}
+        <tr>
+          <td>{{ it.role }}</td>
+          <td>{% if it.file_id %}<a href="{{ url_for('file_center.file_detail', fid=it.file_id) }}">{{ it.rel_path.split('/')[-1] }}</a>{% else %}{{ it.rel_path.split('/')[-1] }}{% endif %}
+            {% if it.note %}<br><span class="fc-muted" style="font-size:11px">{{ it.note }}</span>{% endif %}</td>
+          <td class="fc-code">{{ it.rel_path or '—' }}</td>
+          <td>{% if it.status == 'ok' %}<span class="fc-chip green">已归档</span>{% else %}<span class="fc-chip amber">缺失</span>{% endif %}</td>
+          <td>{{ it.size }}</td>
+          <td class="fc-code">{{ (it.sha256 or '')[:16] }}{% if it.sha256 %}…{% endif %}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="6" class="fc-muted">没有归档条目。</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p class="fc-muted" style="font-size:12px">ZIP 为整套下载入口；单个文件也可从上方在线预览/Word 下载。资料包目录在平台备份范围内。</p>
+  </div>
+
+  <div class="fc-panel">
+    <h2>说明</h2>
+    <p class="fc-muted">评审稿在版本进入“待发布评审”时生成；评审通过并发布后生成终稿并冻结。重新提交评审会生成新的评审稿，旧稿标为失效但不删除。终稿不覆盖，重新发布生成新序号。</p>
+  </div>
+</div>
+{% endblock %}

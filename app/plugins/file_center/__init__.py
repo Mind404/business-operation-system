@@ -1,0 +1,423 @@
+# -*- coding: utf-8 -*-
+"""资料中心（file_center）· 全平台业务文件索引 + 版本测试报告 + 发布资料包。
+
+边界：
+- 旧插件零代码改动、旧库只读、旧文件不移动；
+- 本插件只写 app/data/file_center.db 与 plugins/file_center/uploads/releases；
+- 文件下载跳原插件路由，继承原权限。
+"""
+import json
+import os
+import sqlite3
+
+from flask import (abort, current_app, flash, jsonify, redirect, render_template, request, send_file,
+                   session, url_for)
+
+from plugin_system import log_operation
+from plugins.base import make_blueprint
+from . import bundle as bundle_mod
+from .db import abspath, app_root, connect, ensure_schema, event, json_load, now, rel
+from .sources import health, scan_all
+from .worker import start_worker
+
+blueprint = make_blueprint('file_center', __name__, url_prefix='/file_center')
+
+manifest = {
+    'id': 'file_center',
+    'name': '资料中心',
+    'icon': '🗂️',
+    'group': '业务插件',
+    'core': False,
+    'version': '17.8.29.3',
+    'min_role': 'user',
+    'description': '全平台业务文件索引、版本测试报告与发布资料包；按版本汇总版本说明、测试报告、版本文件与闭环证据，支持来源与关键节点追溯',
+    'endpoint': 'file_center.index',
+    'url_prefix': '/file_center',
+    'source': 'builtin',
+    'bundled': True,
+    'data': {'mode': 'own_db'},
+    'tables': ['fc_files', 'fc_links', 'fc_events', 'fc_bundles', 'fc_bundle_items', 'fc_scan_state'],
+    'menu': [
+        {'name': '总览', 'endpoint': 'file_center.index', 'icon': '🏠'},
+        {'name': '全部资料', 'endpoint': 'file_center.files', 'icon': '🗂️'},
+        {'name': '版本与资料包', 'endpoint': 'file_center.versions', 'icon': '📦'},
+        {'name': '发布资料包', 'endpoint': 'file_center.bundles', 'icon': '🧾'},
+        {'name': '数据源健康', 'endpoint': 'file_center.health', 'icon': '🩺'},
+    ],
+    'openapi': 1,
+    'data_open': {
+        'ai_readable': True,
+        'tables': ['fc_files', 'fc_bundles', 'fc_events'],
+        'description': ('fc_files 一行=一个被索引的文件（source_plugin 来源插件，source_type 来源类型，category 分类，'
+                        'title 展示名，business_no 业务单号，product_code/version_no 归属，status active/missing，'
+                        'stored_path 平台内相对路径，source_url 原插件下载入口，context_json 业务上下文）；'
+                        'fc_bundles 一行=一个版本资料包（phase review/final，status review/frozen/stale/incomplete/failed，'
+                        'zip_path 包文件，report_html_path 版本测试报告，missing_json 缺失项）；'
+                        'fc_events 一行=一次资料事件（indexed/missing/recovered/content_changed/bundle_created/bundle_frozen/download）'),
+    },
+}
+
+
+# --------------------------------------------------------------------------
+# 基础
+# --------------------------------------------------------------------------
+SOURCE_LABELS = {
+    'demand_order': '需求工单',
+    'wbs': 'WBS 计划',
+    'dept_testing': '部门测试',
+    'file_system': '目录兜底',
+    'file_center': '资料中心生成',
+}
+
+
+@blueprint.app_context_processor
+def _fc_context():
+    return {'fc_source_label': lambda x: SOURCE_LABELS.get(x or '', x or '未知')}
+
+
+def _op():
+    return session.get('username') or 'system'
+
+
+def _ready():
+    ensure_schema()
+    try:
+        con = connect()
+        n = con.execute('SELECT COUNT(*) FROM fc_files').fetchone()[0]
+        scanned = con.execute("SELECT id FROM fc_scan_state WHERE source='scan' AND status='ok'").fetchone()
+        con.close()
+        if n == 0 and not scanned:
+            scan_all()
+    except Exception:
+        pass
+    try:
+        start_worker(current_app._get_current_object())
+    except Exception:
+        pass
+
+
+def _db():
+    con = connect()
+    return con
+
+
+def _rows(con, sql, args=()):
+    return [dict(r) for r in con.execute(sql, args).fetchall()]
+
+
+def _safe_local(path):
+    p = os.path.realpath(abspath(path))
+    root = os.path.realpath(app_root())
+    if p != root and not p.startswith(root + os.sep):
+        abort(403)
+    return p
+
+
+def _send_local(path, name='', inline=False):
+    p = _safe_local(path)
+    if not os.path.isfile(p):
+        abort(404)
+    return send_file(p, as_attachment=not inline, download_name=name or os.path.basename(p),
+                     mimetype='text/html' if inline and p.lower().endswith(('.html', '.htm')) else None)
+
+
+def _stats():
+    con = _db()
+    try:
+        total = con.execute('SELECT COUNT(*) FROM fc_files').fetchone()[0]
+        active = con.execute("SELECT COUNT(*) FROM fc_files WHERE status='active'").fetchone()[0]
+        missing = con.execute("SELECT COUNT(*) FROM fc_files WHERE status='missing'").fetchone()[0]
+        bundles = con.execute("SELECT COUNT(*) FROM fc_bundles WHERE status IN ('review','frozen')").fetchone()[0]
+        by_source = _rows(con, 'SELECT source_plugin name,COUNT(*) n FROM fc_files GROUP BY source_plugin ORDER BY n DESC')
+        by_category = _rows(con, "SELECT category name,COUNT(*) n FROM fc_files WHERE status='active' GROUP BY category ORDER BY n DESC LIMIT 12")
+        return {'total': total, 'active': active, 'missing': missing, 'bundles': bundles,
+                'by_source': by_source, 'by_category': by_category}
+    finally:
+        con.close()
+
+
+@blueprint.route('/')
+@blueprint.route('/index')
+def index():
+    _ready()
+    stats = _stats()
+    con = _db()
+    try:
+        recent = _rows(con, "SELECT * FROM fc_files WHERE status='active' ORDER BY id DESC LIMIT 10")
+        states = _rows(con, 'SELECT * FROM fc_scan_state ORDER BY source')
+        bundles = _rows(con, "SELECT * FROM fc_bundles ORDER BY id DESC LIMIT 5")
+    finally:
+        con.close()
+    pending = [v for v in bundle_mod.version_list() if v.get('status') == '待发布评审' and not v.get('review_bundle')]
+    return render_template('fc_index.html', stats=stats, recent=recent, states=states, bundles=bundles,
+                           pending=pending)
+
+
+@blueprint.route('/files')
+def files():
+    _ready()
+    q = (request.args.get('q') or '').strip()
+    plugin = (request.args.get('plugin') or '').strip()
+    category = (request.args.get('category') or '').strip()
+    status = (request.args.get('status') or 'active').strip()
+    product = (request.args.get('product') or '').strip()
+    version = (request.args.get('version') or '').strip()
+    page = max(int(request.args.get('page') or 1), 1)
+    size = 60
+    where, args = ['1=1'], []
+    if status:
+        where.append('status=?'); args.append(status)
+    if plugin:
+        where.append('source_plugin=?'); args.append(plugin)
+    if category:
+        where.append('category=?'); args.append(category)
+    if product:
+        where.append('product_code=?'); args.append(product)
+    if version:
+        where.append('version_no=?'); args.append(version)
+    if q:
+        where.append('(title LIKE ? OR original_name LIKE ? OR business_no LIKE ? OR owner LIKE ? OR context_json LIKE ?)')
+        args += ['%' + q + '%'] * 5
+    con = _db()
+    try:
+        total = con.execute('SELECT COUNT(*) FROM fc_files WHERE ' + ' AND '.join(where), tuple(args)).fetchone()[0]
+        rows = _rows(con, 'SELECT * FROM fc_files WHERE ' + ' AND '.join(where) +
+                     ' ORDER BY id DESC LIMIT ? OFFSET ?', tuple(args + [size, (page - 1) * size]))
+        sources = _rows(con, 'SELECT DISTINCT source_plugin v FROM fc_files ORDER BY v')
+        cats = _rows(con, 'SELECT DISTINCT category v FROM fc_files ORDER BY v')
+        products = _rows(con, 'SELECT DISTINCT product_code v FROM fc_files WHERE product_code<>\'\' ORDER BY v')
+    finally:
+        con.close()
+    pages = max((total + size - 1) // size, 1)
+    return render_template('fc_files.html', rows=rows, total=total, page=page, pages=pages,
+                           q=q, plugin=plugin, category=category, status=status, product=product, version=version,
+                           sources=sources, cats=cats, products=products)
+
+
+@blueprint.route('/files/<int:fid>')
+def file_detail(fid):
+    _ready()
+    con = _db()
+    try:
+        row = con.execute('SELECT * FROM fc_files WHERE id=?', (fid,)).fetchone()
+        if not row:
+            abort(404)
+        f = dict(row)
+        links = _rows(con, 'SELECT * FROM fc_links WHERE file_id=? ORDER BY id', (fid,))
+        evs = _rows(con, 'SELECT * FROM fc_events WHERE file_id=? ORDER BY id DESC LIMIT 40', (fid,))
+    finally:
+        con.close()
+    f['context'] = json_load(f.get('context_json'), {})
+    for l in links:
+        l['detail'] = json_load(l.get('detail_json'), {})
+    return render_template('fc_detail.html', f=f, links=links, events=evs)
+
+
+def _download_log(f, action='下载'):
+    event(file_id=f.get('id'), event_type='download', actor=_op(), detail={'action': action})
+    log_operation('资料中心', action, '资料#%s %s' % (f.get('id'), f.get('title') or f.get('original_name')), _op())
+
+
+@blueprint.route('/files/<int:fid>/download')
+def file_download(fid):
+    con = _db()
+    try:
+        row = con.execute('SELECT * FROM fc_files WHERE id=?', (fid,)).fetchone()
+        if not row:
+            abort(404)
+        f = dict(row)
+    finally:
+        con.close()
+    _download_log(f, '下载')
+    if f.get('source_url') and f['source_url'].startswith('/') and not f['source_url'].startswith('/file_center'):
+        return redirect(f['source_url'])
+    if f.get('status') == 'missing' or not f.get('stored_path'):
+        flash('原文件已缺失，无法下载；可查看来源与关键节点。', 'error')
+        return redirect(url_for('file_center.file_detail', fid=fid))
+    return _send_local(f['stored_path'], f.get('original_name') or os.path.basename(f.get('stored_path') or ''))
+
+
+@blueprint.route('/files/<int:fid>/preview')
+def file_preview(fid):
+    con = _db()
+    try:
+        row = con.execute('SELECT * FROM fc_files WHERE id=?', (fid,)).fetchone()
+        if not row:
+            abort(404)
+        f = dict(row)
+    finally:
+        con.close()
+    if not f.get('stored_path') or f.get('status') == 'missing':
+        abort(404)
+    if (f.get('ext') or '').lower() not in ('.html', '.htm', '.txt', '.pdf', '.png', '.jpg', '.jpeg', '.gif', '.webp'):
+        return _send_local(f['stored_path'], f.get('original_name') or '')
+    _download_log(f, '预览')
+    return _send_local(f['stored_path'], f.get('original_name') or '', inline=True)
+
+
+@blueprint.route('/versions')
+def versions():
+    _ready()
+    product = (request.args.get('product') or '').strip()
+    rows = bundle_mod.version_list()
+    if product:
+        rows = [x for x in rows if x.get('product_code') == product]
+    products = sorted({(x.get('product_code'), x.get('product_name')) for x in bundle_mod.version_list()},
+                      key=lambda x: x[1] or '')
+    return render_template('fc_versions.html', rows=rows, products=products, product=product)
+
+
+@blueprint.route('/bundles')
+def bundles():
+    _ready()
+    con = _db()
+    try:
+        rows = _rows(con, 'SELECT * FROM fc_bundles ORDER BY id DESC')
+    finally:
+        con.close()
+    return render_template('fc_bundles.html', rows=rows)
+
+
+@blueprint.route('/bundles/<int:bid>')
+def bundle_detail(bid):
+    b = bundle_mod.get_bundle(bid)
+    if not b:
+        abort(404)
+    items = bundle_mod.bundle_files(bid)
+    missing = json_load(b.get('missing_json'), [])
+    return render_template('fc_bundle.html', b=b, items=items, missing=missing)
+
+
+@blueprint.route('/bundles/<int:bid>/download')
+def bundle_download(bid):
+    b = bundle_mod.get_bundle(bid)
+    if not b or not b.get('zip_path'):
+        abort(404)
+    event(bundle_id=bid, event_type='download', actor=_op(), detail={'target': 'zip'})
+    log_operation('资料中心', '下载资料包', b.get('bundle_no') or str(bid), _op())
+    return _send_local(b['zip_path'], os.path.basename(b['zip_path']))
+
+
+@blueprint.route('/bundles/<int:bid>/report')
+def bundle_report(bid):
+    b = bundle_mod.get_bundle(bid)
+    if not b or not b.get('report_html_path'):
+        abort(404)
+    return _send_local(b['report_html_path'], '版本测试报告.html', inline=True)
+
+
+@blueprint.route('/bundles/<int:bid>/report.docx')
+def bundle_report_docx(bid):
+    b = bundle_mod.get_bundle(bid)
+    if not b or not b.get('report_docx_path'):
+        abort(404)
+    return _send_local(b['report_docx_path'], '版本测试报告.docx')
+
+
+@blueprint.route('/bundles/<int:bid>/notes')
+def bundle_notes(bid):
+    b = bundle_mod.get_bundle(bid)
+    if not b or not b.get('notes_html_path'):
+        abort(404)
+    return _send_local(b['notes_html_path'], '版本说明.html', inline=True)
+
+
+@blueprint.route('/bundles/<int:bid>/notes.docx')
+def bundle_notes_docx(bid):
+    b = bundle_mod.get_bundle(bid)
+    if not b or not b.get('notes_docx_path'):
+        abort(404)
+    return _send_local(b['notes_docx_path'], '版本说明.docx')
+
+
+@blueprint.route('/generate', methods=['POST'])
+def generate():
+    product = (request.form.get('product') or '').strip()
+    version = (request.form.get('version') or '').strip()
+    phase = (request.form.get('phase') or 'review').strip()
+    force = (request.form.get('force') or '') == '1'
+    try:
+        scan_all()
+        row = bundle_mod.ensure_bundle(product, version, phase, _op(), force=force)
+        flash('已生成资料包：%s' % row.get('bundle_no'), 'ok')
+        return redirect(url_for('file_center.bundle_detail', bid=row['id']))
+    except Exception as e:
+        flash('生成失败：%s' % e, 'error')
+        return redirect(url_for('file_center.versions', product=product))
+
+
+@blueprint.route('/sync', methods=['POST'])
+def sync():
+    try:
+        n, missing, errors = scan_all()
+        made = bundle_mod.auto_pending()
+        msg = '同步完成：索引 %s 项，缺失 %s 项' % (n, missing)
+        if errors:
+            msg += '；%s 个数据源异常' % len(errors)
+        if made:
+            msg += '；自动生成 %s 个资料包' % len(made)
+        flash(msg, 'ok' if not errors else 'warn')
+    except Exception as e:
+        flash('同步失败：%s' % e, 'error')
+    return redirect(request.referrer or url_for('file_center.index'))
+
+
+@blueprint.route('/health')
+def health_page():
+    _ready()
+    return render_template('fc_health.html', h=health())
+
+
+# --------------------------------------------------------------------------
+# OpenAPI v1（本插件自己的库）
+# --------------------------------------------------------------------------
+OPENAPI_TABLES = [
+    ('fc_files', '全平台资料索引', ['id', 'source_key', 'sha256', 'size', 'ext', 'original_name', 'stored_path',
+                                     'source_plugin', 'source_type', 'source_id', 'source_url', 'page_url', 'category',
+                                     'title', 'business_no', 'product_code', 'version_no', 'owner', 'participants',
+                                     'uploader', 'source_time', 'first_seen', 'last_seen', 'status', 'context_json',
+                                     'note']),
+    ('fc_bundles', '版本资料包', ['id', 'bundle_key', 'bundle_no', 'product_code', 'version_no', 'phase', 'status',
+                                  'review_status', 'review_submitted_by', 'review_submitted_at', 'released_at',
+                                  'zip_path', 'report_html_path', 'report_docx_path', 'notes_html_path',
+                                  'notes_docx_path', 'sha256', 'size', 'missing_json', 'generated_at', 'frozen_at']),
+    ('fc_events', '资料事件', ['id', 'file_id', 'bundle_id', 'event_type', 'actor', 'at', 'detail_json']),
+]
+
+
+@blueprint.route('/__openapi/datasets')
+def openapi_datasets():
+    _ready()
+    con = _db()
+    try:
+        tables = []
+        for logical, label, fields in OPENAPI_TABLES:
+            cnt = con.execute('SELECT COUNT(*) FROM %s' % logical).fetchone()[0]
+            tables.append({'name': logical, 'label': label, 'fields': fields, 'count': cnt})
+        return jsonify({'openapi': 'v1', 'plugin': 'file_center', 'tables': tables})
+    finally:
+        con.close()
+
+
+@blueprint.route('/__openapi/rows')
+def openapi_rows():
+    logical = (request.args.get('table') or '').strip()
+    allowed = {x[0]: x[2] for x in OPENAPI_TABLES}
+    if logical not in allowed:
+        return jsonify({'error': 'unknown table', 'tables': list(allowed)}), 400
+    try:
+        limit = min(max(int(request.args.get('limit') or 200), 1), 1000)
+        offset = max(int(request.args.get('offset') or 0), 0)
+    except (TypeError, ValueError):
+        limit, offset = 200, 0
+    _ready()
+    con = _db()
+    try:
+        total = con.execute('SELECT COUNT(*) FROM %s' % logical).fetchone()[0]
+        rows = con.execute('SELECT * FROM %s ORDER BY id LIMIT ? OFFSET ?' % logical, (limit, offset)).fetchall()
+        keep = [f for f in allowed[logical] if f in rows[0].keys()] if rows else allowed[logical]
+        return jsonify({'table': logical, 'fields': keep,
+                        'rows': [{k: r[k] for k in keep} for r in rows],
+                        'total': total, 'limit': limit, 'offset': offset})
+    finally:
+        con.close()

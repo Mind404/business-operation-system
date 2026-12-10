@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}版本与资料包 · 资料中心{% endblock %}
+{% block page_title %}📦 版本与资料包{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('file_center.static', filename='fc.css') }}">
+<div class="fc-page">
+  <div class="fc-head">
+    <div>
+      <h1>版本与资料包</h1>
+      <p>测试完成进入发布评审时生成「评审稿」；评审通过并发布后生成「发布终稿」，冻结不覆盖。一个版本一套：版本说明 + 版本测试报告 + 版本文件 + 证据 + 闭环清单 + 评审记录。</p>
+    </div>
+    <div class="fc-actions">
+      <a class="fc-btn" href="{{ url_for('file_center.bundles') }}">全部资料包</a>
+      <form method="post" action="{{ url_for('file_center.sync') }}"><button class="fc-btn primary" type="submit">同步并补齐</button></form>
+    </div>
+  </div>
+  {% set active = 'versions' %}{% include 'fc_nav.html' %}
+
+  <form method="get" class="fc-toolbar">
+    <select class="fc-select" name="product" onchange="this.form.submit()">
+      <option value="">全部产品</option>
+      {% for code,name in products %}<option value="{{ code }}" {{ 'selected' if product == code }}>{{ name }}（{{ code }}）</option>{% endfor %}
+    </select>
+    <span class="fc-muted">共 {{ rows|length }} 个版本</span>
+  </form>
+
+  <table class="fc-table">
+    <thead><tr><th>产品 / 版本</th><th>版本状态</th><th>发布评审</th><th>评审稿</th><th>发布终稿</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for v in rows %}
+      <tr>
+        <td><b>{{ v.version_no }}</b><br><span class="fc-muted">{{ v.product_name }}（{{ v.product_code }}） · {{ v.vtype or '' }}</span></td>
+        <td>{{ v.status }}</td>
+        <td>{{ v.release_review_status or '未提交' }}<br><span class="fc-muted" style="font-size:11px">{{ v.release_review_submitted_at or '' }}</span></td>
+        <td>
+          {% if v.review_bundle %}
+            <a class="fc-btn sm" href="{{ url_for('file_center.bundle_detail', bid=v.review_bundle.id) }}">打开评审稿</a>
+            <div class="fc-muted" style="font-size:11px;margin-top:3px">{{ v.review_bundle.status }}{% if v.review_bundle.missing_json not in ['[]',''] %} · 不完整{% endif %}</div>
+          {% else %}
+            <span class="fc-muted">未生成</span>
+          {% endif %}
+        </td>
+        <td>
+          {% if v.final_bundle %}
+            <a class="fc-btn sm" href="{{ url_for('file_center.bundle_detail', bid=v.final_bundle.id) }}">打开终稿</a>
+            <div class="fc-muted" style="font-size:11px;margin-top:3px">已冻结</div>
+          {% else %}
+            <span class="fc-muted">未生成</span>
+          {% endif %}
+        </td>
+        <td>
+          {% if v.status in ['测试中','待发布评审'] %}
+          <form method="post" action="{{ url_for('file_center.generate') }}" style="display:inline">
+            <input type="hidden" name="product" value="{{ v.product_code }}">
+            <input type="hidden" name="version" value="{{ v.version_no }}">
+            <input type="hidden" name="phase" value="review">
+            <button class="fc-btn sm primary" type="submit">生成评审稿</button>
+          </form>
+          {% endif %}
+          {% if v.status == '已发布' and v.release_review_status == '已通过' and not v.final_bundle %}
+          <form method="post" action="{{ url_for('file_center.generate') }}" style="display:inline">
+            <input type="hidden" name="product" value="{{ v.product_code }}">
+            <input type="hidden" name="version" value="{{ v.version_no }}">
+            <input type="hidden" name="phase" value="final">
+            <button class="fc-btn sm" type="submit">生成终稿</button>
+          </form>
+          {% endif %}
+          {% if v.review_bundle and v.status in ['测试中','待发布评审'] %}
+          <form method="post" action="{{ url_for('file_center.generate') }}" style="display:inline" onsubmit="return confirm('按当前数据重建评审稿？旧稿会标为失效，不覆盖历史。')">
+            <input type="hidden" name="product" value="{{ v.product_code }}">
+            <input type="hidden" name="version" value="{{ v.version_no }}">
+            <input type="hidden" name="phase" value="review">
+            <input type="hidden" name="force" value="1">
+            <button class="fc-btn sm" type="submit">重建</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="fc-muted">还没有版本数据。</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  <div class="fc-warn" style="margin-top:14px">
+    资料包只读取旧插件现有数据，不改旧库、不移动旧文件。缺失的版本文件、测试报告或历史节点会在资料包里标“缺失/不完整”，不补造。
+  </div>
+</div>
+{% endblock %}

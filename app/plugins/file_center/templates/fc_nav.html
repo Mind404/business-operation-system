@@ -1,0 +1,7 @@
+<div class="fc-nav">
+  <a class="{{ 'on' if active == 'home' }}" href="{{ url_for('file_center.index') }}">🏠 总览</a>
+  <a class="{{ 'on' if active == 'files' }}" href="{{ url_for('file_center.files') }}">🗂️ 全部资料</a>
+  <a class="{{ 'on' if active == 'versions' }}" href="{{ url_for('file_center.versions') }}">📦 版本与资料包</a>
+  <a class="{{ 'on' if active == 'bundles' }}" href="{{ url_for('file_center.bundles') }}">🧾 发布资料包</a>
+  <a class="{{ 'on' if active == 'health' }}" href="{{ url_for('file_center.health_page') }}">🩺 数据源健康</a>
+</div>

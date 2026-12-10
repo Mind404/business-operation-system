@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}资料中心 · 总览{% endblock %}
+{% block page_title %}🗂️ 资料中心{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('file_center.static', filename='fc.css') }}">
+<div class="fc-page">
+  <div class="fc-head">
+    <div>
+      <h1>资料中心</h1>
+      <p>全平台业务文件索引 + 版本测试报告 + 发布资料包。旧插件零改动，只读汇总；下载仍走原插件。</p>
+    </div>
+    <div class="fc-actions">
+      <form method="post" action="{{ url_for('file_center.sync') }}">
+        <button class="fc-btn primary" type="submit">立即同步</button>
+      </form>
+      <a class="fc-btn" href="{{ url_for('file_center.versions') }}">版本与资料包</a>
+    </div>
+  </div>
+  {% set active = 'home' %}{% include 'fc_nav.html' %}
+
+  <div class="fc-grid">
+    <div class="fc-card"><div class="n">{{ stats.total }}</div><div class="l">已索引文件</div></div>
+    <div class="fc-card"><div class="n">{{ stats.active }}</div><div class="l">在库可下载</div></div>
+    <div class="fc-card {{ 'bad' if stats.missing else '' }}"><div class="n">{{ stats.missing }}</div><div class="l">原文件缺失</div></div>
+    <div class="fc-card"><div class="n">{{ stats.bundles }}</div><div class="l">有效资料包</div></div>
+  </div>
+
+  <div class="fc-panel">
+    <h2>待发布评审 · 可直接生成评审资料</h2>
+    {% if pending %}
+    <table class="fc-table">
+      <thead><tr><th>产品</th><th>版本</th><th>版本状态</th><th>评审状态</th><th>资料包</th></tr></thead>
+      <tbody>
+      {% for v in pending %}
+        <tr>
+          <td>{{ v.product_name }} <span class="fc-chip">{{ v.product_code }}</span></td>
+          <td><b>{{ v.version_no }}</b></td>
+          <td>{{ v.status }}</td>
+          <td>{{ v.release_review_status or '未提交' }}</td>
+          <td>
+            <form method="post" action="{{ url_for('file_center.generate') }}" style="display:inline">
+              <input type="hidden" name="product" value="{{ v.product_code }}">
+              <input type="hidden" name="version" value="{{ v.version_no }}">
+              <input type="hidden" name="phase" value="review">
+              <button class="fc-btn sm primary" type="submit">生成评审稿</button>
+            </form>
+            <a class="fc-btn sm" href="{{ url_for('file_center.versions', product=v.product_code) }}">查看版本</a>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="fc-muted">当前没有“待发布评审且尚未生成评审稿”的版本。已生成的可在「版本与资料包」查看。</div>
+    {% endif %}
+  </div>
+
+  <div class="fc-panel">
+    <h2>按来源分类</h2>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      {% for s in stats.by_category %}
+      <a class="fc-chip blue" href="{{ url_for('file_center.files', category=s.name) }}">{{ s.name or '未分类' }} · {{ s.n }}</a>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="fc-two">
+    <div class="fc-panel">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h2 style="margin:0">最近入库</h2>
+        <a class="fc-btn sm" href="{{ url_for('file_center.files') }}">全部资料</a>
+      </div>
+      <table class="fc-table">
+        <thead><tr><th>文件</th><th>来源</th><th>归属</th><th>时间</th></tr></thead>
+        <tbody>
+        {% for f in recent %}
+          <tr>
+            <td><a href="{{ url_for('file_center.file_detail', fid=f.id) }}">{{ f.title or f.original_name }}</a></td>
+            <td><span class="fc-chip">{{ fc_source_label(f.source_plugin) }}</span></td>
+            <td>{{ f.product_code or '' }} {{ f.version_no or '' }}<br><span class="fc-muted">{{ f.business_no or '' }}</span></td>
+            <td class="fc-muted">{{ f.source_time or f.first_seen or '' }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="4" class="fc-muted">还没有索引到文件。点击右上角「立即同步」。</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="fc-panel">
+      <h2>最近资料包</h2>
+      <table class="fc-table">
+        <thead><tr><th>资料包</th><th>阶段</th><th>状态</th></tr></thead>
+        <tbody>
+        {% for b in bundles %}
+          <tr>
+            <td><a href="{{ url_for('file_center.bundle_detail', bid=b.id) }}">{{ b.bundle_no }}</a><br>
+              <span class="fc-muted">{{ b.product_code }} {{ b.version_no }}</span></td>
+            <td>{{ '评审稿' if b.phase == 'review' else '发布终稿' }}</td>
+            <td>{{ b.status }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="3" class="fc-muted">未生成资料包。</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="fc-panel">
+    <h2>采集状态</h2>
+    <table class="fc-table">
+      <thead><tr><th>数据源/任务</th><th>状态</th><th>说明</th><th>时间</th></tr></thead>
+      <tbody>
+      {% for s in states %}
+        <tr><td>{{ s.source }}</td><td>{{ s.status }}</td><td class="fc-muted">{{ s.detail }}</td><td class="fc-muted">{{ s.scanned_at }}</td></tr>
+      {% else %}
+        <tr><td colspan="4" class="fc-muted">尚未扫描。</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p class="fc-muted" style="font-size:12px;margin:8px 0 0">后台每 60 秒增量采集；不依赖旧插件上传事件。新文件最晚约 1 分钟出现，页面「立即同步」可即时刷新。</p>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}全部资料 · 资料中心{% endblock %}
+{% block page_title %}🗂️ 全部资料{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('file_center.static', filename='fc.css') }}">
+<div class="fc-page">
+  <div class="fc-head">
+    <div>
+      <h1>全部资料</h1>
+      <p>按来源、分类、版本筛选。点文件名看来源与经历；下载走原插件，权限不变。</p>
+    </div>
+    <form method="post" action="{{ url_for('file_center.sync') }}"><button class="fc-btn primary" type="submit">立即同步</button></form>
+  </div>
+  {% set active = 'files' %}{% include 'fc_nav.html' %}
+
+  <form method="get" class="fc-toolbar">
+    <input class="fc-input" name="q" value="{{ q }}" placeholder="搜文件名 / 单号 / 负责人 / 上下文">
+    <select class="fc-select" name="plugin">
+      <option value="">全部来源</option>
+      {% for s in sources %}<option value="{{ s.v }}" {{ 'selected' if plugin == s.v }}>{{ fc_source_label(s.v) }}</option>{% endfor %}
+    </select>
+    <select class="fc-select" name="category">
+      <option value="">全部分类</option>
+      {% for c in cats %}<option value="{{ c.v }}" {{ 'selected' if category == c.v }}>{{ c.v }}</option>{% endfor %}
+    </select>
+    <select class="fc-select" name="status">
+      <option value="active" {{ 'selected' if status == 'active' }}>在库</option>
+      <option value="missing" {{ 'selected' if status == 'missing' }}>缺失</option>
+      <option value="" {{ 'selected' if not status }}>全部状态</option>
+    </select>
+    <input class="fc-select" style="width:90px" name="product" value="{{ product }}" placeholder="产品">
+    <input class="fc-select" style="width:110px" name="version" value="{{ version }}" placeholder="版本">
+    <button class="fc-btn primary" type="submit">筛选</button>
+    <a class="fc-btn" href="{{ url_for('file_center.files') }}">重置</a>
+    <span class="fc-muted" style="margin-left:auto">共 {{ total }} 项</span>
+  </form>
+
+  {% if rows %}
+  <table class="fc-table">
+    <thead><tr><th>文件</th><th>来源</th><th>归属</th><th>负责人 / 上传</th><th>时间</th><th>状态</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for f in rows %}
+      <tr>
+        <td class="break">
+          <a href="{{ url_for('file_center.file_detail', fid=f.id) }}"><b>{{ f.title or f.original_name }}</b></a><br>
+          <span class="fc-muted">{{ f.original_name }}</span>
+          {% if f.note %}<br><span class="fc-muted" style="font-size:11px">{{ f.note }}</span>{% endif %}
+        </td>
+        <td><span class="fc-chip blue">{{ f.source_type or f.source_plugin }}</span><br><span class="fc-muted" style="font-size:11px">{{ f.category }}</span></td>
+        <td>{{ f.product_code or '' }} {{ f.version_no or '' }}<br><span class="fc-muted">{{ f.business_no or '' }}</span></td>
+        <td>{{ f.owner or '缺失' }}{% if f.participants %}<br><span class="fc-muted" style="font-size:11px">参与：{{ f.participants }}</span>{% endif %}<br><span class="fc-muted" style="font-size:11px">上传：{{ f.uploader or '缺失' }}</span></td>
+        <td class="fc-muted">{{ f.source_time or f.first_seen or '' }}</td>
+        <td>{% if f.status == 'active' %}<span class="fc-chip green">在库</span>{% else %}<span class="fc-chip red">缺失</span>{% endif %}</td>
+        <td>
+          <a class="fc-btn sm" href="{{ url_for('file_center.file_detail', fid=f.id) }}">详情</a>
+          {% if f.status == 'active' %}<a class="fc-btn sm" href="{{ url_for('file_center.file_download', fid=f.id) }}">下载</a>{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <div class="fc-pager">
+    {% if page > 1 %}<a class="fc-btn sm" href="{{ url_for('file_center.files', q=q, plugin=plugin, category=category, status=status, product=product, version=version, page=page-1) }}">上一页</a>{% endif %}
+    <span>第 {{ page }} / {{ pages }} 页</span>
+    {% if page < pages %}<a class="fc-btn sm" href="{{ url_for('file_center.files', q=q, plugin=plugin, category=category, status=status, product=product, version=version, page=page+1) }}">下一页</a>{% endif %}
+  </div>
+  {% else %}
+  <div class="fc-empty">没有匹配的资料。可以清空筛选，或点「立即同步」。</div>
+  {% endif %}
+</div>
+{% endblock %}

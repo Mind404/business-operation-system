@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ report.title }}</title>
+<style>
+  :root{--ink:#172033;--muted:#5b6884;--line:#dfe6f2;--bg:#f3f5fa;--card:#fff;--blue:#2457d6;--blue2:#eaf0ff;--green:#15803d;--amber:#b45309;--red:#b42318}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.75 "Microsoft YaHei","PingFang SC",Arial,sans-serif}
+  .page{max-width:1080px;margin:0 auto;background:var(--card);padding:46px 54px 64px}
+  h1{font-size:30px;line-height:1.35;margin:0 0 8px}
+  .sub{color:var(--muted);font-size:13px;margin-bottom:28px}
+  .hero{border-left:6px solid var(--blue);background:#f8faff;padding:18px 22px;margin:18px 0 30px}
+  .badges span{display:inline-block;border:1px solid var(--line);background:#fff;border-radius:999px;padding:2px 10px;margin:3px 6px 3px 0;font-size:12px;color:var(--muted)}
+  h2{font-size:19px;margin:34px 0 12px;padding-bottom:7px;border-bottom:1px solid var(--line)}
+  h3{font-size:15px;margin:18px 0 8px;color:var(--blue)}
+  .kv{display:grid;grid-template-columns:150px 1fr 150px 1fr;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .kv div{padding:9px 12px;border-bottom:1px solid var(--line);min-height:38px}
+  .kv .k{background:#f7f9fe;color:var(--muted);font-weight:600}
+  .kv .v{background:#fff}
+  table{width:100%;border-collapse:collapse;margin:8px 0 18px;font-size:13px}
+  th,td{border:1px solid var(--line);padding:8px 9px;vertical-align:top;text-align:left}
+  th{background:#f6f8fd;color:#34415c;font-weight:700;white-space:nowrap}
+  td{word-break:break-word}
+  .muted{color:var(--muted)}
+  .note{background:#fffaf0;border:1px solid #f1d9aa;border-radius:9px;padding:10px 14px;color:#74440b}
+  .done{color:var(--green);font-weight:700}.open{color:var(--red);font-weight:700}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .stat{border:1px solid var(--line);border-radius:10px;padding:12px 15px;background:#fbfcff}
+  .stat b{font-size:24px;color:var(--blue)}
+  .small{font-size:12px;color:var(--muted)}
+  ul{margin:8px 0 16px 22px}
+  li{margin:5px 0}
+  .foot{margin-top:34px;padding-top:14px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
+  @media print{body{background:#fff}.page{max-width:none;padding:0 10mm}.hero{background:#fff}}
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>{{ report.title }}</h1>
+  <div class="sub">报告编号 {{ report.report_no }} · 生成时间 {{ report.generated_at }} · {{ '发布评审稿' if report.phase == 'review' else '发布终稿' }}</div>
+  <div class="hero">
+    <div class="badges">
+      <span>产品 {{ report.product_name }}（{{ report.product_code }}）</span>
+      <span>版本 {{ report.version_no }}</span>
+      <span>{{ report.vtype or '未填写类型' }}</span>
+      <span>版本状态 {{ report.version_status or '未填写' }}</span>
+      <span>评审 {{ report.review_status or '未提交' }}</span>
+    </div>
+    <div style="margin-top:10px;color:#33415e">本报告是版本级测试汇总，不替代部门测试原始报告；原始报告、版本说明与版本文件见发布资料包。</div>
+  </div>
+
+  <h2>一、版本范围</h2>
+  <div class="kv">
+    <div class="k">产品</div><div class="v">{{ report.product_name }}（{{ report.product_code }}）</div>
+    <div class="k">版本</div><div class="v">{{ report.version_no }}</div>
+    <div class="k">版本类型</div><div class="v">{{ report.vtype or '未填写' }}</div>
+    <div class="k">版本状态</div><div class="v">{{ report.version_status or '未填写' }}</div>
+    <div class="k">冻结日期</div><div class="v">{{ report.scope.freeze_date or '未填写' }}</div>
+    <div class="k">测试日期</div><div class="v">{{ report.scope.test_date or '未填写' }}</div>
+    <div class="k">计划发布</div><div class="v">{{ report.scope.release_date or '未填写' }}</div>
+    <div class="k">发布类型</div><div class="v">{{ report.scope.release_type or '未填写' }}</div>
+    <div class="k">涉及模块</div><div class="v" style="grid-column:span 3">{{ report.scope.modules }}</div>
+    <div class="k">接口变更</div><div class="v" style="grid-column:span 3">{{ report.scope.interface_change }}</div>
+    <div class="k">回归范围</div><div class="v" style="grid-column:span 3">{{ report.scope.regression_scope }}</div>
+    <div class="k">目标客户</div><div class="v" style="grid-column:span 3">{{ report.scope.target_customers }}</div>
+    <div class="k">升级路径</div><div class="v" style="grid-column:span 3">{{ report.scope.upgrade_path }}</div>
+    <div class="k">回滚方案</div><div class="v" style="grid-column:span 3">{{ report.scope.rollback_plan }}</div>
+  </div>
+
+  <h2>二、版本说明</h2>
+  <div class="note">{% if report.release_note_html %}{{ report.release_note_html|safe }}{% else %}未填写版本说明。{% endif %}</div>
+
+  <h2>三、需求闭环</h2>
+  <div class="grid2">
+    <div class="stat">需求总数 <b>{{ report.demand_stats.total }}</b></div>
+    <div class="stat">已关闭 <b class="done">{{ report.demand_stats.closed }}</b>　未关闭 <b class="open">{{ report.demand_stats.open }}</b></div>
+  </div>
+  <table>
+    <thead><tr><th>需求单号</th><th>标题</th><th>状态</th><th>负责人</th><th>优先级</th><th>版本</th></tr></thead>
+    <tbody>
+    {% for d in report.demands %}
+      <tr><td>{{ d.no or '' }}</td><td>{{ d.title or '' }}</td><td>{{ d.status or '' }}</td><td>{{ d.owner or '' }}</td><td>{{ d.priority or '' }}</td><td>{{ d.version_no or '' }}</td></tr>
+    {% else %}
+      <tr><td colspan="6" class="muted">未找到该版本关联的需求工单。</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  <h2>四、测试任务与执行结果</h2>
+  <div class="kv">
+    <div class="k">测试批次</div><div class="v">{{ report.test.batch_no or '未找到' }}</div>
+    <div class="k">批次状态</div><div class="v">{{ report.test.batch_status or '未找到' }}</div>
+    <div class="k">测试任务</div><div class="v">{{ report.test.campaign or '未找到' }}</div>
+    <div class="k">测试轮次</div><div class="v">{{ report.test.round or '未找到' }}</div>
+    <div class="k">测试负责人</div><div class="v">{{ report.test.test_owner or '缺失' }}</div>
+    <div class="k">测试窗口</div><div class="v">{{ report.test.start or '缺失' }} ~ {{ report.test.end or '缺失' }}</div>
+    <div class="k">用例总数</div><div class="v">{{ report.test.total }}</div>
+    <div class="k">通过 / 失败 / 阻塞</div><div class="v">{{ report.test.passed }} / {{ report.test.failed }} / {{ report.test.blocked }}</div>
+    <div class="k">通过率</div><div class="v">{{ report.test.pass_rate }}</div>
+    <div class="k">完成时遗留缺陷</div><div class="v">{{ report.test.open_defects_at_complete if report.test.open_defects_at_complete is not none else '未记录' }}</div>
+    <div class="k">测试结论</div><div class="v" style="grid-column:span 3">{{ report.test.conclusion or '未填写' }}</div>
+    <div class="k">豁免/遗留说明</div><div class="v" style="grid-column:span 3">{{ report.test.waiver_note or '无' }}</div>
+  </div>
+
+  <h2>五、缺陷统计</h2>
+  <div class="grid2">
+    <div class="stat">缺陷总数 <b>{{ report.defect_stats.total }}</b></div>
+    <div class="stat">已关闭 <b class="done">{{ report.defect_stats.closed }}</b>　未关闭 <b class="open">{{ report.defect_stats.open }}</b></div>
+  </div>
+  <table>
+    <thead><tr><th>缺陷号</th><th>描述</th><th>状态</th><th>严重度</th><th>优先级</th><th>处理人</th></tr></thead>
+    <tbody>
+    {% for d in report.defects %}
+      <tr><td>{{ d.bug_no or d.id }}</td><td>{{ d.description or '' }}</td><td>{{ d.status or '' }}</td><td>{{ d.severity or '' }}</td><td>{{ d.priority or '' }}</td><td>{{ d.assignee or '' }}</td></tr>
+    {% else %}
+      <tr><td colspan="6" class="muted">未记录缺陷。</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  <h2>六、版本交付任务（WBS）</h2>
+  <table>
+    <thead><tr><th>任务</th><th>负责人</th><th>参与人</th><th>计划</th><th>实际开始</th><th>实际结束</th><th>关闭结果</th></tr></thead>
+    <tbody>
+    {% for w in report.wbs %}
+      <tr><td>{{ w.name }}</td><td>{{ w.owner }}</td><td>{{ w.participants }}</td><td>{{ w.plan_start }} ~ {{ w.plan_end }}</td><td>{{ w.actual_start }}</td><td>{{ w.actual_end }}</td><td>{{ w.closure }}</td></tr>
+    {% else %}
+      <tr><td colspan="7" class="muted">未找到该版本的 WBS 交付任务。</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  <h2>七、风险、遗留与证据</h2>
+  {% if report.risks %}<ul>{% for x in report.risks %}<li>{{ x }}</li>{% endfor %}</ul>{% else %}<p class="muted">未记录风险。</p>{% endif %}
+  <table>
+    <thead><tr><th>资料</th><th>类型</th><th>说明</th><th>入口</th></tr></thead>
+    <tbody>
+    {% for e in report.evidence %}
+      <tr><td>{{ e.name }}</td><td>{{ e.type }}</td><td>{{ e.note or '' }}</td><td>{% if e.url %}<a href="{{ e.url }}">打开原插件</a>{% else %}<span class="muted">见资料包</span>{% endif %}</td></tr>
+    {% else %}
+      <tr><td colspan="4" class="muted">未找到可列出的证据。</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  <h2>八、发布评审记录</h2>
+  <h3>提交与结论</h3>
+  <div class="kv">
+    <div class="k">提交人 / 时间</div><div class="v">{{ report.review_submitted_by or '缺失' }} / {{ report.review_submitted_at or '缺失' }}</div>
+    <div class="k">评审人 / 时间</div><div class="v">{{ report.review_by or '缺失' }} / {{ report.review_at or '缺失' }}</div>
+    <div class="k">提交说明</div><div class="v" style="grid-column:span 3">{{ report.review_submit_note or '无' }}</div>
+    <div class="k">评审意见</div><div class="v" style="grid-column:span 3">{{ report.review_note or '无' }}</div>
+  </div>
+  <h3>检查项</h3>
+  <table>
+    <thead><tr><th>检查项</th><th>结果</th><th>证据</th><th>检查人</th><th>检查时间</th></tr></thead>
+    <tbody>
+    {% for c in report.checks %}
+      <tr><td>{{ c.label or '' }}</td><td>{{ c.result or '' }}</td><td>{{ c.evidence or '' }}</td><td>{{ c.checked_by or '' }}</td><td>{{ c.checked_at or '' }}</td></tr>
+    {% else %}<tr><td colspan="5" class="muted">未记录检查项。</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  <h3>签核记录</h3>
+  <table>
+    <thead><tr><th>角色</th><th>评审人</th><th>结论</th><th>意见</th><th>时间</th></tr></thead>
+    <tbody>
+    {% for s in report.signoffs %}
+      <tr><td>{{ s.role or '' }}</td><td>{{ s.reviewer or '' }}</td><td>{{ s.verdict or '' }}</td><td>{{ s.comment or '' }}</td><td>{{ s.signed_at or '' }}</td></tr>
+    {% else %}<tr><td colspan="5" class="muted">未记录签核。</td></tr>{% endfor %}
+    </tbody>
+  </table>
+
+  {% if report.missing %}
+  <h2>九、资料完整性提示</h2>
+  <div class="note"><ul>{% for x in report.missing %}<li>{{ x }}</li>{% endfor %}</ul></div>
+  {% endif %}
+
+  <div class="foot">由业务高效运转系统 · 资料中心自动生成。数据截至 {{ report.generated_at }}。历史经历按“原始 / 推断 / 缺失”标注，缺失项不补造。</div>
+</div>
+</body>
+</html>

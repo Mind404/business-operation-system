@@ -11,3 +11,6 @@ app/plugins/quality_testing_classic/classic/data/classic-runtime.json
 
 app/plugins/quality_testing_classic/classic/backend/.secret_key
 app/plugins/quality_testing_classic/classic/backend/.platform_sso_key
+
+# 资料中心运行期资料包
+app/plugins/file_center/uploads/
