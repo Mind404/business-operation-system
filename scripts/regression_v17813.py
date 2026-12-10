@@ -826,6 +826,13 @@ def test_v178286_defect_task_filter_and_locked_form():
     if camp:
         cid = camp['campaign_id']
         total = camp['c']
+        all_status = [r['status'] for r in rows(QT, 'SELECT DISTINCT status FROM qt_defects '
+                                                       'WHERE COALESCE(status,"")<>""')]
+        pg = page('/quality_testing/defects', (200,), 'defect status dictionary coverage')
+        html_all = pg.get_data(as_text=True) if pg is not None else ''
+        for st in all_status:
+            ok('<option value="%s"' % st in html_all,
+               'defect status %s missing from inline dropdown' % st)
         pg = page('/quality_testing/defects?campaign=%s' % cid, (200,), 'defect task filter')
         html = pg.get_data(as_text=True) if pg is not None else ''
         ok('全部测试任务' in html and '关联测试点' not in html and '所属版本' in html
@@ -838,6 +845,13 @@ def test_v178286_defect_task_filter_and_locked_form():
         xr = C.get('/quality_testing/bugs/export?campaign=%s' % cid)
         ok(xr.status_code == 200 and 'spreadsheetml' in (xr.mimetype or ''),
            'defect export failed: %s %s' % (xr.status_code, xr.mimetype))
+        triage_n = one(QT, 'SELECT COUNT(*) c FROM qt_defects WHERE status=?', ('待定位',))['c']
+        tr = C.get('/quality_testing/defects', query_string={'status': '待定位'})
+        ok(tr.status_code == 200 and tr.get_data(as_text=True).count('class="bug-row"') == triage_n,
+           '待定位 status filter count mismatch (expected %s)' % triage_n)
+        tr = C.get('/quality_testing/bugs/export', query_string={'status': '待定位'})
+        ok(tr.status_code == 200 and 'spreadsheetml' in (tr.mimetype or ''),
+           '待定位 status export failed: %s %s' % (tr.status_code, tr.mimetype))
         ok('bug-status-form' in html, 'inline defect status control missing')
         pg = page('/quality_testing/defects?campaign=999999', (200,), 'defect empty task filter')
         html0 = pg.get_data(as_text=True) if pg is not None else ''
@@ -854,6 +868,32 @@ def test_v178286_defect_task_filter_and_locked_form():
             ok(now and now['status'] == new, 'defect status not persisted: %s -> %s' % (old, now))
             post('/quality_testing/defects/%s/status' % d['id'], {'status': old}, (302,),
                  'defect status restore')
+
+        d2 = one(QT, 'SELECT * FROM qt_defects WHERE status=? ORDER BY id LIMIT 1', ('待定位',))
+        if d2:
+            post('/quality_testing/defects/%s/status' % d2['id'], {'status': '待修复'}, (302,),
+                 '待定位 status accepted')
+            now2 = one(QT, 'SELECT status FROM qt_defects WHERE id=?', (d2['id'],))
+            ok(now2 and now2['status'] == '待修复', '待定位 status rejected or not persisted: %s' % now2)
+            post('/quality_testing/defects/%s/status' % d2['id'], {'status': '待定位'}, (302,),
+                 '待定位 status restore')
+
+        # 普通用户不能跨任务修改别人负责的缺陷状态（管理员之外的权限边界）。
+        guest = one(B, 'SELECT username FROM users WHERE username=?', ('guest.qa',))
+        if guest:
+            d3 = one(QT, 'SELECT * FROM qt_defects WHERE campaign_id=? ORDER BY id LIMIT 1', (cid,))
+            if d3:
+                before = one(QT, 'SELECT status FROM qt_defects WHERE id=?', (d3['id'],))['status']
+                bad = '待修复' if before != '待修复' else '待验证'
+                C.get('/logout')
+                C.post('/login', data={'username': 'guest.qa', 'password': '123456'},
+                       follow_redirects=True)
+                post('/quality_testing/defects/%s/status' % d3['id'], {'status': bad}, (302,),
+                     'cross-task defect status blocked')
+                after = one(QT, 'SELECT status FROM qt_defects WHERE id=?', (d3['id'],))['status']
+                ok(after == before, 'ordinary user changed another task defect: %s -> %s' % (before, after))
+                C.get('/logout')
+                login()
 
 
 def test_v17828_registration():

@@ -87,8 +87,10 @@ def main():
     ok(len(demands) >= 1, 'no demands for chain')
     wbs = snap.get('wbs') or {}
     ok(wbs.get('total', 0) >= len(demands), 'WBS total=%s < demands=%s' % (wbs.get('total'), len(demands)))
-    ok(wbs.get('pending') == 0 and wbs.get('pending_approval') == 0,
-       'WBS not closed: pending=%s approval=%s' % (wbs.get('pending'), wbs.get('pending_approval')))
+    # 版本级交付任务（客户验证包、发布材料）按设计不阻塞转测，只校验需求 WBS 是否收口。
+    ok(wbs.get('demand_pending') == 0 and wbs.get('demand_pending_approval') == 0,
+       'demand WBS not closed: pending=%s approval=%s' % (
+           wbs.get('demand_pending'), wbs.get('demand_pending_approval')))
 
     # 只选产品时不能把“今天”当成计划发布日期；选完版本后才由版本规划带出。
     login('zhang.pm')

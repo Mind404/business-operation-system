@@ -87,7 +87,7 @@
         <tbody>
         {% for d in rows %}
         {% set st = d.status or '待修复' %}
-        {% set st_cls = 's-todo' if st == '待修复' else ('s-fixing' if st == '修复中' else ('s-verify' if st == '待验证' else ('s-closed' if st in ('已关闭', '已解决') else ('s-hold' if st == '挂起' else 's-reopen')))) %}
+        {% set st_cls = 's-todo' if st in ('待定位', '待修复') else ('s-fixing' if st == '修复中' else ('s-verify' if st == '待验证' else ('s-closed' if st in ('已关闭', '已解决') else ('s-hold' if st == '挂起' else 's-reopen')))) %}
         {% set zurl = d.zentao_url or ((d.bug_no or '') if (d.bug_no or '').startswith('http') else '') %}
         {% set ver = d.round_version or d.found_version or d.target_version or '—' %}
           <tr class="bug-row" data-href="{{ url_for('quality_testing.task_defect_edit', cid=d.campaign_id, bid=d.id) if (d.campaign_id and d.can_edit) else '' }}">

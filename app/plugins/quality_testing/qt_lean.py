@@ -19,7 +19,7 @@ CONFIRM_DEV = '待研发确认'
 CONFIRM_TEST = '待测试接收'
 CONFIRM_OK = '已接收'
 CONFIRM_CHANGE = '变更中'
-DEFECT_STATUS = ['待修复', '修复中', '待验证', '已关闭', '重新打开', '挂起']
+DEFECT_STATUS = ['待定位', '待修复', '修复中', '待验证', '已关闭', '重新打开', '挂起']
 SWCODE_RE = re.compile(r'^[A-Za-z0-9._/\- ]{1,64}$')
 
 
