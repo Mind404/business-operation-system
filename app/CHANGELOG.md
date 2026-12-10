@@ -1,3 +1,10 @@
+## v17.8.29.1 纯净包移除部门测试经典版（2026-12-10）
+
+- **纯净包物理移除**：`app/plugins/quality_testing_classic` 不再打进 Windows 纯净便携包，同时清理其独立库 `quality_testing_classic.db`、附件目录与导航入口；新装环境不会出现“部门测试经典版（参考）”。
+- **演示包保留**：含演示数据包仍保留经典版，仅用于对照参考；正式试用请使用纯净包。
+- **打包参数固化**：`build_portable.py` 新增 `--exclude-plugins`，本次构建以 `quality_testing_classic` 为例固化排除逻辑，后续再移除其它插件可复用。
+- `APP_VERSION=17.8.29.1`；需求工单、部门测试、版本规划、计划管理插件 manifest 同步升版。
+
 ## v17.8.29.0 部门测试插件编号切换为 dept_testing（2026-12-10）
 
 - **插件身份切换**：部门测试插件 id、Flask 蓝图、URL 前缀、端点名、独立库文件名、附件目录、跨插件调用、开放接口、平台导航与插件注册表统一从 `quality_testing` 改为 `dept_testing`，避免与外部同编号插件冲突。经典版参考插件 `quality_testing_classic` 保持原编号与入口不变。

@@ -388,7 +388,6 @@ NAV_DEFAULT_ORDER = [
     'wbs',
     'demand_order',
     'dept_testing',
-    'quality_testing_classic',
     'univer_sheet',
     'version_plan',
     'admin_users',
@@ -646,7 +645,6 @@ def _role_nav_rank():
     }
     base = orders.get(dept, ['wbs', 'demand_order', 'dept_testing', 'version_plan', 'univer_sheet'])
     rank = {pid: i for i, pid in enumerate(base)}
-    rank['quality_testing_classic'] = 99
     return rank
 
 
@@ -3745,7 +3743,7 @@ if __name__ == '__main__':
                 _db = _sq.connect(app.config['DATABASE'])
                 for _r in _db.execute("SELECT id, name, enabled, install_type FROM plugin_registry "
                                       "WHERE id IN ('demand_order','version_plan','dept_testing',"
-                                      "'quality_testing_classic','univer_sheet','wbs','release_archive') "
+                                      "'univer_sheet','wbs','release_archive') "
                                       "ORDER BY id").fetchall():
                     print('  插件 %-16s 启用=%s  接入方式=%s' % (_r[0], '是' if _r[2] else '否(导航会隐藏)',
                                                               _r[3]))

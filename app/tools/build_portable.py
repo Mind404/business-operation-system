@@ -131,7 +131,27 @@ timeout /t 2 /nobreak >nul
             f.write(stop)
 
 
-def readme(version, demo):
+def remove_plugins(app_dir, plugin_ids):
+    """从产物中物理移除指定插件及其独立库/附件，避免纯净包再出现参考入口。"""
+    for pid in plugin_ids:
+        if not pid:
+            continue
+        shutil.rmtree(os.path.join(app_dir, 'plugins', pid), ignore_errors=True)
+        for rel in ('data/%s.db' % pid, 'data/%s_uploads' % pid, 'uploads/%s' % pid):
+            p = os.path.join(app_dir, rel)
+            if os.path.isdir(p):
+                shutil.rmtree(p, ignore_errors=True)
+            elif os.path.isfile(p):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+
+
+def readme(version, demo, excluded=()):
+    classic_line = ('3. 纯净包已移除部门测试经典版参考插件 quality_testing_classic。'
+                    if 'quality_testing_classic' in excluded else
+                    '3. 经典版 quality_testing_classic 编号、入口和数据保持不变。')
     lines = [
         '业务高效运转系统 v%s' % version,
         '=' * 56,
@@ -140,10 +160,11 @@ def readme(version, demo):
         '【停止】双击 停止系统.bat',
         '【默认账号】admin / admin123（首次登录后请改密）',
         '',
-        '【本版变化 v17.8.29.0】',
+        '【本版变化 v%s】' % version,
+        '',
         '1. 部门测试插件编号由 quality_testing 改为 dept_testing，入口地址同步改为 /dept_testing。',
         '2. 首次启动自动把旧部门测试库、附件、表登记和订阅迁到新编号，旧库只归档不删除。',
-        '3. 经典版 quality_testing_classic 编号、入口和数据保持不变。',
+        classic_line,
         '4. 新增改名专项检查 106 项，和主回归 651 项、端到端 64 项一起通过。',
         '5. 安装包内新增 V13 数据转换器，见 scripts\\V13数据转换说明.txt。',
         '6. 平台版本升至 v%s。' % version,
@@ -176,6 +197,8 @@ def main():
     ap.add_argument('--version', required=True)
     ap.add_argument('--out', required=True)
     ap.add_argument('--demo-src', default='')
+    ap.add_argument('--exclude-plugins', default='',
+                    help='逗号分隔的插件 id，从产物中物理移除（如 quality_testing_classic）')
     args = ap.parse_args()
 
     name = '业务系统v%s' % args.version
@@ -189,6 +212,8 @@ def main():
         shutil.rmtree(app_dir)
     copy_app(args.app, app_dir)
     copy_converter(root, args.app)
+    excluded = [x.strip() for x in args.exclude_plugins.split(',') if x.strip()]
+    remove_plugins(app_dir, excluded)
 
     demo = bool(args.demo_src)
     if demo:
@@ -198,7 +223,7 @@ def main():
         zip_name = name + '-Windows便携版.zip'
 
     with open(os.path.join(root, '0-先看这个.txt'), 'w', encoding='utf-8-sig') as f:
-        f.write(readme(args.version, demo))
+        f.write(readme(args.version, demo, excluded))
 
     zip_path = os.path.join(os.path.abspath(args.out), zip_name)
     if os.path.exists(zip_path):
