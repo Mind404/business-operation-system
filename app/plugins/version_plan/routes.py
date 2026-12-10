@@ -306,6 +306,12 @@ def _my_name():
     return session.get('display_name') or _me()
 
 
+def _is_guest():
+    """访客只读：版本、需求池可看，但不能新建版本或改业务数据。"""
+    return ((session.get('username') or '').lower().startswith('guest')
+            or (session.get('user_role') or session.get('role') or '') == 'guest')
+
+
 def _is_admin():
     # 平台登录写的是 session['user_role']；老代码读 session['role'] 导致永远判成非管理员，
     # 已发布版本改不了元数据、已冻结版本也解不了冻。两个都认，兼容外来登录态。
@@ -348,14 +354,19 @@ def _owned_products():
     return [p for p in rows if (p.get('owner') or '').strip() in _me_aliases()]
 
 
+def _all_products():
+    """读权限：版本、需求池、测试任务都是公开业务，所有登录用户都能看到全部产品。"""
+    return _products()
+
+
 @blueprint.context_processor
 def _vp_template_context():
-    """版本模板统一判断能否新建/排期。非产品负责人只读，不再显示点了会被拒的按钮。"""
+    """新建版本是公开业务，普通用户都能发起；已有版本的管理仍按产品负责人收口。"""
     try:
-        can_manage = bool(_owned_products())
+        can_create = bool(_me()) and not _is_guest()
     except Exception:
-        can_manage = False
-    return {'can_create_version': can_manage, 'can_manage_versions': can_manage}
+        can_create = False
+    return {'can_create_version': can_create, 'can_manage_versions': bool(_owned_products())}
 
 
 def _form(key, default=''):
@@ -628,7 +639,8 @@ def _pool_data(product='', keyword=''):
     返回 active（当前 5 桶）、history（已发布/归档的已排期）、excluded（不纳入规划）。
     主数量只统计 active；history / excluded 单独计数，页面灰色折叠。
     """
-    allowed = {p['code'] for p in _owned_products()}
+    # 读权限对全部登录用户开放：需求池是跨产品公共视图。动作仍由各产品负责人收口。
+    allowed = {p['code'] for p in _products()}
     plans = _plan_map()
     vstatus = _version_status_map()
     active, history, excluded = [], [], []
@@ -708,7 +720,7 @@ def pool():
     per = 20
     data = _pool_data(product=product, keyword=keyword)
     if not _is_admin() and product:
-        allowed = {p['code'] for p in _owned_products()}
+        allowed = {p['code'] for p in _products()}
         if product not in allowed:
             product = ''
             data = _pool_data(product=product, keyword=keyword)
@@ -747,7 +759,7 @@ def pool():
                            counts=counts, history_counts=history_counts,
                            excluded_count=data['excluded_count'],
                            total=total, page=page, pages=pages,
-                           products=_owned_products() if not _is_admin() else _products(),
+                           products=_products(),
                            PLAN_STATES=PLAN_STATES, PLAN_STATE_TAG=PLAN_STATE_TAG,
                            PLAN_BUCKET_HINTS=PLAN_BUCKET_HINTS,
                            PLAN_EXCLUDED=PLAN_EXCLUDED,
@@ -1003,9 +1015,14 @@ def _attach_demand_to_version(v, oid, risk_ack=False):
 @blueprint.route('/version_plan/versions/new', methods=['GET', 'POST'])
 def version_new():
     _ensure()
-    owned = _owned_products()
+    # 新建版本属于公开业务：普通用户都可以发起，不要求当前账号是产品负责人；访客只读。
+    if _is_guest():
+        flash('访客只能查看，不能新建版本', 'error')
+        return redirect(url_for('version_plan.versions'))
+    # 版本建好后的元数据、冻结与发布仍按这个版本的产品负责人/指定人员收口。
+    owned = _all_products()
     if not owned:
-        flash('当前账号不是任何产品的负责人，不能新建版本；请让平台管理员在产品档案里把负责人设为你', 'error')
+        flash('当前系统还没有产品档案，请先在版本规划的产品页新增产品', 'error')
         return redirect(url_for('version_plan.versions'))
 
     if request.method == 'GET':
@@ -1029,7 +1046,7 @@ def version_new():
         flash('请选择所属产品', 'error')
         return redirect(url_for('version_plan.version_new'))
     if product_code not in {p['code'] for p in owned}:
-        flash('你不是产品「%s」的负责人，不能在该产品下新建版本' % product_code, 'error')
+        flash('产品「%s」不存在或未启用，不能在该产品下新建版本' % product_code, 'error')
         return redirect(url_for('version_plan.versions'))
     db = get_db()
     exists = db.execute('SELECT 1 FROM %s WHERE version_no=? AND COALESCE(product_code,"")=?'
@@ -1163,6 +1180,7 @@ def version_detail(no):
     risk_count = sum(1 for d in unplanned if d.get('risk'))
     test_batches = _test_batches(no, product)
     release_blockers = _release_blockers(v)[0] if v['status'] in ('测试中', '待发布评审') else []
+    release_package = _release_test_package(no, product) if v['status'] in ('测试中', '待发布评审') else {}
     release_demands, release_defects = ([], [])
     release_draft = ''
     if v['status'] in ('测试中', '待发布评审'):
@@ -1180,7 +1198,8 @@ def version_detail(no):
                            STATUS_TAG=STATUS_TAG, VERSION_FLOW=VERSION_FLOW, VERSION_TYPE=VERSION_TYPE,
                            ORDER_DONE=ORDER_DONE, risk_count=risk_count,
                            is_admin=_is_admin(), test_batches=test_batches,
-                           release_blockers=release_blockers, review_users=_review_users(),
+                           release_blockers=release_blockers, release_package=release_package,
+                           review_users=_review_users(),
                            release_demands=release_demands, release_defects=release_defects,
                            release_draft=release_draft, leftover_demands=leftover_demands,
                            leftover_defects=leftover_defects,
@@ -1469,7 +1488,13 @@ def _compose_release_content(base, v, checked_demands=None, checked_defects=None
                      + (' 等 %d 条' % len(open_defects) if len(open_defects) > 12 else ''))
     elif not defects:
         lines.append('本版未登记缺陷。')
-    lines += ['按当前勾选判定：%s。' % release_type, RELEASE_AUTO_END]
+    lines += ['按当前勾选判定：%s。' % release_type]
+    pkg = _release_test_package(v.get('version_no') or '', v.get('product_code') or '')
+    if pkg:
+        lines.append('发布版本包：%s / %s / SHA256 %s（复用测试迭代上传件，未重复上传）'
+                     % (pkg.get('bundle', {}).get('bundle_no') or '-',
+                        pkg.get('file_name') or '-', pkg.get('sha256') or '-'))
+    lines += [RELEASE_AUTO_END]
     base_text = _strip_release_auto(base)
     return (base_text + ('\n\n' if base_text else '') + '\n'.join(lines)).strip()
 
@@ -1491,6 +1516,53 @@ def _release_leftover(v, release=None):
     return demands, defects
 
 
+def _release_test_package(no, product):
+    """取本版本最近一次已完成测试迭代登记的发布版本包。
+
+    发布评审不重复上传：直接复用部门测试“转测/迭代”里上传的被测包。
+    优先取最新已完成批次对应的有效转测包及其主文件；找不到返回空。
+    """
+    try:
+        con = get_plugin_db('quality_testing')
+        batches = [dict(r) for r in con.execute(
+            'SELECT * FROM dt_batches WHERE version_no=? AND COALESCE(product_code, "")=? '
+            'AND COALESCE(status, "") IN ("测试完成", "已完成", "有条件通过") '
+            'ORDER BY COALESCE(completed_at, "") DESC, id DESC',
+            (no, product or '')).fetchall()]
+        for batch in batches:
+            rid = batch.get('round_id')
+            if not rid:
+                continue
+            bundle = con.execute(
+                'SELECT * FROM qt_transfer_bundles WHERE round_id=? AND COALESCE(status, "有效")="有效" '
+                'ORDER BY id DESC LIMIT 1', (rid,)).fetchone()
+            if not bundle:
+                continue
+            bundle = dict(bundle)
+            artifact = None
+            if bundle.get('primary_artifact_id'):
+                artifact = con.execute(
+                    'SELECT * FROM qt_artifacts WHERE id=?', (bundle['primary_artifact_id'],)).fetchone()
+            if artifact:
+                artifact = dict(artifact)
+            elif bundle.get('external_link'):
+                artifact = {'file_name': '外部下载链接', 'sha256': '', 'id': None}
+            download_url = ''
+            if artifact and artifact.get('id'):
+                download_url = url_for('quality_testing.artifact_download', aid=artifact['id'])
+            return {
+                'batch': batch, 'bundle': bundle, 'artifact': artifact or {},
+                'download_url': download_url,
+                'external_link': bundle.get('external_link') or '',
+                'sha256': (artifact or {}).get('sha256') or '',
+                'file_name': (artifact or {}).get('file_name') or '',
+                'version_no': batch.get('version_no') or '',
+            }
+    except Exception:
+        return {}
+    return {}
+
+
 def _release_blockers(v):
     """发布前的结构门禁；需求/缺陷是否关闭不在这里拦，交给产品负责人逐项勾选。"""
     no, product = v['version_no'], v['product_code'] or ''
@@ -1507,6 +1579,14 @@ def _release_blockers(v):
         blockers.append('部门测试还没有已完成的批次')
     elif len(done_batches) < len(active_batches):
         blockers.append('还有 %d 个测试批次未完成' % (len(active_batches) - len(done_batches)))
+    # v17.8.28.4：发布必须引用测试迭代上传的版本包，不再在发布页重复上传。
+    pkg = _release_test_package(no, product)
+    if not pkg:
+        blockers.append('测试迭代还没有登记发布版本包；请先在部门测试迭代中上传被测版本包')
+    elif not (pkg.get('download_url') or pkg.get('external_link')):
+        blockers.append('测试迭代的发布版本包缺少可下载文件')
+    elif not pkg.get('sha256'):
+        blockers.append('测试迭代的发布版本包缺少 SHA256 校验值')
     # v17.8.28.3：版本级交付任务（客户验证包、发布材料）是发布前的实物，
     # 不能出现“测试已完成、版本已发布，WBS 交付任务还剩一半”的自相矛盾状态。
     wbs = wbs_summary([], no, product)

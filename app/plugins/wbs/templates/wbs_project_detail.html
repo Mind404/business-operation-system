@@ -30,7 +30,7 @@
 <div style="margin-bottom:10px;">
     <h1 style="margin:0;font-size:22px;">🗓️ {{ p.name }}</h1>
     <p style="color:#666;font-size:13px;margin:6px 0 0;">
-        {% if p.group_tag %}<span style="display:inline-block;padding:1px 9px;border-radius:10px;background:#eef2ff;color:#3730a3;border:1px solid #dbe2f5;font-size:12px;">组：{{ p.group_tag }}</span> · {% endif %}负责人：{{ p.owner_disp or '-' }} · 参与人：{{ p.participants_disp or '-' }} · {{ p.start_date or '' }} ~ {{ p.end_date or '' }}
+        负责人：{{ p.owner_disp or '-' }} · 参与人：{{ p.participants_disp or '-' }} · {{ p.start_date or '' }} ~ {{ p.end_date or '' }}
         · 版本口径：<b style="color:#3730a3;">按具体任务关联</b>
         {% if p.description %}<br>{{ p.description }}{% endif %}
     </p>

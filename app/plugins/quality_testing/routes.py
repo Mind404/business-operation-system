@@ -515,20 +515,8 @@ def _is_product_owner_code(product_code):
 
 
 def _can_create_any_task():
-    """当前用户是否至少负责一个产品（决定列表页是否显示“新建测试任务”）。"""
-    if D.is_admin():
-        return True
-    try:
-        con = get_plugin_db('version_plan')
-        me = (D.me() or '').strip()
-        name = (D.my_name() or '').strip()
-        for row in con.execute('SELECT owner FROM version_plan_products').fetchall():
-            owner = (row['owner'] or '').strip()
-            if owner and owner in (me, name):
-                return True
-    except Exception:
-        pass
-    return False
+    """新建测试任务是公开业务：所有非访客账号都能发起，任务建好后按负责人/创建人收口。"""
+    return D.role() in ('admin', 'user')
 
 
 def _save_bundle_files(cid, rid, bundle, files, note=''):
@@ -647,9 +635,8 @@ def task_new():
                 effective[key] = (prefill.get(key) or '').strip()
 
     if request.method == 'POST':
-        if product and not _is_product_owner_code(product):
-            flash('只有产品「%s」的产品负责人可以发起测试任务；测试人员请在任务内接测，不新建任务。' % product, 'error')
-            return redirect(url_for('quality_testing.tasks'))
+        # 新建任务不再要求产品负责人：普通用户也能为公开版本发起测试，
+        # 建好之后任务 owner、执行人与缺陷处理人按具体人员收口。
         version_status = ''
         if product and version:
             try:

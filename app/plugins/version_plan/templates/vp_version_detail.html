@@ -169,6 +169,28 @@
       {% else %}测试完成后由测试负责人提交，产品负责人确认{% endif %}
     </span>
   </div>
+  {% if release_package %}
+  <div style="padding:10px 14px;border:1px solid #bbf7d0;background:#f0fdf4;border-radius:8px;margin-bottom:12px;font-size:13px;color:#166534;line-height:1.8">
+    <b>发布版本包（来自测试迭代，不重复上传）</b>
+    <div style="margin-top:4px">
+      {{ release_package.bundle.bundle_no or '-' }} · {{ release_package.file_name or '未命名文件' }}
+      {% if release_package.version_no %}（{{ release_package.version_no }}）{% endif %}
+    </div>
+    <div style="margin-top:2px;font-family:ui-monospace,monospace;font-size:12px;word-break:break-all">
+      SHA256：{{ release_package.sha256 or '未登记' }}
+    </div>
+    <div style="margin-top:6px">
+      {% if release_package.download_url %}<a href="{{ release_package.download_url }}" style="color:#15803d;font-weight:600">下载版本包 →</a>{% endif %}
+      {% if release_package.external_link %}<a href="{{ release_package.external_link }}" target="_blank" rel="noopener" style="color:#15803d;font-weight:600;margin-left:12px">外部链接 →</a>{% endif %}
+      <span style="color:#4d7c0f;margin-left:10px">发布评审通过时会把包号、文件名和 SHA256 写入发布说明。</span>
+    </div>
+  </div>
+  {% else %}
+  <div style="padding:10px 14px;border:1px solid #fed7aa;background:#fff7ed;border-radius:8px;margin-bottom:12px;font-size:13px;color:#9a3412">
+    还没有可复用的发布版本包。请到部门测试的迭代里上传被测版本包；发布页不再单独上传。
+  </div>
+  {% endif %}
+
   {% if release_blockers %}
   <div style="padding:10px 14px;border:1px solid #fecaca;background:#fff7f7;border-radius:8px;margin-bottom:12px">
     <b style="color:#b91c1c">提交/通过前还有未闭环项</b>

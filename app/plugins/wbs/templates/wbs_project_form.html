@@ -23,19 +23,6 @@
                style="width:100%;padding:10px 12px;border:1px solid #d0d5dd;border-radius:6px;font-size:14px;box-sizing:border-box;">
     </div>
 
-    <!-- v17.8.27：组标签（仅展示/筛选；默认从项目名【前缀】自动带出，可手工改） -->
-    <div style="margin-bottom:20px;display:grid;grid-template-columns:220px 1fr;gap:16px;align-items:start;">
-        <div>
-            <label style="display:block;font-size:13px;color:#444;margin-bottom:6px;font-weight:500;">组标签</label>
-            <input type="text" name="group_tag" id="groupTagInput" maxlength="20"
-                   value="{{ p.group_tag if p and p.group_tag else '' }}" placeholder="如：物理层"
-                   style="width:100%;padding:10px 12px;border:1px solid #d0d5dd;border-radius:6px;font-size:14px;box-sizing:border-box;">
-        </div>
-        <div style="font-size:12px;color:#64748b;line-height:1.7;padding-top:24px;">
-            组织里没有独立的“组”实体，组就是项目名里的【物理层】【协议栈】这类前缀。这里只用于列表与版本交付页的展示和筛选，<b>不影响权限、审批和转测门禁</b>。留空时保存会按名称前缀自动带出。
-        </div>
-    </div>
-
     <!-- 项目简介：整行 -->
     <div style="margin-bottom:20px;">
         <label style="display:block;font-size:13px;color:#444;margin-bottom:6px;font-weight:500;">项目简介</label>
@@ -137,21 +124,6 @@
 </form>
 
 <script>
-// v17.8.27：组标签自动带出 —— 名称里出现【组名】或 [组名] 时，若组标签为空/仍是自动值则同步；
-// 用户手工改过就不再覆盖，避免“【物理层】工作计划”和“【物理层】周计划”裂成两个组。
-(function(){
-    const nameInput = document.querySelector('input[name="name"]');
-    const tagInput = document.getElementById('groupTagInput');
-    if (!nameInput || !tagInput) return;
-    let manual = !!tagInput.value.trim();
-    tagInput.addEventListener('input', () => { manual = !!tagInput.value.trim(); });
-    nameInput.addEventListener('input', () => {
-        if (manual && tagInput.value.trim()) return;
-        const m = nameInput.value.match(/【([^】]{1,20})】/) || nameInput.value.match(/\[([^\]]{1,20})\]/);
-        tagInput.value = m ? m[1].trim() : '';
-    });
-})();
-
 // 人员检索过滤：输入姓名/账号关键字，即时过滤候选复选框
 document.querySelectorAll('.member-search').forEach(inp => {
     inp.addEventListener('input', () => {

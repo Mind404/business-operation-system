@@ -473,17 +473,18 @@ def test_new_guards_and_release():
     after_scope = one(QT, 'SELECT COUNT(*) c FROM qt_iter_cases WHERE round_id=4')['c']
     ok(after_scope == before_scope, 'product owner changed test scope: %s -> %s' % (before_scope, after_scope))
 
-    # 1) 非产品负责人不能建任务（GET 只读，POST 被拦）
+    # 1) 新建测试任务是公开业务：普通用户也能发起，建好后按 owner 收口
     before = one(QT, "SELECT COUNT(*) c FROM qt_campaigns WHERE target_version='4.4.0'")['c']
     login_as('wang.qa')
     post('/quality_testing/tasks/new', data={
         'product': 'GW2', 'version': '4.4.0', 'owner': 'wang.qa',
         'test_start_date': '2027-02-25', 'test_end_date': '2027-03-05',
-        'software_version_code': 'GW2-REG-NOT-ALLOWED'}, expected=(302,), label='tester cannot create task')
+        'software_version_code': 'GW2-REG-OPEN-CREATE'}, expected=(302,), label='tester can create task')
     after = one(QT, "SELECT COUNT(*) c FROM qt_campaigns WHERE target_version='4.4.0'")['c']
-    ok(after == before, 'tester created a task despite product-owner guard')
+    ok(after == before + 1, '普通用户未能新建测试任务：%s -> %s' % (before, after))
 
     # 2) 测试负责人不能填一个不存在的人，避免任务没人能接测
+    before = after
     login_as('admin')
     post('/quality_testing/tasks/new', data={
         'product': 'GW2', 'version': '4.4.0', 'owner': '查无此人',
