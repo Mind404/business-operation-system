@@ -149,9 +149,9 @@ def remove_plugins(app_dir, plugin_ids):
 
 
 def readme(version, demo, excluded=()):
-    classic_line = ('3. 纯净包已移除部门测试经典版参考插件 quality_testing_classic。'
+    classic_line = ('6. 纯净包已移除部门测试经典版参考插件 quality_testing_classic。'
                     if 'quality_testing_classic' in excluded else
-                    '3. 经典版 quality_testing_classic 编号、入口和数据保持不变。')
+                    '6. 经典版 quality_testing_classic 编号、入口和数据保持不变。')
     lines = [
         '业务高效运转系统 v%s' % version,
         '=' * 56,
@@ -162,12 +162,15 @@ def readme(version, demo, excluded=()):
         '',
         '【本版变化 v%s】' % version,
         '',
-        '1. 部门测试插件编号由 quality_testing 改为 dept_testing，入口地址同步改为 /dept_testing。',
-        '2. 首次启动自动把旧部门测试库、附件、表登记和订阅迁到新编号，旧库只归档不删除。',
+        '1. 缺陷列表与任务缺陷台账重做布局：编号可断行、描述列限宽，窄屏不再文字重叠、列被裁掉或右侧大片留白。',
+        '2. “缺陷”页签改名为“缺陷管理”，右上角新增“＋ 登记缺陷”，用于线上、现场、巡检、客诉等非转测场景。',
+        '3. 窄屏保留可点击的“禅道”跳转列；任务台账把关联用例收进描述行标签，避免多列争宽。',
+        '4. 部门测试插件编号由 quality_testing 改为 dept_testing，入口地址同步改为 /dept_testing。',
+        '5. 首次启动自动把旧部门测试库、附件、表登记和订阅迁到新编号，旧库只归档不删除。',
         classic_line,
-        '4. 新增改名专项检查 106 项，和主回归 651 项、端到端 64 项一起通过。',
-        '5. 安装包内新增 V13 数据转换器，见 scripts\\V13数据转换说明.txt。',
-        '6. 平台版本升至 v%s。' % version,
+        '7. 主回归 660 项、端到端 64 项、改名专项 106 项全部通过。',
+        '8. 安装包内新增 V13 数据转换器，见 scripts\\V13数据转换说明.txt。',
+        '9. 平台版本升至 v%s。' % version,
         '',
         '【数据】%s' % ('含脱敏演示数据，可直接登录体验。' if demo else
                           '首次启动自动创建空库，不携带任何演示账号或业务数据。'),
