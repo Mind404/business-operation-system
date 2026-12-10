@@ -150,12 +150,12 @@
                             <input type="hidden" name="backup_file" value="{{ it.name }}">
                             <input type="hidden" name="mode" value="data">
                             <button type="submit" onclick="this.form.mode.value='data';return confirm('用这一份单独恢复 {{ it.pre }}？\n\n只搬业务数据，表结构保持当前版本。')" style="background:none;border:none;color:#0f766e;font-size:12px;cursor:pointer;text-decoration:underline;">只恢复数据</button>
-                            <button type="submit" onclick="this.form.mode.value='full';return confirm('整库覆盖 {{ it.pre }}？\n\n会把库结构一起退回备份时刻，只在确实要让该库退回旧版本时才用。')" style="background:none;border:none;color:#9ca3af;font-size:12px;cursor:pointer;text-decoration:underline;margin-left:10px;">整库覆盖</button>
+                            <button type="submit" onclick="this.form.mode.value='full';return confirm('整库覆盖 {{ it.pre }}？\n\n会把库结构一起退回备份时刻，只在确实要让该库退回旧版本时才用。')" style="background:none;border:none;color:#64748b;font-size:12px;cursor:pointer;text-decoration:underline;margin-left:10px;">整库覆盖</button>
                         </form>
                         {% endif %}
                         <form method="post" action="{{ url_for('admin_backup_delete') }}" style="display:inline;margin:0 0 0 10px;" onsubmit="return confirm('确定删除这一个备份文件吗？仅删 backups/ 里的副本，正在使用的数据不受影响。')">
                             <input type="hidden" name="backup_file" value="{{ it.name }}">
-                            <button type="submit" style="background:none;border:none;color:#94a3b8;font-size:12px;cursor:pointer;text-decoration:underline;">删除</button>
+                            <button type="submit" style="background:none;border:none;color:#64748b;font-size:12px;cursor:pointer;text-decoration:underline;">删除</button>
                         </form>
                     </div>
                 {% endfor %}
@@ -177,7 +177,7 @@
     })();
     </script>
     {% else %}
-    <div style="background:#fff;border:1px dashed #d1d5db;border-radius:10px;padding:40px;text-align:center;color:#9ca3af;font-size:14px;">
+    <div style="background:#fff;border:1px dashed #d1d5db;border-radius:10px;padding:40px;text-align:center;color:#64748b;font-size:14px;">
         还没有备份文件。<br>点右上角「立即备份全部数据」生成第一套，或重启系统时也会自动备份。
     </div>
     {% endif %}
@@ -193,7 +193,7 @@
                 <a href="{{ url_for('admin_backup_download', fname=it.name) }}" style="color:#2563eb;text-decoration:none;margin-left:10px;">下载 {{ it.pre }}</a>
                 <form method="post" action="{{ url_for('admin_backup_delete') }}" style="display:inline;margin:0 0 0 8px;" onsubmit="return confirm('确定删除这份留档吗？')">
                     <input type="hidden" name="backup_file" value="{{ it.name }}">
-                    <button type="submit" style="background:none;border:none;color:#94a3b8;font-size:12px;cursor:pointer;text-decoration:underline;">删除</button>
+                    <button type="submit" style="background:none;border:none;color:#64748b;font-size:12px;cursor:pointer;text-decoration:underline;">删除</button>
                 </form>
                 {% endfor %}
             </div>
@@ -202,7 +202,7 @@
     </details>
     {% endif %}
 
-    <div style="margin-top:16px;font-size:12px;color:#9ca3af;">
+    <div style="margin-top:16px;font-size:12px;color:#64748b;">
         共 {{ stats.count }} 个备份组 · 文件目录：app/backups/ ｜ 命名规则 <code>&lt;库名&gt;_备份_&lt;年月日_时分秒&gt;.db</code>，同一时间戳即同一组
     </div>
 </div>

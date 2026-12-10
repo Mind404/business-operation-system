@@ -1,10 +1,10 @@
-{# 插件内二级导航：active 当前端点名 #}
-<nav class="vp-nav">
-  <a class="vp-nav-item {{ 'on' if active == 'index' }}" href="{{ url_for('version_plan.index') }}">🏠 工作台</a>
-  <a class="vp-nav-item {{ 'on' if active == 'pool' }}" href="{{ url_for('version_plan.pool') }}">📋 需求池</a>
-  <a class="vp-nav-item {{ 'on' if active == 'versions' }}" href="{{ url_for('version_plan.versions') }}">🗓️ 版本与排期</a>
-  <a class="vp-nav-item {{ 'on' if active == 'products' }}" href="{{ url_for('version_plan.products') }}">📦 产品</a>
-  <a class="vp-nav-item {{ 'on' if active == 'customers' }}" href="{{ url_for('version_plan.customers') }}">🏢 客户</a>
-  <a class="vp-nav-item {{ 'on' if active == 'report' }}" href="{{ url_for('version_plan.report') }}">📊 报表</a>
-  <a class="vp-nav-item {{ 'on' if active == 'archive' }}" href="{{ url_for('version_plan.archive') }}">🗄️ 历史归档</a>
+{# 插件内二级导航：active 当前端点名。v17.8.24.0 改为轻量下划线页签，避免和左侧主导航抢视觉。 #}
+<nav class="vp-nav" aria-label="版本规划内的页面">
+  <a class="vp-nav-item {{ 'on' if active == 'index' }}" href="{{ url_for('version_plan.index') }}">概览</a>
+  <a class="vp-nav-item {{ 'on' if active == 'pool' }}" href="{{ url_for('version_plan.pool') }}">需求池</a>
+  <a class="vp-nav-item {{ 'on' if active == 'versions' }}" href="{{ url_for('version_plan.versions') }}">版本与排期</a>
+  <a class="vp-nav-item {{ 'on' if active == 'products' }}" href="{{ url_for('version_plan.products') }}">产品</a>
+  <a class="vp-nav-item {{ 'on' if active == 'customers' }}" href="{{ url_for('version_plan.customers') }}">客户</a>
+  <a class="vp-nav-item {{ 'on' if active == 'report' }}" href="{{ url_for('version_plan.report') }}">报表</a>
+  <a class="vp-nav-item {{ 'on' if active == 'archive' }}" href="{{ url_for('version_plan.archive') }}">历史归档</a>
 </nav>

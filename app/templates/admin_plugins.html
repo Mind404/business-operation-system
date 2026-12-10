@@ -83,7 +83,7 @@
                             {% endif %}
                         </div>
                         {% endif %}
-                        {% if p.endpoint %}<div style="color:#9ca3af;font-size:11px;margin-top:2px;">入口：{{ p.endpoint }}</div>{% endif %}
+                        {% if p.endpoint %}<div style="color:#64748b;font-size:11px;margin-top:2px;">入口：{{ p.endpoint }}</div>{% endif %}
                     </td>
                     <td style="padding:10px;border-bottom:1px solid #f3f4f6;white-space:nowrap;">
                         {% if p.install_type == 'upload' %}
@@ -112,7 +112,7 @@
                                 <span style="display:inline-block;background:#eef2ff;color:#3730a3;padding:1px 6px;border-radius:4px;">{{ m.logical }}</span>
                                 {% else %}
                                 <span style="display:inline-block;background:#eef2ff;color:#3730a3;padding:1px 6px;border-radius:4px;">{{ m.logical }}</span>
-                                <span style="color:#9ca3af;">→</span>
+                                <span style="color:#64748b;">→</span>
                                 <span style="display:inline-block;background:#f3f4f6;padding:1px 6px;border-radius:4px;">{{ m.actual }}</span>
                                 <span style="background:#fef3c7;color:#92400e;padding:1px 6px;border-radius:4px;font-size:11px;" title="原表名已被其他插件占用，平台已自动分配此实际表名">自动分配</span>
                                 {% endif %}
@@ -120,7 +120,7 @@
                             {% endfor %}
                         {% elif p.tables %}
                             {% for t in p.tables %}<span style="display:inline-block;background:#f3f4f6;padding:1px 6px;border-radius:4px;margin:1px 2px;">{{ t }}</span>{% endfor %}
-                        {% else %}<span style="color:#9ca3af;">—</span>{% endif %}
+                        {% else %}<span style="color:#64748b;">—</span>{% endif %}
                     </td>
                     <td style="padding:10px;border-bottom:1px solid #f3f4f6;">
                         <div style="display:flex;gap:6px;flex-wrap:wrap;">

@@ -7,7 +7,7 @@
   <div class="dq-head">
     <div>
       <h1>需求工单管理</h1>
-      <p>按工作队列处理；顶部状态视图可直接筛选评审、方案、开发、测试和闭环节点。开发、测试、发布仍以 WBS 和部门测试的实时数据为准。</p>
+      <p>按状态筛选需求；「待我处理」「我提交的」只看与你相关的工单。开发、测试、发布仍以 WBS 和部门测试的实时数据为准。</p>
     </div>
     <div class="dq-head-actions">
       <div class="dq-view-switch">
@@ -22,19 +22,20 @@
 
   {% if view != 'plan' %}
   <div class="dq-queue-bar">
-    {% for key, label, num in [('all','全部',stats.total),('todo','待我处理',stats.todo),('submitted','我提交的',stats.submitted),('active','进行中',stats.active),('closed','已闭环',stats.closed)] %}
-    <a class="dq-queue {{ 'on' if queue == key }}"
-       href="{{ url_for('demand_order.index', queue=key, q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}">
-      <span>{{ label }}</span><b>{{ num }}</b>
-    </a>
-    {% endfor %}
-    <div class="dq-queue-note">
-      {% if queue == 'todo' %}只显示当前需要你评审、写方案或做需求闭环确认的工单。{% elif queue == 'submitted' %}你登记或提出的需求。{% elif queue == 'active' %}还在流程内、尚未关闭的需求。{% elif queue == 'closed' %}已发布或已关闭的历史需求。{% else %}全部需求，仅用于检索和总览。{% endif %}
+    <div class="dq-mine-row">
+      <a class="dq-queue dq-queue-mine {{ 'on' if queue == 'todo' }}" title="只显示当前需要你评审、写方案或做需求闭环确认的工单"
+         href="{{ url_for('demand_order.index', queue=('all' if queue == 'todo' else 'todo'), q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}">
+        <span>待我处理</span><b>{{ stats.todo }}</b>
+      </a>
+      <a class="dq-queue dq-queue-mine {{ 'on' if queue == 'submitted' }}" title="你登记或提出的需求"
+         href="{{ url_for('demand_order.index', queue=('all' if queue == 'submitted' else 'submitted'), q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}">
+        <span>我提交的</span><b>{{ stats.submitted }}</b>
+      </a>
+      <div class="dq-queue-note">
+        {% if queue == 'todo' %}只看需要你处理的工单，再点一次「待我处理」回到全部{% elif queue == 'submitted' %}只看你登记或提出的需求，再点一次回到全部{% elif queue == 'active' %}还在流程内、尚未关闭的需求{% elif queue == 'closed' %}已发布或已关闭的历史需求{% endif %}
+      </div>
     </div>
-  </div>
-
-  <div class="dq-wf-bar">
-    <span class="dq-wf-title">状态视图</span>
+    <div class="dq-wf-row">
     {% for v in wf_views %}
     <a class="dq-wf {{ 'on' if (filter_wf == v.key or (not filter_wf and v.key == 'all')) }}"
        href="{{ url_for('demand_order.index', queue=queue, wf=('' if v.key == 'all' else v.key), q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}"
@@ -42,6 +43,7 @@
       <span>{{ v.label }}</span><b>{{ wf_counts[v.key] }}</b>
     </a>
     {% endfor %}
+    </div>
   </div>
 
   {% endif %}
@@ -181,12 +183,12 @@
       <table class="dq-table dq-sheet dq-demand-table">
         <thead>
           <tr>
-            <th style="width:36%" data-col="demand">需求（编号 / 名称 / 内容）</th>
+            <th style="width:38%" data-col="demand">需求（编号 / 名称 / 内容）</th>
             <th style="width:13%" data-col="source">来源 / 单位</th>
             <th style="width:12%" data-col="response">版本响应</th>
             <th style="width:17%" data-col="node">当前卡点 / 责任人</th>
-            <th style="width:6%" data-col="adopted">采纳</th>
-            <th style="width:6%" data-col="closed">闭环</th>
+            <th style="width:5%" data-col="adopted">采纳</th>
+            <th style="width:5%" data-col="closed">闭环</th>
             <th style="width:10%" data-col="expected">预计时间</th>
           </tr>
         </thead>
@@ -218,8 +220,8 @@
             <div class="dq-node-owner">{{ r['node_owner'] or '—' }}</div>
             <small>{{ r['node_role'] or r['node_action'] }}</small>
           </td>
-          <td data-col="adopted"><span class="dq-tag {{ r['adopt_kind'] }}">{{ r['adopted_label'] }}</span></td>
-          <td data-col="closed"><span class="dq-tag {{ r['closed_kind'] }}">{{ r['closed_label'] }}</span></td>
+          <td data-col="adopted">{% if r['adopt_kind'] == 'yes' %}<span class="dq-flag-ok" title="已采纳">✓</span>{% else %}<span class="dq-tag {{ r['adopt_kind'] }}">{{ r['adopted_label'] }}</span>{% endif %}</td>
+          <td data-col="closed">{% if r['closed_kind'] == 'yes' %}<span class="dq-flag-ok" title="已闭环">✓</span>{% else %}<span class="dq-tag {{ r['closed_kind'] }}">{{ r['closed_label'] }}</span>{% endif %}</td>
           <td data-col="expected">
             <div class="dq-date {{ r['due_state'] }}">{{ r['expected_date'] or '—' }}</div>
             {% if r['due_text'] %}<small>{{ r['due_text'] }}</small>{% endif %}
@@ -248,19 +250,21 @@
   {% endif %}
 
   <style>
-    .dq-queue-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 14px;padding:10px 12px;background:#fff;border:1px solid #e2e8f0;border-radius:10px}
-    .dq-queue{display:inline-flex;align-items:center;gap:7px;padding:8px 13px;border-radius:8px;border:1px solid #e2e8f0;background:#f8fafc;color:#334155;text-decoration:none;font-size:13px}
-    .dq-queue b{font-size:14px;color:#0f172a}
-    .dq-queue.on{background:#eff6ff;border-color:#93c5fd;color:#1d4ed8}
-    .dq-queue.on b{color:#1d4ed8}
-    .dq-queue-note{margin-left:auto;color:#64748b;font-size:12px;max-width:520px;text-align:right}
-    .dq-wf-bar{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:0 0 12px;padding:9px 11px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px}
-    .dq-wf-title{font-size:12px;font-weight:700;color:#475467;margin-right:2px;white-space:nowrap}
-    .dq-wf{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;border:1px solid #e2e8f0;background:#fff;color:#475467;text-decoration:none;font-size:12px;white-space:nowrap}
-    .dq-wf b{font-size:12px;color:#0f172a}
-    .dq-wf:hover{border-color:#bfdbfe;color:#1d4ed8}
+    .dq-queue-bar{margin:0 0 14px;background:#fff;border:1px solid #dfe6f1;border-radius:10px;overflow:hidden}
+    .dq-mine-row{display:flex;align-items:center;gap:8px;padding:9px 11px;border-bottom:1px solid #edf2f8}
+    .dq-wf-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:8px 11px;background:#fafcff}
+    .dq-queue{display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:8px;border:1px solid #d7deea;background:#fff;color:#31435c;text-decoration:none;font-size:13px;font-weight:600;white-space:nowrap}
+    .dq-queue b{font-size:13px;color:#0f172a}
+    .dq-queue:hover{border-color:#93c5fd;color:#1d4ed8}
+    .dq-queue.on{background:#fff7ed;border-color:#fdba74;color:#c2410c}
+    .dq-queue.on b{color:#c2410c}
+        .dq-queue-note{margin-left:auto;color:#5d6d84;font-size:12.5px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .dq-wf{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:999px;border:1px solid #e3eaf5;background:#fff;color:#31435c;text-decoration:none;font-size:13px;white-space:nowrap}
+    .dq-wf b{font-size:12.5px;color:#0f172a}
+    .dq-wf:hover{border-color:#93c5fd;color:#1d4ed8}
     .dq-wf.on{background:#1d4ed8;border-color:#1d4ed8;color:#fff}
     .dq-wf.on b{color:#fff}
+    .dq-flag-ok{color:#64748b;font-size:14px;font-weight:700}
     .dq-mini-flag{display:inline-block;margin-top:4px;padding:1px 6px;border-radius:4px;background:#fff7ed;color:#c2410c;font-size:11px}
     /* 12 列按业务表格铺开；窄屏保留全部列，用横向滚动而不是把列藏掉。 */
     .dq-table-tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end}
@@ -270,7 +274,7 @@
     .dq-col-menu{position:absolute;right:0;top:30px;z-index:30;background:#fff;border:1px solid #dfe6f1;border-radius:10px;box-shadow:0 10px 26px rgba(15,23,42,.12);padding:10px 12px;width:230px;display:grid;grid-template-columns:1fr 1fr;gap:6px 10px}
     .dq-col-menu label{font-size:12px;color:#475569;display:flex;align-items:center;gap:5px;white-space:nowrap}
     .dq-col-reset{grid-column:1/-1;margin-top:3px;border:1px solid #d7deea;background:#f8fafc;border-radius:6px;padding:4px;font-size:12px;cursor:pointer}
-    .dq-col-hint{grid-column:1/-1;color:#94a3b8;font-size:11px;line-height:1.5}
+    .dq-col-hint{grid-column:1/-1;color:#64748b;font-size:11px;line-height:1.5}
     .dq-sheet .dq-col-hidden{display:none!important}
     .dq-sheet.dq-cols-compact{min-width:1080px}
     .dq-sheet{table-layout:fixed;min-width:0;width:100%}
@@ -291,7 +295,7 @@
     .dq-name:hover{color:#4338ca;text-decoration:underline}
     .dq-product{font-size:11.5px;color:#344054;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
     .dq-sheet td small{display:block;margin-top:3px;color:#5d6d84;font-size:12px;line-height:1.5}
-    .dq-desc{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:#5a6b82;font-size:12.5px;line-height:1.55;margin-top:3px}
+    .dq-desc{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:#52627a;font-size:13px;line-height:1.55;margin-top:3px}
     .dq-date{color:#344054;font-size:11.5px;font-weight:600;white-space:nowrap}
     .dq-date.overdue,.dq-date.overdue + small{color:#dc2626}
     .dq-date.soon + small{color:#c2410c}
@@ -333,7 +337,7 @@
     .dq-plan-tab:hover{background:#f8fafc;color:#1d4ed8}
     .dq-plan-tab.on{background:#eff6ff;color:#1d4ed8;font-weight:700}
     .dq-plan-tab.on b{background:#dbeafe;color:#1d4ed8}
-    .dq-plan-excluded{margin-left:auto;color:#94a3b8}
+    .dq-plan-excluded{margin-left:auto;color:#64748b}
     .dq-plan-note{margin:0 0 10px;padding:8px 11px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;color:#64748b;font-size:12px;line-height:1.55}
     .dq-plan-table{min-width:1180px;table-layout:fixed}
     .dq-plan-table th,.dq-plan-table td{padding:9px 8px;border-right:1px solid #f1f4f9;vertical-align:top}
@@ -346,21 +350,20 @@
     .dq-plan-badge.wait{background:#fff7ed;color:#c2410c}.dq-plan-badge.pool{background:#eff6ff;color:#1d4ed8}
     .dq-plan-badge.plan{background:#f5f3ff;color:#6d28d9}.dq-plan-badge.hold{background:#fef3e2;color:#9a5a13}.dq-plan-badge.no{background:#f1f5f9;color:#64748b}
     .dq-plan-mini{margin-top:4px;display:block;text-align:center;max-width:100%}
-    .dq-plan-reason{margin-top:3px;color:#94a3b8;font-size:10px;line-height:1.4}
+    .dq-plan-reason{margin-top:3px;color:#64748b;font-size:10px;line-height:1.4}
     .dq-missing{display:inline-block;padding:1px 5px;border-radius:4px;background:#fff7ed;color:#c2410c;font-size:10px}
     .dq-ok{color:#047857;font-size:10.5px;font-weight:700}
     .dq-muted{color:#98a2b3;font-size:11px}
     .dq-plan-history{margin-top:12px;border:1px dashed #dbe4f0;border-radius:10px;background:#fbfcfe}
     .dq-plan-history summary{cursor:pointer;padding:9px 12px;color:#64748b;font-size:12px;font-weight:650;list-style:none}
     .dq-plan-history summary::-webkit-details-marker{display:none}
-    .dq-plan-history summary::before{content:"▸ ";color:#94a3b8}.dq-plan-history[open] summary::before{content:"▾ "}
+    .dq-plan-history summary::before{content:"▸ ";color:#64748b}.dq-plan-history[open] summary::before{content:"▾ "}
     .dq-plan-history summary span{margin-left:7px;color:#98a2b3;font-size:10.5px;font-weight:400}
     .dq-plan-history-table td{color:#8a97aa;font-size:11.5px}
     .dq-plan-excluded-line{margin-top:10px;padding:8px 12px;border:1px dashed #dfe6f1;border-radius:9px;background:#fafbfd;font-size:11.5px}
     .dq-plan-excluded-line a{color:#7b8aa2;text-decoration:none}.dq-plan-excluded-line a:hover{text-decoration:underline}
     @media(max-width:900px){
       .dq-queue-note{display:none}
-      .dq-queue{flex:1;justify-content:center}
       .dq-sheet{min-width:1460px}
     }
   </style>

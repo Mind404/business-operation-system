@@ -19,7 +19,7 @@
   .wbs-btn-danger{background:#fff;border-color:#f2b8b5;color:#c0392b;}
   .wbs-btn-danger:hover{background:#fff5f5;}
   .wbs-btn-sm{height:28px;padding:0 10px;font-size:12px;border-radius:5px;}
-  .empty{padding:36px;text-align:center;color:#9ca3af;font-size:14px;}
+  .empty{padding:36px;text-align:center;color:#64748b;font-size:14px;}
   .flash{background:#ecfdf5;border:1px solid #a7f3d0;color:#047857;border-radius:8px;padding:10px 14px;margin-bottom:16px;font-size:13px;}
   .flash-err{background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;border-radius:8px;padding:10px 14px;margin-bottom:16px;font-size:13px;}
 </style>
@@ -40,7 +40,7 @@
     {% for it in items %}
     <tr>
       <td>{{ '📁 项目' if it['obj_type']=='project' else '📄 任务' }}{% if it['obj_type']=='project' %}({{ it['obj_id'] }}){% endif %}</td>
-      <td>{{ it['name'] }}{% if it['obj_type']=='task' %}<span style="color:#9ca3af;font-size:11px;"> (原任务#{{ it['obj_id'] }})</span>{% endif %}</td>
+      <td>{{ it['name'] }}{% if it['obj_type']=='task' %}<span style="color:#64748b;font-size:11px;"> (原任务#{{ it['obj_id'] }})</span>{% endif %}</td>
       <td>{{ it['operator'] or '-' }}</td>
       <td>{{ it['deleted_at'] }}</td>
       <td>{{ it['expire_at'] }}</td>

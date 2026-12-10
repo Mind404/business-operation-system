@@ -16,7 +16,7 @@
 .wf-panel { background:#fff; border:1px solid #e6ebf2; border-radius:10px; overflow:hidden; }
 .wf-panel-head { display:flex; align-items:center; justify-content:space-between; padding:16px 18px; border-bottom:1px solid #edf1f6; }
 .wf-panel-head h3 { margin:0; font-size:15px; color:#0f172a; }
-.wf-empty { padding:52px 20px; text-align:center; color:#94a3b8; }
+.wf-empty { padding:52px 20px; text-align:center; color:#64748b; }
 .wf-empty b { display:block; color:#334155; font-size:16px; margin-bottom:8px; }
 .wf-due-overdue { color:#dc2626; font-weight:600; }
 .wf-due-soon { color:#ea580c; font-weight:600; }
@@ -40,7 +40,7 @@
         <tbody>
         {% for t in tasks %}
         <tr>
-            <td><strong>{{ t.instance_title or t.def_key }}</strong><div style="font-size:12px;color:#94a3b8;">{{ t.def_key }}</div></td>
+            <td><strong>{{ t.instance_title or t.def_key }}</strong><div style="font-size:12px;color:#64748b;">{{ t.def_key }}</div></td>
             <td>{{ t.name }}</td>
             <td>{{ t.business_key or '—' }}</td>
             <td>{{ t.initiator_name or '—' }}</td>

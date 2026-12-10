@@ -1009,7 +1009,8 @@ def defects():
         if (r.get('status') or '') == '已解决':
             r['status'] = '待验证'
     return render_template('qt_lean_defects.html', **_ctx(
-        page='defects', rows=rows, status=status, keyword=keyword, defect_status=DEFECT_STATUS))
+        page='defects', rows=rows, status=status, keyword=keyword, defect_status=DEFECT_STATUS,
+        can_edit_defect=D.role() in ('admin', 'user')))
 
 
 @blueprint.route('/tasks/<int:cid>/defects/<int:bid>/delete', methods=['POST'])

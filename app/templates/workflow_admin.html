@@ -40,7 +40,7 @@
         {% for d in definitions %}
         <tr>
             <td><code>{{ d.def_key }}</code></td>
-            <td><strong>{{ d.name }}</strong><div style="font-size:12px;color:#94a3b8;">{{ d.description }}</div></td>
+            <td><strong>{{ d.name }}</strong><div style="font-size:12px;color:#64748b;">{{ d.description }}</div></td>
             <td>{{ d.category }}</td>
             <td>v{{ d.current_version }}</td>
             <td>{{ d.instance_count }}</td>
@@ -59,8 +59,8 @@
         <tbody>
         {% for i in instances %}
         <tr>
-            <td><strong>{{ i.title or i.business_key or i.id[:8] }}</strong><div style="font-size:12px;color:#94a3b8;">{{ i.id[:12] }} · {{ i.business_key or '—' }}</div></td>
-            <td>{{ i.def_key }} <span style="color:#94a3b8;">v{{ i.def_version }}</span></td>
+            <td><strong>{{ i.title or i.business_key or i.id[:8] }}</strong><div style="font-size:12px;color:#64748b;">{{ i.id[:12] }} · {{ i.business_key or '—' }}</div></td>
+            <td>{{ i.def_key }} <span style="color:#64748b;">v{{ i.def_version }}</span></td>
             <td><span class="wf-status wf-status-{{ i.status }}">{{ {'running':'审批中','waiting':'等待中','completed':'已完成','rejected':'已驳回','returned':'已退回','cancelled':'已取消','error':'异常'}.get(i.status, i.status) }}</span></td>
             <td>{{ i.current_node or '—' }}</td>
             <td>{{ i.initiator_name or '—' }}</td>
@@ -94,7 +94,7 @@
         </tbody>
     </table>
     {% else %}
-    <div style="padding:22px;text-align:center;color:#94a3b8;font-size:13px;">暂无订阅。默认流程动作已内置，订阅用于把完成事件再广播给其他插件。</div>
+    <div style="padding:22px;text-align:center;color:#64748b;font-size:13px;">暂无订阅。默认流程动作已内置，订阅用于把完成事件再广播给其他插件。</div>
     {% endif %}
 </div>
 
@@ -118,7 +118,7 @@
         </tbody>
     </table>
     {% else %}
-    <div style="padding:28px;text-align:center;color:#94a3b8;font-size:13px;">暂无发件箱事件。审批完成时若插件订阅了 workflow.completed 事件，会在这里生成投递记录。</div>
+    <div style="padding:28px;text-align:center;color:#64748b;font-size:13px;">暂无发件箱事件。审批完成时若插件订阅了 workflow.completed 事件，会在这里生成投递记录。</div>
     {% endif %}
 </div>
 {% endblock %}

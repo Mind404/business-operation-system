@@ -519,3 +519,10 @@
 .vp-boundary-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 .vp-boundary-actions form{display:flex;gap:8px;align-items:center;margin:0}
 .vp-release-preview{white-space:pre-wrap;line-height:1.8;font-size:13px;color:#334155;border:1px solid #e2e8f0;border-radius:8px;padding:11px 13px;background:#fbfcfe;max-height:360px;overflow:auto}
+
+/* v17.8.24.0：插件内页签降级为轻量下划线，主导航仍是左侧栏。 */
+.vp-nav { display: flex; align-items: flex-end; gap: 2px; flex-wrap: wrap; background: transparent; border: 0; border-bottom: 1px solid var(--vp-line); border-radius: 0; padding: 0; margin-bottom: 16px; box-shadow: none; }
+.vp-nav::before { content: "版本规划"; font-size: 12.5px; font-weight: 700; color: #5d6d84; margin-right: 10px; padding-bottom: 9px; }
+.vp-nav-item { padding: 8px 12px 9px; border-radius: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; font-size: 13.5px; color: #5d6d84; }
+.vp-nav-item:hover { background: transparent; color: #1d4ed8; }
+.vp-nav-item.on { background: transparent; color: #1d4ed8; font-weight: 700; border-bottom-color: #2455d6; }

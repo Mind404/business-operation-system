@@ -499,7 +499,12 @@ select.qt-input[multiple] option { padding: 2px 4px; }
 .qt-card h2, .qt-card h3 { letter-spacing: -.1px; }
 .qt-card > h2 { padding-bottom: 9px; border-bottom: 1px solid #eef3fa; margin-bottom: 12px; }
 .qt-input, .qt-select, .qt-textarea { border-color: #cfdcec; background: #fff; }
-.qt-input::placeholder, .qt-textarea::placeholder { color: #9aa8bb; }
+.qt-input::placeholder, .qt-textarea::placeholder { color: #64748b; }
 .qt-table th { color: #33465f; background: #f5f9ff; }
 .qt-new-sec h3 { font-weight: 750; }
 .qt-new-sec .sub { color: #607089; }
+
+/* v17.8.24.0 可读性 */
+.qt-input::placeholder, .qt-select::placeholder, .qt-textarea::placeholder { color: #6b7a90; opacity: 1; }
+.qt-table th { color: #31435c; }
+.qt-head p { font-size: 13px; }

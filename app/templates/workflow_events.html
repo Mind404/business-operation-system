@@ -19,13 +19,13 @@
 .ev-plugin { background:#fff; border:1px solid #e6ebf2; border-radius:10px; margin-bottom:16px; overflow:hidden; }
 .ev-plugin-head { display:flex; align-items:center; gap:10px; padding:12px 16px; background:#f8fafc; border-bottom:1px solid #eef2f7; }
 .ev-plugin-name { font-size:14px; font-weight:600; color:#0f172a; }
-.ev-plugin-id { font-size:12px; color:#94a3b8; }
+.ev-plugin-id { font-size:12px; color:#64748b; }
 .ev-row { display:grid; grid-template-columns:360px 20px 1fr; gap:10px; padding:14px 16px; border-bottom:1px solid #f1f5f9; align-items:center; }
 .ev-row:last-child { border-bottom:none; }
 .ev-node { display:flex; align-items:flex-start; gap:10px; }
 .ev-icon { width:30px; height:30px; border-radius:8px; background:#eef2ff; color:#4f46e5; display:flex; align-items:center; justify-content:center; font-size:15px; flex-shrink:0; }
 .ev-label { font-size:13.5px; font-weight:600; color:#1e293b; }
-.ev-key { font-size:11.5px; color:#94a3b8; font-family:Consolas,Monaco,monospace; margin-top:2px; }
+.ev-key { font-size:11.5px; color:#64748b; font-family:Consolas,Monaco,monospace; margin-top:2px; }
 .ev-desc { font-size:12px; color:#64748b; margin-top:3px; line-height:1.5; }
 .ev-link-arrow { color:#cbd5e1; font-size:16px; text-align:center; }
 .ev-right { display:flex; flex-direction:column; gap:8px; }
@@ -35,7 +35,7 @@
 .ev-badge.auto { border-color:#bbf7d0; background:#f0fdf4; color:#15803d; }
 .ev-badge.confirm { border-color:#fde68a; background:#fffbeb; color:#b45309; }
 .ev-badge.off { border-color:#fecaca; background:#fef2f2; color:#b91c1c; }
-.ev-none { font-size:13px; color:#94a3b8; }
+.ev-none { font-size:13px; color:#64748b; }
 .ev-actions { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
 .ev-actions select { padding:6px 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px; max-width:230px; }
 .mini { border:1px solid #dbe4ee; background:#fff; border-radius:6px; padding:5px 9px; font-size:12px; cursor:pointer; color:#334155; }
@@ -43,16 +43,16 @@
 .mini.primary { background:#0f4c81; border-color:#0f4c81; color:#fff; }
 .mini.primary:hover { background:#0c3d69; }
 .mini.danger { color:#b91c1c; border-color:#fecaca; }
-.ev-empty { padding:26px 16px; text-align:center; color:#94a3b8; font-size:13px; }
+.ev-empty { padding:26px 16px; text-align:center; color:#64748b; font-size:13px; }
 .ev-queue { background:#fff; border:1px solid #e6ebf2; border-radius:10px; overflow:hidden; }
 .ev-queue table { width:100%; border-collapse:collapse; font-size:13px; }
 .ev-queue th, .ev-queue td { text-align:left; padding:9px 12px; border-bottom:1px solid #f1f5f9; }
 .ev-queue th { background:#f8fafc; color:#475569; font-weight:600; font-size:12.5px; }
-.ev-tip { font-size:12px; color:#94a3b8; margin-top:8px; }
+.ev-tip { font-size:12px; color:#64748b; margin-top:8px; }
 .ev-quick { flex-direction:column; align-items:stretch; gap:8px; }
 .ev-form-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .ev-lbl { font-size:12px; color:#64748b; min-width:52px; }
-.ev-note { font-size:11.5px; color:#94a3b8; }
+.ev-note { font-size:11.5px; color:#64748b; }
 </style>
 <div class="ev-wrap">
     <div class="ev-intro">
@@ -167,10 +167,10 @@
                 <td>{{ q.def_name or q.def_key }}</td>
                 <td>{{ q.initiator_name or '—' }}</td>
                 <td>{{ {'pending':'待发起','started':'已发起','ignored':'已忽略'}.get(q.status, q.status) }}</td>
-                <td style="color:#94a3b8;">{{ q.created_at }}</td>
+                <td style="color:#64748b;">{{ q.created_at }}</td>
             </tr>
             {% else %}
-            <tr><td colspan="6" style="text-align:center;color:#94a3b8;padding:22px;">暂无记录</td></tr>
+            <tr><td colspan="6" style="text-align:center;color:#64748b;padding:22px;">暂无记录</td></tr>
             {% endfor %}
             </tbody>
         </table>

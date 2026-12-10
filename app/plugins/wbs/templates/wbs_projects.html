@@ -15,7 +15,45 @@
 .wbs-btn-danger:hover{background:#fff5f5}
 .wbs-btn-warn{background:#fffbeb;border-color:#f5d08a;color:#8a5a00}
 .wbs-btn-sm{height:28px;padding:0 9px;font-size:12px;border-radius:5px}
+
+/* v17.8.24.0：删除收进「···」菜单；加完成进度；按产品分组。 */
+.wbs-list{width:100%;border-collapse:collapse;font-size:14px;background:#fff;border:1px solid #e3eaf5;border-radius:10px;overflow:hidden}
+.wbs-list th{padding:11px 12px;text-align:left;font-size:13px;font-weight:700;color:#31435c;background:#f1f5fb;border-bottom:1px solid #dce6f3;white-space:nowrap}
+.wbs-list td{padding:11px 12px;border-bottom:1px solid #eef2f8;color:#31435c;vertical-align:middle}
+.wbs-row:hover td{background:#f8fbff}
+.wbs-row.is-pending td{background:#fffbe6}
+.wbs-row.is-rejected td{background:#fff0f0}
+.wbs-group td{padding:6px 12px;background:#eef3fb;font-size:12.5px;font-weight:700;color:#2455d6;letter-spacing:.02em}
+.wbs-name{color:#1d4ed8;text-decoration:none;font-weight:600}
+.wbs-name:hover{text-decoration:underline}
+.wbs-ver{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;color:#0f1b2d;font-weight:600}
+.wbs-dates{font-size:13px;color:#5d6d84;white-space:nowrap}
+.wbs-status{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:999px;background:#eef4ff;color:#24529a;font-size:12.5px;font-weight:700;white-space:nowrap}
+.wbs-status.done{background:#ecfdf5;color:#047857}
+.wbs-status::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.wbs-flag{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:700;color:#fff}
+.wbs-flag.pending{background:#d97706}.wbs-flag.rejected{background:#dc2626}
+.wbs-progress{display:inline-block;vertical-align:middle;width:110px;height:8px;border-radius:999px;background:#e3eaf5;overflow:hidden}
+.wbs-progress span{display:block;height:100%;background:#2455d6;border-radius:999px}
+.wbs-progress-num{margin-left:8px;font-size:12.5px;color:#31435c;font-weight:600;white-space:nowrap}
+.wbs-actions{white-space:nowrap}
+.wbs-inline{display:inline}
+.wbs-actions .wbs-btn{margin-right:6px}
+.wbs-more{position:relative;display:inline-block}
+.wbs-more>summary{list-style:none;cursor:pointer;letter-spacing:1px;font-weight:700}
+.wbs-more>summary::-webkit-details-marker{display:none}
+.wbs-more[open]>summary{background:#eef3fb;border-color:#93c5fd}
+.wbs-more-menu{position:absolute;right:0;top:32px;z-index:40;min-width:132px;padding:6px;background:#fff;border:1px solid #dfe6f1;border-radius:9px;box-shadow:0 10px 26px rgba(15,23,42,.14)}
+.wbs-more-danger{display:block;width:100%;padding:7px 10px;border:0;background:none;border-radius:6px;color:#b42318;font-size:13px;font-weight:600;text-align:left;cursor:pointer;white-space:nowrap}
+.wbs-more-danger:hover{background:#fef2f2}
 </style>
+<script>
+document.addEventListener('click', function (e) {
+  document.querySelectorAll('.wbs-more[open]').forEach(function (d) {
+    if (!d.contains(e.target)) { d.removeAttribute('open'); }
+  });
+});
+</script>
 <div class="page-header">
     <h1>🗓️ WBS计划管理</h1>
     <p class="page-desc">项目工作分解结构：父子任务树、负责人、协作人、时间窗、交付物</p>
@@ -38,53 +76,72 @@
     <span style="margin-left:auto;color:#6b7280;font-size:12px;">共 {{ rows|length }} 个项目</span>
 </div>
 
-<table style="width:100%;border-collapse:collapse;font-size:14px;background:#fff;">
+<table class="wbs-list">
     <thead>
-        <tr style="background:#f5f7fa;text-align:left;">
-            <th style="padding:12px 11px;border-bottom:1px solid #dce6f3;font-size:13px;color:#43536b;background:#f7faff;">项目名称</th>
-            <th style="padding:12px 11px;border-bottom:1px solid #dce6f3;font-size:13px;color:#43536b;background:#f7faff;">负责人</th>
-            <th style="padding:12px 11px;border-bottom:1px solid #dce6f3;font-size:13px;color:#43536b;background:#f7faff;">时间范围</th>
-            <th style="padding:12px 11px;border-bottom:1px solid #dce6f3;font-size:13px;color:#43536b;background:#f7faff;">阶段数</th>
-            <th style="padding:12px 11px;border-bottom:1px solid #dce6f3;font-size:13px;color:#43536b;background:#f7faff;">任务数</th>
-            <th style="padding:12px 11px;border-bottom:1px solid #dce6f3;font-size:13px;color:#43536b;background:#f7faff;">状态</th>
-            <th style="padding:12px 11px;border-bottom:1px solid #dce6f3;font-size:13px;color:#43536b;background:#f7faff;">操作</th>
+        <tr>
+            <th>项目名称</th>
+            <th>产品</th>
+            <th>负责人</th>
+            <th>时间范围</th>
+            <th style="width:190px">完成进度</th>
+            <th>任务数</th>
+            <th>状态</th>
+            <th style="width:210px">操作</th>
         </tr>
     </thead>
     <tbody>
+    {% set ns = namespace(last=None) %}
     {% for r in rows %}
-        <tr style="border-bottom:1px solid #eef;{% if r.approval_status == '待审批' %}background:#fffbe6;{% elif r.approval_status == '已驳回' %}background:#fff0f0;{% endif %}">
-            <td style="padding:12px 11px;">
-                <a href="{{ url_for('wbs.wbs_project_detail', pid=r.id) }}" style="color:#2563eb;text-decoration:none;font-weight:500;">{{ r.name }}</a>
-                {% if r.approval_status == '待审批' %}<span style="background:#faad14;color:#fff;padding:1px 8px;border-radius:10px;font-size:11px;margin-left:6px;">待审批</span>
-                {% elif r.approval_status == '已驳回' %}<span style="background:#dc3545;color:#fff;padding:1px 8px;border-radius:10px;font-size:11px;margin-left:6px;">已驳回</span>{% endif %}
+        {% set prod = r.product_disp or '未关联产品' %}
+        {% if prod != ns.last %}
+        <tr class="wbs-group"><td colspan="8">{{ prod }}</td></tr>
+        {% set ns.last = prod %}
+        {% endif %}
+        <tr class="wbs-row{% if r.approval_status == '待审批' %} is-pending{% elif r.approval_status == '已驳回' %} is-rejected{% endif %}">
+            <td>
+                <a class="wbs-name" href="{{ url_for('wbs.wbs_project_detail', pid=r.id) }}">{{ r.name }}</a>
+                {% if r.approval_status == '待审批' %}<span class="wbs-flag pending">待审批</span>
+                {% elif r.approval_status == '已驳回' %}<span class="wbs-flag rejected">已驳回</span>{% endif %}
             </td>
-            <td style="padding:12px 11px;">{{ r.owner_disp or '' }}</td>
-            <td style="padding:10px;color:#666;font-size:12px;">{{ r.start_date or '' }} ~ {{ r.end_date or '' }}</td>
-            <td style="padding:12px 11px;">{{ r.phase_count }}</td>
-            <td style="padding:12px 11px;">{{ r.task_count }}</td>
-            <td style="padding:12px 11px;">{{ r.status }}</td>
-            <td style="padding:12px 11px;">
-                <a href="{{ url_for('wbs.wbs_project_detail', pid=r.id) }}" style="color:#2563eb;text-decoration:none;margin-right:10px;">进入 →</a>
+            <td><span class="wbs-ver">{{ r.version_no or '—' }}</span></td>
+            <td>{{ r.owner_disp or '' }}</td>
+            <td class="wbs-dates">{{ r.start_date or '' }} ~ {{ r.end_date or '' }}</td>
+            <td>
+                {% set pct = (r.done_count * 100 // r.leaf_count) if r.leaf_count else 0 %}
+                <div class="wbs-progress" title="已完成 {{ r.done_count }} / {{ r.leaf_count }} 个任务（只算审批通过的具体任务）">
+                    <span style="width:{{ pct }}%{% if pct == 100 %};background:#16a34a{% endif %}"></span>
+                </div>
+                <span class="wbs-progress-num">{{ r.done_count }}/{{ r.leaf_count }}{% if r.leaf_count %} · {{ pct }}%{% endif %}</span>
+            </td>
+            <td>{{ r.task_count }}</td>
+            <td><span class="wbs-status {{ 'done' if r.status == '已完成' else '' }}">{{ r.status }}</span></td>
+            <td class="wbs-actions">
+                <a class="wbs-btn wbs-btn-sm wbs-btn-primary" href="{{ url_for('wbs.wbs_project_detail', pid=r.id) }}">进入</a>
                 {% if current_role in ('admin','platform_admin') and r.approval_status == '待审批' %}
-                <form method="post" action="{{ url_for('wbs.wbs_project_approve', pid=r.id) }}" style="display:inline;">
+                <form method="post" action="{{ url_for('wbs.wbs_project_approve', pid=r.id) }}" class="wbs-inline">
                     <button name="action" value="approve" class="wbs-btn wbs-btn-sm wbs-btn-success">通过</button>
-                    <button name="action" value="reject" class="wbs-btn wbs-btn-sm wbs-btn-danger-solid" style="margin-left:6px;">驳回</button>
+                    <button name="action" value="reject" class="wbs-btn wbs-btn-sm wbs-btn-danger-solid">驳回</button>
                 </form>
                 {% elif current_role not in ('admin','platform_admin') and r.approval_status == '已驳回' %}
-                <form method="post" action="{{ url_for('wbs.wbs_project_resubmit', pid=r.id) }}" style="display:inline;">
-                    <button class="wbs-btn wbs-btn-sm wbs-btn-primary">重新提交审批</button>
+                <form method="post" action="{{ url_for('wbs.wbs_project_resubmit', pid=r.id) }}" class="wbs-inline">
+                    <button class="wbs-btn wbs-btn-sm">重新提交审批</button>
                 </form>
                 {% endif %}
                 {% if current_role in ('admin','platform_admin') %}
-                <form method="post" action="{{ url_for('wbs.wbs_project_delete', pid=r.id) }}" style="display:inline;margin-left:6px;"
-                      onsubmit="return confirm('确认删除项目「{{ r.name }}」及其下所有任务？此操作不可恢复！');">
-                    <button class="wbs-btn wbs-btn-sm wbs-btn-danger">删除</button>
-                </form>
+                <details class="wbs-more">
+                    <summary class="wbs-btn wbs-btn-sm" title="更多操作">···</summary>
+                    <div class="wbs-more-menu">
+                        <form method="post" action="{{ url_for('wbs.wbs_project_delete', pid=r.id) }}"
+                              data-confirm="1" onsubmit="return confirm('确认删除项目「{{ r.name }}」及其下所有任务？删除后进入回收站，可由管理员找回。');">
+                            <button type="submit" class="wbs-more-danger">删除项目</button>
+                        </form>
+                    </div>
+                </details>
                 {% endif %}
             </td>
         </tr>
     {% else %}
-        <tr><td colspan="7" style="padding:30px;text-align:center;color:#999;">暂无项目，点击"新建项目"开始</td></tr>
+        <tr><td colspan="8" style="padding:30px;text-align:center;color:#5d6d84;">暂无项目，点击「新建项目」开始</td></tr>
     {% endfor %}
     </tbody>
 </table>

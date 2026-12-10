@@ -19,7 +19,7 @@
   .vimp-table td{padding:9px 10px;border-bottom:1px solid #eef2f7;vertical-align:top;}
   .vimp-tag{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;background:#eef2ff;color:#3730a3;}
   .vimp-tag.ok{background:#ecfdf5;color:#047857;}
-  .vimp-empty{padding:26px;text-align:center;color:#94a3b8;font-size:13px;}
+  .vimp-empty{padding:26px;text-align:center;color:#64748b;font-size:13px;}
   .vimp-note{font-size:12px;color:#64748b;line-height:1.8;margin:0;}
 </style>
 <div class="vimp-wrap">
@@ -69,7 +69,7 @@
         {% for d in preview %}
           <tr>
             <td><b style="color:#1d4ed8;">{{ d.no }}</b></td>
-            <td>{{ d.title }}{% if d.description %}<div style="font-size:12px;color:#94a3b8;margin-top:3px;">{{ (d.description or '')[:80] }}{{ '…' if (d.description or '')|length > 80 }}</div>{% endif %}</td>
+            <td>{{ d.title }}{% if d.description %}<div style="font-size:12px;color:#64748b;margin-top:3px;">{{ (d.description or '')[:80] }}{{ '…' if (d.description or '')|length > 80 }}</div>{% endif %}</td>
             <td>{{ d.dev_owner or '未指定' }}</td>
             <td>{{ d.priority or '-' }}</td>
             <td>{% if d.already %}<span class="vimp-tag ok">已存在</span>{% else %}<span class="vimp-tag">待导入</span>{% endif %}</td>

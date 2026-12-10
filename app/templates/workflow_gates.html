@@ -50,8 +50,8 @@
             <td>{% if g.instance_id %}<a href="{{ url_for('workflow.instance', instance_id=g.instance_id) }}" style="color:#2563eb;">{{ g.instance_id[:10] }}…</a>{% else %}—{% endif %}</td>
             <td><span class="gate-chip g-{{ g.status }}">{{ {'issued':'已发放','used':'已使用','revoked':'已作废','expired':'已过期'}.get(g.status,g.status) }}</span></td>
             <td class="{% if g.execution_status=='failed' %}exec-failed{% endif %}">{{ {'succeeded':'成功','failed':'失败','pending':'待执行'}.get(g.execution_status,g.execution_status or '—') }}</td>
-            <td style="font-size:11px;color:#475569;">{{ g.issued_at or '—' }}<div style="color:#94a3b8;">{{ g.expires_at or '—' }}</div></td>
-            <td>{{ g.used_by_name or '—' }}<div style="font-size:11px;color:#94a3b8;">{{ g.used_at or '' }}</div></td>
+            <td style="font-size:11px;color:#475569;">{{ g.issued_at or '—' }}<div style="color:#64748b;">{{ g.expires_at or '—' }}</div></td>
+            <td>{{ g.used_by_name or '—' }}<div style="font-size:11px;color:#64748b;">{{ g.used_at or '' }}</div></td>
             <td>
                 {% if g.status == 'issued' %}
                 <form method="post" action="{{ url_for('workflow.admin_gate_void', gate_id=g.id) }}" onsubmit="return confirm('确认作废这张放行条？');">
@@ -62,7 +62,7 @@
         </tr>
         {% endfor %}
         {% if not gates %}
-        <tr><td colspan="9" style="text-align:center;color:#94a3b8;padding:24px;">暂无放行条记录。审批通过后才会产生。</td></tr>
+        <tr><td colspan="9" style="text-align:center;color:#64748b;padding:24px;">暂无放行条记录。审批通过后才会产生。</td></tr>
         {% endif %}
         </tbody>
     </table>

@@ -24,7 +24,7 @@
 .dt-tag.done{background:#dcfce7;color:#166534}
 .dt-tag.run{background:#dbeafe;color:#1d4ed8}
 .dt-tag.void{background:#fee2e2;color:#991b1b}
-.dt-empty{padding:36px;text-align:center;color:#94a3b8;background:#fbfcff;border:1px dashed #d8e0ec;border-radius:12px}
+.dt-empty{padding:36px;text-align:center;color:#64748b;background:#fbfcff;border:1px dashed #d8e0ec;border-radius:12px}
 </style>
 <div class="dt-wrap">
   <div class="dt-head">
@@ -56,7 +56,7 @@
       </div>
       <button class="dt-btn primary" type="submit">创建批次</button>
     </form>
-    <p style="margin:10px 0 0;color:#94a3b8;font-size:12px">只列「测试中 / 待发布评审」的版本；创建时会把该版本下测试方案已锁定（方案已定）、交付中或待验收确认的需求、实现方案、验收标准和测试用例快照进来，后续需求新增请用「同步需求」增量合并。</p>
+    <p style="margin:10px 0 0;color:#64748b;font-size:12px">只列「测试中 / 待发布评审」的版本；创建时会把该版本下测试方案已锁定（方案已定）、交付中或待验收确认的需求、实现方案、验收标准和测试用例快照进来，后续需求新增请用「同步需求」增量合并。</p>
   </div>
 
   <div class="dt-card">
@@ -72,7 +72,7 @@
         <td><span class="dt-tag {{ 'done' if b.status == '测试完成' else ('void' if b.status == '已作废' else 'run') }}">{{ b.status }}</span></td>
         <td>通过 {{ b.passed }} / 不通过 {{ b.failed }} / 阻塞 {{ b.blocked }} / 共 {{ b.total }}</td>
         <td>{{ b.conclusion or '—' }}</td>
-        <td>{{ b.created_by|disp }}<br><span style="color:#94a3b8">{{ (b.created_at or '')[:16] }}</span></td>
+        <td>{{ b.created_by|disp }}<br><span style="color:#64748b">{{ (b.created_at or '')[:16] }}</span></td>
         <td><a class="dt-btn sm" href="{{ url_for('quality_testing.batch_detail', bid=b.id) }}">打开 →</a></td>
       </tr>
       {% endfor %}

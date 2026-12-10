@@ -17,7 +17,7 @@
     .ai-provider-item { padding:10px 12px; border-radius:8px; cursor:pointer; margin-bottom:2px; font-size:13px; color:#374151; display:flex; justify-content:space-between; align-items:center; gap:6px; }
     .ai-provider-item:hover { background:#f3f4f6; }
     .ai-provider-item.active { background:#e8f0fe; color:#1a56db; font-weight:600; }
-    .ai-provider-item .st { font-size:10px; color:#9ca3af; }
+    .ai-provider-item .st { font-size:10px; color:#64748b; }
     .ai-provider-item .st.on { color:#059669; }
     .cfg-main { flex:1; background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:18px; min-width:0; overflow-y:auto; }
     .cfg-main h3 { font-size:14px; font-weight:600; color:#111827; margin:0 0 14px; display:flex; justify-content:space-between; align-items:center; }
@@ -27,7 +27,7 @@
     .ai-field label { font-size:12px; color:#4b5563; }
     .ai-field input, .ai-field select { height:34px; border:1px solid #d1d5db; border-radius:6px; padding:0 10px; font-size:13px; color:#111827; }
     .ai-field input:focus, .ai-field select:focus { border-color:#2563eb; outline:none; box-shadow:0 0 0 3px rgba(37,99,235,.12); }
-    .ai-hint { font-size:11px; color:#9ca3af; margin-top:2px; }
+    .ai-hint { font-size:11px; color:#64748b; margin-top:2px; }
     .ai-actions { display:flex; gap:8px; margin-top:14px; align-items:center; }
     .btn { padding:7px 14px; border-radius:7px; border:1px solid #d1d5db; background:#fff; color:#374151; font-size:13px; cursor:pointer; }
     .btn:hover { background:#f9fafb; }
@@ -40,7 +40,7 @@
     .ai-detect-msg.ok { color:#059669; }
     .ai-detect-msg.err { color:#dc2626; }
     .badge-on { font-size:11px; color:#059669; background:#ecfdf5; border-radius:4px; padding:1px 6px; }
-    .badge-off { font-size:11px; color:#9ca3af; background:#f3f4f6; border-radius:4px; padding:1px 6px; }
+    .badge-off { font-size:11px; color:#64748b; background:#f3f4f6; border-radius:4px; padding:1px 6px; }
 
     /* ===== 对话页（仿豆包 / Kimi） ===== */
     .chat-layout { display:flex; gap:12px; height:calc(100vh - 190px); min-height:480px; }
@@ -52,11 +52,11 @@
     .conv-item:hover { background:#eef2f7; }
     .conv-item.active { background:#e8f0fe; border-color:#bfdbfe; }
     .conv-item .t { font-size:12.5px; color:#1f2937; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    .conv-item .m { font-size:11px; color:#9ca3af; margin-top:3px; display:flex; justify-content:space-between; align-items:center; }
+    .conv-item .m { font-size:11px; color:#64748b; margin-top:3px; display:flex; justify-content:space-between; align-items:center; }
     .conv-item .del { border:none; background:none; color:#c4c8cf; font-size:12px; cursor:pointer; padding:0 2px; }
     .conv-item .del:hover { color:#dc2626; }
     .conv-item .usage { color:#64748b; }
-    .conv-empty { padding:26px 12px; text-align:center; color:#9ca3af; font-size:12px; line-height:1.8; }
+    .conv-empty { padding:26px 12px; text-align:center; color:#64748b; font-size:12px; line-height:1.8; }
     .chat-wrap { display:flex; flex-direction:column; flex:1; min-width:0; background:#fff; border:1px solid #e5e7eb; border-radius:10px; overflow:hidden; }
     .chat-top { display:flex; gap:10px; align-items:center; padding:10px 14px; border-bottom:1px solid #eef0f3; flex-wrap:wrap; }
     .chat-top select { height:32px; border:1px solid #d1d5db; border-radius:6px; padding:0 8px; font-size:13px; max-width:260px; }
@@ -70,9 +70,9 @@
     .chat-msg.ai .avatar { background:#e8f0fe; }
     .chat-msg.user .avatar { background:#d1fae5; }
     .chat-msg .bubble { flex:1; min-width:0; max-width:calc(100% - 44px); }
-    .chat-msg .meta { font-size:11px; color:#9ca3af; margin-bottom:4px; display:flex; align-items:center; gap:8px; }
+    .chat-msg .meta { font-size:11px; color:#64748b; margin-bottom:4px; display:flex; align-items:center; gap:8px; }
     .chat-msg .meta .name { color:#6b7280; font-weight:600; }
-    .chat-msg .meta .copy-btn { border:none; background:none; color:#9ca3af; font-size:11px; cursor:pointer; padding:0; }
+    .chat-msg .meta .copy-btn { border:none; background:none; color:#64748b; font-size:11px; cursor:pointer; padding:0; }
     .chat-msg .meta .copy-btn:hover { color:#2563eb; }
     /* 消息操作：编辑 / 删除 / 中止 */
     .msg-ops { display:flex; gap:4px; margin-top:4px; align-items:center; }
@@ -113,7 +113,7 @@
     .chat-msg .typing i:nth-child(2) { animation-delay:.2s; }
     .chat-msg .typing i:nth-child(3) { animation-delay:.4s; }
     @keyframes blink { 0%,80%,100% {opacity:.2; transform:translateY(0);} 40% {opacity:1; transform:translateY(-3px);} }
-    .chat-empty { text-align:center; color:#9ca3af; font-size:13px; padding:80px 20px; line-height:2; }
+    .chat-empty { text-align:center; color:#64748b; font-size:13px; padding:80px 20px; line-height:2; }
     .chat-empty .big { font-size:40px; margin-bottom:8px; }
     .chat-input-row { display:flex; gap:8px; padding:12px 14px; border-top:1px solid #eef0f3; align-items:flex-end; }
     .chat-input-box { flex:1; border:1px solid #d1d5db; border-radius:10px; padding:9px 12px; font-size:13.5px; min-height:40px; max-height:120px; resize:none; outline:none; line-height:1.5; font-family:inherit; }
@@ -288,7 +288,7 @@ function loadProviders() {
 function refreshProviderList() {
     const el = document.getElementById('providerList');
     if (!providers.length) {
-        el.innerHTML = '<div class="ai-empty" style="padding:20px 0;text-align:center;color:#9ca3af;font-size:12px;">暂无服务商<br>点击右上角「新增」添加</div>';
+        el.innerHTML = '<div class="ai-empty" style="padding:20px 0;text-align:center;color:#64748b;font-size:12px;">暂无服务商<br>点击右上角「新增」添加</div>';
         return;
     }
     el.innerHTML = providers.map(p =>

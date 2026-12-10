@@ -93,7 +93,7 @@
                     {% if u.is_active %}<span style="color:#059669;font-weight:600;">✓ 启用</span>
                     {% else %}<span style="color:#dc2626;font-weight:600;">✗ 停用</span>{% endif %}
                 </td>
-                <td style="padding:8px 10px;color:#9ca3af;">{{ u.created_at or '-' }}</td>
+                <td style="padding:8px 10px;color:#64748b;">{{ u.created_at or '-' }}</td>
                 <td style="padding:8px 10px;">
                     <button onclick="toggleEdit({{ u.id }})" style="padding:4px 10px;font-size:12px;border:1px solid #bfdbfe;border-radius:5px;background:#eff6ff;color:#1e40af;cursor:pointer;">编辑</button>
                     <button onclick="toggleRename({{ u.id }})" style="padding:4px 10px;font-size:12px;border:1px solid #ddd6fe;border-radius:5px;background:#f5f3ff;color:#6d28d9;cursor:pointer;">改名</button>
@@ -164,12 +164,12 @@
                         </div>
                         <button type="submit" style="padding:6px 16px;background:#7c3aed;color:#fff;border:none;border-radius:5px;font-size:13px;cursor:pointer;">确认改名</button>
                         <button type="button" onclick="toggleRename({{ u.id }})" style="padding:6px 12px;font-size:12px;border:1px solid #e5e7eb;border-radius:5px;background:#fff;color:#6b7280;cursor:pointer;">取消</button>
-                        <span style="font-size:11px;color:#9ca3af;">修改后 WBS 负责人/参与人员、需求收集子表的归属记录将同步更新；若改的是当前登录账号，登录名立即生效。</span>
+                        <span style="font-size:11px;color:#64748b;">修改后 WBS 负责人/参与人员、需求收集子表的归属记录将同步更新；若改的是当前登录账号，登录名立即生效。</span>
                     </form>
                 </td>
             </tr>
             {% else %}
-            <tr><td colspan="8" style="padding:20px;text-align:center;color:#9ca3af;">暂无用户</td></tr>
+            <tr><td colspan="8" style="padding:20px;text-align:center;color:#64748b;">暂无用户</td></tr>
             {% endfor %}
         </tbody>
     </table>

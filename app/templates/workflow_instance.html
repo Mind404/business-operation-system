@@ -50,7 +50,7 @@
 .wf-chip-withdrawn { background:#eef2ff; color:#4338ca; }
 .wf-meta { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-top:18px; }
 .wf-meta div { background:#f8fafc; border:1px solid #edf1f6; border-radius:8px; padding:10px 12px; }
-.wf-meta label { display:block; font-size:11px; color:#94a3b8; margin-bottom:4px; }
+.wf-meta label { display:block; font-size:11px; color:#64748b; margin-bottom:4px; }
 .wf-meta span { font-size:13px; color:#1e293b; }
 .wf-block { background:#fff; border:1px solid #e6ebf2; border-radius:10px; margin-bottom:16px; overflow:hidden; }
 .wf-block-head { padding:14px 18px; border-bottom:1px solid #edf1f6; display:flex; justify-content:space-between; align-items:center; }
@@ -63,7 +63,7 @@
 .wf-log { padding:4px 18px 16px; }
 .wf-log-item { display:flex; gap:12px; padding:10px 0; border-bottom:1px dashed #e2e8f0; font-size:13px; }
 .wf-log-item:last-child { border-bottom:0; }
-.wf-log-time { color:#94a3b8; width:150px; flex:0 0 150px; font-variant-numeric:tabular-nums; }
+.wf-log-time { color:#64748b; width:150px; flex:0 0 150px; font-variant-numeric:tabular-nums; }
 .wf-log-body { color:#334155; }
 .wf-log-body b { color:#0f172a; font-weight:600; }
 .wf-code { margin:0; padding:14px 18px; background:#f8fafc; font-size:12px; color:#334155; white-space:pre-wrap; word-break:break-all; }
@@ -224,7 +224,7 @@
                 {% if t.comment %}<div style="font-size:12px;color:#334155;margin-top:4px;background:#f8fafc;border-radius:6px;padding:6px 8px;">{{ t.comment }}</div>{% endif %}
                 {% if t.attachment_path %}<div style="font-size:12px;margin-top:4px;"><a href="{{ url_for('workflow.attachment_download', filename=t.attachment_path) }}" style="color:#2563eb;">下载附件</a></div>{% endif %}
             </div>
-            <div style="font-size:11px;color:#94a3b8;text-align:right;min-width:130px;">{{ t.created_at }}<br>{{ t.completed_at or '进行中' }}</div>
+            <div style="font-size:11px;color:#64748b;text-align:right;min-width:130px;">{{ t.created_at }}<br>{{ t.completed_at or '进行中' }}</div>
         </div>
         {% else %}
         <div class="wf-sub">暂无审批任务。</div>
@@ -240,7 +240,7 @@
         {% for t in tasks %}
         <tr>
             <td>{{ t.name }}</td>
-            <td>{{ t.assignee_name or '—' }}{% if t.candidate_role %}<span style="color:#94a3b8;">（角色 {{ t.candidate_role }}）</span>{% endif %}</td>
+            <td>{{ t.assignee_name or '—' }}{% if t.candidate_role %}<span style="color:#64748b;">（角色 {{ t.candidate_role }}）</span>{% endif %}</td>
             <td>{{ {'single':'单人','any':'或签','countersign':'会签'}.get(t.mode, t.mode) }}</td>
             <td>
                 {% if t.status == 'pending' %}<span style="color:#5f7591;font-weight:600;">待审批</span>
@@ -248,7 +248,7 @@
                 {% elif t.status == 'approved' %}<span style="color:#5b7f68;">已同意</span>
                 {% elif t.status == 'rejected' %}<span style="color:#8a6d6d;">已驳回</span>
                 {% elif t.status == 'returned' %}<span style="color:#8a6d3b;">已退回</span>
-                {% elif t.status == 'cancelled' %}<span style="color:#94a3b8;">已取消</span>
+                {% elif t.status == 'cancelled' %}<span style="color:#64748b;">已取消</span>
                 {% else %}{{ t.status }}{% endif %}
             </td>
             <td>{{ t.comment or '—' }}{% if t.attachment_path %} · <a href="{{ url_for('workflow.attachment_download', filename=t.attachment_path) }}" style="color:#2563eb;">附件</a>{% endif %}</td>

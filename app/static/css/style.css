@@ -239,7 +239,7 @@ ul, ol { list-style: none; }
 }
 .btn-outline:hover {
     background: #f9fafb;
-    border-color: #9ca3af;
+    border-color: #64748b;
     color: #111827;
     box-shadow: 0 2px 8px rgba(0,0,0,0.08);
 }
@@ -424,7 +424,7 @@ ul, ol { list-style: none; }
 }
 .stat-sub {
     font-size: 11px;
-    color: #94a3b8;
+    color: #64748b;
     margin-top: 2px;
 }
 
@@ -509,14 +509,14 @@ ul, ol { list-style: none; }
 .data-table .empty-cell {
     text-align: center;
     padding: 48px;
-    color: #9ca3af;
+    color: #64748b;
     font-size: 13px;
 }
 .cell-bold { font-weight: 600; color: #111827; }
 .mono { font-family: "SF Mono", "Consolas", monospace; font-size: 12px; }
 .text-sm { font-size: 12px; }
 .text-danger { color: #ef4444; font-weight: 600; }
-.text-muted { color: #9ca3af; }
+.text-muted { color: #64748b; }
 .row-warning { background: #fef2f2; }
 
 /* ===== 状态标签 ===== */
@@ -773,12 +773,12 @@ ul, ol { list-style: none; }
     font-size: 12px;
 }
 .bom-table input:focus { outline: none; border-color: #2563eb; }
-.bom-index { text-align: center; color: #9ca3af; font-size: 12px; }
+.bom-index { text-align: center; color: #64748b; font-size: 12px; }
 .text-center { text-align: center; }
 .bom-empty {
     text-align: center;
     padding: 20px;
-    color: #9ca3af;
+    color: #64748b;
     font-size: 13px;
     border: 1px dashed #d1d5db;
     border-radius: 6px;
@@ -817,7 +817,7 @@ ul, ol { list-style: none; }
     display: flex;
     align-items: center;
     font-size: 24px;
-    color: #9ca3af;
+    color: #64748b;
     padding: 0 4px;
     font-weight: 700;
 }
@@ -871,7 +871,7 @@ ul, ol { list-style: none; }
     font-size: 13px; font-weight: 600;
 }
 .user-name { font-size: 13px; font-weight: 500; color: #374151; }
-.user-role { font-size: 11px; color: #9ca3af; background: #e5e7eb; padding: 2px 6px; border-radius: 4px; }
+.user-role { font-size: 11px; color: #64748b; background: #e5e7eb; padding: 2px 6px; border-radius: 4px; }
 .logout-btn {
     font-size: 12px; color: #6b7280; text-decoration: none;
     padding: 2px 8px; border-radius: 4px; transition: all 0.15s;
@@ -1015,7 +1015,7 @@ ul, ol { list-style: none; }
 }
 .inventory-ref-table .text-right { text-align: right; }
 .inventory-ref-table .text-center { text-align: center; }
-.inventory-ref-table .text-muted { color: #94a3b8; font-size: 12px; }
+.inventory-ref-table .text-muted { color: #64748b; font-size: 12px; }
 .inv-badge {
     display: inline-block;
     padding: 2px 8px;
@@ -1066,7 +1066,7 @@ ul, ol { list-style: none; }
     border-radius: 50%;
     background: #fff;
     border: 2px solid #d1d5db;
-    color: #9ca3af;
+    color: #64748b;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1206,7 +1206,7 @@ ul, ol { list-style: none; }
     left: 14px;
     top: 50%;
     transform: translateY(-50%);
-    color: #94a3b8;
+    color: #64748b;
     font-size: 15px;
 }
 .global-search-results {
@@ -1249,7 +1249,7 @@ ul, ol { list-style: none; }
 .search-result-item:hover { background: #f1f5f9; }
 .search-result-item .result-type {
     font-size: 11px;
-    color: #94a3b8;
+    color: #64748b;
     margin-left: 8px;
 }
 
@@ -1309,7 +1309,7 @@ ul, ol { list-style: none; }
     gap: 12px;
     flex-wrap: wrap;
     font-size: 11px;
-    color: #9ca3af;
+    color: #64748b;
 }
 .info-card-meta span {
     display: flex;
@@ -1378,7 +1378,7 @@ ul, ol { list-style: none; }
 .empty-state {
     text-align: center;
     padding: 48px 24px;
-    color: #9ca3af;
+    color: #64748b;
 }
 .empty-state-icon {
     font-size: 48px;
@@ -1649,6 +1649,10 @@ small, .text-sm { font-size: 12.5px; }
 .form-group input[type="email"],
 .form-group select,
 .form-group textarea { background: #fff; border-color: #ccd9e8; }
-.form-group input::placeholder, .form-group textarea::placeholder { color: #9aa8bb; }
+.form-group input::placeholder, .form-group textarea::placeholder { color: #64748b; }
 .data-table th { background: #f5f9ff; color: #33465f; }
 .data-table td { color: #24344d; }
+
+/* v17.8.24.0 可读性：提示文字与表头加深（原对比度约 2.4，低于 4.5 的可读标准） */
+input::placeholder, textarea::placeholder { color: #6b7a90; opacity: 1; }
+.data-table th { color: #31435c; }

@@ -8,18 +8,14 @@
     {% if wbs_on %}
     <!-- 顶部：一句话欢迎 + 今日焦点（点击跳转 WBS 插件页） -->
     <div class="hero-bar">
-        <a href="/wbs" class="hero-left" style="text-decoration:none;color:inherit;display:flex;gap:10px;align-items:baseline;min-width:0;">
-            <div class="hero-greeting">
-                <span class="hero-role">{{ current_user or '工作台' }}</span>
-                <span class="hero-date">{{ now_month }}月{{ now_day }}日 {{ now_week }}</span>
-            </div>
-            <div class="hero-focus">从需求到发布：需求 → 版本 → WBS → 转测 → 发布</div>
-        </a>
-        <a href="/wbs" class="hero-right" style="text-decoration:none;color:inherit;">
-            <div class="hero-todo-card" title="统计口径：仅审批通过的具体任务，不含阶段节点、未审批/已驳回任务">
-                <div class="hero-todo-num {% if stats.wbs_tasks_overdue > 0 %}hero-todo-num-danger{% endif %}">{{ stats.wbs_tasks_overdue }}</div>
-                <div class="hero-todo-label">全局逾期 →</div>
-            </div>
+        <div class="hero-left">
+            <span class="hero-role">{{ current_user or '工作台' }}</span>
+            <span class="hero-date">{{ now_month }}月{{ now_day }}日 {{ now_week }}</span>
+            <span class="hero-focus">从需求到发布：需求 → 版本 → WBS → 转测 → 发布</span>
+        </div>
+        <a class="hero-alert {{ 'is-danger' if stats.wbs_tasks_overdue > 0 }}" href="{{ url_for('wbs.wbs_alerts') }}"
+           title="统计口径：仅审批通过的具体任务，不含阶段节点、未审批/已驳回任务">
+            <b>{{ stats.wbs_tasks_overdue }}</b><span>项 WBS 任务逾期</span><i>查看 ›</i>
         </a>
     </div>
     {% endif %}
@@ -87,7 +83,7 @@
                         <td class="todo-td-due">
                             {% if t['days_left'] is not none and t['days_left'] < 0 %}
                             <span class="due-red">逾期 {{ -t['days_left'] }} 天</span>
-                            {% elif t['due'] %}{{ t['due'][5:] }}{% else %}<span style="color:#9ca3af">未设</span>{% endif %}
+                            {% elif t['due'] %}{{ t['due'][5:] }}{% else %}<span style="color:#64748b">未设</span>{% endif %}
                         </td>
                     </tr>
                     {% endfor %}
@@ -100,7 +96,7 @@
         {% else %}
         <div class="empty-box">
             <div class="empty-text-lg">当前没有指派给你的未完成任务</div>
-            <div style="font-size:12.5px;color:#94a3b8;margin-top:8px;line-height:1.8">
+            <div style="font-size:12.5px;color:#64748b;margin-top:8px;line-height:1.8">
                 这里只统计「负责人是你」且尚未完成的任务，逾期的一直保留，标记完成后才消失。<br>
                 负责人填账号或姓名都能识别；如果任务确实归你却没出现，到项目详情核对负责人是否正确。
             </div>
@@ -281,7 +277,7 @@
     font-size: 14.5px; font-weight: 700; color: #1f2937;
     padding-left: 9px; border-left: 3px solid #1e3a8a; line-height: 1.2;
 }
-.todo-block-hint { font-size: 11.5px; color: #9ca3af; }
+.todo-block-hint { font-size: 11.5px; color: #64748b; }
 
 .todo-filters { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
 .todo-filter {
@@ -302,7 +298,7 @@
 .todo-filter.f-near { border-left-color: #2563eb; }
 .todo-filter.f-near .tf-num { color: #1d4ed8; }
 .todo-filter.f-near.is-active { background: #eff6ff; border-color: #93c5fd; box-shadow: inset 0 0 0 1px #93c5fd; }
-.todo-filter.f-all.is-active { background: #f7f9fc; border-color: #94a3b8; box-shadow: inset 0 0 0 1px #94a3b8; }
+.todo-filter.f-all.is-active { background: #f7f9fc; border-color: #64748b; box-shadow: inset 0 0 0 1px #94a3b8; }
 
 .todo-list { display: none; margin-top: 12px; border: 1px solid #e2e8f0; border-radius: 6px; overflow: hidden; }
 .todo-list.open { display: block; }
@@ -312,7 +308,7 @@
     font-size: 11.5px; color: #4b5563;
 }
 .todo-list-count b { color: #1e3a8a; font-size: 12.5px; }
-.todo-empty { display: none; padding: 22px; text-align: center; font-size: 12.5px; color: #9ca3af; }
+.todo-empty { display: none; padding: 22px; text-align: center; font-size: 12.5px; color: #64748b; }
 
 .todo-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .todo-table .th-title { width: 36%; }
@@ -329,7 +325,7 @@
 .todo-tr td { padding: 11px 12px; font-size: 13px; }
 .todo-tr td + td { border-left: 1px solid #e9edf2; }
 .todo-td-title { color: #111827; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.todo-code { color: #9ca3af; font-size: 11px; margin-right: 6px; font-family: ui-monospace, SFMono-Regular, monospace; }
+.todo-code { color: #64748b; font-size: 11px; margin-right: 6px; font-family: ui-monospace, SFMono-Regular, monospace; }
 .todo-td-dim { color: #4b5563; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .todo-td-due { font-size: 12px; color: #374151; white-space: nowrap; }
 .todo-td-action { white-space: nowrap; }
@@ -346,7 +342,7 @@
 .todo-soon { background: #fff9ec; }
 .todo-soon:hover { background: #fdf0d5; }
 .todo-near { background: #f8fbff; }
-.todo-more { font-size: 12px; color: #94a3b8; text-align: center; padding: 10px 0 2px; }
+.todo-more { font-size: 12px; color: #64748b; text-align: center; padding: 10px 0 2px; }
 
 /* 空状态 */
 .empty-box { text-align: center; padding: 28px 16px; }
@@ -386,7 +382,7 @@
 .activity-who { font-weight: 600; color: #111827; }
 .activity-mod { font-size: 10px; background: #f3f4f6; color: #6b7280; padding: 1px 5px; border-radius: 3px; margin: 0 4px; }
 .activity-what { color: #4b5563; }
-.activity-time { font-size: 11px; color: #9ca3af; flex-shrink: 0; }
+.activity-time { font-size: 11px; color: #64748b; flex-shrink: 0; }
 
 .panel-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .panel-actions .panel-link { margin-right: 4px; }
@@ -402,7 +398,7 @@
     cursor: pointer; font-family: inherit;
 }
 .log-page-btn:hover:not(:disabled) { background: #eff6ff; border-color: #bfdbfe; }
-.log-page-btn:disabled { color: #9ca3af; cursor: not-allowed; background: #f9fafb; }
+.log-page-btn:disabled { color: #64748b; cursor: not-allowed; background: #f9fafb; }
 .log-page-info { font-size: 12px; color: #6b7280; min-width: 132px; text-align: center; }
 
 @media (max-width: 900px) {
@@ -423,6 +419,28 @@
     .quick-grid { grid-template-columns: repeat(2, 1fr); }
     .hero-bar { flex-direction: column; gap: 12px; text-align: center; }
 }
+
+/* v17.8.24.0：横幅压成一行，逾期数字直接是入口；常用功能统一白底，只给图标上色。 */
+.hero-bar { padding: 10px 18px; border-radius: 10px; box-shadow: 0 1px 3px rgba(37,99,235,.18); }
+.hero-left { display: flex; align-items: baseline; gap: 12px; min-width: 0; flex-wrap: wrap; }
+.hero-role { font-size: 16px; }
+.hero-date { font-size: 13px; }
+.hero-focus { font-size: 13px; opacity: .92; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero-alert { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; padding: 5px 12px; border-radius: 999px; background: rgba(255,255,255,.16); color: #fff; text-decoration: none; font-size: 13px; white-space: nowrap; }
+.hero-alert:hover { background: rgba(255,255,255,.26); }
+.hero-alert b { font-size: 17px; font-weight: 800; line-height: 1; }
+.hero-alert i { font-style: normal; opacity: .85; margin-left: 2px; }
+.hero-alert.is-danger { background: #fff; color: #b42318; }
+.hero-alert.is-danger:hover { background: #fef2f2; }
+.quick-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.quick-item, .q-blue, .q-green, .q-orange, .q-purple, .q-red, .q-cyan, .q-pink, .q-gray { background: #fff; border-color: #e3eaf5; }
+.quick-item:hover { border-color: #93c5fd; background: #f8fbff; }
+.qi-icon { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: 9px; font-size: 19px; }
+.q-blue .qi-icon { background: #eef4ff; } .q-green .qi-icon { background: #ecfdf5; } .q-orange .qi-icon { background: #fff7ed; }
+.q-purple .qi-icon { background: #f5f3ff; } .q-cyan .qi-icon { background: #ecfeff; } .q-gray .qi-icon { background: #f1f5f9; }
+.qi-text { font-size: 14px; }
+.quick-item small { font-size: 12.5px; color: #5d6d84; }
+@media (max-width: 900px) { .hero-focus { display: none; } }
 </style>
 <script>
 // v13.0.0.18 我的待办：四个统计块即四个筛选，点击展开对应清单；再点同一块收起

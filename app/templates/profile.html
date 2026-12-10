@@ -8,7 +8,7 @@
 
 <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;margin-bottom:20px;">
     <div style="background:#fff;padding:20px;border-radius:8px;border:1px solid #e0e4ea;">
-        <div style="font-size:12px;color:#999;margin-bottom:6px;">当前账号</div>
+        <div style="font-size:12px;color:#64748b;margin-bottom:6px;">当前账号</div>
         <div style="font-size:20px;font-weight:600;color:#222;">{{ user_info.display_name or current_user or '-' }}</div>
         <div style="font-size:12px;color:#666;margin-top:4px;">
             登录名：{{ user_info.username or '-' }} · 角色：{{ user_info.role|role_cn }}
@@ -16,12 +16,12 @@
         <div style="font-size:12px;color:#666;margin-top:4px;">部门：{{ user_info.department or '-' }}</div>
     </div>
     <div style="background:#fff;padding:20px;border-radius:8px;border:1px solid #e0e4ea;">
-        <div style="font-size:12px;color:#999;margin-bottom:6px;">我的待办任务</div>
+        <div style="font-size:12px;color:#64748b;margin-bottom:6px;">我的待办任务</div>
         <div style="font-size:20px;font-weight:600;color:#2563eb;">{{ todo_count }}</div>
         <div style="font-size:12px;color:#666;margin-top:4px;">未完成的任务</div>
     </div>
     <div style="background:#fff;padding:20px;border-radius:8px;border:1px solid #e0e4ea;">
-        <div style="font-size:12px;color:#999;margin-bottom:6px;">可用功能</div>
+        <div style="font-size:12px;color:#64748b;margin-bottom:6px;">可用功能</div>
         <div style="font-size:20px;font-weight:600;color:#2a7a2a;">{{ my_plugins|length }}</div>
         <div style="font-size:12px;color:#666;margin-top:4px;">核心平台 + WBS 计划管理</div>
     </div>
@@ -40,7 +40,7 @@
             {% endfor %}
         </div>
         {% else %}
-        <p style="color:#999;font-size:13px;margin:0;">暂无可用功能</p>
+        <p style="color:#64748b;font-size:13px;margin:0;">暂无可用功能</p>
         {% endif %}
     </div>
 

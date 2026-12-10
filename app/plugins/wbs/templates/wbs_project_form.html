@@ -51,13 +51,13 @@
                         {{ u.display_name or u.username }}{% if u.username != (u.display_name or '') %}（{{ u.username }}）{% endif %}
                     </label>
                     {% endfor %}
-                    {% if not users %}<div style="color:#999;font-size:12px;">暂无启用用户</div>{% endif %}
+                    {% if not users %}<div style="color:#64748b;font-size:12px;">暂无启用用户</div>{% endif %}
                 </div>
             </div>
             <div style="font-size:12px;color:#888;margin-top:4px;">可多选；负责人可编辑本项目全部任务</div>
             {% else %}
             <div style="border:1px solid #e5e7eb;border-radius:6px;padding:8px 10px;background:#f9fafb;font-size:13px;color:#374151;min-height:38px;">
-                {% for n in owner_sel %}<span style="background:#eef2ff;border-radius:4px;padding:2px 8px;margin:2px;">{{ n }}</span>{% else %}<span style="color:#999;">未设置</span>{% endfor %}
+                {% for n in owner_sel %}<span style="background:#eef2ff;border-radius:4px;padding:2px 8px;margin:2px;">{{ n }}</span>{% else %}<span style="color:#64748b;">未设置</span>{% endfor %}
             </div>
             <div style="font-size:12px;color:#b45309;margin-top:4px;">🔒 人员名单仅管理员可调整</div>
             {% endif %}
@@ -75,13 +75,13 @@
                         {{ u.display_name or u.username }}{% if u.username != (u.display_name or '') %}（{{ u.username }}）{% endif %}
                     </label>
                     {% endfor %}
-                    {% if not users %}<div style="color:#999;font-size:12px;">暂无启用用户</div>{% endif %}
+                    {% if not users %}<div style="color:#64748b;font-size:12px;">暂无启用用户</div>{% endif %}
                 </div>
             </div>
             <div style="font-size:12px;color:#888;margin-top:4px;">可多选；参与人员可编辑本项目全部任务</div>
             {% else %}
             <div style="border:1px solid #e5e7eb;border-radius:6px;padding:8px 10px;background:#f9fafb;font-size:13px;color:#374151;min-height:38px;">
-                {% for n in part_sel %}<span style="background:#eef2ff;border-radius:4px;padding:2px 8px;margin:2px;">{{ n }}</span>{% else %}<span style="color:#999;">未设置</span>{% endfor %}
+                {% for n in part_sel %}<span style="background:#eef2ff;border-radius:4px;padding:2px 8px;margin:2px;">{{ n }}</span>{% else %}<span style="color:#64748b;">未设置</span>{% endfor %}
             </div>
             <div style="font-size:12px;color:#b45309;margin-top:4px;">🔒 人员名单仅管理员可调整</div>
             {% endif %}
@@ -141,7 +141,7 @@ document.querySelectorAll('.member-search').forEach(inp => {
             if (!emptyTip) {
                 emptyTip = document.createElement('div');
                 emptyTip.className = 'member-empty-tip';
-                emptyTip.style.cssText = 'color:#9ca3af;font-size:12px;padding:6px 4px;';
+                emptyTip.style.cssText = 'color:#64748b;font-size:12px;padding:6px 4px;';
                 list.appendChild(emptyTip);
             }
             emptyTip.textContent = '未找到匹配的人员';
