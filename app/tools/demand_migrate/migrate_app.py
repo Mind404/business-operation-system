@@ -15,6 +15,7 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import sqlite3
 import sys
 import threading
@@ -742,8 +743,19 @@ def download(name):
     return send_file(str(p), as_attachment=True, download_name=name)
 
 
+def pick_port(start):
+    for p in range(start, start + 20):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(('127.0.0.1', p))
+                return p
+            except OSError:
+                continue
+    return start
+
+
 def main():
-    port = int(os.environ.get('DEMAND_MIGRATE_PORT', '5057'))
+    port = pick_port(int(os.environ.get('DEMAND_MIGRATE_PORT', '5057')))
     url = 'http://127.0.0.1:%d/' % port
     print('需求历史迁移工具已启动：' + url)
     print('工作目录：' + str(TOOL_DIR))
