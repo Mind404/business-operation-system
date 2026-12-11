@@ -657,13 +657,14 @@ def inject_user():
         nav = plugin_system.inject_nav_context()
         # v12.7.10.10：导航按平台管理员保存的顺序渲染（所有用户生效）
         # v17.8.4.0：没有保存顺序时使用显式默认顺序，避免不同机器/解压顺序导致导航乱序
-        order = _nav_order() or list(NAV_DEFAULT_ORDER)
+        saved_order = _nav_order()
+        order = saved_order or list(NAV_DEFAULT_ORDER)
         for key in ('nav_core', 'nav_biz', 'nav_ext'):
             if nav.get(key):
                 nav[key] = _apply_nav_order(nav[key], order)
-        # v17.8.28.3：按部门聚焦“我的工作”。管理员保留全局顺序；普通角色只调整顺序，
-        # 不隐藏任何入口，也不改变权限。
-        if nav.get('nav_biz') and session.get('user_role') != 'platform_admin':
+        # v17.8.28.3：按部门聚焦“我的工作”。只在管理员从未保存过全局顺序时生效；
+        # 一旦管理员拖拽保存，所有角色都跟随全局顺序，不能被部门默认顺序覆盖。
+        if nav.get('nav_biz') and session.get('user_role') != 'platform_admin' and not saved_order:
             rank = _role_nav_rank()
             nav['nav_biz'] = [p for _, p in sorted(
                 enumerate(nav['nav_biz']),
