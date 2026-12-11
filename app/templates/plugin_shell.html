@@ -32,7 +32,7 @@
 </head>
 <body>
   <div class="shell-bar" id="shellBar">
-    <a class="back" href="/">← 返回平台</a>
+    <a class="back" id="shellBack" href="/">← 返回平台</a>
     <span class="title">{{ plugin_icon }} {{ plugin_name }}</span>
     <span class="spacer"></span>
     <a class="opt" href="{{ home_url }}" target="_self">刷新</a>
@@ -51,6 +51,18 @@
       var bar = document.getElementById('shellBar');
       if (bar) { bar.style.display = 'none'; }
     }
+    /* 返回平台优先回到“进入插件前的那一页”，保留原筛选/滚动；
+       没有可靠来源页时仍回工作台。 */
+    (function () {
+      var back = document.getElementById('shellBack');
+      if (!back || !document.referrer) return;
+      try {
+        var ref = new URL(document.referrer);
+        if (ref.origin !== location.origin) return;
+        if (ref.pathname.indexOf('/plugin-shell/') === 0) return;
+        back.href = ref.href;
+      } catch (e) { /* ignore */ }
+    })();
     var f = document.getElementById('shellFrame'), t = document.getElementById('shellTip'), shown = false;
     function show() {
       if (shown) return; shown = true;

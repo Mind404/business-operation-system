@@ -245,7 +245,7 @@
                 {% if t.task_type or t.version_no_display or t.demand_no %}
                 <div style="margin-top:3px;font-size:11px;color:#64748b;">
                   {% if t.task_type %}<span style="background:#eef2ff;color:#3730a3;padding:1px 6px;border-radius:4px;">{{ t.task_type }}</span>{% endif %}
-                  {% if t.demand_no %}<a href="{{ url_for('demand_order.detail_by_no', no=t.demand_no) }}" style="margin-left:4px;color:#1d4ed8;text-decoration:none;">{{ t.demand_no }}</a>{% endif %}
+                  {% if t.demand_no %}<a href="{{ url_for('demand_order.detail_by_no', no=t.demand_no, return_to=request.full_path) }}" style="margin-left:4px;color:#1d4ed8;text-decoration:none;">{{ t.demand_no }}</a>{% endif %}
                 </div>
                 {% endif %}
             </td>

@@ -194,7 +194,7 @@
         </thead>
         <tbody>
         {% for r in rows %}
-        <tr class="dq-row" {% if r['can_view'] %}data-href="{{ url_for('demand_order.detail', order_id=r['id']) }}" tabindex="0" title="点击整行查看详情"{% else %}title="你不是这条需求的关系人，只能看到摘要"{% endif %}>
+        <tr class="dq-row" {% if r['can_view'] %}data-href="{{ url_for('demand_order.detail', order_id=r['id'], return_to=request.full_path) }}" tabindex="0" title="点击整行查看详情"{% else %}title="你不是这条需求的关系人，只能看到摘要"{% endif %}>
           <td data-col="demand">
             <div class="dq-demand-main">
               <div class="dq-demand-top">

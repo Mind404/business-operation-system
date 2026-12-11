@@ -2837,13 +2837,25 @@ def detail_by_no(no):
     row = get_db().execute('SELECT id FROM %s WHERE no=?' % _t(L_ORDERS), (no,)).fetchone()
     if not row:
         abort(404)
-    return redirect(url_for('demand_order.detail', order_id=row['id']))
+    return redirect(url_for('demand_order.detail', order_id=row['id'],
+                            return_to=request.args.get('return_to', '')))
 
 
 def _safe_return_to(raw):
-    """只允许回站内版本规划页面，避免开放重定向。"""
+    """只允许回站内业务页面，避免开放重定向。
+
+    v17.8.30.0：原先只放行 /version_plan/，导致从需求列表点进详情后，
+    return_to 被丢掉，返回时筛选条件和分页全部重置。这里按“已知业务前缀”
+    放行，仍然拒绝 //、反斜杠、换行和 .. 路径穿越。
+    """
     raw = (raw or '').strip()
-    if not raw.startswith('/version_plan/'):
+    allowed = (
+        '/version_plan/', '/version_plan',
+        '/demand_orders/', '/demand_orders',
+        '/wbs/', '/wbs',
+        '/dept_testing/', '/dept_testing',
+    )
+    if not raw.startswith('/') or not any(raw.startswith(p) for p in allowed):
         return ''
     if raw.startswith('//') or '\\' in raw or '\n' in raw or '\r' in raw:
         return ''
@@ -2851,7 +2863,9 @@ def _safe_return_to(raw):
     if p.scheme or p.netloc:
         return ''
     decoded_path = unquote(p.path)
-    if '..' in decoded_path.split('/') or not decoded_path.startswith('/version_plan/'):
+    if '..' in decoded_path.split('/'):
+        return ''
+    if not any(decoded_path == pfx.rstrip('/') or decoded_path.startswith(pfx) for pfx in allowed):
         return ''
     return urlunparse(('', '', p.path, '', p.query, ''))
 
@@ -2862,6 +2876,15 @@ def _return_context(raw):
         return {'back_url': url_for('demand_order.index'), 'back_label': '← 返回需求工单',
                 'back_breadcrumb': '需求工单'}
     path = urlsplit(back).path
+    if path.startswith('/demand_orders'):
+        return {'back_url': back, 'back_label': '← 返回需求工单',
+                'back_breadcrumb': '需求工单'}
+    if path.startswith('/wbs'):
+        return {'back_url': back, 'back_label': '← 返回 WBS 项目',
+                'back_breadcrumb': '计划管理 / WBS 项目'}
+    if path.startswith('/dept_testing'):
+        return {'back_url': back, 'back_label': '← 返回部门测试',
+                'back_breadcrumb': '部门测试管理'}
     if path.startswith('/version_plan/pool'):
         state = (parse_qs(urlsplit(back).query).get('state') or ['需求池'])[0] or '需求池'
         return {'back_url': back, 'back_label': '← 返回需求池 · %s' % state,

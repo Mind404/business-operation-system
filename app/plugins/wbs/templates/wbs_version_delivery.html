@@ -144,7 +144,7 @@
         <td><span class="wvd-tag {{ 'ok' if t.status=='已完成' else 'wait' }}">{{ t.status or '未开始' }}</span></td>
         <td>{{ t.progress or 0 }}%</td>
         <td style="white-space:nowrap">{{ t.plan_start or '' }} ~ {{ t.plan_end or '' }}</td>
-        <td>{% if t.demand_no %}<a class="wvd-code" href="{{ url_for('demand_order.detail_by_no', no=t.demand_no) }}" style="text-decoration:none;">{{ t.demand_no }}</a>{% else %}—{% endif %}</td>
+        <td>{% if t.demand_no %}<a class="wvd-code" href="{{ url_for('demand_order.detail_by_no', no=t.demand_no, return_to=request.full_path) }}" style="text-decoration:none;">{{ t.demand_no }}</a>{% else %}—{% endif %}</td>
       </tr>
       {% endfor %}
       </tbody>
