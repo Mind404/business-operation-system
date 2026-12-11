@@ -2347,7 +2347,7 @@ def _import_cases(cid, data):
         if not title:
             skipped += 1
             continue
-        req_key = (item.get('requirement_title') or '').strip()
+        req_key = (item.get('requirement_title') or item.get('demand_no') or '').strip()
         req = D.one('SELECT * FROM %s WHERE campaign_id=? AND (code=? OR title=?) AND deleted_at IS NULL'
                     % D.t('qt_requirements'), (cid, req_key, req_key)) if req_key else None
         point_key = (item.get('test_point_title') or '').strip()
@@ -3584,7 +3584,33 @@ def settings():
         'execs': D.scalar('SELECT COUNT(*) FROM %s' % D.t('qt_executions')),
         'defects': D.scalar('SELECT COUNT(*) FROM %s' % D.t('qt_defects')),
     }
-    return render_template('qt_settings.html', **_ctx(page='settings', users=users, migrations=migrations, stats=stats))
+    products = sorted({r['product_code'] for r in D.q(
+        'SELECT DISTINCT product_code FROM %s WHERE COALESCE(product_code,"")<>""' % D.t('qt_cases'))
+        if r['product_code']})
+    return render_template('qt_settings.html', **_ctx(page='settings', users=users, migrations=migrations,
+                                                       stats=stats, products=products,
+                                                       modules=D.module_list(include_disabled=True)))
+
+
+@blueprint.route('/settings/modules/save', methods=['POST'])
+def settings_module_save():
+    if not D.is_admin():
+        return _deny('只有测试管理员可以维护用例模块')
+    mid, msg = D.save_module(request.form, int(request.form.get('module_id') or 0), D.my_name())
+    if msg:
+        flash(msg, 'error')
+    else:
+        flash('用例模块已保存；新增模块由管理员确认后生效', 'success')
+    return redirect(url_for('dept_testing.settings'))
+
+
+@blueprint.route('/settings/modules/<int:module_id>/toggle', methods=['POST'])
+def settings_module_toggle(module_id):
+    if not D.is_admin():
+        return _deny('只有测试管理员可以维护用例模块')
+    ok, msg = D.toggle_module(module_id, D.my_name())
+    flash(msg or '模块状态已切换', 'success' if ok else 'error')
+    return redirect(url_for('dept_testing.settings'))
 
 
 @blueprint.route('/settings/members', methods=['POST'])

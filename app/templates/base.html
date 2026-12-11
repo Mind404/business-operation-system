@@ -721,5 +721,212 @@
         }
     })();
     </script>
+
+    <script>
+    // 全局长候选搜索：单选用可输入过滤的组合框；多选保留筛选框（任务范围 Ctrl 多选）。
+    (function () {
+        function build() {
+            document.querySelectorAll('select[data-searchable], select').forEach(function (sel) {
+                if (sel.dataset.searchReady === '1') return;
+                var rawCount = sel.options.length;
+                var forced = sel.hasAttribute('data-searchable');
+                if (!forced && rawCount < 12) return;
+                sel.dataset.searchReady = '1';
+                var opts = Array.prototype.slice.call(sel.options);
+                var wrap = document.createElement('div');
+                wrap.className = 'global-searchable';
+                wrap.style.cssText = 'position:relative;display:block;min-width:0;' + (sel.style.width || '');
+                sel.parentNode.insertBefore(wrap, sel);
+                wrap.appendChild(sel);
+                if (sel.multiple || sel.size > 1) {
+                    // 多选：保留原生框，在框上方提供筛选条。
+                    wrap.style.display = 'flex';
+                    wrap.style.flexDirection = 'column';
+                    wrap.style.gap = '4px';
+                    var filter = document.createElement('input');
+                    filter.type = 'text';
+                    filter.className = 'global-searchable-input';
+                    filter.placeholder = '输入关键词筛选（编号 / 标题 / 模块）';
+                    filter.autocomplete = 'off';
+                    filter.style.cssText = 'width:100%;padding:7px 10px;border:1px solid #cbd5e1;border-radius:7px;font-size:12px;background:#fff;';
+                    wrap.insertBefore(filter, sel);
+                    filter.addEventListener('input', function () {
+                        var q = filter.value.trim().toLowerCase();
+                        opts.forEach(function (o) {
+                            o.hidden = !!q && o.text.toLowerCase().indexOf(q) < 0;
+                        });
+                    });
+                    filter.addEventListener('keydown', function (e) {
+                        if (e.key === 'Enter') { e.preventDefault(); }
+                    });
+                    return;
+                }
+                // 单选：隐藏原生 select，用一个可输入文本框 + 候选菜单，表单值仍提交到 select。
+                var wasRequired = sel.hasAttribute('required');
+                var originalWidth = sel.style.width || sel.style.maxWidth || '';
+                sel.style.display = 'none';
+                sel.required = false;
+                var input = document.createElement('input');
+                input.type = 'text';
+                input.className = 'global-searchable-input';
+                input.autocomplete = 'off';
+                input.style.cssText = 'width:100%;padding:8px 28px 8px 10px;border:1px solid #cbd5e1;border-radius:7px;font-size:13px;background:#fff;cursor:pointer;';
+                if (originalWidth) input.style.maxWidth = originalWidth;
+                var caret = document.createElement('span');
+                caret.textContent = '▾';
+                caret.style.cssText = 'position:absolute;right:10px;top:50%;transform:translateY(-50%);color:#64748b;font-size:12px;pointer-events:none;';
+                var menu = document.createElement('div');
+                menu.style.cssText = 'display:none;position:absolute;left:0;right:0;top:100%;z-index:3000;max-height:260px;overflow:auto;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 8px 24px rgba(15,23,42,.14);margin-top:4px;';
+                wrap.appendChild(input);
+                wrap.appendChild(caret);
+                wrap.appendChild(menu);
+                wrap.appendChild(sel);
+                function selectedText() {
+                    var o = sel.options[sel.selectedIndex];
+                    return o ? (o.textContent || '').trim() : '';
+                }
+                function syncText() {
+                    input.value = selectedText();
+                }
+                function openMenu(q) {
+                    q = (q || '').trim().toLowerCase();
+                    menu.innerHTML = '';
+                    var hits = opts.filter(function (o) {
+                        return !q || (o.textContent || '').toLowerCase().indexOf(q) >= 0
+                            || (o.value || '').toLowerCase().indexOf(q) >= 0;
+                    }).slice(0, 80);
+                    if (!hits.length) {
+                        var empty = document.createElement('div');
+                        empty.textContent = '没有匹配的候选';
+                        empty.style.cssText = 'padding:9px 12px;color:#94a3b8;font-size:12px;';
+                        menu.appendChild(empty);
+                    } else {
+                        hits.forEach(function (o) {
+                            var item = document.createElement('div');
+                            item.textContent = (o.textContent || '').trim();
+                            item.style.cssText = 'padding:8px 12px;font-size:13px;cursor:pointer;';
+                            if (o.value === sel.value) item.style.background = '#eff6ff';
+                            item.addEventListener('mouseenter', function () { item.style.background = '#eff6ff'; });
+                            item.addEventListener('mouseleave', function () { item.style.background = o.value === sel.value ? '#eff6ff' : '#fff'; });
+                            item.addEventListener('mousedown', function (e) {
+                                e.preventDefault();
+                                sel.value = o.value;
+                                sel.dispatchEvent(new Event('change', {bubbles: true}));
+                                syncText();
+                                menu.style.display = 'none';
+                            });
+                            menu.appendChild(item);
+                        });
+                    }
+                    menu.style.display = 'block';
+                }
+                input.addEventListener('focus', function () { openMenu(''); });
+                input.addEventListener('input', function () {
+                    sel.value = '';
+                    openMenu(input.value);
+                });
+                input.addEventListener('keydown', function (e) {
+                    if (e.key === 'Escape') { menu.style.display = 'none'; syncText(); }
+                    if (e.key === 'Enter') { e.preventDefault(); var first = menu.querySelector('div'); if (first && first.textContent !== '没有匹配的候选') first.dispatchEvent(new MouseEvent('mousedown', {bubbles: true})); }
+                });
+                input.addEventListener('blur', function () {
+                    setTimeout(function () { syncText(); menu.style.display = 'none'; }, 150);
+                });
+                document.addEventListener('click', function (e) {
+                    if (!wrap.contains(e.target)) { menu.style.display = 'none'; syncText(); }
+                });
+                if (sel.form) {
+                    sel.form.addEventListener('submit', function (e) {
+                        if (input.dataset.wasRequired === '1' && !sel.value) {
+                            e.preventDefault();
+                            input.focus();
+                            openMenu(input.value);
+                        }
+                    });
+                }
+                if (wasRequired) {
+                    input.dataset.wasRequired = '1';
+                    input.required = true;
+                }
+                syncText();
+            });
+        }
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', build);
+        } else {
+            build();
+        }
+    })();
+    </script>
+
+    <script>
+    // 全局 datalist 搜索：把 input[list] 升级为可输入过滤的候选下拉，避免只能滚轮找。
+    (function () {
+        function enhance(input) {
+            if (input.dataset.searchReady === '1') return;
+            var listId = input.getAttribute('list');
+            var list = listId ? document.getElementById(listId) : null;
+            if (!list) return;
+            var opts = Array.prototype.slice.call(list.options).map(function (o) {
+                return {v: o.value, label: (o.textContent || o.value || '').trim()};
+            }).filter(function (o) { return o.v || o.label; });
+            if (!opts.length) return;
+            input.dataset.searchReady = '1';
+            input.removeAttribute('list');
+            input.autocomplete = 'off';
+            var wrap = document.createElement('div');
+            wrap.style.cssText = 'position:relative;display:block;min-width:0;';
+            input.parentNode.insertBefore(wrap, input);
+            wrap.appendChild(input);
+            var menu = document.createElement('div');
+            menu.style.cssText = 'display:none;position:absolute;left:0;right:0;top:100%;z-index:3000;max-height:260px;overflow:auto;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 8px 24px rgba(15,23,42,.14);margin-top:4px;';
+            wrap.appendChild(menu);
+            function render(q) {
+                q = (q || '').toLowerCase();
+                var hits = opts.filter(function (o) {
+                    return !q || o.label.toLowerCase().indexOf(q) >= 0 || o.v.toLowerCase().indexOf(q) >= 0;
+                }).slice(0, 60);
+                menu.innerHTML = '';
+                if (!hits.length) {
+                    var empty = document.createElement('div');
+                    empty.textContent = '没有匹配的候选';
+                    empty.style.cssText = 'padding:9px 12px;color:#94a3b8;font-size:12px;';
+                    menu.appendChild(empty);
+                } else {
+                    hits.forEach(function (o) {
+                        var item = document.createElement('div');
+                        item.textContent = o.label + (o.v && o.v !== o.label ? '（' + o.v + '）' : '');
+                        item.style.cssText = 'padding:8px 12px;font-size:13px;cursor:pointer;';
+                        item.addEventListener('mouseenter', function () { item.style.background = '#eff6ff'; });
+                        item.addEventListener('mouseleave', function () { item.style.background = '#fff'; });
+                        item.addEventListener('mousedown', function (e) {
+                            e.preventDefault();
+                            input.value = o.v || o.label;
+                            menu.style.display = 'none';
+                            input.dispatchEvent(new Event('input', {bubbles: true}));
+                            input.dispatchEvent(new Event('change', {bubbles: true}));
+                        });
+                        menu.appendChild(item);
+                    });
+                }
+                menu.style.display = 'block';
+            }
+            input.addEventListener('focus', function () { render(''); });
+            input.addEventListener('input', function () { render(input.value); });
+            input.addEventListener('keydown', function (e) {
+                if (e.key === 'Escape') menu.style.display = 'none';
+            });
+            document.addEventListener('click', function (e) {
+                if (!wrap.contains(e.target)) menu.style.display = 'none';
+            });
+        }
+        function build() { document.querySelectorAll('input[list]').forEach(enhance); }
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', build);
+        } else {
+            build();
+        }
+    })();
+    </script>
 </body>
 </html>

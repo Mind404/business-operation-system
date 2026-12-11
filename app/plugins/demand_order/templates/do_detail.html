@@ -522,14 +522,13 @@
     </div>
 
     <div class="do-card">
-      <h2>需求定制用例与测试方法 <span class="do-muted" style="font-weight:400">按需求/变更点编写 · 与部门测试同源</span></h2>
+      <h2>需求用例与测试方法 <span class="do-muted" style="font-weight:400">按需求/变更点编写 · 自动归集到部门测试用例库</span></h2>
       <div class="do-flow-note">
         <b>只在这里录入一次</b>
         <span>本页用例直接写入部门测试「公共资产库」，版本转测时按版本复制快照到测试任务；版本规划、WBS、部门测试都读取同一份需求/方案/用例，不再重复填写。</span>
       </div>
       <div class="do-test-kpis">
-        <div class="do-test-kpi"><b>{{ test_summary.custom_count }}</b><span>需求定制用例</span></div>
-        <div class="do-test-kpi"><b>{{ test_summary.ref_count }}</b><span>引用基础用例</span></div>
+        <div class="do-test-kpi"><b>{{ test_summary.custom_count }}</b><span>需求用例</span></div>
         <div class="do-test-kpi"><b>{{ test_summary.locked_count }}</b><span>已锁定</span></div>
         <div class="do-test-kpi"><b>{{ test_cases|selectattr('case_type','equalto','性能')|list|length }}</b><span>性能类用例</span></div>
         <div class="do-test-kpi"><b>{{ test_cases|selectattr('priority','equalto','高')|list|length }}</b><span>高优先级</span></div>
@@ -567,65 +566,30 @@
         </table>
       </div>
       {% else %}
-      <div class="do-empty" style="padding:24px">还没有需求定制用例。可以按需求补充，也可以直接引用成熟的基础用例。</div>
+      <div class="do-empty" style="padding:24px">还没有需求用例。可以按需求新增，也可以从下方公共用例库复制一条成熟用例再改。</div>
       {% endif %}
 
-      {% if test_summary.drift %}
-      <div class="do-flow-note" style="border-color:#f59e0b;background:#fffbeb;margin-top:14px">
-        <b>引用的基础用例已更新</b>
-        <span>{% for r in test_summary.drift %}<a href="{{ url_for('dept_testing.assets') }}?q={{ r['case_code'] }}">{{ r['case_code'] }} {{ r['case_title'] }}</a>{% if not loop.last %}、{% endif %}{% endfor %} 的内容和锁定时的指纹不一致，请复核后重新锁定。</span>
-        {% if can_test_design_edit %}
-        <form method="post" action="{{ url_for('demand_order.test_design_relock', order_id=row['id']) }}" style="display:inline">
-          <button class="do-btn" type="submit">复核并重新锁定</button>
-        </form>
-        {% endif %}
+      <div class="do-flow-note" style="margin-top:14px">
+        <b>从公共用例库复制</b>
+        <span>看到合适的成熟用例，复制一条到本需求再改；复制后就是普通需求用例，不再维护“引用/漂移”关系。需求用例页也可直接点「去需求」回到这里。</span>
       </div>
-      {% endif %}
-
-      <h3 style="margin:18px 0 8px;font-size:14px">引用的基础用例 <span class="do-muted" style="font-weight:400">跨版本复用，不复制内容，只记引用关系</span></h3>
-      {% if test_summary.refs %}
-      <div style="overflow-x:auto">
-        <table class="do-case-table">
-          <thead><tr><th style="width:86px">编号</th><th>用例标题</th><th style="width:64px">模块</th><th style="width:56px">优先级</th><th style="width:92px">步骤 / 预期</th><th style="width:84px">内容状态</th>{% if test_design_form_editable %}<th style="width:76px">操作</th>{% endif %}</tr></thead>
-          <tbody>
-          {% for r in test_summary.refs %}
-            <tr>
-              <td class="do-no">{{ r['case_code'] }}</td>
-              <td>{{ r['case_title'] }}</td>
-              <td>{{ r['module'] or '—' }}</td>
-              <td><span class="do-pill p-{{ r['priority'] }}">{{ r['priority'] }}</span></td>
-              <td><details><summary>查看</summary><div class="do-pre">{{ r['steps'] }}{% if r['expected'] %}
-
-预期：{{ r['expected'] }}{% endif %}</div></details></td>
-              <td>{% if r['drift'] %}<span class="do-case-status">已变更</span>{% else %}<span class="do-case-status locked">一致</span>{% endif %}</td>
-              {% if test_design_form_editable %}
-              <td><form method="post" action="{{ url_for('demand_order.test_case_ref_remove', order_id=row['id'], case_id=r['case_id']) }}" onsubmit="return confirm('移除这条基础用例引用？')"><button class="do-btn danger" type="submit" style="padding:3px 8px;font-size:11px">移除</button></form></td>
-              {% endif %}
-            </tr>
-          {% endfor %}
-          </tbody>
-        </table>
-      </div>
-      {% else %}
-      <p class="do-muted" style="margin:0">还没有引用基础用例。基础回归能覆盖的，优先引用，避免重复造用例。</p>
-      {% endif %}
-
       {% if test_design_form_editable and baseline_cases %}
-      <div style="margin-top:14px;padding:12px;border:1px dashed #cbd5e1;border-radius:8px;background:#f8fafc">
+      <div style="margin-top:10px;padding:12px;border:1px dashed #cbd5e1;border-radius:8px;background:#f8fafc">
         <form method="get" style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
           <input type="hidden" name="tab" value="test_design">
-          <input class="do-input" name="baseline_q" value="{{ baseline_keyword }}" placeholder="按编号或标题搜索基础用例" style="max-width:280px">
+          <input class="do-input" name="baseline_q" value="{{ baseline_keyword }}" placeholder="按编号、标题、模块或需求搜索公共用例" style="max-width:320px">
           <button class="do-btn" type="submit">搜索</button>
         </form>
         <form method="post" action="{{ url_for('demand_order.test_case_ref_add', order_id=row['id']) }}" style="display:flex;gap:8px;align-items:center">
-          <select class="do-select" name="case_id" required style="flex:1">
-            <option value="">选择一条基础用例引用</option>
-            {% for b in baseline_cases[:200] %}
-            <option value="{{ b['id'] }}">{{ b['code'] }} · {{ b['title'] }} · {{ b['module'] or '未分模块' }}</option>
+          <select class="do-select" name="case_id" required data-searchable style="flex:1">
+            <option value="">选择一条公共用例复制</option>
+            {% for b in baseline_cases[:300] %}
+            <option value="{{ b['id'] }}">{{ b['code'] }} · {{ b['title'] }} · {{ b['module_name'] or b['module'] or '未分模块' }}{% if b['demand_no_show'] %} · {{ b['demand_no_show'] }}{% endif %}</option>
             {% endfor %}
           </select>
-          <button class="do-btn" type="submit">引用</button>
+          <button class="do-btn" type="submit">复制为需求用例</button>
         </form>
+        <div class="do-muted" style="font-size:12px;margin-top:6px">默认只列前 300 条，找不到就换关键词搜索；复制后独立编辑，不再跟随原用例变化。</div>
       </div>
       {% endif %}
     </div>
@@ -637,13 +601,18 @@
         <input type="hidden" name="case_id" value="{{ edit_case['id'] if edit_case else '' }}">
         <div class="do-grid">
           <div class="do-field do-span2"><label class="do-label">用例标题 *</label><input class="do-input" name="title" value="{{ edit_case['title'] if edit_case else '' }}" placeholder="例如：远程控制响应超时后自动重连" required></div>
-          <div class="do-field"><label class="do-label">测试方法 *（锁定前必填）</label><input class="do-input" name="design_method" value="{{ edit_case['design_method'] if edit_case else '' }}" placeholder="等价类 / 边界值 / 故障注入 / 回归"></div>
+          <div class="do-field"><label class="do-label">所属模块 *</label><select class="do-select" name="module" required data-searchable>
+            <option value="">请选择</option>
+            {% for m in case_modules %}<option value="{{ m.name }}" {{ 'selected' if edit_case and edit_case['module']==m.name }}>{{ m.name }}</option>{% endfor %}
+            {% if edit_case and edit_case['module'] and edit_case['module'] not in case_modules|map(attribute='name')|list %}<option value="{{ edit_case['module'] }}" selected>{{ edit_case['module'] }}</option>{% endif %}
+          </select></div>
+          <div class="do-field do-span2"><label class="do-label">测试方法 <span class="do-muted">（锁定前补齐）</span></label><input class="do-input" name="design_method" value="{{ edit_case['design_method'] if edit_case else '' }}" placeholder="等价类 / 边界值 / 故障注入 / 回归"></div>
           <div class="do-field"><label class="do-label">优先级</label><select class="do-select" name="priority">{% for p in test_priorities %}<option value="{{ p }}" {{ 'selected' if (edit_case and edit_case['priority']==p) or (not edit_case and p=='中') }}>{{ p }}</option>{% endfor %}</select></div>
-          <div class="do-field"><label class="do-label">用例类型</label><select class="do-select" name="case_type"><option value="">请选择</option>{% for t in test_case_types %}<option value="{{ t }}" {{ 'selected' if edit_case and edit_case['case_type']==t }}>{{ t }}</option>{% endfor %}</select></div>
+          <div class="do-field"><label class="do-label">用例分类</label><select class="do-select" name="case_type"><option value="">请选择</option>{% for t in test_case_types %}<option value="{{ t }}" {{ 'selected' if edit_case and edit_case['case_type']==t }}>{{ t }}</option>{% endfor %}<option value="手动" {{ 'selected' if edit_case and edit_case['case_type']=='手动' }}>手动</option><option value="自动化" {{ 'selected' if edit_case and edit_case['case_type']=='自动化' }}>自动化</option></select></div>
           <div class="do-field"><label class="do-label">测试环境</label><select class="do-select" name="test_env"><option value="">请选择</option>{% for e in test_envs %}<option value="{{ e }}" {{ 'selected' if edit_case and edit_case['test_env']==e }}>{{ e }}</option>{% endfor %}</select></div>
           <div class="do-field do-span3"><label class="do-label">前置条件</label><textarea class="do-textarea" name="precondition" style="min-height:54px" placeholder="账号、设备、网络、数据准备等">{{ edit_case['precondition'] if edit_case else '' }}</textarea></div>
-          <div class="do-field do-span2"><label class="do-label">操作步骤 *</label><textarea class="do-textarea" name="steps" style="min-height:120px" placeholder="一行一步，建议写清操作对象和判断点">{{ edit_case['steps'] if edit_case else '' }}</textarea></div>
-          <div class="do-field"><label class="do-label">预期结果 *</label><textarea class="do-textarea" name="expected" style="min-height:120px" placeholder="可观察、可判定的结果">{{ edit_case['expected'] if edit_case else '' }}</textarea></div>
+          <div class="do-field do-span2"><label class="do-label">操作步骤 <span class="do-muted">（锁定前补齐）</span></label><textarea class="do-textarea" name="steps" style="min-height:120px" placeholder="一行一步，建议写清操作对象和判断点">{{ edit_case['steps'] if edit_case else '' }}</textarea></div>
+          <div class="do-field"><label class="do-label">预期结果 <span class="do-muted">（锁定前补齐）</span></label><textarea class="do-textarea" name="expected" style="min-height:120px" placeholder="可观察、可判定的结果">{{ edit_case['expected'] if edit_case else '' }}</textarea></div>
         </div>
         <div class="do-actions">
           <button class="do-btn primary" type="submit">{{ '保存修改' if edit_case else '保存用例' }}</button>
@@ -655,10 +624,10 @@
     {% if can_test_design_edit and (row['status'] == '待测试方案' or test_unlock.grant) %}
     <div class="do-card" style="border-color:#bbf7d0;background:#f7fffb">
       <h2>{{ '重新固定测试方案' if test_unlock.grant else '固定测试方案' }} <span class="do-muted" style="font-weight:400">{{ '改完立即收回修改窗口' if test_unlock.grant else '固定后需求才进入版本规划候选' }}</span></h2>
-      <p class="do-muted" style="margin:-4px 0 10px">固定前请确认：至少 1 条用例；每条用例都有标题、测试方法、操作步骤、预期结果；用例已覆盖需求与变更点。固定后部门测试转测会直接带出这批判例；普通用户如需再改，必须走管理员审批。</p>
+      <p class="do-muted" style="margin:-4px 0 10px">固定前请确认：至少 1 条用例；每条用例都有标题、优先级、类型、环境、模块、操作步骤、预期结果；前置条件可空。固定后部门测试转测会直接带出这批判例；普通用户如需再改，必须走管理员审批。</p>
       <form method="post" action="{{ url_for('demand_order.test_design_lock', order_id=row['id']) }}" onsubmit="return confirm('固定测试方案后用例只读，普通用户需管理员审批才能再改，确定？')">
-        <button class="do-btn primary" type="submit" {{ 'disabled' if not test_summary.case_total }}>{{ '重新固定测试方案' if test_unlock.grant else '固定测试方案' }}（定制 {{ test_summary.custom_count }} + 引用 {{ test_summary.ref_count }}）</button>
-        {% if not test_summary.case_total %}<span class="do-muted" style="margin-left:8px">先保存定制用例或引用基础用例</span>{% endif %}
+        <button class="do-btn primary" type="submit" {{ 'disabled' if not test_summary.case_total }}>{{ '重新固定测试方案' if test_unlock.grant else '固定测试方案' }}（共 {{ test_summary.custom_count }} 条）</button>
+        {% if not test_summary.case_total %}<span class="do-muted" style="margin-left:8px">先保存至少一条需求用例</span>{% endif %}
       </form>
     </div>
     {% endif %}

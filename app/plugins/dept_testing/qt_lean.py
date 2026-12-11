@@ -4,13 +4,15 @@
 菜单口径：质量总览 / 测试任务 / 用例库 / 缺陷 / 设置。
 流程口径：版本转测 → 双确认 → 执行用例 → 缺陷与报告 → 完成（版本发布评审在版本规划）。
 """
+import io
 import json
 import re
 from datetime import datetime
 
-from flask import flash, redirect, render_template, request, url_for
+from flask import flash, redirect, render_template, request, send_file, url_for
 
 from plugins.dept_testing import qt_db as D
+from plugins.dept_testing import qt_excel
 import test_assets
 import test_design
 from .routes import blueprint, _ctx, _platform_users
@@ -261,7 +263,7 @@ def _accept_gate(r, tr, bundle, bundle_files, req_count, case_total):
         {'key': 'reqs', 'label': '版本规划需求', 'ok': req_ok,
          'hint': '本迭代没有带入版本规划需求；纯回归/纯补丁版本请在迭代设置里勾选「纯回归」，并写明原因'},
         {'key': 'cases', 'label': '测试用例', 'ok': int(case_total or 0) >= 1,
-         'hint': '用例范围为 0，请先带入基础套件或新增用例'},
+         'hint': '用例范围为 0，请先从用例库增补或新增需求用例'},
     ]
     return {'checks': checks, 'ok': all(x['ok'] for x in checks),
             'missing': [x['label'] for x in checks if not x['ok']]}
@@ -360,8 +362,8 @@ def home():
                      'round': _round(c['id'])})
     open_defects = D.scalar('SELECT COUNT(*) FROM %s WHERE status NOT IN ("已关闭","已解决")' % D.t('qt_defects'))
     due = D.scalar('SELECT COUNT(*) FROM %s WHERE status!="已关闭"' % D.t('qt_defects'))
-    baseline_count = D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=0 AND case_kind="baseline" '
-                              'AND deleted_at IS NULL' % D.t('qt_cases'))
+    baseline_count = D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=0 AND deleted_at IS NULL'
+                              % D.t('qt_cases'))
     return render_template('qt_lean_home.html', **_ctx(
         page='overview', tasks=rows, open_defects=open_defects, pending_confirm=pending_confirm,
         baseline_count=baseline_count, camps=len(camps)))
@@ -464,10 +466,9 @@ def task_detail(cid):
             case_options.append({'id': cs['id'], 'label': '%s · %s' % (cs.get('code') or '', cs.get('title') or ''),
                                  'req_id': x['req']['id']})
     for cs in base_cases:
-        case_options.append({'id': cs['id'], 'label': '%s · %s（基础）' % (cs.get('code') or '', cs.get('title') or ''),
+        case_options.append({'id': cs['id'], 'label': '%s · %s（公共）' % (cs.get('code') or '', cs.get('title') or ''),
                              'req_id': 0})
-    suites = D.suites(camp.get('product_code') or '')
-    baseline = D.baseline_cases(product_code=camp.get('product_code') or '')
+    baseline = D.library_cases(product_code=camp.get('product_code') or '', demand_filter='no')
     extra = []
     try:
         extra = json.loads(tr.get('sections_json') or '[]')
@@ -503,7 +504,7 @@ def task_detail(cid):
         dev_can_confirm=dev_can_confirm, dev_users=_platform_users(), default_dev_owner=default_dev_owner,
         scope_sources=D.scope_source_map(r['id']) if r else {},
         defect_severity=D.DEFECT_SEVERITY, defect_priority=D.DEFECT_PRIORITY, defect_type=D.DEFECT_TYPE,
-        suites=suites, baseline=baseline, changes=changes, extra_text=extra_text, points=points, case_options=case_options,
+        suites=[], baseline=baseline, changes=changes, extra_text=extra_text, points=points, case_options=case_options,
         bundle=bundle, bundle_files=bundle_files, bundle_history=bundle_history, bundle_primary=bundle_primary,
         accept_gate=accept_gate,
         can_dev=can_dev, can_accept=can_accept, can_edit_transfer=can_edit_transfer, can_exec=can_exec,
@@ -915,22 +916,6 @@ def task_exec_save(cid):
     return redirect(url_for('dept_testing.task_detail', cid=cid, tab='exec', rid=r['id']))
 
 
-@blueprint.route('/tasks/<int:cid>/scope/suite', methods=['POST'])
-def scope_add_suite(cid):
-    camp = _task(cid)
-    r = _round_for(cid)
-    if not camp or not r or not _is_test_owner(camp):
-        flash('测试范围由这个版本的测试负责人维护；产品负责人只准备转测材料', 'error')
-        return redirect(_task_back(cid, 'exec'))
-    if r['status'] in ('已完成', '已归档'):
-        flash('轮次已结束，不能再调整测试范围', 'error')
-        return redirect(_task_back(cid, 'exec'))
-    sid = int(request.form.get('suite_id') or 0)
-    n = D.add_suite_to_round(r['id'], sid)
-    flash('已把基础回归套件 %d 条用例带入本轮' % n, 'success')
-    return redirect(url_for('dept_testing.task_detail', cid=cid, tab='exec', rid=r['id']))
-
-
 @blueprint.route('/tasks/<int:cid>/scope/cases', methods=['POST'])
 def scope_add_cases(cid):
     camp = _task(cid)
@@ -948,11 +933,15 @@ def scope_add_cases(cid):
         except (TypeError, ValueError):
             continue
         row = D.case_by_id(cid2)
-        if row and (row.get('case_kind') or '') == 'baseline':
+        if row and int(row.get('campaign_id') or 0) == 0 and (row.get('status') or 'active') == 'active':
+            req_id = int(row.get('requirement_id') or 0)
+            if req_id:
+                D.run('INSERT OR IGNORE INTO %s(round_id, requirement_id, updated_at) VALUES (?,?,?)'
+                      % D.t('qt_iter_reqs'), (r['id'], req_id, _now()))
             D.run('INSERT OR IGNORE INTO %s(round_id, case_id, created_at) VALUES (?,?,?)'
                   % D.t('qt_iter_cases'), (r['id'], cid2, _now()))
             n += 1
-    flash('已增补 %d 条基础用例' % n, 'success')
+    flash('已从用例库增补 %d 条用例' % n, 'success')
     return redirect(url_for('dept_testing.task_detail', cid=cid, tab='exec', rid=r['id']))
 
 
@@ -1412,84 +1401,248 @@ def task_complete(cid):
 
 
 # ---------------- 用例库 ----------------
-@blueprint.route('/assets')
-def assets():
-    tab = (request.args.get('tab') or 'baseline').strip()
+def _asset_filters():
     keyword = (request.args.get('q') or '').strip()
     product = (request.args.get('product') or '').strip()
-    module = (request.args.get('module') or '').strip()
-    all_baseline = D.baseline_cases(product_code=product, module=module, keyword=keyword, include_disabled=True)
+    module_id = 0
+    try:
+        module_id = int(request.args.get('module_id') or 0)
+    except (TypeError, ValueError):
+        module_id = 0
+    demand = (request.args.get('demand') or '').strip()
+    if demand not in ('yes', 'no'):
+        demand = ''
+    return keyword, product, module_id, demand
+
+
+def _asset_rows(keyword='', product='', module_id=0, demand=''):
+    return D.library_cases(product_code=product, module_id=module_id, keyword=keyword,
+                            include_disabled=True, demand_filter=demand)
+
+
+@blueprint.route('/assets')
+def assets():
+    keyword, product, module_id, demand = _asset_filters()
+    rows = _asset_rows(keyword, product, module_id, demand)
     try:
         page_no = max(1, int(request.args.get('page') or 1))
     except (TypeError, ValueError):
         page_no = 1
     per_page = 25
-    total = len(all_baseline)
+    total = len(rows)
     pages = max(1, (total + per_page - 1) // per_page)
     page_no = min(page_no, pages)
-    baseline = all_baseline[(page_no - 1) * per_page:page_no * per_page]
-    suites = D.suites(product)
-    for s in suites:
-        s['items'] = D.suite_cases(s['id'])
+    page_rows = rows[(page_no - 1) * per_page:page_no * per_page]
     edit_id = int(request.args.get('edit') or 0)
-    edit = next((b for b in all_baseline if int(b['id']) == edit_id), None) if edit_id else None
+    edit = next((b for b in page_rows if int(b['id']) == edit_id), None) if edit_id else None
+    if edit and int(edit.get('requirement_id') or 0) > 0:
+        edit = None
+    products = [x.get('product_code') for x in D.q(
+        'SELECT DISTINCT product_code FROM %s WHERE campaign_id=0 AND COALESCE(product_code,"")<>"" '
+        'ORDER BY product_code' % D.t('qt_cases'))]
+    try:
+        vcon = D.get_plugin_db('version_plan')
+        for x in vcon.execute('SELECT code FROM version_plan_products ORDER BY code').fetchall():
+            code = x['code'] if not isinstance(x, dict) else x.get('code')
+            if code and code not in products:
+                products.append(code)
+        vcon.close()
+    except Exception:
+        pass
+    modules = D.module_list(product_code=product, include_disabled=True)
     return render_template('qt_lean_assets.html', **_ctx(
-        page='assets', tab=tab, baseline=baseline, baseline_picker=all_baseline, baseline_total=total, page_no=page_no, pages=pages,
-        per_page=per_page, suites=suites, keyword=keyword, product=product,
-        module=module, edit=edit, products=[x.get('code') for x in D.q(
-            'SELECT DISTINCT product_code FROM %s WHERE campaign_id=0 AND COALESCE(product_code,"")<>"" ORDER BY product_code'
-            % D.t('qt_cases'))]))
+        page='assets', cases=page_rows, total=total, page_no=page_no, pages=pages,
+        per_page=per_page, keyword=keyword, product=product, module_id=module_id, demand=demand,
+        edit=edit, products=products, modules=modules,
+        case_types=['功能', '接口', '异常', '边界', '性能', '安全', '回归', '兼容性', '手动', '自动化']))
 
 
-@blueprint.route('/assets/baseline/save', methods=['POST'])
-def asset_baseline_save():
+@blueprint.route('/assets/template.xlsx')
+def asset_template():
+    first_module = (D.module_list() or [{'name': '未分模块'}])[0]['name']
+    sample = ['', '示例：断电后重连成功', 'SAM302', first_module, '', '中', '手动', '内场',
+              '边界值', '设备已升级到上一版本', '断开网络后等待 60 秒', '设备自动重连且业务恢复', '', '启用']
+    data = qt_excel.build_sheet(qt_excel.LIBRARY_COLUMNS, [sample], '用例导入模板')
+    return send_file(io.BytesIO(data), as_attachment=True,
+                     download_name='用例库导入模板.xlsx',
+                     mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+
+@blueprint.route('/assets/export.xlsx')
+def asset_export():
+    keyword, product, module_id, demand = _asset_filters()
+    rows = _asset_rows(keyword, product, module_id, demand)
+    data = []
+    for c in rows:
+        data.append([
+            c.get('code') or '',
+            c.get('title') or '',
+            c.get('product_code') or '',
+            c.get('module_name') or '',
+            (c.get('demand_no_show') or '') + ((' · ' + c.get('demand_title')) if c.get('demand_title') else ''),
+            c.get('priority') or '',
+            c.get('case_type') or '',
+            c.get('test_env') or '',
+            c.get('design_method') or '',
+            c.get('precondition') or '',
+            c.get('steps') or '',
+            c.get('expected') or '',
+            c.get('maintainer') or '',
+            '启用' if (c.get('status') or 'active') == 'active' else '停用',
+        ])
+    out = qt_excel.build_sheet(qt_excel.LIBRARY_COLUMNS, data, '用例库')
+    return send_file(io.BytesIO(out), as_attachment=True,
+                     download_name='用例库_%s.xlsx' % datetime.now().strftime('%Y%m%d_%H%M'),
+                     mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+
+def _import_one(item, stats):
+    title = (item.get('title') or '').strip()
+    code = (item.get('code') or '').strip()
+    product = (item.get('product_code') or '').strip()
+    module_name = (item.get('module') or '').strip()
+    priority = (item.get('priority') or '').strip() or '中'
+    case_type = (item.get('case_type') or '').strip()
+    test_env = (item.get('test_env') or '').strip()
+    status_raw = (item.get('status') or '').strip()
+    status = None
+    if status_raw:
+        status = 'disabled' if status_raw in ('停用', 'disabled') else 'active'
+    row = None
+    if code:
+        row = D.one('SELECT * FROM %s WHERE campaign_id=0 AND deleted_at IS NULL AND code=? ORDER BY id LIMIT 1'
+                    % D.t('qt_cases'), (code,))
+    if not row and title:
+        mid = 0
+        if module_name:
+            mr = D.module_by_name(module_name)
+            mid = int(mr['id']) if mr else 0
+        candidates = D.library_cases(product_code=product, module_id=mid, keyword=title, include_disabled=True)
+        row = next((x for x in candidates if (x.get('title') or '').strip() == title), None)
+    if row and (int(row.get('requirement_id') or 0) > 0 or (row.get('demand_no') or '').strip()):
+        stats['skip'] += 1
+        stats['errors'].append('%s：需求用例只读，请到需求工单修改' % (code or title))
+        return
+    if row:
+        has_exec = D.one('SELECT id FROM %s WHERE case_id=? LIMIT 1' % D.t('qt_executions'), (int(row['id']),))
+        if has_exec:
+            stats['skip'] += 1
+            stats['errors'].append('%s：已有执行记录，导入跳过' % (code or title))
+            return
+    if row:
+        # 更新：空值不覆盖，[清空] 显式清空。
+        old = row
+        def keep(key, default=''):
+            v = (item.get(key) or '').strip()
+            if v == '[清空]':
+                return ''
+            return v or (old.get(key) or default)
+        module_id = int(old.get('module_id') or 0)
+        module = old.get('module') or ''
+        if module_name:
+            mr = D.module_by_name(module_name)
+            if not mr or (mr.get('status') or 'active') != 'active':
+                stats['skip'] += 1
+                stats['errors'].append('%s：模块「%s」未启用' % (code or title, module_name))
+                return
+            module_id, module = int(mr['id']), mr['name']
+        D.run('UPDATE %s SET title=?, priority=?, case_type=?, test_env=?, design_method=?, precondition=?, '
+              'steps=?, expected=?, product_code=?, module=?, module_id=?, maintainer=?, status=?, updated_at=? '
+              'WHERE id=?' % D.t('qt_cases'),
+              (keep('title'), keep('priority', '中'), keep('case_type'), keep('test_env'),
+               keep('design_method'), keep('precondition'), keep('steps'), keep('expected'),
+               keep('product_code'), module, module_id, keep('maintainer'),
+               (status or old.get('status') or 'active'), _now(), int(row['id'])))
+        D.refresh_case_hash(int(row['id']))
+        stats['update'] += 1
+        return
+    # 新增：必须完整。
+    if (item.get('demand_no') or '').strip():
+        stats['error'] += 1
+        stats['errors'].append('%s：关联需求只读，需求用例请到需求工单新增' % (title or code or '第 %d 行' % stats['row']))
+        return
+    missing = [label for key, label in (
+        ('title', '用例标题'), ('product_code', '产品'), ('module', '模块'), ('priority', '优先级'),
+        ('case_type', '用例类型'), ('test_env', '测试环境'), ('precondition', '前置条件'),
+        ('steps', '操作步骤'), ('expected', '预期结果')) if not (item.get(key) or '').strip()]
+    if missing:
+        stats['error'] += 1
+        stats['errors'].append('%s：缺少 %s' % (title or code or '第 %d 行' % stats['row'], '、'.join(missing)))
+        return
+    mr = D.module_by_name(module_name)
+    if not mr or (mr.get('status') or 'active') != 'active':
+        stats['error'] += 1
+        stats['errors'].append('%s：模块「%s」未启用，先到设置添加' % (title, module_name))
+        return
+    new_code = code or D.next_code('case')
+    cid = D.run('INSERT INTO %s(campaign_id, code, ref_code, title, priority, case_type, test_env, '
+                'precondition, steps, expected, design_method, case_kind, product_code, module, module_id, '
+                'maintainer, status, origin, design_status, created_at, updated_at) '
+                'VALUES (0,?,?,?,?,?,?,?,?,?,?,"library",?,?,?,?,?,"import","draft",?,?)' % D.t('qt_cases'),
+                (new_code, (item.get('ref_code') or '').strip(), title, priority, case_type, test_env,
+                 (item.get('precondition') or '').strip(), (item.get('steps') or '').strip(),
+                 (item.get('expected') or '').strip(), (item.get('design_method') or '').strip(),
+                 product, mr['name'], int(mr['id']), (item.get('maintainer') or '').strip() or D.my_name(),
+                 (status or 'active'), _now(), _now()))
+    D.refresh_case_hash(int(cid))
+    stats['create'] += 1
+
+
+@blueprint.route('/assets/import', methods=['POST'])
+def asset_import():
     if D.role() not in ('admin', 'user'):
-        flash('无权维护基础用例', 'error')
+        flash('无权导入用例', 'error')
         return redirect(url_for('dept_testing.assets'))
-    case_id = int(request.form.get('case_id') or 0)
-    cid, msg = test_assets.save_baseline(request.form, case_id, D.my_name())
-    if msg:
-        flash(msg, 'error')
-    else:
-        flash('基础用例已保存：%s' % cid, 'success')
+    f = request.files.get('file')
+    if not f or not f.filename:
+        flash('请选择 Excel 文件', 'error')
+        return redirect(url_for('dept_testing.assets'))
+    data = f.read()
+    if len(data) > 10 * 1024 * 1024:
+        flash('文件超过 10MB，请拆分后导入', 'error')
+        return redirect(url_for('dept_testing.assets'))
+    try:
+        items = qt_excel.parse_test_cases(data)
+    except Exception as exc:
+        flash('Excel 解析失败：%s' % exc, 'error')
+        return redirect(url_for('dept_testing.assets'))
+    stats = {'row': 0, 'create': 0, 'update': 0, 'skip': 0, 'error': 0, 'errors': []}
+    for item in items:
+        stats['row'] += 1
+        try:
+            _import_one(item, stats)
+        except Exception as exc:
+            stats['error'] += 1
+            stats['errors'].append('第 %d 行：%s' % (stats['row'] + 1, exc))
+    msg = '导入完成：新增 %d，更新 %d，跳过 %d，错误 %d' % (
+        stats['create'], stats['update'], stats['skip'], stats['error'])
+    flash(msg, 'success' if not stats['error'] else 'error')
+    if stats['errors']:
+        flash('；'.join(stats['errors'][:6]), 'error')
     return redirect(url_for('dept_testing.assets'))
 
 
-@blueprint.route('/assets/baseline/<int:case_id>/toggle', methods=['POST'])
+@blueprint.route('/assets/case/save', methods=['POST'])
+def asset_baseline_save():
+    if D.role() not in ('admin', 'user'):
+        flash('无权维护用例库', 'error')
+        return redirect(url_for('dept_testing.assets'))
+    case_id = int(request.form.get('case_id') or 0)
+    cid, msg = test_assets.save_library_case(request.form, case_id, D.my_name())
+    if msg:
+        flash(msg, 'error')
+    else:
+        flash('用例已保存：%s' % cid, 'success')
+    return redirect(url_for('dept_testing.assets'))
+
+
+@blueprint.route('/assets/case/<int:case_id>/toggle', methods=['POST'])
 def asset_baseline_toggle(case_id):
     if D.role() not in ('admin', 'user'):
         flash('无权操作', 'error')
         return redirect(url_for('dept_testing.assets'))
-    ok, msg = test_assets.toggle_baseline(case_id, D.my_name())
+    ok, msg = test_assets.toggle_library_case(case_id, D.my_name())
     flash(msg or '已切换启停状态', 'success' if ok else 'error')
     return redirect(url_for('dept_testing.assets'))
 
 
-@blueprint.route('/assets/suite/save', methods=['POST'])
-def asset_suite_save():
-    if D.role() not in ('admin', 'user'):
-        flash('无权维护套件', 'error')
-        return redirect(url_for('dept_testing.assets', tab='suites'))
-    sid, msg = test_assets.save_suite(request.form, int(request.form.get('suite_id') or 0), D.my_name())
-    if msg:
-        flash(msg, 'error')
-    else:
-        flash('基础回归套件已保存', 'success')
-    return redirect(url_for('dept_testing.assets', tab='suites'))
-
-
-@blueprint.route('/assets/suite/<int:sid>/add', methods=['POST'])
-def asset_suite_add(sid):
-    if D.role() not in ('admin', 'user'):
-        flash('无权操作', 'error')
-        return redirect(url_for('dept_testing.assets', tab='suites'))
-    ok, msg = test_assets.add_suite_case(sid, int(request.form.get('case_id') or 0))
-    flash(msg or '已加入套件', 'success' if ok else 'error')
-    return redirect(url_for('dept_testing.assets', tab='suites'))
-
-
-@blueprint.route('/assets/suite/<int:sid>/remove/<int:case_id>', methods=['POST'])
-def asset_suite_remove(sid, case_id):
-    test_assets.remove_suite_case(sid, case_id)
-    flash('已从套件移除', 'success')
-    return redirect(url_for('dept_testing.assets', tab='suites'))

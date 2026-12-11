@@ -2941,7 +2941,7 @@ def detail(order_id):
     edit_case_id = int(request.args.get('edit_case') or 0) if test_design_form_editable else 0
     edit_case = next((c for c in test_cases if int(c['id']) == edit_case_id), None)
     baseline_keyword = (request.args.get('baseline_q') or '').strip()
-    baseline_list = test_assets.Q.baseline_cases(keyword=baseline_keyword)
+    baseline_list = test_assets.Q.library_cases(keyword=baseline_keyword, include_disabled=False)
     can_review = _can_review(row)
     confirmer_raw = (row['confirmer'] or '').strip()
     effective_confirmer = confirmer_raw or (row['owner'] or '').strip()
@@ -2979,6 +2979,7 @@ def detail(order_id):
                            test_design_role_ok=_can_test_design_role(row),
                            test_cases=test_cases, test_summary=test_summary,
                            baseline_cases=baseline_list, baseline_keyword=baseline_keyword,
+                           case_modules=test_assets.Q.module_list(include_disabled=False),
                            edit_case=edit_case, edit_case_id=edit_case_id,
                            test_case_types=TEST_CASE_TYPES, test_envs=TEST_ENVS,
                            test_priorities=TEST_CASE_PRIORITIES,
@@ -3533,17 +3534,13 @@ def test_design_lock(order_id):
         flash('只有测试方案确认人/参与人，或已获管理员批准的修改窗口，才能锁定测试方案', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
     summary = test_assets.plan_summary(dict(row))
-    if summary['drift']:
-        flash('有基础用例内容已更新（%s），请先复核并重新锁定' % '、'.join(
-            r['case_code'] for r in summary['drift'][:3]), 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
     ok, msg = test_assets.lock_plan(dict(row), _my_name())
     if not ok:
         flash(msg, 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
-    locked = summary['custom_count'] + summary['ref_count']
+    locked = summary['custom_count']
     if not locked:
-        flash('锁定前至少需要 1 条定制用例或 1 条引用的基础用例', 'error')
+        flash('锁定前至少需要 1 条需求用例', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
     db = get_db()
     db.execute('UPDATE %s SET status=?, test_plan_locked_by=?, test_plan_locked_at=?, updated_at=? WHERE id=?'
@@ -3565,41 +3562,30 @@ def test_design_lock(order_id):
 
 @blueprint.route('/<int:order_id>/test-design/refs', methods=['POST'])
 def test_case_ref_add(order_id):
-    """引用一条基础用例：只建立关系与内容指纹，不复制内容。"""
+    """从公共用例库复制一条用例到当前需求；复制后可独立修改，不再维护引用关系。"""
     _ensure_tables()
     row = _get(order_id)
     if not _can_test_design_edit(row):
         flash('测试方案已固定或当前账号无权限；如需调整请先申请解除测试方案固定', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
     case_id = int(_form('case_id') or 0)
-    req_id = test_design.sync_demand_requirement(dict(row))
-    ok, msg = test_assets.Q.link_baseline(req_id, case_id, _my_name())
-    if ok:
-        _tl(order_id, '引用基础用例', '用例 #%s' % case_id)
-        flash('已引用基础用例，锁定方案时按当前内容记指纹', 'success')
-    else:
-        flash(msg, 'error')
-    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
-
-
-@blueprint.route('/<int:order_id>/test-design/refs/<int:case_id>/remove', methods=['POST'])
-def test_case_ref_remove(order_id, case_id):
-    _ensure_tables()
-    row = _get(order_id)
-    if not _can_test_design_edit(row):
-        flash('测试方案已固定或当前账号无权限；如需调整请先申请解除测试方案固定', 'error')
+    if not case_id:
+        flash('请选择要复制的公共用例', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
-    req = test_design.requirement_for(dict(row))
-    if req:
-        test_assets.Q.unlink_baseline(int(req['id']), case_id)
-        _tl(order_id, '移除基础用例引用', '用例 #%s' % case_id)
-    flash('已移除引用', 'success')
+    new_id, msg = test_design.copy_library_case(dict(row), case_id, _my_name())
+    if msg:
+        flash(msg, 'error')
+    else:
+        _tl(order_id, '从用例库复制用例', '公共用例 #%s → 需求用例 #%s' % (case_id, new_id))
+        flash('已从用例库复制为需求用例，可继续编辑', 'success')
     return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+
+
 
 
 @blueprint.route('/<int:order_id>/test-design/relock', methods=['POST'])
 def test_design_relock(order_id):
-    """基础用例内容变更后由测试方案确认人复核并重新锁定。"""
+    """兼容入口：测试方案解锁后重新锁定；v17.9 起不再有引用漂移概念。"""
     _ensure_tables()
     row = _get(order_id)
     if not _can_test_design_edit(row):
@@ -3615,7 +3601,7 @@ def test_design_relock(order_id):
                    % _t(L_ORDERS), ('方案已定', _my_name(), _now(), _now(), order_id))
         db.commit()
     _close_unlock_window(order_id, 'test_plan')
-    _tl(order_id, '复核并重新锁定测试方案', '基础用例内容已更新，按当前内容刷新引用指纹')
+    _tl(order_id, '复核并重新锁定测试方案', '按当前需求用例内容重新锁定')
     flash('测试方案已按当前用例内容重新锁定', 'success')
     return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
 

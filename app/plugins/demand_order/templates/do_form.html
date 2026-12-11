@@ -97,8 +97,10 @@
       </div>
       <div class="do-field">
         <label class="do-label">需求确认人 *</label>
-        <datalist id="userlist">{% for u in users %}<option value="{{ u.username }}">{{ u.display_name }}</option>{% endfor %}</datalist>
-        <input class="do-input" name="confirmer" list="userlist" required value="{{ data.get('confirmer', data.get('owner','')) }}" placeholder="谁来评审这条需求">
+        <select class="do-input" name="confirmer" data-searchable required>
+          <option value="">请选择需求确认人</option>
+          {% for u in users %}<option value="{{ u.username }}" {{ 'selected' if data.get('confirmer', data.get('owner',''))==u.username }}>{{ u.display_name or u.username }}（{{ u.username }}）</option>{% endfor %}
+        </select>
         <div class="do-muted" style="margin-top:4px">由他判断做/不做、方案等级；判断不了可转交其他确认人。</div>
       </div>
       <div class="do-field"></div>

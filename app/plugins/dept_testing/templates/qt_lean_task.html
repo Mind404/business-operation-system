@@ -424,7 +424,7 @@
             <tr><td class="qt-strong">被测文件</td><td>{% if bundle_primary %}{{ bundle_primary.file_name }}（{{ bundle_files|length }} 个文件，主包 SHA {{ (bundle_primary.sha256 or '未计算')[0:16] }}）{% elif bundle and bundle.external_link %}<a href="{{ bundle.external_link }}" target="_blank">{{ bundle.external_link }}</a>{% else %}未上传{% endif %}</td><td>{% if accept_gate.checks[2].ok %}<span class="qt-tag t-green">已备</span>{% else %}<span class="qt-tag t-red">缺失</span>{% endif %}</td></tr>
             <tr><td class="qt-strong">测试周期</td><td>{{ round.start_date or '未填开始' }} ~ {{ round.end_date or '未填结束' }}</td><td>{% if accept_gate.checks[3].ok %}<span class="qt-tag t-green">已填</span>{% else %}<span class="qt-tag t-red">缺失</span>{% endif %}</td></tr>
             <tr><td class="qt-strong">版本规划需求</td><td>{{ reqs|length }} 条{% if round and round.pure_regression %}（纯回归，允许 0 条）{% endif %}</td><td>{% if accept_gate.checks[4].ok %}<span class="qt-tag t-green">已带</span>{% else %}<span class="qt-tag t-red">缺失</span>{% endif %}</td></tr>
-            <tr><td class="qt-strong">测试用例</td><td><b>{{ stats.case_total }}</b> 条（其中基础回归 {{ base_cases|length }} 条） · <a href="?tab=scope{% if round %}&rid={{ round.id }}{% endif %}">去测试范围选择基础 / 新增 / 补充用例 →</a></td><td>{% if accept_gate.checks[5].ok %}<span class="qt-tag t-green">已备</span>{% else %}<span class="qt-tag t-red">缺失</span>{% endif %}</td></tr>
+            <tr><td class="qt-strong">测试用例</td><td><b>{{ stats.case_total }}</b> 条（其中未挂需求的公共用例 {{ base_cases|length }} 条） · <a href="?tab=scope{% if round %}&rid={{ round.id }}{% endif %}">去测试范围从用例库增补 / 新增 / 补充用例 →</a></td><td>{% if accept_gate.checks[5].ok %}<span class="qt-tag t-green">已备</span>{% else %}<span class="qt-tag t-red">缺失</span>{% endif %}</td></tr>
           </tbody>
         </table>
         {% if not accept_gate.ok %}
@@ -463,7 +463,7 @@
   <div class="qt-card">
     <div class="qt-card-hd"><h3>测试范围</h3><span class="qt-sub">自动带出 + 人工确认；需求只引用需求工单，不在部门测试里二次管理</span></div>
     <div class="qt-note">
-      <b>版本范围</b><span>版本 {{ version or '—' }}；需求 {{ reqs|length }} 条；测试点 {{ stats.points }} 个；用例 {{ stats.case_total }} 条；基础回归 {{ base_cases|length }} 条。</span>
+      <b>版本范围</b><span>版本 {{ version or '—' }}；需求 {{ reqs|length }} 条；测试点 {{ stats.points }} 个；用例 {{ stats.case_total }} 条；未挂需求的公共用例 {{ base_cases|length }} 条。</span>
     </div>
     <div class="qt-table-wrap" style="margin-top:12px">
       <table class="qt-table">
@@ -488,28 +488,21 @@
     </div>
 
     <div class="qt-scope-grid">
-      <form method="post" action="{{ url_for('dept_testing.scope_add_suite', cid=camp.id) }}" class="qt-field">
-        <input type="hidden" name="round_id" value="{{ round.id if round else 0 }}">
-        <label>带入基础回归套件</label>
-        <div class="qt-inline"><select class="qt-input" name="suite_id">{% if not suites %}<option value="0" disabled>暂无该产品的基础回归套件</option>{% endif %}{% for s in suites %}<option value="{{ s.id }}">{{ s.name }}（{{ s.case_count }} 条）</option>{% endfor %}</select>
-        <button class="qt-btn" {{ 'disabled' if not can_scope }}>带入</button></div>
-        <div class="qt-small qt-muted">{% if not suites %}当前产品没有基础回归套件，先到用例库建立并勾选套件。{% else %}带入后可逐条增删，不影响公共套件。{% endif %}</div>
-      </form>
       <form method="post" action="{{ url_for('dept_testing.scope_add_cases', cid=camp.id) }}" class="qt-field">
         <input type="hidden" name="round_id" value="{{ round.id if round else 0 }}">
-        <label>临时增补基础用例</label>
-        <div class="qt-inline"><select class="qt-input" name="case_ids" multiple size="4">{% for b in baseline[:80] %}<option value="{{ b.id }}">{{ b.code }} · {{ b.title }}</option>{% endfor %}</select>
+        <label>从用例库增补（未挂需求）</label>
+        <div class="qt-inline"><select class="qt-input" name="case_ids" multiple size="6" data-searchable>{% for b in baseline %}<option value="{{ b.id }}">{{ b.code }} · {{ b.title }} · {{ b.module_name or b.module or '未分模块' }}{% if b.demand_no_show %} · {{ b.demand_no_show }}{% endif %}</option>{% endfor %}</select>
         <button class="qt-btn" {{ 'disabled' if not can_scope }}>增补</button></div>
-        <div class="qt-small qt-muted">{% if not baseline %}公共用例库还没有基础用例，先到用例库新增。{% else %}只列公共基础用例，按住 Ctrl 可多选。{% endif %}</div>
+        <div class="qt-small qt-muted">{% if not baseline %}公共用例库还没有用例，先到用例库新增。{% else %}列出当前产品全部公共用例，支持输入编号/标题筛选，按住 Ctrl 可多选。{% endif %}</div>
       </form>
       <form method="post" action="{{ url_for('dept_testing.scope_add_custom', cid=camp.id) }}" class="qt-field">
         <input type="hidden" name="round_id" value="{{ round.id if round else 0 }}">
-        <label>新增定制用例（回写需求工单）</label>
+        <label>新增需求用例（回写需求工单）</label>
         <select class="qt-input" name="requirement_id">{% for x in reqs %}<option value="{{ x.req.id }}">{{ x.req.demand_no or x.req.code }} · {{ x.req.title }}</option>{% endfor %}</select>
         <input class="qt-input" name="title" placeholder="用例标题 *">
         <div class="qt-inline" style="display:grid;grid-template-columns:1fr 1fr">
           <select class="qt-input" name="priority"><option>高</option><option selected>中</option><option>低</option></select>
-          <select class="qt-input" name="case_type"><option selected>手动</option><option>自动</option></select>
+          <select class="qt-input" name="case_type"><option selected>手动</option><option>自动化</option><option>功能</option><option>异常</option><option>边界</option><option>性能</option></select>
         </div>
         <input class="qt-input" name="test_env" value="内场" placeholder="测试环境">
         <textarea class="qt-input" name="steps" rows="3" placeholder="操作步骤 *"></textarea>
@@ -521,7 +514,7 @@
   </div>
 
   <div class="qt-card">
-    <div class="qt-card-hd"><h3>基础回归用例</h3><span class="qt-sub">不挂需求，跨版本复用；可到用例库继续新增和编辑</span></div>
+    <div class="qt-card-hd"><h3>公共用例（未挂需求）</h3><span class="qt-sub">不挂需求，跨版本复用；有需求的用例已归到上方需求分组</span></div>
     <div class="qt-table-wrap">
       <table class="qt-table">
         <thead><tr><th>编号</th><th>标题</th><th>优先级</th><th>类型</th><th>模块</th><th>设计状态</th></tr></thead>
@@ -529,7 +522,7 @@
         {% for c in base_cases %}
           <tr><td class="qt-mono">{{ c.code }}</td><td>{{ c.title }}</td><td>{{ c.priority }}</td><td>{{ c.case_type or '—' }}</td><td>{{ c.module or '—' }}</td><td><span class="qt-tag t-gray">{{ c.design_status or 'draft' }}</span></td></tr>
         {% else %}
-          <tr><td colspan="6"><div class="qt-empty">本轮还没有基础回归用例。可从上方带入套件，或到用例库新增基础用例。</div></td></tr>
+          <tr><td colspan="6"><div class="qt-empty">本轮还没有未挂需求的公共用例。可从上方增补，或到用例库新增。</div></td></tr>
         {% endfor %}
         </tbody>
       </table>
@@ -542,7 +535,7 @@
     {% if round and round.status == '已完成' %}
       <div class="qt-note" style="border-color:#86efac;background:#f0fdf4"><b>测试已完成，执行结果只读</b><span>本轮用例已执行完毕，结果用于发布结论与追溯；如需复测请新建迭代或回退本轮。</span></div>
     {% elif confirm_status not in ('已接收', '已完成') %}
-      <div class="qt-reason"><b>还不能填写执行结果</b><span> 转测单当前「{{ confirm_status }}」。可以先准备测试范围（带入套件、增补基础用例），完成研发确认和测试接测后再执行。</span></div>
+      <div class="qt-reason"><b>还不能填写执行结果</b><span> 转测单当前「{{ confirm_status }}」。可以先准备测试范围（从用例库增补、补充需求用例），完成研发确认和测试接测后再执行。</span></div>
     {% elif not can_exec %}
       <div class="qt-reason"><b>当前账号不能执行</b><span> 只有任务负责人/创建人或测试管理员可以保存执行结果；可以查看范围和结果。</span></div>
     {% endif %}
@@ -563,7 +556,7 @@
           {% set e = exec_map.get(c.id) %}
           {% set atts = exec_atts.get(c.id, []) %}
           <tr class="qt-case-row">
-            <td><span class="qt-mono qt-strong">{{ c.code }}</span> · {{ c.title }}{% if c.case_kind == 'baseline_ref' %}<span class="qt-tag t-gray">基础引用</span>{% endif %}</td>
+            <td><span class="qt-mono qt-strong">{{ c.code }}</span> · {{ c.title }}</td>
             <td>{{ c.priority }}</td>
             <td class="qt-small" style="white-space:nowrap">{{ c.case_type or '—' }}{% if c.case_type and c.test_env %} · {% endif %}{{ c.test_env or '' }}</td>
             <td>
@@ -612,7 +605,7 @@
         {% endfor %}
         {% if base_cases %}
           <tr class="qt-req-row">
-            <td colspan="5"><span class="code">BASE</span><span class="title">基础回归</span><span class="meta">不挂需求，跨版本复用</span><span class="count">{{ base_cases|length }} 条用例</span></td>
+            <td colspan="5"><span class="code">PUBLIC</span><span class="title">公共用例（未挂需求）</span><span class="meta">跨版本复用</span><span class="count">{{ base_cases|length }} 条用例</span></td>
           </tr>
           {% for c in base_cases %}
           {% set e = exec_map.get(c.id) %}
@@ -666,7 +659,7 @@
           {% endfor %}
         {% endif %}
         {% if not reqs and not base_cases %}
-          <tr><td colspan="5"><div class="qt-empty">测试范围为空。先带入基础回归套件，或到需求工单锁定测试方案后重新转测。</div></td></tr>
+          <tr><td colspan="5"><div class="qt-empty">测试范围为空。先从用例库增补，或到需求工单锁定测试方案后重新转测。</div></td></tr>
         {% endif %}
         </tbody>
       </table>

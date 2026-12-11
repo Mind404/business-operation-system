@@ -134,13 +134,11 @@ def cases_for(order):
 
 
 def summary_for(order):
-    """返回版本规划/详情页需要的只读摘要。"""
+    """返回版本规划/详情页需要的只读摘要。v17.9 起不再有基础用例引用。"""
     ensure()
     req = requirement_for(order)
     cases = _case_rows(req['id'] if req else 0)
     locked = [c for c in cases if (c.get('design_status') or '') == 'locked']
-    refs = Q.req_links(req['id']) if req else []
-    drift = [r for r in refs if r.get('drift')]
     return {
         'requirement_id': int(req['id']) if req else 0,
         'dev_plan': (req.get('dev_plan') or '') if req else '',
@@ -150,12 +148,12 @@ def summary_for(order):
         'custom_count': len(cases),
         'custom_cases': cases,
         'locked_count': len(locked),
-        'locked': bool(cases or refs) and len(locked) == len(cases) and not drift,
+        'locked': bool(cases) and len(locked) == len(cases),
         'cases': cases,
-        'refs': refs,
-        'ref_count': len(refs),
-        'drift': drift,
-        'case_total': len(cases) + len(refs),
+        'refs': [],
+        'ref_count': 0,
+        'drift': [],
+        'case_total': len(cases),
     }
 
 
@@ -163,19 +161,53 @@ def _clean(form, key, limit=4000):
     return (form.get(key) or '').strip()[:limit]
 
 
+def _case_module(order, req, form):
+    """需求用例模块：只允许已由管理员启用的模块，不接受表单临时造模块。"""
+    product_code = (_order_value(order, 'product_code', '') or '').strip()
+    name = _clean(form, 'module', 80)
+    if name:
+        m = Q.module_by_name(name, product_code) or Q.module_by_name(name)
+        if not m:
+            raise ValueError('模块「%s」不存在，请先在设置页由测试管理员添加' % name)
+        if (m.get('status') or 'active') != 'active':
+            raise ValueError('模块「%s」已停用，请选择其他模块或联系管理员' % name)
+        return int(m['id']), m['name']
+    name = (req.get('module') or '').strip() if req else ''
+    if not name:
+        name = '未分模块'
+    m = Q.module_by_name(name, product_code) or Q.module_by_name(name)
+    if not m or (m.get('status') or 'active') != 'active':
+        m = Q.module_by_name('未分模块', product_code) or Q.module_by_name('未分模块')
+    if not m:
+        mid = Q.ensure_module('未分模块', actor='system', approved_by='migration')
+        return mid, Q.module_by_id(mid)['name']
+    return int(m['id']), m['name']
+
+
 def save_case(order, form, actor='', case_id=0):
-    """新增或更新一条用例；只允许在测试方案未锁定时调用（调用方校验状态）。"""
+    """新增或更新一条需求用例；只允许在测试方案未锁定时调用（调用方校验状态）。"""
     ensure()
     req_id = sync_demand_requirement(order)
+    req = Q.one('SELECT * FROM %s WHERE id=?' % Q.t('qt_requirements'), (req_id,))
     title = _clean(form, 'title', 300)
     if not title:
         raise ValueError('用例标题必填')
+    priority = _clean(form, 'priority', 20) or '中'
+    case_type = _clean(form, 'case_type', 40)
+    test_env = _clean(form, 'test_env', 80)
+    if not case_type:
+        raise ValueError('用例类型必填')
+    if not test_env:
+        raise ValueError('测试环境必填')
+    module_id, module_name = _case_module(order, req, form)
+    product_code = (_order_value(order, 'product_code', '') or '').strip()
+    maintainer = (_order_value(order, 'test_plan_owner', '') or actor or '').strip()
     fields = (
         title,
         _clean(form, 'design_method', 300),
-        _clean(form, 'priority', 20) or '中',
-        _clean(form, 'case_type', 40),
-        _clean(form, 'test_env', 80),
+        priority,
+        case_type,
+        test_env,
         _clean(form, 'precondition', 4000),
         _clean(form, 'steps', 8000),
         _clean(form, 'expected', 4000),
@@ -190,19 +222,60 @@ def save_case(order, form, actor='', case_id=0):
         if (row.get('design_status') or '') == 'locked':
             raise ValueError('测试方案已锁定，不能修改用例')
         Q.run('UPDATE %s SET title=?, design_method=?, priority=?, case_type=?, test_env=?, precondition=?, '
-              'steps=?, expected=?, demand_no=?, demand_id=?, updated_at=? WHERE id=?'
-              % Q.t('qt_cases'), fields + (demand_no, order_id, now(), int(case_id)))
+              'steps=?, expected=?, demand_no=?, demand_id=?, product_code=?, module=?, module_id=?, '
+              'maintainer=COALESCE(NULLIF(maintainer,""),?), updated_at=? WHERE id=?'
+              % Q.t('qt_cases'), fields + (demand_no, order_id, product_code, module_name, module_id,
+                                            maintainer, now(), int(case_id)))
         Q.refresh_case_hash(int(case_id))
         return int(case_id)
     code = Q.next_code('case')
     new_id = int(Q.run('INSERT INTO %s(campaign_id, code, ref_code, title, requirement_id, point_id, priority, '
                        'case_type, test_env, precondition, steps, expected, design_method, design_status, '
-                       'case_kind, demand_no, demand_id, review_status, created_at, updated_at) '
-                       'VALUES (0,?,?,?,?,0,?,?,?,?,?,?,?,?,"requirement",?,?,"draft",?,?)' % Q.t('qt_cases'),
-                       (code, demand_no, title, req_id, fields[2], fields[3], fields[4], fields[5],
-                        fields[6], fields[7], fields[1], 'draft', demand_no, order_id, now(), now())))
+                       'case_kind, demand_no, demand_id, review_status, product_code, module, module_id, '
+                       'maintainer, status, origin, created_at, updated_at) '
+                       'VALUES (0,?,?,?,?,0,?,?,?,?,?,?,?,?,"requirement",?,?,"draft",?,?,?,?,"active","design",?,?)'
+                       % Q.t('qt_cases'),
+                       (code, demand_no, title, req_id, priority, case_type, test_env, fields[5],
+                        fields[6], fields[7], fields[1], 'draft', demand_no, order_id, product_code,
+                        module_name, module_id, maintainer, now(), now())))
     Q.refresh_case_hash(new_id)
     return new_id
+
+
+def copy_library_case(order, case_id, actor=''):
+    """把公共库一条用例复制成当前需求的用例；不建立引用，复制后可独立改。"""
+    ensure()
+    src = Q.one('SELECT * FROM %s WHERE id=? AND campaign_id=0 AND deleted_at IS NULL'
+                % Q.t('qt_cases'), (int(case_id),))
+    if not src:
+        return 0, '公共库用例不存在'
+    req_id = sync_demand_requirement(order)
+    title = (src.get('title') or '').strip()
+    exists = Q.one('SELECT id FROM %s WHERE campaign_id=0 AND requirement_id=? AND title=? AND deleted_at IS NULL'
+                   % Q.t('qt_cases'), (req_id, title))
+    if exists:
+        return 0, '当前需求下已有同名用例「%s」，请在原用例上修改' % title
+    module_name = (src.get('module') or '').strip() or '未分模块'
+    module_id = int(src.get('module_id') or 0) or Q.ensure_module(module_name, actor='system')
+    module_name = Q.module_by_id(module_id)['name']
+    demand_no = (_order_value(order, 'no', '') or '').strip()
+    order_id = int(_order_value(order, 'id', 0) or 0)
+    product_code = ((_order_value(order, 'product_code', '') or '').strip()
+                    or (src.get('product_code') or ''))
+    maintainer = ((_order_value(order, 'test_plan_owner', '') or actor or '').strip()
+                  or (src.get('maintainer') or ''))
+    new_id = int(Q.run(
+        'INSERT INTO %s(campaign_id, code, ref_code, title, requirement_id, point_id, priority, case_type, '
+        'test_env, precondition, steps, expected, design_method, design_status, case_kind, origin, demand_no, '
+        'demand_id, review_status, product_code, module, module_id, maintainer, status, created_at, updated_at) '
+        'VALUES (0,?,?,?,?,0,?,?,?,?,?,?,?,"draft","requirement","copy_library",?,?,"draft",?,?,?,?,"active",?,?)'
+        % Q.t('qt_cases'),
+        (Q.next_code('case'), src.get('code') or '', title, req_id, src.get('priority') or '中',
+         src.get('case_type') or '手动', src.get('test_env') or '内场', src.get('precondition') or '',
+         src.get('steps') or '', src.get('expected') or '', src.get('design_method') or '',
+         demand_no, order_id, product_code, module_name, module_id, maintainer, now(), now())))
+    Q.refresh_case_hash(new_id)
+    return new_id, ''
 
 
 def delete_case(order, case_id):
@@ -272,38 +345,17 @@ def copy_to_campaign(order, campaign_id, requirement_id, actor=''):
         point_id = point_map.get(int(c.get('point_id') or 0), 0)
         Q.run('INSERT INTO %s(campaign_id, code, ref_code, title, requirement_id, point_id, priority, '
               'case_type, test_env, precondition, steps, expected, design_method, design_status, '
-              'demand_no, demand_id, review_status, created_at, updated_at) '
-              'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,"locked",?,?,"draft",?,?)' % Q.t('qt_cases'),
+              'demand_no, demand_id, review_status, product_code, module, module_id, maintainer, status, '
+              'origin, origin_case_id, content_hash, created_at, updated_at) '
+              'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,"locked",?,?,"draft",?,?,?,?,"active","copy",?,?,?,?)'
+              % Q.t('qt_cases'),
               (campaign_id, Q.next_code('case'), c.get('code') or '', c.get('title') or '',
                requirement_id, point_id, c.get('priority') or '中', c.get('case_type') or '',
                c.get('test_env') or '', c.get('precondition') or '', c.get('steps') or '',
                c.get('expected') or '', c.get('design_method') or '',
                c.get('demand_no') or (_order_value(order, 'no', '') or ''),
-               int(_order_value(order, 'id', 0) or 0), now(), now()))
-        copied += 1
-    # 引用的基础用例也复制进任务：内容按引用时点，case_kind 标 baseline_ref，便于执行与追溯。
-    for link in Q.req_links(int(shared['id'])):
-        src = Q.case_by_id(int(link['case_id']))
-        if not src:
-            continue
-        old = Q.one('SELECT id FROM %s WHERE campaign_id=? AND requirement_id=? AND deleted_at IS NULL '
-                    'AND origin_case_id=? ORDER BY id LIMIT 1' % Q.t('qt_cases'),
-                    (campaign_id, requirement_id, int(link['case_id'])))
-        if old:
-            continue
-        Q.run('INSERT INTO %s(campaign_id, code, ref_code, title, requirement_id, point_id, priority, '
-              'case_type, test_env, precondition, steps, expected, design_method, design_status, '
-              'demand_no, demand_id, review_status, case_kind, origin_case_id, content_hash, product_code, '
-              'module, created_at, updated_at) '
-              'VALUES (?,?,?,?,?,0,?,?,?,?,?,?,?,"locked",?,?,"draft","baseline_ref",?,?,?,?,?,?)'
-              % Q.t('qt_cases'),
-              (campaign_id, Q.next_code('case'), src.get('code') or '', src.get('title') or '',
-               requirement_id, src.get('priority') or '中', src.get('case_type') or '',
-               src.get('test_env') or '', src.get('precondition') or '', src.get('steps') or '',
-               src.get('expected') or '', src.get('design_method') or '',
-               src.get('demand_no') or (_order_value(order, 'no', '') or ''),
-               int(_order_value(order, 'id', 0) or 0),
-               int(link['case_id']), src.get('content_hash') or Q.case_hash(src),
-               src.get('product_code') or '', src.get('module') or '', now(), now()))
+               int(_order_value(order, 'id', 0) or 0), c.get('product_code') or '',
+               c.get('module') or '', int(c.get('module_id') or 0), c.get('maintainer') or '',
+               int(c.get('id') or 0), c.get('content_hash') or Q.case_hash(c), now(), now()))
         copied += 1
     return {'points': len(point_map), 'cases': copied}

@@ -1,18 +1,19 @@
 # -*- coding: utf-8 -*-
-"""测试资产服务（v17.8.9.0）：基础用例、回归套件、需求引用与测试方案锁定。
+"""测试资产服务（v17.9.0.0）：统一公共用例库。
 
 口径
 ----
-- 基础用例：campaign_id=0、case_kind=baseline，跨版本复用，可按产品/模块维护。
-- 需求定制用例：campaign_id=0、case_kind=requirement，挂在公共需求下（沿用 v17.8.8.0）。
-- 需求可以引用基础用例；引用只记关系与内容指纹，不复制内容。
-- 转测时基础用例按引用复制进任务（case_kind=baseline_ref），执行与快照仍走原口径。
+- 用例只有一种实体：campaign_id=0 的公共用例。
+- 需求工单测试方案写入的用例自动挂 requirement_id；手工新增/导入的用例不挂需求。
+- 不再有基础用例、基础回归套件、引用基础用例和内容漂移。
+- 模块是字典字段；需求用例与手工用例共用一套校验与导入导出。
 """
 from datetime import datetime
 
 from plugins.dept_testing import qt_db as Q
 
-BASELINE_REQUIRED = ('title', 'precondition', 'steps', 'expected')
+LIBRARY_REQUIRED = ('title', 'product_code', 'priority', 'case_type', 'test_env')
+LOCK_REQUIRED = ('title', 'priority', 'case_type', 'test_env', 'steps', 'expected')
 
 
 def now():
@@ -32,25 +33,57 @@ def _req(order):
     return test_design.requirement_for(order)
 
 
-# ---------------- 基础用例 ----------------
-def save_baseline(form, case_id=0, actor=''):
-    title = _v(form, 'title')
+# ---------------- 公共用例库 ----------------
+def _module_for_form(form, actor=''):
+    mid = 0
+    try:
+        mid = int(form.get('module_id') or 0)
+    except (TypeError, ValueError):
+        mid = 0
+    if mid:
+        row = Q.module_by_id(mid)
+        if row and (row.get('status') or 'active') == 'active':
+            return int(row['id']), row.get('name') or '', ''
+        return 0, '', '模块不存在或已停用，请到设置里选择'
+    name = _v(form, 'module') or _v(form, 'module_name')
+    if not name:
+        return 0, '', '模块必填'
+    row = Q.module_by_name(name)
+    if row and (row.get('status') or 'active') == 'active':
+        return int(row['id']), row.get('name') or name, ''
+    return 0, name, '模块未启用，请先到设置里由管理员添加'
+
+
+def save_library_case(form, case_id=0, actor=''):
+    """新增/编辑公共用例。需求用例只能在需求工单维护。"""
+    title = _v(form, 'title')[:300]
     if not title:
         return 0, '用例标题必填'
-    for key, label in (('precondition', '前置条件'), ('steps', '步骤'), ('expected', '预期结果')):
-        if not _v(form, key):
-            return 0, '%s必填' % label
+    product_code = _v(form, 'product_code')[:80]
+    if not product_code:
+        return 0, '产品必填'
+    priority = _v(form, 'priority', '中') or '中'
+    case_type = _v(form, 'case_type')
+    test_env = _v(form, 'test_env')
+    if not case_type:
+        return 0, '用例类型必填'
+    if not test_env:
+        return 0, '测试环境必填'
+    module_id, module_name, msg = _module_for_form(form, actor)
+    if msg:
+        return 0, msg
     payload = {
         'title': title,
-        'priority': _v(form, 'priority', '中') or '中',
-        'case_type': _v(form, 'case_type', '手动') or '手动',
-        'test_env': _v(form, 'test_env', '内场') or '内场',
+        'priority': priority,
+        'case_type': case_type,
+        'test_env': test_env,
         'precondition': _v(form, 'precondition'),
         'steps': _v(form, 'steps'),
         'expected': _v(form, 'expected'),
         'design_method': _v(form, 'design_method'),
-        'product_code': _v(form, 'product_code'),
-        'module': _v(form, 'module'),
+        'product_code': product_code,
+        'module': module_name,
+        'module_id': module_id,
         'maintainer': _v(form, 'maintainer') or actor,
         'status': _v(form, 'status', 'active') or 'active',
     }
@@ -59,37 +92,46 @@ def save_baseline(form, case_id=0, actor=''):
         row = Q.case_by_id(cid)
         if not row:
             return 0, '用例不存在'
-        if (row.get('case_kind') or '') != 'baseline':
-            return 0, '只能编辑基础用例'
+        if int(row.get('requirement_id') or 0) > 0 or (row.get('demand_no') or '').strip():
+            return 0, '这条用例关联了需求，请到需求工单测试方案里编辑'
         Q.run('UPDATE %s SET title=?, priority=?, case_type=?, test_env=?, precondition=?, steps=?, '
-              'expected=?, design_method=?, product_code=?, module=?, maintainer=?, status=?, updated_at=? '
-              'WHERE id=? AND campaign_id=0' % Q.t('qt_cases'),
+              'expected=?, design_method=?, product_code=?, module=?, module_id=?, maintainer=?, status=?, '
+              'updated_at=? WHERE id=? AND campaign_id=0' % Q.t('qt_cases'),
               (payload['title'], payload['priority'], payload['case_type'], payload['test_env'],
                payload['precondition'], payload['steps'], payload['expected'], payload['design_method'],
-               payload['product_code'], payload['module'], payload['maintainer'], payload['status'],
-               now(), cid))
+               payload['product_code'], payload['module'], payload['module_id'], payload['maintainer'],
+               payload['status'], now(), cid))
     else:
-        code = _v(form, 'code') or Q.next_code('baseline')
+        code = _v(form, 'code') or Q.next_code('case')
         cid = Q.run('INSERT INTO %s(campaign_id, code, title, priority, case_type, test_env, precondition, '
-                    'steps, expected, design_method, case_kind, product_code, module, maintainer, status, '
-                    'origin, design_status, created_at, updated_at) '
-                    'VALUES (0,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % Q.t('qt_cases'),
+                    'steps, expected, design_method, case_kind, product_code, module, module_id, maintainer, '
+                    'status, origin, design_status, created_at, updated_at) '
+                    'VALUES (0,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % Q.t('qt_cases'),
                     (code, payload['title'], payload['priority'], payload['case_type'], payload['test_env'],
                      payload['precondition'], payload['steps'], payload['expected'], payload['design_method'],
-                     'baseline', payload['product_code'], payload['module'], payload['maintainer'],
-                     payload['status'], 'design', 'locked', now(), now()))
+                     'library', payload['product_code'], payload['module'], payload['module_id'],
+                     payload['maintainer'], payload['status'], 'library', 'draft', now(), now()))
     h = Q.refresh_case_hash(cid)
     return cid, '' if h else '内容指纹生成失败'
 
 
-def toggle_baseline(case_id, actor=''):
+def save_baseline(form, case_id=0, actor=''):
+    """兼容旧路由名；统一走公共用例保存。"""
+    return save_library_case(form, case_id, actor)
+
+
+def toggle_library_case(case_id, actor=''):
     row = Q.case_by_id(case_id)
-    if not row or (row.get('case_kind') or '') != 'baseline':
-        return False, '基础用例不存在'
+    if not row or int(row.get('requirement_id') or 0) > 0 or (row.get('demand_no') or '').strip():
+        return False, '需求用例请在需求工单维护'
     status = 'disabled' if (row.get('status') or 'active') == 'active' else 'active'
     Q.run('UPDATE %s SET status=?, maintainer=COALESCE(NULLIF(maintainer,""),?), updated_at=? WHERE id=?'
           % Q.t('qt_cases'), (status, actor, now(), case_id))
     return True, ''
+
+
+def toggle_baseline(case_id, actor=''):
+    return toggle_library_case(case_id, actor)
 
 
 # ---------------- 回归套件 ----------------
@@ -138,14 +180,12 @@ def remove_suite_case(suite_id, case_id):
 
 # ---------------- 需求测试方案 ----------------
 def plan_summary(order):
-    """需求工单 / 版本页共用：定制用例 + 引用基础用例 + 锁定状态。"""
+    """需求工单 / 版本页共用：需求用例与锁定状态；v17.9 起没有引用。"""
     import test_design
     req = _req(order)
     custom = test_design.cases_for(order) if req else []
-    refs = Q.req_links(req['id']) if req else []
     locked_custom = [c for c in custom if (c.get('design_status') or '') == 'locked']
-    drift = [r for r in refs if r.get('drift')]
-    complete = bool(custom or refs) and len(locked_custom) == len(custom) and not drift
+    complete = bool(custom) and len(locked_custom) == len(custom)
     return {
         'requirement_id': int(req['id']) if req else 0,
         'dev_plan': (req.get('dev_plan') or '') if req else '',
@@ -153,45 +193,38 @@ def plan_summary(order):
         'custom_cases': custom,
         'custom_count': len(custom),
         'locked_count': len(locked_custom),
-        'refs': refs,
-        'ref_count': len(refs),
-        'drift': drift,
+        'refs': [],
+        'ref_count': 0,
+        'drift': [],
         'locked': complete,
     }
 
 
 def lock_plan(order, actor=''):
-    """锁定测试方案：定制用例逐条完整，引用基础用例无内容漂移。"""
+    """锁定测试方案：需求用例逐条完整。前置条件允许为空。"""
     s = plan_summary(order)
-    if not s['custom_cases'] and not s['refs']:
-        return False, '至少要有一条测试用例或引用的基础用例'
-    if s['ref_count'] and s['drift']:
-        return False, '有基础用例内容已更新（%s），请先复核再锁定' % '、'.join(r['case_code'] for r in s['drift'][:3])
+    if not s['custom_cases']:
+        return False, '至少要有一条测试用例'
     for c in s['custom_cases']:
-        if not all((c.get(k) or '').strip() for k in ('title', 'steps', 'expected')):
-            return False, '用例「%s」缺少标题/步骤/预期，不能锁定' % (c.get('code') or c.get('title') or '')
+        if not all((c.get(k) or '').strip() for k in LOCK_REQUIRED):
+            return False, '用例「%s」缺少标题/优先级/类型/环境/步骤/预期，不能锁定' % (
+                c.get('code') or c.get('title') or '')
+        if not int(c.get('module_id') or 0):
+            return False, '用例「%s」缺少模块，不能锁定' % (c.get('code') or c.get('title') or '')
     import test_design
     test_design.lock_cases(order)
-    if s['requirement_id']:
-        Q.relock_links(s['requirement_id'], [r['case_id'] for r in s['refs']], actor)
     return True, ''
 
 
 def relock_plan(order, actor=''):
-    """基础用例内容变更后的复核锁定：先按当前内容刷新引用指纹，再走锁定校验。"""
-    s = plan_summary(order)
-    if s['requirement_id'] and s['refs']:
-        Q.relock_links(s['requirement_id'], [r['case_id'] for r in s['refs']], actor)
     return lock_plan(order, actor)
 
 
-def ensure_round_scope(rid, suite_ids=None, add_case_ids=None):
-    """转测时把套件与显式增补的基础用例挂进轮次范围。"""
-    for sid in suite_ids or []:
-        Q.add_suite_to_round(rid, sid)
+def ensure_round_scope(rid, add_case_ids=None):
+    """转测时把显式增补的公共用例挂进轮次范围。"""
     for cid in add_case_ids or []:
         row = Q.case_by_id(cid)
-        if row and (row.get('case_kind') or '') == 'baseline':
+        if row and int(row.get('campaign_id') or 0) == 0:
             Q.run('INSERT OR IGNORE INTO %s(round_id, case_id, created_at) VALUES (?,?,?)'
                   % Q.t('qt_iter_cases'), (rid, cid, now()))
 
@@ -231,27 +264,32 @@ def save_supplement(campaign_id, requirement_id, form, actor='', round_id=0):
                            req.get('dev_plan') or '', req.get('change_scope') or '',
                            payload['demand_no'], payload['demand_id'], now(), now()))
         shared = Q.one('SELECT * FROM %s WHERE id=?' % Q.t('qt_requirements'), (shared_id,))
+    module_name = (req.get('module') or '').strip() or '未分模块'
+    module_id = Q.ensure_module(module_name, actor=actor or 'system')
     code = Q.next_code('case')
     shared_case = Q.run('INSERT INTO %s(campaign_id, code, title, requirement_id, point_id, priority, case_type, '
                         'test_env, precondition, steps, expected, design_method, design_status, case_kind, origin, '
-                        'demand_no, demand_id, review_status, product_code, module, created_at, updated_at) '
-                        'VALUES (0,?,?,?,0,?,?,?,?,?,?,?,"locked","requirement","test_supplement",?,?,"draft",?,?,?,?)'
+                        'demand_no, demand_id, review_status, product_code, module, module_id, maintainer, '
+                        'created_at, updated_at) '
+                        'VALUES (0,?,?,?,0,?,?,?,?,?,?,?,"locked","requirement","test_supplement",?,?,"draft",?,?,?,?,?,?)'
                         % Q.t('qt_cases'),
                         (code, title, int(shared['id']), payload['priority'], payload['case_type'],
                          payload['test_env'], payload['precondition'], payload['steps'], payload['expected'],
                          payload['design_method'], payload['demand_no'], payload['demand_id'],
-                         (camp.get('product_code') or ''), (req.get('module') or ''), now(), now()))
+                         (camp.get('product_code') or ''), module_name, module_id,
+                         actor or req.get('tester') or '', now(), now()))
     Q.refresh_case_hash(shared_case)
     task_case = Q.run('INSERT INTO %s(campaign_id, code, ref_code, title, requirement_id, point_id, priority, '
                       'case_type, test_env, precondition, steps, expected, design_method, design_status, case_kind, '
-                      'origin, demand_no, demand_id, review_status, product_code, module, created_at, updated_at) '
-                      'VALUES (?,?,?,?,?,0,?,?,?,?,?,?,?,"locked","requirement","test_supplement",?,?,"draft",?,?,?,?)'
+                      'origin, demand_no, demand_id, review_status, product_code, module, module_id, maintainer, '
+                      'created_at, updated_at) '
+                      'VALUES (?,?,?,?,?,0,?,?,?,?,?,?,?,"locked","requirement","test_supplement",?,?,"draft",?,?,?,?,?,?)'
                       % Q.t('qt_cases'),
                       (int(campaign_id), Q.next_code('case'), code, title, int(requirement_id),
                        payload['priority'], payload['case_type'], payload['test_env'], payload['precondition'],
                        payload['steps'], payload['expected'], payload['design_method'], payload['demand_no'],
-                       payload['demand_id'], (camp.get('product_code') or ''), (req.get('module') or ''),
-                       now(), now()))
+                       payload['demand_id'], (camp.get('product_code') or ''), module_name, module_id,
+                       actor or req.get('tester') or '', now(), now()))
     Q.refresh_case_hash(task_case)
     target_round = int(round_id or 0)
     if target_round and Q.one('SELECT 1 FROM %s WHERE id=? AND campaign_id=?' % Q.t('qt_rounds'),

@@ -19,7 +19,7 @@ EXCLUDE_DIRS = {'__pycache__', 'backups', '.git', 'release_archive',
                 'dept_testing_uploads', 'quality_testing_uploads'}
 ZIP_EXCLUDE_DIRS = {'__pycache__', 'backups', '.git', 'release_archive'}
 EXCLUDE_NAMES = {'secret.key', 'https_启动日志.txt', 'business.db',
-                 'dept_testing_migration_v22.json'}
+                 'dept_testing_migration_v22.json', 'open_api_key.txt'}
 EXCLUDE_SUFFIX = ('.pyc', '.db-wal', '.db-shm', '.log')
 
 
@@ -29,6 +29,8 @@ def ignore_app(_dir, names):
         if n in EXCLUDE_DIRS or n in EXCLUDE_NAMES:
             skip.add(n)
         elif n.startswith('_orphan_backup_'):
+            skip.add(n)
+        elif n.startswith('quality_testing_convert_report_') and n.endswith('.json'):
             skip.add(n)
         elif n.endswith('.db') or n.endswith(EXCLUDE_SUFFIX) or n.startswith('version_plan-') and n.endswith('.zip'):
             skip.add(n)
@@ -149,9 +151,6 @@ def remove_plugins(app_dir, plugin_ids):
 
 
 def readme(version, demo, excluded=()):
-    classic_line = ('6. 纯净包已移除部门测试经典版参考插件 quality_testing_classic。'
-                    if 'quality_testing_classic' in excluded else
-                    '6. 经典版 quality_testing_classic 编号、入口和数据保持不变。')
     lines = [
         '业务高效运转系统 v%s' % version,
         '=' * 56,
@@ -162,17 +161,22 @@ def readme(version, demo, excluded=()):
         '',
         '【本版变化 v%s】' % version,
         '',
-        '1. 新增全局页面状态保持：筛选、查询、分页等整页刷新后自动回到原滚动位置，不再“点一下跳回顶部”。',
-        '2. 从需求详情点“返回”时保留原列表的筛选条件、分页和滚动位置；上一页与返回目标同路径时优先回到上一页完整地址。',
-        '3. 需求工单 return_to 放行需求列表、需求总览、WBS、部门测试等站内业务页，同时继续拦截外部跳转和路径穿越。',
-        '4. WBS 项目/版本交付页的需求单号补上下文，返回时可回到原项目页；插件顶栏“返回平台”优先回到进入插件前的页面。',
-        '5. 全局稳定滚动条槽位，左侧导航切换改为瞬时定位，减少弹层和换页时的横向/纵向抖动。',
-        '6. 安装包内保留 V13 数据转换器，见 scripts\\V13数据转换说明.txt。',
-        '7. 平台版本升至 v%s。' % version,
+        '1. 用例库收成一个实体：不再区分基础用例/需求定制用例/外部用例，取消基础回归套件和引用基础用例。',
+        '2. 关联需求改为可选字段：需求工单测试方案新增的用例自动归集公共库；公共库只读展示、可跳转，不反向造需求用例。',
+        '3. 模块成为唯一分类维度：设置页可新增、改名、改适用产品、排序、启停；仅测试管理员可维护。',
+        '4. 用例库增加模板下载、导出、导入；导入按编号优先、无编号按标题+产品+模块匹配，输出新增/更新/跳过/错误。',
+        '5. 需求工单可从公共库搜索并“复制为需求用例”；复制后独立编辑，不再维护引用/漂移。',
+        '6. 任务测试范围可从公共库增补未挂需求的用例；有需求时自动写入任务范围。',
+        '7. 长候选下拉统一支持输入过滤：模块、测试负责人、需求确认人、复制选择器等不再靠滚轮翻找。',
+        '8. 首次启动自动迁移旧用例数据，迁移前有备份；旧表旧列保留一版，可回滚。',
+        '9. 安装包内保留 V13 数据转换器，见 scripts\\V13数据转换说明.txt。',
+        '10. 平台版本升至 v%s。' % version,
         '',
         '【数据】%s' % ('含脱敏演示数据，可直接登录体验。' if demo else
                           '首次启动自动创建空库，不携带任何演示账号或业务数据。'),
         '【备份】定期复制 app 下的 business.db 与 data 目录。',
+        '',
+        '【升级提醒】首次启动会自动迁移用例库，请先备份 app/data/dept_testing.db；迁移只跑一次。',
         '',
     ]
     return '\n'.join(lines)

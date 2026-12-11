@@ -62,7 +62,7 @@
             <div class="qt-small qt-muted" style="align-self:end;padding-bottom:8px">首轮测试周期；接测前会核对，后续迭代可单独改。</div>
           </div>
           {% if preview and preview.snap and preview.snap.regression_only %}
-          <div class="qt-new-alert" style="margin-top:10px">纯回归版本：本版允许 0 条需求（{{ preview.snap.regression_reason or '未填写原因' }}），接测时必须带入基础回归用例。</div>
+          <div class="qt-new-alert" style="margin-top:10px">纯回归版本：本版允许 0 条需求（{{ preview.snap.regression_reason or '未填写原因' }}），接测时必须从公共用例库带入回归用例。</div>
           {% endif %}
           <div class="qt-field" style="margin-top:10px"><label>任务说明</label><input class="qt-input" name="description" value="{{ description_value }}" data-auto-value="{{ description_value }}" placeholder="选填：范围、客户、注意事项"></div>
           <div style="margin-top:10px">
@@ -84,13 +84,13 @@
 
         <div class="qt-new-sec">
           <h3><span class="no">3</span>测试范围</h3>
-          <p class="sub">自动带出，人工确认。需求与实现方案来自需求工单，基础回归用例来自公共用例库。</p>
+          <p class="sub">自动带出，人工确认。需求与实现方案来自需求工单，公共用例来自统一用例库。</p>
           {% if preview %}
           <div class="qt-new-kpis">
             <div class="box"><b>{{ preview.demands|length }}</b><span>需求</span></div>
             <div class="box"><b>{{ preview.snap.get('wbs', {}).get('done', 0) }}/{{ preview.snap.get('wbs', {}).get('total', 0) }}</b><span>WBS 完成</span></div>
-            <div class="box"><b>{{ preview.case_count }}</b><span>需求定制用例</span></div>
-            <div class="box"><b>{{ preview.base_count }}</b><span>基础回归用例</span></div>
+            <div class="box"><b>{{ preview.case_count }}</b><span>需求用例</span></div>
+            <div class="box"><b>{{ preview.base_count }}</b><span>公共用例</span></div>
           </div>
           {% if preview.existing %}
           <div class="qt-new-alert" style="margin-top:12px"><b>该版本已有测试任务：{{ preview.existing.name }}</b><br>不要重复创建；直接进入已有任务，或在任务内新建补测迭代。
@@ -118,9 +118,9 @@
               </tbody>
             </table>
           </div>
-          <div class="qt-note" style="margin-top:12px"><b>基础回归</b><span>公共用例库当前有 {{ preview.base_count }} 条基础用例。创建后可在任务页“测试范围”带入套件或临时增补，基础用例本身可编辑。</span></div>
+          <div class="qt-note" style="margin-top:12px"><b>公共用例</b><span>统一用例库当前有 {{ preview.base_count }} 条用例。创建后可在任务页“测试范围”按模块筛选并从用例库增补。</span></div>
           {% else %}
-          <div class="qt-empty">选择产品和版本后，这里显示需求、变更范围、定制用例与基础回归用例数量。</div>
+          <div class="qt-empty">选择产品和版本后，这里显示需求、变更范围、需求用例与公共用例数量。</div>
           {% endif %}
         </div>
 
@@ -144,7 +144,7 @@
           <ul class="qt-new-flow">
             <li data-no="1"><b>选版本</b>从版本规划里选，带出需求与 WBS 门禁。</li>
             <li data-no="2"><b>上传包</b>主包、配套文件或外链，自动生成转测包。</li>
-            <li data-no="3"><b>确认范围</b>需求定制用例 + 基础回归用例，可增补。</li>
+            <li data-no="3"><b>确认范围</b>需求用例 + 公共用例，可从用例库增补。</li>
             <li data-no="4"><b>研发确认</b>协议栈 / 物联网 / 平台侧三方向填边界并勾选，测试接测后直接执行。</li>
           </ul>
         </div>

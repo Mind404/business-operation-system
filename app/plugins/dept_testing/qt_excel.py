@@ -22,6 +22,8 @@ TESTPOINT_COLUMNS = ['测试点编号', '关联需求', '测试点标题', '设�
 REQ_POINT_COLUMNS = ['需求编号', '需求标题', '需求描述', '验收标准', '优先级', '需求类型', '需求类别',
                      '体制类型', '所属模块', '研发人员', '测试人员', '测试点编号', '测试点描述', '测试方法']
 CASE_COLUMNS = ['用例编号', '用例标题', '关联需求', '关联测试点', '优先级', '用例类型', '测试环境', '前置条件', '步骤', '预期结果', '第三方用例编号']
+LIBRARY_COLUMNS = ['用例编号', '用例标题', '产品', '所属模块', '关联需求', '优先级', '用例类型',
+                   '测试环境', '测试方法', '前置条件', '操作步骤', '预期结果', '负责人', '状态']
 
 REQ_POINT_FIELD_MAP = {
     '需求编号': 'req_code', '需求标题': 'req_title', '需求描述': 'req_description',
@@ -37,12 +39,15 @@ REQ_POINT_LEGACY_INDEX = {'req_code': 0, 'req_title': 1, 'req_description': 2, '
 
 CASE_FIELD_MAP = {
     '用例编号': 'code', '用例标题': 'title', '用例名称': 'title',
-    '关联需求': 'requirement_title', '关联需求编号': 'requirement_title',
+    '关联需求': 'demand_no', '关联需求编号': 'demand_no',
     '关联测试点': 'test_point_title', '关联测试点编号': 'test_point_title',
     '第三方用例编号': 'ref_code', '外部编号': 'ref_code', '用例标识': 'ref_code',
     '优先级': 'priority', '用例类型': 'case_type', '测试环境': 'test_env',
-    '所属模块': 'module', '前置条件': 'precondition', '步骤': 'steps', '操作步骤': 'steps',
-    '预期结果': 'expected',
+    '产品': 'product_code', '产品编码': 'product_code',
+    '所属模块': 'module', '模块': 'module',
+    '前置条件': 'precondition', '步骤': 'steps', '操作步骤': 'steps',
+    '预期结果': 'expected', '负责人': 'maintainer', '状态': 'status',
+    '测试方法': 'design_method',
 }
 CASE_LEGACY_INDEX = {'code': 0, 'title': 1, 'test_point_title': 2, 'priority': 3,
                      'case_type': 4, 'module': 5, 'precondition': 6, 'steps': 7, 'expected': 8}
@@ -193,9 +198,10 @@ def parse_test_cases(data):
         body = rows
     out = []
     for r in body:
-        item = {k: _get(r, idx, k) for k in ('code', 'title', 'requirement_title', 'test_point_title',
-                                             'priority', 'case_type', 'test_env', 'module',
-                                             'precondition', 'steps', 'expected', 'ref_code')}
+        item = {k: _get(r, idx, k) for k in ('code', 'title', 'demand_no', 'test_point_title',
+                                             'priority', 'case_type', 'test_env', 'product_code', 'module',
+                                             'precondition', 'steps', 'expected', 'maintainer', 'status',
+                                             'design_method', 'ref_code')}
         item['priority'] = item['priority'] or '中'
         if item['code'] or item['title']:
             out.append(item)

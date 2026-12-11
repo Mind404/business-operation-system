@@ -14,7 +14,75 @@
     <div class="qt-card qt-kpi k-red"><div class="lab">缺陷</div><div class="val">{{ stats.defects }}</div><div class="hint">执行记录 {{ stats.execs }}</div></div>
   </div>
 
-  <div class="qt-card">
+  <div class="qt-card" style="margin-top:14px">
+    <div class="qt-card-hd"><h3>用例模块</h3><span class="qt-sub">管理员维护；普通用户只能选用，不能新增</span></div>
+    <div class="qt-table-wrap">
+      <table class="qt-table">
+        <thead><tr><th style="width:70px">ID</th><th>模块名称</th><th style="width:120px">适用产品</th><th style="width:80px">排序</th><th style="width:90px">状态</th><th style="width:120px">确认人</th><th style="width:130px"></th></tr></thead>
+        <tbody>
+        {% for m in modules %}
+          <tr>
+            <td class="qt-muted">{{ m.id }}</td>
+            <td>
+              {% if qt_admin %}
+              <form id="mod-form-{{ m.id }}" method="post" action="{{ url_for('dept_testing.settings_module_save') }}"></form>
+              <input type="hidden" name="module_id" value="{{ m.id }}" form="mod-form-{{ m.id }}">
+              <input class="qt-input" name="name" value="{{ m.name }}" form="mod-form-{{ m.id }}" style="max-width:220px" required>
+              {% else %}{{ m.name }}{% endif %}
+            </td>
+            <td>
+              {% if qt_admin %}
+              <select class="qt-input" name="product_code" form="mod-form-{{ m.id }}" style="max-width:120px">
+                <option value="">通用</option>
+                {% for p in products %}
+                <option value="{{ p }}" {{ 'selected' if m.product_code==p else '' }}>{{ p }}</option>
+                {% endfor %}
+                {% if m.product_code and m.product_code not in products %}
+                <option value="{{ m.product_code }}" selected>{{ m.product_code }}</option>
+                {% endif %}
+              </select>
+              {% else %}{{ m.product_code or '通用' }}{% endif %}
+            </td>
+            <td>
+              {% if qt_admin %}
+              <input class="qt-input" name="sort" value="{{ m.sort or 0 }}" form="mod-form-{{ m.id }}" style="max-width:64px">
+              {% else %}{{ m.sort or 0 }}{% endif %}
+            </td>
+            <td><span class="qt-tag {{ 't-green' if m.status=='active' else 't-gray' }}">{{ '启用' if m.status=='active' else '停用' }}</span></td>
+            <td>{{ m.approved_by|disp or '—' }}</td>
+            <td class="qt-right">
+              {% if qt_admin %}
+              <button class="qt-btn qt-btn-sm" form="mod-form-{{ m.id }}">保存</button>
+              <form method="post" action="{{ url_for('dept_testing.settings_module_toggle', module_id=m.id) }}" style="display:inline">
+                <button class="qt-btn qt-btn-sm">{{ '停用' if m.status=='active' else '启用' }}</button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="7"><div class="qt-empty">还没有模块，先在下方添加。</div></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if qt_admin %}
+    <form method="post" action="{{ url_for('dept_testing.settings_module_save') }}" class="qt-grid" style="grid-template-columns:2fr 1fr 90px auto;margin-top:12px">
+      <div class="qt-field"><label>新模块名称 *</label><input class="qt-input" name="name" placeholder="如 协议栈 / 物理层 / 平台 / 驱动" required></div>
+      <div class="qt-field"><label>适用产品</label>
+        <select class="qt-input" name="product_code">
+          <option value="">通用（所有产品）</option>
+          {% for p in products %}<option value="{{ p }}">{{ p }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="qt-field"><label>排序</label><input class="qt-input" name="sort" value="0"></div>
+      <div class="qt-field" style="align-self:end"><button class="qt-btn qt-btn-primary">添加模块</button></div>
+    </form>
+    {% else %}
+    <div class="qt-note" style="margin-top:12px"><b>需要新模块？</b><span>联系测试管理员在设置里添加；管理员确认后所有人才可选。</span></div>
+    {% endif %}
+  </div>
+
+  <div class="qt-card" style="margin-top:14px">
     <div class="qt-card-hd"><h3>数据同步与导出</h3><span class="qt-sub">平台契约表 dt_batches / dt_items 只读投影</span></div>
     <div class="qt-inline" style="flex-wrap:wrap">
       {% if qt_admin %}
@@ -25,7 +93,7 @@
     </div>
     <div class="qt-note" style="margin-top:12px">
       <b>唯一数据源</b>
-      <span>需求与方案来自需求工单；用例来自需求工单测试方案 + 本插件基础用例库；版本与 WBS 来自版本规划/WBS。本插件不再重复录入需求分析、测试点、用例设计。</span>
+      <span>需求与方案来自需求工单；用例来自需求工单测试方案 + 本插件统一用例库；版本与 WBS 来自版本规划/WBS。本插件不再重复录入需求分析、测试点、用例设计。</span>
     </div>
   </div>
 

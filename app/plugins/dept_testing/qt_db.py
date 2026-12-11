@@ -206,6 +206,17 @@ TABLES = [
         dev_confirm_json TEXT DEFAULT '',
         updated_by TEXT DEFAULT '',
         updated_at TEXT)'''),
+    ('qt_modules', '''CREATE TABLE IF NOT EXISTS qt_modules (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        product_code TEXT DEFAULT '',
+        status TEXT DEFAULT 'active',
+        sort INTEGER DEFAULT 0,
+        created_by TEXT DEFAULT '',
+        approved_by TEXT DEFAULT '',
+        created_at TEXT,
+        approved_at TEXT,
+        UNIQUE(name, product_code))'''),
     ('qt_req_case_links', '''CREATE TABLE IF NOT EXISTS qt_req_case_links (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         requirement_id INTEGER NOT NULL,
@@ -403,7 +414,8 @@ DT_EXTRA = {
     'qt_cases': [('design_method', 'TEXT DEFAULT ""'), ('design_status', 'TEXT DEFAULT "draft"'),
                  ('demand_no', 'TEXT DEFAULT ""'), ('demand_id', 'INTEGER DEFAULT 0'),
                  ('case_kind', 'TEXT DEFAULT "requirement"'), ('product_code', 'TEXT DEFAULT ""'),
-                 ('module', 'TEXT DEFAULT ""'), ('maintainer', 'TEXT DEFAULT ""'),
+                 ('module', 'TEXT DEFAULT ""'), ('module_id', 'INTEGER DEFAULT 0'),
+                 ('maintainer', 'TEXT DEFAULT ""'),
                  ('status', 'TEXT DEFAULT "active"'), ('origin', 'TEXT DEFAULT "legacy"'),
                  ('content_hash', 'TEXT DEFAULT ""'), ('last_result', 'TEXT DEFAULT ""'),
                  ('last_executed_at', 'TEXT DEFAULT ""'), ('origin_case_id', 'INTEGER DEFAULT 0')],
@@ -604,6 +616,16 @@ def ensure():
     except Exception:
         pass
     con.commit()
+    try:
+        _migrate_case_model()
+    except Exception:
+        pass
+    # 新库至少有一个兜底模块，避免第一次新增用例时无模块可选。
+    try:
+        if not one('SELECT 1 FROM %s LIMIT 1' % t('qt_modules')):
+            ensure_module('未分模块', actor='system', approved_by='system')
+    except Exception:
+        pass
     return _T
 
 
@@ -1516,21 +1538,221 @@ def relock_links(req_id, case_ids, actor=''):
 
 
 def baseline_cases(product_code='', module='', keyword='', include_disabled=False):
-    sql = ('SELECT * FROM %s WHERE campaign_id=0 AND deleted_at IS NULL AND case_kind="baseline"'
-           % t('qt_cases'))
+    """兼容旧调用名；v17.9 起返回全部公共用例，不再按 case_kind 过滤。"""
+    return library_cases(product_code=product_code, module=module, keyword=keyword,
+                         include_disabled=include_disabled)
+
+
+def library_cases(product_code='', module='', keyword='', include_disabled=False, demand_filter='',
+                  module_id=0):
+    """公共用例总库：campaign_id=0 的全部有效用例，不区分基础/需求。"""
+    sql = ('SELECT c.*, COALESCE(m.name, c.module, "") AS module_name, '
+           'COALESCE(NULLIF(c.demand_no,""), r.demand_no, "") AS demand_no_show, '
+           'COALESCE(r.title, "") AS demand_title, '
+           'CASE WHEN c.requirement_id>0 OR COALESCE(c.demand_no,"")<>"" THEN 1 ELSE 0 END AS has_demand '
+           'FROM %s c LEFT JOIN %s m ON m.id=c.module_id '
+           'LEFT JOIN %s r ON r.id=c.requirement_id '
+           'WHERE c.campaign_id=0 AND c.deleted_at IS NULL' % (t('qt_cases'), t('qt_modules'), t('qt_requirements')))
     args = []
     if product_code:
-        sql += ' AND (COALESCE(product_code,"")=? OR COALESCE(product_code,"")="")'
+        sql += ' AND (COALESCE(c.product_code,"")=? OR COALESCE(c.product_code,"")="")'
         args.append(product_code)
-    if module:
-        sql += ' AND COALESCE(module,"")=?'
+    if module_id:
+        sql += ' AND c.module_id=?'
+        args.append(int(module_id))
+    elif module:
+        sql += ' AND COALESCE(m.name, c.module, "")=?'
         args.append(module)
     if keyword:
-        sql += ' AND (title LIKE ? OR code LIKE ?)'
-        args += ['%%%s%%' % keyword, '%%%s%%' % keyword]
+        sql += (' AND (c.title LIKE ? OR c.code LIKE ? OR COALESCE(c.ref_code,"") LIKE ? '
+                'OR COALESCE(c.demand_no,"") LIKE ? OR COALESCE(r.title,"") LIKE ? '
+                'OR COALESCE(m.name,c.module,"") LIKE ?)')
+        args += ['%%%s%%' % keyword] * 6
+    if demand_filter == 'yes':
+        sql += ' AND (c.requirement_id>0 OR COALESCE(c.demand_no,"")<>"")'
+    elif demand_filter == 'no':
+        sql += ' AND c.requirement_id=0 AND COALESCE(c.demand_no,"")=""'
     if not include_disabled:
-        sql += ' AND COALESCE(status,"active")="active"'
-    return q(sql + ' ORDER BY COALESCE(module,""), code', tuple(args))
+        sql += ' AND COALESCE(c.status,"active")="active"'
+    return q(sql + ' ORDER BY COALESCE(m.sort,999999), COALESCE(m.name,c.module,""), c.code', tuple(args))
+
+
+def module_list(product_code='', include_disabled=False):
+    sql = 'SELECT * FROM %s' % t('qt_modules')
+    args = []
+    where = []
+    if product_code:
+        where.append('(COALESCE(product_code,"")=? OR COALESCE(product_code,"")="")')
+        args.append(product_code)
+    if not include_disabled:
+        where.append('COALESCE(status,"active")="active"')
+    if where:
+        sql += ' WHERE ' + ' AND '.join(where)
+    return q(sql + ' ORDER BY sort, name', tuple(args))
+
+
+def module_by_id(mid):
+    return one('SELECT * FROM %s WHERE id=?' % t('qt_modules'), (int(mid or 0),))
+
+
+def module_by_name(name, product_code=''):
+    name = (name or '').strip()
+    if not name:
+        return None
+    return one('SELECT * FROM %s WHERE name=? AND (COALESCE(product_code,"")=? OR COALESCE(product_code,"")="") '
+               'ORDER BY id LIMIT 1' % t('qt_modules'), (name, product_code or ''))
+
+
+def ensure_module(name, actor='system', product_code='', approved_by=''):
+    name = (name or '').strip()[:80] or '未分模块'
+    row = module_by_name(name, product_code)
+    if row:
+        return int(row['id'])
+    mid = run('INSERT INTO %s(name, product_code, status, sort, created_by, approved_by, created_at, approved_at) '
+              'VALUES (?,?,?,?,?,?,?,?)' % t('qt_modules'),
+              (name, product_code or '', 'active', 0, actor, approved_by or actor, now(), now()))
+    return int(mid)
+
+
+def save_module(form, module_id=0, actor=''):
+    """管理员维护模块字典；改名同步刷新用例上的冗余显示文本。"""
+    name = (form.get('name') or '').strip()[:80]
+    if not name:
+        return 0, '模块名称必填'
+    product_code = (form.get('product_code') or '').strip()
+    sort = form.get('sort') or 0
+    try:
+        sort = int(sort)
+    except (TypeError, ValueError):
+        sort = 0
+    mid = int(module_id or 0)
+    old = module_by_id(mid) if mid else None
+    if old:
+        other = one('SELECT * FROM %s WHERE name=? AND COALESCE(product_code,"")=? AND id<>?'
+                    % t('qt_modules'), (name, product_code, mid))
+        if other:
+            return 0, '同产品下已有同名模块'
+        run('UPDATE %s SET name=?, product_code=?, sort=?, approved_by=?, approved_at=? WHERE id=?'
+            % t('qt_modules'), (name, product_code, sort, actor, now(), mid))
+        run('UPDATE %s SET module=? WHERE module_id=?' % t('qt_cases'), (name, mid))
+        return mid, ''
+    other = one('SELECT * FROM %s WHERE name=? AND COALESCE(product_code,"")=?'
+                % t('qt_modules'), (name, product_code))
+    if other:
+        return int(other['id']), ''
+    mid = run('INSERT INTO %s(name, product_code, status, sort, created_by, approved_by, created_at, approved_at) '
+              'VALUES (?,?,?,?,?,?,?,?)' % t('qt_modules'),
+              (name, product_code, 'active', sort, actor, actor, now(), now()))
+    return int(mid), ''
+
+
+def toggle_module(module_id, actor=''):
+    row = module_by_id(module_id)
+    if not row:
+        return False, '模块不存在'
+    status = 'disabled' if (row.get('status') or 'active') == 'active' else 'active'
+    run('UPDATE %s SET status=?, approved_by=?, approved_at=? WHERE id=?'
+        % t('qt_modules'), (status, actor, now(), int(module_id)))
+    return True, ''
+
+
+def case_module_name(case):
+    if not case:
+        return ''
+    mid = int(case.get('module_id') or 0)
+    if mid:
+        m = module_by_id(mid)
+        if m:
+            return m.get('name') or ''
+    return (case.get('module') or '').strip()
+
+
+def _migrate_case_model():
+    """v17.9.0.0 一次性归一：模块字典、module_id、需求引用复制。
+
+    幂等：用 qt_settings 标记。旧表/旧列保留，代码不再依赖。
+    """
+    marker = one('SELECT value FROM %s WHERE key="v17_9_case_unify"' % t('qt_settings'))
+    if marker and (marker.get('value') or '') == 'done':
+        return
+    con = db()
+    # 1) 现有模块去重进字典。需求模块也纳入，保证需求用例有可选值。
+    try:
+        for row in con.execute('SELECT DISTINCT module FROM %s WHERE COALESCE(module,"")<>""'
+                               % t('qt_requirements')).fetchall():
+            ensure_module(row[0], actor='migration')
+        for row in con.execute('SELECT DISTINCT module FROM %s WHERE campaign_id=0 AND COALESCE(module,"")<>""'
+                               % t('qt_cases')).fetchall():
+            ensure_module(row[0], actor='migration')
+    except Exception:
+        pass
+    ensure_module('未分模块', actor='migration')
+    # 2) 回填 module_id；需求用例模块为空时继承需求模块。
+    for c in q('SELECT * FROM %s WHERE campaign_id=0 AND deleted_at IS NULL' % t('qt_cases')):
+        name = (c.get('module') or '').strip()
+        if not name and int(c.get('requirement_id') or 0):
+            req = one('SELECT module FROM %s WHERE id=?' % t('qt_requirements'), (int(c['requirement_id']),))
+            name = (req.get('module') or '').strip() if req else ''
+        if not name:
+            name = '未分模块'
+        mid = ensure_module(name, actor='migration')
+        run('UPDATE %s SET module_id=?, module=? WHERE id=?' % t('qt_cases'), (mid, name, int(c['id'])))
+    # 3) 旧引用复制为需求下的普通用例，然后软删引用。
+    links = q('SELECT * FROM %s WHERE deleted_at IS NULL' % t('qt_req_case_links'))
+    for link in links:
+        req = one('SELECT * FROM %s WHERE id=? AND deleted_at IS NULL' % t('qt_requirements'),
+                  (int(link['requirement_id']),))
+        src = case_by_id(int(link['case_id']))
+        if not req or not src:
+            continue
+        exists = one('SELECT id FROM %s WHERE campaign_id=0 AND requirement_id=? AND deleted_at IS NULL '
+                     'AND (COALESCE(ref_code,"")=? AND COALESCE(ref_code,"")<>"" OR title=?) '
+                     'ORDER BY id LIMIT 1' % t('qt_cases'),
+                     (int(req['id']), src.get('code') or '', src.get('title') or ''))
+        if exists:
+            run('UPDATE %s SET deleted_at=? WHERE id=?' % t('qt_req_case_links'), (now(), int(link['id'])))
+            continue
+        locked = 'draft'
+        try:
+            dcon = get_plugin_db('demand_order')
+            drow = dcon.execute('SELECT test_plan_locked_at FROM demand_order_orders WHERE no=?',
+                                (req.get('demand_no') or '',)).fetchone()
+            if drow and (drow['test_plan_locked_at'] or '').strip():
+                locked = 'locked'
+        except Exception:
+            pass
+        module_id = int(src.get('module_id') or 0) or ensure_module(src.get('module') or '未分模块', 'migration')
+        new_id = run('INSERT INTO %s(campaign_id, code, ref_code, title, requirement_id, point_id, priority, '
+                     'case_type, test_env, precondition, steps, expected, design_method, design_status, '
+                     'case_kind, demand_no, demand_id, review_status, product_code, module, module_id, '
+                     'maintainer, status, origin, origin_case_id, content_hash, created_at, updated_at) '
+                     'VALUES (0,?,?,?,?,0,?,?,?,?,?,?,?,?,"requirement",?,?,"draft",?,?,?,?,"active","ref_migrate",?,?,?,?)'
+                     % t('qt_cases'),
+                     (next_code('case'), src.get('code') or '', src.get('title') or '', int(req['id']),
+                      src.get('priority') or '中', src.get('case_type') or '', src.get('test_env') or '',
+                      src.get('precondition') or '', src.get('steps') or '', src.get('expected') or '',
+                      src.get('design_method') or '', locked, req.get('demand_no') or '',
+                      int(req.get('demand_id') or 0), src.get('product_code') or '',
+                      src.get('module') or '未分模块', module_id, src.get('maintainer') or '',
+                      int(link['case_id']), src.get('content_hash') or case_hash(src), now(), now()))
+        refresh_case_hash(int(new_id))
+        run('UPDATE %s SET deleted_at=? WHERE id=?' % t('qt_req_case_links'), (now(), int(link['id'])))
+    # 4) 旧基础用例不再被“锁定”语义卡住；需求用例保持原状态。
+    try:
+        con.execute('UPDATE %s SET design_status="draft" WHERE campaign_id=0 AND requirement_id=0 '
+                    'AND COALESCE(demand_no,"")="" AND design_status="locked"' % t('qt_cases'))
+    except Exception:
+        pass
+    # 5) 旧数据标题里残留的“基础用例 / 基础回归”统一改名，避免改造后页面仍出现旧概念。
+    try:
+        con.execute('UPDATE %s SET title=REPLACE(REPLACE(title,"基础回归","回归"),"基础用例","公共用例") '
+                    'WHERE deleted_at IS NULL AND (title LIKE "%%基础回归%%" OR title LIKE "%%基础用例%%")'
+                    % t('qt_cases'))
+    except Exception:
+        pass
+    run('INSERT OR REPLACE INTO %s(key, value) VALUES ("v17_9_case_unify","done")' % t('qt_settings'), ())
+    con.commit()
+
 
 
 def suites(product_code=''):
