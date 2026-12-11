@@ -13,9 +13,11 @@
         <p style="color:#6b7280;font-size:14px;margin:0;line-height:1.6;">
             共享信息台账：多人共享一份表格，改完自动保存，误改可回退。
             支持公式、样式、合并单元格、筛选与多工作表；数据快照落库，可随系统一起备份。
+            {% if is_guest %}<br><b>当前为访客账号，只显示被授权查看的表格。</b>{% endif %}
         </p>
     </div>
 
+    {% if not is_guest %}
     <div style="background:#fff;border:1px solid #e0e4ea;border-radius:12px;padding:20px 24px;margin-bottom:24px;">
         <div style="font-size:15px;font-weight:600;color:#111827;margin-bottom:12px;">＋ 新建共享表格</div>
         <form method="post" action="{{ url_for('univer_sheet.new_room') }}" style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-start;">
@@ -24,22 +26,60 @@
             <input name="description" maxlength="200" placeholder="说明（可选）"
                    style="flex:3;min-width:260px;padding:9px 12px;border:1px solid #d1d5db;border-radius:8px;font-size:14px;outline:none;"/>
             <button type="submit" style="padding:9px 22px;background:#2563eb;color:#fff;border:none;border-radius:8px;cursor:pointer;font-size:14px;flex-shrink:0;">创建</button>
+            <details style="flex-basis:100%;margin-top:2px;">
+                <summary style="cursor:pointer;font-size:13px;color:#2563eb;">设置可见范围与人员（默认仅自己可读写）</summary>
+                <div style="margin-top:12px;padding:12px 14px;background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;">
+                    <div style="margin-bottom:10px;font-size:13px;color:#374151;">
+                        可见范围：
+                        <select name="acl_mode" style="padding:6px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:13px;">
+                            <option value="restricted" selected>仅创建者 + 被勾选人员</option>
+                            <option value="all_internal">内部全员可读写（访客仍需勾选）</option>
+                        </select>
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+                        <div>
+                            <div style="font-size:12px;font-weight:600;color:#374151;margin-bottom:6px;">可查看人员</div>
+                            <div style="max-height:150px;overflow:auto;border:1px solid #e5e7eb;border-radius:6px;padding:8px;background:#fff;">
+                                {% for u in users %}
+                                <label style="display:block;font-size:12px;padding:3px 2px;color:#374151;">
+                                    <input type="checkbox" name="read_users" value="{{ u.username }}"> {{ u.display_name or u.username }}{% if u.role == 'guest' %}（访客）{% endif %}
+                                </label>
+                                {% else %}<div style="font-size:12px;color:#9ca3af;">暂无可授权人员</div>{% endfor %}
+                            </div>
+                        </div>
+                        <div>
+                            <div style="font-size:12px;font-weight:600;color:#374151;margin-bottom:6px;">可编辑人员 <span style="font-weight:400;color:#9ca3af;">（自动含查看）</span></div>
+                            <div style="max-height:150px;overflow:auto;border:1px solid #e5e7eb;border-radius:6px;padding:8px;background:#fff;">
+                                {% for u in users %}
+                                <label style="display:block;font-size:12px;padding:3px 2px;color:#374151;">
+                                    <input type="checkbox" name="write_users" value="{{ u.username }}"> {{ u.display_name or u.username }}{% if u.role == 'guest' %}（访客）{% endif %}
+                                </label>
+                                {% else %}<div style="font-size:12px;color:#9ca3af;">暂无可授权人员</div>{% endfor %}
+                            </div>
+                        </div>
+                    </div>
+                    <div style="font-size:11px;color:#9ca3af;margin-top:8px;">创建者始终可读写；访客账号只能打开被勾选的表格。</div>
+                </div>
+            </details>
         </form>
-        <div style="font-size:12px;color:#9ca3af;margin-top:8px;">名称限 1-50 个汉字/字母/数字/下划线/短横线；创建后全员可打开并实时编辑，5 秒自动保存 + 5 秒轮询同步他人更新。</div>
+        <div style="font-size:12px;color:#9ca3af;margin-top:8px;">名称限 1-50 个汉字/字母/数字/下划线/短横线；5 秒自动保存 + 5 秒轮询同步他人更新。</div>
     </div>
+    {% endif %}
 
     <div style="font-size:15px;font-weight:600;color:#111827;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;">
         <span>已有共享表格（{{ rooms|length }}）</span>
+        {% if not is_guest %}
         <a href="{{ url_for('univer_sheet.recycle') }}" style="font-size:13px;color:#6b7280;text-decoration:none;background:#f3f4f6;border:1px solid #e0e4ea;border-radius:8px;padding:6px 14px;">
             🗑 回收站{% if recycle_count %}（{{ recycle_count }}）{% endif %}
         </a>
+        {% endif %}
     </div>
 
     {% if not rooms %}
     <div style="background:#fff;border:1px dashed #d1d5db;border-radius:12px;padding:48px 20px;text-align:center;color:#9ca3af;">
         <div style="font-size:40px;margin-bottom:12px;">📊</div>
         <div style="font-size:15px;">还没有共享表格</div>
-        <div style="font-size:13px;margin-top:6px;">用上方表单创建第一个共享表格（Univer 官方界面）</div>
+        <div style="font-size:13px;margin-top:6px;">{% if is_guest %}你还没有被授权查看的表格，请联系管理员或表格创建人。{% else %}用上方表单创建第一个共享表格（Univer 官方界面）{% endif %}</div>
     </div>
     {% else %}
     <div style="display:flex;flex-direction:column;gap:12px;">
@@ -53,9 +93,15 @@
                     {% if r.updated_at %} · 💾 {{ r.updated_by|disp }} 保存于 {{ (r.updated_at or '')[:16] }}{% endif %}
                     {% if r.version %} · 版本 v{{ r.version }}{% endif %}
                 </div>
+                <div style="margin-top:6px;">
+                    {% if r.can_write %}<span style="font-size:11px;background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;border-radius:4px;padding:2px 8px;">可编辑</span>
+                    {% else %}<span style="font-size:11px;background:#f3f4f6;color:#6b7280;border:1px solid #e5e7eb;border-radius:4px;padding:2px 8px;">只读</span>{% endif %}
+                    {% if r.acl_mode == 'all_internal' %}<span style="font-size:11px;color:#9ca3af;margin-left:8px;">内部全员可见</span>{% endif %}
+                </div>
             </div>
             <a href="{{ url_for('univer_sheet.open_room', rid=r.id) }}" style="flex-shrink:0;padding:8px 22px;background:#eff6ff;color:#1e40af;border:1px solid #bfdbfe;border-radius:8px;font-size:13px;text-decoration:none;">打开表格 →</a>
             {% if is_manager or r.created_by == username %}
+            <a href="{{ url_for('univer_sheet.manage_acl', rid=r.id) }}" style="flex-shrink:0;padding:8px 12px;background:#f9fafb;color:#374151;border:1px solid #d1d5db;border-radius:8px;font-size:13px;text-decoration:none;">🔐 权限</a>
             <button onclick="renameRoom({{ r.id }}, '{{ r.name }}')" title="重命名（写错可改）" style="flex-shrink:0;background:none;border:1px solid #d1d5db;color:#374151;border-radius:8px;cursor:pointer;font-size:13px;padding:8px 12px;">✏️ 重命名</button>
             {% endif %}
             {% if is_manager or r.created_by == username %}

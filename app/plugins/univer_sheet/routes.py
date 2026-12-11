@@ -11,9 +11,11 @@
 - 存储：插件自管表 univer_rooms，state 为 Univer Workbook 快照 JSON
   全文，可随平台数据库一起备份/恢复。
 
-权限约定：
-- 新建、打开、编辑、保存：所有登录用户（云文档协作）
-- 删除房间：管理员 / 平台管理员 / 创建者本人
+权限约定（v17.8.29.3 访客权限）：
+- 访客（role=guest）只能通过共享信息列表访问被授权的表格，不能新建。
+- 表格级 ACL：创建者/管理员始终可读写；被授权人员按 can_read/can_write 访问。
+- 历史表格默认 acl_mode=all_internal，保持内部全员可读写；新建表格默认 restricted。
+- 删除/重命名/授权：创建者/管理员；彻底删除：管理员。
 """
 import io
 import json
@@ -68,9 +70,22 @@ def _init_tables():
         state       TEXT DEFAULT '',
         deleted     INTEGER DEFAULT 0,
         deleted_at  TEXT,
-        deleted_by  TEXT
+        deleted_by  TEXT,
+        acl_mode    TEXT DEFAULT 'all_internal'
     );
     CREATE INDEX IF NOT EXISTS idx_univer_rooms_created ON univer_rooms(created_by);
+    ''')
+    create_plugin_table('univer_sheet', 'univer_room_acl', '''
+    CREATE TABLE IF NOT EXISTS univer_room_acl (
+        room_id     INTEGER NOT NULL,
+        username    TEXT NOT NULL,
+        can_read    INTEGER DEFAULT 1,
+        can_write   INTEGER DEFAULT 0,
+        granted_by  TEXT DEFAULT '',
+        granted_at  TEXT DEFAULT '',
+        PRIMARY KEY (room_id, username)
+    );
+    CREATE INDEX IF NOT EXISTS idx_univer_room_acl_user ON univer_room_acl(username);
     ''')
     db = get_db()
     cols = [r[1] for r in db.execute('PRAGMA table_info(univer_rooms)').fetchall()]
@@ -83,6 +98,7 @@ def _init_tables():
         ('deleted', "ALTER TABLE univer_rooms ADD COLUMN deleted INTEGER DEFAULT 0"),
         ('deleted_at', "ALTER TABLE univer_rooms ADD COLUMN deleted_at TEXT"),
         ('deleted_by', "ALTER TABLE univer_rooms ADD COLUMN deleted_by TEXT"),
+        ('acl_mode', "ALTER TABLE univer_rooms ADD COLUMN acl_mode TEXT DEFAULT 'all_internal'"),
     ):
         if col not in cols:
             db.execute(ddl)
@@ -93,15 +109,87 @@ def _username():
     return session.get('username', '')
 
 
-def _is_manager():
-    role = session.get('user_role') or session.get('role')
-    return role in MANAGER_ROLES
+def _role(role=None):
+    return role or session.get('user_role') or session.get('role') or ''
+
+
+def _is_manager(role=None):
+    return _role(role) in MANAGER_ROLES
+
+
+def _is_guest(role=None):
+    return _role(role) == 'guest'
+
+
+def _active_users():
+    """可被授权的人员列表（主库 users）。"""
+    try:
+        return get_db().execute(
+            "SELECT username, display_name, role FROM users "
+            "WHERE is_active=1 AND COALESCE(deleted,0)=0 ORDER BY username").fetchall()
+    except Exception:
+        return []
+
+
+def _acl_map(username=None):
+    """当前用户在各表格的授权：{room_id: (can_read, can_write)}。"""
+    u = username or _username()
+    if not u:
+        return {}
+    key = '_uv_acl_' + u
+    cached = getattr(g, key, None)
+    if cached is not None:
+        return cached
+    out = {}
+    try:
+        for r in get_db().execute(
+                'SELECT room_id, can_read, can_write FROM univer_room_acl WHERE username=?', (u,)):
+            out[int(r['room_id'])] = (int(r['can_read'] or 0), int(r['can_write'] or 0))
+    except Exception:
+        out = {}
+    setattr(g, key, out)
+    return out
+
+
+def _can_read(room, username=None, role=None):
+    if not room:
+        return False
+    u = username or _username()
+    r = _role(role)
+    if _is_manager(r) or (room['created_by'] or '') == u:
+        return True
+    acl = _acl_map(u).get(int(room['id']))
+    if acl and (acl[0] or acl[1]):
+        return True
+    mode = (room['acl_mode'] if 'acl_mode' in room.keys() else 'all_internal') or 'all_internal'
+    return mode == 'all_internal' and not _is_guest(r)
+
+
+def _can_write(room, username=None, role=None):
+    if not room:
+        return False
+    u = username or _username()
+    r = _role(role)
+    if _is_manager(r) or (room['created_by'] or '') == u:
+        return True
+    acl = _acl_map(u).get(int(room['id']))
+    if acl and acl[1]:
+        return True
+    mode = (room['acl_mode'] if 'acl_mode' in room.keys() else 'all_internal') or 'all_internal'
+    return mode == 'all_internal' and not _is_guest(r)
+
+
+def _can_manage(room, username=None, role=None):
+    if not room:
+        return False
+    return _is_manager(_role(role)) or (room['created_by'] or '') == (username or _username())
 
 
 def _get_room(rid, need_state=False, include_deleted=False):
     db = get_db()
     _init_tables()
-    cols = 'id,name,description,created_by,created_at,updated_at,updated_by,version,deleted,deleted_at,deleted_by'
+    cols = ('id,name,description,created_by,created_at,updated_at,updated_by,version,'
+            'deleted,deleted_at,deleted_by,acl_mode')
     if need_state:
         cols += ',state'
     cond = '' if include_deleted else ' AND deleted=0'
@@ -109,29 +197,84 @@ def _get_room(rid, need_state=False, include_deleted=False):
         'SELECT %s FROM univer_rooms WHERE id=?%s' % (cols, cond), (rid,)).fetchone()
 
 
+def _selected_usernames(field):
+    valid = {u['username'] for u in _active_users()}
+    return {x.strip() for x in request.form.getlist(field) if x and x.strip() in valid}
+
+
+def _save_acl(rid, read_set, write_set, actor, mode='restricted'):
+    """整体替换某张表的 ACL；写权限自动补读权限。"""
+    db = get_db()
+    _init_tables()
+    read_set = set(read_set or ()) | set(write_set or ())
+    db.execute('DELETE FROM univer_room_acl WHERE room_id=?', (rid,))
+    now = None
+    try:
+        from datetime import datetime
+        now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    except Exception:
+        now = ''
+    for u in sorted(read_set):
+        db.execute(
+            'INSERT OR REPLACE INTO univer_room_acl(room_id,username,can_read,can_write,granted_by,granted_at) '
+            'VALUES (?,?,?,?,?,?)',
+            (rid, u, 1, 1 if u in write_set else 0, actor or '', now))
+    db.execute('UPDATE univer_rooms SET acl_mode=? WHERE id=?', (
+        mode if mode in ('restricted', 'all_internal') else 'restricted', rid))
+    db.commit()
+    # 当前请求内刷新缓存即可；下一次请求会重新读库
+    try:
+        delattr(g, '_uv_acl_' + (actor or ''))
+    except Exception:
+        pass
+
+
 # ---------------------------------------------------------------- 页面 ----
 
 @bp.route('/univer/')
 def index():
-    """房间（共享表格）列表：列出全部 + 新建 + 删除 + 回收站入口"""
+    """房间（共享表格）列表：按 ACL 只列出当前用户可读的表格。"""
     _init_tables()
-    rooms = get_db().execute(
-        'SELECT id,name,description,created_by,created_at,updated_at,updated_by,version '
+    db = get_db()
+    rows = db.execute(
+        'SELECT id,name,description,created_by,created_at,updated_at,updated_by,version,acl_mode '
         'FROM univer_rooms WHERE deleted=0 '
         'ORDER BY COALESCE(updated_at, created_at) DESC, id DESC'
     ).fetchall()
-    recycle_count = get_db().execute(
-        'SELECT COUNT(*) FROM univer_rooms WHERE deleted=1').fetchone()[0]
+    rooms = []
+    for r in rows:
+        if not _can_read(r):
+            continue
+        d = dict(r)
+        d['can_write'] = _can_write(r)
+        rooms.append(d)
+    if _is_manager():
+        recycle_count = db.execute(
+            'SELECT COUNT(*) FROM univer_rooms WHERE deleted=1').fetchone()[0]
+    elif _is_guest():
+        recycle_count = 0
+    else:
+        recycle_count = db.execute(
+            'SELECT COUNT(*) FROM univer_rooms WHERE deleted=1 AND created_by=?',
+            (_username(),)).fetchone()[0]
     return render_template('univer_index.html', rooms=rooms,
                            is_manager=_is_manager(),
+                           is_guest=_is_guest(),
                            username=_username(),
+                           users=[] if _is_guest() else _active_users(),
                            recycle_count=recycle_count)
 
 
 @bp.route('/univer/new', methods=['POST'])
 def new_room():
+    """新建共享表格：默认 restricted，创建者/管理员/被勾选人员可见。"""
+    if _is_guest():
+        abort(403, description='访客不能新建共享表格')
     name = (request.form.get('name') or '').strip()
     desc = (request.form.get('description') or '').strip()
+    mode = (request.form.get('acl_mode') or 'restricted').strip()
+    if mode not in ('restricted', 'all_internal'):
+        mode = 'restricted'
     db = get_db()
     _init_tables()
     if not name:
@@ -142,15 +285,19 @@ def new_room():
         flash(f'已存在同名共享表格「{name}」，请换一个名称', 'error')
     else:
         try:
-            cur = _username()
-            db.execute(
-                'INSERT INTO univer_rooms (name, description, created_by) VALUES (?,?,?)',
-                (name, desc, cur))
-            db.commit()
-            rid = db.execute('SELECT id FROM univer_rooms WHERE name=?', (name,)).fetchone()['id']
-            log_operation('共享信息列表', '新建共享表格', f'新建「{name}」(id={rid})', cur)
+            creator = _username()
+            new_id = db.execute(
+                'INSERT INTO univer_rooms (name, description, created_by, acl_mode) VALUES (?,?,?,?)',
+                (name, desc, creator, mode)).lastrowid
+            # 创建者自动拥有读写权限；被勾选的可编辑人员自动补可读。
+            writes = _selected_usernames('write_users')
+            reads = _selected_usernames('read_users') | writes
+            reads.add(creator)
+            writes.add(creator)
+            _save_acl(new_id, reads, writes, creator, mode)
+            log_operation('共享信息列表', '新建共享表格', f'新建「{name}」(id={new_id})', creator)
             flash(f'共享表格「{name}」已创建', 'ok')
-            return redirect(url_for('univer_sheet.open_room', rid=rid))
+            return redirect(url_for('univer_sheet.open_room', rid=new_id))
         except Exception as e:
             db.rollback()
             flash(f'创建失败：{e}', 'error')
@@ -160,11 +307,43 @@ def new_room():
 @bp.route('/univer/<int:rid>/')
 def open_room(rid):
     """打开共享表格（Univer 官方 UI 渲染）"""
+    room = _get_room(rid, need_state=True)
+    if not room or not _can_read(room):
+        abort(404, description='共享表格不存在或无权访问')
+    return render_template('univer_room.html', room=room, username=_username(),
+                           is_manager=_is_manager(),
+                           can_write=_can_write(room),
+                           can_manage=_can_manage(room))
+
+
+@bp.route('/univer/<int:rid>/acl', methods=['GET', 'POST'])
+def manage_acl(rid):
+    """表格级权限：创建者/管理员可切换 restricted/all_internal 并勾选人员。"""
     room = _get_room(rid)
     if not room:
-        abort(404, description='共享表格不存在或已被删除')
-    return render_template('univer_room.html', room=room, username=_username(),
-                           is_manager=_is_manager())
+        abort(404, description='共享表格不存在')
+    if not _can_manage(room):
+        abort(403, description='仅创建者或管理员可管理权限')
+    db = get_db()
+    _init_tables()
+    if request.method == 'POST':
+        mode = (request.form.get('acl_mode') or 'restricted').strip()
+        if mode not in ('restricted', 'all_internal'):
+            mode = 'restricted'
+        writes = _selected_usernames('write_users')
+        reads = _selected_usernames('read_users') | writes
+        reads.add(room['created_by'] or _username())
+        writes.add(room['created_by'] or _username())
+        _save_acl(rid, reads, writes, _username(), mode)
+        log_operation('共享信息列表', '调整表格权限', f'「{room["name"]}」mode={mode}', _username())
+        flash('权限已保存', 'ok')
+        return redirect(url_for('univer_sheet.manage_acl', rid=rid))
+    acl = {}
+    for a in db.execute('SELECT username, can_read, can_write FROM univer_room_acl WHERE room_id=?', (rid,)):
+        acl[a['username']] = {'read': bool(a['can_read']), 'write': bool(a['can_write'])}
+    return render_template('univer_acl.html', room=room,
+                           users=_active_users(), acl=acl,
+                           is_manager=_is_manager(), is_guest=_is_guest())
 
 
 @bp.route('/univer/<int:rid>/rename', methods=['POST'])
@@ -175,8 +354,8 @@ def rename_room(rid):
         flash('共享表格不存在或已被删除', 'error')
         return redirect(url_for('univer_sheet.index'))
     cur = _username()
-    if not (_is_manager() or room['created_by'] == cur):
-        flash('无权限：仅平台管理员/管理员/创建者可重命名', 'error')
+    if not _can_manage(room, cur):
+        flash('无权限：仅创建者/管理员可重命名', 'error')
         return redirect(url_for('univer_sheet.index'))
     name = (request.form.get('name') or '').strip()
     db = get_db()
@@ -206,8 +385,8 @@ def delete_room(rid):
     if not room:
         flash('共享表格不存在', 'error')
         return redirect(url_for('univer_sheet.index'))
-    if not (_is_manager() or room['created_by'] == _username()):
-        return abort(403, description='仅管理员或创建者可删除')
+    if not _can_manage(room):
+        return abort(403, description='仅创建者或管理员可删除')
     db = get_db()
     now = None
     try:
@@ -229,14 +408,18 @@ def delete_room(rid):
 @bp.route('/univer/recycle')
 def recycle():
     """回收站：列出已删除表格，支持恢复 / 彻底删除"""
+    if _is_guest():
+        abort(403, description='访客不能访问回收站')
     _init_tables()
-    rooms = get_db().execute(
+    rows = get_db().execute(
         'SELECT id,name,description,created_by,created_at,updated_at,updated_by,version,'
-        'deleted_at,deleted_by FROM univer_rooms WHERE deleted=1 '
+        'deleted_at,deleted_by,acl_mode FROM univer_rooms WHERE deleted=1 '
         'ORDER BY deleted_at DESC, id DESC'
     ).fetchall()
+    rooms = rows if _is_manager() else [r for r in rows if (r['created_by'] or '') == _username()]
     return render_template('univer_recycle.html', rooms=rooms,
                            is_manager=_is_manager(),
+                           is_guest=False,
                            username=_username())
 
 
@@ -250,8 +433,8 @@ def restore_room(rid):
     if room['deleted'] != 1:
         flash('该表格不在回收站中', 'error')
         return redirect(url_for('univer_sheet.recycle'))
-    if not (_is_manager() or room['created_by'] == _username()):
-        return abort(403, description='仅管理员或创建者可恢复')
+    if not _can_manage(room):
+        return abort(403, description='仅创建者或管理员可恢复')
     db = get_db()
     # 若存在同名未删除表格（极端情况：恢复前有人新建同名），则改名避免 UNIQUE 冲突
     dup = db.execute(
@@ -277,6 +460,7 @@ def purge_room(rid):
     if not _is_manager():
         return abort(403, description='仅管理员可彻底删除')
     db = get_db()
+    db.execute('DELETE FROM univer_room_acl WHERE room_id=?', (rid,))
     db.execute('DELETE FROM univer_rooms WHERE id=?', (rid,))
     db.commit()
     log_operation('共享信息列表', '彻底删除共享表格',
@@ -291,7 +475,7 @@ def purge_room(rid):
 def get_state(rid):
     """获取表格最新快照（Univer Workbook JSON）与版本号（前端轮询用）"""
     room = _get_room(rid, need_state=True)
-    if not room:
+    if not room or not _can_read(room):
         return jsonify({'ok': 0, 'error': 'not_found'})
     return jsonify({
         'ok': 1,
@@ -314,6 +498,8 @@ def save_state(rid):
     room = _get_room(rid, need_state=True)
     if not room:
         return jsonify({'ok': 0, 'error': 'not_found'})
+    if not _can_write(room):
+        return jsonify({'ok': 0, 'error': 'readonly', 'msg': '只读权限，不能保存'}), 403
     data = request.get_json(force=True, silent=True) or {}
     state = data.get('state') or ''
     if isinstance(state, str) and len(state.encode('utf-8')) > MAX_STATE_BYTES:
@@ -594,8 +780,8 @@ def export_room(rid):
     读取服务端最新快照导出，不依赖浏览器端引擎状态。
     """
     room = _get_room(rid, need_state=True)
-    if not room:
-        abort(404, description='共享表格不存在或已被删除')
+    if not room or not _can_read(room):
+        abort(404, description='共享表格不存在或无权访问')
     fmt = (request.args.get('fmt') or 'xlsx').lower()
     if fmt not in ('xlsx', 'csv'):
         fmt = 'xlsx'
@@ -705,10 +891,11 @@ def export_room(rid):
     return resp
 
 
-def _summary_for_ai(db, max_chars=6000):
-    rooms = db.execute(
-        'SELECT id,name,state,version,updated_at,updated_by FROM univer_rooms '
-        'ORDER BY COALESCE(updated_at, created_at) DESC, id DESC').fetchall()
+def _summary_for_ai(db, max_chars=6000, username=None, role=None):
+    rows = db.execute(
+        'SELECT id,name,state,version,updated_at,updated_by,created_by,acl_mode FROM univer_rooms '
+        'WHERE deleted=0 ORDER BY COALESCE(updated_at, created_at) DESC, id DESC').fetchall()
+    rooms = [r for r in rows if _can_read(r, username, role)]
     if not rooms:
         return '【共享信息列表】共 0 张'
     lines = ['【共享信息列表】共 %d 张：' % len(rooms)]
@@ -790,9 +977,11 @@ def global_search(q, username):
     out = []
     try:
         for r in get_db().execute(
-                'SELECT id,name,description,created_by,updated_at FROM univer_rooms '
+                'SELECT id,name,description,created_by,updated_at,acl_mode FROM univer_rooms '
                 'WHERE deleted=0 AND (name LIKE ? OR description LIKE ? OR created_by LIKE ?) '
-                'ORDER BY COALESCE(updated_at,created_at) DESC LIMIT 6', (like, like, like)):
+                'ORDER BY COALESCE(updated_at,created_at) DESC LIMIT 20', (like, like, like)):
+            if not _can_read(r, username):
+                continue
             out.append({
                 'type': '共享信息列表',
                 'title': r['name'] or ('表格 #%s' % r['id']),
@@ -800,6 +989,8 @@ def global_search(q, username):
                                                    ('创建人 ' + (r['created_by'] or '')) if r['created_by'] else '') if x),
                 'url': '/univer/%d/' % r['id'],
             })
+            if len(out) >= 6:
+                break
     except Exception:
         pass
     return out

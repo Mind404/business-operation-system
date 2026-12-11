@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}表格权限 - {{ room.name }}{% endblock %}
+{% block content %}
+<div style="max-width:900px;margin:0 auto;padding:24px 20px 40px;">
+    <div style="margin-bottom:20px;">
+        <a href="{{ url_for('univer_sheet.index') }}" style="font-size:13px;color:#6b7280;text-decoration:none;">← 返回共享信息列表</a>
+        <h1 style="margin:10px 0 6px;font-size:22px;">🔐 表格权限</h1>
+        <div style="font-size:14px;color:#6b7280;">「{{ room.name }}」 · 创建人 {{ room.created_by|disp }}</div>
+    </div>
+
+    <form method="post" style="background:#fff;border:1px solid #e0e4ea;border-radius:12px;padding:22px 24px;">
+        <div style="margin-bottom:18px;">
+            <div style="font-size:14px;font-weight:600;color:#111827;margin-bottom:8px;">可见范围</div>
+            <label style="display:block;font-size:13px;color:#374151;margin-bottom:8px;">
+                <input type="radio" name="acl_mode" value="restricted" {% if room.acl_mode != 'all_internal' %}checked{% endif %}>
+                仅创建者、管理员和被勾选人员可见（推荐，外部访客必须用这一档）
+            </label>
+            <label style="display:block;font-size:13px;color:#374151;">
+                <input type="radio" name="acl_mode" value="all_internal" {% if room.acl_mode == 'all_internal' %}checked{% endif %}>
+                内部全员可读写，访客仍需单独勾选
+            </label>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:18px;">
+            <div>
+                <div style="font-size:14px;font-weight:600;color:#111827;margin-bottom:8px;">可查看人员</div>
+                <div style="max-height:320px;overflow:auto;border:1px solid #e5e7eb;border-radius:8px;padding:10px;background:#f9fafb;">
+                    {% for u in users %}
+                    {% set a = acl.get(u.username) %}
+                    <label style="display:block;font-size:12px;padding:4px 2px;color:#374151;">
+                        <input type="checkbox" name="read_users" value="{{ u.username }}" {% if a and a.read %}checked{% endif %}>
+                        {{ u.display_name or u.username }}{% if u.role == 'guest' %}<span style="color:#9ca3af;">（访客）</span>{% endif %}
+                    </label>
+                    {% else %}<div style="font-size:12px;color:#9ca3af;">暂无可授权人员</div>{% endfor %}
+                </div>
+            </div>
+            <div>
+                <div style="font-size:14px;font-weight:600;color:#111827;margin-bottom:8px;">可编辑人员</div>
+                <div style="max-height:320px;overflow:auto;border:1px solid #e5e7eb;border-radius:8px;padding:10px;background:#f9fafb;">
+                    {% for u in users %}
+                    {% set a = acl.get(u.username) %}
+                    <label style="display:block;font-size:12px;padding:4px 2px;color:#374151;">
+                        <input type="checkbox" name="write_users" value="{{ u.username }}" {% if a and a.write %}checked{% endif %}>
+                        {{ u.display_name or u.username }}{% if u.role == 'guest' %}<span style="color:#9ca3af;">（访客）</span>{% endif %}
+                    </label>
+                    {% else %}<div style="font-size:12px;color:#9ca3af;">暂无可授权人员</div>{% endfor %}
+                </div>
+            </div>
+        </div>
+
+        <div style="font-size:12px;color:#9ca3af;margin-top:12px;line-height:1.7;">
+            创建者与管理员始终可读写；勾选“可编辑”会自动获得查看权限。访客账号只能看到被勾选的表格，且只读或可编辑由这里决定。
+        </div>
+        <div style="margin-top:20px;display:flex;gap:10px;">
+            <button type="submit" style="padding:9px 24px;background:#2563eb;color:#fff;border:none;border-radius:8px;cursor:pointer;font-size:14px;">保存权限</button>
+            <a href="{{ url_for('univer_sheet.open_room', rid=room.id) }}" style="padding:9px 20px;background:#f3f4f6;color:#374151;border:1px solid #e0e4ea;border-radius:8px;font-size:14px;text-decoration:none;">打开表格</a>
+        </div>
+    </form>
+</div>
+{% endblock %}

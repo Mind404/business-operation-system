@@ -87,7 +87,7 @@ console.log('[polyfill] toSorted supported:', typeof Array.prototype.toSorted);
 <div id="uv-header">
   <a href="{{ url_for('univer_sheet.index') }}">← 返回列表</a>
   <span id="uv-title">📊 {{ room.name }}</span>
-  <button id="uv-save" type="button">💾 保存</button>
+  {% if can_write %}<button id="uv-save" type="button">💾 保存</button>{% endif %}
   <button id="uv-sync" type="button">⟳ 同步</button>
   <a id="uv-export" href="{{ url_for('univer_sheet.export_room', rid=room.id, fmt='xlsx') }}"
      style="background:#059669;color:#fff;border:none;border-radius:5px;padding:4px 12px;font-size:12px;text-decoration:none;cursor:pointer;">⬇ 导出 Excel</a>
@@ -306,6 +306,7 @@ window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0,
 (function () {
   var RID = {{ room.id }};
   var initVersion = {{ room.version }};
+  var CAN_WRITE = {{ 'true' if can_write else 'false' }};
   var app = null;
   var lastSaved = null;      // 本地基准快照 JSON 字符串
   var lastSynced = initVersion;   // 本地已同步到的服务端版本
@@ -321,6 +322,17 @@ window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0,
   }
 
   /* 初始化/重建 Univer 实例：加载服务端快照（JSON），空则新建空白表 */
+  function lockEditing(container) {
+    /* 只读：在捕获阶段拦截编辑类事件，保留滚轮/触控板滚动。服务端 save 还有 403 兜底。 */
+    ['pointerdown','mousedown','touchstart','keydown','keypress','paste','cut','drop','contextmenu','dblclick']
+      .forEach(function (evt) {
+        container.addEventListener(evt, function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+        }, true);
+      });
+  }
+
   function bootEditor(snapshotStr) {
     if (app) { try { app.dispose(); } catch (e) {} app = null; }
     var container = document.getElementById('univer-container');
@@ -334,6 +346,7 @@ window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0,
     try {
       app = window.UniverSheetApp.create({ container: container, snapshot: snapshot });
       window.__uvApp = app; // 调试/自动化钩子
+      if (!CAN_WRITE) lockEditing(container);
     } catch (e) {
       var em = '表格初始化失败：' + (e.message || e);
       setStatus(em, 'warn');
@@ -342,6 +355,7 @@ window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0,
     }
     app.onDirty(function () {
       if (!booted) return;
+      if (!CAN_WRITE) { setStatus('只读权限：修改不会保存，请联系创建者申请编辑权限', 'warn'); return; }
       var t = serialize();
       if (lastSaved !== null && t === lastSaved) return; // 内容未变（初始化命令），不触发保存
       if (!dirty) setStatus('编辑中…（3 秒后自动保存）');
@@ -373,12 +387,14 @@ window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0,
         if (!booted) { setStatus('数据解析失败（v' + d.version + '），请点「同步」重试', 'warn'); return; }
         lastSynced = d.version;
         var t = (d.updated_at || '').slice(5, 16);
-        setStatus(d.updated_by ? ('已同步 · ' + d.updated_by + ' ' + t) : '已同步（v' + d.version + '）', 'ok');
+        var syncMsg = d.updated_by ? ('已同步 · ' + d.updated_by + ' ' + t) : ('已同步（v' + d.version + '）');
+        setStatus((CAN_WRITE ? '' : '只读 · ') + syncMsg, 'ok');
       })
       .catch(function () { setStatus('网络异常，稍后重试', 'warn'); });
   }
 
   function doSave(force) {
+    if (!CAN_WRITE) { setStatus('只读权限，不能保存', 'warn'); return; }
     if (!app) return;
     if (!force && !dirty) return;
     var t = serialize();
@@ -405,12 +421,14 @@ window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0,
   }
 
   function scheduleSave() {
+    if (!CAN_WRITE) return;
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(function () { doSave(false); }, 3000);
   }
 
   /* 手动保存：立即把当前内容提交保存（v12.5.39 新增「💾 保存」按钮 + Ctrl/Cmd+S） */
   function manualSave() {
+    if (!CAN_WRITE) { setStatus('只读权限，不能保存', 'warn'); return; }
     if (!app) { setStatus('表格未就绪，请稍候', 'warn'); return; }
     var t = serialize();
     if (!dirty && lastSaved !== null && t === lastSaved) {
@@ -427,7 +445,7 @@ window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0,
     started = true;
     /* 周期：检测本地编辑 + 轮询他人更新 */
     setInterval(function () {
-      if (booted && app) {
+      if (booted && app && CAN_WRITE) {
         var t = serialize();
         if (lastSaved !== null && t !== lastSaved) {
           if (!dirty) setStatus('编辑中…（3 秒后自动保存）');
@@ -438,9 +456,11 @@ window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0,
       fetchState(false);
     }, 5000);
 
-    document.getElementById('uv-save').addEventListener('click', function () {
-      manualSave();
-    });
+    if (CAN_WRITE) {
+      document.getElementById('uv-save').addEventListener('click', function () {
+        manualSave();
+      });
+    }
     document.getElementById('uv-sync').addEventListener('click', function () {
       if (dirty && !confirm('当前有未保存的本地修改，强制同步将丢弃这些修改。确认继续？')) return;
       dirty = false; lastSaved = null;
@@ -451,6 +471,7 @@ window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0,
     document.addEventListener('keydown', function (e) {
       if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
         e.preventDefault();
+        if (!CAN_WRITE) { setStatus('只读权限，不能保存', 'warn'); return; }
         if (booted) manualSave();
       }
     });
@@ -460,19 +481,24 @@ window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0,
        ② 同时用 sendBeacon 尽力兜底发送最后一次快照——页面卸载时普通 fetch 会被浏览器取消，
           sendBeacon 不受影响（服务端乐观锁 base_version 会防冲突覆盖）。 */
     window.addEventListener('beforeunload', function (e) {
-      if (booted && app && dirty) {
+      if (CAN_WRITE && booted && app && dirty) {
         try {
           var payload = JSON.stringify({ state: serialize(), base_version: lastSynced });
           navigator.sendBeacon('/univer/' + RID + '/save',
             new Blob([payload], { type: 'application/json' }));
         } catch (err) {}
       }
-      if (dirty || saving) {
+      if (CAN_WRITE && (dirty || saving)) {
         e.preventDefault();
         e.returnValue = '有未保存的修改，确定离开？';
       }
     });
 
+    if (!CAN_WRITE) {
+      var sb = document.getElementById('uv-save');
+      if (sb) { sb.style.display = 'none'; }
+      setStatus('只读权限：可查看和导出，修改不会被保存', 'warn');
+    }
     fetchState(true);
     setTimeout(function () { if (!booted) setStatus('加载超时，请刷新', 'warn'); }, 15000);
   }

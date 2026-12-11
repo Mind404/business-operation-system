@@ -154,17 +154,19 @@
         <main class="main-content">
             <header class="page-header">
                 <h2>{% block page_title %}{% endblock %}</h2>
+                {% if current_role != 'guest' %}
                 <div class="global-search-container">
                     <span class="global-search-icon">🔍</span>
                     <input type="text" class="global-search-input" id="globalSearchInput" placeholder="全局搜索：WBS、需求、版本、测试、共享表格..." oninput="handleGlobalSearch(this.value)" onfocus="handleGlobalSearch(this.value)">
                     <div class="global-search-results" id="globalSearchResults"></div>
                 </div>
+                {% endif %}
                 <div class="header-actions">
                     {% block header_actions %}{% endblock %}
                     <div class="user-info">
                         <span class="user-avatar">{{ current_user[0] if current_user else 'U' }}</span>
                         <span class="user-name">{{ current_user or '未登录' }}</span>
-                        <span class="user-role">{{ current_role or '' }}</span>
+                        <span class="user-role">{{ current_role|role_cn or '' }}</span>
                         <a href="{{ url_for('logout') }}" class="logout-btn">退出</a>
                     </div>
                 </div>

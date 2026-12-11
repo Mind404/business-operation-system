@@ -7,7 +7,7 @@ import json
 import os
 import sqlite3
 from datetime import datetime
-from flask import g, session, current_app, redirect, url_for, request, flash, has_request_context
+from flask import g, session, current_app, redirect, url_for, request, flash, has_request_context, jsonify
 
 # ============================================================
 # 插件清单
@@ -415,6 +415,20 @@ def inject_nav_context():
     if not user_id:
         return {'nav_core': [], 'nav_biz': [], 'nav_ext': [], 'nav_all_plugins': PLUGINS, 'user_subscribed': set()}
     registered = set(current_app.view_functions.keys())
+    # v17.8.29.3 访客权限：访客只保留共享信息列表，不暴露工作台和任何内部插件
+    if session.get('user_role') == 'guest':
+        man = _manifest_map().get('univer_sheet') or {}
+        one = {
+            'id': 'univer_sheet', 'name': man.get('name', '共享信息列表'),
+            'icon': man.get('icon', '📋'), 'group': man.get('group', '业务插件'),
+            'core': 0, 'desc': man.get('description', ''), 'external': False,
+            'endpoint': man.get('endpoint', 'univer_sheet.index'),
+            'nav_path': man.get('url_prefix', '/univer'),
+        }
+        if one['endpoint'] not in registered:
+            one = None
+        return {'nav_core': [], 'nav_biz': [one] if one else [], 'nav_ext': [],
+                'nav_all_plugins': [one] if one else [], 'user_subscribed': set()}
     enabled_ids = _enabled_ids()
     available = [p for p in PLUGINS if p['endpoint'] in registered and p['id'] in enabled_ids]
     core_plugins = [p for p in available if p['core'] and p['id'] != 'profile']  # v12.4.4 合并：个人中心并入工作台，导航只留工作台
@@ -663,7 +677,7 @@ def _manifest_prefix_plugin(path):
 
 
 # v12.2.0 平台层角色拦截：插件 manifest 声明 min_role 时按路径前缀映射角色等级
-_ROLE_LEVEL = {'platform_admin': 3, 'admin': 2, 'user': 1}
+_ROLE_LEVEL = {'platform_admin': 3, 'admin': 2, 'user': 1, 'guest': 1}
 _min_role_prefix_cache = {}
 
 
@@ -690,6 +704,24 @@ def register_plugin_guard(app):
     v12.2.0：新增 manifest.min_role 平台层角色拦截（可选，不声明则不拦截）"""
     @app.before_request
     def _guard():
+        # v17.8.29.3 访客权限：访客账号只允许共享信息列表。放在最前面，避免被 /、/admin、
+        # /api/open/v1 等白名单或免守卫路由绕过。
+        if session.get('user_role') == 'guest':
+            _p = request.path or '/'
+            if _p == '/' or _p == '':
+                return redirect('/univer/')
+            if _p in ('/favicon.ico',):
+                return None
+            if _p.startswith('/univer'):
+                if not _plugin_enabled_map().get('univer_sheet', True):
+                    return jsonify({'error': 'forbidden', 'message': '共享信息列表插件已停用'}), 403
+                return None
+            if _p.startswith(('/profile', '/logout', '/login', '/static')):
+                return None
+            if _p.startswith('/api/'):
+                return jsonify({'error': 'forbidden', 'message': '访客账号仅可访问共享信息列表'}), 403
+            flash('访客账号仅可访问共享信息列表', 'error')
+            return redirect('/univer/')
         if request.path.startswith(_WHITELIST_PREFIX):
             return None
         # 静态资源、核心路由等放行

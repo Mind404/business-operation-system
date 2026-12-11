@@ -669,7 +669,7 @@ def inject_user():
                 enumerate(nav['nav_biz']),
                 key=lambda it: (rank.get((it[1] or {}).get('id'), 50), it[0]))]
         ctx.update(nav)
-        ctx['nav_admin'] = _apply_nav_order(list(NAV_ADMIN_ITEMS), order)
+        ctx['nav_admin'] = [] if session.get('user_role') == 'guest' else _apply_nav_order(list(NAV_ADMIN_ITEMS), order)
         ctx['nav_order'] = order
     except Exception as e:
         import traceback
@@ -708,6 +708,9 @@ def login():
             _bind_login_session(user['id'])
             _record_login_success(username)
             log_operation('系统', '登录', f'{user["username"]} 登录系统', user['username'])
+            # v17.8.29.3 访客权限：访客登录后直接进共享信息列表，不经过内部工作台
+            if (user['role'] or '') == 'guest':
+                return redirect(next_url if next_url.startswith('/univer') else '/univer/')
             return redirect(next_url if next_url else '/')
         else:
             _record_login_fail(username)
@@ -783,6 +786,7 @@ ROLE_PERMISSIONS = {
     'platform_admin': {'name': '平台管理员', 'desc': '系统管理（用户管理/插件管理/日志）+ 全部业务'},
     'admin':          {'name': '管理员',     'desc': '业务管理（插件内管理操作/审批）'},
     'user':           {'name': '普通用户',   'desc': '业务查看与提交（按插件规范）'},
+    'guest':          {'name': '访客',       'desc': '仅共享信息列表（按表格授权只读/可编辑）'},
 }
 
 
@@ -826,7 +830,7 @@ def admin_users_export():
     rows = db.execute(
         'SELECT username, display_name, role, is_active, department, created_at '
         'FROM users WHERE COALESCE(deleted,0)=0 ORDER BY id').fetchall()
-    role_cn = {'platform_admin': '平台管理员', 'admin': '管理员', 'user': '普通用户'}
+    role_cn = {'platform_admin': '平台管理员', 'admin': '管理员', 'user': '普通用户', 'guest': '访客'}
     import csv
     buf = io.StringIO()
     w = csv.writer(buf)
@@ -922,7 +926,7 @@ def admin_user_create():
     if len(password) < 4:
         flash('密码至少4位', 'error')
         return redirect(url_for('admin_users'))
-    if role not in ('platform_admin', 'admin', 'user'):
+    if role not in ('platform_admin', 'admin', 'user', 'guest'):
         role = 'user'
     db = get_db()
     exists = db.execute('SELECT id, deleted FROM users WHERE username=?', (username,)).fetchone()
@@ -968,7 +972,7 @@ def admin_users_template():
             c.alignment = Alignment(horizontal='center')
         ws.append(['zhangsan', '123456', '张三', '普通用户', '计划管理部'])
         ws.append(['', '', '', '', ''])
-        ws.append(['说明：登录名必填且唯一；初始密码至少4位；角色填写 普通用户/管理员/平台管理员；显示名留空默认用登录名；部门选填。导入从第2行开始逐行读取，遇到空登录名即停止。', '', '', '', ''])
+        ws.append(['说明：登录名必填且唯一；初始密码至少4位；角色填写 普通用户/管理员/平台管理员/访客；显示名留空默认用登录名；部门选填。导入从第2行开始逐行读取，遇到空登录名即停止。', '', '', '', ''])
         ws['A4'].font = Font(color='9CA3AF', size=9)
         for col, w in zip('ABCDE', [18, 12, 14, 14, 16]):
             ws.column_dimensions[col].width = w
@@ -1003,8 +1007,8 @@ def admin_users_import():
     except Exception as e:
         flash(f'Excel 解析失败：{e}', 'error')
         return redirect(url_for('admin_users'))
-    role_map = {'普通用户': 'user', '管理员': 'admin', '平台管理员': 'platform_admin',
-                'user': 'user', 'admin': 'admin', 'platform_admin': 'platform_admin'}
+    role_map = {'普通用户': 'user', '管理员': 'admin', '平台管理员': 'platform_admin', '访客': 'guest',
+                'user': 'user', 'admin': 'admin', 'platform_admin': 'platform_admin', 'guest': 'guest'}
     db = get_db()
     ok, fail = 0, []
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
@@ -1021,7 +1025,7 @@ def admin_users_import():
         department = str(row[4]).strip() if len(row) > 4 and row[4] is not None else ''
         role = role_map.get(role_raw)
         if not role:
-            fail.append((idx, f'角色「{role_raw}」不合法（应为 普通用户/管理员/平台管理员）'))
+            fail.append((idx, f'角色「{role_raw}」不合法（应为 普通用户/管理员/平台管理员/访客）'))
             continue
         if len(password) < 4:
             fail.append((idx, '初始密码少于4位'))
@@ -1070,7 +1074,7 @@ def admin_user_update(uid):
         is_active = 1 if request.form.get('is_active') == '1' else 0
     else:
         is_active = user['is_active']
-    if role not in ('platform_admin', 'admin', 'user'):
+    if role not in ('platform_admin', 'admin', 'user', 'guest'):
         role = user['role']
     # 不允许停用最后一个平台管理员
     if user['role'] == 'platform_admin' and is_active == 0:
