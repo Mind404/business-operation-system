@@ -1499,6 +1499,14 @@ def ensure_external_plugin_tables():
             target = None
             try:
                 target = importlib.import_module(f'plugins.{pid}.routes')
+            except ModuleNotFoundError as e:
+                # 少数内置插件（如 file_center）把路由直接写在包 __init__ 里，
+                # 没有单独的 routes.py；回退到包模块，避免启动自愈时报“路由导入失败”。
+                if e.name == f'plugins.{pid}.routes':
+                    target = importlib.import_module(f'plugins.{pid}')
+                else:
+                    report.append(f'{pid}: 路由导入失败 {e}')
+                    continue
             except Exception as e:
                 report.append(f'{pid}: 路由导入失败 {e}')
                 continue

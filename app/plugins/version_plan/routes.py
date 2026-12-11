@@ -2109,6 +2109,14 @@ def product_delete(code):
                          (code,)).fetchone()[0]
         if n:
             refs.append('%d 个用例模块' % n)
+        n = qcon.execute('SELECT COUNT(*) FROM qt_cases WHERE product_code=?',
+                         (code,)).fetchone()[0]
+        if n:
+            refs.append('%d 条用例' % n)
+        n = qcon.execute('SELECT COUNT(*) FROM qt_case_suites WHERE product_code=?',
+                         (code,)).fetchone()[0]
+        if n:
+            refs.append('%d 个用例套件' % n)
     except Exception:
         pass
     try:

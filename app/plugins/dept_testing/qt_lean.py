@@ -446,6 +446,7 @@ def task_delete(cid):
         _delete_in(con, D.t('qt_iter_reqs'), 'round_id', round_ids)
         _delete_in(con, D.t('qt_iter_cases'), 'round_id', round_ids)
         _delete_in(con, D.t('qt_iter_exclusions'), 'round_id', round_ids)
+        _delete_in(con, D.t('qt_case_suite_items'), 'case_id', case_ids)
         _delete_in(con, D.t('qt_case_reviewers'), 'case_id', case_ids)
         _delete_in(con, D.t('qt_case_review_logs'), 'case_id', case_ids)
         _delete_in(con, D.t('qt_req_case_links'), 'case_id', case_ids)

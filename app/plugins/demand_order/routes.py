@@ -3060,6 +3060,7 @@ def admin_delete(order_id):
 
     db = get_db()
     qcon = None
+    demand_committed = False
     try:
         from plugins.dept_testing import qt_db as Q
         Q.ensure()
@@ -3079,6 +3080,8 @@ def admin_delete(order_id):
             case_ids = [int(x[0]) for x in case_rows]
         if case_ids:
             cmarks = ','.join('?' * len(case_ids))
+            qcon.execute('DELETE FROM %s WHERE case_id IN (%s)' % (Q.t('qt_case_suite_items'), cmarks),
+                         tuple(case_ids))
             for table in ('qt_case_reviewers', 'qt_case_review_logs'):
                 qcon.execute('DELETE FROM %s WHERE case_id IN (%s)' % (Q.t(table), cmarks),
                              tuple(case_ids))
@@ -3092,13 +3095,15 @@ def admin_delete(order_id):
                          tuple(req_ids))
             qcon.execute('DELETE FROM %s WHERE id IN (%s)' % (Q.t('qt_requirements'), rmarks),
                          tuple(req_ids))
-        qcon.commit()
 
+        # 先把主库删除提交，再提交公共用例清理；主库失败时公共用例可整体回滚。
         db.execute('BEGIN IMMEDIATE')
         for table in (L_UNLOCK_GRANTS, L_FILES, L_STEPS, L_TRANSFERS, L_TIMELINE, L_SCHEMES):
             db.execute('DELETE FROM %s WHERE order_id=?' % _t(table), (order_id,))
         db.execute('DELETE FROM %s WHERE id=?' % _t(L_ORDERS), (order_id,))
         db.commit()
+        demand_committed = True
+        qcon.commit()
 
         try:
             pcon = get_plugin_db('version_plan')
@@ -3116,6 +3121,9 @@ def admin_delete(order_id):
                 qcon.rollback()
         except Exception:
             pass
+        if demand_committed:
+            flash('需求工单已删除，但关联公共用例清理失败：%s。请到用例库检查并手工清理。' % exc, 'error')
+            return redirect(url_for('demand_order.index'))
         flash('删除失败，数据未改动：%s' % exc, 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id))
 
