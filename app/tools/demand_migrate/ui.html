@@ -94,10 +94,24 @@ footer{margin-top:20px;text-align:center;color:#94a3b8;font-size:11.5px}
       <div class="logo">迁移</div>
       <div><h1>需求历史迁移工具</h1><p class="sub">V13 表格 → V17.8.29.3 需求工单 · 产品勘误 · 多产品拆分 · 自动编号</p></div>
     </div>
-    <div class="pill"><span class="dot"></span><span>只在本机运行</span></div>
+    <div class="pill" id="snapPill"><span class="dot"></span><span id="snapPillText">检查快照中…</span></div>
   </header>
 
-  <div class="notice"><div class="ico">!</div><div>先把旧表另存为 <b>.xlsx</b>，确认表头是“需求名称 / 模组类型 / 需求内容 / 需求单位 / 需求跟进人 / 需求是否采纳 / 版本响应情况 / 需求是否闭环”。工具不会改动原文件；写入前会自动备份需求库。</div></div>
+  <div class="notice"><div class="ico">!</div><div>本工具是<b>完全独立</b>的：只读取平台数据快照，所有处理都在工具自己的 data 目录里，<b>不会写平台 app/data</b>。生成替换包后，由你停平台、手动替换 demand_order.db，风险可控、可回退。</div></div>
+
+  <section class="card upload" id="setupCard">
+    <div>
+      <h2>0. 导入平台数据快照</h2>
+      <p>填平台根目录（含 app 文件夹的那一层）。工具只读复制，不修改平台；换平台数据后可以重新导入。</p>
+      <div style="height:12px"></div>
+      <input id="platformRoot" class="input" type="text" placeholder="例如：D:\业务系统v17.8.29.3-资料中心">
+    </div>
+    <div>
+      <label class="label">当前快照状态</label>
+      <div id="snapshotMsg" class="hint" style="font-size:12px;color:#475569;margin:0 0 10px">正在检查…</div>
+      <button id="snapshotBtn" class="btn btn-secondary" style="width:100%">导入 / 刷新快照</button>
+    </div>
+  </section>
 
   <section class="card upload">
     <div>
@@ -152,15 +166,14 @@ footer{margin-top:20px;text-align:center;color:#94a3b8;font-size:11.5px}
         </table>
       </div>
       <div class="footbar">
-        <div class="hint" style="margin:0" id="lineHint">0 条工单待导入</div>
+        <div class="hint" style="margin:0" id="lineHint">0 条工单待生成</div>
         <div class="spacer"></div>
-        <button id="exportBtn" class="btn btn-secondary">导出初始化库（.zip）</button>
-        <button id="writeBtn" class="btn btn-green">写入当前系统</button>
+        <button id="exportBtn" class="btn btn-green">生成替换包（.zip）</button>
       </div>
     </section>
   </div>
 
-  <footer>需求历史迁移工具 · 独立运行，不修改平台插件代码 · 数据只在本地处理</footer>
+  <footer>需求历史迁移工具 · 完全独立 · 不写平台目录 · 只生成可替换的需求库</footer>
 </div>
 
 <div id="resultMask" class="modal-mask"><div class="modal">
@@ -280,8 +293,8 @@ function renderStats(){
   let valid=0,bad=0,lines=0;
   state.rows.forEach(r=>{const e=rowIssues(r);if(e.length)bad++;else{valid++;lines+=Math.max(1,rowProducts(r).length)}});
   $('mTotal').textContent=total;$('mValid').textContent=valid;$('mBad').textContent=bad;$('mLines').textContent=lines;$('mTokens').textContent=state.tokens.length;
-  $('lineHint').textContent=lines+' 条工单待导入'+(bad?'，'+bad+' 行缺字段将被跳过':'');
-  $('writeBtn').disabled=!valid;$('exportBtn').disabled=!valid;
+  $('lineHint').textContent=lines+' 条工单待生成'+(bad?'，'+bad+' 行缺字段将被跳过':'');
+  $('exportBtn').disabled=!valid;
 }
 
 function collectRows(){
@@ -289,8 +302,41 @@ function collectRows(){
   return state.rows;
 }
 
+function setSnapshotStatus(s){
+  state.snapshot=s||{};
+  const ready=!!state.snapshot.ready;
+  $('snapPillText').textContent=ready?'快照已导入':'未导入快照';
+  $('snapPill').className='pill';
+  if(!ready) $('snapPill').style.borderColor='#fecaca';
+  const msg=$('snapshotMsg');
+  if(ready){
+    const src=state.snapshot.source_root?('来源：'+state.snapshot.source_root+'；'):'';
+    msg.innerHTML=src+'工具副本已有 <b>'+(state.snapshot.orders==null?'—':state.snapshot.orders)+'</b> 条需求；导入时间：'+(state.snapshot.imported_at||'—');
+  }else{
+    msg.textContent='还没有快照。先填平台根目录，点右侧按钮导入；工具只读复制，不会改平台。';
+  }
+}
+async function loadStatus(){
+  try{
+    const res=await fetch('/api/status');const data=await res.json();
+    if(data.ok) setSnapshotStatus(data.snapshot);
+  }catch(e){ $('snapshotMsg').textContent='读取状态失败：'+e.message; }
+}
+async function importSnapshot(){
+  const root=($('platformRoot').value||'').trim();
+  if(!root){showError('请先填写平台根目录');return;}
+  const btn=$('snapshotBtn');btn.disabled=true;btn.textContent='导入中…';
+  try{
+    const res=await fetch('/api/snapshot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({platform_root:root})});
+    const data=await res.json();if(!data.ok)throw new Error(data.error||'导入失败');
+    setSnapshotStatus({ready:true,source_root:data.snapshot.source_root,imported_at:data.snapshot.imported_at,orders:data.snapshot.orders});
+    $('snapshotMsg').innerHTML='快照已导入；产品 '+data.products+' 个，用户 '+data.users+' 个。平台目录没有任何写入。';
+  }catch(e){showError(e.message)}finally{btn.disabled=false;btn.textContent='导入 / 刷新快照'}
+}
+
 async function parseFile(){
-  clearError();const f=$('file').files[0];if(!f){showError('请选择 .xlsx 文件');return;}
+  clearError();if(!(state.snapshot&&state.snapshot.ready)){showError('请先导入平台数据快照，再解析旧表');return;}
+  const f=$('file').files[0];if(!f){showError('请选择 .xlsx 文件');return;}
   const fd=new FormData();fd.append('file',f);fd.append('year',$('year').value||String(new Date().getFullYear()));
   const btn=$('parseBtn');btn.disabled=true;btn.textContent='解析中…';
   try{
@@ -308,24 +354,22 @@ function closeResult(){$('resultMask').classList.remove('show')}
 async function run(action){
   const rows=collectRows();
   if(!rows.length){showError('没有数据');return;}
+  if(!(state.snapshot&&state.snapshot.ready)){showError('请先导入平台数据快照');return;}
   const confirmer=$('confirmer').value;
-  if(action==='write'&&!confirm('将直接写入当前需求工单库，并自动备份。确定继续？'))return;
-  const btn=action==='write'?$('writeBtn'):$('exportBtn');const old=btn.textContent;btn.disabled=true;btn.textContent='处理中…';
+  const btn=$('exportBtn');const old=btn.textContent;btn.disabled=true;btn.textContent='生成中…';
   try{
-    const res=await fetch('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rows:rows,product_map:state.productMap,confirmer:confirmer,action:action,source_name:state.sourceName})});
+    const res=await fetch('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rows:rows,product_map:state.productMap,confirmer:confirmer,action:'export',source_name:state.sourceName})});
     const data=await res.json();
     if(!data.ok)throw new Error((data.error||'处理失败')+(data.issues&&data.issues.length?'；'+data.issues.map(x=>x.title+':'+x.issues.join('、')).join('；'):''));
-    $('resultTitle').textContent=data.action==='write'?'写入完成':'初始化库已生成';
+    $('resultTitle').textContent='替换包已生成';
     $('resultSub').textContent='批次 '+data.batch+' · 新增 '+data.inserted.length+' 条 · 跳过 '+data.skipped.length+' 条';
-    let html='';
-    if(data.action==='write'){html='<div class="warn">数据已写入当前需求工单库。刷新平台需求工单页面即可看到；备份文件：<br><b>'+esc(data.backup)+'</b></div>';}
-    else{html='<div class="warn">下载后按压缩包内“导入说明.txt”替换空库；本库含业务数据，不要上传公开链接。</div>';}
+    let html='<div class="warn">平台目录没有被修改。下载后停平台，按压缩包内“导入说明.txt”手动替换 app/data/demand_order.db。</div>';
     if(data.issues&&data.issues.length){html+='<div class="warn">另有 '+data.issues.length+' 行缺字段被跳过：<br>'+data.issues.slice(0,8).map(x=>esc(x.title)+'：'+esc(x.issues.join('、'))).join('<br>')+'</div>';}
     html+='<div class="result-list"><table><thead><tr><th>工单号</th><th>产品</th><th>需求名称</th><th>状态</th></tr></thead><tbody>'+
       data.inserted.map(x=>'<tr><td>'+esc(x.no)+'</td><td>'+esc(x.product)+'</td><td>'+esc(x.title)+'</td><td>'+esc(x.status)+'</td></tr>').join('')+'</tbody></table></div>';
     $('resultBox').innerHTML=html;
     const acts=$('resultActions');acts.innerHTML='';
-    if(data.action==='export'){acts.innerHTML='<a class="btn btn-primary" style="text-decoration:none" href="'+esc(data.download)+'">下载初始化库</a>';}
+    acts.innerHTML='<a class="btn btn-primary" style="text-decoration:none" href="'+esc(data.download)+'">下载替换包</a>';
     $('resultMask').classList.add('show');
   }catch(e){showError(e.message)}finally{btn.disabled=false;btn.textContent=old}
 }
@@ -334,8 +378,9 @@ function init(){
   const now=new Date();$('year').value=String(now.getFullYear());
   $('parseBtn').onclick=parseFile;
   $('onlyBad').onchange=renderRows;
-  $('writeBtn').onclick=()=>run('write');
+  $('snapshotBtn').onclick=importSnapshot;
   $('exportBtn').onclick=()=>run('export');
+  loadStatus();
 }
 init();
 </script>

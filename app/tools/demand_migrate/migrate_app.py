@@ -1,13 +1,14 @@
 # -*- coding: utf-8 -*-
-"""需求历史迁移小工具（独立运行，不改平台插件代码）
+"""需求历史迁移小工具（完全独立，不碰平台目录）
 
 用法：
-  把本目录放在平台根目录下（与 app、python 同级），双击“启动迁移工具.bat”。
-工具读取旧 Excel 需求台账，映射产品、拆分多产品需求，然后：
-  1) 直接写入当前“需求工单”空库 / 已有库（自动备份、按来源去重）；
-  2) 或导出一个可替换的 demand_order.db 初始化库。
+  解压到任意目录，双击“启动迁移工具.bat”，浏览器打开本工具。
+  第一次使用时，在页面里填平台根目录，点“导入平台数据快照”；
+  工具只读取平台数据库，复制一份到自己的 data 目录，之后所有处理都在副本上。
+  工具不会写平台 app/data，只会生成一个可替换的 demand_order.db 压缩包；
+  由使用者停平台后手动替换，风险可控、可回退。
 
-只依赖 Python 标准库 + openpyxl（平台自带）。
+只依赖 Python 标准库 + openpyxl + Flask（随包附带 python 运行时）。
 """
 import json
 import os
@@ -26,11 +27,18 @@ from pathlib import Path
 from flask import Flask, Response, jsonify, request, send_file
 
 TOOL_DIR = Path(__file__).resolve().parent
+DATA_DIR = TOOL_DIR / 'data'
 WORK_DIR = TOOL_DIR / 'work'
 BACKUP_DIR = TOOL_DIR / 'backups'
 OUT_DIR = TOOL_DIR / 'out'
-for d in (WORK_DIR, BACKUP_DIR, OUT_DIR):
+for d in (DATA_DIR, WORK_DIR, BACKUP_DIR, OUT_DIR):
     d.mkdir(parents=True, exist_ok=True)
+
+MAIN_DB = DATA_DIR / 'business.db'
+DEMAND_DB = DATA_DIR / 'demand_order.db'
+VERSION_DB = DATA_DIR / 'version_plan.db'
+UI_FILE = TOOL_DIR / 'ui.html'
+SNAPSHOT_META = DATA_DIR / 'snapshot.json'
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 32 * 1024 * 1024
@@ -55,31 +63,70 @@ TABLE_LOGICAL = {
 }
 
 
-def find_platform_root():
-    env = os.environ.get('DEMAND_MIGRATE_PLATFORM_ROOT', '').strip()
-    candidates = []
-    if env:
-        candidates.append(Path(env).expanduser())
-    # 放在 app/tools/demand_migrate 下
-    candidates.append(Path(__file__).resolve().parents[3])
-    # 放在平台根目录下的独立文件夹里
-    candidates.append(Path(__file__).resolve().parents[1])
-    candidates.extend([Path.cwd(), Path.cwd().parent])
-    for p in candidates:
+def snapshot_ready():
+    return MAIN_DB.is_file() and DEMAND_DB.is_file() and VERSION_DB.is_file()
+
+
+def snapshot_info():
+    if not snapshot_ready():
+        return {'ready': False}
+    info = {'ready': True, 'data_dir': str(DATA_DIR)}
+    try:
+        meta = json.loads(SNAPSHOT_META.read_text(encoding='utf-8'))
+        info.update(meta)
+    except Exception:
+        pass
+    try:
+        con = sqlite3.connect(str(DEMAND_DB))
         try:
-            if (p / 'app' / 'business.db').is_file() and (p / 'app' / 'data').is_dir():
-                return p.resolve()
-        except Exception:
-            continue
-    raise RuntimeError('没有找到平台目录。请把迁移工具放在平台根目录下（与 app、python 同级）再启动。')
+            tables = resolve_tables()
+            info['orders'] = con.execute('SELECT COUNT(*) FROM %s' % tables['orders']).fetchone()[0]
+        finally:
+            con.close()
+    except Exception:
+        pass
+    return info
 
 
-ROOT = find_platform_root()
-APP_DIR = ROOT / 'app'
-MAIN_DB = APP_DIR / 'business.db'
-DEMAND_DB = APP_DIR / 'data' / 'demand_order.db'
-VERSION_DB = APP_DIR / 'data' / 'version_plan.db'
-UI_FILE = TOOL_DIR / 'ui.html'
+def sqlite_copy(src, dst):
+    """只读打开源库，用 SQLite backup API 复制；不创建/修改源库的 -wal/-shm。"""
+    source = sqlite3.connect(src.resolve().as_uri() + '?mode=ro', uri=True, timeout=30)
+    target = sqlite3.connect(str(dst))
+    try:
+        source.backup(target)
+    finally:
+        target.close()
+        source.close()
+
+
+def import_snapshot(platform_root):
+    """只读平台库，复制三份到工具自己的 data 目录；绝不写平台目录。"""
+    root = Path(platform_root).expanduser().resolve()
+    app_dir = root / 'app'
+    data_dir = app_dir / 'data'
+    src_main = app_dir / 'business.db'
+    src_demand = data_dir / 'demand_order.db'
+    src_version = data_dir / 'version_plan.db'
+    missing = [str(p) for p in (src_main, src_demand, src_version) if not p.is_file()]
+    if missing:
+        raise RuntimeError('平台目录不完整，缺少：' + '；'.join(missing))
+
+    # 已有的工作副本先留一份，避免误覆盖
+    if snapshot_ready():
+        ts = datetime.now().strftime('%Y%m%d_%H%M%S')
+        for f in (MAIN_DB, DEMAND_DB, VERSION_DB):
+            if f.is_file():
+                shutil.copy2(str(f), str(BACKUP_DIR / ('snapshot_%s_%s' % (ts, f.name))))
+
+    sqlite_copy(src_main, MAIN_DB)
+    sqlite_copy(src_version, VERSION_DB)
+    sqlite_copy(src_demand, DEMAND_DB)
+    meta = {
+        'source_root': str(root),
+        'imported_at': now_text(),
+    }
+    SNAPSHOT_META.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding='utf-8')
+    return {'root': str(root), 'source_root': str(root), 'imported_at': meta['imported_at']}
 
 
 def now_text():
@@ -533,41 +580,6 @@ def insert_lines(db, lines, batch_id):
     return inserted, skipped
 
 
-def open_db():
-    con = sqlite3.connect(str(DEMAND_DB), timeout=30)
-    con.row_factory = sqlite3.Row
-    con.execute('PRAGMA busy_timeout=30000')
-    return con
-
-
-def backup_db():
-    ts = datetime.now().strftime('%Y%m%d_%H%M%S')
-    dst = BACKUP_DIR / ('demand_order_%s.db' % ts)
-    src = sqlite3.connect(str(DEMAND_DB), timeout=30)
-    out = sqlite3.connect(str(dst))
-    try:
-        src.backup(out)
-    finally:
-        out.close()
-        src.close()
-    return dst
-
-
-def write_direct(lines, batch_id):
-    backup = backup_db()
-    con = open_db()
-    try:
-        con.execute('BEGIN IMMEDIATE')
-        inserted, skipped = insert_lines(con, lines, batch_id)
-        con.commit()
-    except Exception:
-        con.rollback()
-        raise
-    finally:
-        con.close()
-    return backup, inserted, skipped
-
-
 def export_db(lines, batch_id):
     ts = datetime.now().strftime('%Y%m%d_%H%M%S')
     base = OUT_DIR / ('需求迁移_' + ts)
@@ -594,19 +606,20 @@ def export_db(lines, batch_id):
     manifest = {
         'batch_id': batch_id,
         'created_at': now_text(),
-        'platform_root': str(ROOT),
+        'snapshot_source': str(SNAPSHOT_META),
         'inserted': inserted,
         'skipped': skipped,
         'total_orders': len(inserted),
     }
     (base / '迁移清单.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
     (base / '导入说明.txt').write_text(
-        '需求迁移初始化库\n\n'
+        '需求迁移替换包（由独立工具生成，未修改平台目录）\n\n'
         '1. 停平台服务。\n'
-        '2. 备份 app/data/demand_order.db 及 -wal/-shm。\n'
+        '2. 备份 app/data/demand_order.db 及 -wal/-shm 文件。\n'
         '3. 用本目录的 demand_order.db 替换 app/data/demand_order.db。\n'
         '4. 删除旧的 -wal/-shm 文件（如果有）。\n'
         '5. 启动平台，打开需求工单核对数量和详情。\n\n'
+        '如果核对有问题，直接用第 2 步的备份恢复，平台数据不受工具影响。\n'
         '本库含业务数据，不要上传 GitHub 或公开链接。\n', encoding='utf-8')
     zip_path = base.with_suffix('.zip')
     with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as z:
@@ -625,8 +638,30 @@ def index():
     return Response(UI_FILE.read_text(encoding='utf-8'), mimetype='text/html; charset=utf-8')
 
 
+@app.route('/api/status')
+def api_status():
+    return jsonify({'ok': True, 'snapshot': snapshot_info()})
+
+
+@app.route('/api/snapshot', methods=['POST'])
+def api_snapshot():
+    data = request.get_json(silent=True) or {}
+    root = (data.get('platform_root') or '').strip()
+    if not root:
+        return jsonify({'ok': False, 'error': '请填写平台根目录'}), 400
+    try:
+        import_snapshot(root)
+        info = snapshot_info()
+        return jsonify({'ok': True, 'snapshot': info, 'products': len(load_products()),
+                        'users': len(load_users())})
+    except Exception as e:
+        return jsonify({'ok': False, 'error': str(e)}), 400
+
+
 @app.route('/api/parse', methods=['POST'])
 def api_parse():
+    if not snapshot_ready():
+        return jsonify({'ok': False, 'error': '请先导入平台数据快照，再解析旧表'}), 400
     f = request.files.get('file')
     if not f or not f.filename:
         return jsonify({'ok': False, 'error': '请选择 Excel 文件'}), 400
@@ -667,11 +702,15 @@ def api_parse():
 
 @app.route('/api/run', methods=['POST'])
 def api_run():
+    if not snapshot_ready():
+        return jsonify({'ok': False, 'error': '请先导入平台数据快照，再生成替换包'}), 400
     data = request.get_json(silent=True) or {}
     rows = data.get('rows') or []
     product_map = data.get('product_map') or {}
     confirmer = data.get('confirmer') or ''
-    action = data.get('action') or 'write'
+    action = data.get('action') or 'export'
+    if action != 'export':
+        return jsonify({'ok': False, 'error': '独立版不直接写平台库，只生成替换包'}), 400
     if not rows:
         return jsonify({'ok': False, 'error': '没有可处理的数据'}), 400
     products = load_products()
@@ -687,15 +726,10 @@ def api_run():
     batch = batch_id_now()
     lines = prepare_lines(valid, batch, confirmer, product_map)
     try:
-        if action == 'export':
-            path, inserted, skipped, manifest = export_db(lines, batch)
-            return jsonify({'ok': True, 'action': 'export', 'batch': batch,
-                            'inserted': inserted, 'skipped': skipped, 'issues': issues,
-                            'download': '/download/%s' % path.name, 'manifest': manifest})
-        backup, inserted, skipped = write_direct(lines, batch)
-        return jsonify({'ok': True, 'action': 'write', 'batch': batch,
+        path, inserted, skipped, manifest = export_db(lines, batch)
+        return jsonify({'ok': True, 'action': 'export', 'batch': batch,
                         'inserted': inserted, 'skipped': skipped, 'issues': issues,
-                        'backup': str(backup)})
+                        'download': '/download/%s' % path.name, 'manifest': manifest})
     except Exception as e:
         return jsonify({'ok': False, 'error': str(e)}), 500
 
@@ -712,7 +746,8 @@ def main():
     port = int(os.environ.get('DEMAND_MIGRATE_PORT', '5057'))
     url = 'http://127.0.0.1:%d/' % port
     print('需求历史迁移工具已启动：' + url)
-    print('平台目录：' + str(ROOT))
+    print('工作目录：' + str(TOOL_DIR))
+    print('数据快照：' + ('已导入' if snapshot_ready() else '未导入（请在页面里导入平台数据快照）'))
     threading.Timer(1.0, lambda: webbrowser.open(url)).start()
     try:
         from waitress import serve
