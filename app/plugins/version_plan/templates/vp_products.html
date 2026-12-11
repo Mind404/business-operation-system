@@ -34,21 +34,30 @@
       <tbody>
       {% for p in rows %}
         {% if is_admin %}
-        <form method="post" action="{{ url_for('version_plan.product_edit', code=p['code']) }}">
+        {% set fid = 'product-edit-' ~ loop.index %}
         <tr>
           <td><b>{{ p['code'] }}</b></td>
-          <td><input class="vp-input" name="name" value="{{ p['name'] }}"></td>
-          <td><input class="vp-input" name="owner" value="{{ p['owner'] or '' }}"></td>
+          <td><input form="{{ fid }}" class="vp-input" name="name" value="{{ p['name'] }}"></td>
+          <td><input form="{{ fid }}" class="vp-input" name="owner" value="{{ p['owner'] or '' }}"></td>
           <td>
-            <select class="vp-select" name="status">
+            <select form="{{ fid }}" class="vp-select" name="status">
               <option value="启用" {{ 'selected' if p['status'] == '启用' }}>启用</option>
               <option value="停用" {{ 'selected' if p['status'] == '停用' }}>停用</option>
             </select>
           </td>
-          <td><input class="vp-input" name="description" value="{{ p['description'] or '' }}"></td>
-          <td style="white-space:nowrap"><button class="vp-btn vp-btn-sm" type="submit">保存</button></td>
+          <td><input form="{{ fid }}" class="vp-input" name="description" value="{{ p['description'] or '' }}"></td>
+          <td style="white-space:nowrap">
+            <form id="{{ fid }}" method="post" action="{{ url_for('version_plan.product_edit', code=p['code']) }}"></form>
+            <button form="{{ fid }}" class="vp-btn vp-btn-sm" type="submit">保存</button>
+            {% if is_platform_admin %}
+            <form method="post" action="{{ url_for('version_plan.product_delete', code=p['code']) }}" style="display:inline"
+                  onsubmit="return confirm('确认删除产品「{{ p['code'] }} / {{ p['name'] }}」？\n\n仅用于删除错误建档且没有被版本、需求、测试任务、模块或客户记录引用的产品；删除后不可恢复。')">
+              <button class="vp-btn vp-btn-sm vp-btn-danger" type="submit"
+                      title="平台管理员纠错：删除错误建档的产品">删除</button>
+            </form>
+            {% endif %}
+          </td>
         </tr>
-        </form>
         {% else %}
         <tr><td><b>{{ p['code'] }}</b></td><td>{{ p['name'] }}</td><td>{{ p['owner']|disp or '-' }}</td><td>{{ p['status'] }}</td><td>{{ p['description'] or '-' }}</td></tr>
         {% endif %}
@@ -57,6 +66,6 @@
     </table>
   </div>
   {% else %}<div class="vp-empty">还没有产品。</div>{% endif %}
-  <p class="vp-muted" style="margin:10px 0 0;font-size:12px">删除产品请用管理员账号，且该产品下不能已有版本。</p>
+  <p class="vp-muted" style="margin:10px 0 0;font-size:12px">删除仅限平台管理员，且产品不能已被版本、需求工单、测试任务、用例模块或客户记录引用；有引用时请先迁移关联，或把产品改为「停用」。</p>
 </div>
 {% endblock %}

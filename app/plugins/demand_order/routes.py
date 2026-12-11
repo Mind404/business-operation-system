@@ -14,6 +14,7 @@ import io
 import os
 import json
 import re
+import shutil
 import sqlite3
 import uuid
 from datetime import date, datetime, timedelta
@@ -386,6 +387,11 @@ def _my_name():
 def _is_admin():
     return session.get('user_role') in ('admin', 'platform_admin') or \
         session.get('role') in ('admin', 'platform_admin')
+
+
+def _is_platform_admin():
+    """删除是平台管理员的纠错动作，普通管理员不参与。"""
+    return (session.get('user_role') or session.get('role') or '') == 'platform_admin'
 
 
 def _users():
@@ -2988,6 +2994,7 @@ def detail(order_id):
                            LEVELS=LEVELS, LEVEL_MAP=LEVEL_MAP, PRIORITIES=PRIORITIES,
                            SOURCES=SOURCES, DEMAND_TYPES=DEMAND_TYPES, REVIEW_MODES=REVIEW_MODES,
                            REVIEW_MODE_MAP=REVIEW_MODE_MAP, users=_users(), is_admin=_is_admin(),
+                           is_platform_admin=_is_platform_admin(),
                            STATUS_CLOSED=STATUS_CLOSED, STATUS_HOLD=STATUS_HOLD,
                            STATUS_LABELS=STATUS_LABELS, today=_today(), current_node=node,
                            transfer=_transfer_of(order_id), qt_base=QT_BASE_URL, test_info=_test_info(order_id),
@@ -3006,6 +3013,123 @@ def detail(order_id):
                            back_url=back_ctx['back_url'], back_label=back_ctx['back_label'],
                            back_breadcrumb=back_ctx['back_breadcrumb'],
                            plan_meta=plan_meta, plan_bucket_tags=PLAN_BUCKET_TAG)
+
+
+@blueprint.route('/<int:order_id>/admin-delete', methods=['POST'])
+def admin_delete(order_id):
+    """平台管理员删除错误登记的需求。
+
+    只允许在需求没有进入版本规划、WBS 和测试任务时删除；已经产生下游事实的工单
+    应走关闭/退回，不能靠硬删除抹掉历史。
+    """
+    _ensure_tables()
+    if not _is_platform_admin():
+        flash('只有平台管理员可以删除需求工单', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id))
+    row = _get(order_id)
+    if not row:
+        flash('需求工单不存在或已删除', 'error')
+        return redirect(url_for('demand_order.index'))
+
+    blockers = []
+    if (row['version_no'] or '').strip():
+        blockers.append('已纳入版本 %s' % (row['version_no'] or ''))
+    wbs_id = int(row['wbs_project_id'] or 0)
+    if wbs_id:
+        try:
+            wcon = get_plugin_db('wbs')
+            if wcon.execute('SELECT 1 FROM wbs_projects WHERE id=?', (wbs_id,)).fetchone():
+                blockers.append('已有 WBS 项目 #%s' % wbs_id)
+        except Exception:
+            blockers.append('已有 WBS 项目 #%s' % wbs_id)
+    try:
+        from plugins.dept_testing import qt_db as Q
+        Q.ensure()
+        no = (row['no'] or '').strip()
+        task_refs = Q.scalar(
+            'SELECT COUNT(*) FROM %s WHERE campaign_id>0 AND (demand_id=? OR '
+            '(?<>"" AND COALESCE(demand_no,"")=?))' % Q.t('qt_requirements'),
+            (order_id, no, no))
+        if task_refs:
+            blockers.append('%d 个测试任务仍引用该需求' % task_refs)
+    except Exception:
+        blockers.append('无法核对测试任务引用，已阻止删除')
+    if blockers:
+        flash('不能删除：%s。请先撤销版本/WBS/测试任务，或改为关闭工单。' % '；'.join(blockers), 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id))
+
+    db = get_db()
+    qcon = None
+    try:
+        from plugins.dept_testing import qt_db as Q
+        Q.ensure()
+        qcon = Q.db()
+        no = (row['no'] or '').strip()
+        req_rows = qcon.execute(
+            'SELECT id FROM %s WHERE campaign_id=0 AND (demand_id=? OR '
+            '(?<>"" AND COALESCE(demand_no,"")=?))' % Q.t('qt_requirements'),
+            (order_id, no, no)).fetchall()
+        req_ids = [int(x[0]) for x in req_rows]
+        case_ids = []
+        if req_ids:
+            marks = ','.join('?' * len(req_ids))
+            case_rows = qcon.execute(
+                'SELECT id FROM %s WHERE campaign_id=0 AND requirement_id IN (%s)'
+                % (Q.t('qt_cases'), marks), tuple(req_ids)).fetchall()
+            case_ids = [int(x[0]) for x in case_rows]
+        if case_ids:
+            cmarks = ','.join('?' * len(case_ids))
+            for table in ('qt_case_reviewers', 'qt_case_review_logs'):
+                qcon.execute('DELETE FROM %s WHERE case_id IN (%s)' % (Q.t(table), cmarks),
+                             tuple(case_ids))
+            qcon.execute('DELETE FROM %s WHERE case_id IN (%s)' % (Q.t('qt_req_case_links'), cmarks),
+                         tuple(case_ids))
+            qcon.execute('DELETE FROM %s WHERE id IN (%s)' % (Q.t('qt_cases'), cmarks),
+                         tuple(case_ids))
+        if req_ids:
+            rmarks = ','.join('?' * len(req_ids))
+            qcon.execute('DELETE FROM %s WHERE requirement_id IN (%s)' % (Q.t('qt_req_case_links'), rmarks),
+                         tuple(req_ids))
+            qcon.execute('DELETE FROM %s WHERE id IN (%s)' % (Q.t('qt_requirements'), rmarks),
+                         tuple(req_ids))
+        qcon.commit()
+
+        db.execute('BEGIN IMMEDIATE')
+        for table in (L_UNLOCK_GRANTS, L_FILES, L_STEPS, L_TRANSFERS, L_TIMELINE, L_SCHEMES):
+            db.execute('DELETE FROM %s WHERE order_id=?' % _t(table), (order_id,))
+        db.execute('DELETE FROM %s WHERE id=?' % _t(L_ORDERS), (order_id,))
+        db.commit()
+
+        try:
+            pcon = get_plugin_db('version_plan')
+            pcon.execute('DELETE FROM version_plan_pool WHERE order_id=?', (order_id,))
+            pcon.commit()
+        except Exception:
+            pass
+    except Exception as exc:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        try:
+            if qcon is not None:
+                qcon.rollback()
+        except Exception:
+            pass
+        flash('删除失败，数据未改动：%s' % exc, 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id))
+
+    try:
+        folder = os.path.join(UPLOAD_ROOT, 'demand_order', str(order_id))
+        if os.path.isdir(folder):
+            shutil.rmtree(folder)
+    except Exception:
+        pass
+    log_operation('demand_order', 'admin_delete',
+                  '平台管理员删除需求 %s（%s）' % (row['no'] or ('#' + str(order_id)), row['title']),
+                  operator=_my_name())
+    flash('需求工单已删除，关联的方案、时间线、附件和测试方案用例已一并清理。', 'success')
+    return redirect(url_for('demand_order.index'))
 
 
 # ---------------------------------------------------------------- 编辑（分区块、分权限）

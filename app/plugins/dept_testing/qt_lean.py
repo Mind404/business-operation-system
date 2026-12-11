@@ -6,7 +6,9 @@
 """
 import io
 import json
+import os
 import re
+import shutil
 from datetime import datetime
 
 from flask import flash, redirect, render_template, request, send_file, url_for
@@ -15,7 +17,8 @@ from plugins.dept_testing import qt_db as D
 from plugins.dept_testing import qt_excel
 import test_assets
 import test_design
-from .routes import blueprint, _ctx, _platform_users
+from .routes import (blueprint, _ctx, _platform_users, _upload_root,
+                       _artifact_root, _legacy_upload_root)
 
 CONFIRM_DEV = '待研发确认'
 CONFIRM_TEST = '待测试接收'
@@ -383,6 +386,113 @@ def tasks():
                                             % D.t('qt_rounds'), (c['id'],)),
                      'confirm': _status_of_transfer(_transfer(c['id'], (r or {}).get('id', 0)))})
     return render_template('qt_lean_tasks.html', **_ctx(page='tasks', rows=rows))
+
+
+def _delete_in(con, table, column, ids):
+    ids = [int(x) for x in ids]
+    if not ids:
+        return
+    marks = ','.join('?' * len(ids))
+    con.execute('DELETE FROM %s WHERE %s IN (%s)' % (table, column, marks), tuple(ids))
+
+
+@blueprint.route('/tasks/<int:cid>/delete', methods=['POST'])
+def task_delete(cid):
+    """平台管理员删除错误创建的测试任务。
+
+    测试任务的数据边界相对封闭：迭代、需求/用例快照、执行记录、缺陷、报告、批次投影
+    和附件都归这个任务所有，可以整体清理，不影响需求工单和版本规划的主数据。
+    """
+    if not D.is_platform_admin():
+        flash('只有平台管理员可以删除测试任务', 'error')
+        return redirect(url_for('dept_testing.tasks'))
+    camp = _task(cid)
+    if not camp:
+        flash('测试任务不存在或已删除', 'error')
+        return redirect(url_for('dept_testing.tasks'))
+
+    con = D.db()
+    try:
+        round_ids = [int(x['id']) for x in D.q(
+            'SELECT id FROM %s WHERE campaign_id=?' % D.t('qt_rounds'), (cid,))]
+        req_ids = [int(x['id']) for x in D.q(
+            'SELECT id FROM %s WHERE campaign_id=?' % D.t('qt_requirements'), (cid,))]
+        case_ids = [int(x['id']) for x in D.q(
+            'SELECT id FROM %s WHERE campaign_id=?' % D.t('qt_cases'), (cid,))]
+        exec_ids = []
+        if round_ids:
+            marks = ','.join('?' * len(round_ids))
+            exec_ids = [int(x['id']) for x in D.q(
+                'SELECT id FROM %s WHERE round_id IN (%s)' % (D.t('qt_executions'), marks),
+                tuple(round_ids))]
+            transfer_ids = [int(x['id']) for x in D.q(
+                'SELECT id FROM %s WHERE round_id IN (%s)' % (D.t('qt_transfers'), marks),
+                tuple(round_ids))]
+        else:
+            transfer_ids = []
+        batch_ids = [int(x['id']) for x in D.q(
+            'SELECT id FROM %s WHERE campaign_id=?' % D.t('dt_batches'), (cid,))]
+
+        con.execute('BEGIN IMMEDIATE')
+        _delete_in(con, D.t('dt_items'), 'batch_id', batch_ids)
+        _delete_in(con, D.t('dt_batches'), 'campaign_id', [cid])
+        _delete_in(con, D.t('qt_defect_mutes'), 'exec_id', exec_ids)
+        _delete_in(con, D.t('qt_exec_attachments'), 'exec_id', exec_ids)
+        _delete_in(con, D.t('qt_executions'), 'round_id', round_ids)
+        _delete_in(con, D.t('qt_round_fix_defects'), 'round_id', round_ids)
+        _delete_in(con, D.t('qt_transfer_changes'), 'transfer_id', transfer_ids)
+        _delete_in(con, D.t('qt_transfers'), 'round_id', round_ids)
+        _delete_in(con, D.t('qt_reports'), 'round_id', round_ids)
+        _delete_in(con, D.t('qt_iter_reqs'), 'round_id', round_ids)
+        _delete_in(con, D.t('qt_iter_cases'), 'round_id', round_ids)
+        _delete_in(con, D.t('qt_iter_exclusions'), 'round_id', round_ids)
+        _delete_in(con, D.t('qt_case_reviewers'), 'case_id', case_ids)
+        _delete_in(con, D.t('qt_case_review_logs'), 'case_id', case_ids)
+        _delete_in(con, D.t('qt_req_case_links'), 'case_id', case_ids)
+        _delete_in(con, D.t('qt_req_case_links'), 'requirement_id', req_ids)
+        _delete_in(con, D.t('qt_defects'), 'campaign_id', [cid])
+        _delete_in(con, D.t('qt_defect_mute_rules'), 'campaign_id', [cid])
+        _delete_in(con, D.t('qt_points'), 'campaign_id', [cid])
+        _delete_in(con, D.t('qt_cases'), 'campaign_id', [cid])
+        _delete_in(con, D.t('qt_requirements'), 'campaign_id', [cid])
+        _delete_in(con, D.t('qt_rounds'), 'campaign_id', [cid])
+        _delete_in(con, D.t('qt_transfer_bundles'), 'campaign_id', [cid])
+        _delete_in(con, D.t('qt_artifacts'), 'campaign_id', [cid])
+        _delete_in(con, D.t('qt_campaign_reports'), 'campaign_id', [cid])
+        _delete_in(con, D.t('qt_release_notes'), 'campaign_id', [cid])
+        _delete_in(con, D.t('qt_release_note_drafts'), 'campaign_id', [cid])
+        _delete_in(con, D.t('qt_feedbacks'), 'campaign_id', [cid])
+        _delete_in(con, D.t('qt_campaigns'), 'id', [cid])
+        con.commit()
+    except Exception as exc:
+        try:
+            con.rollback()
+        except Exception:
+            pass
+        flash('删除测试任务失败，数据未改动：%s' % exc, 'error')
+        return redirect(url_for('dept_testing.task_detail', cid=cid))
+
+    # 数据删掉后再清文件；文件清理失败不回滚业务数据，只留孤儿文件。
+    try:
+        shutil.rmtree(os.path.join(_artifact_root(), str(cid)), ignore_errors=True)
+    except Exception:
+        pass
+    for rid in round_ids:
+        try:
+            shutil.rmtree(os.path.join(_upload_root(), str(rid)), ignore_errors=True)
+            shutil.rmtree(os.path.join(_legacy_upload_root(), str(rid)), ignore_errors=True)
+        except Exception:
+            pass
+    try:
+        from plugin_system import log_operation
+        log_operation('dept_testing', 'admin_delete',
+                      '平台管理员删除测试任务 #%s（%s）' % (cid, camp.get('name') or ''),
+                      operator=D.my_name())
+    except Exception:
+        pass
+    flash('测试任务「%s」已删除，任务下的迭代、用例快照、执行记录、缺陷、报告和附件已一并清理。'
+          % (camp.get('name') or ('#' + str(cid))), 'success')
+    return redirect(url_for('dept_testing.tasks'))
 
 
 @blueprint.route('/tasks/<int:cid>')

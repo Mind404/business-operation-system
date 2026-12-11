@@ -63,6 +63,7 @@ def _ctx(**kw):
         'qt_me': D.my_name(),
         'qt_username': D.me(),
         'qt_admin': D.is_admin(),
+        'qt_platform_admin': D.is_platform_admin(),
         'qt_can_edit': D.role() in ('admin', 'user'),
         'can_create_task_any': _can_create_any_task(),
         'today': D.today(),

@@ -708,6 +708,11 @@ def is_admin():
     return platform_role() in ('admin', 'platform_admin')
 
 
+def is_platform_admin():
+    """删除测试任务属于平台管理员的纠错权限，普通管理员不参与。"""
+    return platform_role() == 'platform_admin'
+
+
 def role():
     if is_admin():
         return 'admin'

@@ -34,7 +34,14 @@
             <td class="num">{{ x.stats.case_total }}</td>
             <td class="num">{{ x.stats.executed }}</td>
             <td><div class="qt-rate"><span style="width:{{ x.stats.progress if x.stats.executed else 0 }}%{% if x.stats.executed and x.stats.progress >= 100 %};background:#16a34a{% endif %}"></span></div><b>{% if x.stats.executed %}{{ x.stats.progress }}%{% else %}<span class="qt-muted">未开始</span>{% endif %}</b></td>
-            <td class="qt-right"><a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.task_detail', cid=x.camp.id) }}">打开任务</a></td>
+            <td class="qt-right"><div class="qt-inline" style="justify-content:flex-end">
+              <a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.task_detail', cid=x.camp.id) }}">打开任务</a>
+              {% if qt_platform_admin %}
+              <form method="post" action="{{ url_for('dept_testing.task_delete', cid=x.camp.id) }}" onsubmit="return confirm('确认删除测试任务「{{ x.camp.name }}」？\n\n该任务下的迭代、用例快照、执行记录、缺陷、报告、批次和附件都会一并删除，不可恢复。')" style="display:inline">
+                <button class="qt-btn qt-btn-sm qt-btn-danger" type="submit">删除</button>
+              </form>
+              {% endif %}
+            </div></td>
           </tr>
         {% else %}
           <tr><td colspan="9"><div class="qt-empty">还没有测试任务。点右上角“＋ 新建测试任务”，或在 WBS 版本交付里发起版本转测。</div></td></tr>

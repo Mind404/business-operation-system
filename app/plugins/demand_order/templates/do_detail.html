@@ -57,6 +57,11 @@
       {% elif row['status'] != STATUS_CLOSED and row['version_no'] %}
       <span class="do-pill" style="background:#eef4ff;color:#1d4ed8;border-color:#c7d9ff">已纳入版本</span>
       {% endif %}
+      {% if is_platform_admin %}
+      <form method="post" action="{{ url_for('demand_order.admin_delete', order_id=row['id']) }}" onsubmit="return confirm('确认删除这条需求工单？\n\n仅用于删除错误登记的需求。若已进入版本、WBS 或测试任务，系统会拒绝；请先撤销下游关联。删除后本工单的方案、时间线、附件和测试方案用例都会一并清除，不可恢复。')" style="display:inline">
+        <button class="do-btn danger" type="submit" title="平台管理员纠错：删除错误登记的需求">删除工单</button>
+      </form>
+      {% endif %}
     </div>
   </div>
 

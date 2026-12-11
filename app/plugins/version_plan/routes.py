@@ -318,6 +318,11 @@ def _is_admin():
     return (session.get('user_role') or session.get('role') or '') in ('admin', 'platform_admin')
 
 
+def _is_platform_admin():
+    """删除产品是平台管理员的纠错动作，普通管理员不参与。"""
+    return (session.get('user_role') or session.get('role') or '') == 'platform_admin'
+
+
 def _me_aliases():
     """账号/姓名都可能被填进负责人字段，比较时都认。"""
     return {x for x in (session.get('username') or '', session.get('display_name') or '',
@@ -2045,7 +2050,8 @@ def products():
             except sqlite3.IntegrityError:
                 flash('产品编号或名称已存在', 'error')
         return redirect(url_for('version_plan.products'))
-    return render_template('vp_products.html', active='products', rows=_products(), is_admin=_is_admin())
+    return render_template('vp_products.html', active='products', rows=_products(),
+                           is_admin=_is_admin(), is_platform_admin=_is_platform_admin())
 
 
 @blueprint.route('/version_plan/products/<code>/edit', methods=['POST'])
@@ -2071,17 +2077,61 @@ def product_edit(code):
 @blueprint.route('/version_plan/products/<code>/delete', methods=['POST'])
 def product_delete(code):
     _ensure()
-    if not _is_admin():
-        flash('只有管理员可以删除产品', 'error')
+    if not _is_platform_admin():
+        flash('只有平台管理员可以删除产品', 'error')
         return redirect(url_for('version_plan.products'))
     db = get_db()
-    used = db.execute('SELECT COUNT(*) c FROM %s WHERE product_code=?' % _t(L_VERSIONS), (code,)).fetchone()['c']
-    if used:
-        flash('该产品下已有 %d 个版本，不能删除' % used, 'error')
+    row = db.execute('SELECT * FROM %s WHERE code=?' % _t(L_PRODUCTS), (code,)).fetchone()
+    if not row:
+        flash('产品不存在', 'error')
         return redirect(url_for('version_plan.products'))
+
+    refs = []
+    used = db.execute('SELECT COUNT(*) c FROM %s WHERE product_code=?' % _t(L_VERSIONS),
+                      (code,)).fetchone()['c']
+    if used:
+        refs.append('%d 个版本' % used)
+    try:
+        dcon = get_plugin_db('demand_order')
+        n = dcon.execute('SELECT COUNT(*) FROM demand_order_orders WHERE product_code=? '
+                         'OR version_product=?', (code, code)).fetchone()[0]
+        if n:
+            refs.append('%d 条需求工单' % n)
+    except Exception:
+        pass
+    try:
+        qcon = get_plugin_db('dept_testing')
+        n = qcon.execute('SELECT COUNT(*) FROM qt_campaigns WHERE product_code=?',
+                         (code,)).fetchone()[0]
+        if n:
+            refs.append('%d 个测试任务' % n)
+        n = qcon.execute('SELECT COUNT(*) FROM qt_modules WHERE product_code=?',
+                         (code,)).fetchone()[0]
+        if n:
+            refs.append('%d 个用例模块' % n)
+    except Exception:
+        pass
+    try:
+        n = db.execute('SELECT COUNT(*) FROM version_plan_customer_products WHERE product_code=?',
+                       (code,)).fetchone()[0]
+        if n:
+            refs.append('%d 条客户在用记录' % n)
+    except Exception:
+        pass
+    if refs:
+        flash('产品「%s」仍被引用（%s），不能删除。请先迁移/删除这些关联，或把产品改为「停用」。'
+              % (code, '、'.join(refs)), 'error')
+        return redirect(url_for('version_plan.products'))
+
     db.execute('DELETE FROM %s WHERE code=?' % _t(L_PRODUCTS), (code,))
     db.commit()
-    flash('产品已删除', 'success')
+    try:
+        from plugin_system import log_operation
+        log_operation('version_plan', 'admin_delete',
+                      '平台管理员删除产品 %s（%s）' % (code, row['name']), operator=_my_name())
+    except Exception:
+        pass
+    flash('产品「%s」已删除。' % code, 'success')
     return redirect(url_for('version_plan.products'))
 
 
