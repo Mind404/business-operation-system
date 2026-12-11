@@ -2039,9 +2039,14 @@ def _admin_backup_restore_body():
                         _c.close()
                     except Exception:
                         _fresh = False
-                moved, no_such, defaulted = _restore_data_only(src, target, include_users=_fresh)
                 if pre != 'business':
-                    # 插件库只搬数据，随后按当前代码补表/补列，避免旧备份结构影响新版
+                    # 先把当前版本的插件表建出来（含 file_center 这类在 __init__/db 中
+                    # 建表、不在 routes.py 的插件），否则备份里的同名表会被当成“当前没有”
+                    # 整张跳过。建表在搬数据之前，数据才有地方落。
+                    _reinit_plugin_schema(pre)
+                moved, no_such, defaulted = _restore_data_only(src, target, include_users=_fresh, create_missing=True)
+                if pre != 'business':
+                    # 搬完后再按当前代码补列/跑迁移，结构始终以当前版本为准
                     _reinit_plugin_schema(pre)
             except Exception as e:
                 print(f'[数据恢复] 搬迁失败：{e}')
@@ -2892,12 +2897,14 @@ def _db_looks_fresh(conn):
     return True
 
 
-def _restore_data_only(src_path, dst_path, include_users=False):
-    """只把备份里的业务数据搬进当前库，一行表结构都不改。
+def _restore_data_only(src_path, dst_path, include_users=False, create_missing=False):
+    """只把备份里的业务数据搬进当前库，不覆盖当前表结构。
 
     做法：把备份以只读方式 ATTACH 进来，逐张表按"两边都有的列"覆盖当前库的数据。
     - 备份里没有的新表 / 新列：保持当前（不回退结构）
     - 备份里缺的列：插入时取当前表定义的默认值（不会报 no such column）
+    - create_missing=True：备份里存在、当前库没有的表，按备份 DDL 建出来再搬，
+      用于保留插件历史归档表 / 尚未懒加载建表的表；只建表，不改当前已有表结构。
     返回 (搬迁的表, 跳过的表, 被兜底为默认值的列)
     """
     import sqlite3 as _sq
@@ -2929,8 +2936,23 @@ def _restore_data_only(src_path, dst_path, include_users=False):
             if t.startswith('sqlite_') or t in _skip:
                 continue
             if t not in curry:
-                no_such.append(t)
-                continue
+                # v17.8.30.1：备份里有、当前库没有的表。旧版本删除或尚未懒创建的表
+                # 如果直接跳过，历史归档/新插件数据会静默丢失。只有显式允许时才按备份
+                # DDL 建表；当前已有的表结构一个字段都不改。
+                if create_missing:
+                    row_ddl = conn.execute(
+                        "SELECT sql FROM bak.sqlite_master WHERE type='table' AND name=?",
+                        (t,)).fetchone()
+                    ddl = row_ddl[0] if row_ddl else ''
+                    if ddl:
+                        try:
+                            conn.execute(ddl)
+                            curry.add(t)
+                        except Exception as e:
+                            print(f'[数据恢复] 建历史表 {t} 失败：{e}')
+                if t not in curry:
+                    no_such.append(t)
+                    continue
             cur_cols = [r[1] for r in conn.execute(f'PRAGMA table_info("{t}")')]
             bak_cols = [r[1] for r in conn.execute(f'PRAGMA bak.table_info("{t}")')]
             common = [c for c in cur_cols if c in bak_cols]
@@ -2984,6 +3006,13 @@ def _ensure_all_tables():
     所以搬数据之前，先把它们建出来。
     """
     _ensure_schema_tables()
+    # v17.8.30.1：审批引擎的 wf_* 表是首次打开流程页才懒创建的。恢复老备份时
+    # 这些表还不存在，备份里的流程定义/实例/任务会被整张跳过。先显式建齐。
+    try:
+        import workflow_engine
+        workflow_engine.init_tables()
+    except Exception as e:
+        print(f'[补建懒加载表] workflow_engine.init_tables 跳过：{e}')
     for mod, fn in (('plugin_system', 'init_plugin_tables'),
                     ('plugins.univer_sheet.routes', '_init_tables'),
                     ('plugins.wbs.routes', '_init_recycle_tables')):
@@ -3006,22 +3035,53 @@ def _ensure_all_tables():
         print(f'[补建懒加载表] ai_routes 跳过：{e}')
 
 
-def _reinit_plugin_schema(pid):
-    """恢复插件库后，按当前代码补表、补列并跑插件自带迁移。
+def _ensure_plugin_schema_for_restore(pid):
+    """按当前代码建插件表，兼容三种插件组织方式。
 
-    老备份整库覆盖后可能把插件表结构带回旧版本；这里在不覆盖业务数据的前提下
-    对齐当前版本结构，避免升级恢复后出现 no such table / no such column。
+    不是所有插件都把建表函数放在 routes.py：file_center 在 __init__/db 里用
+    ensure_schema，version_plan 在 routes 里用 _ensure。恢复前必须先建表，
+    否则备份里的同名表会被 _restore_data_only 当成“当前版本没有”整张跳过。
     """
     if not pid:
         return
+    for mod_name in (f'plugins.{pid}.routes', f'plugins.{pid}', f'plugins.{pid}.db'):
+        try:
+            mod = importlib.import_module(mod_name)
+        except Exception:
+            continue
+        for fn_name in ('_ensure_tables', 'ensure_schema', '_ensure', 'init_tables'):
+            fn = getattr(mod, fn_name, None)
+            if callable(fn):
+                try:
+                    fn()
+                    return
+                except TypeError:
+                    # init_tables 等可能需要显式连接，交给调用方已设置的 g 连接
+                    try:
+                        fn(plugin_system._db_for_plugin_id(pid))
+                        return
+                    except Exception as e:
+                        print(f'[插件库结构补全] {pid}.{fn_name} 失败：{e}')
+                except Exception as e:
+                    print(f'[插件库结构补全] {pid}.{fn_name} 失败：{e}')
+        # 包内没有可调用建表函数时，继续试下一个模块
+    print(f'[插件库结构补全] {pid} 未找到建表入口')
+
+
+def _reinit_plugin_schema(pid):
+    """恢复插件库后，按当前代码补表、补列并跑插件自带迁移。"""
+    if not pid:
+        return
     try:
-        mod = importlib.import_module(f'plugins.{pid}.routes')
         pdb = plugin_system._db_for_plugin_id(pid)
         setattr(g, f'pdb_{pid}', pdb)
-        if hasattr(mod, '_ensure_tables'):
-            mod._ensure_tables()
+        _ensure_plugin_schema_for_restore(pid)
+        try:
+            mod = importlib.import_module(f'plugins.{pid}.routes')
+        except Exception:
+            mod = None
         # 迁移必须显式传插件库连接：恢复上下文里没有插件 endpoint，get_db() 会误路由到主库
-        if hasattr(mod, '_migrate'):
+        if mod is not None and hasattr(mod, '_migrate'):
             mod._migrate(pdb)
         plugin_system.invalidate_openapi_cache()
     except Exception as e:
