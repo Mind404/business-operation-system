@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>需求历史迁移工具</title>
+<style>
+:root{--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--bg:#f5f8fc;--card:#fff;--blue:#2563eb;--green:#0e9f6e;--amber:#d97706;--red:#dc2626;--shadow:0 12px 36px rgba(15,23,42,.08)}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(900px 420px at 8% -10%,rgba(37,99,235,.12),transparent 60%),radial-gradient(700px 360px at 96% 0%,rgba(14,159,110,.08),transparent 55%),var(--bg);color:var(--ink);font:14px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}
+.shell{max-width:1440px;margin:0 auto;padding:24px 22px 34px}
+header{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:18px}
+.brand{display:flex;align-items:center;gap:14px}
+.logo{width:50px;height:50px;border-radius:14px;background:linear-gradient(145deg,#1d4ed8,#3b82f6);display:grid;place-items:center;color:#fff;font-weight:800;font-size:16px;box-shadow:0 8px 22px rgba(37,99,235,.28)}
+h1{margin:0;font-size:23px;letter-spacing:-.4px}
+.sub{margin:3px 0 0;color:var(--muted);font-size:13px}
+.pill{display:inline-flex;align-items:center;gap:7px;padding:7px 11px;border:1px solid var(--line);background:#fff;border-radius:999px;color:#475569;font-size:12px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 0 4px rgba(14,159,110,.12)}
+.card{background:var(--card);border:1px solid rgba(226,232,240,.9);border-radius:16px;box-shadow:var(--shadow)}
+.upload{padding:22px;margin-bottom:16px;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(220px,.7fr);gap:18px;align-items:end}
+.upload h2{margin:0 0 4px;font-size:18px}
+.upload p{margin:0;color:var(--muted);font-size:12.5px}
+.field{margin-bottom:12px}
+.label{display:block;margin-bottom:6px;font-weight:650;font-size:13px}
+.input{width:100%;border:1px solid #cbd5e1;border-radius:10px;padding:10px 12px;font-size:13px;color:var(--ink);background:#fff;outline:none}
+.input:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(37,99,235,.12)}
+.btn{border:0;border-radius:10px;padding:11px 16px;font-size:13.5px;font-weight:650;cursor:pointer}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn-primary{background:linear-gradient(135deg,#2563eb,#3b82f6);color:#fff;box-shadow:0 8px 18px rgba(37,99,235,.22)}
+.btn-green{background:linear-gradient(135deg,#0e9f6e,#10b981);color:#fff;box-shadow:0 8px 18px rgba(14,159,110,.2)}
+.btn-secondary{background:#fff;border:1px solid #cbd5e1;color:#334155}
+.btn-ghost{background:transparent;color:#64748b}
+.toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.hint{margin:6px 0 0;color:#94a3b8;font-size:11.5px}
+.notice{display:flex;gap:10px;align-items:flex-start;background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;border-radius:13px;padding:12px 14px;margin-bottom:14px;font-size:12.5px}
+.notice .ico{flex:0 0 auto;width:24px;height:24px;border-radius:8px;background:#dbeafe;display:grid;place-items:center;font-weight:700}
+.error-box{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:10px;padding:11px 13px;font-size:12.5px;white-space:pre-wrap;margin-top:11px;display:none}
+.warn-list{background:#fffbeb;border:1px solid #fde68a;color:#92400e;border-radius:10px;padding:10px 12px;font-size:12px;margin-top:10px;display:none}
+.warn-list ul{margin:5px 0 0;padding-left:17px}
+.workspace{display:none}
+.summary{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.metric{border:1px solid #eef2f7;background:#fbfdff;border-radius:11px;padding:10px 12px}
+.metric small{display:block;color:#94a3b8;font-size:11px;margin-bottom:2px}
+.metric b{font-size:20px;letter-spacing:-.5px}
+.metric span{font-size:11px;color:#64748b;margin-left:3px}
+.section{padding:16px 18px;margin-bottom:14px}
+.section-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:12px}
+.section-head h3{margin:0;font-size:15px}
+.section-head p{margin:3px 0 0;color:var(--muted);font-size:12px}
+.map-table{width:100%;border-collapse:collapse;font-size:12.5px}
+.map-table th,.map-table td{border-bottom:1px solid #f1f5f9;padding:8px 8px;text-align:left}
+.map-table th{color:#64748b;font-weight:600;background:#fbfdff}
+.map-table select{min-width:180px}
+.chip{display:inline-flex;align-items:center;border-radius:999px;padding:3px 8px;font-size:11.5px;margin:2px 3px 2px 0;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe}
+.chip.bad{background:#fef2f2;color:#b91c1c;border-color:#fecaca}
+.chip.good{background:#ecfdf5;color:#047857;border-color:#a7f3d0}
+.table-wrap{overflow:auto;border:1px solid #eef2f7;border-radius:12px;max-height:62vh}
+table.data{min-width:1180px;width:100%;border-collapse:separate;border-spacing:0;font-size:12px}
+.data thead th{position:sticky;top:0;z-index:2;background:#f8fafc;color:#475569;font-weight:650;text-align:left;padding:9px 8px;border-bottom:1px solid #e2e8f0;white-space:nowrap}
+.data td{padding:7px 8px;border-bottom:1px solid #f1f5f9;vertical-align:top}
+.data tr.bad{background:#fff7f7}
+.data input,.data textarea,.data select{width:100%;border:1px solid #dbe3ee;border-radius:7px;padding:5px 7px;font-size:12px;background:#fff;color:var(--ink)}
+.data textarea{min-height:42px;resize:vertical}
+.data .mini{font-size:11px;color:#94a3b8;margin-top:3px;white-space:nowrap}
+.mode{min-width:120px}
+.issue{color:#b91c1c;font-size:11.5px;line-height:1.5}
+.issue.ok{color:#047857}
+.footbar{display:flex;align-items:center;gap:10px;margin-top:14px;flex-wrap:wrap}
+.footbar .spacer{flex:1}
+.modal-mask{position:fixed;inset:0;background:rgba(15,23,42,.38);backdrop-filter:blur(3px);display:none;align-items:center;justify-content:center;padding:20px;z-index:20}
+.modal-mask.show{display:flex}
+.modal{width:min(760px,100%);max-height:82vh;overflow:auto;background:#fff;border-radius:16px;box-shadow:0 24px 70px rgba(15,23,42,.25);padding:20px}
+.modal h3{margin:0 0 6px;font-size:17px}
+.modal p{margin:0;color:#64748b;font-size:12.5px}
+.modal .target{background:#f8fafc;border:1px solid #e2e8f0;border-radius:9px;padding:9px 10px;margin:12px 0;font-size:12px;word-break:break-all;color:#334155}
+.modal .warn{background:#fffbeb;border:1px solid #fde68a;color:#92400e;border-radius:9px;padding:9px 10px;font-size:12px;margin-bottom:14px}
+.modal-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:14px}
+.result-list{max-height:340px;overflow:auto;margin-top:10px;border:1px solid #eef2f7;border-radius:9px}
+.result-list table{width:100%;border-collapse:collapse;font-size:12px}
+.result-list th,.result-list td{padding:7px 8px;border-bottom:1px solid #f1f5f9;text-align:left}
+.result-list th{background:#f8fafc;color:#64748b}
+.badge{display:inline-flex;border-radius:999px;padding:3px 8px;font-size:11px;font-weight:600}
+.badge.ok{background:#ecfdf5;color:#047857}
+.badge.warn{background:#fffbeb;color:#b45309}
+.badge.err{background:#fef2f2;color:#b91c1c}
+footer{margin-top:20px;text-align:center;color:#94a3b8;font-size:11.5px}
+@media(max-width:900px){.upload{grid-template-columns:1fr}.summary{grid-template-columns:repeat(2,1fr)}.shell{padding:18px 14px}}
+</style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <div class="brand">
+      <div class="logo">迁移</div>
+      <div><h1>需求历史迁移工具</h1><p class="sub">V13 表格 → V17.8.29.3 需求工单 · 产品勘误 · 多产品拆分 · 自动编号</p></div>
+    </div>
+    <div class="pill"><span class="dot"></span><span>只在本机运行</span></div>
+  </header>
+
+  <div class="notice"><div class="ico">!</div><div>先把旧表另存为 <b>.xlsx</b>，确认表头是“需求名称 / 模组类型 / 需求内容 / 需求单位 / 需求跟进人 / 需求是否采纳 / 版本响应情况 / 需求是否闭环”。工具不会改动原文件；写入前会自动备份需求库。</div></div>
+
+  <section class="card upload">
+    <div>
+      <h2>1. 选择旧需求表</h2>
+      <p>支持多张 Sheet；空行、合并表头会自动跳过。预计时间里的“7.3”“9.18”按下面年份补全。</p>
+      <div style="height:12px"></div>
+      <input id="file" class="input" type="file" accept=".xlsx,.xlsm">
+    </div>
+    <div>
+      <label class="label">月日所属年份</label>
+      <input id="year" class="input" type="number" value="" min="2000" max="2100">
+      <div style="height:10px"></div>
+      <button id="parseBtn" class="btn btn-primary" style="width:100%">解析表格</button>
+    </div>
+  </section>
+  <div id="parseError" class="error-box"></div>
+  <div id="warnList" class="warn-list"></div>
+
+  <div id="workspace" class="workspace">
+    <div class="summary">
+      <div class="metric"><small>表格行</small><b id="mTotal">0</b><span>行</span></div>
+      <div class="metric"><small>可导入</small><b id="mValid">0</b><span>行</span></div>
+      <div class="metric"><small>缺字段</small><b id="mBad">0</b><span>行</span></div>
+      <div class="metric"><small>生成工单</small><b id="mLines">0</b><span>条</span></div>
+      <div class="metric"><small>产品项</small><b id="mTokens">0</b><span>个</span></div>
+    </div>
+
+    <section id="mapCard" class="card section">
+      <div class="section-head"><div><h3>2. 产品勘误与映射</h3><p>旧表里写错的型号在这里一次性改对；一个格子写多个产品会自动拆成多条工单。</p></div><span id="mapBadge" class="badge warn">待确认</span></div>
+      <table class="map-table"><thead><tr><th style="width:32%">旧表写法</th><th style="width:12%">出现行数</th><th style="width:34%">映射到产品档案</th><th>状态</th></tr></thead><tbody id="mapBody"></tbody></table>
+    </section>
+
+    <section class="card section">
+      <div class="section-head">
+        <div><h3>3. 补全与确认</h3><p>缺字段的行标红；可直接在表格里补。产品映射在上一块改，不需要逐行填产品。</p></div>
+        <label class="pill" style="cursor:pointer"><input id="onlyBad" type="checkbox" style="margin-right:6px">只看缺字段</label>
+      </div>
+      <div class="toolbar" style="margin-bottom:10px">
+        <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:#475569">需求确认人
+          <select id="confirmer" class="input" style="width:220px;padding:8px 10px"></select>
+        </label>
+        <span class="hint" style="margin:0">待评审行必须有确认人；归档行不需要。</span>
+      </div>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr>
+            <th style="min-width:92px">来源</th><th style="min-width:190px">需求名称</th><th style="min-width:180px">产品（映射后）</th>
+            <th style="min-width:230px">需求内容</th><th style="min-width:110px">需求单位</th><th style="min-width:95px">跟进人</th>
+            <th style="min-width:110px">预计时间</th><th style="min-width:140px">原状态</th><th style="min-width:125px">处理方式</th><th style="min-width:170px">检查</th>
+          </tr></thead>
+          <tbody id="rowsBody"></tbody>
+        </table>
+      </div>
+      <div class="footbar">
+        <div class="hint" style="margin:0" id="lineHint">0 条工单待导入</div>
+        <div class="spacer"></div>
+        <button id="exportBtn" class="btn btn-secondary">导出初始化库（.zip）</button>
+        <button id="writeBtn" class="btn btn-green">写入当前系统</button>
+      </div>
+    </section>
+  </div>
+
+  <footer>需求历史迁移工具 · 独立运行，不修改平台插件代码 · 数据只在本地处理</footer>
+</div>
+
+<div id="resultMask" class="modal-mask"><div class="modal">
+  <h3 id="resultTitle">处理完成</h3>
+  <p id="resultSub"></p>
+  <div id="resultBox" class="target"></div>
+  <div class="result-actions" id="resultActions" style="display:flex;gap:9px;flex-wrap:wrap;margin-top:14px"></div>
+  <div class="modal-actions"><button class="btn btn-secondary" onclick="closeResult()">关闭</button></div>
+</div></div>
+
+<script>
+let state={rows:[],products:[],users:[],tokens:[],tokenCounts:{},productMap:{},sourceName:'',year:'',parsed:false};
+const MODE_LABEL={completed:'已完成归档',rejected:'不采纳归档',pending:'待评审'};
+
+function $(id){return document.getElementById(id)}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]))}
+function showError(msg){const e=$('parseError');e.style.display='block';e.textContent=msg}
+function clearError(){const e=$('parseError');e.style.display='none';e.textContent=''}
+
+function effectiveMode(r){return r.mode&&r.mode!=='auto'?r.mode:(r.suggested_mode||'pending')}
+function rowProducts(r){
+  const out=[];
+  (r.product_tokens||[]).forEach(t=>{const v=state.productMap[t]||'';if(v&&!out.includes(v))out.push(v)})
+  return out
+}
+function rowIssues(r){
+  const errs=[];
+  if(!(r.title||'').trim())errs.push('缺需求名称');
+  if(!(r.content||'').trim())errs.push('缺需求内容');
+  if(!(r.product_tokens||[]).length)errs.push('缺产品');
+  (r.product_tokens||[]).forEach(t=>{if(!state.productMap[t])errs.push('产品“'+t+'”未映射')});
+  const mode=effectiveMode(r);
+  if(mode==='pending'){
+    if(!(r.owner||'').trim())errs.push('缺跟进人');
+    if(!(($('confirmer')||{}).value||'').trim())errs.push('缺确认人');
+  }
+  return errs;
+}
+
+function renderConfirmer(){
+  const sel=$('confirmer');
+  sel.innerHTML='<option value="">请选择</option>';
+  (state.users||[]).forEach(u=>{
+    const label=(u.display_name||u.username)+'（'+u.username+'）';
+    sel.innerHTML+='<option value="'+esc(u.username)+'">'+esc(label)+'</option>';
+  });
+  sel.onchange=()=>{renderRows();renderStats()};
+}
+
+function renderMap(){
+  const body=$('mapBody');
+  if(!state.tokens.length){body.innerHTML='<tr><td colspan="4" class="hint">没有识别到产品列内容。</td></tr>';$('mapBadge').className='badge err';$('mapBadge').textContent='无产品';return;}
+  body.innerHTML=state.tokens.map(t=>{
+    const val=state.productMap[t]||'';
+    const cls=val?'good':'bad';
+    const label=val?'已映射':'待选择';
+    let opts='<option value="">请选择产品</option>';
+    state.products.forEach(p=>{opts+='<option value="'+esc(p.code)+'"'+(p.code===val?' selected':'')+'>'+esc(p.code+' · '+(p.name||''))+'</option>'});
+    return '<tr><td><span class="chip '+cls+'">'+esc(t)+'</span></td><td>'+ (state.tokenCounts[t]||0) +'</td>'+
+      '<td><select class="input mapSel" data-token="'+esc(t)+'">'+opts+'</select></td>'+
+      '<td><span class="badge '+cls+'">'+label+'</span></td></tr>';
+  }).join('');
+  body.querySelectorAll('.mapSel').forEach(el=>{
+    el.onchange=()=>{state.productMap[el.dataset.token]=el.value;renderMap();renderRows();renderStats()};
+  });
+  const allGood=state.tokens.every(t=>state.productMap[t]);
+  $('mapBadge').className='badge '+(allGood?'ok':'warn');
+  $('mapBadge').textContent=allGood?'全部已映射':'待确认';
+}
+
+function modeOptions(r){
+  const eff=effectiveMode(r);
+  const opts=[['auto','自动：'+MODE_LABEL[r.suggested_mode||'pending']],['completed','已完成归档'],['rejected','不采纳归档'],['pending','待评审']];
+  return opts.map(([v,l])=>'<option value="'+v+'"'+(r.mode===v?' selected':'')+'>'+esc(l)+'</option>').join('');
+}
+
+function renderRows(){
+  const onlyBad=$('onlyBad').checked;
+  const body=$('rowsBody');
+  const shown=state.rows.filter(r=>!onlyBad||rowIssues(r).length);
+  if(!shown.length){body.innerHTML='<tr><td colspan="10" class="hint" style="padding:18px">没有需要处理的行。</td></tr>';return;}
+  body.innerHTML=shown.map(r=>{
+    const prods=rowProducts(r);
+    const tokens=(r.product_tokens||[]).map(t=>{
+      const v=state.productMap[t];
+      return '<span class="chip '+(v?'good':'bad')+'">'+esc(t)+(v?' → '+esc(v):' 未映射')+'</span>';
+    }).join('');
+    const issues=rowIssues(r);
+    const issueHtml=issues.length?'<div class="issue">'+esc(issues.join('；'))+'</div>':'<div class="issue ok">可导入</div>';
+    return '<tr class="'+(issues.length?'bad':'')+'" data-uid="'+esc(r.uid)+'">'+
+      '<td><div>'+esc(r.sheet)+'</div><div class="mini">第 '+(r.row||'')+' 行</div><div class="mini">原序号 '+(esc(r.seq_raw)||'—')+'</div></td>'+
+      '<td><input class="cell" data-field="title" value="'+esc(r.title)+'"></td>'+
+      '<td>'+tokens+'<div class="mini">原：'+esc(r.products_raw||'—')+'</div></td>'+
+      '<td><textarea class="cell" data-field="content">'+esc(r.content)+'</textarea></td>'+
+      '<td><input class="cell" data-field="customer" value="'+esc(r.customer)+'"></td>'+
+      '<td><input class="cell" data-field="owner" value="'+esc(r.owner)+'"></td>'+
+      '<td><input class="cell" data-field="expected_date" value="'+esc(r.expected_date)+'" placeholder="YYYY-MM-DD"><div class="mini">原：'+esc(r.expected_raw||'—')+'</div></td>'+
+      '<td><div class="mini">采纳：'+esc(r.adopt_raw||'—')+'</div><div class="mini">版本：'+esc(r.version_raw||'—')+'</div><div class="mini">闭环：'+esc(r.closed_raw||'—')+'</div></td>'+
+      '<td><select class="cell mode" data-field="mode">'+modeOptions(r)+'</select></td>'+
+      '<td>'+issueHtml+'</td></tr>';
+  }).join('');
+  body.querySelectorAll('.cell').forEach(el=>{
+    el.oninput=el.onchange=()=>{const tr=el.closest('tr');const r=state.rows.find(x=>x.uid===tr.dataset.uid);if(!r)return;
+      r[el.dataset.field]=el.value;refreshRow(tr,r);renderStats();};
+  });
+}
+
+function refreshRow(tr,r){
+  const issues=rowIssues(r);
+  tr.className=issues.length?'bad':'';
+  const td=tr.querySelector('.issue');
+  if(td){td.className='issue'+(issues.length?'':' ok');td.textContent=issues.length?issues.join('；'):'可导入';}
+}
+
+function renderStats(){
+  const total=state.rows.length;
+  let valid=0,bad=0,lines=0;
+  state.rows.forEach(r=>{const e=rowIssues(r);if(e.length)bad++;else{valid++;lines+=Math.max(1,rowProducts(r).length)}});
+  $('mTotal').textContent=total;$('mValid').textContent=valid;$('mBad').textContent=bad;$('mLines').textContent=lines;$('mTokens').textContent=state.tokens.length;
+  $('lineHint').textContent=lines+' 条工单待导入'+(bad?'，'+bad+' 行缺字段将被跳过':'');
+  $('writeBtn').disabled=!valid;$('exportBtn').disabled=!valid;
+}
+
+function collectRows(){
+  // 表格里的输入已实时写回 state；这里只做一次兜底同步
+  return state.rows;
+}
+
+async function parseFile(){
+  clearError();const f=$('file').files[0];if(!f){showError('请选择 .xlsx 文件');return;}
+  const fd=new FormData();fd.append('file',f);fd.append('year',$('year').value||String(new Date().getFullYear()));
+  const btn=$('parseBtn');btn.disabled=true;btn.textContent='解析中…';
+  try{
+    const res=await fetch('/api/parse',{method:'POST',body:fd});const data=await res.json();
+    if(!data.ok)throw new Error(data.error||'解析失败');
+    state.rows=data.rows;state.products=data.products||[];state.users=data.users||[];state.tokens=data.tokens||[];state.tokenCounts=data.token_counts||{};state.productMap=data.auto_map||{};state.sourceName=data.source_name;state.year=data.year;state.parsed=true;
+    $('year').value=data.year;$('workspace').style.display='block';renderConfirmer();renderMap();renderRows();renderStats();
+    const w=$('warnList');if(data.warnings&&data.warnings.length){w.style.display='block';w.innerHTML='<b>解析提示</b><ul>'+data.warnings.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>'}else{w.style.display='none'}
+    if(!state.products.length){showError('没有读到版本规划产品档案。请确认平台已启动并已维护产品，否则无法映射产品。')}
+  }catch(e){showError(e.message)}finally{btn.disabled=false;btn.textContent='解析表格'}
+}
+
+function closeResult(){$('resultMask').classList.remove('show')}
+
+async function run(action){
+  const rows=collectRows();
+  if(!rows.length){showError('没有数据');return;}
+  const confirmer=$('confirmer').value;
+  if(action==='write'&&!confirm('将直接写入当前需求工单库，并自动备份。确定继续？'))return;
+  const btn=action==='write'?$('writeBtn'):$('exportBtn');const old=btn.textContent;btn.disabled=true;btn.textContent='处理中…';
+  try{
+    const res=await fetch('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rows:rows,product_map:state.productMap,confirmer:confirmer,action:action,source_name:state.sourceName})});
+    const data=await res.json();
+    if(!data.ok)throw new Error((data.error||'处理失败')+(data.issues&&data.issues.length?'；'+data.issues.map(x=>x.title+':'+x.issues.join('、')).join('；'):''));
+    $('resultTitle').textContent=data.action==='write'?'写入完成':'初始化库已生成';
+    $('resultSub').textContent='批次 '+data.batch+' · 新增 '+data.inserted.length+' 条 · 跳过 '+data.skipped.length+' 条';
+    let html='';
+    if(data.action==='write'){html='<div class="warn">数据已写入当前需求工单库。刷新平台需求工单页面即可看到；备份文件：<br><b>'+esc(data.backup)+'</b></div>';}
+    else{html='<div class="warn">下载后按压缩包内“导入说明.txt”替换空库；本库含业务数据，不要上传公开链接。</div>';}
+    if(data.issues&&data.issues.length){html+='<div class="warn">另有 '+data.issues.length+' 行缺字段被跳过：<br>'+data.issues.slice(0,8).map(x=>esc(x.title)+'：'+esc(x.issues.join('、'))).join('<br>')+'</div>';}
+    html+='<div class="result-list"><table><thead><tr><th>工单号</th><th>产品</th><th>需求名称</th><th>状态</th></tr></thead><tbody>'+
+      data.inserted.map(x=>'<tr><td>'+esc(x.no)+'</td><td>'+esc(x.product)+'</td><td>'+esc(x.title)+'</td><td>'+esc(x.status)+'</td></tr>').join('')+'</tbody></table></div>';
+    $('resultBox').innerHTML=html;
+    const acts=$('resultActions');acts.innerHTML='';
+    if(data.action==='export'){acts.innerHTML='<a class="btn btn-primary" style="text-decoration:none" href="'+esc(data.download)+'">下载初始化库</a>';}
+    $('resultMask').classList.add('show');
+  }catch(e){showError(e.message)}finally{btn.disabled=false;btn.textContent=old}
+}
+
+function init(){
+  const now=new Date();$('year').value=String(now.getFullYear());
+  $('parseBtn').onclick=parseFile;
+  $('onlyBad').onchange=renderRows;
+  $('writeBtn').onclick=()=>run('write');
+  $('exportBtn').onclick=()=>run('export');
+}
+init();
+</script>
+</body>
+</html>
