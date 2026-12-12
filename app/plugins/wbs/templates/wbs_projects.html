@@ -46,6 +46,9 @@
 .wbs-more-menu{position:absolute;right:0;top:32px;z-index:40;min-width:132px;padding:6px;background:#fff;border:1px solid #dfe6f1;border-radius:9px;box-shadow:0 10px 26px rgba(15,23,42,.14)}
 .wbs-more-danger{display:block;width:100%;padding:7px 10px;border:0;background:none;border-radius:6px;color:#b42318;font-size:13px;font-weight:600;text-align:left;cursor:pointer;white-space:nowrap}
 .wbs-more-danger:hover{background:#fef2f2}
+.wbs-month-filter{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:#31435c}
+.wbs-month-filter select{height:30px;padding:0 28px 0 9px;border:1px solid #ccd2e0;border-radius:6px;background:#fff;color:#1f2d45;font-size:13px;cursor:pointer}
+.wbs-month-badge{display:inline-block;margin-top:3px;padding:1px 7px;border-radius:9px;background:#f1f5fb;border:1px solid #dbe4f0;color:#52637a;font-size:11.5px;font-weight:600}
 .wbs-tag-group{display:inline-block;padding:1px 8px;border-radius:10px;background:#eef2ff;color:#3730a3;font-size:12px;border:1px solid #dbe2f5;white-space:nowrap}
 </style>
 <script>
@@ -74,7 +77,21 @@ document.addEventListener('click', function (e) {
         {% if due7 > 0 %}<span style="background:#2563eb;color:#fff;border-radius:9px;padding:1px 7px;font-size:11px;">{{ due7 }} 七天内</span>{% endif %}
     </a>
     {% endif %}
-    <span style="margin-left:auto;color:#6b7280;font-size:12px;">共 {{ rows|length }} 个项目</span>
+    <form method="get" action="{{ url_for('wbs.wbs_projects') }}" class="wbs-month-filter">
+        <label for="wbs-month" title="按项目结束日期所属月份归集">完成月份</label>
+        <select id="wbs-month" name="month" onchange="this.form.submit()" title="按项目结束日期所属月份筛选">
+            <option value="">全部月份（{{ all_count }}）</option>
+            {% for m in month_options %}
+            <option value="{{ m.key }}" {{ 'selected' if current_month_filter == m.key }}>{{ m.label }}（{{ m.count }}）</option>
+            {% endfor %}
+        </select>
+        {% if current_group %}<input type="hidden" name="group" value="{{ current_group }}">{% endif %}
+    </form>
+    <a class="wbs-btn wbs-btn-sm" href="{{ url_for('wbs.wbs_projects', month=this_month, group=current_group or '') }}">本月</a>
+    {% if current_month_filter %}
+    <a class="wbs-btn wbs-btn-sm" href="{{ url_for('wbs.wbs_projects', group=current_group or '') }}">清除月份</a>
+    {% endif %}
+    <span style="margin-left:auto;color:#6b7280;font-size:12px;">显示 {{ rows|length }} 个项目{% if current_month_filter or current_group %}（全部 {{ all_count }}）{% endif %}</span>
 </div>
 
 <table class="wbs-list">
@@ -105,7 +122,9 @@ document.addEventListener('click', function (e) {
                 {% elif r.approval_status == '已驳回' %}<span class="wbs-flag rejected">已驳回</span>{% endif %}
             </td>
             <td>{{ r.owner_disp or '' }}</td>
-            <td class="wbs-dates">{{ r.start_date or '' }} ~ {{ r.end_date or '' }}</td>
+            <td class="wbs-dates">{{ r.start_date or '' }} ~ {{ r.end_date or '' }}
+                <br><span class="wbs-month-badge" title="按项目结束日期归月">完成月 {{ r.complete_month or '未排期' }}</span>
+            </td>
             <td>
                 {% set pct = (r.done_count * 100 // r.leaf_count) if r.leaf_count else 0 %}
                 <div class="wbs-progress" title="已完成 {{ r.done_count }} / {{ r.leaf_count }} 个任务（只算审批通过的具体任务）">

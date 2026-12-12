@@ -28,7 +28,7 @@ manifest = {
     'icon': '🗂️',
     'group': '业务插件',
     'core': False,
-    'version': '17.9.1.0',
+    'version': '17.9.1.1',
     'min_role': 'user',
     'description': '全平台业务文件索引、版本测试报告与发布资料包；按版本汇总版本说明、测试报告、版本文件与闭环证据，支持来源与关键节点追溯',
     'endpoint': 'file_center.index',

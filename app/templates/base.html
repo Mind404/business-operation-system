@@ -57,7 +57,7 @@
     {"prerender":[{"where":{"href_matches":["/","/wbs/*","/demand_orders/*","/dept_testing/*","/univer/*","/version_plan/*","/plugin-shell/*","/profile"]},"eagerness":"moderate"}]}
     </script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
-    <script defer src="{{ url_for('static', filename='js/page-state.js') }}?v=17.9.1.0"></script>
+    <script defer src="{{ url_for('static', filename='js/page-state.js') }}?v=17.9.1.1"></script>
     {% block styles %}{% endblock %}
 </head>
 <body{% if request.args.get("embed") == "1" %} class="embed-mode"{% endif %}>

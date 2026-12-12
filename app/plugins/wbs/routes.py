@@ -667,6 +667,31 @@ def wbs_projects():
         rows = [r for r in rows if not r['group_tag']]
     elif group_filter:
         rows = [r for r in rows if r['group_tag'] == group_filter]
+    # v17.9.1.1：项目列表按「完成月份」筛选。
+    # 口径：项目结束日期的年月（end_date 就是项目计划完成日）；没有结束日期的归入「未排期」。
+    # 全部月份仍保留原「按产品归拢」顺序；选了月份只收敛行，不改分组口径。
+    def _month_of(r):
+        end = (r.get('end_date') or '').strip()
+        if len(end) >= 7 and end[4] == '-' and end[:4].isdigit() and end[5:7].isdigit():
+            return end[:7]
+        return ''
+    all_count = len(rows)
+    month_counts = {}
+    for r in rows:
+        r['complete_month'] = _month_of(r)
+        key = r['complete_month']
+        month_counts[key] = month_counts.get(key, 0) + 1
+    month_filter = (request.args.get('month') or '').strip()
+    if month_filter and month_filter != '__none__' and month_filter not in month_counts:
+        month_filter = ''  # 手工传入不存在的月份时回到全部，避免空白页
+    if month_filter == '__none__':
+        rows = [r for r in rows if not r['complete_month']]
+    elif month_filter:
+        rows = [r for r in rows if r['complete_month'] == month_filter]
+    month_options = [{'key': k, 'label': '%s年%s月' % (k[:4], k[5:7]), 'count': v}
+                      for k, v in sorted(month_counts.items(), reverse=True) if k]
+    if month_counts.get(''):
+        month_options.append({'key': '__none__', 'count': month_counts[''], 'label': '未排期'})
     # 预警统计
     today = date.today().isoformat()
     soon3 = (date.today() + timedelta(days=3)).isoformat()
@@ -682,7 +707,9 @@ def wbs_projects():
     due7 = db.execute("SELECT COUNT(*) FROM wbs_tasks t WHERE t.plan_end>? AND t.plan_end<=? AND t.status NOT IN ('已完成','已取消') AND t.approval_status='已通过'"
                       + _leaf, (soon3, soon7)).fetchone()[0]
     return render_template('wbs_projects.html', rows=rows, overdue=overdue, due3=due3, due7=due7,
-                           today=today, group_options=group_options, current_group=group_filter)
+                           today=today, group_options=group_options, current_group=group_filter,
+                           month_options=month_options, current_month_filter=month_filter,
+                           this_month=date.today().strftime('%Y-%m'), all_count=all_count)
 
 
 @blueprint.route('/wbs/alerts')
