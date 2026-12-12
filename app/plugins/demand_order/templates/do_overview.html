@@ -11,7 +11,13 @@
       <h1>需求总览 <span>先看盘子，再处理工单</span></h1>
       <p>从产品、阶段、版本响应和风险四个视角看全部需求；这里只做汇总和指路，工单的评审、方案、验收仍在列表和详情页处理。</p>
     </div>
-    <div class="dov-head-actions">
+    <div class="dov-head-actions" style="flex-wrap:wrap;justify-content:flex-end">
+      <div class="dq-view-switch">
+        <a href="{{ url_for('demand_order.my') }}">我的需求</a>
+        <a class="on" href="{{ url_for('demand_order.overview') }}">需求总览</a>
+        <a href="{{ url_for('demand_order.index', view='stage') }}">业务阶段</a>
+        <a href="{{ url_for('demand_order.index', view='plan') }}">规划视角</a>
+      </div>
       <a class="do-btn ghost" href="{{ url_for('demand_order.index', queue='all') }}">查看全部工单</a>
       <a class="do-btn primary" href="{{ url_for('demand_order.new') }}">＋ 登记需求</a>
     </div>

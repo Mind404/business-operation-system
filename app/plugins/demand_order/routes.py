@@ -4633,7 +4633,93 @@ body{margin:0;background:#f4f7fb;color:#172033;font:15px/1.65 "微软雅黑","Mi
 
 @blueprint.route('/my')
 def my():
-    return redirect(url_for('demand_order.index', queue='submitted'))
+    """我的需求：默认首屏。待办与工作台共用 my_todos，不做角色分发。"""
+    db = get_db()
+    _ensure_tables()
+    me = _me()
+    display = _my_name()
+    aliases = {x for x in (me, display, _display_name(me)) if x}
+
+    todos = my_todos(db, me)
+    rows = [dict(r) for r in db.execute(
+        'SELECT id, no, title, product_code, status, priority, expected_date, '
+        'complete_date, version_no, owner, scheme_owner, test_plan_owner, '
+        'proposer, created_by FROM %s ORDER BY id DESC' % _t(L_ORDERS)
+    ).fetchall()]
+    by_id = {r['id']: r for r in rows}
+    product_names = {p.get('code'): (p.get('name') or p.get('code'))
+                     for p in _product_options(active_only=False)}
+
+    def mine(value):
+        v = (value or '').strip()
+        return bool(v and (v in aliases or _display_name(v) in aliases))
+
+    def is_open(r):
+        return (r.get('status') or '') not in ('已发布', STATUS_CLOSED)
+
+    owned = [r for r in rows if any(mine(r.get(k)) for k in
+                                    ('owner', 'scheme_owner', 'test_plan_owner'))]
+    owned_open = [r for r in owned if is_open(r)]
+    today = date.today()
+    week_end = today + timedelta(days=7)
+    due_week, overdue = 0, 0
+    for r in owned_open:
+        raw = (r.get('complete_date') or r.get('expected_date') or '').strip()
+        if not raw:
+            continue
+        try:
+            d = datetime.strptime(raw[:10], '%Y-%m-%d').date()
+        except ValueError:
+            continue
+        if today <= d <= week_end:
+            due_week += 1
+        elif d < today:
+            overdue += 1
+
+    submitted = [r for r in rows if mine(r.get('created_by')) or mine(r.get('proposer'))]
+    submitted_stats = {
+        'total': len(submitted),
+        'reviewing': sum(1 for r in submitted if (r.get('status') or '') in ('待评审', '待方案')),
+        'versioned': sum(1 for r in submitted if (r.get('version_no') or '').strip()),
+        'published': sum(1 for r in submitted if (r.get('status') or '') == '已发布'),
+    }
+
+    priority_cls = {'紧急': 'p-紧急', '高': 'p-高', '中': 'p-中', '低': 'p-低'}
+    enriched = []
+    for t in todos:
+        r = by_id.get(t['id'], {})
+        code = (r.get('product_code') or '').strip()
+        days = t.get('days_left')
+        if days is None:
+            due_text = '未设时间'
+        elif days < 0:
+            due_text = '逾期 %d 天' % (-days)
+        elif days == 0:
+            due_text = '今天到期'
+        else:
+            due_text = '剩余 %d 天' % days
+        enriched.append(dict(t,
+            product_code=code,
+            product_name=product_names.get(code) or code or '未指定产品',
+            priority=(r.get('priority') or '中'),
+            priority_cls=priority_cls.get((r.get('priority') or '中'), 'p-中'),
+            status_label=STATUS_LABELS.get((r.get('status') or ''), r.get('status') or '—'),
+            due_text=due_text,
+            owner_display=_display_name(r.get('owner') or r.get('scheme_owner') or ''),
+            action=t.get('todo') or t.get('action') or '处理',
+            is_confirm=(t.get('todo') or t.get('action') or '') == '需求闭环确认',
+        ))
+
+    stats = {
+        'todo': len(enriched),
+        'confirm': sum(1 for t in enriched if t['is_confirm']),
+        'owned': len(owned_open),
+        'owned_week': due_week,
+        'owned_overdue': overdue,
+        'submitted': submitted_stats,
+        'all': len(rows),
+    }
+    return render_template('do_my.html', todos=enriched[:8], stats=stats)
 
 
 @blueprint.route('/export.csv')

@@ -21,10 +21,10 @@ manifest = {
     'icon': '🧾',
     'group': '业务插件',
     'core': False,
-    'version': '17.9.2.0',
+    'version': '17.9.4.0',
     'min_role': 'user',
     'description': '需求工单只做需求定义与确认：全员登记→评审做/不做→方案与验收标准锁定→测试方案确认人编写并锁定测试用例/测试方法→需求闭环确认→已发布/已关闭；用例与部门测试共用一套数据源',
-    'endpoint': 'demand_order.overview',
+    'endpoint': 'demand_order.my',
     'url_prefix': '/demand_orders',
     'source': 'builtin',      # v17.8.26.0：平台内置（随安装包发布，不可卸载，可停用）
     'bundled': True,
@@ -55,7 +55,7 @@ manifest = {
                         'demand_order_steps 一行=一次带审批的提交；demand_order_transfers 一行=一次转测交接'),
     },
     'menu': [
-        {'name': '需求工单管理', 'endpoint': 'demand_order.overview', 'icon': '🧾'},
+        {'name': '需求工单管理', 'endpoint': 'demand_order.my', 'icon': '🧾'},
     ],
     'workflow': {
         'events': [

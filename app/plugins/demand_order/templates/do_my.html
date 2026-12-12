@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}我的需求 · 需求工单管理{% endblock %}
+{% block content %}
+{% include 'do_css.html' %}
+{% include 'do_my_css.html' %}
+<div class="dq-wrap">
+
+  <div class="dq-head">
+    <div>
+      <div style="font-size:10.5px;letter-spacing:.08em;color:#98a2b3;font-weight:600;margin-bottom:4px">DEMAND VIEW · 我的需求</div>
+      <h1>我的需求</h1>
+      <p>只显示与你有关、需要你动手的需求。待办与「我的工作台」同一套口径，不再单独计算。</p>
+    </div>
+    <div class="dq-head-actions">
+      <div class="dq-view-switch" style="display:inline-flex;padding:3px;border:1px solid #e2e8f0;background:#f1f5f9;border-radius:9px;align-items:center">
+        <a class="on" href="{{ url_for('demand_order.my') }}" style="padding:5px 12px;border-radius:7px;background:#fff;color:#0f172a;font-weight:700;text-decoration:none;font-size:12px;box-shadow:0 1px 3px rgba(15,23,42,.08)">我的需求</a>
+        <a href="{{ url_for('demand_order.overview') }}" style="padding:5px 12px;border-radius:7px;color:#64748b;text-decoration:none;font-size:12px">需求总览</a>
+        <a href="{{ url_for('demand_order.index', view='stage') }}" style="padding:5px 12px;border-radius:7px;color:#64748b;text-decoration:none;font-size:12px">业务阶段</a>
+        <a href="{{ url_for('demand_order.index', view='plan') }}" style="padding:5px 12px;border-radius:7px;color:#64748b;text-decoration:none;font-size:12px">规划视角</a>
+      </div>
+      <a class="do-btn primary" href="{{ url_for('demand_order.new') }}">＋ 登记需求</a>
+    </div>
+  </div>
+
+  <div class="my-kpis">
+    <div class="my-kpi">
+      <div class="my-kpi-top"><span>待我处理</span><em>与工作台同源</em></div>
+      <b>{{ stats.todo }}</b>
+      <small>需要你评审、写方案、做测试方案或闭环确认</small>
+    </div>
+    <div class="my-kpi">
+      <div class="my-kpi-top"><span>等我确认</span><em>需求闭环</em></div>
+      <b>{{ stats.confirm }}</b>
+      <small>已到验收节点，等你核对后给出结论</small>
+    </div>
+    <div class="my-kpi">
+      <div class="my-kpi-top"><span>我负责的需求</span><em>进行中</em></div>
+      <b>{{ stats.owned }}</b>
+      <small>本周闭环 <strong>{{ stats.owned_week }}</strong>{% if stats.owned_overdue %}　<span class="danger">逾期 {{ stats.owned_overdue }}</span>{% endif %}</small>
+    </div>
+  </div>
+
+  <div class="my-panel">
+    <div class="my-panel-head">
+      <div>
+        <h2>今天要做</h2>
+        <p>按紧急程度和截止时间排序；只处理“需要我做什么”这一列。</p>
+      </div>
+      <a href="{{ url_for('demand_order.index', queue='todo') }}">查看全部待办 {{ stats.todo }} 条 ›</a>
+    </div>
+    {% if todos %}
+    <div class="dq-table-wrap">
+      <table class="my-table">
+        <thead><tr>
+          <th style="width:25%">需求</th>
+          <th style="width:13%">产品</th>
+          <th style="width:13%">当前状态</th>
+          <th style="width:14%">截止 / 时效</th>
+          <th style="width:16%">需要我做什么</th>
+          <th style="width:9%">负责人</th>
+          <th style="width:10%">操作</th>
+        </tr></thead>
+        <tbody>
+        {% for t in todos %}
+        <tr>
+          <td class="my-req"><span class="my-req-no">{{ t.code }}</span><a href="{{ t.url }}" title="{{ t.title }}">{{ t.title }}</a></td>
+          <td class="my-product"><b>{{ t.product_name }}</b><small>{{ t.product_code or '未指定产品' }}</small></td>
+          <td><span class="my-status">{{ t.status_label }}</span><span class="my-priority {{ t.priority_cls }}">{{ t.priority }}</span></td>
+          <td class="my-due {{ 'overdue' if t.level == 'overdue' else ('soon' if t.level == 'soon' else '') }}"><b>{{ t.due_text }}</b><small>{{ t.due or '未设期望时间' }}</small></td>
+          <td><span class="my-action-label {{ 'confirm' if t.is_confirm }}">{{ t.action }}</span></td>
+          <td class="my-owner">{{ t.owner_display or '—' }}</td>
+          <td><a class="my-do" href="{{ t.url }}">{{ '去确认' if t.is_confirm else '去处理' }}</a></td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="my-empty"><b>今天没有需要你处理的需求</b>可以去「需求总览」看整体盘子，或到「业务阶段」查看全部工单。</div>
+    {% endif %}
+  </div>
+
+  <div class="my-submitted">
+    <a class="my-sub" href="{{ url_for('demand_order.index', queue='submitted') }}"><span>我提交</span><b>{{ stats.submitted.total }}</b><small>我登记或提出的需求</small></a>
+    <a class="my-sub" href="{{ url_for('demand_order.index', queue='submitted') }}"><span>评审中</span><b>{{ stats.submitted.reviewing }}</b><small>待评审 + 待方案</small></a>
+    <a class="my-sub" href="{{ url_for('demand_order.index', queue='submitted') }}"><span>已排版本</span><b>{{ stats.submitted.versioned }}</b><small>已经写入目标版本</small></a>
+    <a class="my-sub" href="{{ url_for('demand_order.index', queue='submitted') }}"><span>已发布</span><b>{{ stats.submitted.published }}</b><small>已经完成发布</small></a>
+  </div>
+
+  <div class="my-foot-note">默认首屏：我的需求。需求总览、业务阶段、规划视角仍保留在顶部，随时可以切换。</div>
+</div>
+{% endblock %}

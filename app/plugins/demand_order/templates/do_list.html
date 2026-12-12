@@ -11,6 +11,7 @@
     </div>
     <div class="dq-head-actions">
       <div class="dq-view-switch">
+        <a href="{{ url_for('demand_order.my') }}">我的需求</a>
         <a href="{{ url_for('demand_order.overview') }}">需求总览</a>
         <a class="{{ 'on' if view != 'plan' }}" href="{{ url_for('demand_order.index', view='stage', queue=queue, q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}">业务阶段</a>
         <a class="{{ 'on' if view == 'plan' }}" href="{{ url_for('demand_order.index', view='plan', q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}">规划视角</a>
