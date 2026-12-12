@@ -964,7 +964,7 @@ def versions():
     return render_template('vp_versions.html', active='versions', rows=rows, status=status, product=product,
                            statuses=VERSION_STATUS, counts=counts, products=_products(),
                            owned_products=_owned_products(), can_create=bool(_owned_products()),
-                           STATUS_TAG=STATUS_TAG, VERSION_TYPE=VERSION_TYPE)
+                           STATUS_TAG=STATUS_TAG, VERSION_TYPE=VERSION_TYPE, is_platform_admin=_is_platform_admin())
 
 
 def _parse_order_ids():
@@ -1202,7 +1202,7 @@ def version_detail(no):
                            release=release, unplanned=unplanned, products=_product_map(),
                            STATUS_TAG=STATUS_TAG, VERSION_FLOW=VERSION_FLOW, VERSION_TYPE=VERSION_TYPE,
                            ORDER_DONE=ORDER_DONE, risk_count=risk_count,
-                           is_admin=_is_admin(), test_batches=test_batches,
+                           is_admin=_is_admin(), is_platform_admin=_is_platform_admin(), test_batches=test_batches,
                            release_blockers=release_blockers, release_package=release_package,
                            review_users=_review_users(),
                            release_demands=release_demands, release_defects=release_defects,
@@ -2074,6 +2074,125 @@ def product_edit(code):
     return redirect(url_for('version_plan.products'))
 
 
+def _version_delete_blockers(v):
+    """平台管理员删除错误版本前的下游引用检查。
+
+    版本号只在产品内唯一；所有检查都必须带产品，避免误伤其他产品的同名版本。
+    任一检查无法执行时按“有引用”处理，宁可拦住也不静默放过。
+    """
+    vno = v['version_no']
+    pcode = v['product_code'] or ''
+    vid = int(v['id'])
+    refs = []
+    db = get_db()
+    try:
+        n = db.execute(
+            'SELECT COUNT(*) FROM %s WHERE id<>? AND COALESCE(product_code,"")=? '
+            'AND (COALESCE(base_version_no,"")=? OR COALESCE(merge_target_no,"")=?)'
+            % _t(L_VERSIONS), (vid, pcode, vno, vno)).fetchone()[0]
+        if n:
+            refs.append('%d 个其他版本把它作为基线/合回目标' % n)
+    except Exception:
+        refs.append('无法核对其他版本引用')
+    try:
+        n = db.execute(
+            'SELECT COUNT(*) FROM %s WHERE COALESCE(product_code,"")=? AND '
+            '(COALESCE(current_version_no,"")=? OR COALESCE(integrating_version_no,"")=? '
+            'OR COALESCE(merge_target_no,"")=?)'
+            % _t(L_CUSTOMERS), (pcode, vno, vno, vno)).fetchone()[0]
+        if n:
+            refs.append('%d 个客户档案正在使用该版本' % n)
+    except Exception:
+        refs.append('无法核对客户档案引用')
+    try:
+        dcon = get_plugin_db('demand_order')
+        n = dcon.execute(
+            'SELECT COUNT(*) FROM demand_order_orders WHERE version_no=? AND '
+            '(COALESCE(product_code,"")=? OR COALESCE(version_product,"")=?)',
+            (vno, pcode, pcode)).fetchone()[0]
+        if n:
+            refs.append('%d 条需求工单' % n)
+    except Exception:
+        refs.append('无法核对需求工单引用')
+    try:
+        wcon = get_plugin_db('wbs')
+        n = wcon.execute(
+            'SELECT COUNT(*) FROM wbs_projects WHERE version_no=? AND COALESCE(product_code,"")=?',
+            (vno, pcode)).fetchone()[0]
+        if n:
+            refs.append('%d 个 WBS 项目' % n)
+        n = wcon.execute(
+            'SELECT COUNT(*) FROM wbs_tasks WHERE version_no=? AND COALESCE(version_product,"")=?',
+            (vno, pcode)).fetchone()[0]
+        if n:
+            refs.append('%d 个 WBS 任务' % n)
+    except Exception:
+        refs.append('无法核对 WBS 引用')
+    try:
+        qcon = get_plugin_db('dept_testing')
+        n = qcon.execute(
+            'SELECT COUNT(*) FROM qt_campaigns WHERE target_version=? AND COALESCE(product_code,"")=?',
+            (vno, pcode)).fetchone()[0]
+        if n:
+            refs.append('%d 个测试任务' % n)
+        n = qcon.execute(
+            'SELECT COUNT(*) FROM qt_rounds r JOIN qt_campaigns c ON c.id=r.campaign_id '
+            'WHERE r.version_no=? AND COALESCE(c.product_code,"")=?',
+            (vno, pcode)).fetchone()[0]
+        if n:
+            refs.append('%d 个测试迭代' % n)
+    except Exception:
+        refs.append('无法核对测试任务/迭代引用')
+    try:
+        fcon = get_plugin_db('file_center')
+        n = fcon.execute(
+            'SELECT COUNT(*) FROM fc_files WHERE version_no=? AND COALESCE(product_code,"")=?',
+            (vno, pcode)).fetchone()[0]
+        if n:
+            refs.append('%d 个资料文件' % n)
+        n = fcon.execute(
+            'SELECT COUNT(*) FROM fc_bundles WHERE version_no=? AND COALESCE(product_code,"")=?',
+            (vno, pcode)).fetchone()[0]
+        if n:
+            refs.append('%d 个资料包' % n)
+    except Exception:
+        refs.append('无法核对资料中心引用')
+    return refs
+
+
+@blueprint.route('/version_plan/versions/<no>/delete', methods=['POST'])
+def version_delete(no):
+    """平台管理员纠错：删除错误创建的版本，已产生下游事实的版本必须拦截。"""
+    _ensure()
+    if not _is_platform_admin():
+        flash('只有平台管理员可以删除版本', 'error')
+        return redirect(url_for('version_plan.versions'))
+    product = (_form('product') or '').strip()
+    v = _get_version(no, product or None)
+    if not v:
+        flash('版本不存在，或同名版本需要指定产品后再删除', 'error')
+        return redirect(url_for('version_plan.versions'))
+    refs = _version_delete_blockers(v)
+    if refs:
+        flash('版本 %s 仍被引用（%s），不能删除。请先把需求移出版本、清理 WBS/测试任务/资料包引用，或改为归档。'
+              % (no, '、'.join(refs)), 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code'] or ''))
+    db = get_db()
+    db.execute('DELETE FROM %s WHERE version_no=? AND COALESCE(product_code,"")=?'
+               % _t(L_RELEASES), (no, v['product_code'] or ''))
+    db.execute('DELETE FROM %s WHERE id=?' % _t(L_VERSIONS), (v['id'],))
+    db.commit()
+    try:
+        from plugin_system import log_operation
+        log_operation('version_plan', 'admin_delete',
+                      '平台管理员删除版本 %s（%s）' % (no, v['product_code'] or '未指定产品'),
+                      operator=_my_name())
+    except Exception:
+        pass
+    flash('版本 %s 已删除。' % no, 'success')
+    return redirect(url_for('version_plan.versions'))
+
+
 @blueprint.route('/version_plan/products/<code>/delete', methods=['POST'])
 def product_delete(code):
     _ensure()
@@ -2124,8 +2243,22 @@ def product_delete(code):
                        (code,)).fetchone()[0]
         if n:
             refs.append('%d 条客户在用记录' % n)
+        n = db.execute('SELECT COUNT(*) FROM version_plan_customers WHERE product_code=?',
+                       (code,)).fetchone()[0]
+        if n:
+            refs.append('%d 个客户档案' % n)
     except Exception:
-        pass
+        refs.append('无法核对客户档案引用')
+    try:
+        fcon = get_plugin_db('file_center')
+        n = fcon.execute('SELECT COUNT(*) FROM fc_files WHERE product_code=?', (code,)).fetchone()[0]
+        if n:
+            refs.append('%d 个资料文件' % n)
+        n = fcon.execute('SELECT COUNT(*) FROM fc_bundles WHERE product_code=?', (code,)).fetchone()[0]
+        if n:
+            refs.append('%d 个资料包' % n)
+    except Exception:
+        refs.append('无法核对资料中心引用')
     if refs:
         flash('产品「%s」仍被引用（%s），不能删除。请先迁移/删除这些关联，或把产品改为「停用」。'
               % (code, '、'.join(refs)), 'error')
@@ -2175,7 +2308,63 @@ def customers():
     rows = _customers()
     for c in rows:
         c['orders'] = _orders("WHERE customer_name=? ORDER BY id DESC", (c['name'],))[:5]
-    return render_template('vp_customers.html', active='customers', rows=rows, is_admin=_is_admin())
+    return render_template('vp_customers.html', active='customers', rows=rows, is_admin=_is_admin(),
+                           is_platform_admin=_is_platform_admin())
+
+
+@blueprint.route('/version_plan/customers/<path:name>/delete', methods=['POST'])
+def customer_delete(name):
+    """平台管理员纠错：删除错误建档的客户，仍被版本目标客户或需求引用时拦截。"""
+    _ensure()
+    if not _is_platform_admin():
+        flash('只有平台管理员可以删除客户档案', 'error')
+        return redirect(url_for('version_plan.customers'))
+    db = get_db()
+    row = db.execute('SELECT * FROM %s WHERE name=?' % _t(L_CUSTOMERS), (name,)).fetchone()
+    if not row:
+        flash('客户不存在或已删除', 'error')
+        return redirect(url_for('version_plan.customers'))
+    refs = []
+    try:
+        n = db.execute('SELECT COUNT(*) FROM version_plan_customer_products WHERE customer_id=?',
+                       (int(row['id']),)).fetchone()[0]
+        if n:
+            refs.append('%d 条客户在用产品记录' % n)
+    except Exception:
+        refs.append('无法核对客户在用产品记录')
+    try:
+        hit = 0
+        for vr in db.execute("SELECT target_customers FROM %s WHERE COALESCE(target_customers,'')<>''"
+                             % _t(L_VERSIONS)).fetchall():
+            parts = [x.strip() for x in re.split(r'[,，、;；]', vr[0] or '') if x.strip()]
+            if name in parts:
+                hit += 1
+        if hit:
+            refs.append('%d 个版本把它列为目标客户' % hit)
+    except Exception:
+        refs.append('无法核对版本目标客户')
+    try:
+        dcon = get_plugin_db('demand_order')
+        n = dcon.execute('SELECT COUNT(*) FROM demand_order_orders WHERE customer_name=?',
+                         (name,)).fetchone()[0]
+        if n:
+            refs.append('%d 条需求工单' % n)
+    except Exception:
+        refs.append('无法核对需求工单引用')
+    if refs:
+        flash('客户「%s」仍被引用（%s），不能删除。请先解除版本目标客户/需求关联。'
+              % (name, '、'.join(refs)), 'error')
+        return redirect(url_for('version_plan.customers'))
+    db.execute('DELETE FROM %s WHERE id=?' % _t(L_CUSTOMERS), (int(row['id']),))
+    db.commit()
+    try:
+        from plugin_system import log_operation
+        log_operation('version_plan', 'admin_delete',
+                      '平台管理员删除客户 %s' % name, operator=_my_name())
+    except Exception:
+        pass
+    flash('客户「%s」已删除。' % name, 'success')
+    return redirect(url_for('version_plan.customers'))
 
 
 # ---------------------------------------------------------------- 报表

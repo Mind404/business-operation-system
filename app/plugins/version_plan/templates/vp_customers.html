@@ -36,7 +36,7 @@
   {% if rows %}
   <div class="vp-table-wrap" style="max-height:none">
     <table class="vp-table">
-      <thead><tr><th>客户</th><th>当前版本</th><th>在整合</th><th>定制分支</th><th>合回目标</th><th>合回期限</th><th>联系人</th><th>最近需求</th></tr></thead>
+      <thead><tr><th>客户</th><th>当前版本</th><th>在整合</th><th>定制分支</th><th>合回目标</th><th>合回期限</th><th>联系人</th><th>最近需求</th><th></th></tr></thead>
       <tbody>
       {% for c in rows %}
         <tr>
@@ -48,6 +48,16 @@
           <td>{{ c['merge_deadline'] or '-' }}</td>
           <td>{{ c['contact'] or '-' }}</td>
           <td>{% if c['orders'] %}{{ c['orders']|length }} 条{% else %}-{% endif %}</td>
+          <td style="white-space:nowrap">
+            {% if is_platform_admin %}
+            <form method="post" action="{{ url_for('version_plan.customer_delete', name=c['name']) }}" style="display:inline"
+                  onsubmit="return confirm('确认删除客户「{{ c['name'] }}」？
+
+仅用于删除误建且没有被版本目标客户、需求工单或客户在用产品记录引用的客户；删除后不可恢复。')">
+              <button class="vp-btn vp-btn-sm vp-btn-danger" type="submit" title="平台管理员纠错：删除错误建档的客户">删除</button>
+            </form>
+            {% endif %}
+          </td>
         </tr>
       {% endfor %}
       </tbody>

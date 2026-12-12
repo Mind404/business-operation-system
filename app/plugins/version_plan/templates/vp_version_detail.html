@@ -67,6 +67,15 @@
   <div class="vp-head-actions">
     <a class="vp-btn" href="{{ url_for('version_plan.versions') }}">← 返回版本</a>
     {% if v['status'] in ('已发布', '已归档') %}<a class="vp-btn" href="{{ url_for('version_plan.version_release_md', no=v['version_no']) }}">⬇ 发布说明 .md</a>{% endif %}
+    {% if is_platform_admin %}
+    <form method="post" action="{{ url_for('version_plan.version_delete', no=v['version_no']) }}" style="display:inline"
+          onsubmit="return confirm('确认删除版本「{{ v['version_no'] }}」？
+
+仅用于删除误建且没有被需求、WBS、测试任务、客户档案、资料包或其他版本引用的版本；删除后不可恢复。')">
+      <input type="hidden" name="product" value="{{ v['product_code'] or '' }}">
+      <button class="vp-btn vp-btn-danger vp-btn-sm" type="submit" title="平台管理员纠错：删除错误创建的版本">删除版本</button>
+    </form>
+    {% endif %}
   </div>
 </div>
 

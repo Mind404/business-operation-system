@@ -56,7 +56,16 @@
           <td>{{ v['freeze_date'] or '-' }}</td>
           <td>{{ v['test_date'] or '-' }}</td>
           <td>{{ v['release_date'] or '-' }}</td>
-          <td><a class="vp-btn vp-btn-sm" href="{{ url_for('version_plan.version_detail', no=v['version_no'], product=v['product_code']) }}">打开</a></td>
+          <td style="white-space:nowrap">
+            <a class="vp-btn vp-btn-sm" href="{{ url_for('version_plan.version_detail', no=v['version_no'], product=v['product_code']) }}">打开</a>
+            {% if is_platform_admin %}
+            <form method="post" action="{{ url_for('version_plan.version_delete', no=v['version_no']) }}" style="display:inline"
+                  onsubmit="return confirm('确认删除版本「{{ v['version_no'] }}」？\n\n仅用于删除误建且没有被需求、WBS、测试任务、客户档案、资料包或其他版本引用的版本；删除后不可恢复。')">
+              <input type="hidden" name="product" value="{{ v['product_code'] or '' }}">
+              <button class="vp-btn vp-btn-sm vp-btn-danger" type="submit" title="平台管理员纠错：删除错误创建的版本">删除</button>
+            </form>
+            {% endif %}
+          </td>
         </tr>
       {% endfor %}
       </tbody>
