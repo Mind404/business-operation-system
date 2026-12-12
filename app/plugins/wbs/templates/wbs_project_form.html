@@ -40,7 +40,7 @@
     <div style="display:grid;grid-template-columns:1fr 1.5fr;gap:16px;margin-bottom:20px;">
         <div>
             <label style="display:block;font-size:13px;color:#444;margin-bottom:6px;font-weight:500;">项目负责人</label>
-            {% if can_change_members %}
+            {% if can_change_owner %}
             <div style="border:1px solid #d0d5dd;border-radius:6px;padding:8px 10px;background:#fff;">
                 <input type="text" class="member-search" placeholder="🔍 输入姓名或账号快速筛选" style="width:100%;box-sizing:border-box;padding:6px 10px;border:1px solid #e2e8f0;border-radius:5px;font-size:13px;outline:none;margin-bottom:6px;">
                 <div class="member-list" style="max-height:160px;overflow-y:auto;">
@@ -54,17 +54,17 @@
                     {% if not users %}<div style="color:#64748b;font-size:12px;">暂无启用用户</div>{% endif %}
                 </div>
             </div>
-            <div style="font-size:12px;color:#888;margin-top:4px;">可多选；负责人可编辑本项目全部任务</div>
+            <div style="font-size:12px;color:#888;margin-top:4px;">可多选；负责人管理项目信息、成员和任务结构</div>
             {% else %}
             <div style="border:1px solid #e5e7eb;border-radius:6px;padding:8px 10px;background:#f9fafb;font-size:13px;color:#374151;min-height:38px;">
                 {% for n in owner_sel %}<span style="background:#eef2ff;border-radius:4px;padding:2px 8px;margin:2px;">{{ n }}</span>{% else %}<span style="color:#64748b;">未设置</span>{% endfor %}
             </div>
-            <div style="font-size:12px;color:#b45309;margin-top:4px;">🔒 人员名单仅管理员可调整</div>
+            <div style="font-size:12px;color:#b45309;margin-top:4px;">🔒 负责人变更仅管理员可调整</div>
             {% endif %}
         </div>
         <div>
             <label style="display:block;font-size:13px;color:#444;margin-bottom:6px;font-weight:500;">项目参与人员</label>
-            {% if can_change_members %}
+            {% if can_change_participants %}
             <div style="border:1px solid #d0d5dd;border-radius:6px;padding:8px 10px;background:#fff;">
                 <input type="text" class="member-search" placeholder="🔍 输入姓名或账号快速筛选" style="width:100%;box-sizing:border-box;padding:6px 10px;border:1px solid #e2e8f0;border-radius:5px;font-size:13px;outline:none;margin-bottom:6px;">
                 <div class="member-list" style="max-height:160px;overflow-y:auto;">
@@ -78,12 +78,12 @@
                     {% if not users %}<div style="color:#64748b;font-size:12px;">暂无启用用户</div>{% endif %}
                 </div>
             </div>
-            <div style="font-size:12px;color:#888;margin-top:4px;">可多选；参与人员可编辑本项目全部任务</div>
+            <div style="font-size:12px;color:#888;margin-top:4px;">可多选；参与人员只读，需设为任务负责人或协作人才能改任务</div>
             {% else %}
             <div style="border:1px solid #e5e7eb;border-radius:6px;padding:8px 10px;background:#f9fafb;font-size:13px;color:#374151;min-height:38px;">
                 {% for n in part_sel %}<span style="background:#eef2ff;border-radius:4px;padding:2px 8px;margin:2px;">{{ n }}</span>{% else %}<span style="color:#64748b;">未设置</span>{% endfor %}
             </div>
-            <div style="font-size:12px;color:#b45309;margin-top:4px;">🔒 人员名单仅管理员可调整</div>
+            <div style="font-size:12px;color:#b45309;margin-top:4px;">🔒 参与人员名单仅项目负责人或管理员可调整</div>
             {% endif %}
         </div>
     </div>

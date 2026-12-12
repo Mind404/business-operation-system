@@ -34,48 +34,95 @@ def _wbs_is_admin():
     return session.get('user_role') in ('admin', 'platform_admin')
 
 
-def _wbs_project_editable(db, pid):
-    """项目级编辑权限：管理员 / 项目负责人 / 项目参与人员。
-    owner/participants 存逗号分隔的 username（旧数据可能是姓名），
-    按「当前用户名」或「当前用户显示名」匹配，兼容旧文本数据。"""
-    if _wbs_is_admin():
-        return True, ''
-    user = session.get('username') or ''
-    display = session.get('user_name') or user
-    if not user:
-        return False, '未登录'
-    p = db.execute('SELECT owner, participants FROM wbs_projects WHERE id=?', (pid,)).fetchone()
-    if not p:
-        return False, '项目不存在'
+def _wbs_actor_names():
+    """当前登录人可用于匹配负责人文本的写法：账号 + 显示名。"""
+    user = (session.get('username') or '').strip()
+    display = (session.get('user_name') or '').strip()
+    return {n for n in (user, display) if n}
+
+
+def _wbs_people(value):
+    """owner / participants / task owner / collaborators 的逗号分隔文本 → 人名集合。"""
     names = set()
-    for v in (p['owner'], p['participants']):
-        for n in str(v or '').replace('，', ',').split(','):
-            n = n.strip()
-            if n:
-                names.add(n)
-    if user in names or display in names:
-        return True, ''
-    return False, '仅项目负责人、参与人员或管理员可编辑'
+    for n in str(value or '').replace('，', ',').split(','):
+        n = n.strip()
+        if n:
+            names.add(n)
+    return names
+
+
+def _wbs_is_person(value):
+    """当前登录人是否出现在某个逗号分隔人员字段里。
+    兼容旧数据里的姓名写法；新数据统一写 username。"""
+    return bool(_wbs_people(value) & _wbs_actor_names())
 
 
 def _wbs_is_project_owner(db, pid):
-    """v13.0.0.21：项目负责人判定（用于「悬浮球新建任务」这类只给负责人的能力）。
-    管理员/平台管理员恒为 True；否则要求当前用户名/显示名出现在项目 owner 中。
-    项目没设负责人（owner 为空）时，只有管理员可见。"""
+    """项目负责人判定：owner 字段命中当前账号或显示名。
+    管理员/平台管理员恒为 True；未设置负责人的项目只有管理员可管理。"""
     if _wbs_is_admin():
         return True
-    user = session.get('username') or ''
-    display = session.get('user_name') or user
-    if not user:
+    if not _wbs_actor_names():
         return False
     p = db.execute('SELECT owner FROM wbs_projects WHERE id=?', (pid,)).fetchone()
-    if not p:
+    return bool(p and _wbs_is_person(p['owner']))
+
+
+def _wbs_is_project_participant(db, pid):
+    """项目参与人员判定；不含负责人。"""
+    if _wbs_is_admin():
+        return True
+    if not _wbs_actor_names():
         return False
-    for n in str(p['owner'] or '').replace('，', ',').split(','):
-        n = n.strip()
-        if n and (n == user or n == display):
-            return True
-    return False
+    p = db.execute('SELECT participants FROM wbs_projects WHERE id=?', (pid,)).fetchone()
+    return bool(p and _wbs_is_person(p['participants']))
+
+
+def _wbs_is_project_member(db, pid):
+    """项目可见成员：负责人或参与人员。"""
+    if _wbs_is_admin():
+        return True
+    return _wbs_is_project_owner(db, pid) or _wbs_is_project_participant(db, pid)
+
+
+def _wbs_task_is_owner(task):
+    return _wbs_is_person(task['owner'])
+
+
+def _wbs_task_is_collaborator(task):
+    return _wbs_is_person(task['collaborators'])
+
+
+def _wbs_task_perms(db, task, project_approved=None, project_owner=None):
+    """任务级权限（v17.9.2.0）。
+
+    优先级：管理员 > 项目负责人 > 任务负责人 > 任务协作人 > 项目参与人（只读）。
+    - 项目负责人：可改项目内任务的结构与执行字段，但不能审批。
+    - 任务负责人：只改本人任务的执行字段，不改结构、计划日期和他人任务。
+    - 任务协作人：可看、可登记进展、可上传附件；不改状态/进度、不删附件。
+    - 任务负责人即使不在项目参与人名单里，也自动获得该任务执行权。
+    """
+    admin = _wbs_is_admin()
+    if project_owner is None:
+        project_owner = _wbs_is_project_owner(db, task['project_id'])
+    if project_approved is None:
+        project_approved = _wbs_project_approved(db, task['project_id'])[0]
+    task_owner = _wbs_task_is_owner(task)
+    collaborator = _wbs_task_is_collaborator(task)
+    member = project_owner or _wbs_is_project_participant(db, task['project_id'])
+    approved_ok = admin or (project_approved and task['approval_status'] == '已通过')
+    return {
+        'struct': admin or (project_owner and approved_ok),
+        'exec': admin or ((project_owner or task_owner) and approved_ok),
+        'note': admin or ((project_owner or task_owner or collaborator) and approved_ok),
+        'attach': admin or ((project_owner or task_owner or collaborator) and approved_ok),
+        'del_attach': admin or ((project_owner or task_owner) and approved_ok),
+        'delete': admin or project_owner,
+        'download': admin or member or task_owner or collaborator,
+        'is_task_owner': task_owner,
+        'is_collaborator': collaborator,
+        'is_project_owner': project_owner,
+    }
 
 
 def _wbs_project_approved(db, pid):
@@ -799,7 +846,7 @@ def wbs_project_add():
             flash('项目已提交，等待管理员审批通过后才能导入任务。', 'success')
             return redirect(url_for('wbs.wbs_projects'))
     return render_template('wbs_project_form.html', p=None, admins=admins, users=users,
-                           can_change_members=True,
+                           can_change_owner=True, can_change_participants=True,
                            owner_sel=[], part_sel=[])
 
 
@@ -809,12 +856,11 @@ def wbs_project_edit(pid):
     p = db.execute('SELECT * FROM wbs_projects WHERE id=?', (pid,)).fetchone()
     if not p:
         return redirect(url_for('wbs.wbs_projects'))
-    ok, msg = _wbs_project_editable(db, pid)
-    if not ok:
-        flash(msg, 'error')
+    is_admin = session.get('user_role') in ('admin', 'platform_admin')
+    if not _wbs_is_project_owner(db, pid):
+        flash('仅项目负责人或管理员可编辑项目', 'error')
         return redirect(url_for('wbs.wbs_projects'))
     users = _all_active_users(db)
-    is_admin = session.get('user_role') in ('admin', 'platform_admin')
     if request.method == 'POST':
         now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
         # v13.0.0.35：项目名必填、日期必须真实且结束不早于开始，避免脏数据破坏预警与统计
@@ -838,22 +884,26 @@ def wbs_project_edit(pid):
             owner = ','.join(request.form.getlist('owner')) or (p['owner'] or '')
             participants = ','.join(request.form.getlist('participants')) or (p['participants'] or '')
         else:
-            # v12.5.11：人员名单变更仅管理员，防止成员自行拉人造成权限扩散
+            # v17.9.2.0：项目负责人可维护参与人，但不能改 owner，避免自己给自己扩权
             owner = p['owner'] or ''
-            participants = p['participants'] or ''
+            participants = ','.join(request.form.getlist('participants'))
         group_tag = _wbs_group_tag(name, request.form.get('group_tag',''))
         db.execute('''UPDATE wbs_projects SET name=?, description=?, owner=?, participants=?,
             start_date=?, end_date=?, group_tag=?, updated_at=? WHERE id=?''',
             (name, request.form.get('description',p['description']),
              owner, participants, start_date, end_date, group_tag, now, pid))
         db.commit()
+        log_operation('WBS', '编辑项目',
+                      f'项目#{pid}「{name}」更新；负责人={owner or "未设置"}；参与人={participants or "未设置"}',
+                      session.get('username', ''))
         return redirect(url_for('wbs.wbs_project_detail', pid=pid))
     owner_sel = [n.strip() for n in (p['owner'] or '').replace('，', ',').split(',') if n.strip()]
     part_sel = [n.strip() for n in (p['participants'] or '').replace('，', ',').split(',') if n.strip()]
     return render_template('wbs_project_form.html', p=p, admins=[],
                            users=users,
                            owner_sel=owner_sel, part_sel=part_sel,
-                           can_change_members=is_admin)
+                           can_change_owner=is_admin,
+                           can_change_participants=is_admin or _wbs_is_project_owner(db, pid))
 
 
 @blueprint.route('/wbs/<int:pid>/approve', methods=['POST'])
@@ -883,9 +933,8 @@ def wbs_project_resubmit(pid):
     p = db.execute('SELECT * FROM wbs_projects WHERE id=?', (pid,)).fetchone()
     if not p:
         return jsonify({'ok': False, 'msg': '项目不存在'}), 404
-    ok, msg = _wbs_project_editable(db, pid)
-    if not ok:
-        return jsonify({'ok': False, 'msg': '只有项目成员可以重新提交'}), 403
+    if not _wbs_is_project_owner(db, pid):
+        return jsonify({'ok': False, 'msg': '只有项目负责人可以重新提交'}), 403
     if p['approval_status'] != '已驳回':
         return jsonify({'ok': False, 'msg': '只有被驳回的项目可以重新提交'}), 400
     db.execute('''UPDATE wbs_projects SET approval_status='待审批', updated_at=datetime("now","localtime") WHERE id=?''', (pid,))
@@ -1025,6 +1074,8 @@ def wbs_project_detail(pid):
     # v13.0.0.30：标出「有子任务的行」，这类行的进度由子任务自动汇总，页面不再给可拖的进度条
     _pids = set(x['parent_id'] for x in tasks if x['parent_id'])
     _codes = {(x['wbs_code'] or '').strip() for x in tasks}
+    project_owner = _wbs_is_project_owner(db, pid)
+    project_approved, _ = _wbs_project_approved(db, pid)
     for x in tasks:
         x['has_kids'] = x['id'] in _pids
         code = (x['wbs_code'] or '').strip()
@@ -1032,13 +1083,24 @@ def wbs_project_detail(pid):
         x['depth'] = code.count('.') if code else 0
         # v17.8.25.0：编号带点号却没有父任务的孤儿行，页面上单独打标，避免误读成别人的子任务
         x['orphan'] = bool(pcode) and pcode not in _codes
+        perms = _wbs_task_perms(db, x, project_approved=project_approved, project_owner=project_owner)
+        x['can_struct'] = perms['struct']
+        x['can_exec'] = perms['exec']
+        x['can_note'] = perms['note']
+        x['can_attach'] = perms['attach']
+        x['can_del_attach'] = perms['del_attach']
+        x['can_download'] = perms['download']
+        x['can_delete'] = perms['delete']
+        x['is_task_owner'] = perms['is_task_owner']
+        x['is_collaborator'] = perms['is_collaborator']
     # 分组：父任务（阶段）和子任务
     phases = [t for t in tasks if t['parent_id'] == 0]
     pending_count = db.execute("SELECT COUNT(*) FROM wbs_tasks WHERE project_id=? AND approval_status='待审批'", (pid,)).fetchone()[0]
     rejected_count = db.execute("SELECT COUNT(*) FROM wbs_tasks WHERE project_id=? AND approval_status='已驳回'", (pid,)).fetchone()[0]
-    can_edit, _ = _wbs_project_editable(db, pid)
-    # v13.0.0.21：悬浮球新建任务 = 管理员 / 项目负责人（项目没设负责人则仅管理员）
-    can_quickadd = _wbs_is_project_owner(db, pid)
+    # v17.9.2.0：项目负责人是项目管理者；参与人员不再拥有全项目编辑权
+    can_edit_project = project_owner
+    can_quickadd = project_owner
+    can_delete_tasks = project_owner
     # 系统附件总占用（uploads/wbs 目录）
     attach_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'uploads', 'wbs')
     attach_bytes = 0
@@ -1077,8 +1139,10 @@ def wbs_project_detail(pid):
     return render_template('wbs_project_detail.html', p=p, tasks=tasks, phases=phases,
                            project_name_json=project_name_json,
                            pending_count=pending_count, rejected_count=rejected_count,
-                           can_edit=can_edit, can_quickadd=can_quickadd,
-                           can_import=can_quickadd,
+                           can_edit_project=can_edit_project, can_quickadd=can_quickadd,
+                           can_import=can_quickadd, can_delete_tasks=can_delete_tasks,
+                           can_resubmit_project=project_owner,
+                           can_resubmit_tasks=project_owner,
                            attach_mb=attach_mb, attach_count=attach_count,
                            pick_users=pick_users, pick_users_json=pick_users_json,
                            code_gaps=code_gaps,
@@ -1666,8 +1730,8 @@ def wbs_task_delete(tid):
     if not t:
         flash('任务不存在', 'error')
         return redirect(url_for('wbs.wbs_projects'))
-    if session.get('user_role') not in ('admin', 'platform_admin'):
-        flash('只有管理员和平台管理员可以删除任务', 'error')
+    if not _wbs_is_admin() and not _wbs_is_project_owner(db, t['project_id']):
+        flash('只有项目负责人、管理员和平台管理员可以删除任务', 'error')
         return redirect(request.referrer or url_for('wbs.wbs_projects'))
     if t:
         # v16.0.8.2：递归只收「编号确实挂在当前父编号下」的后代。
@@ -1740,12 +1804,12 @@ def wbs_download(filename):
     """产出物附件下载：仅项目成员或管理员（v12.5.11 加鉴权）"""
     import os
     db = get_db()
-    row = db.execute("SELECT DISTINCT project_id FROM wbs_tasks WHERE attachment_path LIKE ? LIMIT 20",
+    row = db.execute("SELECT id FROM wbs_tasks WHERE attachment_path LIKE ? LIMIT 1",
                      (f'%{filename}%',)).fetchone()
     if not row:
         return '文件不存在', 404
-    ok, _ = _wbs_project_editable(db, row['project_id'])
-    if not ok:
+    t = db.execute('SELECT * FROM wbs_tasks WHERE id=?', (row['id'],)).fetchone()
+    if not t or not _wbs_task_perms(db, t)['download']:
         return '无权限下载该附件', 403
     upload_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'uploads')
     return send_from_directory(upload_dir, filename)
@@ -2046,10 +2110,12 @@ def wbs_import(pid):
 
 @blueprint.route('/wbs/task/<int:tid>/inline', methods=['POST'])
 def wbs_task_inline(tid):
-    """单元格行内保存（v12.5.10 权限收口）。
-    - admin / platform_admin：全部字段
-    - 项目负责人/参与人员：仅已通过任务的状态/进度/备注（执行字段）
-    - 非项目成员：只读"""
+    """单元格行内保存（v17.9.2.0 项目/任务两级权限）。
+    - 管理员：全部字段
+    - 项目负责人：本项目任务的结构与执行字段
+    - 任务负责人：本人任务的状态、进度、工作内容、交付物、备注
+    - 任务协作人：不改行内字段，只登记进展、上传附件
+    - 其他：只读"""
     import json
     db = get_db()
     t = db.execute('SELECT * FROM wbs_tasks WHERE id=?', (tid,)).fetchone()
@@ -2058,27 +2124,29 @@ def wbs_task_inline(tid):
     data = request.get_json(silent=True) or {}
     field = data.get('field')
     value = data.get('value', '')
-    admin = session.get('user_role') in ('admin', 'platform_admin')
-    member, _ = _wbs_project_editable(db, t['project_id'])
+    admin = _wbs_is_admin()
+    project_owner = _wbs_is_project_owner(db, t['project_id'])
+    task_owner = _wbs_task_is_owner(t)
     editable_admin = {'wbs_code','name','work_content','owner','collaborators',
                       'plan_start','plan_end','deliverable','status','progress','remark',
                       'version_no','version_product','task_type','demand_no'}
     if admin:
         allowed = editable_admin
-    elif member:
-        # 项目成员（普通用户）：仅已通过任务的执行字段
+    elif project_owner or task_owner:
         okp, msgp = _wbs_project_approved(db, t['project_id'])
         if not okp:
             return jsonify({'ok': False, 'msg': msgp}), 403
         if t['approval_status'] != '已通过':
             return jsonify({'ok': False, 'msg': '任务待审批通过后才能编辑'}), 403
-        # v17.8.22：一人多岗下，执行人常需要顺手调整自己任务的日期与交付物描述；
-        # 编号、负责人、协作人、版本关联仍由项目负责人/管理员维护。
-        allowed = {'status', 'progress', 'remark', 'work_content', 'deliverable',
-                   'plan_start', 'plan_end'}
+        if project_owner:
+            allowed = editable_admin
+        else:
+            allowed = {'status', 'progress', 'remark', 'work_content', 'deliverable'}
+            if field not in allowed:
+                return jsonify({'ok': False,
+                                'msg': '任务负责人只能修改本人任务的状态、进度、工作内容、交付物和备注；编号、名称、负责人、协作人和计划日期请联系项目负责人'}), 403
     else:
-        # 非项目成员：只读
-        return jsonify({'ok': False, 'msg': '仅项目负责人、参与人员或管理员可修改'}), 403
+        return jsonify({'ok': False, 'msg': '只有项目负责人、任务负责人或管理员可修改'}), 403
     if field not in allowed:
         return jsonify({'ok': False, 'msg': '无权限修改此字段'}), 403
     # v17.8.22：父任务不能在子任务未完成时先置“已完成”（否则层级汇总和进度口径都会互相矛盾）
@@ -2571,6 +2639,8 @@ def wbs_project_tasks_resubmit(pid):
     if session.get('user_role') in ('admin', 'platform_admin'):
         return jsonify({'ok': False, 'msg': '管理员无需重新提交'}), 400
     db = get_db()
+    if not _wbs_is_project_owner(db, pid):
+        return jsonify({'ok': False, 'msg': '只有项目负责人可以重新提交本项目的任务'}), 403
     cur = db.execute("UPDATE wbs_tasks SET approval_status='待审批' WHERE project_id=? AND approval_status='已驳回'",
                      (pid,))
     db.commit()
@@ -2581,13 +2651,21 @@ def wbs_project_tasks_resubmit(pid):
 def wbs_task_notes_data(tid):
     import json
     db = get_db()
-    t = db.execute('SELECT notes, approval_status, project_id FROM wbs_tasks WHERE id=?', (tid,)).fetchone()
+    t = db.execute('SELECT * FROM wbs_tasks WHERE id=?', (tid,)).fetchone()
     if not t:
         return jsonify({'notes': [], 'approval_ok': False})
     try:
         notes = json.loads(t['notes']) if t['notes'] else []
     except Exception:
         notes = []
+    perms = _wbs_task_perms(db, t)
+    view_ok = (_wbs_is_project_member(db, t['project_id']) or perms['is_task_owner']
+               or perms['is_collaborator'] or _wbs_is_admin())
+    if not view_ok:
+        return jsonify({'ok': False, 'msg': '无权限查看该任务进展'}), 403
+    for n in notes:
+        n['can_edit'] = (_wbs_is_admin() or perms['is_project_owner']
+                         or _wbs_is_person(n.get('author')))
     approved = t['approval_status'] == '已通过'
     if not _wbs_is_admin():
         okp, _ = _wbs_project_approved(db, t['project_id'])
@@ -2597,7 +2675,7 @@ def wbs_task_notes_data(tid):
 
 @blueprint.route('/wbs/task/<int:tid>/note', methods=['POST'])
 def wbs_task_add_note(tid):
-    """追加进展流水，不覆盖历史。管理员或项目负责人/参与人员可添加（任务需审批通过）。"""
+    """追加进展流水，不覆盖历史。管理员、项目负责人、任务负责人、任务协作人可添加（项目和任务均需审批通过）。"""
     import json
     db = get_db()
     t = db.execute('SELECT * FROM wbs_tasks WHERE id=?', (tid,)).fetchone()
@@ -2605,10 +2683,10 @@ def wbs_task_add_note(tid):
         return jsonify({'ok': False, 'msg': '任务不存在'}), 404
     if t['approval_status'] != '已通过':
         return jsonify({'ok': False, 'msg': '任务审批通过后才能添加进展'}), 403
-    ok, msg = _wbs_project_editable(db, t['project_id'])
-    if not ok:
-        return jsonify({'ok': False, 'msg': msg}), 403
-    if session.get('user_role') not in ('admin', 'platform_admin'):
+    perms = _wbs_task_perms(db, t)
+    if not perms['note']:
+        return jsonify({'ok': False, 'msg': '只有项目负责人、任务负责人、任务协作人或管理员可登记进展'}), 403
+    if not _wbs_is_admin():
         okp, msgp = _wbs_project_approved(db, t['project_id'])
         if not okp:
             return jsonify({'ok': False, 'msg': msgp}), 403
@@ -2641,9 +2719,9 @@ def wbs_task_update_note(tid):
         return jsonify({'ok': False, 'msg': '任务不存在'}), 404
     if t['approval_status'] != '已通过':
         return jsonify({'ok': False, 'msg': '任务审批通过后才能编辑进展'}), 403
-    ok, msg = _wbs_project_editable(db, t['project_id'])
-    if not ok:
-        return jsonify({'ok': False, 'msg': msg}), 403
+    perms = _wbs_task_perms(db, t)
+    if not perms['note']:
+        return jsonify({'ok': False, 'msg': '无权限编辑该任务进展'}), 403
     data = request.get_json(silent=True) or {}
     try:
         idx = int(data.get('index', -1))
@@ -2660,6 +2738,8 @@ def wbs_task_update_note(tid):
     if idx < 0 or idx >= len(notes):
         return jsonify({'ok': False, 'msg': '记录不存在'}), 404
     old = notes[idx]
+    if not _wbs_is_admin() and not perms['is_project_owner'] and not _wbs_is_person(old.get('author')):
+        return jsonify({'ok': False, 'msg': '只能编辑自己登记的进展；他人的进展由项目负责人或管理员修改'}), 403
     notes[idx] = {'date': old.get('date', ''), 'author': old.get('author', ''), 'content': content}
     db.execute('UPDATE wbs_tasks SET notes=? WHERE id=?', (json.dumps(notes, ensure_ascii=False), tid))
     db.commit()
@@ -2671,9 +2751,8 @@ def wbs_task_update_note(tid):
 def wbs_snapshot_download(pid, fname):
     """v13.0.0.21：下载导入前自动生成的计划快照"""
     db = get_db()
-    ok, msg = _wbs_project_editable(db, pid)
-    if not ok:
-        flash(msg, 'error')
+    if not _wbs_is_project_owner(db, pid):
+        flash('只有项目负责人或管理员可以下载计划快照', 'error')
         return redirect(url_for('wbs.wbs_project_detail', pid=pid))
     safe = os.path.basename(fname)
     if not safe.lower().endswith('.xlsx') or not os.path.isfile(os.path.join(_snapshot_dir(), safe)):
@@ -2684,16 +2763,16 @@ def wbs_snapshot_download(pid, fname):
 
 @blueprint.route('/wbs/task/<int:tid>/upload', methods=['POST'])
 def wbs_task_upload(tid):
-    """上传产出物文件，追加到 attachment_path（多个用分号分隔）。管理员或项目负责人/参与人员可上传（任务需审批通过）。"""
+    """上传产出物文件，追加到 attachment_path（多个用分号分隔）。管理员、项目负责人、任务负责人、任务协作人可上传（项目和任务均需审批通过）。"""
     db = get_db()
     t = db.execute('SELECT * FROM wbs_tasks WHERE id=?', (tid,)).fetchone()
     if not t:
         return jsonify({'ok': False, 'msg': '任务不存在'}), 404
     if t['approval_status'] != '已通过':
         return jsonify({'ok': False, 'msg': '任务审批通过后才能上传产出物'}), 403
-    ok, msg = _wbs_project_editable(db, t['project_id'])
-    if not ok:
-        return jsonify({'ok': False, 'msg': msg}), 403
+    perms = _wbs_task_perms(db, t)
+    if not perms['attach']:
+        return jsonify({'ok': False, 'msg': '只有项目负责人、任务负责人、任务协作人或管理员可上传产出物'}), 403
     f = request.files.get('file')
     if not f or not f.filename:
         return jsonify({'ok': False, 'msg': '未收到文件'}), 400
@@ -2727,9 +2806,9 @@ def wbs_task_del_attachment(tid):
         return jsonify({'ok': False, 'msg': '任务不存在'}), 404
     if t['approval_status'] != '已通过':
         return jsonify({'ok': False, 'msg': '任务审批通过后才能删除产出物'}), 403
-    ok, msg = _wbs_project_editable(db, t['project_id'])
-    if not ok:
-        return jsonify({'ok': False, 'msg': msg}), 403
+    perms = _wbs_task_perms(db, t)
+    if not perms['del_attach']:
+        return jsonify({'ok': False, 'msg': '只有项目负责人、任务负责人或管理员可删除产出物'}), 403
     target = (request.form.get('filename') or '').strip()
     files = [f for f in (t['attachment_path'] or '').split(';') if f]
     if target not in files:

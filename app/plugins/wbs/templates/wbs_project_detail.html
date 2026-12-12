@@ -50,7 +50,7 @@
 
 <div class="wbs-toolbar">
     <div class="wbs-tb-group">
-        {% if can_edit %}
+        {% if can_edit_project %}
         <a class="wbs-tb-btn" href="{{ url_for('wbs.wbs_project_edit', pid=p.id) }}">编辑项目</a>
         {% endif %}
         {% if can_import %}
@@ -112,7 +112,7 @@
 </div>
 {% endif %}
 
-{% if rejected_count > 0 and current_role not in ('admin','platform_admin') %}
+{% if rejected_count > 0 and current_role not in ('admin','platform_admin') and can_resubmit_tasks %}
 <div style="padding:12px 16px;margin:8px 0;background:#fde6e6;border:1px solid #f5b5b5;border-radius:6px;display:flex;align-items:center;gap:10px;">
     <span style="font-size:16px;">⛔</span>
     <span style="font-size:13px;color:#a33;">
@@ -122,7 +122,7 @@
 </div>
 {% endif %}
 
-{% if p.approval_status == '已驳回' and current_role not in ('admin','platform_admin') %}
+{% if p.approval_status == '已驳回' and current_role not in ('admin','platform_admin') and can_resubmit_project %}
 <div style="padding:12px 16px;margin:8px 0;background:#fde6e6;border:1px solid #f5b5b5;border-radius:6px;display:flex;align-items:center;gap:10px;">
     <span style="font-size:16px;">⛔</span>
     <span style="font-size:13px;color:#a33;">该项目已被管理员驳回，需重新提交审批，通过后才能导入任务。</span>
@@ -219,7 +219,7 @@
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:60px;">进展</th>
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:110px;">产出物</th>
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:150px;">备注</th>
-            {% if current_role in ('admin','platform_admin') %}<th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:50px;">操作</th>{% endif %}
+            {% if can_delete_tasks %}<th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:50px;">操作</th>{% endif %}
         </tr>
     </thead>
     <tbody>
@@ -236,7 +236,7 @@
                 {% else %}{{ t.wbs_code }}{% endif %}
             </td>
             <td style="padding:7px 6px;border:1px solid #d0d7e5;">
-                {% if current_role in ('admin','platform_admin') %}
+                {% if t.can_struct %}
                 <span class="cell" data-field="name" data-tid="{{ t.id }}">{{ t.name }}</span>
                 {% else %}{{ t.name }}{% endif %}
                 {% if t.orphan %}
@@ -260,37 +260,37 @@
                 {% endif %}
             </td>
             <td style="padding:7px 6px;border:1px solid #d0d7e5;">
-                {% if current_role in ('admin','platform_admin') %}
+                {% if t.can_exec %}
                 <span class="cell" data-field="work_content" data-tid="{{ t.id }}">{{ t.work_content or '' }}</span>
                 {% else %}{{ t.work_content or '' }}{% endif %}
             </td>
             <td style="padding:7px 6px;border:1px solid #d0d7e5;">
-                {% if current_role in ('admin','platform_admin') %}
+                {% if t.can_struct %}
                 <span class="cell" data-field="owner" data-tid="{{ t.id }}">{{ t.owner_disp or '' }}</span>
                 {% else %}{{ t.owner_disp or '' }}{% endif %}
             </td>
             <td style="padding:7px 6px;border:1px solid #d0d7e5;">
-                {% if current_role in ('admin','platform_admin') %}
+                {% if t.can_struct %}
                 <span class="cell" data-field="collaborators" data-tid="{{ t.id }}">{{ t.collaborators or '' }}</span>
                 {% else %}{{ t.collaborators|disp or '' }}{% endif %}
             </td>
             <td style="padding:7px 6px;border:1px solid #d0d7e5;">
-                {% if current_role in ('admin','platform_admin') %}
+                {% if t.can_struct %}
                 <span class="cell" data-field="plan_start" data-tid="{{ t.id }}">{{ t.plan_start or '' }}</span>
                 {% else %}{{ t.plan_start or '' }}{% endif %}
             </td>
             <td style="padding:7px 6px;border:1px solid #d0d7e5;">
-                {% if current_role in ('admin','platform_admin') %}
+                {% if t.can_struct %}
                 <span class="cell" data-field="plan_end" data-tid="{{ t.id }}">{{ t.plan_end or '' }}</span>
                 {% else %}{{ t.plan_end or '' }}{% endif %}
             </td>
             <td style="padding:7px 6px;border:1px solid #d0d7e5;">
-                {% if current_role in ('admin','platform_admin') %}
+                {% if t.can_exec %}
                 <span class="cell" data-field="deliverable" data-tid="{{ t.id }}">{{ t.deliverable or '' }}</span>
                 {% else %}{{ t.deliverable or '' }}{% endif %}
             </td>
             <td style="padding:7px 4px;border:1px solid #d0d7e5;text-align:center;" title="{% if t.has_kids %}父任务状态由子任务自动汇总，手动修改会在下次打开时被算回{% elif current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后才能修改状态{% endif %}">
-                {% if can_edit %}
+                {% if t.can_exec %}
                 <select class="status-select{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %} locked{% endif %}" data-tid="{{ t.id }}" {% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}data-lock="1"{% endif %} style="width:100%;padding:4px;border:1px solid #ccd;border-radius:4px;
                     {% if t.status == '已完成' %}background:#d4edda;{% elif t.status == '进行中' %}background:#cce5ff;{% elif t.status == '阻塞' %}background:#f8d7da;{% else %}background:#fff;{% endif %}">
                     {% for s in ['未开始','进行中','已完成','阻塞'] %}
@@ -305,21 +305,21 @@
                     <span class="track"><span class="fill" style="width:{{ t.progress }}%;"></span></span>
                     <span class="pct prog-val" data-tid="{{ t.id }}">{{ t.progress }}%</span>
                 </span>
-                {% elif can_edit %}
+                {% elif t.can_exec %}
                 <input type="range" class="prog-range{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %} locked{% endif %}" data-tid="{{ t.id }}" min="0" max="100" value="{{ t.progress }}" style="--fill:{{ t.progress }}%;" {% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}data-lock="1"{% endif %}>
                 <span class="prog-val" data-tid="{{ t.id }}" {% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}data-lock="1"{% endif %} style="font-size:11px;{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}color:#bbb;{% endif %}">{{ t.progress }}%</span>
                 {% else %}<span style="font-size:13px;">{{ t.progress }}%</span>{% endif %}
             </td>
             <td style="padding:7px 4px;border:1px solid #d0d7e5;text-align:center;">
                 {% set notes_count = (t.notes|from_json|length) if t.notes else 0 %}
-                {% if can_edit %}
+                {% if t.can_note %}
                 <button onclick="{% if current_role in ('admin','platform_admin') or t.approval_status=='已通过' %}showNotes({{ t.id }}, this){% else %}alert('任务审批通过后才能登记进展');{% endif %}" title="{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后才能登记进展{% else %}查看/登记进展{% endif %}" style="background:{% if current_role in ('admin','platform_admin') or t.approval_status=='已通过' %}#e8f0fe;border:1px solid #b8d4fe;{% else %}#f5f5f5;{% endif %}border-radius:6px;cursor:{% if current_role in ('admin','platform_admin') or t.approval_status=='已通过' %}pointer;{% else %}default;{% endif %}font-size:16px;padding:2px 6px;position:relative;line-height:1;{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}opacity:0.4;{% endif %}">
                     📝
                     {% if notes_count > 0 %}
                     <span style="position:absolute;top:-6px;right:-8px;background:#c0392b;color:#fff;font-size:10px;border-radius:8px;padding:0 4px;">{{ notes_count }}</span>
                     {% endif %}
                 </button>
-                {% else %}<span title="仅项目成员可查看/登记进展" style="font-size:11px;color:#64748b;">📝{{ ' ' ~ notes_count if notes_count > 0 }}</span>{% endif %}
+                {% else %}<span title="仅项目负责人、任务负责人或任务协作人可登记进展" style="font-size:11px;color:#64748b;">📝{{ ' ' ~ notes_count if notes_count > 0 }}</span>{% endif %}
             </td>
             <td style="padding:7px 4px;border:1px solid #d0d7e5;text-align:center;">
                 {% set files = (t.attachment_path or '').split(';') if t.attachment_path else [] %}
@@ -327,30 +327,27 @@
                 {% set fname = f.split('/')[-1] %}
                 {% set show_name = fname[15:] if (fname|length >= 15 and fname[:14].isdigit() and fname[14:15] == '_') else fname %}
                 <div style="display:flex;align-items:center;justify-content:center;gap:3px;">
-                    {% if can_edit %}
+                    {% if t.can_download %}
                     <a href="{{ url_for('wbs.wbs_download', filename=f) }}" download="{{ show_name }}" title="{{ show_name }}" style="display:block;font-size:11px;color:#2563eb;max-width:72px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📎{{ show_name }}</a>
-                    {% if current_role in ('admin','platform_admin') or t.approval_status=='已通过' %}
+                    {% if t.can_del_attach %}
                     <button onclick="delFile({{ t.id }}, {{ f|tojson }}, {{ show_name|tojson }})" style="background:none;border:none;color:#c0392b;cursor:pointer;font-size:12px;line-height:1;padding:0 1px;" title="删除">✕</button>
                     {% endif %}
                     {% else %}<span title="{{ show_name }}" style="font-size:11px;color:#64748b;max-width:72px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📎{{ show_name }}</span>{% endif %}
                 </div>
                 {% endfor %}
-                {% if can_edit %}
-                <label style="display:inline-block;cursor:{% if current_role in ('admin','platform_admin') or t.approval_status=='已通过' %}pointer;{% else %}default;{% endif %};font-size:11px;color:{% if current_role in ('admin','platform_admin') or t.approval_status=='已通过' %}#2563eb;{% else %}#ccc;{% endif %};margin-top:2px;{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}opacity:0.4;{% endif %}"
-                    {% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}title="任务审批通过后才能上传产出物" onclick="alert('任务审批通过后才能上传产出物')"{% endif %}>
+                {% if t.can_attach %}
+                <label style="display:inline-block;cursor:pointer;font-size:11px;color:#2563eb;margin-top:2px;">
                     +上传
-                    <input type="file" class="file-input" data-tid="{{ t.id }}" style="display:none;" {% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}disabled{% endif %}>
+                    <input type="file" class="file-input" data-tid="{{ t.id }}" style="display:none;">
                 </label>
                 {% endif %}
             </td>
             <td style="padding:7px 6px;border:1px solid #d0d7e5;" title="{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后可编辑备注{% endif %}">
-                {% if can_edit %}
-                {% if current_role in ('admin','platform_admin') or t.approval_status == '已通过' %}
+                {% if t.can_exec %}
                 <span class="cell" data-field="remark" data-tid="{{ t.id }}" data-remark="1">{{ t.remark or '' }}</span>
-                {% else %}{{ t.remark or '' }}{% endif %}
                 {% else %}<span style="font-size:12px;color:#6b7280;">{{ t.remark or '' }}</span>{% endif %}
             </td>
-            {% if current_role in ('admin','platform_admin') %}
+            {% if can_delete_tasks %}
             <td style="padding:7px 4px;border:1px solid #d0d7e5;text-align:center;">
                 <form method="post" action="{{ url_for('wbs.wbs_task_delete', tid=t.id) }}" style="display:inline;" onsubmit="return confirm('确认删除？')">
                     <button type="submit" style="background:none;border:none;color:#c0392b;cursor:pointer;font-size:12px;">删</button>
@@ -497,10 +494,6 @@
 
 <script>
 const IS_ADMIN = {{ 'true' if current_role in ('admin','platform_admin') else 'false' }};
-// v17.8.22：项目负责人/参与人可维护执行字段（状态、进度、工作内容、日期、交付物、备注）
-const CAN_EDIT_PROJECT = {{ 'true' if can_edit else 'false' }};
-const MEMBER_FIELDS = ['status','progress','remark','work_content','deliverable','plan_start','plan_end'];
-const PLAN_FIELDS_MSG = '编号、任务名称、负责人、协作人和版本关联由项目负责人或管理员维护。';
 const PID = {{ p.id }};
 const PROJECT_NAME = {{ project_name_json|safe }};
 const PROJECT_APPROVAL = '{{ p.approval_status or "已通过" }}';
@@ -611,9 +604,7 @@ let currentTid = null;
 if (!IS_ADMIN) {
     document.querySelectorAll('#wbsTable td').forEach(td => {
         if (!td.querySelector('.cell,.status-select,.prog-range,.prog-val,button,input,label,a') && !td.title && td.textContent.trim()) {
-            td.title = CAN_EDIT_PROJECT
-                ? '编号、负责人、协作人与版本关联由项目负责人或管理员维护'
-                : '你不是本项目成员，只能查看；如需调整请告知项目负责人';
+            td.title = '该字段由项目负责人或管理员维护；如需调整请联系项目负责人';
         }
     });
 }
@@ -962,20 +953,9 @@ function submitNewTask(){
         .finally(() => { if (btn) { btn.disabled = false; btn.textContent = '创建任务'; } });
 }
 
-// 行内编辑已有任务
+// 行内编辑已有任务（页面只给有权编辑的字段挂 .cell，最终以后端权限校验为准）
 document.querySelectorAll('.cell').forEach(el => {
     el.addEventListener('click', () => {
-        // 管理员可编辑全部字段；项目成员可编辑本任务的执行字段（需任务已审批通过）
-        if (!IS_ADMIN) {
-            if (!CAN_EDIT_PROJECT) {
-                alert('你不是本项目成员，只能查看。如需调整请告知项目负责人。');
-                return;
-            }
-            if (MEMBER_FIELDS.indexOf(el.dataset.field) < 0) {
-                alert(PLAN_FIELDS_MSG);
-                return;
-            }
-        }
         if (el.dataset.editing) return;
         const tid = el.dataset.tid, field = el.dataset.field;
         const old = el.textContent;
@@ -1183,7 +1163,7 @@ function showNotes(tid, btn) {
             `<div style="padding:8px;border-bottom:1px solid #eef;margin-bottom:6px;" id="note-item-${i}">
                 <div style="display:flex;justify-content:space-between;align-items:center;">
                     <div style="color:#888;font-size:11px;">${n.date} · ${n.author}</div>
-                    ${(IS_ADMIN || data.approval_ok) ? `<button onclick="editNote(${currentTid}, ${i}, this)" title="编辑" style="border:none;background:#eef2f7;border-radius:4px;cursor:pointer;font-size:12px;padding:2px 8px;">✏️ 编辑</button>` : ''}
+                    ${n.can_edit ? `<button onclick="editNote(${currentTid}, ${i}, this)" title="编辑" style="border:none;background:#eef2f7;border-radius:4px;cursor:pointer;font-size:12px;padding:2px 8px;">✏️ 编辑</button>` : ''}
                 </div>
                 <div style="margin-top:2px;">${n.content}</div>
             </div>`).join('');
