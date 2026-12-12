@@ -2315,14 +2315,14 @@ def overview():
     db = get_db()
     _ensure_tables()
     orders = [dict(r) for r in db.execute(
-        'SELECT id, no, title, product_code, status, priority, expected_date, '
+        'SELECT id, no, title, product_code, status, priority, expected_date, complete_date, '
         'version_no, version_product, owner, scheme_owner, customer_name, '
         'created_at, updated_at FROM %s ORDER BY id DESC' % _t(L_ORDERS)
     ).fetchall()]
 
     products = _product_options(active_only=False)
     product_names = {p.get('code'): (p.get('name') or p.get('code')) for p in products}
-    product_owner = {p.get('code'): (p.get('owner') or '') for p in products}
+    product_owner = {p.get('code'): _display_name(p.get('owner') or '') for p in products}
 
     # 产品档案里没有的历史编码也要能看到，不能因为档案被停用就从总览消失。
     known = {p.get('code') for p in products if p.get('code')}
@@ -2343,7 +2343,7 @@ def overview():
         return {
             'code': code, 'name': name or code or '未指定产品', 'owner': product_owner.get(code, ''),
             'total': 0, 'active': 0, 'closed': 0, 'hold': 0, 'overdue': 0,
-            'versioned': 0, 'to_plan': 0, 'risk_unversioned': 0, 'urgent': 0,
+            'versioned': 0, 'to_plan': 0, 'risk_unversioned': 0, 'urgent': 0, 'risk_count': 0,
             'stages': {g['key']: 0 for g in STAGE_GROUPS},
             'stage_segments': [],
         }
@@ -2369,7 +2369,7 @@ def overview():
         skey = stage_key.get(status, 'closed')
         is_active = status in ACTIVE_STATUSES
         is_closed = status in ('已发布', STATUS_CLOSED)
-        expected = (r.get('expected_date') or '').strip()
+        expected = (r.get('complete_date') or r.get('expected_date') or '').strip()
         overdue_days = 0
         if expected and is_active:
             try:
@@ -2449,6 +2449,7 @@ def overview():
 
     # 需要关注：逾期最优先，其次是交付/验收阶段没有版本号，再看紧急/高优。
     attention = []
+    risk_by_product = {}
     for r in orders:
         tags, score, critical = [], 0, False
         if r['_overdue_days'] > 0:
@@ -2482,27 +2483,87 @@ def overview():
             continue
         if critical:
             risk_ids.add(r['id'])
+            code = (r.get('product_code') or '').strip()
+            risk_by_product[code] = risk_by_product.get(code, 0) + 1
         r['_tags'] = tags
         r['_risk_score'] = score
         r['_critical'] = critical
         attention.append(r)
     attention.sort(key=lambda x: (-x['_risk_score'], x.get('expected_date') or '9999', -x['id']))
+    for r in attention:
+        st = (r.get('status') or '').strip()
+        if r.get('_risk_unversioned'):
+            r['_coordinate'] = '补版本'
+        elif st == '方案已定':
+            r['_coordinate'] = '排版本'
+        elif st == '待评审':
+            r['_coordinate'] = '催评审'
+        elif st == '待方案':
+            r['_coordinate'] = '补方案'
+        elif st == STATUS_TEST_PLAN:
+            r['_coordinate'] = '催测试方案'
+        elif st in ('待验收确认', '验收通过'):
+            r['_coordinate'] = '发起确认'
+        elif st == STATUS_HOLD:
+            r['_coordinate'] = '恢复'
+        elif st == '交付中':
+            r['_coordinate'] = '催交付'
+        else:
+            r['_coordinate'] = '跟进'
     attention_total = len(attention)
     attention = attention[:10]
     risk_total = len(risk_ids)
 
+    for p in product_rows:
+        p['risk_count'] = risk_by_product.get(p['code'], 0)
+    status_counts = {}
+    for r in orders:
+        status_counts[(r.get('status') or '')] = status_counts.get((r.get('status') or ''), 0) + 1
+    aging_count = sum(1 for r in orders if any(t.get('kind') == 'aging' for t in (r.get('_tags') or [])))
+    overdue_all, unversioned_all = 0, 0
+    for r in orders:
+        if r.get('status') in ACTIVE_STATUSES:
+            due = (r.get('complete_date') or r.get('expected_date') or '').strip()
+            if due:
+                try:
+                    if datetime.strptime(due[:10], '%Y-%m-%d').date() < today:
+                        overdue_all += 1
+                except ValueError:
+                    pass
+        if (r.get('status') or '') in ('交付中', '待验收确认', '验收通过') and not (r.get('version_no') or '').strip():
+            unversioned_all += 1
+    pending_work = sum(status_counts.get(x, 0) for x in ('待评审', '待方案', STATUS_TEST_PLAN))
+    week_start = today - timedelta(days=6)
+    week_closed = 0
+    for r in orders:
+        if (r.get('status') or '') not in ('已发布', STATUS_CLOSED):
+            continue
+        upd = (r.get('updated_at') or '')[:10]
+        if upd:
+            try:
+                if datetime.strptime(upd, '%Y-%m-%d').date() >= week_start:
+                    week_closed += 1
+            except ValueError:
+                pass
     recent = sorted(orders, key=lambda x: ((x.get('updated_at') or ''), x.get('id') or 0), reverse=True)[:8]
 
     stats = {
         'total': overall['total'], 'active': overall['active'], 'closed': overall['closed'],
-        'versioned': overall['versioned'], 'overdue': overall['overdue'],
+        'versioned': overall['versioned'], 'overdue': overdue_all,
         'risk_total': risk_total, 'attention_total': attention_total,
         'pending_review': overall['stages'].get('pending', 0),
         'coverage': overall['coverage'], 'products': len([p for p in product_rows if p['total']]),
         'urgent': overall['urgent'],
+        'pending_work': pending_work, 'week_closed': week_closed,
+        'pending_review_n': status_counts.get('待评审', 0),
+        'pending_scheme_n': status_counts.get('待方案', 0),
+        'pending_test_n': status_counts.get(STATUS_TEST_PLAN, 0),
+        'aging_total': aging_count, 'risk_unversioned_total': unversioned_all, 'hold': overall['stages'].get('hold', 0),
+        'closed_status': status_counts.get(STATUS_CLOSED, 0),
+        'published_n': status_counts.get('已发布', 0),
     }
 
-    return render_template('do_overview.html', stats=stats, products=product_rows,
+    return render_template('do_overview_v2.html', stats=stats, products=product_rows,
                            stage_rows=stage_rows, closed_row=closed_row,
                            attention=attention, recent=recent, today=today,
                            stage_groups=STAGE_GROUPS)

@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}需求总览 · 需求工单管理{% endblock %}
+{% block content %}
+{% include 'do_css.html' %}
+{% include 'do_overview_v2_css.html' %}
+{% macro heat(n) -%}{{ 'h0' if n == 0 else ('h1' if n <= 2 else ('h2' if n <= 5 else 'h3')) }}{%- endmacro %}
+<div class="dq-wrap">
+
+  <div class="dq-head">
+    <div>
+      <div style="font-size:10.5px;letter-spacing:.08em;color:#98a2b3;font-weight:600;margin-bottom:4px">DEMAND PORTFOLIO · 管理者</div>
+      <h1>需求总览</h1>
+      <p>先看卡点和交付风险，再看产品结构。执行细节留给“我的需求”，首屏不铺全部统计。</p>
+    </div>
+    <div class="dq-head-actions" style="flex-wrap:wrap;justify-content:flex-end">
+      <div class="dq-view-switch">
+        <a href="{{ url_for('demand_order.my') }}">我的需求</a>
+        <a class="on" href="{{ url_for('demand_order.overview') }}">需求总览</a>
+        <a href="{{ url_for('demand_order.index', view='stage') }}">业务阶段</a>
+        <a href="{{ url_for('demand_order.index', view='plan') }}">规划视角</a>
+      </div>
+      <a class="do-btn ghost" href="{{ url_for('demand_order.index', queue='all') }}">查看全部工单</a>
+      <a class="do-btn primary" href="{{ url_for('demand_order.new') }}">＋ 登记需求</a>
+    </div>
+  </div>
+
+  <div class="ov2-kpis">
+    <div class="ov2-kpi">
+      <div class="ov2-kpi-top"><span class="ov2-kpi-label">高风险</span><span class="ov2-kpi-hint">严重 {{ stats.risk_total }} 条</span></div>
+      <div class="ov2-kpi-num">{{ stats.attention_total }}</div>
+      <div class="ov2-kpi-sub">逾期 {{ stats.overdue }} · 滞留 {{ stats.aging_total }} · 交付无版本 {{ stats.risk_unversioned_total }}</div>
+      <div class="ov2-kpi-tags"><span class="ov2-tag r">先看滞留</span><span class="ov2-tag">流程中 {{ stats.active }}</span></div>
+    </div>
+    <div class="ov2-kpi o">
+      <div class="ov2-kpi-top"><span class="ov2-kpi-label">待处理</span><span class="ov2-kpi-hint">分布在全平台</span></div>
+      <div class="ov2-kpi-num">{{ stats.pending_work }}</div>
+      <div class="ov2-kpi-sub">待评审 {{ stats.pending_review_n }} · 待方案 {{ stats.pending_scheme_n }} · 待测试方案 {{ stats.pending_test_n }}</div>
+      <div class="ov2-kpi-tags"><span class="ov2-tag o">评审与方案占多数</span></div>
+    </div>
+    <div class="ov2-kpi g">
+      <div class="ov2-kpi-top"><span class="ov2-kpi-label">本周闭环</span><span class="ov2-kpi-hint">总量 {{ stats.total }} · 流程中 {{ stats.active }}</span></div>
+      <div class="ov2-kpi-num">{{ stats.week_closed }}</div>
+      <div class="ov2-kpi-sub">累计 {{ stats.published_n + stats.closed_status }} · 已发布 {{ stats.published_n }} · 版本覆盖 {{ stats.coverage }}%</div>
+      <div class="ov2-kpi-tags"><span class="ov2-tag">挂起 {{ stats.hold }}</span></div>
+    </div>
+  </div>
+
+  <section class="ov2-card">
+    <div class="ov2-head">
+      <div>
+        <div class="ov2-head-title"><span class="ov2-dot"></span>卡点队列 <small>共 {{ stats.attention_total }} 条 · 展示最需要动的 7 条</small></div>
+        <div class="ov2-head-desc">管理者首屏只放需要决策和协调的需求；执行细节留给业务人员视图。</div>
+      </div>
+      <div class="ov2-head-actions">
+        <span class="ov2-select">按风险排序</span>
+        <a class="ov2-link" href="{{ url_for('demand_order.index', queue='all') }}">查看全部工单 →</a>
+      </div>
+    </div>
+    <div class="ov2-table-wrap">
+      <table class="ov2-table">
+        <thead><tr>
+          <th>编号</th><th>需求标题</th><th>产品</th><th>当前阶段</th><th>停留</th><th>风险原因</th><th>负责人</th><th>协调动作</th>
+        </tr></thead>
+        <tbody>
+        {% for r in attention[:7] %}
+        <tr>
+          <td><a class="ov2-code" href="{{ url_for('demand_order.detail', order_id=r['id']) }}">{{ r['no'] or ('#' ~ r['id']) }}</a></td>
+          <td><a class="ov2-title" href="{{ url_for('demand_order.detail', order_id=r['id']) }}" title="{{ r['title'] }}">{{ r['title'] }}</a></td>
+          <td><span class="ov2-product-code">{{ r['product_code'] or '—' }}</span></td>
+          <td><span class="ov2-stage {{ 'sa' if r['status'] == '方案已定' else ('sd' if r['status'] == '交付中' else ('sc' if r['status'] in ('待验收确认','验收通过') else '')) }}">{{ r['status'] }}</span></td>
+          <td><span class="ov2-days {{ 'hot' if r['_age_days'] >= 10 else '' }}">{{ r['_age_days'] }} 天</span></td>
+          <td>
+            {% for t in r['_tags'][:2] %}
+            <span class="ov2-reason">{{ t.text }}</span>{% if not loop.last %} {% endif %}
+            {% endfor %}
+          </td>
+          <td><span class="ov2-owner"><span class="av">{{ (r['owner'] or r['scheme_owner'] or '待')[0] }}</span>{{ r['owner'] or r['scheme_owner'] or '待指派' }}</span></td>
+          <td><a class="ov2-action" href="{{ url_for('demand_order.detail', order_id=r['id']) }}">{{ r['_coordinate'] }} →</a></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8" style="padding:28px;text-align:center;color:#98a2b3">当前没有需要协调的卡点。</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="ov2-card">
+    <div class="ov2-head">
+      <div>
+        <div class="ov2-head-title"><span class="ov2-dot blue"></span>产品 × 阶段矩阵 <small>{{ stats.products }} 个产品横向对比</small></div>
+        <div class="ov2-head-desc">一行一个产品，看积压和风险；不铺产品卡，避免首屏堆成数字墙。</div>
+      </div>
+      <div class="ov2-head-actions"><span class="ov2-select">按风险排序</span></div>
+    </div>
+    <div class="ov2-table-wrap">
+      <table class="ov2-table ov2-matrix">
+        <thead><tr>
+          <th>产品</th><th>总量</th><th>待处理</th><th>方案已定</th><th>交付中</th><th>闭环确认</th><th>已发布</th><th>挂起 / 关闭</th><th>风险</th>
+        </tr></thead>
+        <tbody>
+        {% for p in products if p.total %}
+        <tr>
+          <td><div class="ov2-prod">{{ p.code }}<small>{{ p.name }}{% if p.owner %} · {{ p.owner }}{% endif %}</small></div></td>
+          <td class="ov2-total">{{ p.total }}</td>
+          <td><div class="ov2-heat {{ heat(p.stages.pending) }}">{{ p.stages.pending }}</div></td>
+          <td><div class="ov2-heat {{ heat(p.stages.scheme) }}">{{ p.stages.scheme }}</div></td>
+          <td><div class="ov2-heat {{ heat(p.stages.delivery) }}">{{ p.stages.delivery }}</div></td>
+          <td><div class="ov2-heat {{ heat(p.stages.confirm) }}">{{ p.stages.confirm }}</div></td>
+          <td><div class="ov2-heat {{ heat(p.stages.done) }}">{{ p.stages.done }}</div></td>
+          <td><div class="ov2-heat {{ heat(p.stages.hold) }}">{{ p.stages.hold }} / {{ p.stages.closed }}</div></td>
+          <td><span class="ov2-risk {{ 'zero' if not p.risk_count }}">{{ p.risk_count }}</span></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="9" style="padding:28px;text-align:center;color:#98a2b3">还没有产品需求数据。</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="ov2-matrix-foot">
+      <div class="ov2-legend">积压强度：<i style="background:#f3f7ff"></i><i style="background:#e6efff"></i><i style="background:#4b7bff"></i><i style="background:#2458d8"></i></div>
+      <div>合计 {{ stats.total }} · 挂起 {{ stats.hold }} · 关闭 {{ stats.closed_status }}</div>
+    </div>
+  </section>
+
+  <div class="ov2-foot">趋势和阶段分布不在首屏，避免总览变成统计报表；需要复盘时再进入分析视图。</div>
+</div>
+{% endblock %}
