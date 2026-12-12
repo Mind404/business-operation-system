@@ -45,8 +45,8 @@
     </div>
     <div class="dov-kpi k-risk">
       <div class="dov-kpi-label"><i></i>需关注</div>
-      <b>{{ stats.risk_total }}</b>
-      <small>逾期 / 停留过久 / 交付无版本</small>
+      <b>{{ stats.attention_total }}</b>
+      <small>严重 {{ stats.risk_total }} 条 · 逾期 / 停留过久 / 交付无版本</small>
     </div>
   </div>
 
@@ -208,7 +208,7 @@
     <div class="dov-panel">
       <div class="dov-panel-head">
         <h2>需要关注</h2>
-        <span>共 {{ stats.risk_total }} 条 · 按风险排序展示 {{ attention|length }} 条</span>
+        <span>共 {{ stats.attention_total }} 条 · 严重 {{ stats.risk_total }} 条 · 按风险排序展示前 {{ attention|length }} 条</span>
       </div>
       {% if attention %}
       <div class="dov-attn-list">

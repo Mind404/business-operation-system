@@ -2059,6 +2059,15 @@ def _workflow_node(row, maps):
             'owner': '', 'role': '', 'action': '查看详情'}
 
 
+def _split_version_filter(value):
+    """版本筛选统一用“产品|版本号”，兼容旧链接只传版本号的写法。"""
+    value = (value or '').strip()
+    if '|' in value:
+        product, version = value.split('|', 1)
+        return product.strip(), version.strip()
+    return '', value
+
+
 @blueprint.route('/', strict_slashes=False)
 def index():
     db = get_db()
@@ -2068,6 +2077,7 @@ def index():
     product = (request.args.get('product') or '').strip()
     priority = (request.args.get('priority') or '').strip()
     version = (request.args.get('version') or '').strip()
+    version_product, version_no = _split_version_filter(version)
     owner = (request.args.get('owner') or '').strip()
     wf = (request.args.get('wf') or '').strip()
     if wf not in WORKFLOW_VIEW_KEYS:
@@ -2104,9 +2114,15 @@ def index():
     if priority:
         base_where.append('priority=?')
         base_args.append(priority)
-    if version:
+    if version_no:
         base_where.append('version_no=?')
-        base_args.append(version)
+        base_args.append(version_no)
+        if version_product:
+            base_where.append('product_code=?')
+            base_args.append(version_product)
+        elif product:
+            base_where.append('product_code=?')
+            base_args.append(product)
     if owner:
         base_where.append('owner=?')
         base_args.append(owner)
@@ -2259,9 +2275,13 @@ def index():
         'waiting_confirm': db.execute("SELECT COUNT(*) c FROM %s WHERE status='待验收确认'" % _t(L_ORDERS)).fetchone()['c'],
     }
     products = _product_options()
-    versions = [r['version_no'] for r in db.execute(
-        "SELECT DISTINCT version_no FROM %s WHERE COALESCE(version_no,'')<>'' ORDER BY version_no" % _t(L_ORDERS)
-    ).fetchall()]
+    versions = []
+    for r in db.execute(
+            "SELECT DISTINCT product_code, version_no FROM %s "
+            "WHERE COALESCE(version_no,'')<>'' ORDER BY product_code, version_no" % _t(L_ORDERS)).fetchall():
+        code, no = (r['product_code'] or '').strip(), (r['version_no'] or '').strip()
+        versions.append({'key': (code + '|' + no) if code else no,
+                         'label': ((code + ' · ') if code else '') + no})
     owners = [r['owner'] for r in db.execute(
         "SELECT DISTINCT owner FROM %s WHERE COALESCE(owner,'')<>'' ORDER BY owner" % _t(L_ORDERS)
     ).fetchall()]
@@ -2467,6 +2487,7 @@ def overview():
         r['_critical'] = critical
         attention.append(r)
     attention.sort(key=lambda x: (-x['_risk_score'], x.get('expected_date') or '9999', -x['id']))
+    attention_total = len(attention)
     attention = attention[:10]
     risk_total = len(risk_ids)
 
@@ -2475,7 +2496,8 @@ def overview():
     stats = {
         'total': overall['total'], 'active': overall['active'], 'closed': overall['closed'],
         'versioned': overall['versioned'], 'overdue': overall['overdue'],
-        'risk_total': risk_total, 'pending_review': overall['stages'].get('pending', 0),
+        'risk_total': risk_total, 'attention_total': attention_total,
+        'pending_review': overall['stages'].get('pending', 0),
         'coverage': overall['coverage'], 'products': len([p for p in product_rows if p['total']]),
         'urgent': overall['urgent'],
     }
@@ -4385,6 +4407,7 @@ def _export_query():
     product = (request.args.get('product') or '').strip()
     priority = (request.args.get('priority') or '').strip()
     version = (request.args.get('version') or '').strip()
+    version_product, version_no = _split_version_filter(version)
     owner = (request.args.get('owner') or '').strip()
     status = (request.args.get('status') or '').strip()
     where, args = [], []
@@ -4397,9 +4420,15 @@ def _export_query():
     if priority:
         where.append('priority=?')
         args.append(priority)
-    if version:
+    if version_no:
         where.append('version_no=?')
-        args.append(version)
+        args.append(version_no)
+        if version_product:
+            where.append('product_code=?')
+            args.append(version_product)
+        elif product:
+            where.append('product_code=?')
+            args.append(product)
     if owner:
         where.append('owner=?')
         args.append(owner)

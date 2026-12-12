@@ -1651,6 +1651,43 @@ def save_module(form, module_id=0, actor=''):
     return int(mid), ''
 
 
+def request_module(form, actor=''):
+    """普通成员提交模块申请，进入待管理员确认状态。"""
+    name = (form.get('name') or '').strip()[:80]
+    if not name:
+        return 0, '模块名称必填'
+    product_code = (form.get('product_code') or '').strip()
+    row = one('SELECT * FROM %s WHERE name=? AND COALESCE(product_code,"")=?'
+              % t('qt_modules'), (name, product_code))
+    if row:
+        status = (row.get('status') or '').strip()
+        if status == 'pending':
+            return int(row['id']), '该模块已在等待管理员确认，请勿重复提交'
+        return int(row['id']), '同名模块已存在，无需重复申请'
+    mid = run('INSERT INTO %s(name, product_code, status, sort, created_by, approved_by, created_at, approved_at) '
+              'VALUES (?,?,?,?,?,?,?,?)' % t('qt_modules'),
+              (name, product_code, 'pending', 0, actor, '', now(), ''))
+    return int(mid), ''
+
+
+def decide_module(module_id, decision, actor=''):
+    """管理员确认或驳回模块申请；只有待确认状态可以处理。"""
+    row = module_by_id(module_id)
+    if not row:
+        return False, '模块不存在'
+    if (row.get('status') or '') != 'pending':
+        return False, '只有待确认的模块申请可以审批'
+    if decision == 'approve':
+        run('UPDATE %s SET status=?, approved_by=?, approved_at=? WHERE id=?'
+            % t('qt_modules'), ('active', actor, now(), int(module_id)))
+        return True, '模块「%s」已启用' % (row.get('name') or '')
+    if decision == 'reject':
+        run('UPDATE %s SET status=?, approved_by=?, approved_at=? WHERE id=?'
+            % t('qt_modules'), ('rejected', actor, now(), int(module_id)))
+        return True, '模块「%s」已驳回' % (row.get('name') or '')
+    return False, '审批动作无效'
+
+
 def toggle_module(module_id, actor=''):
     row = module_by_id(module_id)
     if not row:

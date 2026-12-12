@@ -10,12 +10,12 @@
   <div class="qt-grid qt-grid-4">
     <div class="qt-card qt-kpi"><div class="lab">测试任务</div><div class="val">{{ stats.campaigns }}</div></div>
     <div class="qt-card qt-kpi"><div class="lab">轮次</div><div class="val">{{ stats.rounds }}</div></div>
-    <div class="qt-card qt-kpi k-green"><div class="lab">用例</div><div class="val">{{ stats.cases }}</div><div class="hint">需求公共资产 {{ stats.reqs }}</div></div>
+    <div class="qt-card qt-kpi k-green"><div class="lab">用例</div><div class="val">{{ stats.cases }}</div><div class="hint">需求条目 {{ stats.reqs }} 条</div></div>
     <div class="qt-card qt-kpi k-red"><div class="lab">缺陷</div><div class="val">{{ stats.defects }}</div><div class="hint">执行记录 {{ stats.execs }}</div></div>
   </div>
 
   <div class="qt-card" style="margin-top:14px">
-    <div class="qt-card-hd"><h3>用例模块</h3><span class="qt-sub">管理员维护；普通用户只能选用，不能新增</span></div>
+    <div class="qt-card-hd"><h3>用例模块</h3><span class="qt-sub">管理员可直接新增；普通成员可提交申请，管理员确认后启用</span></div>
     <div class="qt-table-wrap">
       <table class="qt-table">
         <thead><tr><th style="width:70px">ID</th><th>模块名称</th><th style="width:120px">适用产品</th><th style="width:80px">排序</th><th style="width:90px">状态</th><th style="width:120px">确认人</th><th style="width:130px"></th></tr></thead>
@@ -48,14 +48,25 @@
               <input class="qt-input" name="sort" value="{{ m.sort or 0 }}" form="mod-form-{{ m.id }}" style="max-width:64px">
               {% else %}{{ m.sort or 0 }}{% endif %}
             </td>
-            <td><span class="qt-tag {{ 't-green' if m.status=='active' else 't-gray' }}">{{ '启用' if m.status=='active' else '停用' }}</span></td>
+            <td><span class="qt-tag {{ 't-green' if m.status=='active' else ('t-amber' if m.status=='pending' else 't-gray') }}">{{ {'active':'启用','pending':'待确认','rejected':'已驳回'}.get(m.status or 'active', '停用') }}</span></td>
             <td>{{ m.approved_by|disp or '—' }}</td>
             <td class="qt-right">
               {% if qt_admin %}
-              <button class="qt-btn qt-btn-sm" form="mod-form-{{ m.id }}">保存</button>
-              <form method="post" action="{{ url_for('dept_testing.settings_module_toggle', module_id=m.id) }}" style="display:inline">
-                <button class="qt-btn qt-btn-sm">{{ '停用' if m.status=='active' else '启用' }}</button>
-              </form>
+                {% if m.status == 'pending' %}
+                <form method="post" action="{{ url_for('dept_testing.settings_module_decide', module_id=m.id) }}" style="display:inline">
+                  <input type="hidden" name="decision" value="approve">
+                  <button class="qt-btn qt-btn-sm qt-btn-primary">通过</button>
+                </form>
+                <form method="post" action="{{ url_for('dept_testing.settings_module_decide', module_id=m.id) }}" style="display:inline">
+                  <input type="hidden" name="decision" value="reject">
+                  <button class="qt-btn qt-btn-sm">驳回</button>
+                </form>
+                {% else %}
+                <button class="qt-btn qt-btn-sm" form="mod-form-{{ m.id }}">保存</button>
+                <form method="post" action="{{ url_for('dept_testing.settings_module_toggle', module_id=m.id) }}" style="display:inline">
+                  <button class="qt-btn qt-btn-sm">{{ '停用' if m.status=='active' else '启用' }}</button>
+                </form>
+                {% endif %}
               {% endif %}
             </td>
           </tr>
@@ -78,7 +89,17 @@
       <div class="qt-field" style="align-self:end"><button class="qt-btn qt-btn-primary">添加模块</button></div>
     </form>
     {% else %}
-    <div class="qt-note" style="margin-top:12px"><b>需要新模块？</b><span>联系测试管理员在设置里添加；管理员确认后所有人才可选。</span></div>
+    <form method="post" action="{{ url_for('dept_testing.settings_module_save') }}" class="qt-grid" style="grid-template-columns:2fr 1fr auto;margin-top:12px">
+      <div class="qt-field"><label>申请新模块 *</label><input class="qt-input" name="name" placeholder="如 协议栈 / 物理层 / 平台 / 驱动" required></div>
+      <div class="qt-field"><label>适用产品</label>
+        <select class="qt-input" name="product_code">
+          <option value="">通用（所有产品）</option>
+          {% for p in products %}<option value="{{ p }}">{{ p }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="qt-field" style="align-self:end"><button class="qt-btn qt-btn-primary">提交申请</button></div>
+    </form>
+    <div class="qt-note" style="margin-top:12px"><b>说明：</b><span>提交后进入“待确认”，测试管理员在设置页确认通过后，所有人才可选。</span></div>
     {% endif %}
   </div>
 

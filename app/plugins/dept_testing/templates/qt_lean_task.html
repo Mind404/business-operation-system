@@ -90,7 +90,7 @@
     </div>
   </div>
 
-  {% set accepted = confirm_status in ('已接收', '测试中', '测试完成') %}
+  {% set accepted = confirm_status in ('已接收', '测试中', '测试完成', '已完成') %}
   {% set progress_tone = 'k-green' if task_stats.case_total and task_stats.executed_case_count >= task_stats.case_total else ('k-amber' if task_stats.executed_case_count else 'k-blue') %}
   {% set rate_tone = 'k-blue' if not task_stats.executed_case_count else ('k-green' if task_stats.pass_rate >= 95 else ('k-red' if task_stats.pass_rate < 60 else 'k-amber')) %}
   <div class="qt-grid qt-grid-6" style="margin-bottom:10px">
@@ -307,8 +307,8 @@
 
   <div class="qt-card">
     <div class="qt-card-hd"><h3>转测确认</h3><span class="qt-sub">研发确认 → 测试接测即执行；不再单独设“接收并执行”页</span></div>
-    {% set dev_done = confirm_status in ('待测试接收', '已接收', '测试中', '测试完成') %}
-    {% set test_done = confirm_status in ('已接收', '测试中', '测试完成') %}
+    {% set dev_done = confirm_status in ('待测试接收', '已接收', '测试中', '测试完成', '已完成') %}
+    {% set test_done = confirm_status in ('已接收', '测试中', '测试完成', '已完成') %}
     {% set round_done = round and round.status in ('已完成', '已归档') %}
     <div class="qt-flow" style="grid-template-columns:repeat(2,minmax(0,1fr))">
       <div class="qt-flow-step {{ 'done' if dev_done else 'active' }}">

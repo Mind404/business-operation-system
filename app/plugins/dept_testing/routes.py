@@ -3596,12 +3596,25 @@ def settings():
 @blueprint.route('/settings/modules/save', methods=['POST'])
 def settings_module_save():
     if not D.is_admin():
-        return _deny('只有测试管理员可以维护用例模块')
+        # 普通成员在设置页提交模块申请，管理员确认后才进入可选字典。
+        _mid, msg = D.request_module(request.form, D.my_name())
+        flash(msg or '模块申请已提交，等待管理员确认', 'error' if msg and '请勿' in msg else 'success')
+        return redirect(url_for('dept_testing.settings'))
     mid, msg = D.save_module(request.form, int(request.form.get('module_id') or 0), D.my_name())
     if msg:
         flash(msg, 'error')
     else:
-        flash('用例模块已保存；新增模块由管理员确认后生效', 'success')
+        flash('用例模块已保存', 'success')
+    return redirect(url_for('dept_testing.settings'))
+
+
+@blueprint.route('/settings/modules/<int:module_id>/decide', methods=['POST'])
+def settings_module_decide(module_id):
+    if not D.is_admin():
+        return _deny('只有测试管理员可以审批模块申请')
+    action = (request.form.get('decision') or '').strip()
+    ok, msg = D.decide_module(module_id, action, D.my_name())
+    flash(msg or '模块申请已处理', 'success' if ok else 'error')
     return redirect(url_for('dept_testing.settings'))
 
 
@@ -5382,7 +5395,13 @@ def my_todos(db, username):
             'FROM %s cr JOIN %s cs ON cs.id=cr.case_id '
             'LEFT JOIN %s c ON c.id=cs.campaign_id '
             'WHERE cr.decision=? AND cr.reviewer IN (%s) '
-            'ORDER BY cr.id' % (D.t('qt_case_reviewers'), D.t('qt_cases'), D.t('qt_campaigns'), marks),
+            'AND cs.deleted_at IS NULL AND cs.review_status="reviewing" '
+            'AND COALESCE(c.status,"active")="active" '
+            'AND (cs.campaign_id=0 OR EXISTS ('
+            '  SELECT 1 FROM %s r WHERE r.campaign_id=cs.campaign_id '
+            '  AND COALESCE(r.status,"") NOT IN ("已完成","已归档"))) '
+            'ORDER BY cr.id' % (D.t('qt_case_reviewers'), D.t('qt_cases'), D.t('qt_campaigns'),
+                               D.t('qt_rounds'), marks),
             ('pending',) + tuple(aliases))
     except Exception:
         rows = []

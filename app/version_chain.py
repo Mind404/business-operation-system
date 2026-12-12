@@ -355,6 +355,8 @@ def version_snapshot(version_no, product_code=''):
     version_exists = bool(version_meta)
     review_status = (version_meta.get('release_review_status') or '').strip()
     freeze_date = (version_meta.get('freeze_date') or '').strip()
+    # 计划冻结日只是计划；范围是否真的冻结，要看产品负责人是否做过冻结动作。
+    scope_frozen = bool((version_meta.get('scope_frozen_at') or '').strip())
     # 页面展示的阶段不是数据库里的手工状态，而是由“需求→WBS→测试→评审”的事实推导。
     if version_status == '已归档':
         stage_label, stage_note, next_action = '已归档', '版本流程已结束', '无需操作'
@@ -387,13 +389,17 @@ def version_snapshot(version_no, product_code=''):
         else:
             stage_label, stage_note, next_action = '开发中 · WBS 执行中', '需求 WBS 还有 %d 个执行任务未完成' % wbs['demand_pending'], '研发完成剩余需求 WBS 任务'
     elif regression_only and not demands:
-        if freeze_date:
+        if scope_frozen:
             stage_label, stage_note, next_action = '纯回归已冻结 · 待发起测试', '纯回归版本没有需求 WBS，可直接发起版本测试', '产品负责人到部门测试发起版本测试'
+        elif freeze_date:
+            stage_label, stage_note, next_action = '纯回归 · 待冻结范围', '已填计划冻结日，但范围尚未冻结', '确认并冻结需求范围'
         else:
             stage_label, stage_note, next_action = '纯回归 · 待冻结范围', '纯回归版本还没有冻结日', '补齐需求冻结日并冻结范围'
     elif demands or regression_only:
-        if freeze_date:
-            stage_label, stage_note, next_action = '需求范围已冻结 · 待排 WBS', '需求冻结日已填，WBS 尚未排期', '把本版需求展开为 WBS 交付任务'
+        if scope_frozen:
+            stage_label, stage_note, next_action = '需求范围已冻结 · 待排 WBS', '需求范围已由产品负责人确认冻结，WBS 尚未排期', '把本版需求展开为 WBS 交付任务'
+        elif freeze_date:
+            stage_label, stage_note, next_action = '规划中 · 待冻结需求范围', '已填计划冻结日 %s，范围尚未冻结' % freeze_date, '确认并冻结需求范围'
         else:
             stage_label, stage_note, next_action = '规划中 · 待冻结需求范围', '已有需求，但还没有需求冻结日', '补齐需求冻结日并冻结范围'
     else:

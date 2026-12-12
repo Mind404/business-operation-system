@@ -78,8 +78,8 @@ document.addEventListener('click', function (e) {
     </a>
     {% endif %}
     <form method="get" action="{{ url_for('wbs.wbs_projects') }}" class="wbs-month-filter">
-        <label for="wbs-month" title="按项目结束日期所属月份归集">完成月份</label>
-        <select id="wbs-month" name="month" onchange="this.form.submit()" title="按项目结束日期所属月份筛选">
+        <label for="wbs-month" title="按项目计划结束日期所属月份归集">计划完成月</label>
+        <select id="wbs-month" name="month" onchange="this.form.submit()" title="按项目计划结束日期所属月份筛选">
             <option value="">全部月份（{{ all_count }}）</option>
             {% for m in month_options %}
             <option value="{{ m.key }}" {{ 'selected' if current_month_filter == m.key }}>{{ m.label }}（{{ m.count }}）</option>
@@ -123,7 +123,7 @@ document.addEventListener('click', function (e) {
             </td>
             <td>{{ r.owner_disp or '' }}</td>
             <td class="wbs-dates">{{ r.start_date or '' }} ~ {{ r.end_date or '' }}
-                <br><span class="wbs-month-badge" title="按项目结束日期归月">完成月 {{ r.complete_month or '未排期' }}</span>
+                <br><span class="wbs-month-badge" title="按项目计划结束日期归月">计划完成月 {{ r.complete_month or '未排期' }}</span>
             </td>
             <td>
                 {% set pct = (r.done_count * 100 // r.leaf_count) if r.leaf_count else 0 %}

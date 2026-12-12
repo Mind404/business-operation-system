@@ -16,7 +16,8 @@
   <form method="get" class="fc-toolbar">
     <input class="fc-input" name="q" value="{{ q }}" placeholder="搜文件名 / 单号 / 负责人 / 上下文">
     <select class="fc-select" name="plugin">
-      <option value="">全部来源</option>
+      <option value="" {{ 'selected' if not plugin }}>业务来源（不含目录兜底）</option>
+      <option value="__all__" {{ 'selected' if plugin == '__all__' }}>全部来源</option>
       {% for s in sources %}<option value="{{ s.v }}" {{ 'selected' if plugin == s.v }}>{{ fc_source_label(s.v) }}</option>{% endfor %}
     </select>
     <select class="fc-select" name="category">

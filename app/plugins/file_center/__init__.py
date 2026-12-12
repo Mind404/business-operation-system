@@ -171,6 +171,8 @@ def files():
     _ready()
     q = (request.args.get('q') or '').strip()
     plugin = (request.args.get('plugin') or '').strip()
+    # 默认只看有业务归属的文件；目录扫描兜底文件要显式选择“全部来源”或“目录兜底”才展示。
+    include_fallback = plugin == '__all__'
     category = (request.args.get('category') or '').strip()
     status = (request.args.get('status') or 'active').strip()
     product = (request.args.get('product') or '').strip()
@@ -183,8 +185,10 @@ def files():
     where, args = ['1=1'], []
     if status:
         where.append('status=?'); args.append(status)
-    if plugin:
+    if plugin and plugin != '__all__':
         where.append('source_plugin=?'); args.append(plugin)
+    elif not include_fallback:
+        where.append("COALESCE(source_plugin,'')<>'file_system'")
     if category:
         where.append('category=?'); args.append(category)
     if product:

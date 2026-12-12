@@ -367,9 +367,10 @@ def home():
     due = D.scalar('SELECT COUNT(*) FROM %s WHERE status!="已关闭"' % D.t('qt_defects'))
     baseline_count = D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=0 AND deleted_at IS NULL'
                               % D.t('qt_cases'))
+    case_total = D.scalar('SELECT COUNT(*) FROM %s WHERE deleted_at IS NULL' % D.t('qt_cases'))
     return render_template('qt_lean_home.html', **_ctx(
         page='overview', tasks=rows, open_defects=open_defects, pending_confirm=pending_confirm,
-        baseline_count=baseline_count, camps=len(camps)))
+        baseline_count=baseline_count, case_total=case_total, camps=len(camps)))
 
 
 # ---------------- 测试任务 ----------------
@@ -1571,7 +1572,21 @@ def assets():
 @blueprint.route('/assets/template.xlsx')
 def asset_template():
     first_module = (D.module_list() or [{'name': '未分模块'}])[0]['name']
-    sample = ['', '示例：断电后重连成功', 'SAM302', first_module, '', '中', '手动', '内场',
+    # 模板样例必须用系统里真实存在的产品代码，否则照着模板填也会导不进来。
+    first_product = ''
+    try:
+        rows = D.q('SELECT code FROM version_plan_products ORDER BY code')
+        first_product = (rows[0].get('code') or '') if rows else ''
+    except Exception:
+        first_product = ''
+    if not first_product:
+        try:
+            rows = D.q('SELECT DISTINCT product_code FROM %s WHERE COALESCE(product_code,"")<>"" '
+                       'ORDER BY product_code' % D.t('qt_cases'))
+            first_product = (rows[0].get('product_code') or '') if rows else ''
+        except Exception:
+            first_product = ''
+    sample = ['', '示例：断电后重连成功', first_product or '请填写产品代码', first_module, '', '中', '手动', '内场',
               '边界值', '设备已升级到上一版本', '断开网络后等待 60 秒', '设备自动重连且业务恢复', '', '启用']
     data = qt_excel.build_sheet(qt_excel.LIBRARY_COLUMNS, [sample], '用例导入模板')
     return send_file(io.BytesIO(data), as_attachment=True,

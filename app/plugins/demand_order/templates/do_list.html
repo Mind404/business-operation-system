@@ -69,7 +69,7 @@
     <select class="dq-select" name="version" onchange="this.form.submit()">
       <option value="">全部版本</option>
       {% for v in versions %}
-      <option value="{{ v }}" {{ 'selected' if filter_version == v }}>{{ v }}</option>
+      <option value="{{ v.key }}" {{ 'selected' if filter_version == v.key }}>{{ v.label }}</option>
       {% endfor %}
     </select>
     <select class="dq-select" name="owner" onchange="this.form.submit()">
