@@ -37,9 +37,25 @@
       <p>该缺陷未关联测试任务，按登记人与测试管理员权限维护；状态、处理人和禅道链接都可以在这里更新。</p>
     </div>
     <div class="qt-head-actions">
+      {% if linked_demands %}
+      <a class="qt-btn" href="{{ url_for('demand_order.detail', order_id=linked_demands[0].id) }}">查看关联需求</a>
+      {% else %}
+      <a class="qt-btn qt-btn-primary" href="{{ url_for('demand_order.new', bug=defect.bug_no or ('BUG-%04d' % defect.id)) }}" title="新建一条需求并关联此缺陷；缺陷仍保留在部门测试">转需求</a>
+      {% endif %}
       <a class="qt-btn" href="{{ url_for('dept_testing.defects', highlight=defect.id) }}">← 返回缺陷管理</a>
     </div>
   </div>
+  {% if linked_demands %}
+  <div class="qt-card" style="margin-bottom:12px;padding:11px 14px;border-color:#c7d9ff;background:#f7faff">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:#334155">
+      <span class="qt-tag t-blue">关联需求</span>
+      {% for dm in linked_demands %}
+      <a href="{{ url_for('demand_order.detail', order_id=dm.id) }}" style="font-weight:700;color:#1d4ed8;text-decoration:none">{{ dm.no or ('需求 #' ~ dm.id) }}</a>
+      <span style="color:#52637a">{{ dm.title or '' }}</span>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
   <form class="qt-card defect-edit-form" method="post" action="{{ url_for('dept_testing.defect_standalone_edit', bid=defect.id) }}">
     <div class="form-lead">
       <div>

@@ -5323,7 +5323,7 @@ def global_search(q, username):
                 'title': (d.get('bug_no') or d.get('description') or ('BUG-%04d' % d['id'])),
                 'subtitle': '状态：%s%s' % (d.get('status') or '—',
                                           (' · ' + (d.get('description') or '')[:50]) if d.get('description') else ''),
-                'url': '/dept_testing/bugs?q=%s' % quote(d.get('bug_no') or d.get('description') or '', safe=''),
+                'url': '/dept_testing/defects?q=%s' % quote(d.get('bug_no') or d.get('description') or '', safe=''),
             })
     except Exception:
         pass

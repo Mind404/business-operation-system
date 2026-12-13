@@ -39,10 +39,21 @@
       <p>用于转测之外发现的问题：线上异常、现场反馈、巡检发现、客诉等都可以先登记，再统一进入缺陷管理跟踪。</p>
     </div>
     <div class="qt-head-actions">
-      <a class="qt-btn" href="{{ url_for('dept_testing.defects') }}">返回缺陷管理</a>
+      <a class="qt-btn" href="{{ url_for('dept_testing.defects', ref=ref) if ref else url_for('dept_testing.defects') }}">返回缺陷管理</a>
     </div>
   </div>
+  {% if ref_order %}
+  <div class="qt-card" style="margin-bottom:12px;padding:11px 14px;border-color:#c7d9ff;background:#f7faff">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:#334155">
+      <span class="qt-tag t-blue">来源需求</span>
+      <a href="{{ url_for('demand_order.detail', order_id=ref_order.id) }}" style="font-weight:700;color:#1d4ed8;text-decoration:none">{{ ref_order.no or ('需求 #' ~ ref_order.id) }}</a>
+      <span style="color:#52637a">{{ ref_order.title or '' }}</span>
+      <span class="qt-small qt-muted" style="margin-left:auto">登记成功后，这条需求会自动关联本次缺陷</span>
+    </div>
+  </div>
+  {% endif %}
   <form class="qt-card defect-new-form" method="post" action="{{ url_for('dept_testing.defect_new') }}">
+    {% if ref %}<input type="hidden" name="ref" value="{{ ref }}">{% endif %}
     <div class="form-lead">
       <div>
         <h3>缺陷信息</h3>

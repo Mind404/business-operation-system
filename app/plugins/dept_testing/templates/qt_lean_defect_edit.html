@@ -15,9 +15,28 @@
       <p>{{ camp.name }} · {{ defect.round_name or '跨轮次' }} · 创建 {{ defect.created_at or '—' }}</p>
     </div>
     <div class="qt-head-actions">
+      {% if linked_demands %}
+      <a class="qt-btn" href="{{ url_for('demand_order.detail', order_id=linked_demands[0].id) }}">查看关联需求</a>
+      {% endif %}
+      {% if test_demand %}
+      <a class="qt-btn" href="{{ url_for('demand_order.detail', order_id=test_demand.id) }}">查看归属需求</a>
+      {% endif %}
+      {% if not linked_demands %}
+      <a class="qt-btn qt-btn-primary" href="{{ url_for('demand_order.new', bug=defect.bug_no or ('BUG-%04d' % defect.id)) }}" title="新建一条需求并关联此缺陷；缺陷仍保留在部门测试">{% if test_demand %}转修复需求{% else %}转需求{% endif %}</a>
+      {% endif %}
       <a class="qt-btn" href="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='defects', rid=defect.round_id or None) }}">← 返回缺陷页</a>
     </div>
   </div>
+  {% if test_demand and not linked_demands %}
+  <div class="qt-card" style="margin-bottom:12px;padding:11px 14px;border-color:#c7d9ff;background:#f7faff">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:#334155">
+      <span class="qt-tag t-blue">已归属需求</span>
+      <a href="{{ url_for('demand_order.detail', order_id=test_demand.id) }}" style="font-weight:700;color:#1d4ed8;text-decoration:none">{{ test_demand.no or ('需求 #' ~ test_demand.id) }}</a>
+      <span style="color:#52637a">{{ test_demand.title or '' }}</span>
+      <span class="qt-small qt-muted">这条缺陷由测试任务带入，已有需求归属；如判定需要独立排期、方案和测试用例，仍可转一条修复需求。缺陷本身继续留在部门测试。</span>
+    </div>
+  </div>
+  {% endif %}
 
   <div class="qt-card">
     <div class="qt-card-hd"><h3>缺陷信息</h3><span class="qt-sub">改完保存后，任务内列表和报告会同步更新</span></div>

@@ -10,7 +10,7 @@
     <div>
       <div style="font-size:10.5px;letter-spacing:.08em;color:#98a2b3;font-weight:600;margin-bottom:4px">DEMAND PORTFOLIO · 管理者</div>
       <h1>需求总览</h1>
-      <p>先看卡点和交付风险，再看产品结构。执行细节留给“我的需求”，首屏不铺全部统计。</p>
+      <p>先看卡点和交付风险，再看产品结构。执行细节留给“我的需求”，首屏不铺全部统计。<span class="do-muted" style="display:inline-block;margin-left:4px">「报缺陷」只登记到部门测试缺陷库，不新建需求。</span></p>
     </div>
     <div class="dq-head-actions" style="flex-wrap:wrap;justify-content:flex-end">
       <div class="dq-view-switch">
@@ -20,6 +20,7 @@
         <a href="{{ url_for('demand_order.index', view='plan') }}">规划视角</a>
       </div>
       <a class="do-btn ghost" href="{{ url_for('demand_order.index', queue='all') }}">查看全部工单</a>
+      <a class="do-btn ghost" href="{{ url_for('dept_testing.defect_new') }}" title="发现线上、现场或巡检问题？直接登记到部门测试缺陷库">报缺陷</a>
       <a class="do-btn primary" href="{{ url_for('demand_order.new') }}">＋ 登记需求</a>
     </div>
   </div>

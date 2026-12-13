@@ -1091,13 +1091,78 @@ def _can_edit_defect(row):
     return bool(D.is_admin() or (row.get('created_by') or '') == D.my_name())
 
 
+def _demand_con():
+    """需求工单库连接：仅用于缺陷与需求的轻量互链，不在这里改需求流程。"""
+    try:
+        from plugin_system import get_plugin_db
+        return get_plugin_db('demand_order')
+    except Exception:
+        return None
+
+
+def _demand_order(ref):
+    """按需求 id 或需求编号读取需求，供缺陷页只读展示。"""
+    ref = (str(ref or '')).strip()
+    if not ref:
+        return None
+    con = _demand_con()
+    if con is None:
+        return None
+    try:
+        if ref.isdigit():
+            row = con.execute('SELECT id, no, title, status, version_no, version_product, source, customer_name, source_ref '
+                              'FROM demand_order_orders WHERE id=?',
+                              (int(ref),)).fetchone()
+        else:
+            row = con.execute('SELECT id, no, title, status, version_no, version_product, source, customer_name, source_ref '
+                              'FROM demand_order_orders WHERE no=?',
+                              (ref,)).fetchone()
+        return dict(row) if row else None
+    except Exception:
+        return None
+
+
+def _demand_index():
+    """一次读出需求索引：按 id、按编号、按来源缺陷编号。
+
+    缺陷列表既要看 source_ref 的显式关联，也要看测试任务里 requirement_id
+    已经带出的需求归属，避免同一人看到“关联需求”后又被提示“转需求”。
+    """
+    by_id, by_no, by_bug = {}, {}, {}
+    con = _demand_con()
+    if con is None:
+        return by_id, by_no, by_bug
+    try:
+        rows = con.execute('SELECT id, no, title, status, source_ref FROM demand_order_orders').fetchall()
+    except Exception:
+        return by_id, by_no, by_bug
+    for row in rows:
+        item = {'id': row['id'], 'no': row['no'], 'title': row['title'], 'status': row['status']}
+        by_id[row['id']] = item
+        if row['no']:
+            by_no[row['no']] = item
+        for token in (row['source_ref'] or '').replace('，', ',').split(','):
+            token = token.strip()
+            if token.startswith('BUG-'):
+                by_bug.setdefault(token, []).append(item)
+    return by_id, by_no, by_bug
+
+
+def _linked_demands_map():
+    """兼容旧调用：只返回按缺陷编号建立的显式互链。"""
+    return _demand_index()[2]
+
+
 @blueprint.route('/defects')
 def defects():
     status = (request.args.get('status') or '').strip()
     keyword = (request.args.get('q') or '').strip()
     campaign = (request.args.get('campaign') or '').strip()
+    ref = (request.args.get('ref') or '').strip()
+    ref_order = _demand_order(ref)
     sql = ('SELECT d.*, c.name AS campaign_name, c.target_version, rd.name AS round_name, '
            'rd.version_no AS round_version, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code, r.title AS req_title, '
+           'r.demand_id AS demand_id, r.demand_no AS demand_no, '
            'cs.code AS case_code, cs.title AS case_title, e.result AS exec_result '
            'FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id '
            'LEFT JOIN %s rd ON rd.id=d.round_id '
@@ -1121,8 +1186,23 @@ def defects():
                tuple(args))
     # 任务筛选和状态快捷更新都跟任务负责人权限走，避免普通用户跨任务改别人缺陷。
     can_edit_cache = {}
+    demand_by_id, demand_by_no, demand_map = _demand_index()
     for r in rows:
         r['display_no'] = r.get('bug_no') or D.defect_no(r)
+        r['linked_demands'] = demand_map.get(r['display_no'], [])
+        # 测试任务里的 requirement_id 可能已经带了 demand_id；这也是一种需求归属，
+        # 不能再显示“转需求”，否则同一个人会为同一个需求重复立项。
+        test_demand = None
+        demand_id = int(r.get('demand_id') or 0)
+        demand_no = (r.get('demand_no') or '').strip()
+        if demand_id:
+            test_demand = demand_by_id.get(demand_id)
+        if not test_demand and demand_no:
+            test_demand = demand_by_no.get(demand_no)
+        if test_demand and any(dm['id'] == test_demand['id'] for dm in r['linked_demands']):
+            test_demand = None
+        r['test_demand'] = test_demand
+        r['has_demand'] = bool(r['linked_demands'] or test_demand)
         if (r.get('status') or '') == '已解决':
             r['status'] = '待验证'
         cid = int(r.get('campaign_id') or 0)
@@ -1142,7 +1222,8 @@ def defects():
     highlight = (request.args.get('highlight') or '').strip()
     return render_template('qt_lean_defects.html', **_ctx(
         page='defects', rows=rows, status=status, keyword=keyword, campaign=campaign,
-        campaigns=campaigns, defect_status=DEFECT_STATUS, highlight=highlight))
+        campaigns=campaigns, defect_status=DEFECT_STATUS, highlight=highlight,
+        ref=ref, ref_order=ref_order))
 
 
 @blueprint.route('/defects/new', methods=['GET', 'POST'])
@@ -1155,6 +1236,8 @@ def defect_new():
     if not D.can_edit_library():
         flash('当前账号没有登记缺陷的权限', 'error')
         return redirect(url_for('dept_testing.defects'))
+    ref = (request.values.get('ref') or '').strip()
+    ref_order = _demand_order(ref)
     campaigns = D.q('SELECT id, name, target_version, status FROM %s '
                     'WHERE COALESCE(status, "") <> "archived" ORDER BY id DESC'
                     % D.t('qt_campaigns'))
@@ -1165,6 +1248,11 @@ def defect_new():
         'found_version': '', 'status': '待定位', 'bug_no': '', 'zentao_url': '',
         'reproduce_steps': '', 'expected_result': '', 'actual_result': '',
     }
+    if ref_order:
+        # 从需求进来时带出已知版本，少让现场同学重复填一遍。
+        form['found_version'] = (ref_order.get('version_no') or '').strip()
+        if (ref_order.get('source') or '').strip() == '客户需求':
+            form['environment'] = '客户现场'
     if request.method == 'POST':
         f = request.form
         form.update({k: (f.get(k) or '').strip() for k in form.keys()})
@@ -1176,7 +1264,7 @@ def defect_new():
             camp = _task(cid) if cid else None
             if cid and (not camp or not D.can_edit(camp)):
                 flash('所选测试任务不存在，或你不是该任务负责人', 'error')
-                return redirect(url_for('dept_testing.defect_new'))
+                return redirect(url_for('dept_testing.defect_new', **({'ref': ref} if ref else {})))
             status = form['status'] if form['status'] in DEFECT_STATUS else '待定位'
             severity = form['severity'] if form['severity'] in D.DEFECT_SEVERITY else '一般'
             priority = form['priority'] if form['priority'] in D.DEFECT_PRIORITY else 'P2'
@@ -1190,18 +1278,50 @@ def defect_new():
                  severity, priority, defect_type, form['assignee'], form['environment'],
                  form['found_version'], form['reproduce_steps'], form['expected_result'],
                  form['actual_result'], '', D.my_name(), _now(), _now()))
-            if did and not form['bug_no']:
+            bug_no = form['bug_no']
+            if did and not bug_no:
                 bug_no = 'BUG-%s-%03d' % (datetime.now().strftime('%Y-%m%d'), did)
                 D.run('UPDATE %s SET bug_no=? WHERE id=?' % D.t('qt_defects'), (bug_no, did))
-            flash('缺陷已登记，可在缺陷管理中继续跟踪', 'success')
+            linked = False
+            if did and ref_order and bug_no:
+                # 只回写需求侧已有的 source_ref 字段，不新增字段、不改缺陷表结构。
+                con = _demand_con()
+                if con is not None:
+                    try:
+                        drow = con.execute('SELECT source_ref FROM demand_order_orders WHERE id=?',
+                                           (int(ref_order['id']),)).fetchone()
+                        if drow:
+                            refs = [x.strip() for x in (drow['source_ref'] or '').replace('，', ',').split(',')
+                                    if x.strip()]
+                            if bug_no not in refs:
+                                refs.append(bug_no)
+                            con.execute('UPDATE demand_order_orders SET source_ref=?, updated_at=? WHERE id=?',
+                                        (','.join(refs), _now(), int(ref_order['id'])))
+                            con.execute('INSERT INTO demand_order_timeline(order_id, action, detail, operator, created_at) '
+                                        'VALUES (?,?,?,?,?)',
+                                        (int(ref_order['id']), '关联缺陷', '%s %s' % (bug_no, desc[:80]),
+                                         D.my_name(), _now()))
+                            con.commit()
+                            linked = True
+                    except Exception:
+                        try:
+                            con.rollback()
+                        except Exception:
+                            pass
+            if linked:
+                flash('缺陷已登记，并已关联到需求 %s' % (ref_order.get('no') or ref_order['id']), 'success')
+            else:
+                flash('缺陷已登记，可在缺陷管理中继续跟踪', 'success')
             args = {'highlight': did}
             if cid:
                 args['campaign'] = cid
+            if ref_order:
+                args['ref'] = ref_order['id']
             return redirect(url_for('dept_testing.defects', **args))
     return render_template('qt_lean_defect_new.html', **_ctx(
         page='defects', campaigns=campaigns, form=form, defect_status=DEFECT_STATUS,
         defect_severity=D.DEFECT_SEVERITY, defect_priority=D.DEFECT_PRIORITY,
-        defect_types=D.DEFECT_TYPE))
+        defect_types=D.DEFECT_TYPE, ref=ref, ref_order=ref_order))
 
 
 @blueprint.route('/tasks/<int:cid>/defects/<int:bid>/delete', methods=['POST'])
@@ -1280,7 +1400,9 @@ def defect_standalone_edit(bid):
     return render_template('qt_lean_defect_standalone_edit.html', **_ctx(
         page='defects', defect=d, defect_status=DEFECT_STATUS,
         defect_severity=D.DEFECT_SEVERITY, defect_priority=D.DEFECT_PRIORITY,
-        defect_type=D.DEFECT_TYPE))
+        defect_type=D.DEFECT_TYPE,
+        linked_demands=_linked_demands_map().get(d.get('bug_no') or D.defect_no(d), []),
+        test_demand=None))
 
 
 @blueprint.route('/defects/<int:bid>/status', methods=['POST'])
@@ -1474,10 +1596,24 @@ def task_defect_edit(cid, bid):
     points = D.q('SELECT p.*, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code FROM %s p LEFT JOIN %s r ON r.id=p.requirement_id '
                  'WHERE p.deleted_at IS NULL AND (p.campaign_id=? OR p.campaign_id=0) ORDER BY p.id'
                  % (D.t('qt_points'), D.t('qt_requirements')), (cid,))
+    linked_demands = _linked_demands_map().get(d.get('bug_no') or D.defect_no(d), [])
+    # 任务缺陷已经通过 requirement_id 挂在某个测试需求下；如果该测试需求又
+    # 带出 demand_id，说明这条缺陷本来就有需求归属，不能再引导重复转需求。
+    test_demand = None
+    req = D.one('SELECT demand_id, demand_no FROM %s WHERE id=?' % D.t('qt_requirements'),
+                (int(d.get('requirement_id') or 0),))
+    if req:
+        if req.get('demand_id'):
+            test_demand = _demand_order(req.get('demand_id'))
+        if not test_demand and req.get('demand_no'):
+            test_demand = _demand_order(req.get('demand_no'))
+    if test_demand and any(dm['id'] == test_demand['id'] for dm in linked_demands):
+        test_demand = None
     return render_template('qt_lean_defect_edit.html', **_ctx(
         page='tasks', camp=camp, defect=d, reqs=reqs, cases=cases, points=points,
         defect_status=DEFECT_STATUS, defect_severity=D.DEFECT_SEVERITY,
-        defect_priority=D.DEFECT_PRIORITY, defect_type=D.DEFECT_TYPE))
+        defect_priority=D.DEFECT_PRIORITY, defect_type=D.DEFECT_TYPE,
+        linked_demands=linked_demands, test_demand=test_demand))
 
 
 

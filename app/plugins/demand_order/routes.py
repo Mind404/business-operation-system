@@ -2569,40 +2569,123 @@ def overview():
                            stage_groups=STAGE_GROUPS)
 
 
+def _bug_context(bug_no):
+    """按缺陷编号读取部门测试缺陷，仅用于把缺陷转成需求时预填。"""
+    bug_no = (bug_no or '').strip()
+    if not bug_no.startswith('BUG-'):
+        return None
+    con = None
+    try:
+        con = get_plugin_db('dept_testing')
+        row = con.execute(
+            'SELECT id, campaign_id, bug_no, description, status, severity, priority, defect_type, '
+            'environment, found_version, reproduce_steps, expected_result, actual_result, '
+            'assignee, created_by, created_at FROM qt_defects WHERE bug_no=? '
+            'ORDER BY id DESC LIMIT 1', (bug_no,)).fetchone()
+        return dict(row) if row else None
+    except Exception:
+        return None
+    finally:
+        try:
+            if con is not None:
+                con.close()
+        except Exception:
+            pass
+
+
+def _linked_demands_for_bug(bug_no):
+    """同一条缺陷已经转过的需求；只提示，不阻止继续登记。"""
+    bug_no = (bug_no or '').strip()
+    if not bug_no:
+        return []
+    result = []
+    try:
+        rows = get_db().execute(
+            'SELECT id, no, title, status, source_ref FROM %s WHERE source_ref LIKE ?'
+            % _t(L_ORDERS), ('%%%s%%' % bug_no,)).fetchall()
+    except Exception:
+        return result
+    for row in rows:
+        refs = [x.strip() for x in (row['source_ref'] or '').replace('，', ',').split(',')
+                if x.strip()]
+        if bug_no in refs:
+            result.append({'id': row['id'], 'no': row['no'], 'title': row['title'],
+                           'status': row['status']})
+    return result
+
+
+def _bug_demand_data(bug):
+    """把缺陷里的已知事实带进需求表单，减少同一个人重复录入。"""
+    bug_no = (bug.get('bug_no') or '').strip()
+    desc = (bug.get('description') or '').strip()
+    title = ('缺陷转需求：%s' % desc).strip()[:120]
+    if not desc:
+        title = '缺陷转需求：%s' % bug_no
+    parts = ['【来源缺陷】%s' % bug_no]
+    labels = [('缺陷现象', 'description'), ('复现步骤', 'reproduce_steps'),
+              ('预期结果', 'expected_result'), ('实际结果', 'actual_result'),
+              ('发现版本', 'found_version'), ('发现环境', 'environment')]
+    for label, key in labels:
+        value = (bug.get(key) or '').strip()
+        if value:
+            parts.append('【%s】%s' % (label, value))
+    env = (bug.get('environment') or '').strip()
+    source = '市场客户需求' if '客户' in env else '内部改进'
+    priority = {'P0': '紧急', 'P1': '高', 'P2': '中', 'P3': '低'}.get(
+        (bug.get('priority') or '').strip(), '中')
+    return {
+        'title': title,
+        'description': '\n'.join(parts),
+        'acceptance': '缺陷 %s 修复后，按原复现步骤回归通过，现场不再复现。' % bug_no,
+        'remark': '由部门测试缺陷 %s 转需求；缺陷状态：%s；处理人：%s。' % (
+            bug_no, bug.get('status') or '—', bug.get('assignee') or '未指定'),
+        'source': source,
+        'demand_type': '缺陷修复',
+        'priority': priority,
+        'source_ref': bug_no,
+    }
+
+
+def _render_new_form(data, bug_context=None, linked_demands=None):
+    return render_template('do_form.html', row=None, SOURCES=SOURCES, PRIORITIES=PRIORITIES,
+                           DEMAND_TYPES=DEMAND_TYPES, REVIEW_MODES=REVIEW_MODES, data=data,
+                           products=_product_options(), users=_users(), LEVELS=LEVELS,
+                           bug_context=bug_context, linked_demands=linked_demands or [])
+
+
 @blueprint.route('/new', methods=['GET', 'POST'])
 def new():
     _ensure_tables()
     if request.method == 'POST':
+        bug_no = _form('bug')
+        bug_context = _bug_context(bug_no) if bug_no else None
+        linked_demands = _linked_demands_for_bug(bug_no) if bug_no else []
         title = _form('title')
         if not title:
             flash('需求标题不能为空', 'error')
-            return render_template('do_form.html', row=None, SOURCES=SOURCES, PRIORITIES=PRIORITIES,
-                                   DEMAND_TYPES=DEMAND_TYPES, REVIEW_MODES=REVIEW_MODES, data=request.form,
-                                   products=_product_options(), users=_users(), LEVELS=LEVELS)
+            return _render_new_form(request.form, bug_context, linked_demands)
         if not _product_valid(_form('product_code')):
             flash('产品必须从版本规划的产品档案中选择；如档案里没有，请先在版本规划新增产品', 'error')
-            return render_template('do_form.html', row=None, SOURCES=SOURCES, PRIORITIES=PRIORITIES,
-                                   DEMAND_TYPES=DEMAND_TYPES, REVIEW_MODES=REVIEW_MODES, data=request.form,
-                                   products=_product_options(), users=_users(), LEVELS=LEVELS)
+            return _render_new_form(request.form, bug_context, linked_demands)
         priority = _form('priority', '中')
         mode = _form('review_mode') or ('紧急需求' if priority == '紧急' else '普通需求')
         proposer = _form('proposer') or _my_name()
         confirmer = _known_username(_form('confirmer'))
         if not _form('confirmer'):
             flash('必须指定需求确认人，不能默认由登记人自己确认', 'error')
-            return render_template('do_form.html', row=None, SOURCES=SOURCES, PRIORITIES=PRIORITIES,
-                                   DEMAND_TYPES=DEMAND_TYPES, REVIEW_MODES=REVIEW_MODES, data=request.form,
-                                   products=_product_options(), users=_users(), LEVELS=LEVELS)
+            return _render_new_form(request.form, bug_context, linked_demands)
         if not confirmer:
             flash('需求确认人不在人员档案中，请从下拉名单选择', 'error')
-            return render_template('do_form.html', row=None, SOURCES=SOURCES, PRIORITIES=PRIORITIES,
-                                   DEMAND_TYPES=DEMAND_TYPES, REVIEW_MODES=REVIEW_MODES, data=request.form,
-                                   products=_product_options(), users=_users(), LEVELS=LEVELS)
+            return _render_new_form(request.form, bug_context, linked_demands)
         if _same_user(confirmer, proposer) or _same_user(confirmer, _me()):
             flash('需求确认人不能是提出人/登记人本人（禁止自审），请指定其他人', 'error')
-            return render_template('do_form.html', row=None, SOURCES=SOURCES, PRIORITIES=PRIORITIES,
-                                   DEMAND_TYPES=DEMAND_TYPES, REVIEW_MODES=REVIEW_MODES, data=request.form,
-                                   products=_product_options(), users=_users(), LEVELS=LEVELS)
+            return _render_new_form(request.form, bug_context, linked_demands)
+        source_ref = _form('source_ref')
+        if bug_context and bug_no:
+            refs = [x.strip() for x in source_ref.replace('，', ',').split(',') if x.strip()]
+            if bug_no not in refs:
+                refs.append(bug_no)
+            source_ref = ','.join(refs)
         db = get_db()
         cur = db.execute(
             'INSERT INTO %s (title, source, source_ref, product_code, customer_name, contact_name, demand_type, priority, '
@@ -2610,7 +2693,7 @@ def new():
             'scheme_owner, scheme_participants, scheme_output_date, lead_group, dev_group, complete_date, version_no, '
             'level, level_source, status, created_by, created_at, updated_at) '
             'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % _t(L_ORDERS),
-            (title, _form('source'), _form('source_ref'), _form('product_code'), _form('customer_name'),
+            (title, _form('source'), source_ref, _form('product_code'), _form('customer_name'),
              _form('contact_name'), _form('demand_type'), priority, _form('description'),
              _form('acceptance'), _form('remark'), proposer,
              _form('raised_at', _today()), _form('expected_date'), mode, confirmer, '', '', '', '',
@@ -2619,15 +2702,23 @@ def new():
         oid = cur.lastrowid
         db.commit()
         _tl(oid, '登记', '创建需求「%s」，优先级 %s' % (title, _form('priority', '中')))
+        if bug_context and bug_no:
+            _tl(oid, '关联缺陷', '由缺陷 %s 转需求' % bug_no)
         log_operation('demand_order', 'register', '需求登记 #%s %s' % (oid, title), operator=_my_name())
         _wf('demand_order.registered', business_key='D%d' % oid, title=title, record_id=oid,
             context={'title': title, 'priority': _form('priority', '中'), 'source': _form('source'),
-                     'product_code': _form('product_code'), 'demand_type': _form('demand_type')})
-        flash('需求已登记，等待评审', 'success')
+                     'product_code': _form('product_code'), 'demand_type': _form('demand_type'),
+                     'source_ref': source_ref})
+        if bug_context and bug_no:
+            flash('需求已登记，等待评审；已关联缺陷 %s' % bug_no, 'success')
+        else:
+            flash('需求已登记，等待评审', 'success')
         return redirect(url_for('demand_order.detail', order_id=oid, tab='overview'))
-    return render_template('do_form.html', row=None, SOURCES=SOURCES, PRIORITIES=PRIORITIES,
-                           DEMAND_TYPES=DEMAND_TYPES, REVIEW_MODES=REVIEW_MODES, LEVELS=LEVELS,
-                           data={}, products=_product_options(), users=_users())
+    bug_no = (request.args.get('bug') or '').strip()
+    bug_context = _bug_context(bug_no) if bug_no else None
+    linked_demands = _linked_demands_for_bug(bug_no) if bug_context else []
+    data = _bug_demand_data(bug_context) if bug_context else {}
+    return _render_new_form(data, bug_context, linked_demands)
 
 
 def _test_info(order_id):
@@ -2987,6 +3078,31 @@ def _return_context(raw):
             'back_breadcrumb': '版本规划管理'}
 
 
+def _linked_defects(row):
+    """需求侧只读展示关联缺陷：编号存在 source_ref，缺陷正文仍留在部门测试。"""
+    tokens = [x.strip() for x in (row['source_ref'] or '').replace('，', ',').split(',') if x.strip()]
+    bug_nos = [x for x in tokens if re.match(r'^BUG-[A-Za-z0-9\-]+$', x)]
+    if not bug_nos:
+        return []
+    con = None
+    try:
+        con = get_plugin_db('dept_testing')
+        marks = ','.join('?' * len(bug_nos))
+        rows = con.execute(
+            'SELECT id, campaign_id, bug_no, description, status, severity, assignee, created_at '
+            'FROM qt_defects WHERE bug_no IN (%s) ORDER BY id DESC' % marks, tuple(bug_nos)).fetchall()
+        ordered = {r['bug_no']: dict(r) for r in rows}
+        return [ordered[x] for x in bug_nos if x in ordered]
+    except Exception:
+        return []
+    finally:
+        try:
+            if con is not None:
+                con.close()
+        except Exception:
+            pass
+
+
 @blueprint.route('/<int:order_id>')
 def detail(order_id):
     _ensure_tables()
@@ -3080,6 +3196,7 @@ def detail(order_id):
                            is_platform_admin=_is_platform_admin(),
                            STATUS_CLOSED=STATUS_CLOSED, STATUS_HOLD=STATUS_HOLD,
                            STATUS_LABELS=STATUS_LABELS, today=_today(), current_node=node,
+                           linked_defects=_linked_defects(row),
                            transfer=_transfer_of(order_id), qt_base=QT_BASE_URL, test_info=_test_info(order_id),
                            can_accept=can_accept, steps=_step_records(order_id), pending_step=pending,
                            step_status_labels=STEP_STATUS_LABELS, step_action_labels=STEP_ACTION_LABELS,

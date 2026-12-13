@@ -52,6 +52,7 @@
         {% if can_review %}<a class="do-btn primary" href="#review">去评审 →</a>
         {% else %}<span class="do-btn ghost" style="cursor:default" title="{{ review_blocked_reason or '等待当前需求确认人评审' }}">待 {{ reviewer_label }} 评审</span>{% endif %}
       {% endif %}
+      <a class="do-btn ghost" href="{{ url_for('dept_testing.defect_new', ref=row['id']) }}" title="发现这条需求相关的问题？直接登记到部门测试缺陷库">报缺陷</a>
       {% if row['status'] != STATUS_CLOSED and can_close %}
       <button class="do-btn danger" type="button" onclick="document.getElementById('closeBox').style.display='block'">关闭工单</button>
       {% elif row['status'] != STATUS_CLOSED and row['version_no'] %}
@@ -116,7 +117,14 @@
     <div>方案负责人<b>{% if row['scheme_owner'] %}{{ row['scheme_owner']|disp }}{% elif row['status'] == '待评审' %}待评审指定{% else %}未指定{% endif %}</b></div>
     <div>测试方案确认人<b>{% if row['test_plan_owner'] %}{{ row['test_plan_owner']|disp }}{% else %}待方案锁定时指定{% endif %}</b></div>
     <div>产品<b>{{ row['product_code'] or '—' }}</b></div>
-    <div>客户 / 来源<b>{{ row['customer_name'] or row['source_ref'] or row['source'] or '—' }}</b></div>
+    <div>客户 / 来源<b>{{ row['customer_name'] or row['source'] or '—' }}</b></div>
+    {% if linked_defects %}
+    <div>关联缺陷<b>
+      {% for d in linked_defects %}<a href="{{ url_for('dept_testing.task_defect_edit', cid=d.campaign_id, bid=d.id) if d.campaign_id else url_for('dept_testing.defect_standalone_edit', bid=d.id) }}" style="color:#1d4ed8;text-decoration:none;margin-right:8px" title="{{ d.description or '' }}">{{ d.bug_no or ('BUG #' ~ d.id) }}</a><span class="do-muted" style="font-weight:400;margin-right:10px">{{ d.status or '' }}</span>{% endfor %}
+    </b></div>
+    {% elif row['source_ref'] %}
+    <div>来源引用<b>{{ row['source_ref'] }}</b></div>
+    {% endif %}
     <div>预计需求时间<b>{{ row['expected_date'] or '—' }}</b></div>
     <div>承诺完成<b>{{ row['complete_date'] or '—' }}</b></div>
     <div>规划归属<b>{{ plan_meta.plan_bucket }}{% if plan_meta.plan_reason %} · {{ plan_meta.plan_reason }}{% endif %}</b></div>

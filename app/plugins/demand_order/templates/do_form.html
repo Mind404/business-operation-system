@@ -5,13 +5,50 @@
 <div class="do-wrap">
   <div class="do-head">
     <div>
-      <h1>登记需求</h1>
+      <h1>登记需求{% if bug_context %}<span class="do-pill" style="margin-left:8px;background:#eff6ff;color:#1d4ed8;border-color:#c7d9ff">来自缺陷</span>{% endif %}</h1>
+      {% if bug_context %}
+      <p>你正在把缺陷 <b>{{ bug_context.bug_no }}</b> 转成需求；提交后需求进入「待评审」，缺陷仍留在部门测试，不会被删除或改状态。</p>
+      {% else %}
       <p>登记后进入「待评审」，评审通过才生成工单号；登记信息会带进评审与方案环节。</p>
+      {% endif %}
     </div>
-    <a class="do-btn" href="{{ url_for('demand_order.index') }}">返回列表</a>
+    <div style="display:flex;gap:8px;align-items:center">
+      {% if bug_context %}
+      <a class="do-btn ghost" href="{{ url_for('dept_testing.defects', highlight=bug_context.id) }}">返回缺陷</a>
+      {% else %}
+      <a class="do-btn ghost" href="{{ url_for('dept_testing.defect_new') }}" title="这只是个缺陷、不需要走需求流程？直接去部门测试登记">这是缺陷，去报缺陷</a>
+      <a class="do-btn" href="{{ url_for('demand_order.index') }}">返回列表</a>
+      {% endif %}
+    </div>
   </div>
 
+  {% if bug_context %}
+  <div class="do-card" style="margin-bottom:12px;padding:12px 14px;border-color:#c7d9ff;background:#f7faff">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:#334155">
+      <span class="do-pill" style="background:#eef4ff;color:#1d4ed8;border-color:#c7d9ff">来源缺陷</span>
+      <b>{{ bug_context.bug_no }}</b>
+      <span class="do-pill">{{ bug_context.status or '待定位' }}</span>
+      <span>{{ bug_context.severity or '一般' }} · {{ bug_context.priority or 'P2' }}</span>
+      <a href="{{ url_for('dept_testing.defects', highlight=bug_context.id) }}" style="margin-left:auto;color:#1d4ed8;text-decoration:none">查看缺陷 →</a>
+    </div>
+    <div style="margin-top:6px;color:#52637a;font-size:12.5px;line-height:1.65">{{ bug_context.description or '—' }}</div>
+    <div class="do-muted" style="margin-top:5px">需求标题、描述、验收标准和来源已按缺陷内容预填，你只需要补产品、确认人和排期判断；提交后两边自动关联。</div>
+  </div>
+  {% if linked_demands %}
+  <div class="do-attention" style="border-color:#f5c76b;background:#fff9ec;margin-bottom:12px">
+    <div>
+      <b>这条缺陷已经关联过需求</b>
+      <p>{% for dm in linked_demands %}<a href="{{ url_for('demand_order.detail', order_id=dm.id) }}" style="color:#1d4ed8;font-weight:600">{{ dm.no or ('需求 #' ~ dm.id) }}</a>{% if not loop.last %}、{% endif %}{% endfor %}。如果只是查看，请直接点上面的需求；如果确实要再立一条，继续提交会新增一条需求并再关联一次。</p>
+    </div>
+  </div>
+  {% endif %}
+  {% endif %}
+
   <form method="post" class="do-card">
+    {% if bug_context %}
+    <input type="hidden" name="bug" value="{{ bug_context.bug_no }}">
+    <input type="hidden" name="source_ref" value="{{ data.get('source_ref') or bug_context.bug_no }}">
+    {% endif %}
     <h2>需求信息</h2>
     <div class="do-grid">
       <div class="do-field do-span2">
@@ -106,8 +143,12 @@
       <div class="do-field"></div>
     </div>
     <div class="do-actions">
-      <button class="do-btn primary" type="submit">提交登记</button>
+      <button class="do-btn primary" type="submit">{% if bug_context %}提交需求并关联缺陷{% else %}提交登记{% endif %}</button>
+      {% if bug_context %}
+      <a class="do-btn" href="{{ url_for('dept_testing.defects', highlight=bug_context.id) }}">取消，返回缺陷</a>
+      {% else %}
       <a class="do-btn" href="{{ url_for('demand_order.index') }}">取消</a>
+      {% endif %}
     </div>
   </form>
 </div>
