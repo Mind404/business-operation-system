@@ -356,6 +356,11 @@ def main():
         zip_name = name + '-含演示数据.zip'
     else:
         zip_name = name + '-Windows便携版.zip'
+        # 纯净包连业务附件一起清掉，避免把演示资料带进新环境。
+        for rel in ('plugins/file_center/uploads', 'uploads'):
+            p = os.path.join(app_dir, rel)
+            if os.path.isdir(p):
+                shutil.rmtree(p, ignore_errors=True)
 
     content = readme(args.version, demo, excluded)
     with open(os.path.join(root, '0-先看这个.txt'), 'w', encoding='utf-8-sig') as f:
