@@ -467,9 +467,10 @@ def _version_task_prefill(product_code, version_no, snap=None):
                 code = ''
         except Exception:
             pass
+    # 任务说明已经写模块、目标客户和升级方式；重点关注只留“测试风险点”，
+    # 避免新建页两段文字几乎一样，用户不知道区别。
     focus_parts = []
-    for label, key in (('模块', 'modules'), ('接口', 'interface_change'),
-                       ('已知问题', 'known_issues'), ('目标客户', 'target_customers')):
+    for label, key in (('接口变更', 'interface_change'), ('已知问题', 'known_issues')):
         val = (meta.get(key) or '').strip()
         if val and val not in ('无', '暂无', '-'):
             focus_parts.append('%s：%s' % (label, val))
@@ -727,7 +728,9 @@ def task_new():
                             new_text = (new_text + '\n' if new_text else '') + '临时新增/说明：' + new_note
                         fields = {
                             'software_version_code': code,
-                            'download_url': (request.form.get('download_url') or '').strip(),
+                            # 新建页只保留第 2 段“文件获取方式/下载地址”一个入口，
+                            # 这里把 external_link 作为下载地址兜底；详情页仍可单独改 download_url。
+                            'download_url': (request.form.get('download_url') or request.form.get('external_link') or '').strip(),
                             'product_manager': (request.form.get('product_manager') or '').strip()
                                                 or _task_recipient_owner(product),
                             # v17.8.20：接测人只有一个口径：第 1 段“测试负责人（接测人）”。

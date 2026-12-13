@@ -1,24 +1,44 @@
 <div class="qt-grid" style="grid-template-columns:repeat(3,minmax(0,1fr))">
-  <div class="qt-field"><label>软件版本编号 * <span class="qt-muted">人工填写一次，全公司唯一</span></label>
+  <div class="qt-field"><label>软件版本编号 * <span class="qt-muted">默认规划版本，可改成构建号；全公司唯一</span></label>
     <input class="qt-input" name="software_version_code" value="{{ transfer.software_version_code or '' }}" data-auto-value="{{ transfer.software_version_code or '' }}" maxlength="64" {{ 'disabled' if not can_edit_transfer }} required></div>
-  <div class="qt-field"><label>被测文件（自动带出）</label>
+  <div class="qt-field"><label>转测包（自动带出）</label>
     <div class="qt-note" style="margin:0;padding:7px 9px;font-size:12px">
       {% if bundle and bundle_files %}
       <b>{{ bundle.bundle_no }}</b> · {{ bundle_files[0].file_name }}{% if bundle_files[0].sha256 %}<div class="qt-small qt-muted">SHA256 {{ bundle_files[0].sha256[:24] }}…</div>{% endif %}
+      {% elif new_task_mode %}<span class="qt-muted">创建后自动生成包号与 SHA256，不需要在这里再选一次文件</span>
       {% else %}<span class="qt-muted">上传被测文件后自动带出包号与 SHA256，不需要人工抄校验值</span>{% endif %}
     </div>
   </div>
-  <div class="qt-field"><label>下载地址</label><input class="qt-input" name="download_url" value="{{ transfer.download_url or (bundle.external_link if bundle else '') }}" data-auto-value="{{ transfer.download_url or (bundle.external_link if bundle else '') }}" placeholder="版本规划未维护构建地址，请填构建产物链接" {{ 'disabled' if not can_edit_transfer }}></div>
-  <div class="qt-field"><label>产品负责人</label><input class="qt-input" name="product_manager" value="{{ transfer.product_manager or '' }}" data-auto-value="{{ transfer.product_manager or '' }}" {{ 'disabled' if not can_edit_transfer }}></div>
-  <div class="qt-field"><label>测试负责人</label><input class="qt-input" name="test_manager" value="{{ transfer.test_manager or camp.owner or '' }}" data-auto-value="{{ transfer.test_manager or camp.owner or '' }}" data-tester-input {{ 'disabled' if not can_edit_transfer }} oninput="qtSyncTester(this)"></div>
-  <div class="qt-field"><label>重点关注</label><input class="qt-input" name="focus_points" value="{{ transfer.focus_points or '' }}" data-auto-value="{{ transfer.focus_points or '' }}" {{ 'disabled' if not can_edit_transfer }}></div>
+  <div class="qt-field"><label>下载地址 <span class="qt-muted">构建产物 / 外部链接</span></label>
+    {% if new_task_mode %}
+    <div class="qt-note" style="margin:0;padding:7px 9px;font-size:12px">
+      <span id="transfer-download-preview">{% if external_link_value %}{{ external_link_value }}{% else %}<span class="qt-muted">同第 2 段「文件获取方式 / 下载地址」；未填可创建后在任务详情补充</span>{% endif %}</span>
+    </div>
+    {% else %}<input class="qt-input" name="download_url" value="{{ transfer.download_url or (bundle.external_link if bundle else '') }}" data-auto-value="{{ transfer.download_url or (bundle.external_link if bundle else '') }}" placeholder="版本规划未维护构建地址，请填构建产物链接" {{ 'disabled' if not can_edit_transfer }}>{% endif %}
+  </div>
+  <div class="qt-field"><label>产品负责人 <span class="qt-muted">对版本负责</span></label><input class="qt-input" name="product_manager" value="{{ transfer.product_manager or '' }}" data-auto-value="{{ transfer.product_manager or '' }}" {{ 'disabled' if not can_edit_transfer }}></div>
+  <div class="qt-field"><label>测试负责人 / 接测人</label>
+    {% if new_task_mode %}
+    <div class="qt-note" style="margin:0;padding:7px 9px;font-size:12px">
+      {{ owner_value or transfer.test_manager or '未填写' }}
+      <div class="qt-small qt-muted">同第 1 段「测试负责人（接测人）」，保存后自动带入转测单</div>
+    </div>
+    {% else %}<input class="qt-input" name="test_manager" value="{{ transfer.test_manager or camp.owner or '' }}" data-auto-value="{{ transfer.test_manager or camp.owner or '' }}" data-tester-input {{ 'disabled' if not can_edit_transfer }} oninput="qtSyncTester(this)">{% endif %}
+  </div>
+  <div class="qt-field"><label>重点关注 <span class="qt-muted">本轮测试风险点</span></label><input class="qt-input" name="focus_points" value="{{ transfer.focus_points or '' }}" data-auto-value="{{ transfer.focus_points or '' }}" placeholder="如：重连时序、低温启动、现场兼容性" {{ 'disabled' if not can_edit_transfer }}></div>
 </div>
 
 <div class="qt-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-top:10px">
   <div class="qt-field">
-    <label>新增设计 <span class="qt-muted">从版本规划需求勾选，不手抄</span></label>
+    <label>新增设计 <span class="qt-muted">需求范围在第 3 段确认一次</span></label>
+    {% if new_task_mode %}
+    <div class="qt-note" style="margin:0;padding:7px 9px;font-size:12px">
+      已纳入 <b>{{ new_feature_codes|length }}</b> 条需求
+      <div class="qt-small qt-muted">需要排除某条需求，回第 3 段取消勾选即可；这里只写临时新增或例外情况，不再重复列一遍需求。</div>
+    </div>
+    {% else %}
     <input type="hidden" name="new_feature_present" value="1">
-    <input type="hidden" name="new_feature_scope" value="{{ product or '' }}|{{ version or '' }}">
+    <input type="hidden" name="new_feature_scope" value="{{ product or product_code or (camp.product_code if camp else '') or '' }}|{{ version or version_no or '' }}">
     <div class="qt-pick-list">
       {% for r in (transfer_reqs or []) %}
       <label class="qt-pick-item">
@@ -32,9 +52,10 @@
       </label>
       {% else %}<div class="qt-pick-empty">当前版本规划里还没有需求；可在下方“临时新增/说明”记录例外情况。</div>{% endfor %}
     </div>
+    {% endif %}
     <textarea class="qt-input" name="new_features" rows="2" style="margin-top:6px" {{ 'disabled' if not can_edit_transfer }}
       placeholder="临时新增 / 说明（非常规情况）：一行一条，例如 现场临时补丁、客户定制配置">{{ transfer.new_feature_note or '' }}</textarea>
-    <div class="qt-small qt-muted">常规新增设计直接勾选上面需求；临时新增只作例外说明，不参与需求范围统计。</div>
+    <div class="qt-small qt-muted">常规新增设计在第 3 段勾选；临时新增只作例外说明，不参与需求范围统计。</div>
   </div>
 
   <div class="qt-field">
