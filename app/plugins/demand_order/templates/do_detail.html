@@ -172,9 +172,9 @@
         </div>
         <div class="do-field">
           <label class="do-label">优先级</label>
-          {% if can_edit %}<select class="do-select" name="priority">
+          {% if can_edit and not can_review %}<select class="do-select" name="priority">
             {% for p in PRIORITIES %}<option value="{{ p }}" {{ 'selected' if row['priority']==p }}>{{ p }}</option>{% endfor %}
-          </select>{% else %}<div class="do-readonly">{{ row['priority'] }}</div>{% endif %}
+          </select>{% else %}<div class="do-readonly">{{ row['priority'] }}{% if can_review %}<span class="do-muted" style="font-size:11px;margin-left:6px">本轮由评审区调整</span>{% endif %}</div>{% endif %}
         </div>
         <div class="do-field">
           <label class="do-label">来源</label>

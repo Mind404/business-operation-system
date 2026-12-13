@@ -44,7 +44,7 @@
   {% endif %}
   {% endif %}
 
-  <form method="post" class="do-card">
+  <form method="post" class="do-card" data-draft-form="demand-new{% if bug_context %}:{{ bug_context.bug_no }}{% endif %}">
     {% if bug_context %}
     <input type="hidden" name="bug" value="{{ bug_context.bug_no }}">
     <input type="hidden" name="source_ref" value="{{ data.get('source_ref') or bug_context.bug_no }}">
@@ -143,6 +143,7 @@
       <div class="do-field"></div>
     </div>
     <div class="do-actions">
+      <button class="do-btn" type="button" data-draft-save title="只保存在本机浏览器，不进入评审流程；附件需重新选择">保存草稿</button>
       <button class="do-btn primary" type="submit">{% if bug_context %}提交需求并关联缺陷{% else %}提交登记{% endif %}</button>
       {% if bug_context %}
       <a class="do-btn" href="{{ url_for('dept_testing.defects', highlight=bug_context.id) }}">取消，返回缺陷</a>

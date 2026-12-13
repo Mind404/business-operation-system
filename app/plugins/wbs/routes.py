@@ -361,6 +361,21 @@ def _to_username(text):
     return _to_username_info(text)[0]
 
 
+def _to_usernames_multi(text):
+    """多人文本 → 逗号分隔账号串；未匹配的原文保留，不阻断保存。"""
+    raw = (text or '').strip()
+    if not raw:
+        return ''
+    parts = [x.strip() for x in _re.split(r'[,，、;；/]+', raw) if x.strip()]
+    out = []
+    for part in parts:
+        name, _ = _to_username_info(part)
+        name = (name or part).strip()
+        if name and name not in out:
+            out.append(name)
+    return ','.join(out)
+
+
 def _with_owner_disp(row):
     """任务行 → dict + owner_disp（预警看板负责人列显示名）"""
     d = dict(row)
@@ -836,8 +851,12 @@ def wbs_project_add():
                 except ValueError:
                     flash(f'{f} 日期格式无效，应为 YYYY-MM-DD', 'error')
                     return redirect(url_for('wbs.wbs_projects'))
-        owner = ','.join(request.form.getlist('owner'))
-        participants = ','.join(request.form.getlist('participants'))
+        owner_list = [x.strip() for x in request.form.getlist('owner') if x.strip()]
+        participants_list = [x.strip() for x in request.form.getlist('participants') if x.strip()]
+        # 负责人同时出现在参与人里会造成两套名单和统计口径；保存时去重，不阻断操作。
+        participants_list = [x for x in participants_list if x not in owner_list]
+        owner = ','.join(owner_list)
+        participants = ','.join(participants_list)
         pname = (request.form.get('name','') or '').strip()
         group_tag = _wbs_group_tag(pname, request.form.get('group_tag',''))
         db.execute('''INSERT INTO wbs_projects (name, description, owner, participants, start_date, end_date, status, approver, approval_status, version_no, version_product, group_tag, created_at, updated_at)
@@ -889,12 +908,15 @@ def wbs_project_edit(pid):
             flash('结束日期不能早于开始日期', 'error')
             return redirect(url_for('wbs.wbs_project_edit', pid=pid))
         if is_admin:
-            owner = ','.join(request.form.getlist('owner')) or (p['owner'] or '')
-            participants = ','.join(request.form.getlist('participants')) or (p['participants'] or '')
+            owner_list = [x.strip() for x in request.form.getlist('owner') if x.strip()]
+            owner = ','.join(owner_list) or (p['owner'] or '')
         else:
             # v17.9.2.0：项目负责人可维护参与人，但不能改 owner，避免自己给自己扩权
             owner = p['owner'] or ''
-            participants = ','.join(request.form.getlist('participants'))
+            owner_list = [x.strip() for x in owner.replace('，', ',').split(',') if x.strip()]
+        participants_list = [x.strip() for x in request.form.getlist('participants') if x.strip()]
+        participants_list = [x for x in participants_list if x not in owner_list]
+        participants = ','.join(participants_list) or ('' if is_admin else (p['participants'] or ''))
         group_tag = _wbs_group_tag(name, request.form.get('group_tag',''))
         db.execute('''UPDATE wbs_projects SET name=?, description=?, owner=?, participants=?,
             start_date=?, end_date=?, group_tag=?, updated_at=? WHERE id=?''',
@@ -1724,7 +1746,7 @@ def wbs_task_add(pid):
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
         (pid, code, parent_id, name,
          request.form.get('work_content',''), _to_username(request.form.get('owner','')),
-         request.form.get('collaborators',''),
+         _to_usernames_multi(request.form.get('collaborators','')),
          start_date, end_date,
          request.form.get('deliverable',''), request.form.get('priority','P2中'),
          attach, task_status, progress,
@@ -2050,7 +2072,7 @@ def wbs_import(pid):
                 db.execute('''UPDATE wbs_tasks SET name=?, work_content=?, owner=?, collaborators=?,
                     plan_start=?, plan_end=?, deliverable=?, remark=?, status=?, progress=?,
                     dates_auto=? WHERE id=?''',
-                    (name, work_content, owner, collab, p_start, p_end, deliverable, remark,
+                    (name, work_content, owner, _to_usernames_multi(collab), p_start, p_end, deliverable, remark,
                      status, progress, 0 if (p_start or p_end) else 1, existing[code]))
                 updated.append((existing[code], code))
             else:
@@ -2060,7 +2082,7 @@ def wbs_import(pid):
             (project_id, wbs_code, parent_id, name, work_content, owner, collaborators,
              plan_start, plan_end, deliverable, status, progress, approval_status, remark, dates_auto)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
-            (pid, code, 0, name, work_content, owner, collab, p_start, p_end, deliverable,
+            (pid, code, 0, name, work_content, owner, _to_usernames_multi(collab), p_start, p_end, deliverable,
              status, progress, approval, remark, 0 if (p_start or p_end) else 1))
         inserted.append((cur.lastrowid, code))
         existing[code] = cur.lastrowid
@@ -2619,7 +2641,7 @@ def wbs_task_quickadd(pid):
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
         (pid, code, parent_id, name,
          request.form.get('work_content',''), _to_username(request.form.get('owner','')),
-         request.form.get('collaborators',''), request.form.get('plan_start',''),
+         _to_usernames_multi(request.form.get('collaborators','')), request.form.get('plan_start',''),
          request.form.get('plan_end',''), request.form.get('deliverable',''),
          '未开始', 0, approval, request.form.get('remark',''),
          version_no, version_product, version_mode, task_type, demand_no,

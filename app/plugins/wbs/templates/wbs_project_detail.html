@@ -430,7 +430,7 @@
                 </div>
                 <div style="flex:1;">
                     <label style="font-size:12px;color:#475569;">关联版本</label>
-                    <select id="nt_version" style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;background:#fff;">
+                    <select id="nt_version" data-searchable style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;background:#fff;">
                         <option value="" data-mode="demand" selected>跟随来源需求（填了需求单号自动取版本）</option>
                         <option value="__none__" data-mode="none">不关联版本（管理/支持类任务）</option>
                         {% for v in versions %}
@@ -472,6 +472,8 @@
         <div style="padding:12px 20px;border-top:1px solid #e5e9f0;display:flex;gap:10px;justify-content:flex-end;">
             <button type="button" onclick="closeNewTaskDrawer()"
                 style="padding:8px 16px;background:#eef2f7;border:1px solid #ccd;border-radius:6px;cursor:pointer;font-size:13px;">取消</button>
+            <button type="button" onclick="saveNewTaskDraft()"
+                style="padding:8px 16px;background:#fff;border:1px solid #93c5fd;color:#1d4ed8;border-radius:6px;cursor:pointer;font-size:13px;" title="只保存在本机浏览器，不创建任务">保存草稿</button>
             <button type="button" id="nt_submit" onclick="submitNewTask()"
                 style="padding:8px 18px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;">创建任务</button>
         </div>
@@ -813,7 +815,7 @@ const pickEsc = (function(){
     return function(s){ d.textContent = (s == null ? '' : String(s)); return d.innerHTML; };
 })();
 
-function attachPicker(input, onPick) {
+function attachPicker(input, onPick, multi) {
     if (!input || !input.parentNode) return null;
     const wrap = document.createElement('div');
     wrap.style.cssText = 'position:relative;width:100%;';
@@ -851,7 +853,14 @@ function attachPicker(input, onPick) {
         const u = items[i];
         if (!u) return;
         picked = u;
-        input.value = u.display_name || u.username;
+        const name = u.display_name || u.username;
+        if (multi) {
+            const parts = (input.value || '').split(/[,，、;；]/).map(x => x.trim()).filter(Boolean);
+            if (!parts.includes(name)) parts.push(name);
+            input.value = parts.join('、');
+        } else {
+            input.value = name;
+        }
         close();
         if (onPick) onPick(u);
     }
@@ -910,6 +919,11 @@ function attachPicker(input, onPick) {
 // ===== v13.0.0.19 悬浮球新建任务 =====
 const ntOwnerEl = document.getElementById('nt_owner');
 if (ntOwnerEl) attachPicker(ntOwnerEl);
+const ntCollabEl = document.getElementById('nt_collab');
+if (ntCollabEl) {
+    attachPicker(ntCollabEl, null, true);
+    ntCollabEl.placeholder = '可搜索姓名，多人自动用顿号分隔';
+}
 function ntEscHandler(e){ if(e.key === 'Escape') closeNewTaskDrawer(); }
 (function () {
     const fab = document.getElementById('fabNewTask');
@@ -918,12 +932,33 @@ function ntEscHandler(e){ if(e.key === 'Escape') closeNewTaskDrawer(); }
     fab.addEventListener('mouseleave', function () { fab.style.opacity = '.9'; fab.style.transform = 'scale(1)'; });
 })();
 
+const NT_DRAFT_KEY = '__bos_wbs_task_new:{{ session.get("username") or "anon" }}:' + PID;
+function ntDraftFields(){
+    return ['nt_wbs','nt_name','nt_work','nt_owner','nt_collab','nt_task_type','nt_version','nt_demand','nt_start','nt_end','nt_deliv','nt_remark'];
+}
+function saveNewTaskDraft(){
+    const data = {};
+    ntDraftFields().forEach(function(id){ const el=document.getElementById(id); if(el) data[id]=el.value; });
+    try { localStorage.setItem(NT_DRAFT_KEY, JSON.stringify({ts:Date.now(), data:data})); } catch(e) {}
+    const msg = document.getElementById('nt_msg');
+    if (msg) { msg.textContent = '草稿已保存（仅本机浏览器，不创建任务）'; msg.style.display='block'; msg.style.color='#166534'; }
+}
+function restoreNewTaskDraft(){
+    let draft = null;
+    try { draft = JSON.parse(localStorage.getItem(NT_DRAFT_KEY) || 'null'); } catch(e) {}
+    if (!draft || !draft.data) return false;
+    ntDraftFields().forEach(function(id){ const el=document.getElementById(id); if(el && Object.prototype.hasOwnProperty.call(draft.data,id)) el.value=draft.data[id]; });
+    const msg = document.getElementById('nt_msg');
+    if (msg) { msg.textContent = '已恢复上次保存的任务草稿'; msg.style.display='block'; msg.style.color='#1d4ed8'; }
+    return true;
+}
 function openNewTaskDrawer(){
     const mask = document.getElementById('newTaskMask');
     if (!mask) return;
     mask.style.display = 'block';
     const msg = document.getElementById('nt_msg');
-    if (msg) { msg.style.display = 'none'; msg.textContent = ''; }
+    if (msg) { msg.style.display = 'none'; msg.textContent = ''; msg.style.color='#c0392b'; }
+    restoreNewTaskDraft();
     document.addEventListener('keydown', ntEscHandler);
     setTimeout(function(){ const el = document.getElementById('nt_wbs'); if (el) el.focus(); }, 60);
 }
@@ -972,6 +1007,7 @@ function submitNewTask(){
         .then(r => r.json())
         .then(res => {
             if (res.ok) {
+                try { localStorage.removeItem(NT_DRAFT_KEY); } catch(e) {}
                 closeNewTaskDrawer();
                 // 创建完成后直接跳到新任务并高亮，不用自己再找位置（表格按编号排序，新行可能在中间）
                 location.href = '/wbs/' + PID + (res.tid ? ('?task_highlight=' + res.tid) : '')

@@ -15,7 +15,7 @@
     <p style="color:#666;font-size:13px;margin-top:6px;">填写项目基本信息，创建后可进入项目拆解阶段和子任务</p>
 </div>
 
-<form method="post" style="max-width:1100px;margin:0 auto;background:#fff;padding:36px 40px;border-radius:10px;border:1px solid #e6e9ef;box-shadow:0 1px 3px rgba(0,0,0,0.04);">
+<form method="post"{% if not p %} data-draft-form="wbs-project-new"{% endif %} style="max-width:1100px;margin:0 auto;background:#fff;padding:36px 40px;border-radius:10px;border:1px solid #e6e9ef;box-shadow:0 1px 3px rgba(0,0,0,0.04);">
     <!-- 项目名称：整行 -->
     <div style="margin-bottom:20px;">
         <label style="display:block;font-size:13px;color:#444;margin-bottom:6px;font-weight:500;">项目名称 <span style="color:#c0392b;">*</span></label>
@@ -118,10 +118,38 @@
 
     <!-- 按钮：统一规格，同一行右对齐 -->
     <div style="display:flex;gap:10px;align-items:center;padding-top:20px;border-top:1px solid #eef0f4;">
-        <button type="submit" class="wbs-btn wbs-btn-primary" style="height:30px;padding:0 26px;font-size:14px;font-weight:500;">保存项目</button>
+        {% if not p %}<button type="button" class="wbs-btn" data-draft-save style="height:30px;padding:0 20px;font-size:14px;" title="只保存在本机浏览器，不创建项目">保存草稿</button>{% endif %}
+        <button type="submit" class="wbs-btn wbs-btn-primary" style="height:30px;padding:0 26px;font-size:14px;font-weight:500;">{{ '提交项目' if not p else '保存项目' }}</button>
         <a href="{{ url_for('wbs.wbs_projects') }}" class="wbs-btn" style="height:30px;padding:0 20px;font-size:14px;">取消</a>
     </div>
 </form>
+
+<script>
+(function(){
+  var ownerBoxes = document.querySelectorAll('input[name="owner"]');
+  var partBoxes = document.querySelectorAll('input[name="participants"]');
+  function sync(){
+    var owners = {};
+    ownerBoxes.forEach(function(o){ if(o.checked) owners[o.value]=1; });
+    partBoxes.forEach(function(p){
+      if(owners[p.value]){
+        if(p.checked) p.checked=false;
+        p.disabled=true;
+        p.closest('.member-item').style.opacity='.55';
+      } else {
+        p.disabled=false;
+        p.closest('.member-item').style.opacity='';
+      }
+    });
+  }
+  ownerBoxes.forEach(function(o){ o.addEventListener('change', sync); });
+  document.addEventListener('formdraft:restored', sync);
+  sync();
+  window.addEventListener('load', sync);
+  setTimeout(sync, 350);
+  setTimeout(sync, 800);
+})();
+</script>
 
 <script>
 // 人员检索过滤：输入姓名/账号关键字，即时过滤候选复选框

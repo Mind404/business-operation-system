@@ -1318,7 +1318,7 @@ def defect_new():
         return redirect(url_for('dept_testing.defects'))
     ref = (request.values.get('ref') or '').strip()
     ref_order = _demand_order(ref)
-    campaigns = D.q('SELECT id, name, target_version, status FROM %s '
+    campaigns = D.q('SELECT id, name, target_version, status, created_at FROM %s '
                     'WHERE COALESCE(status, "") <> "archived" ORDER BY id DESC'
                     % D.t('qt_campaigns'))
     campaigns = [c for c in campaigns if D.can_edit(c)]
@@ -1401,7 +1401,8 @@ def defect_new():
     return render_template('qt_lean_defect_new.html', **_ctx(
         page='defects', campaigns=campaigns, form=form, defect_status=DEFECT_STATUS,
         defect_severity=D.DEFECT_SEVERITY, defect_priority=D.DEFECT_PRIORITY,
-        defect_types=D.DEFECT_TYPE, ref=ref, ref_order=ref_order))
+        defect_types=D.DEFECT_TYPE, ref=ref, ref_order=ref_order,
+        users=_platform_users()))
 
 
 @blueprint.route('/tasks/<int:cid>/defects/<int:bid>/delete', methods=['POST'])

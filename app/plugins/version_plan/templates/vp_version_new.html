@@ -21,7 +21,7 @@
     <span class="vp-muted">切换产品会重新加载该产品的候选需求</span>
   </div>
   <form method="get" action="{{ url_for('version_plan.version_new') }}" class="vp-toolbar" style="margin:0">
-    <select class="vp-select" name="product" style="max-width:320px" onchange="this.form.submit()">
+    <select class="vp-select" name="product" style="max-width:320px" onchange="switchVersionProduct(this)">
       {% for p in products %}<option value="{{ p['code'] }}" {{ 'selected' if product_code == p['code'] }}>{{ p['name'] }}（{{ p['code'] }} · {{ p['owner']|disp or '无负责人' }}）</option>{% endfor %}
     </select>
     <noscript><button class="vp-btn" type="submit">加载候选需求</button></noscript>
@@ -29,8 +29,9 @@
 </div>
 
 <form method="post" action="{{ url_for('version_plan.version_new') }}" id="newVersionForm"
+      data-draft-form="version-new"
       onsubmit="return checkNewVersionRisk(this)">
-  <input type="hidden" name="product_code" value="{{ product_code }}">
+  <input type="hidden" name="product_code" value="{{ product_code }}" data-draft-ignore="1">
 
   <div class="vp-card">
     <div class="vp-card-hd">
@@ -87,7 +88,7 @@
         <tbody>
         {% for d in normal %}
           <tr>
-            <td><input class="normal-checkbox" type="checkbox" name="order_ids" value="{{ d['id'] }}" {{ 'disabled' if d.get('missing') else '' }}></td>
+            <td><input class="normal-checkbox" type="checkbox" name="order_ids" value="{{ d['id'] }}" data-draft-ignore="1" {{ 'disabled' if d.get('missing') else '' }}></td>
             <td><span class="vp-code">{{ d['no'] or ('#' ~ d['id']) }}</span></td>
             <td><b>{{ d['title'] }}</b><div class="vp-muted">{{ d['customer_name'] or d['source_ref'] or d['source'] or '-' }} · {{ d['demand_type'] or '未分类' }}</div></td>
             <td><span class="vp-tag">{{ d['status'] }}</span></td>
@@ -115,7 +116,7 @@
           <tbody>
           {% for d in risk %}
             <tr>
-              <td><input class="risk-checkbox" type="checkbox" name="order_ids" value="{{ d['id'] }}" {{ 'disabled' if d.get('missing') else '' }}></td>
+              <td><input class="risk-checkbox" type="checkbox" name="order_ids" value="{{ d['id'] }}" data-draft-ignore="1" {{ 'disabled' if d.get('missing') else '' }}></td>
               <td><span class="vp-code">{{ d['no'] or ('#' ~ d['id']) }}</span></td>
               <td><b>{{ d['title'] }}</b><div class="vp-muted">{{ d['customer_name'] or d['source_ref'] or d['source'] or '-' }} · {{ d['demand_type'] or '未分类' }}</div></td>
               <td><span class="vp-tag t-hold">{{ d['status'] }}</span> <span class="vp-tag t-no">补排期</span></td>
@@ -127,7 +128,7 @@
         </table>
       </div>
       <label class="vp-check-line vp-risk-ack">
-        <input type="checkbox" name="risk_ack" value="1" id="riskAck">
+        <input type="checkbox" name="risk_ack" value="1" id="riskAck" data-draft-ignore="1">
         我确认补排期风险：这些需求已进入开发/验收，纳入当前版本仅用于补记版本归属，不代表它们重新排期。
       </label>
     </div>
@@ -139,8 +140,9 @@
   </div>
 
   <div class="vp-card">
-    <div class="vp-toolbar" style="margin:0">
-      <button class="vp-btn vp-btn-primary" type="submit" name="create_mode" value="with_demands">创建并纳入所选需求</button>
+    <div class="vp-toolbar" style="margin:0;flex-wrap:wrap">
+      <button class="vp-btn" type="button" data-draft-save title="只保存在本机浏览器，不创建版本；已勾选需求不保存">保存草稿</button>
+      <button class="vp-btn vp-btn-primary" type="submit" name="create_mode" value="with_demands">提交并纳入所选需求</button>
       <button class="vp-btn" type="submit" name="create_mode" value="empty" onclick="return prepareEmptyVersion(this.form)">仅创建空版本</button>
       <span class="vp-muted">默认至少选 1 条；空版本用于先占版本号，后续可在版本详情继续纳入。</span>
     </div>
@@ -148,6 +150,20 @@
 </form>
 
 <script>
+function switchVersionProduct(sel) {
+  var old = sel.getAttribute('data-prev') || sel.value;
+  if (!confirm('切换产品会重新加载候选需求；已填写的版本号、基线版本和日期会保留在本机草稿，已勾选的需求会清空。继续？')) {
+    sel.value = old;
+    return;
+  }
+  var form = document.getElementById('newVersionForm');
+  if (form && window.FormDraft) window.FormDraft.saveNow(form);
+  sel.form.submit();
+}
+document.addEventListener('DOMContentLoaded', function(){
+  var sel = document.querySelector('select[name="product"]');
+  if (sel) sel.setAttribute('data-prev', sel.value);
+});
 function prepareEmptyVersion(form) {
   // 明确走空版本：清掉已勾选需求，避免把“已选但忽略”误当成纳入。
   form.querySelectorAll('input[name="order_ids"]').forEach(function (c) { c.checked = false; });

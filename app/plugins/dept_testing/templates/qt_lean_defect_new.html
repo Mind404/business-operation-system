@@ -52,7 +52,7 @@
     </div>
   </div>
   {% endif %}
-  <form class="qt-card defect-new-form" method="post" action="{{ url_for('dept_testing.defect_new') }}">
+  <form class="qt-card defect-new-form" method="post" action="{{ url_for('dept_testing.defect_new') }}" data-draft-form="defect-new{% if ref %}:{{ ref }}{% endif %}">
     {% if ref %}<input type="hidden" name="ref" value="{{ ref }}">{% endif %}
     <div class="form-lead">
       <div>
@@ -72,7 +72,7 @@
         <select class="qt-select" name="campaign_id">
           <option value="0" {{ 'selected' if form.campaign_id|string == '0' }}>不关联测试任务（独立缺陷）</option>
           {% for c in campaigns %}
-          <option value="{{ c.id }}" {{ 'selected' if form.campaign_id|string == c.id|string }}>{{ c.target_version or '未标版本' }} · {{ c.name }}</option>
+          <option value="{{ c.id }}" {{ 'selected' if form.campaign_id|string == c.id|string }}>{{ c.target_version or '未标版本' }} · {{ c.name }}{% if c.created_at %} · {{ c.created_at[:10] }}{% endif %} · #{{ c.id }}</option>
           {% endfor %}
         </select>
         <div class="standalone-note">不关联任务时，缺陷仍会进入缺陷池；后续可随时在缺陷详情里补充关联信息。</div>
@@ -105,7 +105,7 @@
           </select>
         </div>
         <div class="qt-field"><label>发现环境</label><input class="qt-input" name="environment" value="{{ form.environment }}" placeholder="如 内场 / 外场 / 客户现场"></div>
-        <div class="qt-field"><label>处理人</label><input class="qt-input" name="assignee" value="{{ form.assignee }}" placeholder="默认当前登录人"></div>
+        <div class="qt-field"><label>处理人</label><input class="qt-input" name="assignee" value="{{ form.assignee }}" placeholder="默认当前登录人；输入姓名可搜索" list="qt-userlist"><datalist id="qt-userlist">{% for u in users or [] %}<option value="{{ u.username }}">{{ u.display_name or u.username }}{% if u.department %} · {{ u.department }}{% endif %}</option>{% endfor %}</datalist></div>
       </div>
       <div class="qt-form-row three">
         <div class="qt-field"><label>缺陷编号</label><input class="qt-input" name="bug_no" value="{{ form.bug_no }}" placeholder="可留空，系统自动生成"></div>
@@ -124,7 +124,8 @@
     </div>
 
     <div class="form-actions">
-      <button class="qt-btn qt-btn-primary" type="submit">登记缺陷</button>
+      <button class="qt-btn" type="button" data-draft-save title="只保存在本机浏览器，不登记缺陷">保存草稿</button>
+      <button class="qt-btn qt-btn-primary" type="submit">提交登记</button>
       <a class="qt-btn" href="{{ url_for('dept_testing.defects') }}">取消</a>
       <span class="qt-help">登记后会出现在缺陷管理列表，并可按任务、状态和关键词筛选。</span>
     </div>

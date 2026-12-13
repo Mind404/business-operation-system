@@ -1,0 +1,243 @@
+/* 表单草稿（v17.9.7.0）
+ * 目的：长表单可以“保存草稿”后离开，回来继续填；提交仍走原流程。
+ * 约束：不新增后端字段/表，不创建半成品业务记录；草稿只存在当前浏览器本机。
+ */
+(function () {
+    'use strict';
+    var PREFIX = '__bos_form_draft:';
+    var SUBMIT_MARK = '__bos_form_submit:';
+    var MAX_AGE = 30 * 24 * 60 * 60 * 1000;
+    var USER = '';
+    var current = null;
+    var timer = 0;
+
+    function storageGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+    function storageSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 隐私模式静默失败 */ } }
+    function storageDel(k) { try { localStorage.removeItem(k); } catch (e) {} }
+    function sessionGet(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }
+    function sessionDel(k) { try { sessionStorage.removeItem(k); } catch (e) {} }
+
+    function formKey(form) {
+        var raw = form.getAttribute('data-draft-form') || form.id || form.getAttribute('action') || location.pathname;
+        return PREFIX + USER + ':' + raw;
+    }
+    function draftUrlKey(form) { return formKey(form) + ':url'; }
+
+    function fields(form) {
+        return Array.prototype.slice.call(form.elements).filter(function (el) {
+            if (!el.name || el.disabled) return false;
+            if (el.getAttribute('data-draft-ignore') === '1') return false;
+            if (el.type === 'file' || el.type === 'submit' || el.type === 'button' || el.type === 'reset') return false;
+            return true;
+        });
+    }
+
+    function read(form) {
+        var data = {};
+        fields(form).forEach(function (el) {
+            if (el.type === 'checkbox') {
+                if (!data[el.name]) data[el.name] = [];
+                if (el.checked) data[el.name].push(el.value);
+            } else if (el.type === 'radio') {
+                if (el.checked) data[el.name] = el.value;
+            } else if (el.tagName === 'SELECT' && el.multiple) {
+                data[el.name] = Array.prototype.slice.call(el.selectedOptions || []).map(function (o) { return o.value; });
+            } else {
+                data[el.name] = el.value;
+            }
+        });
+        return data;
+    }
+
+    function apply(form, data) {
+        fields(form).forEach(function (el) {
+            if (!Object.prototype.hasOwnProperty.call(data, el.name)) return;
+            var v = data[el.name];
+            if (el.type === 'checkbox') {
+                el.checked = Array.isArray(v) ? v.indexOf(el.value) >= 0 : !!v;
+            } else if (el.type === 'radio') {
+                el.checked = String(el.value) === String(v);
+            } else if (el.tagName === 'SELECT' && el.multiple) {
+                var vals = Array.isArray(v) ? v : [v];
+                Array.prototype.slice.call(el.options).forEach(function (o) { o.selected = vals.indexOf(o.value) >= 0; });
+            } else if (el.tagName === 'SELECT') {
+                var found = false;
+                Array.prototype.slice.call(el.options).forEach(function (o) {
+                    if (String(o.value) === String(v)) { found = true; }
+                });
+                if (found) el.value = v;
+            } else {
+                el.value = v == null ? '' : v;
+            }
+        });
+        // 让全站可搜索下拉等组件同步显示文字；不改变业务值。
+        fields(form).forEach(function (el) {
+            if (el.tagName === 'SELECT') el.dispatchEvent(new Event('change', {bubbles: true}));
+        });
+    }
+
+    function valid(draft) {
+        return draft && draft.v === 1 && draft.data && (Date.now() - (draft.ts || 0) < MAX_AGE);
+    }
+
+    function statusText(ts, extra) {
+        var d = new Date(ts || Date.now());
+        var hh = ('0' + d.getHours()).slice(-2);
+        var mm = ('0' + d.getMinutes()).slice(-2);
+        return (extra || '草稿已自动保存') + ' · ' + (d.getMonth() + 1) + '-' + d.getDate() + ' ' + hh + ':' + mm;
+    }
+
+    function ensureStyle() {
+        if (document.getElementById('formDraftStyle')) return;
+        var s = document.createElement('style');
+        s.id = 'formDraftStyle';
+        s.textContent = [
+            '.form-draft-dock{position:fixed;right:18px;bottom:18px;z-index:2400;display:flex;align-items:center;gap:8px;',
+            'padding:8px 10px;background:rgba(15,23,42,.94);color:#e2e8f0;border-radius:10px;box-shadow:0 8px 24px rgba(15,23,42,.24);',
+            'font:12px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;max-width:calc(100vw - 36px)}',
+            '.form-draft-dock .fd-status{white-space:nowrap;color:#93c5fd}',
+            '.form-draft-dock button{border:1px solid rgba(255,255,255,.18);background:transparent;color:#e2e8f0;border-radius:6px;padding:5px 9px;font-size:12px;cursor:pointer}',
+            '.form-draft-dock button:hover{background:rgba(255,255,255,.1)}',
+            '.form-draft-dock button.primary{background:#2563eb;border-color:#2563eb;color:#fff}',
+            '.form-draft-banner{margin:0 0 12px;padding:9px 12px;border:1px solid #bfdbfe;background:#eff6ff;color:#1e40af;border-radius:8px;font-size:12.5px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}',
+            '.form-draft-banner b{font-weight:600}.form-draft-banner button{border:1px solid #93c5fd;background:#fff;color:#1d4ed8;border-radius:5px;padding:3px 8px;font-size:12px;cursor:pointer}',
+            '@media(max-width:640px){.form-draft-dock{left:10px;right:10px;bottom:10px;justify-content:space-between}.form-draft-dock .fd-status{overflow:hidden;text-overflow:ellipsis}}'
+        ].join('');
+        document.head.appendChild(s);
+    }
+
+    function makeDock(form) {
+        var dock = document.createElement('div');
+        dock.className = 'form-draft-dock';
+        dock.innerHTML = '<span class="fd-status">草稿自动保存在本机浏览器</span>' +
+            '<button type="button" data-fd-save class="primary">保存草稿</button>' +
+            '<button type="button" data-fd-discard>丢弃</button>';
+        dock.querySelector('[data-fd-save]').addEventListener('click', function () {
+            save(form, '草稿已保存');
+            flash(dock, '已保存');
+        });
+        dock.querySelector('[data-fd-discard]').addEventListener('click', function () {
+            if (!confirm('确定丢弃当前表单的本机草稿？已提交到系统的内容不受影响。')) return;
+            discard(form);
+            status(dock, '草稿已丢弃');
+        });
+        document.body.appendChild(dock);
+        return dock;
+    }
+
+    function status(dock, msg) {
+        if (!dock) return;
+        var el = dock.querySelector('.fd-status');
+        if (el) el.textContent = msg;
+    }
+    function flash(dock, msg) {
+        status(dock, msg);
+        clearTimeout(dock.__fdTimer);
+        dock.__fdTimer = setTimeout(function () { status(dock, '草稿自动保存在本机浏览器'); }, 3200);
+    }
+
+    function save(form, label) {
+        if (!form) return;
+        var draft = {v: 1, ts: Date.now(), data: read(form), url: location.href, title: document.title};
+        storageSet(formKey(form), JSON.stringify(draft));
+        storageSet(draftUrlKey(form), location.href);
+        if (current && current.form === form) status(current.dock, statusText(draft.ts, label || '草稿已自动保存'));
+        return draft;
+    }
+
+    function discard(form) {
+        storageDel(formKey(form));
+        storageDel(draftUrlKey(form));
+    }
+
+    function addBanner(form, draft, submitted) {
+        var banner = document.createElement('div');
+        banner.className = 'form-draft-banner';
+        var when = statusText(draft.ts, '').replace('草稿已自动保存 · ', '');
+        banner.innerHTML = '<span>' + (submitted ? '这是上次已提交的草稿' : '已恢复草稿') + '（' + when + '）。' +
+            '附件不会保存，需要重新选择。</span><button type="button" data-fd-clear>丢弃草稿</button>';
+        banner.querySelector('[data-fd-clear]').addEventListener('click', function () {
+            if (!confirm('确定丢弃这份草稿？')) return;
+            discard(form);
+            banner.remove();
+        });
+        form.parentNode.insertBefore(banner, form);
+    }
+
+    function initForm(form) {
+        if (!form || form.dataset.draftReady === '1') return;
+        form.dataset.draftReady = '1';
+        ensureStyle();
+        var key = formKey(form);
+        var raw = storageGet(key);
+        var draft = null;
+        try { draft = raw ? JSON.parse(raw) : null; } catch (e) { draft = null; }
+        var submitted = !!(draft && draft.submitted);
+        if (valid(draft)) {
+            // 自动恢复：新表单通常没有服务端回填；若是编辑页请勿加 data-draft-form。
+            apply(form, draft.data);
+            addBanner(form, draft, submitted);
+            form.dispatchEvent(new CustomEvent('formdraft:restored', {bubbles: true}));
+        } else if (raw) {
+            storageDel(key);
+        }
+        var dock = makeDock(form);
+        current = {form: form, dock: dock};
+        form.querySelectorAll('[data-draft-save]').forEach(function (btn) {
+            btn.addEventListener('click', function (e) {
+                e.preventDefault();
+                save(form, '草稿已保存');
+                flash(dock, '草稿已保存');
+            });
+        });
+        function onChange() {
+            clearTimeout(timer);
+            timer = setTimeout(function () { save(form); }, 900);
+        }
+        form.addEventListener('input', onChange);
+        form.addEventListener('change', onChange);
+        form.addEventListener('submit', function () {
+            // 提交后如果成功跳到别的页面，由页面启动逻辑清掉草稿；失败留在本页则保留。
+            var d = read(form);
+            var prev = null;
+            try { prev = JSON.parse(storageGet(key) || 'null'); } catch (e) {}
+            var draft = {v: 1, ts: Date.now(), data: d, url: location.href, title: document.title, submitted: true};
+            if (prev && prev.data) {
+                // 保留未提交前的时间，便于提示“上次编辑时间”
+                draft.firstTs = prev.firstTs || prev.ts || draft.ts;
+            }
+            storageSet(key, JSON.stringify(draft));
+            try { sessionStorage.setItem(SUBMIT_MARK, key + '|' + location.pathname); } catch (e) {}
+        });
+        window.addEventListener('pagehide', function () { save(form); });
+    }
+
+    function clearSubmittedIfNavigated() {
+        var mark = sessionGet(SUBMIT_MARK);
+        if (!mark) return;
+        var parts = mark.split('|');
+        var key = parts[0];
+        var path = parts.slice(1).join('|');
+        if (path && path !== location.pathname) {
+            storageDel(key);
+            storageDel(key + ':url');
+            sessionDel(SUBMIT_MARK);
+        }
+    }
+
+    function boot() {
+        USER = document.body.getAttribute('data-draft-user') || (document.querySelector('.user-name') || {}).textContent || 'anon';
+        USER = String(USER).trim().slice(0, 80) || 'anon';
+        clearSubmittedIfNavigated();
+        document.querySelectorAll('form[data-draft-form]').forEach(initForm);
+    }
+
+    window.FormDraft = {
+        saveNow: function (form) { return save(form, '草稿已保存'); },
+        discard: discard,
+        key: formKey
+    };
+
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+    else boot();
+})();

@@ -634,7 +634,7 @@ def _force_static_mime(resp):
 
 def _role_nav_rank():
     """按部门给出“我的工作”默认聚焦顺序；不改权限，只改导航顺序。
-    参考类插件（部门测试经典版）统一沉底，避免每个角色首屏都看到“参考”入口。
+    参考类插件统一沉底，避免每个角色首屏都看到“参考”入口。
     """
     dept = (session.get('department') or '').strip()
     orders = {

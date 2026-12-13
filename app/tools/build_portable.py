@@ -151,6 +151,32 @@ def remove_plugins(app_dir, plugin_ids):
 
 
 def readme(version, demo, excluded=()):
+    if version == '17.9.7.0':
+        return '\n'.join([
+            '业务高效运转系统 v%s' % version,
+            '=' * 56,
+            '',
+            '【启动】双击 启动系统.bat，浏览器访问 http://127.0.0.1:5000',
+            '【停止】双击 停止系统.bat',
+            '【默认账号】admin / admin123（首次登录后请改密）',
+            '',
+            '【本版变化 v%s】' % version,
+            '',
+            '1. 移除部门测试经典版插件，不再出现经典版入口、独立库和附件目录。',
+            '2. 需求登记、新建版本、新建 WBS 项目、新建测试任务、登记缺陷、WBS 新建任务支持“保存草稿 / 提交”。',
+            '3. 草稿只保存在本机浏览器，不创建半成品记录；提交成功后自动清理，附件需重新选择。',
+            '4. 新建版本切换产品不再清空已填版本号、基线版本和日期；已勾选需求按新产品重新加载。',
+            '5. 需求详情待评审时，优先级只在评审区修改，不再出现两个可编辑下拉。',
+            '6. WBS 项目负责人不再重复出现在参与人；任务协作人改为可搜索多人选择。',
+            '7. 缺陷关联任务选项补充日期和任务 ID，重名任务可区分；缺陷处理人提供人员建议。',
+            '8. 不新增字段、不改表结构、不改现有流程。',
+            '',
+            '【数据】%s' % ('含脱敏演示数据，可直接登录体验。' if demo else
+                              '首次启动自动创建空库，不携带任何演示账号或业务数据。'),
+            '【备份】定期复制 app 下的 business.db 与 data 目录。',
+            '【升级提醒】从 v17.8 及更早版本升级，首次启动会自动迁移用例库，请先备份 app/data/dept_testing.db。',
+            '',
+        ])
     if version == '17.9.6.2':
         return '\n'.join([
             '业务高效运转系统 v%s' % version,
@@ -331,8 +357,13 @@ def main():
     else:
         zip_name = name + '-Windows便携版.zip'
 
+    content = readme(args.version, demo, excluded)
     with open(os.path.join(root, '0-先看这个.txt'), 'w', encoding='utf-8-sig') as f:
-        f.write(readme(args.version, demo, excluded))
+        f.write(content)
+    # 根目录 README 与使用说明始终跟当前版本一致，避免沿用上一版说明。
+    shutil.copyfile(os.path.join(args.app, 'README.md'), os.path.join(root, 'README.md'))
+    with open(os.path.join(root, '使用说明.txt'), 'w', encoding='utf-8-sig') as f:
+        f.write(content)
 
     zip_path = os.path.join(os.path.abspath(args.out), zip_name)
     if os.path.exists(zip_path):
