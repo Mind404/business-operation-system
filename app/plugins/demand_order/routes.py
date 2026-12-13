@@ -278,12 +278,21 @@ def _today():
     return date.today().strftime('%Y-%m-%d')
 
 
+_SCHEMA_MIGRATED = False
+
+
 def _ensure_tables():
+    # 建表/补列是进程级一次性工作。版本规划页会按版本逐个取快照，旧逻辑
+    # 每次快照都跑一遍 PRAGMA/ALTER，8,000 条需求、27 个版本时白白多花 1.6 秒。
+    global _SCHEMA_MIGRATED
+    if _SCHEMA_MIGRATED:
+        return
     for logical, ddl in DDL:
         if logical in _T:
             continue
         _T[logical] = create_plugin_table(PID, logical, ddl)
     _migrate_columns()
+    _SCHEMA_MIGRATED = True
 
 
 # v16.0.6.0 新增列：老库（v16.0.3~16.0.5 建的库）不会自动长列，这里幂等补齐
@@ -983,6 +992,67 @@ def _todo_action_for(row):
     if cache is not None:
         cache[cache_key] = action
     return action
+
+
+
+def _todo_sql_condition():
+    """把「待我处理」口径下推成 SQL 条件，避免每次列表都把全部未关闭需求读一遍。
+
+    与 _todo_action_for 对齐：待评审看确认人/负责人；待方案看方案负责人/参与人；
+    待测试方案看测试方案确认人/参与人；待验收确认看提出人/确认人/负责人；
+    「验收通过但无版本」看负责人。人员参与清单用逗号边界匹配，避免子串误伤。
+    """
+    aliases = [x for x in {_me(), _my_name(), _display_name(_me())} if x]
+    if not aliases:
+        return '1=0', []
+    marks = ','.join('?' * len(aliases))
+    args = []
+
+    def person_in(*cols):
+        parts = ['%s IN (%s)' % (col, marks) for col in cols]
+        args.extend(list(aliases) * len(cols))
+        return '(' + ' OR '.join(parts) + ')'
+
+    def person_expr(expr):
+        args.extend(list(aliases))
+        return '(%s IN (%s))' % (expr, marks)
+
+    def participants_in(col):
+        expr = ("','||replace(replace(replace(COALESCE(%s,''),'，',','),'、',','),'；',',')||','" % col)
+        parts = []
+        for name in aliases:
+            parts.append("instr(%s, ?) > 0" % expr)
+            args.append(',' + name + ',')
+        return '(' + ' OR '.join(parts) + ')'
+
+    # 待评审的“业务责任人”与原逻辑一致：确认人有值就只认确认人，只有确认人为空
+    # 才回退到负责人；不能简单 OR（负责人/确认人同时有值时会把负责人误算进来）。
+    review_assignee = "CASE WHEN trim(COALESCE(confirmer,''))='' THEN owner ELSE confirmer END"
+    if _is_admin():
+        # 管理员在待评审阶段保留代评审权限；其余阶段只有被明确指定为责任人才进待办。
+        conds = [
+            "(status='待评审' AND %s)" % person_expr(review_assignee),
+            "(status='待方案' AND (%s OR %s))" % (
+                person_in('scheme_owner'), participants_in('scheme_participants')),
+            "(status='待测试方案' AND (%s OR %s))" % (
+                person_in('test_plan_owner'), participants_in('test_plan_participants')),
+            "(status='待验收确认' AND %s)" % person_in('proposer', 'confirmer', 'owner'),
+            "(status='验收通过' AND COALESCE(version_no,'')='' AND %s)"
+            % person_in('proposer', 'confirmer', 'owner'),
+        ]
+    else:
+        # 普通用户待评审：确认人（或回退的负责人）必须是本人，且提出人不能自审。
+        conds = [
+            "(status='待评审' AND %s AND NOT %s)"
+            % (person_expr(review_assignee), person_in('proposer')),
+            "(status='待方案' AND (%s OR %s))" % (
+                person_in('scheme_owner'), participants_in('scheme_participants')),
+            "(status='待测试方案' AND (%s OR %s))" % (
+                person_in('test_plan_owner'), participants_in('test_plan_participants')),
+            "(status='待验收确认' AND %s)" % person_in('proposer', 'confirmer', 'owner'),
+            "(status='验收通过' AND COALESCE(version_no,'')='' AND %s)" % person_in('owner'),
+        ]
+    return '(' + ' OR '.join(conds) + ')', args
 
 
 def _tl(order_id, action, detail='', operator=None, db=None):
@@ -1875,7 +1945,7 @@ def _test_manager_expr(con):
         return "'' AS test_manager"
 
 
-def _workflow_maps():
+def _workflow_maps(demand_nos=None, order_ids=None):
     """一次取齐 WBS 和部门测试的进展，供列表状态视图和“当前卡点”使用。
 
     两个插件的数据都只读，不改对方库；查不到时返回空表，列表仍然可用。
@@ -1884,9 +1954,17 @@ def _workflow_maps():
     con = None
     try:
         con = _main_db()
-        rows = con.execute(
-            "SELECT TRIM(COALESCE(demand_no,'')) AS demand_no, status, owner "
-            "FROM wbs_tasks WHERE COALESCE(demand_no,'')<>''").fetchall()
+        wsql = ("SELECT TRIM(COALESCE(demand_no,'')) AS demand_no, status, owner "
+                "FROM wbs_tasks WHERE COALESCE(demand_no,'')<>''")
+        wargs = []
+        if demand_nos is not None:
+            demand_nos = [x for x in demand_nos if x]
+            if not demand_nos:
+                wsql = ''
+            else:
+                wsql += ' AND demand_no IN (%s)' % ','.join('?' * len(demand_nos))
+                wargs = list(demand_nos)
+        rows = con.execute(wsql, tuple(wargs)).fetchall() if wsql else []
         for r in rows:
             no = (r['demand_no'] or '').strip()
             if not no:
@@ -1918,13 +1996,22 @@ def _workflow_maps():
         con = get_plugin_db('dept_testing')
         if con is not None:
             tm_expr = _test_manager_expr(con)
-            rows = con.execute(
-                "SELECT i.order_id, i.result, i.note, i.tested_by, i.tested_at, "
-                "b.id AS batch_id, b.batch_no, b.status AS batch_status, "
-                "b.conclusion AS batch_conclusion, b.created_by, b.completed_by, "
-                "%s, i.id AS item_id "
-                "FROM dt_items i JOIN dt_batches b ON b.id=i.batch_id "
-                "WHERE COALESCE(i.order_id,0)>0 ORDER BY i.id DESC" % tm_expr).fetchall()
+            tsql = ("SELECT i.order_id, i.result, i.note, i.tested_by, i.tested_at, "
+                    "b.id AS batch_id, b.batch_no, b.status AS batch_status, "
+                    "b.conclusion AS batch_conclusion, b.created_by, b.completed_by, "
+                    "%s, i.id AS item_id "
+                    "FROM dt_items i JOIN dt_batches b ON b.id=i.batch_id "
+                    "WHERE COALESCE(i.order_id,0)>0" % tm_expr)
+            targs = []
+            if order_ids is not None:
+                order_ids = [int(x) for x in order_ids if int(x)]
+                if not order_ids:
+                    tsql = ''
+                else:
+                    tsql += ' AND i.order_id IN (%s)' % ','.join('?' * len(order_ids))
+                    targs = list(order_ids)
+            tsql += ' ORDER BY i.id DESC' if tsql else ''
+            rows = con.execute(tsql, tuple(targs)).fetchall() if tsql else []
             for r in rows:
                 oid = int(r['order_id'] or 0)
                 if oid and oid not in test_map:
@@ -2133,13 +2220,8 @@ def index():
     def queue_clause(key):
         """五个队列互斥口径；待我处理按当前用户能做的动作判断。"""
         if key == 'todo':
-            # 与工作台待办共用 _todo_action_for，避免列表/工作台/接口三套接收人口径。
-            todo_rows = db.execute('SELECT * FROM %s WHERE status NOT IN (?, ?)' % _t(L_ORDERS),
-                                   (STATUS_CLOSED, '已发布')).fetchall()
-            todo_ids = [r['id'] for r in todo_rows if _todo_action_for(r)]
-            if not todo_ids:
-                return '1=0', []
-            return ('id IN (%s)' % ','.join('?' * len(todo_ids))), todo_ids
+            # 与 _todo_action_for 同一口径，但下推成 SQL，避免全表读入后再逐行判断。
+            return _todo_sql_condition()
         if key == 'submitted':
             if not me_aliases:
                 return '1=0', []
@@ -2170,59 +2252,114 @@ def index():
     if qc:
         where.append(qc)
         args.extend(qa)
-    sql = 'SELECT * FROM %s' % _t(L_ORDERS)
-    if where:
-        sql += ' WHERE ' + ' AND '.join(where)
     order_sql = (" ORDER BY CASE status WHEN '%s' THEN 1 ELSE 0 END,"
                  " CASE priority WHEN '紧急' THEN 0 WHEN '高' THEN 1 WHEN '中' THEN 2"
                  " WHEN '低' THEN 3 ELSE 4 END,"
                  " CASE WHEN COALESCE(expected_date,'')='' THEN 1 ELSE 0 END,"
                  ' expected_date ASC, id DESC' % STATUS_CLOSED)
-    scope_rows = db.execute(sql + order_sql, tuple(args)).fetchall()
-
-    # 状态视图在“当前队列 + 关键词/产品/优先级/版本/负责人”范围内统计；
-    # 这样点「待我处理」再选「正在评审」，看到的就是我真正能处理的评审单。
-    maps = _workflow_maps()
-    scoped = []
-    wf_counts = {v['key']: 0 for v in WORKFLOW_VIEWS}
-    for raw in scope_rows:
-        r = dict(raw)
-        node = _workflow_node(r, maps)
-        r['node_key'] = node['key']
-        r['node_label'] = node['label']
-        r['node_owner'] = node['owner']
-        r['node_role'] = node['role']
-        r['node_action'] = node['action']
-        scoped.append(r)
-        if node['key'] in wf_counts:
-            wf_counts[node['key']] += 1
-    wf_counts['all'] = len(scoped)
-    if wf and wf != 'all':
-        scoped = [r for r in scoped if r['node_key'] == wf]
-
-    # 规划视角与版本规划需求池共用同一套映射；plan_meta 也挂在业务阶段视图上，
-    # 让每行业务状态旁都能看到一个只读的规划归属标签。
-    vstatus = _version_status_lookup()
-    plan_counts = {s: 0 for s in PLAN_BUCKETS}
-    plan_history_rows, plan_excluded_rows = [], []
-    for r in scoped:
-        r.update(_plan_meta(r, vstatus))
-        if r['plan_excluded']:
-            plan_excluded_rows.append(r)
-        elif r['plan_history']:
-            plan_history_rows.append(r)
-        elif r['plan_bucket'] in plan_counts:
-            plan_counts[r['plan_bucket']] += 1
 
     if view == 'plan':
+        # 规划视角需要按规划桶统计全部候选，保留原全量映射；它比业务阶段列表更重，
+        # 但使用频率低，且不阻塞默认列表。
+        sql = 'SELECT * FROM %s' % _t(L_ORDERS)
+        if where:
+            sql += ' WHERE ' + ' AND '.join(where)
+        scope_rows = db.execute(sql + order_sql, tuple(args)).fetchall()
+        maps = _workflow_maps()
+        scoped = []
+        wf_counts = {v['key']: 0 for v in WORKFLOW_VIEWS}
+        for raw in scope_rows:
+            r = dict(raw)
+            node = _workflow_node(r, maps)
+            r['node_key'] = node['key']
+            r['node_label'] = node['label']
+            r['node_owner'] = node['owner']
+            r['node_role'] = node['role']
+            r['node_action'] = node['action']
+            scoped.append(r)
+            if node['key'] in wf_counts:
+                wf_counts[node['key']] += 1
+        wf_counts['all'] = len(scoped)
+        if wf and wf != 'all':
+            scoped = [r for r in scoped if r['node_key'] == wf]
+
+        vstatus = _version_status_lookup()
+        plan_counts = {s: 0 for s in PLAN_BUCKETS}
+        plan_history_rows, plan_excluded_rows = [], []
+        for r in scoped:
+            r.update(_plan_meta(r, vstatus))
+            if r['plan_excluded']:
+                plan_excluded_rows.append(r)
+            elif r['plan_history']:
+                plan_history_rows.append(r)
+            elif r['plan_bucket'] in plan_counts:
+                plan_counts[r['plan_bucket']] += 1
+
         if plan_filter == PLAN_EXCLUDED:
             scoped = plan_excluded_rows
         else:
             scoped = [r for r in scoped if not r['plan_history'] and not r['plan_excluded']]
             if plan_filter:
                 scoped = [r for r in scoped if r['plan_bucket'] == plan_filter]
-    filtered_total = len(scoped)
-    rows = scoped[(page - 1) * size: page * size]
+        filtered_total = len(scoped)
+        rows = scoped[(page - 1) * size: page * size]
+    else:
+        # 业务阶段列表：只拉“计算节点/计数”需要的列，先算状态视图数量；
+        # 当前页再回表取完整字段。这样 8k 数据也不用把全部列和全部 plan_meta 读进内存。
+        light_sql = (
+            'SELECT id, no, status, close_source, review_result, proposer, confirmer, owner, '
+            'dev_owner, scheme_owner, test_plan_owner, reviewed_by, accept_by, product_code, version_product, '
+            'scheme_participants, test_plan_participants FROM %s' % _t(L_ORDERS))
+        if where:
+            light_sql += ' WHERE ' + ' AND '.join(where)
+        light_rows = db.execute(light_sql + order_sql, tuple(args)).fetchall()
+        # 只有“交付中”节点需要 WBS/部门测试进展；按这些需求的编号和 id 定向取，
+        # 不再把全量 WBS 任务和全量测试项读进来。
+        dev_rows = [dict(r) for r in light_rows if (r['status'] or '').strip() == '交付中']
+        dev_nos = sorted({(r['no'] or '').strip() for r in dev_rows if (r['no'] or '').strip()})
+        dev_ids = sorted({int(r['id']) for r in dev_rows if r['id']})
+        maps = _workflow_maps(demand_nos=dev_nos if dev_ids else [], order_ids=dev_ids if dev_ids else [])
+
+        scoped_light = []
+        wf_counts = {v['key']: 0 for v in WORKFLOW_VIEWS}
+        for raw in light_rows:
+            r = dict(raw)
+            node = _workflow_node(r, maps)
+            r['_node_key'] = node['key']
+            scoped_light.append(r)
+            if node['key'] in wf_counts:
+                wf_counts[node['key']] += 1
+        wf_counts['all'] = len(scoped_light)
+
+        if wf and wf != 'all':
+            matching_ids = [r['id'] for r in scoped_light if r['_node_key'] == wf]
+        else:
+            matching_ids = None
+        filtered_total = len(matching_ids) if matching_ids is not None else len(scoped_light)
+
+        full_sql = 'SELECT * FROM %s' % _t(L_ORDERS)
+        if where:
+            full_sql += ' WHERE ' + ' AND '.join(where)
+        if matching_ids is not None:
+            page_ids = matching_ids[(page - 1) * size: page * size]
+            if page_ids:
+                by_id = {int(r['id']): dict(r) for r in db.execute(
+                    'SELECT * FROM %s WHERE id IN (%s)' % (_t(L_ORDERS), ','.join('?' * len(page_ids))),
+                    tuple(page_ids)).fetchall()}
+                rows = [by_id[i] for i in page_ids if i in by_id]
+            else:
+                rows = []
+        else:
+            rows = db.execute(full_sql + order_sql + ' LIMIT ? OFFSET ?',
+                              tuple(args + [size, (page - 1) * size])).fetchall()
+
+        # 规划标签只给当前页 15 行算，不再为全量候选算一遍。
+        vstatus = _version_status_lookup() if rows else {}
+        rows = [dict(r) for r in rows]
+        for r in rows:
+            r.update(_plan_meta(r, vstatus))
+        plan_counts = {s: 0 for s in PLAN_BUCKETS}
+        plan_history_rows, plan_excluded_rows = [], []
 
     today = date.today()
     result = []
@@ -4934,8 +5071,9 @@ def my_todos(db, username):
         from plugin_system import get_plugin_db
         _db = get_plugin_db(PID) or db
         _ensure_tables()
-        rows = _db.execute('SELECT * FROM %s WHERE status NOT IN (?, ?) ORDER BY id DESC'
-                           % _t(L_ORDERS), (STATUS_CLOSED, '已发布')).fetchall()
+        cond, cond_args = _todo_sql_condition()
+        rows = _db.execute('SELECT * FROM %s WHERE status NOT IN (?, ?) AND %s ORDER BY id DESC'
+                           % (_t(L_ORDERS), cond), (STATUS_CLOSED, '已发布') + tuple(cond_args)).fetchall()
     except Exception:
         return []
     todos = []

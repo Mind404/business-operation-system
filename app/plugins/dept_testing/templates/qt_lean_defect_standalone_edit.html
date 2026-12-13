@@ -42,7 +42,7 @@
       {% else %}
       <a class="qt-btn qt-btn-primary" href="{{ url_for('demand_order.new', bug=defect.bug_no or ('BUG-%04d' % defect.id)) }}" title="新建一条需求并关联此缺陷；缺陷仍保留在部门测试">转需求</a>
       {% endif %}
-      <a class="qt-btn" href="{{ url_for('dept_testing.defects', highlight=defect.id) }}">← 返回缺陷管理</a>
+      <a class="qt-btn" href="{{ return_url }}">← 返回缺陷管理</a>
     </div>
   </div>
   {% if linked_demands %}
@@ -57,6 +57,7 @@
   </div>
   {% endif %}
   <form class="qt-card defect-edit-form" method="post" action="{{ url_for('dept_testing.defect_standalone_edit', bid=defect.id) }}">
+    <input type="hidden" name="return_to" value="{{ return_to }}">
     <div class="form-lead">
       <div>
         <h3>缺陷信息</h3>
@@ -123,7 +124,7 @@
 
     <div class="form-actions">
       <button class="qt-btn qt-btn-primary" type="submit">保存缺陷</button>
-      <a class="qt-btn" href="{{ url_for('dept_testing.defects', highlight=defect.id) }}">取消</a>
+      <a class="qt-btn" href="{{ return_url }}">取消</a>
       <span class="qt-help">保存后会回到缺陷管理列表；关闭后可在列表重新打开。</span>
     </div>
   </form>

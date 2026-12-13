@@ -24,7 +24,7 @@
       {% if not linked_demands %}
       <a class="qt-btn qt-btn-primary" href="{{ url_for('demand_order.new', bug=defect.bug_no or ('BUG-%04d' % defect.id)) }}" title="新建一条需求并关联此缺陷；缺陷仍保留在部门测试">{% if test_demand %}转修复需求{% else %}转需求{% endif %}</a>
       {% endif %}
-      <a class="qt-btn" href="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='defects', rid=defect.round_id or None) }}">← 返回缺陷页</a>
+      <a class="qt-btn" href="{{ return_url }}">← 返回缺陷页</a>
     </div>
   </div>
   {% if test_demand and not linked_demands %}
@@ -41,6 +41,7 @@
   <div class="qt-card">
     <div class="qt-card-hd"><h3>缺陷信息</h3><span class="qt-sub">改完保存后，任务内列表和报告会同步更新</span></div>
     <form method="post" action="{{ url_for('dept_testing.task_defect_edit', cid=camp.id, bid=defect.id) }}" class="qt-def-edit">
+      <input type="hidden" name="return_to" value="{{ return_to }}">
       <div class="qt-field full"><label>缺陷描述 *</label><input class="qt-input" name="description" value="{{ defect.description or '' }}" required></div>
       <div class="three">
         <div class="qt-field"><label>严重程度</label><select class="qt-input" name="severity">{% for x in defect_severity %}<option {{ 'selected' if (defect.severity or '一般') == x }}>{{ x }}</option>{% endfor %}</select></div>
@@ -60,7 +61,7 @@
       <div class="qt-field"><label>期望结果</label><textarea class="qt-input" name="expected_result" rows="3">{{ defect.expected_result or '' }}</textarea></div>
       <div class="qt-field"><label>实际结果</label><textarea class="qt-input" name="actual_result" rows="3">{{ defect.actual_result or '' }}</textarea></div>
       <div class="qt-field full"><label>解决方案 / 备注</label><textarea class="qt-input" name="resolution" rows="3">{{ defect.resolution or '' }}</textarea></div>
-      <div class="qt-field full"><button class="qt-btn qt-btn-primary">保存缺陷</button> <a class="qt-btn" href="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='defects', rid=defect.round_id or None) }}">取消</a></div>
+      <div class="qt-field full"><button class="qt-btn qt-btn-primary">保存缺陷</button> <a class="qt-btn" href="{{ return_url }}">取消</a></div>
     </form>
   </div>
 </div>

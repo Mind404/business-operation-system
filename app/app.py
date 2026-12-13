@@ -3963,8 +3963,12 @@ if __name__ == '__main__':
         app.run(host=host, port=port, debug=True)
     else:
         from waitress import serve
-        # v12.2.0 扩容：支持 50-80 人规模（线程16/连接上限100，单机内网足够）
-        print(f'  waitress生产服务器启动中... 线程数: 16')
+        from config import WAITRESS_THREADS, WAITRESS_CONNECTION_LIMIT
+        # v17.9.6.0：并发参数放回 config.py，默认 32 线程/200 连接；
+        # 列表已分页，线程不再用来掩盖全量读取。
+        workers = max(8, int(WAITRESS_THREADS or 16))
+        conn_limit = max(50, int(WAITRESS_CONNECTION_LIMIT or 100))
+        print(f'  waitress生产服务器启动中... 线程数: {workers}，连接上限: {conn_limit}')
         print('  按 Ctrl+C 停止服务')
         print('='*60)
-        serve(app, host=host, port=port, threads=16, connection_limit=100)
+        serve(app, host=host, port=port, threads=workers, connection_limit=conn_limit)

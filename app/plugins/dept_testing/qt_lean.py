@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 from datetime import datetime
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from flask import flash, redirect, render_template, request, send_file, url_for
 
@@ -30,6 +31,22 @@ SWCODE_RE = re.compile(r'^[A-Za-z0-9._/\- ]{1,64}$')
 
 def _now():
     return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+
+
+def _defect_return_url(default_url, bid):
+    """返回缺陷列表时保留筛选/页码，并高亮刚编辑的缺陷。
+
+    只接受本站部门测试内的相对路径，避免开放重定向；无 return_to 时回退默认页。
+    """
+    raw = (request.values.get('return_to') or '').strip()
+    if raw:
+        parts = urlsplit(raw)
+        if not parts.scheme and not parts.netloc and parts.path.startswith('/dept_testing/'):
+            default_url = raw
+    parts = urlsplit(default_url)
+    query = dict(parse_qsl(parts.query, keep_blank_values=True))
+    query['highlight'] = str(bid)
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
 
 
 def _same(a, b):
@@ -1148,6 +1165,50 @@ def _demand_index():
     return by_id, by_no, by_bug
 
 
+
+def _demand_lookup(demand_ids=None, demand_nos=None, bug_nos=None):
+    """只按当前页缺陷需要的 id/编号/缺陷号取需求，避免每页都扫需求全表。"""
+    by_id, by_no, by_bug = {}, {}, {}
+    demand_ids = [int(x) for x in (demand_ids or []) if int(x)]
+    demand_nos = [str(x).strip() for x in (demand_nos or []) if str(x).strip()]
+    bug_nos = [str(x).strip() for x in (bug_nos or []) if str(x).strip().startswith('BUG-')]
+    if not (demand_ids or demand_nos or bug_nos):
+        return by_id, by_no, by_bug
+    con = _demand_con()
+    if con is None:
+        return by_id, by_no, by_bug
+    try:
+        conds, args = [], []
+        if demand_ids:
+            conds.append('id IN (%s)' % ','.join('?' * len(demand_ids)))
+            args.extend(demand_ids)
+        if demand_nos:
+            conds.append('no IN (%s)' % ','.join('?' * len(demand_nos)))
+            args.extend(demand_nos)
+        for bug_no in bug_nos:
+            conds.append('source_ref LIKE ?')
+            args.append('%%%s%%' % bug_no)
+        rows = con.execute(
+            'SELECT id, no, title, status, source_ref FROM demand_order_orders WHERE '
+            + ' OR '.join(conds), tuple(args)).fetchall()
+    except Exception:
+        return by_id, by_no, by_bug
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
+    for row in rows:
+        item = {'id': row['id'], 'no': row['no'], 'title': row['title'], 'status': row['status']}
+        by_id[row['id']] = item
+        if row['no']:
+            by_no[row['no']] = item
+        refs = [x.strip() for x in (row['source_ref'] or '').replace('，', ',').split(',') if x.strip()]
+        for token in refs:
+            if token in bug_nos:
+                by_bug.setdefault(token, []).append(item)
+    return by_id, by_no, by_bug
+
 def _linked_demands_map():
     """兼容旧调用：只返回按缺陷编号建立的显式互链。"""
     return _demand_index()[2]
@@ -1160,6 +1221,9 @@ def defects():
     campaign = (request.args.get('campaign') or '').strip()
     ref = (request.args.get('ref') or '').strip()
     ref_order = _demand_order(ref)
+    page = max(1, request.args.get('page', type=int) or 1)
+    size = 50
+
     sql = ('SELECT d.*, c.name AS campaign_name, c.target_version, rd.name AS round_name, '
            'rd.version_no AS round_version, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code, r.title AS req_title, '
            'r.demand_id AS demand_id, r.demand_no AS demand_no, '
@@ -1171,24 +1235,40 @@ def defects():
            'LEFT JOIN %s e ON e.id=d.exec_id WHERE 1=1'
            % (D.t('qt_defects'), D.t('qt_campaigns'), D.t('qt_rounds'), D.t('qt_requirements'),
               D.t('qt_cases'), D.t('qt_executions')))
+    count_sql = ('SELECT COUNT(*) c FROM %s d LEFT JOIN %s r ON r.id=d.requirement_id '
+                 'LEFT JOIN %s cs ON cs.id=d.case_id WHERE 1=1'
+                 % (D.t('qt_defects'), D.t('qt_requirements'), D.t('qt_cases')))
     args = []
     if campaign:
         sql += ' AND d.campaign_id=?'
+        count_sql += ' AND d.campaign_id=?'
         args.append(campaign)
     if status:
         sql += ' AND d.status=?'
+        count_sql += ' AND d.status=?'
         args.append(status)
     if keyword:
-        sql += (' AND (d.description LIKE ? OR d.bug_no LIKE ? OR r.code LIKE ? OR r.demand_no LIKE ? '
+        cond = (' AND (d.description LIKE ? OR d.bug_no LIKE ? OR r.code LIKE ? OR r.demand_no LIKE ? '
                 'OR cs.code LIKE ?)')
+        sql += cond
+        count_sql += cond
         args += ['%%%s%%' % keyword] * 5
-    rows = D.q(sql + ' ORDER BY CASE d.status WHEN "已关闭" THEN 2 WHEN "已解决" THEN 2 ELSE 0 END, d.id DESC LIMIT 300',
-               tuple(args))
+
+    total = D.q(count_sql, tuple(args))[0]['c'] if args else D.q(count_sql)[0]['c']
+    pages = max(1, (total + size - 1) // size)
+    page = min(page, pages)
+    rows = D.q(sql + ' ORDER BY CASE d.status WHEN "已关闭" THEN 2 WHEN "已解决" THEN 2 ELSE 0 END, '
+               'd.id DESC LIMIT ? OFFSET ?', tuple(args + [size, (page - 1) * size]))
+
     # 任务筛选和状态快捷更新都跟任务负责人权限走，避免普通用户跨任务改别人缺陷。
     can_edit_cache = {}
-    demand_by_id, demand_by_no, demand_map = _demand_index()
     for r in rows:
         r['display_no'] = r.get('bug_no') or D.defect_no(r)
+    bug_nos = [r['display_no'] for r in rows if (r.get('display_no') or '').startswith('BUG-')]
+    demand_ids = [int(r.get('demand_id') or 0) for r in rows if int(r.get('demand_id') or 0)]
+    demand_nos = [(r.get('demand_no') or '').strip() for r in rows if (r.get('demand_no') or '').strip()]
+    demand_by_id, demand_by_no, demand_map = _demand_lookup(demand_ids, demand_nos, bug_nos)
+    for r in rows:
         r['linked_demands'] = demand_map.get(r['display_no'], [])
         # 测试任务里的 requirement_id 可能已经带了 demand_id；这也是一种需求归属，
         # 不能再显示“转需求”，否则同一个人会为同一个需求重复立项。
@@ -1223,7 +1303,7 @@ def defects():
     return render_template('qt_lean_defects.html', **_ctx(
         page='defects', rows=rows, status=status, keyword=keyword, campaign=campaign,
         campaigns=campaigns, defect_status=DEFECT_STATUS, highlight=highlight,
-        ref=ref, ref_order=ref_order))
+        ref=ref, ref_order=ref_order, page_no=page, pages=pages, total=total, size=size))
 
 
 @blueprint.route('/defects/new', methods=['GET', 'POST'])
@@ -1347,19 +1427,22 @@ def task_defect_delete(cid, bid):
 @blueprint.route('/defects/<int:bid>/edit', methods=['GET', 'POST'])
 def defect_standalone_edit(bid):
     """独立缺陷编辑：不挂在测试任务下，避免登记后只能看不能改。"""
+    default_return = url_for('dept_testing.defects', highlight=bid)
+    return_url = _defect_return_url(default_return, bid)
     d = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=0' % D.t('qt_defects'), (bid,))
     if not d:
         flash('独立缺陷不存在', 'error')
         return redirect(url_for('dept_testing.defects'))
     if not _can_edit_defect(d):
         flash('只有登记人、测试管理员可以编辑这条独立缺陷', 'error')
-        return redirect(url_for('dept_testing.defects', highlight=bid))
+        return redirect(return_url)
     if request.method == 'POST':
         f = request.form
         desc = (f.get('description') or '').strip()
         if not desc:
             flash('缺陷描述必填', 'error')
-            return redirect(url_for('dept_testing.defect_standalone_edit', bid=bid))
+            return redirect(url_for('dept_testing.defect_standalone_edit', bid=bid,
+                                    return_to=f.get('return_to') or ''))
         status = (f.get('status') or d.get('status') or '待定位').strip()
         if status not in DEFECT_STATUS:
             status = d.get('status') or '待定位'
@@ -1396,11 +1479,12 @@ def defect_standalone_edit(bid):
         D.run('UPDATE %s SET %s, updated_at=? WHERE id=?' % (D.t('qt_defects'), sets),
               tuple(fields[k] for k in fields) + (_now(), bid))
         flash('独立缺陷已保存', 'success')
-        return redirect(url_for('dept_testing.defects', highlight=bid))
+        return redirect(return_url)
     return render_template('qt_lean_defect_standalone_edit.html', **_ctx(
         page='defects', defect=d, defect_status=DEFECT_STATUS,
         defect_severity=D.DEFECT_SEVERITY, defect_priority=D.DEFECT_PRIORITY,
-        defect_type=D.DEFECT_TYPE,
+        defect_type=D.DEFECT_TYPE, return_url=return_url,
+        return_to=request.values.get('return_to') or '',
         linked_demands=_linked_demands_map().get(d.get('bug_no') or D.defect_no(d), []),
         test_demand=None))
 
@@ -1523,18 +1607,21 @@ def task_defect_add(cid):
 def task_defect_edit(cid, bid):
     camp = _task(cid)
     d = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=?' % D.t('qt_defects'), (bid, cid))
+    default_return = _task_back(cid, 'defects')
+    return_url = _defect_return_url(default_return, bid)
     if not camp or not d:
         flash('缺陷不存在或不属于当前任务', 'error')
-        return redirect(_task_back(cid, 'defects'))
+        return redirect(default_return)
     if not D.can_edit(camp):
         flash('只有任务负责人或测试管理员可以编辑缺陷', 'error')
-        return redirect(url_for('dept_testing.task_detail', cid=cid, tab='defects', rid=d.get('round_id') or None))
+        return redirect(return_url)
     if request.method == 'POST':
         f = request.form
         desc = (f.get('description') or '').strip()
         if not desc:
             flash('缺陷描述必填', 'error')
-            return redirect(url_for('dept_testing.task_defect_edit', cid=cid, bid=bid))
+            return redirect(url_for('dept_testing.task_defect_edit', cid=cid, bid=bid,
+                                    return_to=f.get('return_to') or ''))
         status = (f.get('status') or d.get('status') or '待修复').strip()
         if status not in DEFECT_STATUS:
             status = d.get('status') or '待修复'
@@ -1553,11 +1640,13 @@ def task_defect_edit(cid, bid):
         if req_id and not D.one('SELECT 1 FROM %s WHERE id=? AND campaign_id=? AND deleted_at IS NULL'
                                 % D.t('qt_requirements'), (req_id, cid)):
             flash('关联需求不属于当前任务', 'error')
-            return redirect(url_for('dept_testing.task_defect_edit', cid=cid, bid=bid))
+            return redirect(url_for('dept_testing.task_defect_edit', cid=cid, bid=bid,
+                                    return_to=f.get('return_to') or ''))
         if case_id and not D.one('SELECT 1 FROM %s WHERE id=? AND deleted_at IS NULL AND (campaign_id=? OR campaign_id=0)'
                                  % D.t('qt_cases'), (case_id, cid)):
             flash('关联用例不属于当前任务或公共用例库', 'error')
-            return redirect(url_for('dept_testing.task_defect_edit', cid=cid, bid=bid))
+            return redirect(url_for('dept_testing.task_defect_edit', cid=cid, bid=bid,
+                                    return_to=f.get('return_to') or ''))
         fields = {
             'description': desc, 'bug_no': (f.get('bug_no') or '').strip(),
             'zentao_url': (f.get('zentao_url') or '').strip(), 'status': status,
@@ -1587,7 +1676,7 @@ def task_defect_edit(cid, bid):
         if d.get('round_id'):
             D.sync_round(int(d['round_id']))
         flash('缺陷已保存', 'success')
-        return redirect(url_for('dept_testing.task_detail', cid=cid, tab='defects', rid=d.get('round_id') or None))
+        return redirect(return_url)
     reqs = D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NULL ORDER BY code, id'
                % D.t('qt_requirements'), (cid,))
     cases = D.q('SELECT cs.*, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code FROM %s cs LEFT JOIN %s r ON r.id=cs.requirement_id '
@@ -1613,7 +1702,8 @@ def task_defect_edit(cid, bid):
         page='tasks', camp=camp, defect=d, reqs=reqs, cases=cases, points=points,
         defect_status=DEFECT_STATUS, defect_severity=D.DEFECT_SEVERITY,
         defect_priority=D.DEFECT_PRIORITY, defect_type=D.DEFECT_TYPE,
-        linked_demands=linked_demands, test_demand=test_demand))
+        linked_demands=linked_demands, test_demand=test_demand,
+        return_url=return_url, return_to=request.values.get('return_to') or ''))
 
 
 

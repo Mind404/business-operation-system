@@ -620,8 +620,17 @@ def index():
     versions = [dict(r) for r in db.execute('SELECT * FROM %s ORDER BY COALESCE(release_date,"9999"), version_no'
                                             % _t(L_VERSIONS)).fetchall()]
     stats = {s: sum(1 for v in versions if v['status'] == s) for s in VERSION_STATUS}
+    # 一次性读出已排期需求，再按版本号分组，避免每个版本各做一次全表查询。
+    # 8,000 条需求、20 个版本时，原逻辑会重复扫描 20 次；这里只扫描 1 次。
+    scheduled = _orders()
+    by_version = {}
+    for o in scheduled:
+        by_version.setdefault((o.get('version_no') or ''), []).append(o)
     for v in versions:
-        ds = _orders_of_version(v['version_no'], v.get('product_code') or '')
+        vp = (v.get('product_code') or '')
+        ds = by_version.get(v.get('version_no') or '', [])
+        if vp:
+            ds = [d for d in ds if not (d.get('version_product') or '') or d.get('version_product') == vp]
         v['demand_total'] = len(ds)
         v['demand_done'] = sum(1 for d in ds if d['status'] in ORDER_DONE)
     queue = _unplanned(limit=6)
