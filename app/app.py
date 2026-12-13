@@ -25,9 +25,30 @@ import threading
 _RESTORE_GATE = threading.Event()
 _RESTORE_LOCK = threading.Lock()
 
-from flask import Flask, render_template, request, redirect, url_for, jsonify, g, session, flash, send_file, send_from_directory, current_app, Response
+from flask import Flask, render_template, request, redirect, url_for, jsonify, g, session, flash, send_file, send_from_directory, current_app, Response, has_app_context
 from werkzeug.utils import secure_filename
 from werkzeug.security import generate_password_hash, check_password_hash
+
+# v17.9.8.0：SQLite 连接请求级兜底回收。
+# 历史代码里有大量 sqlite3.connect(...) 直接取数、调用方未 close 的地方；单请求看不出问题，
+# 但 20 人同时刷新时文件句柄会一路涨到 1024，waitress 的 select() 直接崩。
+# 这里统一登记“请求内新建的连接”，请求结束关闭；已经手动 close 的连接重复 close 也不会报错。
+_ORIG_SQLITE_CONNECT = sqlite3.connect
+
+def _tracked_sqlite_connect(*args, **kwargs):
+    conn = _ORIG_SQLITE_CONNECT(*args, **kwargs)
+    try:
+        if has_app_context():
+            conns = getattr(g, '_all_db_conns', None)
+            if conns is None:
+                conns = []
+                setattr(g, '_all_db_conns', conns)
+            conns.append(conn)
+    except Exception:
+        pass
+    return conn
+
+sqlite3.connect = _tracked_sqlite_connect
 
 app = Flask(__name__)
 
@@ -2800,6 +2821,25 @@ def close_db(exception):
                 pdb_conn.close()
             except Exception:
                 pass
+    # v17.9.8.0：get_plugin_db() 直接返回的连接统一兜底关闭，避免并发下句柄泄漏
+    for pdb_conn in list(getattr(g, '_plugin_db_conns', []) or []):
+        try:
+            pdb_conn.close()
+        except Exception:
+            pass
+    try:
+        g._plugin_db_conns = []
+    except Exception:
+        pass
+    for any_conn in list(getattr(g, '_all_db_conns', []) or []):
+        try:
+            any_conn.close()
+        except Exception:
+            pass
+    try:
+        g._all_db_conns = []
+    except Exception:
+        pass
 
 def init_db():
     """初始化数据库表结构（从schema.sql读取）"""
@@ -3971,4 +4011,9 @@ if __name__ == '__main__':
         print(f'  waitress生产服务器启动中... 线程数: {workers}，连接上限: {conn_limit}')
         print('  按 Ctrl+C 停止服务')
         print('='*60)
-        serve(app, host=host, port=port, threads=workers, connection_limit=conn_limit)
+        # 空闲连接不能无限占着 waitress 的 select 句柄：默认 120 秒会把 200 个连接槽
+        # 全部压在服务端，60 人同时刷新时新请求只能排队，极端情况下还会触发
+        # “filedescriptor out of range in select()”。20 秒足够浏览器 keep-alive，
+        # 又能及时回收空闲连接；连接上限由 config.py 控制。
+        serve(app, host=host, port=port, threads=workers, connection_limit=conn_limit,
+              channel_timeout=20)

@@ -511,6 +511,8 @@ def _plan_meta(row, version_status_map=None):
         'plan_history': bool(info.get('history')),
         'plan_excluded': bool(info.get('excluded')),
         'plan_missing': missing,
+        'plan_hard_missing': [f for f in missing if f in ('产品', '验收标准')],
+        'plan_soft_missing': [f for f in missing if f not in ('产品', '验收标准')],
     }
 
 
@@ -3645,9 +3647,7 @@ def review(order_id):
     if not scheme_owner:
         flash('评审通过必须指定「方案与验收标准」负责人', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='overview'))
-    if not plan_date:
-        flash('评审通过必须指定方案输出时间', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='overview'))
+    # 时间只记录、不强制：现场往往要先排资源再定具体日期，硬填日期会逼人乱填。
     no = row['no'] or _next_no(row['product_code'])
     db.execute('UPDATE %s SET no=?, status=?, review_result=?, review_note=?, review_mode=?, priority=?, level=?, '
                'confirmer=?, owner=?, scheme_owner=?, scheme_participants=?, scheme_output_date=?, '
@@ -3657,7 +3657,7 @@ def review(order_id):
                 participants, plan_date, _my_name(), _now(), '', '', _now(), order_id))
     db.commit()
     _tl(order_id, '评审结论：要做', '评审方式：%s；生成工单号 %s；优先级 %s；方案负责人 %s；参与人 %s；方案输出 %s%s'
-        % (mode, no, priority, _display_name(scheme_owner), participants or '—', plan_date,
+        % (mode, no, priority, _display_name(scheme_owner), participants or '—', plan_date or '未指定',
            ('；初判方案等级 %s' % level) if level else '') + override_note)
     log_operation('demand_order', 'review',
                   '需求 #%s 评审通过，工单 %s%s' % (order_id, no, '（管理员代评审）' if admin_override else ''),

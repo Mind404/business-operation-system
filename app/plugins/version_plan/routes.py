@@ -26,7 +26,8 @@ from demand_status import (CLOSE_SOURCE_LABELS, CLOSE_SOURCE_VERSION, DONE_STATU
                            NORMAL_PLANNABLE_STATUSES, OPEN_STATUSES, PLANNABLE_STATUSES,
                            PLAN_BUCKET_HINTS, PLAN_BUCKETS, PLAN_BUCKET_TAG, PLAN_EXCLUDED,
                            PLANNING_READY_STATUSES, PRE_PLAN_STATUSES, RISK_PLANNABLE_STATUSES,
-                           STATUS_CLOSED, STATUS_HOLD, missing_plan_fields, plan_bucket_info)
+                           STATUS_CLOSED, STATUS_HOLD, missing_plan_fields, blocking_plan_fields,
+                           plan_bucket_info)
 from version_chain import reconcile_version_status, version_snapshot, wbs_summary
 
 blueprint = make_blueprint('version_plan', __name__)
@@ -446,14 +447,19 @@ def _orders_by_ids(ids):
 
 
 def _version_candidates(product_code):
-    """新建版本/版本详情共用候选清单：资料不齐的不进候选，先回需求池补齐。"""
+    """新建版本/版本详情共用候选清单：只挡真正影响排期的字段。
+
+    需求来源、业务价值缺失只作为提示，不能把方案已锁定、测试方案已固定的需求
+    排除在版本候选之外；否则现场会以为“需求丢了”，又回去重复登记。
+    """
     rows = _unplanned(product_code)
     result = []
     for d in rows:
-        missing = _demand_gate(d)
-        if missing:
+        hard = blocking_plan_fields(d)
+        if hard:
             continue
-        d['missing'] = missing
+        d['missing'] = _demand_gate(d)
+        d['hard_missing'] = hard
         d['risk'] = (d.get('status') or '') in ORDER_RISK
         result.append(d)
     return result
@@ -1017,9 +1023,9 @@ def _attach_demand_to_version(v, oid, risk_ack=False):
     pst = _plan_state(o, _pool_record(oid))
     if pst in ('挂起', '不做'):
         return False, '#%s 当前在需求池「%s」，请先在需求池恢复' % (oid, pst), None
-    missing = _demand_gate(o)
+    missing = blocking_plan_fields(o)
     if missing:
-        return False, '#%s 资料不齐（%s），请先补全' % (oid, '、'.join(missing)), None
+        return False, '#%s 还缺排期必需资料（%s），请先补全' % (oid, '、'.join(missing)), None
     if not _set_order_version(oid, no, vp):
         return False, '#%s 写入需求工单库失败' % oid, None
     _order_timeline(oid, '版本规划纳入', '纳入 %s / %s' % (vp or '未填', no))
@@ -1184,6 +1190,7 @@ def version_detail(no):
             d.setdefault('test_case_locked', False)
     for d in demands:
         d['missing'] = _demand_gate(d)
+        d['hard_missing'] = blocking_plan_fields(d)
         d['plan_state'] = plan_bucket_info(d, version_status=v['status'],
                                            missing=d['missing']).get('bucket') or '已排期'
     done_demands = [d for d in demands

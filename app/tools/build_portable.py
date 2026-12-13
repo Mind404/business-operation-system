@@ -39,7 +39,7 @@ def ignore_app(_dir, names):
 
 def copy_base(base, out):
     def ignore_base(_dir, names):
-        return {n for n in names if n in {'app', 'backups'} or n.endswith('.log')}
+        return {n for n in names if n in {'app', 'backups'} or n.endswith('.log') or n.endswith('.db')}
     shutil.copytree(base, out, ignore=ignore_base, dirs_exist_ok=True)
 
 

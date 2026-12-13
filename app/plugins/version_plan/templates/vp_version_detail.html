@@ -376,7 +376,7 @@
             <a class="vp-code" href="{{ url_for('demand_order.detail', order_id=d['id'], tab='test_design', return_to=request.full_path) }}" data-vp-return="1" style="font-size:11px">查看测试方案</a>
           </td>
           <td>{{ d['priority'] or '-' }}</td>
-          <td><span class="vp-tag {{ 't-done' if d['status'] in ORDER_DONE else '' }}">{{ d['status'] }}</span>{% if d['missing'] %}<div class="vp-missing" style="margin-top:3px">缺 {{ d['missing']|join('、') }}</div>{% else %}<div class="vp-ok" style="margin-top:3px">✓ 资料齐</div>{% endif %}</td>
+          <td><span class="vp-tag {{ 't-done' if d['status'] in ORDER_DONE else '' }}">{{ d['status'] }}</span>{% if d.get('hard_missing') %}<div class="vp-missing" style="margin-top:3px">缺 {{ d['hard_missing']|join('、') }}（会挡排期）</div>{% elif d['missing'] %}<div class="vp-muted" style="margin-top:3px">建议补 {{ d['missing']|join('、') }}</div>{% else %}<div class="vp-ok" style="margin-top:3px">✓ 资料齐</div>{% endif %}</td>
           <td>{{ (d['owner'] or d['scheme_owner'])|disp or '-' }}</td>
           <td><div class="vp-date">{{ d['expected_date'] or '-' }}</div><div class="vp-muted">承诺 {{ d['complete_date'] or '-' }}</div></td>
           {% if v['status'] == '规划中' and can_manage %}
@@ -418,13 +418,13 @@
         <tbody>
         {% for d in unplanned %}
           <tr>
-            <td><input type="checkbox" name="order_ids" value="{{ d['id'] }}" {{ 'disabled' if d.get('missing') else '' }}></td>
+            <td><input type="checkbox" name="order_ids" value="{{ d['id'] }}" {{ 'disabled' if d.get('hard_missing') else '' }}></td>
             <td><b>{{ d['no'] or ('#' ~ d['id']) }}</b></td>
             <td>{{ d['product_code'] }}</td>
             <td>{{ d['status'] }}{% if d.get('risk') %} <span class="vp-tag t-no">补排期</span>{% endif %}</td>
             <td>{{ d['priority'] }}</td>
             <td>{{ d['title'] }}</td>
-            <td>{% if d.get('missing') %}<span class="vp-missing">缺 {{ d['missing']|join('、') }}</span>{% else %}<span class="vp-ok">✓ 齐全</span>{% endif %}</td>
+            <td>{% if d.get('hard_missing') %}<span class="vp-missing">缺 {{ d['hard_missing']|join('、') }}</span>{% elif d.get('missing') %}<span class="vp-muted">建议补 {{ d['missing']|join('、') }}</span>{% else %}<span class="vp-ok">✓ 齐全</span>{% endif %}</td>
           </tr>
         {% endfor %}
         </tbody>
@@ -435,7 +435,7 @@
       {% if risk_count %}
       <label class="vp-check-line"><input type="checkbox" name="risk_ack" value="1"> 我确认补排期风险（{{ risk_count }} 条已进入开发/验收但未排期）</label>
       {% endif %}
-      <span class="vp-muted">只列同产品、已进入方案/开发阶段、资料齐全且未排期的需求；缺资料的先到「需求池」补全，复选框会禁用。</span>
+      <span class="vp-muted">只列同产品、已进入方案/开发阶段且未排期的需求；产品和验收标准缺失才禁用，来源/业务价值可后补。</span>
     </div>
     {% else %}
     <div class="vp-empty">本产品暂无可排期需求。先到「需求工单」完成评审和优先级确认，且工单产品必须选为「{{ v['product_code'] }}」。</div>

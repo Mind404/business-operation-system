@@ -217,7 +217,11 @@ def _row_get(row, key, default=''):
 
 
 def missing_plan_fields(order):
-    """规划池准入资料；需求工单页、版本规划页共用同一口径。"""
+    """资料完整度（用于提示，不直接作为排期硬门槛）。
+
+    产品、验收标准是真正影响排期和验收的字段；需求来源、业务价值只是建议补齐，
+    不能因为它们没填就把方案已锁定的需求挡在规划池外，否则一人多岗时很容易卡流程。
+    """
     missing = []
     if not (_row_get(order, 'product_code') or '').strip():
         missing.append('产品')
@@ -230,6 +234,21 @@ def missing_plan_fields(order):
     if not (_row_get(order, 'acceptance') or '').strip():
         missing.append('验收标准')
     return missing
+
+
+def blocking_plan_fields(order):
+    """真正阻塞进入规划池的字段；软字段只提示。"""
+    hard = []
+    if not (_row_get(order, 'product_code') or '').strip():
+        hard.append('产品')
+    if not (_row_get(order, 'acceptance') or '').strip():
+        hard.append('验收标准')
+    return hard
+
+
+def soft_plan_fields(order):
+    """建议补齐但不阻塞排期的资料。"""
+    return [f for f in missing_plan_fields(order) if f not in ('产品', '验收标准')]
 
 def plan_bucket_info(order, plan_record=None, version_status='', missing=None):
     """把需求工单状态派生为版本规划 5 桶。
@@ -246,6 +265,8 @@ def plan_bucket_info(order, plan_record=None, version_status='', missing=None):
     version_no = (_row_get(order, 'version_no') or '').strip()
     record_state = (_row_get(plan_record, 'state') or '').strip()
     missing = list(missing or [])
+    soft = [f for f in missing if f not in ('产品', '验收标准')]
+    hard = [f for f in missing if f in ('产品', '验收标准')]
 
     # 版本规划自己的两个处置，优先级最高；但「不做」只认版本规划关闭。
     if record_state == '不做' or close_source == CLOSE_SOURCE_VERSION:
@@ -280,13 +301,14 @@ def plan_bucket_info(order, plan_record=None, version_status='', missing=None):
         return {'bucket': '待过滤', 'reason': reason,
                 'history': False, 'excluded': False, 'status': status}
 
-    # 方案已定：资料齐全才进规划池；缺资料退回待过滤并标明原因。
+    # 方案已定：只有产品/验收标准缺失才阻塞；来源、业务价值只提示补齐。
     if status in PLANNING_READY_STATUSES:
-        if missing:
+        if hard:
             return {'bucket': '待过滤', 'reason': '资料不全', 'history': False,
-                    'excluded': False, 'status': status, 'missing': missing}
+                    'excluded': False, 'status': status, 'missing': hard,
+                    'soft_missing': soft}
         return {'bucket': '规划池', 'reason': '可排期', 'history': False,
-                'excluded': False, 'status': status}
+                'excluded': False, 'status': status, 'soft_missing': soft}
 
     # 已经进入交付/验收但还没有版本号：这是漏排期风险，仍归待过滤。
     if status in RISK_PLANNABLE_STATUSES or status == '已发布':

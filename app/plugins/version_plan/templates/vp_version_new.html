@@ -63,7 +63,7 @@
       <div class="vp-field"><label class="vp-label">计划发布日</label><input class="vp-input" type="date" name="release_date"></div>
       <div class="vp-field vp-new-hint">
         <div>正常候选 {{ normal_count }} 条，补排期风险 {{ risk_count }} 条。</div>
-        <div class="vp-muted">候选口径：同产品、未排期、方案已锁定或任务分解中、资料齐全。</div>
+        <div class="vp-muted">候选口径：同产品、未排期、方案已锁定或任务分解中；来源/业务价值可后补，不挡纳入。</div>
       </div>
     </div>
   </div>
@@ -88,12 +88,12 @@
         <tbody>
         {% for d in normal %}
           <tr>
-            <td><input class="normal-checkbox" type="checkbox" name="order_ids" value="{{ d['id'] }}" data-draft-ignore="1" {{ 'disabled' if d.get('missing') else '' }}></td>
+            <td><input class="normal-checkbox" type="checkbox" name="order_ids" value="{{ d['id'] }}" data-draft-ignore="1" {{ 'disabled' if d.get('hard_missing') else '' }}></td>
             <td><span class="vp-code">{{ d['no'] or ('#' ~ d['id']) }}</span></td>
             <td><b>{{ d['title'] }}</b><div class="vp-muted">{{ d['customer_name'] or d['source_ref'] or d['source'] or '-' }} · {{ d['demand_type'] or '未分类' }}</div></td>
             <td><span class="vp-tag">{{ d['status'] }}</span></td>
             <td>{{ d['priority'] or '中' }}</td>
-            <td>{% if d.get('missing') %}<span class="vp-missing">缺 {{ d['missing']|join('、') }}</span>{% else %}<span class="vp-ok">✓ 齐全</span>{% endif %}</td>
+            <td>{% if d.get('hard_missing') %}<span class="vp-missing">缺 {{ d['hard_missing']|join('、') }}</span>{% elif d.get('missing') %}<span class="vp-muted">建议补 {{ d['missing']|join('、') }}</span>{% else %}<span class="vp-ok">✓ 齐全</span>{% endif %}</td>
           </tr>
         {% endfor %}
         </tbody>
@@ -116,12 +116,12 @@
           <tbody>
           {% for d in risk %}
             <tr>
-              <td><input class="risk-checkbox" type="checkbox" name="order_ids" value="{{ d['id'] }}" data-draft-ignore="1" {{ 'disabled' if d.get('missing') else '' }}></td>
+              <td><input class="risk-checkbox" type="checkbox" name="order_ids" value="{{ d['id'] }}" data-draft-ignore="1" {{ 'disabled' if d.get('hard_missing') else '' }}></td>
               <td><span class="vp-code">{{ d['no'] or ('#' ~ d['id']) }}</span></td>
               <td><b>{{ d['title'] }}</b><div class="vp-muted">{{ d['customer_name'] or d['source_ref'] or d['source'] or '-' }} · {{ d['demand_type'] or '未分类' }}</div></td>
               <td><span class="vp-tag t-hold">{{ d['status'] }}</span> <span class="vp-tag t-no">补排期</span></td>
               <td>{{ d['priority'] or '中' }}</td>
-              <td>{% if d.get('missing') %}<span class="vp-missing">缺 {{ d['missing']|join('、') }}</span>{% else %}<span class="vp-ok">✓ 齐全</span>{% endif %}</td>
+              <td>{% if d.get('hard_missing') %}<span class="vp-missing">缺 {{ d['hard_missing']|join('、') }}</span>{% elif d.get('missing') %}<span class="vp-muted">建议补 {{ d['missing']|join('、') }}</span>{% else %}<span class="vp-ok">✓ 齐全</span>{% endif %}</td>
             </tr>
           {% endfor %}
           </tbody>

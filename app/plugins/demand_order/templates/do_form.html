@@ -58,7 +58,7 @@
       <div class="do-field">
         <label class="do-label">优先级（决定评审方式）</label>
         <select class="do-select" name="priority">
-          {% for p in PRIORITIES %}<option value="{{ p }}" {{ 'selected' if data.get('priority')==p }}>{{ p }}</option>{% endfor %}
+          {% for p in PRIORITIES %}<option value="{{ p }}" {{ 'selected' if (data.get('priority') or '中')==p }}>{{ p }}</option>{% endfor %}
         </select>
       </div>
       <div class="do-field">

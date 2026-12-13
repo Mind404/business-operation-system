@@ -219,7 +219,55 @@ def get_db():
 # v16.0.0.0 移植补丁：审批引擎的流程动作写回需要"按插件 id 取库"，
 # 与当前请求所属插件无关。v13.0.0.35 原本没有这个函数，此处按 v15.1 同名实现补齐，
 # 语义保持一致：上传/目录插件取 data/<id>.db，内置插件取平台主库。调用方负责 close()。
+class _RequestScopedConnection(object):
+    """请求内共享的插件库连接代理。
+
+    页面一个请求会跨多个插件取数（版本详情一次要查需求、WBS、测试、资料），
+    旧代码每次 get_plugin_db() 都新建连接；20 人同时刷新时同一插件能开出
+    几百个句柄，直接把 waitress 的 select 打爆。这里按插件复用一条连接，
+    调用方手动 close() 变成空操作，统一由请求结束关闭。
+    """
+
+    __slots__ = ('_conn',)
+
+    def __init__(self, conn):
+        object.__setattr__(self, '_conn', conn)
+
+    def close(self):
+        return None
+
+    def __getattr__(self, name):
+        return getattr(object.__getattribute__(self, '_conn'), name)
+
+    def __setattr__(self, name, value):
+        setattr(object.__getattribute__(self, '_conn'), name, value)
+
+
+def _shared_plugin_conn(key, conn):
+    """同一请求、同一插件只保留一条连接；无请求上下文时退回普通连接。"""
+    try:
+        from flask import g, has_app_context
+        if not has_app_context():
+            return conn
+        cache = getattr(g, '_plugin_conn_cache', None)
+        if cache is None:
+            cache = {}
+            setattr(g, '_plugin_conn_cache', cache)
+        if key in cache:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            return cache[key]
+        proxy = _RequestScopedConnection(conn)
+        cache[key] = proxy
+        return proxy
+    except Exception:
+        return conn
+
+
 def get_plugin_db(plugin_id):
+    """当前请求的数据库连接：上传插件的请求自动路由到其独立库，其余走主库"""
     pdb = _plugin_db_path(plugin_id)
     if pdb is None:
         try:
@@ -232,7 +280,8 @@ def get_plugin_db(plugin_id):
         conn.row_factory = sqlite3.Row
         conn.execute('PRAGMA foreign_keys = ON')
         conn.execute('PRAGMA busy_timeout = 30000')
-        return conn
+        _track_plugin_conn(conn)
+        return _shared_plugin_conn(plugin_id or 'main', conn)
     os.makedirs(os.path.dirname(pdb), exist_ok=True)
     conn = sqlite3.connect(pdb, timeout=30.0)
     conn.row_factory = sqlite3.Row
@@ -244,6 +293,28 @@ def get_plugin_db(plugin_id):
         pass
     conn.execute('PRAGMA busy_timeout = 30000')
     conn.execute('PRAGMA synchronous = NORMAL')
+    _track_plugin_conn(conn)
+    return _shared_plugin_conn(plugin_id or pdb, conn)
+
+
+def _track_plugin_conn(conn):
+    """请求内统一登记插件库连接，请求结束由 close_db 兜底关闭。
+
+    各插件大量使用 get_plugin_db() 跨库取数，调用方不一定在 finally 里 close；
+    60 人并发时这些连接会把文件句柄堆到上千，waitress 最终报
+    “filedescriptor out of range in select()”。这里只登记、不改变返回类型，
+    调用方已手动 close 的也能安全重复 close。
+    """
+    try:
+        from flask import g, has_app_context
+        if has_app_context():
+            conns = getattr(g, '_plugin_db_conns', None)
+            if conns is None:
+                conns = []
+                setattr(g, '_plugin_db_conns', conns)
+            conns.append(conn)
+    except Exception:
+        pass
     return conn
 
 
