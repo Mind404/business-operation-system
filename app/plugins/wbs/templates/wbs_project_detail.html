@@ -856,9 +856,40 @@ function attachPicker(input, onPick) {
         if (onPick) onPick(u);
     }
 
-    input.addEventListener('focus', () => render(input.value));
-    input.addEventListener('input', () => { picked = null; render(input.value); });
+    input.addEventListener('focus', () => {
+        // 行内编辑负责人时输入框里已有“李研发”，直接键入会拼成“李研发李”。
+        // 聚焦即全选：键入直接替换旧值；同时展示全部候选人。
+        input.dataset.baseValue = input.value || '';
+        try { input.select(); } catch (e) {}
+        render('');
+    });
+    input.addEventListener('click', () => { try { input.select(); } catch (e) {} });
+    input.addEventListener('input', () => {
+        const base = input.dataset.baseValue || '';
+        if (base && input.value.length > base.length && input.value.slice(0, base.length) === base) {
+            input.value = input.value.slice(base.length);
+        }
+        input.dataset.baseValue = '';
+        picked = null;
+        render(input.value);
+    });
+    input.addEventListener('beforeinput', e => {
+        // insertText 不一定带 keydown（中文输入法/移动端），这里直接替换旧值。
+        if (e.inputType === 'insertText' && input.dataset.baseValue) {
+            e.preventDefault();
+            input.value = e.data || '';
+            input.dataset.baseValue = '';
+            input.dispatchEvent(new Event('input', {bubbles: true}));
+        }
+    });
+    input.addEventListener('compositionstart', () => {
+        if (input.dataset.baseValue) { input.value = ''; input.dataset.baseValue = ''; }
+    });
     input.addEventListener('keydown', e => {
+        // 已有负责人时直接键入＝换人：先清空旧值，避免光标停在中间插入成“李研李发”。
+        if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && input.value) {
+            input.value = ''; input.dataset.baseValue = '';
+        }
         if (list.style.display === 'none') { if (e.key === 'ArrowDown') render(input.value); return; }
         if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(active + 1, items.length - 1); }
         else if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(active - 1, 0); }

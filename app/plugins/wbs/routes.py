@@ -530,6 +530,13 @@ def version_delivery():
         product, ver = raw.split('|', 1)
         product, ver = product.strip(), ver.strip()
     all_versions = _version_options()
+    products = sorted({(v['product_code'] or '') for v in all_versions})
+    if ver and not product:
+        matched = [v for v in all_versions if v['version_no'] == ver]
+        if len(matched) == 1:
+            product = matched[0]['product_code'] or ''
+    if product and product not in products:
+        products.append(product)
     rows = db.execute('''SELECT t.*, p.name AS project_name,
                                 p.version_no AS project_version_no,
                                 p.version_product AS project_version_product,
@@ -651,6 +658,7 @@ def version_delivery():
         except Exception:
             version_status = ''
     return render_template('wbs_version_delivery.html', active='wbs', versions=all_versions,
+                           products=products,
                            current_version=ver, current_product=product,
                            current_key=('%s|%s' % (product, ver)) if ver else '',
                            tasks=page_tasks, grouped=page_grouped, stats=stats,
@@ -1184,13 +1192,24 @@ def wbs_import_version(pid):
     options = _version_options()
     for v in options:
         v['demand_count'] = counts.get((v['product_code'], v['version_no']), 0)
+    products = sorted({(v['product_code'] or '') for v in options})
     existing = {(r['demand_no'] or '').strip() for r in
                 db.execute("SELECT demand_no FROM wbs_tasks WHERE project_id=? AND COALESCE(demand_no,'')<>''",
                            (pid,)).fetchall()}
-    selected_key = (request.args.get('version') or '').strip()
-    selected_product, selected_version = '', selected_key
-    if '|' in selected_key:
-        selected_product, selected_version = [x.strip() for x in selected_key.split('|', 1)]
+    # v17.9.6.1：恢复“产品 + 产品对应版本”两个选择框；同时兼容旧的 version=产品|版本 链接。
+    raw_version = (request.args.get('version') or '').strip()
+    selected_product = (request.args.get('product') or '').strip()
+    selected_version = raw_version
+    if '|' in selected_version:
+        packed_product, packed_version = [x.strip() for x in selected_version.split('|', 1)]
+        selected_product = selected_product or packed_product
+        selected_version = packed_version
+    if selected_version and not selected_product:
+        matched = [v for v in options if v['version_no'] == selected_version]
+        if len(matched) == 1:
+            selected_product = matched[0]['product_code'] or ''
+    if selected_product and selected_product not in products:
+        products.append(selected_product)
     preview = demands_of_version(selected_version, selected_product) if selected_version else []
     for d in preview:
         d['already'] = (d.get('no') or '') in existing
@@ -1252,7 +1271,8 @@ def wbs_import_version(pid):
         return redirect(url_for('wbs.wbs_project_detail', pid=pid))
 
     return render_template('wbs_import_version.html', active='wbs', p=p,
-                           versions=options, selected_product=selected_product,
+                           versions=options, products=products,
+                           selected_product=selected_product,
                            selected_version=selected_version, preview=preview,
                            existing_count=len(existing))
 

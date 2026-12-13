@@ -181,8 +181,8 @@
 {% endif %}
 
 <script>
-const INITIAL_STEPS = {{ simple.steps|tojson }};
-const ACTIONS = {{ actions|tojson }};
+const INITIAL_STEPS = {{ simple.steps|tojson|safe }};
+const ACTIONS = {{ actions|tojson|safe }};
 const TYPE_OPTIONS = [
     ['initiator', '发起人本人'],
     ['role', '管理员 / 角色'],
@@ -299,13 +299,45 @@ function initCard(card) {
         fetchActors('');
         renderPreview();
     });
-    input.addEventListener('focus', () => { applyType(); fetchActors(input.value); });
+    input.addEventListener('focus', () => {
+        input.dataset.baseValue = input.value || '';
+        // 聚焦即全选，避免光标停在“admin”中间，键入后拼成“adm李in”。
+        try { input.select(); } catch (e) {}
+        applyType();
+        fetchActors('');
+    });
+    input.addEventListener('click', () => { try { input.select(); } catch (e) {} });
     input.addEventListener('input', () => {
+        // 与全站候选框一致：聚焦时已有值（如 admin），直接键入应先清掉旧值，
+        // 否则会拼成“admin李”，接口查不到任何审批人。
+        const base = input.dataset.baseValue || '';
+        if (base && input.value.length > base.length && input.value.slice(0, base.length) === base) {
+            input.value = input.value.slice(base.length);
+        }
+        input.dataset.baseValue = '';
         clearTimeout(timer);
         timer = setTimeout(() => fetchActors(input.value), 250);
     });
     input.addEventListener('blur', () => setTimeout(hide, 150));
-    input.addEventListener('keydown', ev => { if (ev.key === 'Escape') hide(); });
+    input.addEventListener('beforeinput', ev => {
+        // insertText 不一定带 keydown（中文输入法/移动端），这里直接替换旧值。
+        if (ev.inputType === 'insertText' && input.dataset.baseValue) {
+            ev.preventDefault();
+            input.value = ev.data || '';
+            input.dataset.baseValue = '';
+            input.dispatchEvent(new Event('input', {bubbles: true}));
+        }
+    });
+    input.addEventListener('compositionstart', () => {
+        if (input.dataset.baseValue) { input.value = ''; input.dataset.baseValue = ''; note.textContent = '请选择新的审批人'; }
+    });
+    input.addEventListener('keydown', ev => {
+        // 已有审批人时直接键入＝换人：先清空旧值，避免光标停在中间插入成“adm李in”。
+        if (ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey && input.value) {
+            input.value = ''; input.dataset.baseValue = '';
+        }
+        if (ev.key === 'Escape') hide();
+    });
     applyType();
     card.dataset.prevType = typeSel.value;
     if (input.value && (typeSel.value === 'user' || typeSel.value === 'role')) fetchActors(input.value, false);

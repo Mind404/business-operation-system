@@ -33,20 +33,31 @@
 
   <div class="vimp-card">
     <form method="get" action="{{ url_for('wbs.wbs_import_version', pid=p.id) }}">
-      <label class="vimp-label" for="version_pick">选择产品与版本</label>
-      <div style="display:flex;gap:10px;flex-wrap:wrap;">
-        <select class="vimp-select" id="version_pick" name="version" style="flex:1;min-width:320px;">
-          <option value="">请选择版本</option>
-          {% for v in versions %}
-          <option value="{{ v.product_code }}|{{ v.version_no }}"
-            {{ 'selected' if selected_version == v.version_no and selected_product == v.product_code }}>
-            {{ v.product_code or '未指定产品' }} · {{ v.version_no }}（{{ v.status }} · {{ v.demand_count }} 条需求）
-          </option>
-          {% endfor %}
-        </select>
-        <button class="vimp-btn" type="submit">预览需求</button>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
+        <div style="flex:0 1 240px;min-width:200px;">
+          <label class="vimp-label" for="product_pick">1. 产品</label>
+          <select class="vimp-select" id="product_pick" name="product">
+            <option value="">请选择产品</option>
+            {% for code in products %}
+            <option value="{{ code }}" {{ 'selected' if selected_product == code }}>{{ code or '未指定产品' }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div style="flex:1 1 360px;min-width:260px;">
+          <label class="vimp-label" for="version_pick">2. 该产品下的版本</label>
+          <select class="vimp-select" id="version_pick" name="version">
+            <option value="" data-product="">请选择版本</option>
+            {% for v in versions %}
+            <option value="{{ v.version_no }}" data-product="{{ v.product_code }}"
+              {{ 'selected' if selected_version == v.version_no and selected_product == v.product_code }}>
+              {{ v.version_no }}（{{ v.status }} · {{ v.demand_count }} 条需求）
+            </option>
+            {% endfor %}
+          </select>
+        </div>
+        <button class="vimp-btn" type="submit" style="height:40px;">预览需求</button>
       </div>
-      <div class="vimp-flow"><b>版本规划</b> → 选择需求范围 → <b>WBS 父任务</b> → 负责人拆子任务 → 完成后发起转测</div>
+      <div class="vimp-flow">先选产品 → 再选该产品下的版本 → <b>版本规划</b> → 选择需求范围 → <b>WBS 父任务</b> → 负责人拆子任务 → 完成后发起转测</div>
     </form>
   </div>
 
@@ -94,4 +105,29 @@
     </p>
   </div>
 </div>
+<script>
+(function () {
+  var product = document.getElementById('product_pick');
+  var version = document.getElementById('version_pick');
+  if (!product || !version) return;
+  function filterVersions() {
+    var code = product.value;
+    var selectedOk = !version.value;
+    Array.prototype.forEach.call(version.options, function (o) {
+      if (!o.value) { o.hidden = false; return; }
+      var show = !code || (o.getAttribute('data-product') || '') === code;
+      o.hidden = !show;
+      if (show && o.value === version.value) selectedOk = true;
+    });
+    if (version.value && !selectedOk) {
+      version.value = '';
+      version.dispatchEvent(new Event('change', {bubbles: true}));
+    }
+    var first = version.options[0];
+    if (first && !first.value) first.textContent = '请选择版本';
+  }
+  product.addEventListener('change', filterVersions);
+  filterVersions();
+})();
+</script>
 {% endblock %}

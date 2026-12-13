@@ -36,10 +36,16 @@
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <a class="wvd-btn" href="{{ url_for('wbs.wbs_projects') }}">← 返回项目列表</a>
       <form method="get" style="display:flex;gap:6px;align-items:center">
-        <select class="wvd-select" name="version">
-          <option value="">全部版本</option>
+        <select class="wvd-select" id="wvd_product" name="product" title="先选产品，可缩小版本范围">
+          <option value="">全部产品</option>
+          {% for code in products %}
+          <option value="{{ code }}" {{ 'selected' if current_product == code }}>{{ code or '未指定产品' }}</option>
+          {% endfor %}
+        </select>
+        <select class="wvd-select" id="wvd_version" name="version" title="选择该产品下的版本">
+          <option value="" data-product="">全部版本</option>
           {% for v in versions %}
-          <option value="{{ v.product_code }}|{{ v.version_no }}" {{ 'selected' if current_key==(v.product_code ~ '|' ~ v.version_no) }} {{ 'disabled' if v.readonly and current_key!=(v.product_code ~ '|' ~ v.version_no) }}>{{ v.product_code or '未指定产品' }} · {{ v.version_no }}（{{ v.status }}{{ ' · 只读' if v.readonly }}）</option>
+          <option value="{{ v.version_no }}" data-product="{{ v.product_code }}" {{ 'selected' if current_version==v.version_no and current_product==(v.product_code or '') }} {{ 'disabled' if v.readonly and not (current_version==v.version_no and current_product==(v.product_code or '')) }}>{{ v.version_no }}（{{ v.status }}{{ ' · 只读' if v.readonly }}）</option>
           {% endfor %}
         </select>
         <button class="wvd-btn" type="submit">筛选</button>
@@ -162,4 +168,27 @@
   </div>
   {% endif %}
 </div>
+<script>
+(function () {
+  var product = document.getElementById('wvd_product');
+  var version = document.getElementById('wvd_version');
+  if (!product || !version) return;
+  function filterVersions() {
+    var code = product.value;
+    var selectedOk = !version.value;
+    Array.prototype.forEach.call(version.options, function (o) {
+      if (!o.value) { o.hidden = false; return; }
+      var show = !code || (o.getAttribute('data-product') || '') === code;
+      o.hidden = !show;
+      if (show && o.value === version.value) selectedOk = true;
+    });
+    if (version.value && !selectedOk) {
+      version.value = '';
+      version.dispatchEvent(new Event('change', {bubbles: true}));
+    }
+  }
+  product.addEventListener('change', filterVersions);
+  filterVersions();
+})();
+</script>
 {% endblock %}

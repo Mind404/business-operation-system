@@ -9,7 +9,7 @@
   if (!ta) return;
   var START = '【系统自动生成·闭环摘要】';
   var END = '【系统自动生成结束】';
-  var testNote = {{ (v['release_review_submit_note'] or '测试侧未填写测试情况')|tojson }};
+  var testNote = {{ (v['release_review_submit_note'] or '测试侧未填写测试情况')|tojson|safe }};
   function rows(name, codeCol, textCol) {
     return Array.from(form.querySelectorAll('input[name="' + name + '"]')).map(function(box){
       var tr = box.closest('tr');

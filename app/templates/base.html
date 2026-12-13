@@ -732,7 +732,6 @@
                 var forced = sel.hasAttribute('data-searchable');
                 if (!forced && rawCount < 12) return;
                 sel.dataset.searchReady = '1';
-                var opts = Array.prototype.slice.call(sel.options);
                 var wrap = document.createElement('div');
                 wrap.className = 'global-searchable';
                 wrap.style.cssText = 'position:relative;display:block;min-width:0;' + (sel.style.width || '');
@@ -786,54 +785,142 @@
                     return o ? (o.textContent || '').trim() : '';
                 }
                 function syncText() {
+                    var o = sel.options[sel.selectedIndex];
+                    if (!sel.value && o && !o.value) {
+                        // 空选项不把“请选择…”写进输入框，改成真正的 placeholder，
+                        // 否则用户直接键入会拼成“请选择需求确认人李产品”，搜不到任何人。
+                        input.value = '';
+                        input.placeholder = (o.textContent || '请选择').trim() + '（输入关键词可搜索）';
+                        return;
+                    }
+                    input.placeholder = '';
                     input.value = selectedText();
+                }
+                var menuItems = [];
+                var hits = [];
+                var activeIdx = 0;
+                function liveOptions() {
+                    // 每次展开都重新读：候选可能被别的下拉联动过滤，也可能由页面脚本动态追加。
+                    return Array.prototype.slice.call(sel.options).filter(function (o) {
+                        return !o.hidden && (!o.disabled || o.selected);
+                    });
+                }
+                // 有些页面会根据“产品”联动清空“版本”等下游 select，但程序改 value
+                // 不会触发 change。监听候选的 hidden/disabled/增删，非聚焦时同步显示文字，
+                // 避免产品已切换、版本框还显示上一个产品的旧版本。
+                if (window.MutationObserver) {
+                    new MutationObserver(function () {
+                        if (document.activeElement !== input) syncText();
+                    }).observe(sel, {subtree: true, childList: true, attributes: true,
+                                     attributeFilter: ['hidden', 'disabled', 'selected']});
+                }
+                function chooseOption(o) {
+                    if (!o) return;
+                    sel.value = o.value;
+                    sel.dispatchEvent(new Event('change', {bubbles: true}));
+                    syncText();
+                    menu.style.display = 'none';
+                }
+                function paintActive() {
+                    menuItems.forEach(function (item, i) {
+                        item.style.background = i === activeIdx ? '#eff6ff' : '#fff';
+                    });
+                    if (menuItems[activeIdx] && menuItems[activeIdx].scrollIntoView) {
+                        menuItems[activeIdx].scrollIntoView({block: 'nearest'});
+                    }
                 }
                 function openMenu(q) {
                     q = (q || '').trim().toLowerCase();
-                    menu.innerHTML = '';
-                    var hits = opts.filter(function (o) {
+                    var all = liveOptions();
+                    var matched = all.filter(function (o) {
                         return !q || (o.textContent || '').toLowerCase().indexOf(q) >= 0
                             || (o.value || '').toLowerCase().indexOf(q) >= 0;
-                    }).slice(0, 80);
+                    });
+                    hits = matched.slice(0, 80);
+                    menu.innerHTML = '';
+                    menuItems = [];
                     if (!hits.length) {
                         var empty = document.createElement('div');
-                        empty.textContent = '没有匹配的候选';
-                        empty.style.cssText = 'padding:9px 12px;color:#94a3b8;font-size:12px;';
+                        empty.textContent = q ? '没有匹配的候选，换个姓名/账号关键词试试' : '暂无可选项';
+                        empty.style.cssText = 'padding:10px 12px;color:#94a3b8;font-size:12px;line-height:1.6;';
                         menu.appendChild(empty);
-                    } else {
-                        hits.forEach(function (o) {
-                            var item = document.createElement('div');
-                            item.textContent = (o.textContent || '').trim();
-                            item.style.cssText = 'padding:8px 12px;font-size:13px;cursor:pointer;';
-                            if (o.value === sel.value) item.style.background = '#eff6ff';
-                            item.addEventListener('mouseenter', function () { item.style.background = '#eff6ff'; });
-                            item.addEventListener('mouseleave', function () { item.style.background = o.value === sel.value ? '#eff6ff' : '#fff'; });
-                            item.addEventListener('mousedown', function (e) {
-                                e.preventDefault();
-                                sel.value = o.value;
-                                sel.dispatchEvent(new Event('change', {bubbles: true}));
-                                syncText();
-                                menu.style.display = 'none';
-                            });
-                            menu.appendChild(item);
-                        });
+                        menu.style.display = 'block';
+                        return;
                     }
+                    hits.forEach(function (o, idx) {
+                        var item = document.createElement('div');
+                        var txt = (o.textContent || '').trim();
+                        item.textContent = txt + (o.value && txt.indexOf(o.value) < 0 ? '（' + o.value + '）' : '');
+                        item.style.cssText = 'padding:8px 12px;font-size:13px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+                        if (o.value === sel.value) item.style.fontWeight = '600';
+                        item.addEventListener('mouseenter', function () { activeIdx = idx; paintActive(); });
+                        item.addEventListener('mousedown', function (e) {
+                            e.preventDefault();
+                            chooseOption(o);
+                        });
+                        menu.appendChild(item);
+                        menuItems.push(item);
+                    });
+                    if (matched.length > hits.length) {
+                        var more = document.createElement('div');
+                        more.textContent = '仅显示前 ' + hits.length + ' 条（共 ' + matched.length + ' 条），继续输入可缩小范围';
+                        more.style.cssText = 'padding:7px 12px;color:#94a3b8;font-size:11px;border-top:1px solid #f1f5f9;background:#fafafa;';
+                        menu.appendChild(more);
+                    }
+                    activeIdx = Math.max(0, hits.findIndex(function (o) { return o.value === sel.value; }));
+                    paintActive();
                     menu.style.display = 'block';
                 }
-                input.addEventListener('focus', function () { openMenu(''); });
+                input.title = '输入姓名或账号搜索；↑↓ 选择，Enter 确认';
+                input.addEventListener('focus', function () {
+                    // 空值时把“请选择…”占位文字清掉，否则用户直接输入会把占位文字带上，搜不到人。
+                    if (!sel.value) input.value = '';
+                    openMenu('');
+                });
                 input.addEventListener('input', function () {
                     sel.value = '';
                     openMenu(input.value);
                 });
+                input.addEventListener('beforeinput', function (e) {
+                    // insertText 不一定带 keydown（中文输入法/移动端），这里直接替换旧值。
+                    if (e.inputType === 'insertText' && sel.value) {
+                        e.preventDefault();
+                        input.value = e.data || '';
+                        sel.value = '';
+                        openMenu(input.value);
+                    }
+                });
+                input.addEventListener('compositionstart', function () {
+                    // 中文输入法在已有选中项上直接输入时，先清空旧文字，避免拼成“张三李四”。
+                    if (sel.value) input.value = '';
+                });
                 input.addEventListener('keydown', function (e) {
-                    if (e.key === 'Escape') { menu.style.display = 'none'; syncText(); }
-                    if (e.key === 'Enter') { e.preventDefault(); var first = menu.querySelector('div'); if (first && first.textContent !== '没有匹配的候选') first.dispatchEvent(new MouseEvent('mousedown', {bubbles: true})); }
+                    // 已选项的文字不是输入内容：开始键入时先清空，避免在“张三”后面追加成“张三李四”。
+                    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey
+                        && input.value && input.value === selectedText()) {
+                        input.value = '';
+                    }
+                    if (e.key === 'Escape') { menu.style.display = 'none'; syncText(); return; }
+                    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                        if (menu.style.display !== 'block') openMenu(input.value);
+                        if (menuItems.length) {
+                            e.preventDefault();
+                            activeIdx = (activeIdx + (e.key === 'ArrowDown' ? 1 : -1) + menuItems.length) % menuItems.length;
+                            paintActive();
+                        }
+                        return;
+                    }
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        if (menu.style.display !== 'block') openMenu(input.value);
+                        chooseOption(hits[activeIdx]);
+                    }
                 });
                 input.addEventListener('blur', function () {
                     setTimeout(function () { syncText(); menu.style.display = 'none'; }, 150);
                 });
-                document.addEventListener('click', function (e) {
-                    if (!wrap.contains(e.target)) { menu.style.display = 'none'; syncText(); }
+                sel.addEventListener('change', function () {
+                    if (menu.style.display !== 'block') syncText();
                 });
                 if (sel.form) {
                     sel.form.addEventListener('submit', function (e) {
@@ -851,6 +938,26 @@
                 syncText();
             });
         }
+        function isCandidateNode(n) {
+            if (!n || n.nodeType !== 1) return false;
+            return (n.matches && n.matches('select')) || (n.querySelector && !!n.querySelector('select'));
+        }
+        var scheduled = false;
+        function scheduleBuild() {
+            if (scheduled) return;
+            scheduled = true;
+            requestAnimationFrame(function () { scheduled = false; build(); });
+        }
+        if (window.MutationObserver && document.body) {
+            new MutationObserver(function (muts) {
+                for (var i = 0; i < muts.length; i++) {
+                    var nodes = muts[i].addedNodes;
+                    for (var j = 0; j < nodes.length; j++) {
+                        if (isCandidateNode(nodes[j])) { scheduleBuild(); return; }
+                    }
+                }
+            }).observe(document.body, {childList: true, subtree: true});
+        }
         if (document.readyState === 'loading') {
             document.addEventListener('DOMContentLoaded', build);
         } else {
@@ -867,60 +974,164 @@
             var listId = input.getAttribute('list');
             var list = listId ? document.getElementById(listId) : null;
             if (!list) return;
-            var opts = Array.prototype.slice.call(list.options).map(function (o) {
-                return {v: o.value, label: (o.textContent || o.value || '').trim()};
-            }).filter(function (o) { return o.v || o.label; });
-            if (!opts.length) return;
             input.dataset.searchReady = '1';
             input.removeAttribute('list');
             input.autocomplete = 'off';
+            input.title = '输入姓名/账号/关键词过滤；↑↓ 选择，Enter 确认';
             var wrap = document.createElement('div');
             wrap.style.cssText = 'position:relative;display:block;min-width:0;';
             input.parentNode.insertBefore(wrap, input);
             wrap.appendChild(input);
             var menu = document.createElement('div');
-            menu.style.cssText = 'display:none;position:absolute;left:0;right:0;top:100%;z-index:3000;max-height:260px;overflow:auto;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 8px 24px rgba(15,23,42,.14);margin-top:4px;';
+            menu.style.cssText = 'display:none;position:absolute;left:0;right:0;top:100%;z-index:3000;max-height:280px;overflow:auto;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 8px 24px rgba(15,23,42,.14);margin-top:4px;';
             wrap.appendChild(menu);
+            var menuItems = [], hits = [], activeIdx = 0, choosing = false;
+            function liveOptions() {
+                // 不缓存：datalist 可能由页面脚本动态填充（如审批人候选）。
+                return Array.prototype.slice.call(list.options).map(function (o) {
+                    return {v: o.value, label: (o.textContent || o.value || '').trim(), disabled: o.disabled};
+                }).filter(function (o) { return !o.disabled && (o.v || o.label); });
+            }
+            function choose(o) {
+                if (!o) return;
+                choosing = true;
+                input.value = o.v;
+                input.dispatchEvent(new Event('input', {bubbles: true}));
+                input.dispatchEvent(new Event('change', {bubbles: true}));
+                choosing = false;
+                menu.style.display = 'none';
+            }
+            function paintActive() {
+                menuItems.forEach(function (item, i) {
+                    item.style.background = i === activeIdx ? '#eff6ff' : '#fff';
+                });
+                if (menuItems[activeIdx] && menuItems[activeIdx].scrollIntoView) {
+                    menuItems[activeIdx].scrollIntoView({block: 'nearest'});
+                }
+            }
             function render(q) {
-                q = (q || '').toLowerCase();
-                var hits = opts.filter(function (o) {
+                q = (q || '').trim().toLowerCase();
+                var all = liveOptions();
+                var matched = all.filter(function (o) {
                     return !q || o.label.toLowerCase().indexOf(q) >= 0 || o.v.toLowerCase().indexOf(q) >= 0;
-                }).slice(0, 60);
+                });
+                hits = matched.slice(0, 60);
                 menu.innerHTML = '';
+                menuItems = [];
                 if (!hits.length) {
                     var empty = document.createElement('div');
-                    empty.textContent = '没有匹配的候选';
-                    empty.style.cssText = 'padding:9px 12px;color:#94a3b8;font-size:12px;';
+                    empty.textContent = all.length ? '没有匹配的候选，换个姓名/账号关键词试试' : '暂无可选项';
+                    empty.style.cssText = 'padding:10px 12px;color:#94a3b8;font-size:12px;line-height:1.6;';
                     menu.appendChild(empty);
-                } else {
-                    hits.forEach(function (o) {
-                        var item = document.createElement('div');
-                        item.textContent = o.label + (o.v && o.v !== o.label ? '（' + o.v + '）' : '');
-                        item.style.cssText = 'padding:8px 12px;font-size:13px;cursor:pointer;';
-                        item.addEventListener('mouseenter', function () { item.style.background = '#eff6ff'; });
-                        item.addEventListener('mouseleave', function () { item.style.background = '#fff'; });
-                        item.addEventListener('mousedown', function (e) {
-                            e.preventDefault();
-                            input.value = o.v || o.label;
-                            menu.style.display = 'none';
-                            input.dispatchEvent(new Event('input', {bubbles: true}));
-                            input.dispatchEvent(new Event('change', {bubbles: true}));
-                        });
-                        menu.appendChild(item);
-                    });
+                    menu.style.display = 'block';
+                    return;
                 }
+                hits.forEach(function (o, idx) {
+                    var item = document.createElement('div');
+                    item.textContent = o.label + (o.v && o.v !== o.label ? '（' + o.v + '）' : '');
+                    item.style.cssText = 'padding:8px 12px;font-size:13px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+                    if (o.v === input.value) item.style.fontWeight = '600';
+                    item.addEventListener('mouseenter', function () { activeIdx = idx; paintActive(); });
+                    item.addEventListener('mousedown', function (e) {
+                        e.preventDefault();
+                        choose(o);
+                    });
+                    menu.appendChild(item);
+                    menuItems.push(item);
+                });
+                if (matched.length > hits.length) {
+                    var more = document.createElement('div');
+                    more.textContent = '仅显示前 ' + hits.length + ' 条（共 ' + matched.length + ' 条），继续输入可缩小范围';
+                    more.style.cssText = 'padding:7px 12px;color:#94a3b8;font-size:11px;border-top:1px solid #f1f5f9;background:#fafafa;';
+                    menu.appendChild(more);
+                }
+                activeIdx = Math.max(0, hits.findIndex(function (o) { return o.v === input.value; }));
+                paintActive();
                 menu.style.display = 'block';
             }
-            input.addEventListener('focus', function () { render(''); });
-            input.addEventListener('input', function () { render(input.value); });
+            input.addEventListener('focus', function () {
+                input.dataset.searchBase = input.value || '';
+                render('');
+            });
+            input.addEventListener('input', function () {
+                if (choosing) return;
+                // 中文输入法/直接插入文本不会触发可识别的单个按键 keydown，
+                // 这里兜底剥掉聚焦时已有的候选文字，避免“周计划李”这种拼接。
+                var base = input.dataset.searchBase || '';
+                if (base && input.value.length > base.length && input.value.slice(0, base.length) === base) {
+                    input.value = input.value.slice(base.length);
+                }
+                input.dataset.searchBase = '';
+                render(input.value);
+            });
+            input.addEventListener('beforeinput', function (e) {
+                // insertText 不一定带 keydown（中文输入法/移动端），这里直接替换旧值。
+                if (e.inputType === 'insertText' && input.value
+                    && liveOptions().some(function (o) { return o.v === input.value || o.label === input.value; })) {
+                    e.preventDefault();
+                    input.value = e.data || '';
+                    input.dataset.searchBase = '';
+                    render(input.value);
+                }
+            });
+            input.addEventListener('compositionstart', function () {
+                // 中文输入法在已有候选值上直接输入时，先清空旧文字（含光标停在中间的情况）。
+                if (input.value && liveOptions().some(function (o) { return o.v === input.value || o.label === input.value; })) {
+                    input.value = '';
+                    input.dataset.searchBase = '';
+                }
+            });
             input.addEventListener('keydown', function (e) {
-                if (e.key === 'Escape') menu.style.display = 'none';
+                // 字段里已经是某个候选时，直接键入视为“换一个人”，先清空再搜；
+                // 否则“周计划”后面会拼成“周计划李”，搜不到任何候选。
+                if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && input.value
+                    && liveOptions().some(function (o) { return o.v === input.value || o.label === input.value; })) {
+                    input.value = '';
+                }
+                if (e.key === 'Escape') { menu.style.display = 'none'; return; }
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                    if (menu.style.display !== 'block') render(input.value);
+                    if (menuItems.length) {
+                        e.preventDefault();
+                        activeIdx = (activeIdx + (e.key === 'ArrowDown' ? 1 : -1) + menuItems.length) % menuItems.length;
+                        paintActive();
+                    }
+                    return;
+                }
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (menu.style.display !== 'block') render(input.value);
+                    choose(hits[activeIdx]);
+                }
+            });
+            input.addEventListener('blur', function () {
+                setTimeout(function () { menu.style.display = 'none'; }, 150);
             });
             document.addEventListener('click', function (e) {
                 if (!wrap.contains(e.target)) menu.style.display = 'none';
             });
         }
         function build() { document.querySelectorAll('input[list]').forEach(enhance); }
+        function isListInputNode(n) {
+            if (!n || n.nodeType !== 1) return false;
+            return (n.matches && n.matches('input[list]')) || (n.querySelector && !!n.querySelector('input[list]'));
+        }
+        var scheduled = false;
+        function scheduleBuild() {
+            if (scheduled) return;
+            scheduled = true;
+            requestAnimationFrame(function () { scheduled = false; build(); });
+        }
+        if (window.MutationObserver && document.body) {
+            new MutationObserver(function (muts) {
+                for (var i = 0; i < muts.length; i++) {
+                    var nodes = muts[i].addedNodes;
+                    for (var j = 0; j < nodes.length; j++) {
+                        if (isListInputNode(nodes[j])) { scheduleBuild(); return; }
+                    }
+                }
+            }).observe(document.body, {childList: true, subtree: true});
+        }
         if (document.readyState === 'loading') {
             document.addEventListener('DOMContentLoaded', build);
         } else {
