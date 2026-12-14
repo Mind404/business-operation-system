@@ -102,10 +102,10 @@
             <a href="{{ url_for('univer_sheet.open_room', rid=r.id) }}" style="flex-shrink:0;padding:8px 22px;background:#eff6ff;color:#1e40af;border:1px solid #bfdbfe;border-radius:8px;font-size:13px;text-decoration:none;">打开表格 →</a>
             {% if is_manager or r.created_by == username %}
             <a href="{{ url_for('univer_sheet.manage_acl', rid=r.id) }}" style="flex-shrink:0;padding:8px 12px;background:#f9fafb;color:#374151;border:1px solid #d1d5db;border-radius:8px;font-size:13px;text-decoration:none;">🔐 权限</a>
-            <button onclick="renameRoom({{ r.id }}, '{{ r.name }}')" title="重命名（写错可改）" style="flex-shrink:0;background:none;border:1px solid #d1d5db;color:#374151;border-radius:8px;cursor:pointer;font-size:13px;padding:8px 12px;">✏️ 重命名</button>
+            <button type="button" onclick="renameRoom({{ r.id }}, '{{ r.name }}')" title="重命名（写错可改）" style="flex-shrink:0;background:none;border:1px solid #d1d5db;color:#374151;border-radius:8px;cursor:pointer;font-size:13px;padding:8px 12px;">✏️ 重命名</button>
             {% endif %}
             {% if is_manager or r.created_by == username %}
-            <button onclick="delRoom({{ r.id }}, '{{ r.name }}')" title="删除" style="flex-shrink:0;background:none;border:none;color:#c0392b;cursor:pointer;font-size:16px;padding:6px;">🗑</button>
+            <button type="button" onclick="delRoom({{ r.id }}, '{{ r.name }}')" title="删除" style="flex-shrink:0;background:none;border:none;color:#c0392b;cursor:pointer;font-size:16px;padding:6px;">🗑</button>
             {% endif %}
         </div>
         {% endfor %}

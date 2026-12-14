@@ -206,7 +206,7 @@
             <h3 class="panel-title">📝 最近动态</h3>
             <div class="panel-actions">
                 <a class="log-export-btn" href="{{ url_for('logs_export') }}" title="导出全部操作日志（Excel）">⬇ 导出全量</a>
-                <button class="log-export-btn log-clear-btn" onclick="clearAllLogs()" title="清空全部动态日志（建议先导出备份）">🗑 清空</button>
+                <button type="button" class="log-export-btn log-clear-btn" onclick="clearAllLogs()" title="清空全部动态日志（建议先导出备份）">🗑 清空</button>
             </div>
         </div>
         <div class="activity-compact" id="activityList"

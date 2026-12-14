@@ -54,7 +54,7 @@
       {% endif %}
       <a class="do-btn defect" href="{{ url_for('dept_testing.defect_new', ref=row['id'], origin='demand') }}" title="发现这条需求相关的问题？直接登记到部门测试缺陷库">报缺陷</a>
       {% if row['status'] != STATUS_CLOSED and can_close %}
-      <button class="do-btn danger" type="button" onclick="document.getElementById('closeBox').style.display='block'">关闭工单</button>
+      <button class="do-btn danger" type="button" onclick="openCloseBox()">关闭工单</button>
       {% elif row['status'] != STATUS_CLOSED and row['version_no'] %}
       <span class="do-pill" style="background:#eef4ff;color:#1d4ed8;border-color:#c7d9ff">已纳入版本</span>
       {% endif %}
@@ -106,6 +106,7 @@
     <form method="post" action="{{ url_for('demand_order.close', order_id=row['id']) }}" style="display:flex;gap:8px;align-items:center">
       <input class="do-input" name="close_reason" placeholder="填写关闭原因（必填）" required>
       <button class="do-btn danger" type="submit">确认关闭</button>
+      <button class="do-btn" type="button" onclick="document.getElementById('closeBox').style.display='none'">取消</button>
     </form>
   </div>
   {% endif %}
@@ -950,4 +951,16 @@
     </div>
   {% endif %}
 </div>
+<script>
+function openCloseBox() {
+  var box = document.getElementById('closeBox');
+  if (!box) return;
+  box.style.display = 'block';
+  var input = box.querySelector('input[name="close_reason"]');
+  if (input) {
+    if (window.uiReveal) uiReveal(box, 90); else if (box.scrollIntoView) box.scrollIntoView({behavior:'smooth', block:'center'});
+    setTimeout(function(){ input.focus(); }, 50);
+  }
+}
+</script>
 {% endblock %}

@@ -129,7 +129,7 @@
     <span style="font-size:13px;color:#a33;">
         本项目的任务未通过审批，重新提交后由管理员整体审批。
     </span>
-    <button onclick="resubmitTasks()" style="padding:6px 14px;background:#2563eb;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:13px;">重新提交审批</button>
+    <button type="button" onclick="resubmitTasks()" style="padding:6px 14px;background:#2563eb;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:13px;">重新提交审批</button>
 </div>
 {% endif %}
 
@@ -137,7 +137,7 @@
 <div style="padding:12px 16px;margin:8px 0;background:#fde6e6;border:1px solid #f5b5b5;border-radius:6px;display:flex;align-items:center;gap:10px;">
     <span style="font-size:16px;">⛔</span>
     <span style="font-size:13px;color:#a33;">该项目已被管理员驳回，需重新提交审批，通过后才能导入任务。</span>
-    <button onclick="resubmitProject()" style="padding:6px 14px;background:#2563eb;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:13px;">重新提交审批</button>
+    <button type="button" onclick="resubmitProject()" style="padding:6px 14px;background:#2563eb;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:13px;">重新提交审批</button>
 </div>
 {% endif %}
 
@@ -164,6 +164,7 @@
 
 <!-- v13.0.0.22（P0）：导入前差异预览，确认后才真正写库 -->
 <div id="importPreviewMask"
+     onclick="if(event.target===this)closeImportPreview()"
      style="display:none;position:fixed;inset:0;background:rgba(15,23,42,.5);z-index:9300;align-items:center;justify-content:center;">
     <div style="background:#fff;border-radius:12px;width:720px;max-width:94vw;max-height:86vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.3);">
         <div style="padding:15px 20px;border-bottom:1px solid #e5e7eb;">
@@ -324,7 +325,7 @@
             <td style="padding:7px 4px;border:1px solid #d0d7e5;text-align:center;">
                 {% set notes_count = (t.notes|from_json|length) if t.notes else 0 %}
                 {% if t.can_note %}
-                <button onclick="{% if current_role in ('admin','platform_admin') or t.approval_status=='已通过' %}showNotes({{ t.id }}, this){% else %}alert('任务审批通过后才能登记进展');{% endif %}" title="{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后才能登记进展{% else %}查看/登记进展{% endif %}" style="background:{% if current_role in ('admin','platform_admin') or t.approval_status=='已通过' %}#e8f0fe;border:1px solid #b8d4fe;{% else %}#f5f5f5;{% endif %}border-radius:6px;cursor:{% if current_role in ('admin','platform_admin') or t.approval_status=='已通过' %}pointer;{% else %}default;{% endif %}font-size:16px;padding:2px 6px;position:relative;line-height:1;{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}opacity:0.4;{% endif %}">
+                <button type="button" onclick="{% if current_role in ('admin','platform_admin') or t.approval_status=='已通过' %}showNotes({{ t.id }}, this){% else %}alert('任务审批通过后才能登记进展');{% endif %}" title="{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后才能登记进展{% else %}查看/登记进展{% endif %}" style="background:{% if current_role in ('admin','platform_admin') or t.approval_status=='已通过' %}#e8f0fe;border:1px solid #b8d4fe;{% else %}#f5f5f5;{% endif %}border-radius:6px;cursor:{% if current_role in ('admin','platform_admin') or t.approval_status=='已通过' %}pointer;{% else %}default;{% endif %}font-size:16px;padding:2px 6px;position:relative;line-height:1;{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}opacity:0.4;{% endif %}">
                     📝
                     {% if notes_count > 0 %}
                     <span style="position:absolute;top:-6px;right:-8px;background:#c0392b;color:#fff;font-size:10px;border-radius:8px;padding:0 4px;">{{ notes_count }}</span>
@@ -341,7 +342,7 @@
                     {% if t.can_download %}
                     <a href="{{ url_for('wbs.wbs_download', filename=f) }}" download="{{ show_name }}" title="{{ show_name }}" style="display:block;font-size:11px;color:#2563eb;max-width:72px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📎{{ show_name }}</a>
                     {% if t.can_del_attach %}
-                    <button onclick="delFile({{ t.id }}, {{ f|tojson }}, {{ show_name|tojson }})" style="background:none;border:none;color:#c0392b;cursor:pointer;font-size:12px;line-height:1;padding:0 1px;" title="删除">✕</button>
+                    <button type="button" onclick="delFile({{ t.id }}, {{ f|tojson }}, {{ show_name|tojson }})" style="background:none;border:none;color:#c0392b;cursor:pointer;font-size:12px;line-height:1;padding:0 1px;" title="删除">✕</button>
                     {% endif %}
                     {% else %}<span title="{{ show_name }}" style="font-size:11px;color:#64748b;max-width:72px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📎{{ show_name }}</span>{% endif %}
                 </div>
@@ -493,14 +494,14 @@
 {% endif %}
 
 <!-- 进展流水弹窗 -->
-<div id="noteModal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.4);z-index:9999;">
+<div id="noteModal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.4);z-index:9999;" onclick="if(event.target===this)closeNotes()">
     <div style="background:#fff;max-width:520px;margin:60px auto;border-radius:10px;padding:20px;max-height:70vh;overflow-y:auto;">
         <h3 style="margin:0 0 12px;font-size:16px;">进展流水</h3>
         <div id="noteList" style="margin-bottom:12px;font-size:13px;"></div>
         <textarea id="noteInput" rows="2" placeholder="写一句今天的进展..." style="width:100%;padding:8px;border:1px solid #ccd;border-radius:6px;font-size:13px;box-sizing:border-box;"></textarea>
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;">
-            <button onclick="closeNotes()" style="padding:7px 14px;background:#eef2f7;border:1px solid #ccd;border-radius:6px;cursor:pointer;font-size:13px;">关闭</button>
-            <button onclick="submitNote()" style="padding:7px 14px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;">提交</button>
+            <button type="button" onclick="closeNotes()" style="padding:7px 14px;background:#eef2f7;border:1px solid #ccd;border-radius:6px;cursor:pointer;font-size:13px;">关闭</button>
+            <button type="button" onclick="submitNote()" style="padding:7px 14px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;">提交</button>
         </div>
     </div>
 </div>
@@ -640,11 +641,13 @@ function tryImport() {
     if (label) label.textContent = name;
     const mask = document.getElementById('importTipMask');
     if (mask) mask.style.display = 'flex';
+    if (window.uiLockScroll) uiLockScroll(true);
 }
 
 function importTipContinue() {
     const mask = document.getElementById('importTipMask');
     if (mask) mask.style.display = 'none';
+    if (window.uiLockScroll) uiLockScroll(false);
     document.getElementById('importRealFile').click();
 }
 
@@ -668,6 +671,12 @@ function onImportFileChosen(input) {
 }
 
 function renderImportPreview(res, fname) {
+    res = res || {};
+    res.counts = res.counts || {};
+    res.add = res.add || [];
+    res.update = res.update || [];
+    res.missing = res.missing || [];
+    res.errors = res.errors || [];
     document.getElementById('importPreviewFile').textContent = fname || '—';
     const body = document.getElementById('importPreviewBody');
     const btn = document.getElementById('importConfirmBtn');
@@ -722,10 +731,14 @@ function renderImportPreview(res, fname) {
     }
     body.innerHTML = html;
     document.getElementById('importPreviewMask').style.display = 'flex';
+    if (window.uiLockScroll) uiLockScroll(true);
+    if (btn && !btn.disabled) btn.focus();
 }
 
 function closeImportPreview() {
     document.getElementById('importPreviewMask').style.display = 'none';
+    pendingImportFile = null;
+    if (window.uiLockScroll) uiLockScroll(false);
 }
 
 function doImportNow() {
@@ -742,7 +755,18 @@ function doImportNow() {
 function importTipClose() {
     const mask = document.getElementById('importTipMask');
     if (mask) mask.style.display = 'none';
+    if (window.uiLockScroll) uiLockScroll(false);
 }
+
+document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    const preview = document.getElementById('importPreviewMask');
+    if (preview && preview.style.display === 'flex') { closeImportPreview(); return; }
+    const tip = document.getElementById('importTipMask');
+    if (tip && tip.style.display === 'flex') { importTipClose(); return; }
+    const notes = document.getElementById('noteModal');
+    if (notes && notes.style.display === 'block') closeNotes();
+});
 
 function batchApprove(action) {
     const tip = action === 'approve' ? '确认通过本项目所有待审批任务？' : '确认驳回本项目所有待审批任务？';
@@ -798,24 +822,37 @@ function openRemarkEditor(el, tid, old) {
     btns.appendChild(cancel); btns.appendChild(save);
     box.appendChild(h); box.appendChild(ta); box.appendChild(btns);
     mask.appendChild(box); document.body.appendChild(mask);
+    if (window.uiLockScroll) uiLockScroll(true);
     ta.focus();
-    const close = () => mask.remove();
+    let closed = false, saving = false;
+    const close = () => {
+        if (closed) return;
+        closed = true;
+        mask.remove();
+        document.removeEventListener('keydown', escClose, true);
+        if (window.uiLockScroll) uiLockScroll(false);
+    };
+    function escClose(e){ if (e.key === 'Escape') { e.preventDefault(); close(); } }
+    document.addEventListener('keydown', escClose, true);
     cancel.onclick = close;
     mask.addEventListener('click', e => { if (e.target === mask) close(); });
     const submit = () => {
+        if (saving || closed) return;
+        saving = true;
+        save.disabled = true;
+        save.style.opacity = '0.65';
         const v = ta.value;
         fetch(`/wbs/task/${tid}/inline`, {
             method:'POST', headers:{'Content-Type':'application/json'},
             body: JSON.stringify({field:'remark', value:v})
         }).then(r=>r.json()).then(res => {
             if (res.ok) { el.textContent = v; close(); }
-            else { alert(res.msg||'保存失败'); }
-        }).catch(()=>{ alert('网络异常，保存失败'); });
+            else { alert(res.msg||'保存失败'); saving = false; save.disabled = false; save.style.opacity = '1'; }
+        }).catch(()=>{ alert('网络异常，保存失败'); saving = false; save.disabled = false; save.style.opacity = '1'; });
     };
     save.onclick = submit;
     ta.addEventListener('keydown', e => {
         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); }
-        if (e.key === 'Escape') close();
     });
 }
 
@@ -967,6 +1004,7 @@ function openNewTaskDrawer(){
     const mask = document.getElementById('newTaskMask');
     if (!mask) return;
     mask.style.display = 'block';
+    if (window.uiLockScroll) uiLockScroll(true);
     const msg = document.getElementById('nt_msg');
     if (msg) { msg.style.display = 'none'; msg.textContent = ''; msg.style.color='#c0392b'; }
     restoreNewTaskDraft();
@@ -977,6 +1015,7 @@ function closeNewTaskDrawer(){
     const mask = document.getElementById('newTaskMask');
     if (mask) mask.style.display = 'none';
     document.removeEventListener('keydown', ntEscHandler);
+    if (window.uiLockScroll) uiLockScroll(false);
 }
 function submitNewTask(){
     const val = function(id){ const el = document.getElementById(id); return el ? el.value : ''; };
@@ -1230,6 +1269,7 @@ function showNotes(tid, btn) {
     currentTid = tid;
     if (btn) currentNoteBtn = btn;
     document.getElementById('noteModal').style.display = 'block';
+    if (window.uiLockScroll) uiLockScroll(true);
     document.getElementById('noteInput').value = '';
     fetch(`/wbs/task/${tid}/notes_data`).then(r=>r.json()).then(data => {
         const list = document.getElementById('noteList');
@@ -1246,13 +1286,13 @@ function showNotes(tid, btn) {
             `<div style="padding:8px;border-bottom:1px solid #eef;margin-bottom:6px;" id="note-item-${i}">
                 <div style="display:flex;justify-content:space-between;align-items:center;">
                     <div style="color:#888;font-size:11px;">${n.date} · ${n.author}</div>
-                    ${n.can_edit ? `<button onclick="editNote(${currentTid}, ${i}, this)" title="编辑" style="border:none;background:#eef2f7;border-radius:4px;cursor:pointer;font-size:12px;padding:2px 8px;">✏️ 编辑</button>` : ''}
+                    ${n.can_edit ? `<button type="button" onclick="editNote(${currentTid}, ${i}, this)" title="编辑" style="border:none;background:#eef2f7;border-radius:4px;cursor:pointer;font-size:12px;padding:2px 8px;">✏️ 编辑</button>` : ''}
                 </div>
                 <div style="margin-top:2px;">${n.content}</div>
             </div>`).join('');
     });
 }
-function closeNotes(){ document.getElementById('noteModal').style.display='none'; }
+function closeNotes(){ document.getElementById('noteModal').style.display='none'; if (window.uiLockScroll) uiLockScroll(false); }
 
 // 行内编辑进展记录：把内容变成输入框，保存后调用更新接口
 function editNote(tid, idx, btn) {
@@ -1261,8 +1301,8 @@ function editNote(tid, idx, btn) {
     const oldText = contentDiv.textContent.trim();
     contentDiv.innerHTML = `<textarea id="note-edit-${idx}" rows="2" style="width:100%;padding:8px;border:1px solid #ccd;border-radius:6px;font-size:13px;box-sizing:border-box;">${oldText.replace(/</g, '&lt;')}</textarea>
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;">
-            <button onclick="cancelEdit(${idx}, '${oldText.replace(/'/g, "\\'").replace(/</g, '&lt;')}')" style="padding:4px 10px;background:#eef2f7;border:1px solid #ccd;border-radius:6px;cursor:pointer;font-size:12px;">取消</button>
-            <button onclick="saveNote(${tid}, ${idx})" style="padding:4px 10px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;">保存</button>
+            <button type="button" onclick="cancelEdit(${idx}, '${oldText.replace(/'/g, "\\'").replace(/</g, '&lt;')}')" style="padding:4px 10px;background:#eef2f7;border:1px solid #ccd;border-radius:6px;cursor:pointer;font-size:12px;">取消</button>
+            <button type="button" onclick="saveNote(${tid}, ${idx})" style="padding:4px 10px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;">保存</button>
         </div>`;
     btn.style.display = 'none';
     document.getElementById('note-edit-' + idx).focus();

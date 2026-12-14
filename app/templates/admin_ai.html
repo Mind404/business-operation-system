@@ -124,8 +124,8 @@
 {% block content %}
 <!-- 子页面 Tab -->
 <div class="ai-tabs">
-    <button class="ai-tab active" id="tabChat" onclick="switchTab('chat')">💬 AI 对话</button>
-    <button class="ai-tab" id="tabCfg" onclick="switchTab('cfg')">📋 模型配置</button>
+    <button type="button" class="ai-tab active" id="tabChat" onclick="switchTab('chat')">💬 AI 对话</button>
+    <button type="button" class="ai-tab" id="tabCfg" onclick="switchTab('cfg')">📋 模型配置</button>
 </div>
 
 <!-- ============ 子页面①：AI 对话（仿豆包/Kimi） ============ -->
@@ -133,7 +133,7 @@
     <div class="chat-layout">
         <div class="conv-side">
             <div class="conv-head">
-                <button class="btn btn-primary" onclick="newConversation()">＋ 新建会话</button>
+                <button type="button" class="btn btn-primary" onclick="newConversation()">＋ 新建会话</button>
             </div>
             <div class="conv-list" id="convList">
                 <div class="conv-empty">暂无历史会话<br>点击上方「新建会话」开始</div>
@@ -146,7 +146,7 @@
                 <span class="ai-hint">（AI 仅读取有数据的业务表）</span>
                 <span class="ctx-usage" id="ctxUsage" title="当前会话上下文占用：消息字符总数（约 1 汉字≈1 字符）">上下文 ≈ 0 字符</span>
                 <span class="spacer"></span>
-                <button class="btn btn-clear" onclick="clearChat()">🗑 清空对话</button>
+                <button type="button" class="btn btn-clear" onclick="clearChat()">🗑 清空对话</button>
             </div>
             <div class="chat-body" id="chatBody">
                 <div class="chat-empty" id="chatEmpty">
@@ -158,7 +158,7 @@
             </div>
             <div class="chat-input-row">
                 <textarea class="chat-input-box" id="chatQ" rows="1" placeholder="输入要分析的问题，Enter 发送，Shift+Enter 换行…"></textarea>
-                <button class="btn btn-primary btn-send" id="btnSend" onclick="sendChat()">发送</button>
+                <button type="button" class="btn btn-primary btn-send" id="btnSend" onclick="sendChat()">发送</button>
             </div>
         </div>
     </div>
@@ -170,7 +170,7 @@
         <div class="cfg-left">
             <div class="cfg-left-head">
                 <span>模型服务商</span>
-                <button class="btn" style="padding:4px 10px; font-size:12px;" onclick="newProvider()">+ 新增</button>
+                <button type="button" class="btn" style="padding:4px 10px; font-size:12px;" onclick="newProvider()">+ 新增</button>
             </div>
             <div class="ai-provider-list" id="providerList"></div>
         </div>
@@ -207,9 +207,9 @@
                 </div>
             </div>
             <div class="ai-actions">
-                <button class="btn" onclick="detect()">🔍 检测</button>
-                <button class="btn btn-primary" onclick="saveProvider()">💾 保存配置</button>
-                <button class="btn btn-danger" id="btnDel" onclick="delProvider()">🗑 删除</button>
+                <button type="button" class="btn" onclick="detect()">🔍 检测</button>
+                <button type="button" class="btn btn-primary" onclick="saveProvider()">💾 保存配置</button>
+                <button type="button" class="btn btn-danger" id="btnDel" onclick="delProvider()">🗑 删除</button>
                 <span class="ai-hint" style="margin-left:auto;">提示：密钥只保存在本机数据库中，不会外传</span>
             </div>
             <div class="ai-detect-msg" id="detectMsg"></div>
@@ -427,7 +427,7 @@ function addMsg(role, txt, cls, mid, aborted) {
         '<div class="bubble">' +
             '<div class="meta"><span class="name">' + (role === 'ai' ? 'AI 分析助手' : '我') + '</span>' +
             '<span>' + nowTime() + '</span>' +
-            (role === 'ai' && txt ? '<button class="copy-btn" onclick="copyMsg(this)">📋 复制</button>' : '') +
+            (role === 'ai' && txt ? '<button type="button" class="copy-btn" onclick="copyMsg(this)">📋 复制</button>' : '') +
             '</div>' +
             '<div class="content ' + (cls || '') + '">' + txt + '</div>' +
             abortTag +
@@ -439,9 +439,9 @@ function addMsg(role, txt, cls, mid, aborted) {
 }
 function opsHtml(role, mid) {
     const editBtn = role === 'user'
-        ? '<button class="op" onclick="editMsg(this,' + mid + ')" title="修改这条问题并重新提问">✏️ 编辑</button>' : '';
+        ? '<button type="button" class="op" onclick="editMsg(this,' + mid + ')" title="修改这条问题并重新提问">✏️ 编辑</button>' : '';
     return '<div class="msg-ops">' + editBtn +
-        '<button class="op danger" onclick="delMsg(this,' + mid + ')" title="从对话中删除这条消息">🗑 删除</button></div>';
+        '<button type="button" class="op danger" onclick="delMsg(this,' + mid + ')" title="从对话中删除这条消息">🗑 删除</button></div>';
 }
 function bindMsgActions(wrap, mid) {
     // 流式完成后补绑定操作按钮（编辑/删除）
@@ -527,7 +527,7 @@ function renderConvList() {
             '<div class="t">' + esc(c.title || '新会话') + '</div>' +
             '<div class="m"><span>' + fmtTime(c.updated_at) + '</span>' +
             '<span class="usage">' + (c.msg_count || 0) + ' 条 · ' + fmtUsage(c.char_count || 0) + '</span>' +
-            '<button class="del" title="删除会话" onclick="event.stopPropagation(); deleteConversation(' + c.id + ')">✕</button></div>' +
+            '<button type="button" class="del" title="删除会话" onclick="event.stopPropagation(); deleteConversation(' + c.id + ')">✕</button></div>' +
         '</div>'
     ).join('');
 }
@@ -610,7 +610,7 @@ function addStreamBubble() {
             '<span>' + nowTime() + '</span>' +
             '<span class="stream-cursor"></span></div>' +
             '<div class="content"></div>' +
-            '<div class="msg-ops"><button class="op abort" id="btnAbort" onclick="stopStream()" title="停止生成，保留已生成部分">⏹ 中止生成</button></div>' +
+            '<div class="msg-ops"><button type="button" class="op abort" id="btnAbort" onclick="stopStream()" title="停止生成，保留已生成部分">⏹ 中止生成</button></div>' +
         '</div>';
     body.appendChild(wrap);
     body.scrollTop = body.scrollHeight;
@@ -809,8 +809,8 @@ function editMsg(btn, mid) {
     contentEl.innerHTML =
         '<textarea class="edit-ta">' + esc(old) + '</textarea>' +
         '<div class="msg-ops">' +
-        '<button class="op primary" onclick="saveEdit(this,' + mid + ')">💾 保存并重发</button>' +
-        '<button class="op" onclick="cancelEdit(this)">取消</button></div>';
+        '<button type="button" class="op primary" onclick="saveEdit(this,' + mid + ')">💾 保存并重发</button>' +
+        '<button type="button" class="op" onclick="cancelEdit(this)">取消</button></div>';
     if (opsEl) opsEl.style.display = 'none';
     contentEl.querySelector('.edit-ta').focus();
 }

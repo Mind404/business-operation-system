@@ -136,12 +136,12 @@
                 </td>
                 <td style="padding:8px 10px;color:#64748b;">{{ u.created_at or '-' }}</td>
                 <td style="padding:8px 10px;">
-                    <button onclick="toggleEdit({{ u.id }})" style="padding:4px 10px;font-size:12px;border:1px solid #bfdbfe;border-radius:5px;background:#eff6ff;color:#1e40af;cursor:pointer;">编辑</button>
-                    <button onclick="toggleRename({{ u.id }})" style="padding:4px 10px;font-size:12px;border:1px solid #ddd6fe;border-radius:5px;background:#f5f3ff;color:#6d28d9;cursor:pointer;">改名</button>
+                    <button type="button" onclick="toggleEdit({{ u.id }})" style="padding:4px 10px;font-size:12px;border:1px solid #bfdbfe;border-radius:5px;background:#eff6ff;color:#1e40af;cursor:pointer;">编辑</button>
+                    <button type="button" onclick="toggleRename({{ u.id }})" style="padding:4px 10px;font-size:12px;border:1px solid #ddd6fe;border-radius:5px;background:#f5f3ff;color:#6d28d9;cursor:pointer;">改名</button>
                     <form method="post" action="{{ url_for('admin_user_toggle', uid=u.id) }}" style="display:inline;">
                         <button type="submit" style="padding:4px 10px;font-size:12px;border:1px solid #fecaca;border-radius:5px;background:#fef2f2;color:#b91c1c;cursor:pointer;">{{ '停用' if u.is_active else '启用' }}</button>
                     </form>
-                    <button onclick="toggleReset({{ u.id }})" style="padding:4px 10px;font-size:12px;border:1px solid #e5e7eb;border-radius:5px;background:#f9fafb;color:#374151;cursor:pointer;">重置密码</button>
+                    <button type="button" onclick="toggleReset({{ u.id }})" style="padding:4px 10px;font-size:12px;border:1px solid #e5e7eb;border-radius:5px;background:#f9fafb;color:#374151;cursor:pointer;">重置密码</button>
                     {% if u.username != current_username %}
                     <form method="post" action="{{ url_for('admin_user_delete', uid=u.id) }}" style="display:inline;"
                           onsubmit="return confirm('确定删除用户「{{ u.username }}（{{ u.display_name or u.username }}）」？\n\n删除后该账号无法登录、列表不再显示，其历史数据归属记录会保留。')">

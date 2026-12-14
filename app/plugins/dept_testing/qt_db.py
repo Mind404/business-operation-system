@@ -10,6 +10,8 @@
 import json
 import os
 import re
+import threading
+import time
 from datetime import datetime
 
 from plugin_system import create_plugin_table, get_plugin_db
@@ -857,6 +859,28 @@ def clear_mutes_for_exec(exec_id):
     run('DELETE FROM %s WHERE exec_id=?' % t('qt_defect_mutes'), (exec_id,))
     return e
 
+
+# ---------------- 读多写少页面短缓存 ----------------
+# 部门测试首页/任务列表会为每个任务聚合进度。5 秒缓存只服务于连续刷新和并发访问，
+# 任何 POST 都会立即清空，避免写操作后仍看到旧数字。
+_SHORT_CACHE = {}
+_SHORT_LOCK = threading.RLock()
+
+
+def cached_short(key, builder, ttl=5.0):
+    now = time.monotonic()
+    with _SHORT_LOCK:
+        hit = _SHORT_CACHE.get(key)
+        if hit and hit[0] > now:
+            return hit[1]
+        value = builder()
+        _SHORT_CACHE[key] = (now + ttl, value)
+        return value
+
+
+def clear_short_cache():
+    with _SHORT_LOCK:
+        _SHORT_CACHE.clear()
 
 # ---------------- 转测任务 / 迭代 ----------------
 def campaign_stats(cid):

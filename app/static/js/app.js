@@ -59,3 +59,109 @@ window.addEventListener('load', function() {
         console.log('页面加载完成，耗时:', Math.round(perf.loadEventEnd - perf.startTime), 'ms');
     }
 });
+
+
+// ---------------------------------------------------------------------------
+// v17.9.12.0：交互稳定性补丁
+// 1) 同一页面内筛选/页签切换后保留滚动位置，避免点击后“跳回顶部”。
+// 2) 返回列表高亮时，只在该行不在可视区时才滚动，避免当前页“跳一下”。
+// 3) 通用弹窗打开时锁住背景滚动，关闭后恢复。
+// ---------------------------------------------------------------------------
+(function () {
+    var KEY = '__ui_scroll_restore_v1';
+    function samePath(raw) {
+        try {
+            var u = new URL(raw, location.href);
+            return u.pathname === location.pathname && !u.hash;
+        } catch (e) { return false; }
+    }
+    function remember() {
+        try {
+            sessionStorage.setItem(KEY, JSON.stringify({p: location.pathname, y: Math.max(0, window.scrollY || 0), t: Date.now()}));
+        } catch (e) {}
+    }
+    function restore() {
+        try {
+            var raw = sessionStorage.getItem(KEY);
+            if (!raw) return;
+            var info = JSON.parse(raw);
+            if (!info || info.p !== location.pathname || (Date.now() - (info.t || 0)) > 60000) return;
+            var y = Math.max(0, parseInt(info.y, 10) || 0);
+            if (y < 8) return;
+            requestAnimationFrame(function () {
+                window.scrollTo(0, y);
+            });
+        } catch (e) {}
+    }
+    document.addEventListener('submit', function (e) {
+        var f = e.target;
+        if (!f || !f.method || f.method.toLowerCase() !== 'get') return;
+        var raw = f.getAttribute('action') || location.pathname + location.search;
+        try {
+            var u = new URL(raw, location.href);
+            // 翻页回第一页属于新页面，不保留滚动；筛选/切换页签保留。
+            if (u.pathname === location.pathname && !u.searchParams.has('page')) remember();
+        } catch (err) {}
+    }, true);
+    document.addEventListener('click', function (e) {
+        var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+        if (!a || a.target === '_blank' || a.target === '_top') return;
+        var href = a.getAttribute('href') || '';
+        if (!href || href.charAt(0) === '#' || href.indexOf('javascript:') === 0) return;
+        try {
+            var u = new URL(a.href, location.href);
+            if (u.pathname === location.pathname && u.search && u.search !== location.search && !u.searchParams.has('page')) remember();
+        } catch (err) {}
+    }, true);
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', restore);
+    else restore();
+    window.addEventListener('load', function () {
+        // 最后一次在资源加载完成后恢复：部分列表会在脚本执行后重建行高。
+        restore();
+        try { sessionStorage.removeItem(KEY); } catch (e) {}
+    });
+    window.uiReveal = function (el, margin) {
+        if (!el) return;
+        margin = margin == null ? 72 : margin;
+        var r = el.getBoundingClientRect();
+        if (r.top >= margin && r.bottom <= (window.innerHeight - margin)) return;
+        el.scrollIntoView({behavior: 'smooth', block: 'center'});
+    };
+    window.uiLockScroll = function (on) {
+        document.body.style.overflow = on ? 'hidden' : '';
+    };
+    // 原生 <dialog>.showModal() 统一接管背景滚动锁，避免不同插件各自实现时漏掉。
+    if (window.HTMLDialogElement && HTMLDialogElement.prototype.showModal) {
+        var unlockDialogs = function () {
+            if (!document.querySelector('dialog[open]')) window.uiLockScroll(false);
+        };
+        var originShowModal = HTMLDialogElement.prototype.showModal;
+        HTMLDialogElement.prototype.showModal = function () {
+            originShowModal.apply(this, arguments);
+            window.uiLockScroll(true);
+        };
+        var bindDialogClose = function (d) {
+            if (!d || d.dataset.uiLockBound === '1') return;
+            d.dataset.uiLockBound = '1';
+            d.addEventListener('close', unlockDialogs);
+        };
+        document.querySelectorAll('dialog').forEach(bindDialogClose);
+        document.addEventListener('click', function (e) {
+            var d = e.target;
+            if (!d || d.tagName !== 'DIALOG' || !d.open) return;
+            var r = d.getBoundingClientRect();
+            if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close();
+        });
+        if (window.MutationObserver) {
+            new MutationObserver(function (records) {
+                records.forEach(function (r) {
+                    r.addedNodes.forEach(function (n) {
+                        if (!n.querySelectorAll) return;
+                        if (n.tagName === 'DIALOG') bindDialogClose(n);
+                        n.querySelectorAll('dialog').forEach(bindDialogClose);
+                    });
+                });
+            }).observe(document.body, {childList: true, subtree: true});
+        }
+    }
+})();

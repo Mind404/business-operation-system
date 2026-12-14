@@ -174,14 +174,14 @@
 </div>
 
 {% if can_expand_wbs and chain and not chain.regression_only %}
-<div id="expandWbsModal" class="vp-modal-mask" style="display:none" onclick="if(event.target===this)closeExpandWbs()">
-  <div class="vp-modal" role="dialog" aria-modal="true" aria-labelledby="expandWbsTitle">
-    <div class="vp-modal-hd">
+<div id="expandWbsModal" class="vp-dialog-mask" style="display:none" onclick="if(event.target===this)closeExpandWbs()">
+  <div class="vp-dialog" role="dialog" aria-modal="true" aria-labelledby="expandWbsTitle">
+    <div class="vp-dialog-hd">
       <div>
         <h3 id="expandWbsTitle" style="margin:0">展开到 WBS</h3>
         <p class="vp-muted" style="margin:4px 0 0">把本版 {{ chain.demand_state.total }} 条需求一键生成 WBS 需求交付父任务。选已有项目，或直接按本版新建项目。</p>
       </div>
-      <button type="button" class="vp-modal-x" onclick="closeExpandWbs()" aria-label="关闭">×</button>
+      <button type="button" class="vp-dialog-x" onclick="closeExpandWbs()" aria-label="关闭">×</button>
     </div>
     <form id="expandWbsForm" method="post" onsubmit="return lockExpandSubmit(this)" action="{{ url_for('version_plan.version_expand_wbs', no=v['version_no']) }}">
       <input type="hidden" name="product" value="{{ v['product_code'] or '' }}">
@@ -203,7 +203,7 @@
         <input class="vp-input" name="new_project_name" value="{{ v['product_code'] or '' }} {{ v['version_no'] }} 版本交付" placeholder="项目名称">
         <div class="vp-small vp-muted" style="margin-top:5px">新项目会自动设为“已通过”，负责人是你；用于立即展开本版需求，不再等二次审批。</div>
       </div>
-      <div class="vp-modal-actions">
+      <div class="vp-dialog-actions">
         <button class="vp-btn" type="button" onclick="closeExpandWbs()">取消</button>
         <button class="vp-btn vp-btn-primary" type="submit" id="expandWbsSubmit">展开并回到版本详情</button>
       </div>
@@ -211,16 +211,19 @@
   </div>
 </div>
 <style>
-.vp-modal-mask{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:1000;display:flex;align-items:center;justify-content:center;padding:24px}
-.vp-modal{width:min(620px,100%);max-height:88vh;overflow:auto;background:#fff;border-radius:14px;box-shadow:0 24px 70px rgba(15,23,42,.25);padding:18px 20px}
-.vp-modal-hd{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;margin-bottom:14px}
-.vp-modal-x{border:0;background:transparent;font-size:26px;line-height:1;color:#64748b;cursor:pointer;padding:0 4px}
-.vp-modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:16px;padding-top:14px;border-top:1px solid #e5eaf2}
+.vp-dialog-mask{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:1000;display:flex;align-items:center;justify-content:center;padding:24px}
+.vp-dialog{width:min(620px,100%);max-height:88vh;overflow:auto;background:#fff;border-radius:14px;box-shadow:0 24px 70px rgba(15,23,42,.25);padding:18px 20px}
+.vp-dialog-hd{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;margin-bottom:14px}
+.vp-dialog-x{border:0;background:transparent;font-size:26px;line-height:1;color:#64748b;cursor:pointer;padding:0 4px}
+.vp-dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:16px;padding-top:14px;border-top:1px solid #e5eaf2}
 </style>
 <script>
-function openExpandWbs(){var m=document.getElementById('expandWbsModal');if(m)m.style.display='flex';toggleWbsMode();}
-function closeExpandWbs(){var m=document.getElementById('expandWbsModal');if(m)m.style.display='none';}
+function openExpandWbs(){var m=document.getElementById('expandWbsModal');if(m)m.style.display='flex';if(window.uiLockScroll)uiLockScroll(true);var f=document.getElementById('expandWbsSubmit');if(f&&!f.disabled)f.focus();toggleWbsMode();}
+function closeExpandWbs(){var m=document.getElementById('expandWbsModal');if(m)m.style.display='none';if(window.uiLockScroll)uiLockScroll(false);}
 function lockExpandSubmit(form){
+  var mode=(document.querySelector('#expandWbsModal input[name="project_mode"]:checked')||{}).value;
+  var sel=document.getElementById('expandWbsProject');
+  if(mode!=='new'&&(!sel||!sel.value)){alert('请先选择一个 WBS 项目，或改成「新建 WBS 项目」。');return false;}
   if(form.dataset.submitting==='1') return false;
   form.dataset.submitting='1';
   var btn=document.getElementById('expandWbsSubmit');
@@ -236,9 +239,11 @@ function toggleWbsMode(){
 }
 document.addEventListener('DOMContentLoaded',function(){
   var sel=document.getElementById('expandWbsProject');
-  if(sel && !sel.value){var first=Array.from(sel.options).find(function(o){return o.value&&!o.disabled;});if(first)sel.value=first.value;}
+  if(sel){var first=Array.from(sel.options).find(function(o){return o.value&&!o.disabled;});if(first&&!sel.value)sel.value=first.value;
+    if(!first){var nr=document.querySelector('#expandWbsModal input[name="project_mode"][value="new"]');if(nr)nr.checked=true;}}
   if({{ 'true' if request.args.get('expand_wbs') and not wbs_project_id else 'false' }}) openExpandWbs();
   toggleWbsMode();
+  document.addEventListener('keydown',function(e){if(e.key==='Escape'){var m=document.getElementById('expandWbsModal');if(m&&m.style.display!=='none')closeExpandWbs();}});
 });
 </script>
 {% endif %}

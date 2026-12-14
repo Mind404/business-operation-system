@@ -106,7 +106,7 @@
   }
   row = row || nodes[0];
   if (!row) return;
-  row.scrollIntoView({behavior: 'smooth', block: 'center'});
+  var _rr=row.getBoundingClientRect();if(_rr.top<72||_rr.bottom>(window.innerHeight-72))row.scrollIntoView({behavior:'smooth',block:'center'});
   row.classList.add('my-return-hit');
   setTimeout(function () {
     row.classList.remove('my-return-hit');

@@ -288,7 +288,7 @@
             <option value="">全部插件</option>
             {% for g in catalog %}<option value="{{ g.plugin_id }}">{{ g.plugin_name }} · {{ g.cfg_count }}/{{ g.events|length }}</option>{% endfor %}
         </select>
-        <button class="rl-toggle" id="rl-unc">只看未配置</button>
+        <button type="button" class="rl-toggle" id="rl-unc">只看未配置</button>
         <span class="rl-count" id="rl-count">共 {{ total_events }} 个节点</span>
     </div>
 

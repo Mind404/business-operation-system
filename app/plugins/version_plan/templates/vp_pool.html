@@ -296,11 +296,11 @@
 {% endif %}
 {% endif %}
 
-<div id="poolAction" class="vp-modal" aria-hidden="true">
-  <div class="vp-modal-box">
-    <div class="vp-modal-hd"><b id="poolActionTitle">规划处置</b><button type="button" onclick="closePoolAction()">×</button></div>
+<div id="poolAction" class="vp-modal" aria-hidden="true" onclick="if(event.target===this)closePoolAction()">
+  <div class="vp-modal-box" role="dialog" aria-modal="true" aria-labelledby="poolActionTitle">
+    <div class="vp-modal-hd"><b id="poolActionTitle">规划处置</b><button type="button" onclick="closePoolAction()" aria-label="关闭">×</button></div>
     <p id="poolActionHint" class="vp-muted"></p>
-    <form id="poolActionForm" method="post">
+    <form id="poolActionForm" method="post" onsubmit="return lockPoolSubmit(this)">
       <label class="vp-label">原因 <span class="req">*</span></label>
       <textarea class="vp-textarea" name="reason" id="poolActionReason" required placeholder="写清为什么挂起 / 不做，后续恢复和复盘要看"></textarea>
       <div class="vp-modal-actions">
@@ -321,16 +321,33 @@ function openPoolAction(kind, id, title) {
     ? '挂起会同步需求工单状态；恢复后回到挂起前的状态。'
     : '标记不做会关闭需求工单，关闭来源记为「版本规划不做」，可在「不做」中恢复。';
   document.getElementById('poolActionSubmit').className = 'vp-btn ' + (kind === 'hold' ? 'vp-btn-primary' : 'vp-btn-danger');
+  document.getElementById('poolActionSubmit').disabled = false;
   document.getElementById('poolActionReason').value = '';
+  form.dataset.submitting = '';
   box.classList.add('on');
   box.setAttribute('aria-hidden', 'false');
+  if (window.uiLockScroll) uiLockScroll(true);
   setTimeout(function(){ document.getElementById('poolActionReason').focus(); }, 50);
 }
 function closePoolAction() {
   var box = document.getElementById('poolAction');
   box.classList.remove('on');
   box.setAttribute('aria-hidden', 'true');
+  if (window.uiLockScroll) uiLockScroll(false);
 }
+function lockPoolSubmit(form) {
+  if (form.dataset.submitting === '1') return false;
+  form.dataset.submitting = '1';
+  var btn = document.getElementById('poolActionSubmit');
+  if (btn) { btn.disabled = true; btn.textContent = '处理中…'; }
+  return true;
+}
+document.addEventListener('keydown', function(e) {
+  if (e.key !== 'Escape') return;
+  var box = document.getElementById('poolAction');
+  if (box && box.classList.contains('on')) closePoolAction();
+});
+
 document.querySelectorAll('a[data-vp-return]').forEach(function(a) {
   a.addEventListener('click', function() {
     try { sessionStorage.setItem('vp_pool_return', JSON.stringify({url: location.pathname + location.search, y: window.scrollY})); } catch (e) {}
@@ -357,7 +374,7 @@ document.querySelectorAll('a[data-vp-return]').forEach(function(a) {
   }
   row = row || nodes[0];
   if (!row) return;
-  row.scrollIntoView({behavior: 'smooth', block: 'center'});
+  var _rr=row.getBoundingClientRect();if(_rr.top<72||_rr.bottom>(window.innerHeight-72))row.scrollIntoView({behavior:'smooth',block:'center'});
   row.classList.add('vp-return-hit');
   setTimeout(function () {
     row.classList.remove('vp-return-hit');

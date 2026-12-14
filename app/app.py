@@ -4086,6 +4086,25 @@ if __name__ == '__main__':
     else:
         from waitress import serve
         from config import WAITRESS_THREADS, WAITRESS_CONNECTION_LIMIT
+        # 压测/突发流量时 waitress 会对每条排队请求打一行 queue depth，几秒就能刷满日志。
+        # 只对 queue logger 做 5 秒限流；waitress 的异常和服务错误仍原样保留。
+        import logging as _logging
+        import time as _lt
+        class _QueueLogRateLimit(_logging.Filter):
+            _last = 0.0
+            _suppressed = 0
+            def filter(self, record):
+                now = _lt.monotonic()
+                if now - self._last < 5.0:
+                    self._suppressed += 1
+                    return False
+                if self._suppressed:
+                    record.msg = str(record.msg) + '（近 5 秒另有 %d 条同类排队告警已折叠）' % self._suppressed
+                    record.args = ()
+                    self._suppressed = 0
+                self._last = now
+                return True
+        _logging.getLogger('waitress.queue').addFilter(_QueueLogRateLimit())
         # v17.9.6.0：并发参数放回 config.py，默认 32 线程/200 连接；
         # 列表已分页，线程不再用来掩盖全量读取。
         workers = max(8, int(WAITRESS_THREADS or 16))

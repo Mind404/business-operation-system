@@ -677,7 +677,7 @@
       <h3>本任务缺陷台账</h3>
       <div class="qt-inline">
         <span class="qt-sub">当前迭代 {{ round.version_no if round else '—' }} · 所有状态</span>
-        <button type="button" class="qt-btn qt-btn-primary qt-btn-sm" onclick="document.getElementById('defect-dialog').showModal()" {{ 'disabled' if not is_test_owner }}>＋ 登记缺陷</button>
+        <button type="button" class="qt-btn qt-btn-primary qt-btn-sm" {% if is_test_owner %}onclick="document.getElementById('defect-dialog').showModal()"{% else %}disabled title="只有本测试任务负责人可登记缺陷"{% endif %}>＋ 登记缺陷</button>
       </div>
     </div>
     {% if not is_test_owner %}
@@ -706,7 +706,7 @@
         <div class="qt-field wide"><label>期望结果</label><textarea class="qt-input" name="expected_result" rows="2"></textarea></div>
         <div class="qt-field wide"><label>实际结果</label><textarea class="qt-input" name="actual_result" rows="2"></textarea></div>
         <div class="qt-field full"><label>解决方案 / 备注</label><textarea class="qt-input" name="resolution" rows="2"></textarea></div>
-        <div class="qt-field full"><button class="qt-btn qt-btn-primary" {{ 'disabled' if not is_test_owner }}>登记缺陷</button> <button type="button" class="qt-btn" onclick="this.closest('dialog').close()">取消</button></div>
+        <div class="qt-field full"><button class="qt-btn qt-btn-primary" {{ 'disabled title="只有本测试任务负责人可登记缺陷"' if not is_test_owner }}>登记缺陷</button> <button type="button" class="qt-btn" onclick="this.closest('dialog').close()">取消</button></div>
       </form>
       </div>
     </dialog>

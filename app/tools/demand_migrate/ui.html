@@ -176,12 +176,12 @@ footer{margin-top:20px;text-align:center;color:#94a3b8;font-size:11.5px}
   <footer>需求历史迁移工具 · 完全独立 · 不写平台目录 · 只生成可替换的需求库</footer>
 </div>
 
-<div id="resultMask" class="modal-mask"><div class="modal">
+<div id="resultMask" class="modal-mask" onclick="if(event.target===this)closeResult()"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="resultTitle">
   <h3 id="resultTitle">处理完成</h3>
   <p id="resultSub"></p>
   <div id="resultBox" class="target"></div>
   <div class="result-actions" id="resultActions" style="display:flex;gap:9px;flex-wrap:wrap;margin-top:14px"></div>
-  <div class="modal-actions"><button class="btn btn-secondary" onclick="closeResult()">关闭</button></div>
+  <div class="modal-actions"><button type="button" class="btn btn-secondary" onclick="closeResult()">关闭</button></div>
 </div></div>
 
 <script>
@@ -349,7 +349,8 @@ async function parseFile(){
   }catch(e){showError(e.message)}finally{btn.disabled=false;btn.textContent='解析表格'}
 }
 
-function closeResult(){$('resultMask').classList.remove('show')}
+function closeResult(){$('resultMask').classList.remove('show');document.body.style.overflow=''}
+document.addEventListener('keydown',function(e){if(e.key==='Escape'&&$('resultMask').classList.contains('show'))closeResult()});
 
 async function run(action){
   const rows=collectRows();
@@ -370,7 +371,7 @@ async function run(action){
     $('resultBox').innerHTML=html;
     const acts=$('resultActions');acts.innerHTML='';
     acts.innerHTML='<a class="btn btn-primary" style="text-decoration:none" href="'+esc(data.download)+'">下载替换包</a>';
-    $('resultMask').classList.add('show');
+    $('resultMask').classList.add('show');document.body.style.overflow='hidden';
   }catch(e){showError(e.message)}finally{btn.disabled=false;btn.textContent=old}
 }
 

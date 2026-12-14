@@ -366,33 +366,35 @@ def _set_version_status(product, version, status):
 
 
 # ---------------- 总览 ----------------
-@blueprint.route('/home')
-def home():
+def _home_payload():
     camps = D.q('SELECT * FROM %s ORDER BY CASE status WHEN "active" THEN 0 ELSE 1 END, id DESC'
                 % D.t('qt_campaigns'))
     rows = []
     pending_confirm = 0
     for c in camps:
+        r = _round(c['id'])
         p = _progress(c['id'])
-        tr = _transfer(c['id'], (_round(c['id']) or {}).get('id', 0))
+        tr = _transfer(c['id'], (r or {}).get('id', 0))
         st = _status_of_transfer(tr)
         if st in (CONFIRM_DEV, CONFIRM_TEST):
             pending_confirm += 1
-        rows.append({'camp': c, 'stats': p, 'confirm': st,
-                     'round': _round(c['id'])})
+        rows.append({'camp': c, 'stats': p, 'confirm': st, 'round': r})
     open_defects = D.scalar('SELECT COUNT(*) FROM %s WHERE status NOT IN ("已关闭","已解决")' % D.t('qt_defects'))
-    due = D.scalar('SELECT COUNT(*) FROM %s WHERE status!="已关闭"' % D.t('qt_defects'))
     baseline_count = D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=0 AND deleted_at IS NULL'
                               % D.t('qt_cases'))
     case_total = D.scalar('SELECT COUNT(*) FROM %s WHERE deleted_at IS NULL' % D.t('qt_cases'))
-    return render_template('qt_lean_home.html', **_ctx(
-        page='overview', tasks=rows, open_defects=open_defects, pending_confirm=pending_confirm,
-        baseline_count=baseline_count, case_total=case_total, camps=len(camps)))
+    return {'tasks': rows, 'open_defects': open_defects, 'pending_confirm': pending_confirm,
+            'baseline_count': baseline_count, 'case_total': case_total, 'camps': len(camps)}
+
+
+@blueprint.route('/home')
+def home():
+    data = D.cached_short('lean_home', _home_payload)
+    return render_template('qt_lean_home.html', **_ctx(page='overview', **data))
 
 
 # ---------------- 测试任务 ----------------
-@blueprint.route('/tasks')
-def tasks():
+def _tasks_payload():
     camps = D.q('SELECT * FROM %s ORDER BY CASE status WHEN "active" THEN 0 ELSE 1 END, id DESC'
                 % D.t('qt_campaigns'))
     rows = []
@@ -403,7 +405,13 @@ def tasks():
                      'release_round': D.one('SELECT * FROM %s WHERE campaign_id=? AND is_release=1 ORDER BY id DESC LIMIT 1'
                                             % D.t('qt_rounds'), (c['id'],)),
                      'confirm': _status_of_transfer(_transfer(c['id'], (r or {}).get('id', 0)))})
-    return render_template('qt_lean_tasks.html', **_ctx(page='tasks', rows=rows))
+    return {'rows': rows}
+
+
+@blueprint.route('/tasks')
+def tasks():
+    data = D.cached_short('lean_tasks', _tasks_payload)
+    return render_template('qt_lean_tasks.html', **_ctx(page='tasks', **data))
 
 
 def _delete_in(con, table, column, ids):

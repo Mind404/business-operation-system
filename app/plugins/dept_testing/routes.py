@@ -55,6 +55,9 @@ TEST_ENVS = ['内场', '外场']
 @blueprint.before_request
 def _boot():
     D.ensure()
+    if request.method == 'POST':
+        # 任何写操作都让首页/任务列表的短缓存失效，避免数字滞后。
+        D.clear_short_cache()
 
 
 def _ctx(**kw):

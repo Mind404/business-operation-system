@@ -1,4 +1,5 @@
 /* ===== 全局重置 ===== */
+html { scrollbar-gutter: stable; }
 * { margin: 0; padding: 0; box-sizing: border-box; }
 body {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
