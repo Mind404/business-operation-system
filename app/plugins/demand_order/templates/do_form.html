@@ -16,7 +16,7 @@
       {% if bug_context %}
       <a class="do-btn ghost" href="{{ url_for('dept_testing.defects', highlight=bug_context.id) }}">返回缺陷</a>
       {% else %}
-      <a class="do-btn ghost" href="{{ url_for('dept_testing.defect_new') }}" title="这只是个缺陷、不需要走需求流程？直接去部门测试登记">这是缺陷，去报缺陷</a>
+      <a class="do-btn defect" href="{{ url_for('dept_testing.defect_new', origin='demand') }}" title="这只是个缺陷、不需要走需求流程？直接去部门测试登记">这是缺陷，去报缺陷</a>
       <a class="do-btn" href="{{ url_for('demand_order.index') }}">返回列表</a>
       {% endif %}
     </div>

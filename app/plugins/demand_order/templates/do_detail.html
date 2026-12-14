@@ -52,7 +52,7 @@
         {% if can_review %}<a class="do-btn primary" href="#review">去评审 →</a>
         {% else %}<span class="do-btn ghost" style="cursor:default" title="{{ review_blocked_reason or '等待当前需求确认人评审' }}">待 {{ reviewer_label }} 评审</span>{% endif %}
       {% endif %}
-      <a class="do-btn ghost" href="{{ url_for('dept_testing.defect_new', ref=row['id']) }}" title="发现这条需求相关的问题？直接登记到部门测试缺陷库">报缺陷</a>
+      <a class="do-btn defect" href="{{ url_for('dept_testing.defect_new', ref=row['id'], origin='demand') }}" title="发现这条需求相关的问题？直接登记到部门测试缺陷库">报缺陷</a>
       {% if row['status'] != STATUS_CLOSED and can_close %}
       <button class="do-btn danger" type="button" onclick="document.getElementById('closeBox').style.display='block'">关闭工单</button>
       {% elif row['status'] != STATUS_CLOSED and row['version_no'] %}

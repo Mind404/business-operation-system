@@ -39,6 +39,9 @@
       <p>用于转测之外发现的问题：线上异常、现场反馈、巡检发现、客诉等都可以先登记，再统一进入缺陷管理跟踪。</p>
     </div>
     <div class="qt-head-actions">
+      {% if request.args.get('origin') == 'demand' %}
+      <a class="qt-btn qt-btn-primary" href="{{ url_for('demand_order.index') }}">← 返回需求工单首页</a>
+      {% endif %}
       <a class="qt-btn" href="{{ url_for('dept_testing.defects', ref=ref) if ref else url_for('dept_testing.defects') }}">返回缺陷管理</a>
     </div>
   </div>
