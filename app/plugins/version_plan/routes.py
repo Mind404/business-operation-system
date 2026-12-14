@@ -646,8 +646,10 @@ def _release_of(version_no, product_code=''):
 def index():
     _ensure()
     db = get_db()
-    for r in db.execute('SELECT version_no, product_code FROM %s' % _t(L_VERSIONS)).fetchall():
-        reconcile_version_status(r['version_no'], r['product_code'] or '')
+    # 首页默认不逐个版本重算全链路快照；写操作已 reconcile，需要强制对齐时点「刷新状态」。
+    if request.args.get('refresh') == '1':
+        for r in db.execute('SELECT version_no, product_code FROM %s' % _t(L_VERSIONS)).fetchall():
+            reconcile_version_status(r['version_no'], r['product_code'] or '')
     versions = [dict(r) for r in db.execute('SELECT * FROM %s ORDER BY COALESCE(release_date,"9999"), version_no'
                                             % _t(L_VERSIONS)).fetchall()]
     stats = {s: sum(1 for v in versions if v['status'] == s) for s in VERSION_STATUS}
@@ -664,12 +666,13 @@ def index():
             ds = [d for d in ds if not (d.get('version_product') or '') or d.get('version_product') == vp]
         v['demand_total'] = len(ds)
         v['demand_done'] = sum(1 for d in ds if d['status'] in ORDER_DONE)
-    queue = _unplanned(limit=6)
+    unplanned_all = _unplanned()
+    queue = unplanned_all[:6]
     for d in queue:
         d['missing'] = _demand_gate(d)
     _, pool_counts = _pool_orders()
     return render_template('vp_index.html', active='index', versions=versions, stats=stats,
-                           total=len(versions), queue=queue, unplanned_count=len(_unplanned()),
+                           total=len(versions), queue=queue, unplanned_count=len(unplanned_all),
                            pool_counts=pool_counts, PLAN_STATES=PLAN_STATES,
                            products=_product_map(), STATUS_TAG=STATUS_TAG)
 
@@ -983,8 +986,11 @@ def versions():
     status = (request.args.get('status') or '').strip()
     product = (request.args.get('product') or '').strip()
     db = get_db()
-    for r in db.execute('SELECT version_no, product_code FROM %s' % _t(L_VERSIONS)).fetchall():
-        reconcile_version_status(r['version_no'], r['product_code'] or '')
+    # 列表页默认不逐个版本重算全链路快照（27 个版本 × 需求/WBS/测试三库 ≈ 170ms），
+    # 状态变更动作本身已 reconcile；需要强制对齐时点「刷新状态」。
+    if request.args.get('refresh') == '1':
+        for r in db.execute('SELECT version_no, product_code FROM %s' % _t(L_VERSIONS)).fetchall():
+            reconcile_version_status(r['version_no'], r['product_code'] or '')
     sql = 'SELECT * FROM %s WHERE 1=1' % _t(L_VERSIONS)
     params = []
     if status:
@@ -995,10 +1001,26 @@ def versions():
         params.append(product)
     sql += ' ORDER BY COALESCE(release_date,"9999"), version_no'
     rows = [dict(r) for r in db.execute(sql, params).fetchall()]
+    # 一次聚合所有版本的需求数，替代每个版本各开一次需求库连接。
+    demand_counts = {}
+    con = _orders_db()
+    if con is not None:
+        try:
+            for r in con.execute(
+                    "SELECT COALESCE(version_no,'') vno, COALESCE(version_product,'') vp, status, COUNT(*) n "
+                    "FROM demand_order_orders WHERE COALESCE(version_no,'')<>'' "
+                    "GROUP BY COALESCE(version_no,''), COALESCE(version_product,''), status").fetchall():
+                item = demand_counts.setdefault((r['vno'], r['vp']), {'total': 0, 'done': 0})
+                item['total'] += r['n']
+                if r['status'] in ORDER_DONE:
+                    item['done'] += r['n']
+        finally:
+            con.close()
     for v in rows:
-        ds = _orders_of_version(v['version_no'], v.get('product_code') or '')
-        v['demand_total'] = len(ds)
-        v['demand_done'] = sum(1 for d in ds if d['status'] in ORDER_DONE)
+        exact = demand_counts.get((v['version_no'], v.get('product_code') or ''), {'total': 0, 'done': 0})
+        legacy = demand_counts.get((v['version_no'], ''), {'total': 0, 'done': 0})
+        v['demand_total'] = exact['total'] + (legacy['total'] if (v.get('product_code') or '') else 0)
+        v['demand_done'] = exact['done'] + (legacy['done'] if (v.get('product_code') or '') else 0)
     counts = {s: db.execute('SELECT COUNT(*) c FROM %s WHERE status=?' % _t(L_VERSIONS), (s,)).fetchone()['c']
               for s in VERSION_STATUS}
     return render_template('vp_versions.html', active='versions', rows=rows, status=status, product=product,
@@ -1057,6 +1079,24 @@ def _attach_demand_to_version(v, oid, risk_ack=False):
     return True, '', o
 
 
+@blueprint.route('/version_plan/api/version-check')
+def version_check():
+    """版本号失焦预检：只读，不写库。"""
+    _ensure()
+    product = (request.args.get('product') or '').strip()
+    no = (request.args.get('version_no') or '').strip()
+    if not product or not no:
+        return jsonify({'ok': False, 'exists': False, 'msg': '请先选择产品并填写版本号'})
+    try:
+        row = get_db().execute('SELECT 1 FROM %s WHERE version_no=? AND COALESCE(product_code,"")=?'
+                               % _t(L_VERSIONS), (no, product)).fetchone()
+        exists = bool(row)
+        return jsonify({'ok': True, 'exists': exists,
+                        'msg': ('该产品下版本 %s 已存在，请换一个版本号' % no) if exists else '版本号可用'})
+    except Exception as exc:
+        return jsonify({'ok': False, 'exists': False, 'msg': '版本号校验失败：%s' % exc})
+
+
 @blueprint.route('/version_plan/versions/new', methods=['GET', 'POST'])
 def version_new():
     _ensure()
@@ -1077,10 +1117,20 @@ def version_new():
         candidates = _version_candidates(product_code)
         normal = [d for d in candidates if not d.get('risk')]
         risk = [d for d in candidates if d.get('risk')]
+        selected_ids = set()
+        for raw in request.args.getlist('order_ids'):
+            try:
+                selected_ids.add(int(raw))
+            except (TypeError, ValueError):
+                pass
         return render_template('vp_version_new.html', active='versions', products=owned,
                                product_code=product_code, normal=normal, risk=risk,
                                normal_count=len(normal), risk_count=len(risk),
-                               VERSION_TYPE=VERSION_TYPE)
+                               VERSION_TYPE=VERSION_TYPE, selected_ids=selected_ids,
+                               version_value=(request.args.get('version_no') or '').strip(),
+                               freeze_value=(request.args.get('freeze_date') or '').strip(),
+                               test_value=(request.args.get('test_date') or '').strip(),
+                               release_value=(request.args.get('release_date') or '').strip())
 
     version_no = _form('version_no')
     product_code = _form('product_code')
@@ -1097,8 +1147,11 @@ def version_new():
     exists = db.execute('SELECT 1 FROM %s WHERE version_no=? AND COALESCE(product_code,"")=?'
                         % _t(L_VERSIONS), (version_no, product_code)).fetchone()
     if exists:
-        flash('该产品下版本 %s 已存在' % version_no, 'error')
-        return redirect(url_for('version_plan.version_new', product=product_code))
+        flash('该产品下版本 %s 已存在；已保留你勾选的需求和版本信息，请改版本号后重提。' % version_no, 'error')
+        return redirect(url_for('version_plan.version_new', product=product_code, version_no=version_no,
+                                order_ids=request.form.getlist('order_ids'),
+                                freeze_date=_form('freeze_date'), test_date=_form('test_date'),
+                                release_date=_form('release_date')))
 
     mode = _form('create_mode', 'with_demands')
     ids = _parse_order_ids()
@@ -1161,6 +1214,57 @@ def version_new():
     else:
         flash('版本 %s 已创建并纳入 %d 条需求' % (version_no, len(added)), 'success')
     return redirect(url_for('version_plan.version_detail', no=version_no, product=product_code))
+
+
+@blueprint.route('/version_plan/versions/<no>/expand-wbs', methods=['POST'])
+def version_expand_wbs(no):
+    """版本详情直接展开到 WBS：选已有项目或按本版一键新建项目。"""
+    _ensure()
+    v = _get_version(no, _ver_product() or None)
+    if not v:
+        flash('版本不存在，不能展开到 WBS', 'error')
+        return redirect(url_for('version_plan.versions'))
+    product = v['product_code'] or ''
+    if not _can_manage_version(v):
+        flash('只有产品「%s」的负责人或平台管理员可以从版本详情展开 WBS' % (product or '未指定'), 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=product))
+    if v['status'] in ('已发布', '已归档', '待发布评审'):
+        flash('版本当前是「%s」，已进入发布流程，不能再展开 WBS' % v['status'], 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=product))
+    from plugins.wbs.routes import (wbs_create_project_for_version, wbs_expand_version_tasks,
+                                   wbs_version_project_options)
+    mode = _form('project_mode', 'existing')
+    pid = request.form.get('project_id', type=int) or 0
+    if mode == 'new':
+        pid = wbs_create_project_for_version(product, no, _form('new_project_name'),
+                                             v.get('freeze_date') or v.get('test_date') or _today(),
+                                             v.get('release_date') or '')
+        flash('已创建 WBS 项目「%s」，正在展开本版需求。' % (_form('new_project_name') or ('%s %s 版本交付' % (product, no))),
+              'success')
+    if not pid:
+        flash('请选择已有 WBS 项目，或选择“新建项目”', 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=product, expand_wbs=1))
+    result = wbs_expand_version_tasks(pid, product, no)
+    if result['error']:
+        flash(result['error'], 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=product, expand_wbs=1))
+    try:
+        reconcile_version_status(no, product)
+    except Exception:
+        pass
+    _log('version', no, '展开到 WBS',
+         '项目 #%s：新增 %s 条，跳过 %s 条' % (pid, len(result['created']), len(result['skipped'])))
+    if result['created']:
+        flash('已展开 %d 条需求到 WBS 项目 #%s%s；版本状态已按 WBS 事实刷新。'
+              % (len(result['created']), pid,
+                 ('，%d 条已存在被跳过' % len(result['skipped'])) if result['skipped'] else ''),
+              'success')
+    else:
+        flash('所选 WBS 项目里已存在本版全部需求（跳过 %d 条），没有新增任务；请直接到项目里完成任务。'
+              % len(result['skipped']), 'warning')
+    # 以刚刚使用的项目为准，回版本详情继续看卡点
+    return redirect(url_for('version_plan.version_detail', no=no, product=product,
+                            expand_wbs=1, wbs_project_id=pid))
 
 
 @blueprint.route('/version_plan/versions/<no>', methods=['GET', 'POST'])
@@ -1240,6 +1344,14 @@ def version_detail(no):
                                                  release_demands, release_defects)
     leftover_demands, leftover_defects = _release_leftover(v, release) if release else ([], [])
     chain = version_snapshot(no, product)
+    wbs_projects = []
+    try:
+        from plugins.wbs.routes import wbs_version_project_options
+        wbs_projects = wbs_version_project_options(product, no)
+    except Exception:
+        wbs_projects = []
+    can_expand_wbs = bool(_can_manage_version(v) and v['status'] not in ('已发布', '已归档', '待发布评审')
+                          and not chain.get('regression_only'))
     return render_template('vp_version_detail.html', active='versions', v=v, demands=active_demands,
                            done_demands=done_demands, demand_total=len(demands),
                            release=release, unplanned=unplanned, products=_product_map(),
@@ -1255,7 +1367,9 @@ def version_detail(no):
                            can_review_release=_release_reviewer_allowed(v),
                            product_owner_name=_product_owner_name(v.get('product_code')),
                            unfreeze_info=_version_unfreeze_view(v),
-                           can_manage=_can_manage_version(v), today=_today(), chain=chain)
+                           can_manage=_can_manage_version(v), today=_today(), chain=chain,
+                           wbs_projects=wbs_projects, can_expand_wbs=can_expand_wbs,
+                           wbs_project_id=request.args.get('wbs_project_id', type=int) or 0)
 
 
 @blueprint.route('/version_plan/versions/<no>/demand/add', methods=['POST'])

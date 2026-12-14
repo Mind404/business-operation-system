@@ -159,9 +159,81 @@
       {% if chain.unfinished %}<span class="vp-muted"> · 未完成需求 {{ chain.unfinished|length }} 条</span>{% endif %}
     </div>
     {% endif %}
+    {% set needs_wbs_expand = not chain.regression_only and (chain.no_wbs or chain.unfinished or not chain.wbs.total) %}
+    {% if needs_wbs_expand and can_expand_wbs %}
+    <button class="vp-btn vp-btn-primary" type="button" onclick="openExpandWbs()">展开到 WBS →</button>
+    {% endif %}
     <a class="vp-btn" href="{{ url_for('wbs.version_delivery', version=v['version_no'], product=v['product_code']) }}">查看 WBS 版本交付 →</a>
+    {% if needs_wbs_expand and not can_expand_wbs %}
+    <span class="vp-muted">展开 WBS 需产品负责人 {{ product_owner_name or '（未指定）' }} 操作；测试/研发可先查看任务进度。</span>
+    {% endif %}
+    {% if wbs_project_id %}
+    <a class="vp-btn" href="{{ url_for('wbs.wbs_project_detail', pid=wbs_project_id) }}">打开本次使用的 WBS 项目 #{{ wbs_project_id }} →</a>
+    {% endif %}
   </div>
 </div>
+
+{% if can_expand_wbs and chain and not chain.regression_only %}
+<div id="expandWbsModal" class="vp-modal-mask" style="display:none" onclick="if(event.target===this)closeExpandWbs()">
+  <div class="vp-modal" role="dialog" aria-modal="true" aria-labelledby="expandWbsTitle">
+    <div class="vp-modal-hd">
+      <div>
+        <h3 id="expandWbsTitle" style="margin:0">展开到 WBS</h3>
+        <p class="vp-muted" style="margin:4px 0 0">把本版 {{ chain.demand_state.total }} 条需求一键生成 WBS 需求交付父任务。选已有项目，或直接按本版新建项目。</p>
+      </div>
+      <button type="button" class="vp-modal-x" onclick="closeExpandWbs()" aria-label="关闭">×</button>
+    </div>
+    <form method="post" action="{{ url_for('version_plan.version_expand_wbs', no=v['version_no']) }}">
+      <input type="hidden" name="product" value="{{ v['product_code'] or '' }}">
+      <div class="vp-field" style="margin-bottom:10px">
+        <label class="vp-check-line"><input type="radio" name="project_mode" value="existing" checked onchange="toggleWbsMode()"> 选已有 WBS 项目</label>
+        <select class="vp-select" name="project_id" id="expandWbsProject" style="margin-top:6px;width:100%">
+          <option value="">请选择项目</option>
+          {% for p in wbs_projects %}
+          <option value="{{ p.id }}" data-same="{{ 1 if p.same_version else 0 }}" {{ 'disabled' if not p.can_use else '' }}
+                  {{ 'selected' if wbs_project_id == p.id or (not wbs_project_id and p.same_version and p.can_use) else '' }}>
+            🗂️ {{ p.name }} · {{ p.owner_disp or '未指定负责人' }}{% if p.same_version %} · 本版已关联{% endif %}{% if not p.can_use %} · 无项目负责人权限{% endif %}
+          </option>
+          {% endfor %}
+        </select>
+        <div class="vp-small vp-muted" style="margin-top:5px">只能导入你是负责人的项目；不是负责人时，请联系项目负责人添加你为负责人。</div>
+      </div>
+      <label class="vp-check-line" style="margin:8px 0 4px"><input type="radio" name="project_mode" value="new" onchange="toggleWbsMode()"> 新建 WBS 项目（推荐）</label>
+      <div id="expandWbsNewBox" style="display:none">
+        <input class="vp-input" name="new_project_name" value="{{ v['product_code'] or '' }} {{ v['version_no'] }} 版本交付" placeholder="项目名称">
+        <div class="vp-small vp-muted" style="margin-top:5px">新项目会自动设为“已通过”，负责人是你；用于立即展开本版需求，不再等二次审批。</div>
+      </div>
+      <div class="vp-modal-actions">
+        <button class="vp-btn" type="button" onclick="closeExpandWbs()">取消</button>
+        <button class="vp-btn vp-btn-primary" type="submit">展开并回到版本详情</button>
+      </div>
+    </form>
+  </div>
+</div>
+<style>
+.vp-modal-mask{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:1000;display:flex;align-items:center;justify-content:center;padding:24px}
+.vp-modal{width:min(620px,100%);max-height:88vh;overflow:auto;background:#fff;border-radius:14px;box-shadow:0 24px 70px rgba(15,23,42,.25);padding:18px 20px}
+.vp-modal-hd{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;margin-bottom:14px}
+.vp-modal-x{border:0;background:transparent;font-size:26px;line-height:1;color:#64748b;cursor:pointer;padding:0 4px}
+.vp-modal-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:16px;padding-top:14px;border-top:1px solid #e5eaf2}
+</style>
+<script>
+function openExpandWbs(){var m=document.getElementById('expandWbsModal');if(m)m.style.display='flex';toggleWbsMode();}
+function closeExpandWbs(){var m=document.getElementById('expandWbsModal');if(m)m.style.display='none';}
+function toggleWbsMode(){
+  var mode=(document.querySelector('#expandWbsModal input[name="project_mode"]:checked')||{}).value;
+  var box=document.getElementById('expandWbsNewBox');var sel=document.getElementById('expandWbsProject');
+  if(box) box.style.display=mode==='new'?'block':'none';
+  if(sel) sel.disabled=mode==='new';
+}
+document.addEventListener('DOMContentLoaded',function(){
+  var sel=document.getElementById('expandWbsProject');
+  if(sel && !sel.value){var first=Array.from(sel.options).find(function(o){return o.value&&!o.disabled;});if(first)sel.value=first.value;}
+  if({{ 'true' if request.args.get('expand_wbs') and not wbs_project_id else 'false' }}) openExpandWbs();
+  toggleWbsMode();
+});
+</script>
+{% endif %}
 {% endif %}
 
 {% if v['status'] == '待发布评审' or (v['status'] == '测试中' and chain and chain.test_state.test_complete) %}

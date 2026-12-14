@@ -28,7 +28,7 @@ manifest = {
     'icon': '🗂️',
     'group': '业务插件',
     'core': False,
-    'version': '17.9.10.1',
+    'version': '17.9.11.0',
     'min_role': 'user',
     'description': '全平台业务文件索引、版本测试报告与发布资料包；按版本汇总版本说明、测试报告、版本文件与闭环证据，支持来源与关键节点追溯',
     'endpoint': 'file_center.index',
@@ -176,7 +176,7 @@ def files():
     # 默认只看有业务归属的文件；目录扫描兜底文件单独成“目录兜底”入口，不混在业务页签里。
     category = (request.args.get('category') or '').strip()
     # “全部资料”默认展示全部状态，否则缺失资料会把来源页签隐藏，看起来像没有分类。
-    status = (request.args.get('status') if 'status' in request.args else '').strip()
+    status = (request.args['status'] if 'status' in request.args else 'active').strip()
     product = (request.args.get('product') or '').strip()
     version = (request.args.get('version') or '').strip()
     try:
@@ -184,10 +184,9 @@ def files():
     except (TypeError, ValueError):
         page = 1
     size = 60
-    # 先算不包含来源页签的公共条件，各页签的数量才能随搜索/分类/版本一起变化。
+    # 先算不包含来源页签、也不包含状态的公共条件：来源页签要同时显示“在库/缺失”，
+    # 否则切到“在库”时，全部缺失的来源会整块消失，看起来像分类没生效。
     base_where, base_args = ['1=1'], []
-    if status:
-        base_where.append('status=?'); base_args.append(status)
     if category:
         base_where.append('category=?'); base_args.append(category)
     if product:
@@ -198,6 +197,8 @@ def files():
         base_where.append('(title LIKE ? OR original_name LIKE ? OR business_no LIKE ? OR owner LIKE ? OR context_json LIKE ?)')
         base_args += ['%' + q + '%'] * 5
     where, args = list(base_where), list(base_args)
+    if status:
+        where.append('status=?'); args.append(status)
     if plugin == '__all__':
         pass
     elif plugin:
@@ -209,23 +210,41 @@ def files():
         total = con.execute('SELECT COUNT(*) FROM fc_files WHERE ' + ' AND '.join(where), tuple(args)).fetchone()[0]
         rows = _rows(con, 'SELECT * FROM fc_files WHERE ' + ' AND '.join(where) +
                      ' ORDER BY id DESC LIMIT ? OFFSET ?', tuple(args + [size, (page - 1) * size]))
-        source_rows = _rows(con, "SELECT COALESCE(source_plugin,'') v,COUNT(*) n FROM fc_files WHERE " +
-                            ' AND '.join(base_where) + ' GROUP BY COALESCE(source_plugin,\'\') ORDER BY n DESC',
+        source_rows = _rows(con, "SELECT COALESCE(source_plugin,'') v, COALESCE(status,'missing') st, "
+                                 "COUNT(*) n FROM fc_files WHERE " + ' AND '.join(base_where) +
+                            " GROUP BY COALESCE(source_plugin,''), COALESCE(status,'missing')",
                             tuple(base_args))
         cats = _rows(con, 'SELECT DISTINCT category v FROM fc_files ORDER BY v')
         products = _rows(con, 'SELECT DISTINCT product_code v FROM fc_files WHERE product_code<>\'\' ORDER BY v')
     finally:
         con.close()
-    counts = {r['v']: r['n'] for r in source_rows}
-    fallback_count = counts.pop('file_system', 0)
-    business_total = sum(counts.values())
-    source_tabs = [{'v': v, 'n': n, 'label': SOURCE_LABELS.get(v, v or '未知来源')}
-                   for v, n in counts.items()]
+    # 每个来源同时给 total / active / missing；0 条来源也保留页签并灰显，避免分类“消失”。
+    counts = {}
+    for r in source_rows:
+        item = counts.setdefault(r['v'], {'all': 0, 'active': 0, 'missing': 0})
+        item['all'] += r['n']
+        if r['st'] == 'active':
+            item['active'] += r['n']
+        else:
+            item['missing'] += r['n']
+    for src in ('demand_order', 'wbs', 'dept_testing', 'version_plan', 'shared_info', 'file_center'):
+        counts.setdefault(src, {'all': 0, 'active': 0, 'missing': 0})
+    fallback = counts.pop('file_system', {'all': 0, 'active': 0, 'missing': 0})
+    fallback_count = fallback['all']
+    business_total = sum(x['all'] for x in counts.values())
+    business_active = sum(x['active'] for x in counts.values())
+    business_missing = sum(x['missing'] for x in counts.values())
+    source_tabs = []
+    for v, c in counts.items():
+        source_tabs.append({'v': v, 'n': c['all'], 'active': c['active'], 'missing': c['missing'],
+                            'label': SOURCE_LABELS.get(v, v or '未知来源')})
+    source_tabs.sort(key=lambda x: (-x['n'], x['label']))
     pages = max((total + size - 1) // size, 1)
     return render_template('fc_files.html', rows=rows, total=total, page=page, pages=pages,
                            q=q, plugin=plugin, category=category, status=status, product=product, version=version,
-                           source_tabs=source_tabs, business_total=business_total,
-                           fallback_count=fallback_count, cats=cats, products=products)
+                           source_tabs=source_tabs, business_total=business_total, business_active=business_active,
+                           business_missing=business_missing,
+                           fallback_count=fallback_count, fallback=fallback, cats=cats, products=products)
 
 
 @blueprint.route('/files/<int:fid>')

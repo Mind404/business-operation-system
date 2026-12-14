@@ -570,22 +570,44 @@ def _handle_404(e):
 
 @app.errorhandler(403)
 def _handle_403(e):
-    """v17.8.22：越权访问给中文说明页（原来直接吐 Werkzeug 英文 403，非技术用户会以为系统坏了）。"""
+    """越权访问给中文说明页；按当前模块说清“为什么不能看、下一步找谁”。"""
     if request.path.startswith('/api/') or request.path.endswith('/__openapi/rows'):
         return jsonify({'ok': False, 'msg': '没有权限访问该接口'}), 403
+    path = request.path or ''
+    if '/wbs' in path:
+        title = '这个 WBS 项目或任务你暂时不能操作'
+        reason = ('WBS 按“项目成员 + 任务负责人/协作人”控制：项目详情只对成员开放，'
+                  '修改任务还需项目负责人或任务负责人权限。')
+        action = '需要跟进的话，请让项目负责人把你加为项目成员，或把你设为该任务的协作人。'
+        links = '<a href="/wbs">← 返回 WBS 项目列表</a> · <a href="/">工作台</a>'
+    elif '/version_plan' in path:
+        title = '这个版本你暂时不能操作'
+        reason = '版本详情对参与人开放；冻结、发布评审、纳入/移出需求等写操作按产品负责人收口。'
+        action = '看进度可以回版本列表；要改版本，请联系该产品负责人，或让管理员调整产品负责人。'
+        links = '<a href="/version_plan/versions">← 返回版本列表</a> · <a href="/">工作台</a>'
+    elif '/dept_testing' in path or '/quality_testing' in path:
+        title = '这个测试任务你暂时不能查看'
+        reason = '测试任务按任务负责人、协作人和产品负责人控制；缺陷与用例还受所属任务范围限制。'
+        action = '请让该测试任务的负责人把你加为协作人，或从测试任务列表进入你有权限的任务。'
+        links = '<a href="/dept_testing/tasks">← 返回测试任务列表</a> · <a href="/">工作台</a>'
+    else:
+        title = '这条内容你暂时没有查看权限'
+        reason = ('需求工单按“关系人 + 产品负责人”控制可见范围：只有提出人、登记人、需求确认人、'
+                  '方案负责人/参与人、测试方案确认人、开发负责人及对应产品负责人能打开详情。')
+        action = '如果确实需要跟进这条需求，请让需求确认人把你加为参与人，或让产品负责人给你开权限。'
+        links = '<a href="/">← 返回工作台</a> · <a href="/demand_orders">需求列表（只看摘要）</a>'
     return ('<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
-            '<title>没有查看权限</title>'
+            '<title>没有操作权限</title>'
             '<div style="font:15px/1.8 system-ui;padding:40px;max-width:680px;margin:0 auto">'
-            '<h2 style="margin:0 0 12px">这条内容你暂时没有查看权限</h2>'
-            '<p style="color:#555">需求工单按“关系人 + 产品负责人”控制可见范围：只有提出人、登记人、需求确认人、'
-            '方案负责人/参与人、测试方案确认人、开发负责人及对应产品负责人能打开详情。</p>'
-            '<p style="color:#555">如果确实需要跟进这条需求，请让需求确认人把你加为参与人，或让产品负责人给你开权限。</p>'
-            '<p><a href="/">← 返回工作台</a> · <a href="/demand_orders">需求列表（只看摘要）</a></p></div></html>'), 403
+            '<h2 style="margin:0 0 12px">%s</h2>'
+            '<p style="color:#555">%s</p><p style="color:#555">%s</p>'
+            '<p>%s</p></div></html>') % (title, reason, action, links), 403
 
 
 @app.before_request
 def require_login():
     """所有页面需要登录，除了登录页和静态资源（含插件静态资源）"""
+    g._req_t0 = time.perf_counter()
     ep = request.endpoint or ''
     # v16.0.0.0：审批引擎的服务端接口用插件令牌鉴权，不依赖浏览器会话
     if ep == 'workflow.plugin_events' or request.path.startswith('/workflow/api/gate/'):
@@ -650,6 +672,19 @@ def _force_static_mime(resp):
                  p.endswith('.woff2') or p.endswith('.woff'))
     if is_static:
         resp.headers['Cache-Control'] = 'public, max-age=31536000, immutable'
+    else:
+        # 慢请求只记一行到 stderr，便于现场排查“哪一页卡”；常规请求不刷日志。
+        t0 = getattr(g, '_req_t0', None)
+        if t0 is not None:
+            cost = (time.perf_counter() - t0) * 1000
+            if cost >= 300:
+                try:
+                    user = session.get('username') or '-'
+                    print('[慢请求] %.0fms %s %s user=%s status=%s bytes=%s' %
+                          (cost, request.method, request.full_path.rstrip('?'),
+                           user, resp.status_code, resp.calculate_content_length() or '-'), flush=True)
+                except Exception:
+                    pass
     return resp
 
 

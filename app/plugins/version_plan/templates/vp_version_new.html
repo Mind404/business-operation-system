@@ -45,7 +45,9 @@
       </div>
       <div class="vp-field">
         <label class="vp-label">版本号 <span class="vp-req">*</span></label>
-        <input class="vp-input" name="version_no" required placeholder="如 3.4.0">
+        <input class="vp-input" name="version_no" id="versionNoInput" required placeholder="如 3.4.0"
+               value="{{ version_value or '' }}">
+        <div id="versionCheckHint" class="vp-small vp-muted" style="margin-top:4px">输入后自动校验该产品下是否重复，不用等提交。</div>
       </div>
       <div class="vp-field">
         <label class="vp-label">版本类型</label>
@@ -56,11 +58,11 @@
     </div>
     <div class="vp-row3">
       <div class="vp-field"><label class="vp-label">基线版本</label><input class="vp-input" name="base_version_no" placeholder="如 3.3.0"></div>
-      <div class="vp-field"><label class="vp-label">需求冻结日</label><input class="vp-input" type="date" name="freeze_date"></div>
-      <div class="vp-field"><label class="vp-label">提测日</label><input class="vp-input" type="date" name="test_date"></div>
+      <div class="vp-field"><label class="vp-label">需求冻结日</label><input class="vp-input" type="date" name="freeze_date" value="{{ freeze_value or '' }}"></div>
+      <div class="vp-field"><label class="vp-label">提测日</label><input class="vp-input" type="date" name="test_date" value="{{ test_value or '' }}"></div>
     </div>
     <div class="vp-row2">
-      <div class="vp-field"><label class="vp-label">计划发布日</label><input class="vp-input" type="date" name="release_date"></div>
+      <div class="vp-field"><label class="vp-label">计划发布日</label><input class="vp-input" type="date" name="release_date" value="{{ release_value or '' }}"></div>
       <div class="vp-field vp-new-hint">
         <div>正常候选 {{ normal_count }} 条，补排期风险 {{ risk_count }} 条。</div>
         <div class="vp-muted">候选口径：同产品、未排期、方案已锁定或任务分解中；来源/业务价值可后补，不挡纳入。</div>
@@ -88,7 +90,7 @@
         <tbody>
         {% for d in normal %}
           <tr>
-            <td><input class="normal-checkbox" type="checkbox" name="order_ids" value="{{ d['id'] }}" data-draft-ignore="1" {{ 'disabled' if d.get('hard_missing') else '' }}></td>
+            <td><input class="normal-checkbox" type="checkbox" name="order_ids" value="{{ d['id'] }}" data-draft-ignore="1" {{ 'disabled' if d.get('hard_missing') else '' }} {{ 'checked' if d['id'] in selected_ids else '' }}></td>
             <td><span class="vp-code">{{ d['no'] or ('#' ~ d['id']) }}</span></td>
             <td><b>{{ d['title'] }}</b><div class="vp-muted">{{ d['customer_name'] or d['source_ref'] or d['source'] or '-' }} · {{ d['demand_type'] or '未分类' }}</div></td>
             <td><span class="vp-tag">{{ d['status'] }}</span></td>
@@ -116,7 +118,7 @@
           <tbody>
           {% for d in risk %}
             <tr>
-              <td><input class="risk-checkbox" type="checkbox" name="order_ids" value="{{ d['id'] }}" data-draft-ignore="1" {{ 'disabled' if d.get('hard_missing') else '' }}></td>
+              <td><input class="risk-checkbox" type="checkbox" name="order_ids" value="{{ d['id'] }}" data-draft-ignore="1" {{ 'disabled' if d.get('hard_missing') else '' }} {{ 'checked' if d['id'] in selected_ids else '' }}></td>
               <td><span class="vp-code">{{ d['no'] or ('#' ~ d['id']) }}</span></td>
               <td><b>{{ d['title'] }}</b><div class="vp-muted">{{ d['customer_name'] or d['source_ref'] or d['source'] or '-' }} · {{ d['demand_type'] or '未分类' }}</div></td>
               <td><span class="vp-tag t-hold">{{ d['status'] }}</span> <span class="vp-tag t-no">补排期</span></td>
@@ -172,6 +174,10 @@ function prepareEmptyVersion(form) {
   return true;
 }
 function checkNewVersionRisk(form) {
+  if (window.versionNoExists) {
+    alert('该产品下版本号已存在，请先修改版本号。已勾选需求仍保留。');
+    return false;
+  }
   var risks = document.querySelectorAll('.risk-checkbox:checked');
   var ack = document.getElementById('riskAck');
   if (risks.length && ack && !ack.checked) {
@@ -180,5 +186,58 @@ function checkNewVersionRisk(form) {
   }
   return true;
 }
+(function(){
+  var input = document.getElementById('versionNoInput');
+  var hint = document.getElementById('versionCheckHint');
+  if (!input || !hint) return;
+  var timer = null;
+  var seq = 0;
+  window.versionNoExists = false;
+  function check() {
+    var no = (input.value || '').trim();
+    window.versionNoExists = false;
+    if (!no) {
+      hint.className = 'vp-small vp-muted';
+      hint.textContent = '输入后自动校验该产品下是否重复，不用等提交。';
+      return;
+    }
+    var product = document.querySelector('input[name="product_code"]').value || '';
+    var my = ++seq;
+    hint.className = 'vp-small vp-muted';
+    hint.textContent = '正在校验版本号…';
+    fetch('{{ url_for("version_plan.version_check") }}?product=' + encodeURIComponent(product) +
+          '&version_no=' + encodeURIComponent(no), {credentials: 'same-origin'})
+      .then(function(r){ return r.json(); })
+      .then(function(data){
+        if (my !== seq) return;
+        if (data.exists) {
+          window.versionNoExists = true;
+          hint.className = 'vp-small';
+          hint.style.color = '#b42318';
+          hint.textContent = data.msg || '版本号已存在';
+        } else {
+          window.versionNoExists = false;
+          hint.className = 'vp-small';
+          hint.style.color = '#067647';
+          hint.textContent = data.ok ? '版本号可用' : (data.msg || '暂未校验');
+        }
+      })
+      .catch(function(){
+        if (my !== seq) return;
+        hint.className = 'vp-small vp-muted';
+        hint.textContent = '校验失败，提交时仍会再次校验';
+      });
+  }
+  input.addEventListener('blur', check);
+  input.addEventListener('input', function(){
+    clearTimeout(timer);
+    window.versionNoExists = false;
+    hint.className = 'vp-small vp-muted';
+    hint.style.color = '';
+    hint.textContent = '输入后自动校验该产品下是否重复，不用等提交。';
+    timer = setTimeout(check, 600);
+  });
+  if ((input.value || '').trim()) check();
+})();
 </script>
 {% endblock %}

@@ -107,7 +107,7 @@
     {% else %}
     <div style="padding:10px 12px;border:1px solid #fde68a;background:#fffbeb;border-radius:8px;color:#92400e;font-size:13px">
       <b>还不能转测：</b>{{ chain.transfer_blocker }}
-      {% if chain.no_wbs %}<div style="font-size:12px;margin-top:4px">缺 WBS 任务：{{ chain.no_wbs[:6]|join('、') }}{{ ' 等' if chain.no_wbs|length > 6 }}</div>{% endif %}
+      {% if chain.no_wbs %}<div style="font-size:12px;margin-top:4px">缺 WBS 任务：{{ chain.no_wbs[:6]|join('、') }}{{ ' 等' if chain.no_wbs|length > 6 }}</div><a class="wvd-btn" style="margin-top:8px;background:#b42318;border-color:#b42318;color:#fff" href="{{ url_for('version_plan.version_detail', no=current_version, product=current_product, expand_wbs=1) }}">去版本详情展开到 WBS →</a>{% endif %}
       {% if chain.unfinished %}<div style="font-size:12px;margin-top:4px">未完成：{% for u in chain.unfinished[:5] %}{{ u.no }}（{{ u.pending }} 个任务）{{ '、' if not loop.last }}{% endfor %}</div>{% endif %}
     </div>
     {% endif %}
@@ -121,7 +121,11 @@
   {% endif %}
 
   {% if not total_tasks %}
-  <div class="wvd-empty">还没有可汇总的 WBS 任务。先在项目详情 → 新建任务时选择“跟随来源需求”或“指定版本”；需求类任务建议从“从版本导入需求”批量生成父任务，任务类型选「开发实现 / 构建 / 冒烟 / 转测准备」。</div>
+  <div class="wvd-empty">
+      <div>还没有可汇总的 WBS 任务。</div>
+      <div style="font-size:12px;margin-top:6px">先在项目详情 → 新建任务时选择“跟随来源需求”或“指定版本”；需求类任务建议从“从版本导入需求”批量生成父任务，任务类型选「开发实现 / 构建 / 冒烟 / 转测准备」。</div>
+      {% if current_version %}<a class="wvd-btn" style="margin-top:10px;background:#b42318;border-color:#b42318;color:#fff" href="{{ url_for('version_plan.version_detail', no=current_version, product=current_product, expand_wbs=1) }}">去版本详情展开到 WBS →</a>{% else %}<a class="wvd-btn" style="margin-top:10px" href="{{ url_for('wbs.wbs_projects') }}">先打开 WBS 项目 →</a>{% endif %}
+    </div>
   {% endif %}
 
   {% for key, items in grouped.items() %}

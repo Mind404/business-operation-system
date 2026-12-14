@@ -1180,6 +1180,119 @@ def wbs_project_detail(pid):
                            versions=_version_options())
 
 
+def wbs_version_project_options(product='', version_no=''):
+    """版本详情“展开到 WBS”弹层用的项目候选（按版本匹配优先）。"""
+    db = get_db()
+    rows = db.execute(
+        'SELECT id, name, owner, participants, start_date, end_date, status, approval_status, '
+        'COALESCE(version_no,\'\') version_no, COALESCE(version_product,\'\') version_product '
+        'FROM wbs_projects ORDER BY id DESC'
+    ).fetchall()
+    out = []
+    for r in rows:
+        item = dict(r)
+        item['owner_disp'] = _resolve_display(item.get('owner') or '')
+        item['same_version'] = bool(version_no and (item.get('version_no') or '') == version_no
+                                    and (not product or (item.get('version_product') or '') == product))
+        item['can_use'] = _wbs_is_project_owner(db, item['id'])
+        out.append(item)
+    out.sort(key=lambda x: (0 if x['same_version'] else 1, -(x['id'] or 0)))
+    return out
+
+
+def wbs_create_project_for_version(product, version_no, name='', start_date='', end_date=''):
+    """产品负责人从版本详情一键建 WBS 项目。
+
+    调用方已在版本侧校验产品负责人/管理员权限；这里直接按“已通过”落库，
+    避免用户建完项目后还要再等一次项目审批，才能完成版本到 WBS 的交棒。
+    """
+    db = get_db()
+    now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    owner = (session.get('username') or '').strip()
+    pname = (name or '').strip() or ('%s %s 版本交付' % (product or '未指定产品', version_no or '未指定版本'))
+    group_tag = _wbs_group_tag(pname, '')
+    db.execute('''INSERT INTO wbs_projects
+        (name, description, owner, participants, start_date, end_date, status, approver, approval_status,
+         version_no, version_product, group_tag, created_at, updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+        (pname, '由版本 %s / %s 一键创建，用于展开本版需求并承接交付任务。' % (product or '-', version_no or '-'),
+         owner, '', start_date or '', end_date or '', '进行中', 'system:version_expand', '已通过',
+         version_no or '', product or '', group_tag, now, now))
+    pid = db.execute('SELECT last_insert_rowid()').fetchone()[0]
+    db.commit()
+    log_operation('WBS', '版本一键建项目', 'P%s %s / %s' % (pid, product or '-', version_no or '-'), owner)
+    return pid
+
+
+def wbs_expand_version_tasks(pid, product, version_no):
+    """把版本需求展开成 WBS 需求交付父任务；供 WBS 页和版本详情共用。
+
+    返回 {'created': [...], 'skipped': [...], 'error': ''}，不 flash，由路由层决定提示和跳转。
+    """
+    db = get_db()
+    p = db.execute('SELECT * FROM wbs_projects WHERE id=?', (pid,)).fetchone()
+    if not p:
+        return {'created': [], 'skipped': [], 'error': 'WBS 项目不存在'}
+    if not _wbs_is_project_owner(db, pid):
+        owner = _resolve_display(p['owner'] or '') or '项目负责人'
+        return {'created': [], 'skipped': [],
+                'error': '你不是项目「%s」的负责人，不能导入需求；请联系项目负责人 %s，或让管理员把你加为负责人'
+                         % (p['name'] or ('P%s' % pid), owner)}
+    okp, msgp = _wbs_project_approved(db, pid)
+    if not okp:
+        return {'created': [], 'skipped': [], 'error': msgp}
+    demands = demands_of_version(version_no, product)
+    if not demands:
+        return {'created': [], 'skipped': [], 'error': '版本 %s / %s 下没有可导入的需求（已关闭/不做的不导入）'
+                                                        % (product or '-', version_no or '-')}
+    existing = {(r['demand_no'] or '').strip() for r in
+                db.execute("SELECT demand_no FROM wbs_tasks WHERE project_id=? AND COALESCE(demand_no,'')<>''",
+                           (pid,)).fetchall()}
+    used = {(r['wbs_code'] or '').strip() for r in
+            db.execute('SELECT wbs_code FROM wbs_tasks WHERE project_id=?', (pid,)).fetchall()}
+    next_num = 1
+    approval = '已通过' if (_wbs_is_admin() or
+                            (p['approval_status'] == '已通过' and (p['approver'] or '') == 'system:version_expand'
+                             and _wbs_is_project_owner(db, pid))) else '待审批'
+    created, skipped = [], []
+    try:
+        for d in demands:
+            demand_no = (d.get('no') or '').strip()
+            if not demand_no or demand_no in existing:
+                skipped.append(demand_no or (d.get('title') or ''))
+                continue
+            while str(next_num) in used:
+                next_num += 1
+            code = str(next_num)
+            next_num += 1
+            used.add(code)
+            content = (d.get('description') or '').strip()
+            acceptance = (d.get('acceptance') or '').strip()
+            if acceptance:
+                content = (content + '\n\n验收口径：' + acceptance).strip()
+            db.execute('''INSERT INTO wbs_tasks
+                (project_id, wbs_code, parent_id, name, work_content, owner, collaborators,
+                 plan_start, plan_end, deliverable, priority, status, progress, approval_status,
+                 version_no, version_product, version_mode, task_type, demand_no, dates_auto)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)''',
+                (pid, code, 0, '需求交付 · %s' % (d.get('title') or demand_no), content,
+                 _to_username(d.get('dev_owner') or d.get('scheme_owner') or d.get('owner') or ''), '',
+                 (p['start_date'] or ''), (d.get('expected_date') or p['end_date'] or ''),
+                 '需求交付：%s' % demand_no, 'P2中', '未开始', 0, approval,
+                 '', '', 'demand', '需求交付', demand_no))
+            existing.add(demand_no)
+            created.append('%s %s' % (demand_no, d.get('title') or ''))
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        return {'created': [], 'skipped': [], 'error': '导入失败，已回滚：%s' % exc}
+    log_operation('WBS', '版本需求展开',
+                  'P%s 导入 %s/%s：新增 %s，跳过 %s' % (pid, product or '-', version_no,
+                                                       len(created), len(skipped)),
+                  session.get('username', ''))
+    return {'created': created, 'skipped': skipped, 'error': ''}
+
+
 @blueprint.route('/wbs/<int:pid>/import-version', methods=['GET', 'POST'])
 def wbs_import_version(pid):
     """把版本规划里的需求批量展开成 WBS 需求交付父任务（v17.8.7）。
@@ -1241,54 +1354,13 @@ def wbs_import_version(pid):
         product, ver = '', ref
         if '|' in ref:
             product, ver = [x.strip() for x in ref.split('|', 1)]
-        demands = demands_of_version(ver, product)
-        if not demands:
-            flash('这个版本下没有可导入的需求（已关闭/不做的不导入）', 'error')
+        result = wbs_expand_version_tasks(pid, product, ver)
+        if result['error']:
+            flash(result['error'], 'error')
             return redirect(url_for('wbs.wbs_import_version', pid=pid, version=ref))
-        used = {(r['wbs_code'] or '').strip() for r in
-                db.execute('SELECT wbs_code FROM wbs_tasks WHERE project_id=?', (pid,)).fetchall()}
-        # 从 1 开始找第一个空号：删过任务留下的根级空号优先补上，不再永远往 max+1 后面堆
-        next_num = 1
-        approval = '已通过' if _wbs_is_admin() else '待审批'
-        created, skipped = [], []
-        try:
-            for d in demands:
-                demand_no = (d.get('no') or '').strip()
-                if not demand_no or demand_no in existing:
-                    skipped.append(demand_no or (d.get('title') or ''))
-                    continue
-                while str(next_num) in used:
-                    next_num += 1
-                code = str(next_num)
-                next_num += 1
-                used.add(code)
-                content = (d.get('description') or '').strip()
-                acceptance = (d.get('acceptance') or '').strip()
-                if acceptance:
-                    content = (content + '\n\n验收口径：' + acceptance).strip()
-                db.execute('''INSERT INTO wbs_tasks
-                    (project_id, wbs_code, parent_id, name, work_content, owner, collaborators,
-                     plan_start, plan_end, deliverable, priority, status, progress, approval_status,
-                     version_no, version_product, version_mode, task_type, demand_no, dates_auto)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)''',
-                    (pid, code, 0, '需求交付 · %s' % (d.get('title') or demand_no), content,
-                     _to_username(d.get('dev_owner') or d.get('scheme_owner') or d.get('owner') or ''), '',
-                     (p['start_date'] or ''), (d.get('expected_date') or p['end_date'] or ''),
-                     '需求交付：%s' % demand_no, 'P2中', '未开始', 0, approval,
-                     '', '', 'demand', '需求交付', demand_no))
-                existing.add(demand_no)
-                created.append('%s %s' % (demand_no, d.get('title') or ''))
-            db.commit()
-        except Exception as exc:
-            db.rollback()
-            flash('导入失败，已回滚：%s' % exc, 'error')
-            return redirect(url_for('wbs.wbs_import_version', pid=pid, version=ref))
-        log_operation('WBS', '版本需求展开',
-                      'P%d 导入 %s/%s：新增 %d，跳过 %d' % (pid, product or '-', ver,
-                                                          len(created), len(skipped)),
-                      session.get('username', ''))
         flash('已从版本 %s 导入 %d 条需求父任务%s。请在父任务下继续拆子任务。'
-              % (ver, len(created), ('，跳过已存在的 %d 条' % len(skipped)) if skipped else ''),
+              % (ver, len(result['created']),
+                 ('，跳过已存在的 %d 条' % len(result['skipped'])) if result['skipped'] else ''),
               'success')
         return redirect(url_for('wbs.wbs_project_detail', pid=pid))
 
@@ -2704,7 +2776,12 @@ def wbs_task_notes_data(tid):
     view_ok = (_wbs_is_project_member(db, t['project_id']) or perms['is_task_owner']
                or perms['is_collaborator'] or _wbs_is_admin())
     if not view_ok:
-        return jsonify({'ok': False, 'msg': '无权限查看该任务进展'}), 403
+        p = db.execute('SELECT id, name, owner FROM wbs_projects WHERE id=?', (t['project_id'],)).fetchone()
+        owner = (p['owner'] if p else '') or '项目负责人'
+        return jsonify({'ok': False, 'msg': '这个任务的进展只对项目成员、任务负责人和协作人开放。'
+                                            '请让「%s」把你加入项目或任务协作人后再刷新。' % owner,
+                        'entry': url_for('wbs.wbs_project_detail', pid=t['project_id']) if p else '',
+                        'entry_label': '打开所属项目'}), 403
     for n in notes:
         n['can_edit'] = (_wbs_is_admin() or perms['is_project_owner']
                          or _wbs_is_person(n.get('author')))

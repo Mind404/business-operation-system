@@ -8,6 +8,7 @@
     <p>这里只管版本：版本清单、需求排期、发布说明。需求登记与「做不做」的评审结论在「需求工单」里。</p>
   </div>
   <div class="vp-head-actions">
+    <a class="vp-btn" href="{{ url_for('version_plan.index', refresh=1) }}" title="按需求、WBS、测试的实际进度重算版本状态">↻ 刷新状态</a>
     <a class="vp-btn" href="{{ url_for('demand_order.index') }}">🧾 去需求工单</a>
     {% if can_create_version %}<a class="vp-btn vp-btn-primary" href="{{ url_for('version_plan.version_new') }}">＋ 新建版本</a>{% endif %}
   </div>

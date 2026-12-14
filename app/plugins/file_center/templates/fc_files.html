@@ -7,16 +7,16 @@
   <div class="fc-head">
     <div>
       <h1>全部资料</h1>
-      <p>先按业务插件分页签，再用分类、版本收窄；目录兜底文件默认收起。</p>
+      <p>先按业务插件分页签（页签上直接标出在库/缺失），默认只看在库；要查缺失资料，把状态切到「缺失」或「全部状态」。目录兜底文件默认收起。</p>
     </div>
     <form method="post" action="{{ url_for('file_center.sync') }}"><button class="fc-btn primary" type="submit">立即同步</button></form>
   </div>
   {% set active = 'files' %}{% include 'fc_nav.html' %}
 
   <div class="fc-source-tabs" aria-label="按业务来源筛选">
-    <a class="{{ 'on' if not plugin }}" href="{{ url_for('file_center.files', q=q, category=category, status=status, product=product, version=version) }}">全部业务 <span class="n">{{ business_total }}</span></a>
+    <a class="{{ 'on' if not plugin }}" href="{{ url_for('file_center.files', q=q, category=category, status=status, product=product, version=version) }}">全部业务 <span class="n">{{ business_total }}</span><span class="split">在库 {{ business_active }} / 缺失 {{ business_missing }}</span></a>
     {% for s in source_tabs %}
-    <a class="{{ 'on' if plugin == s.v }}" href="{{ url_for('file_center.files', plugin=s.v, q=q, category=category, status=status, product=product, version=version) }}">{{ s.label }} <span class="n">{{ s.n }}</span></a>
+    <a class="{{ 'on' if plugin == s.v }} {{ 'zero' if not s.n else '' }}" title="{{ s.label }}：{{ '在库 %d / 缺失 %d'|format(s.active, s.missing) if s.n else '当前筛选下 0 条' }}" href="{{ url_for('file_center.files', plugin=s.v, q=q, category=category, status=status, product=product, version=version) }}">{{ s.label }} <span class="n">{{ s.n }}</span><span class="split">在库 {{ s.active }} / 缺失 {{ s.missing }}</span></a>
     {% endfor %}
     {% if fallback_count %}
     <a class="fc-source-more {{ 'on' if plugin == 'file_system' }}" href="{{ url_for('file_center.files', plugin='file_system', q=q, category=category, status=status, product=product, version=version) }}">目录兜底 <span class="n">{{ fallback_count }}</span></a>

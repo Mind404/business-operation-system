@@ -1233,6 +1233,11 @@ function showNotes(tid, btn) {
     document.getElementById('noteInput').value = '';
     fetch(`/wbs/task/${tid}/notes_data`).then(r=>r.json()).then(data => {
         const list = document.getElementById('noteList');
+        if (data.ok === false) {
+            list.innerHTML = '<div style="color:#b42318;line-height:1.7;">' + (data.msg || '没有权限查看该任务进展') +
+                (data.entry ? '<br><a href="' + data.entry + '" style="color:#175cd3;">' + (data.entry_label || '打开所属项目') + ' →</a>' : '') + '</div>';
+            return;
+        }
         if (!data.notes || data.notes.length===0) {
             list.innerHTML = '<div style="color:#64748b;">暂无进展记录</div>';
             return;

@@ -7,7 +7,7 @@
   <div class="qt-head">
     <div>
       <h1>跨任务追溯矩阵</h1>
-      <p>按任务汇总「需求 → 测试点 → 用例 → 最近执行」，默认只看缺口：没测试点、没用例、没执行、执行不通过或阻塞。每个任务最多展示 200 条，完整数据到任务内追溯页。</p>
+      <p>按任务汇总「需求 → 测试点 → 用例 → 最近执行」，默认只看缺口：没测试点、没用例、没执行、执行不通过或阻塞。默认每页 6 个任务、每个任务最多展示 20 条并折叠；先看汇总，需要时再展开，完整数据到任务内追溯页。</p>
     </div>
     <div class="qt-head-actions">
       <a class="qt-btn" href="{{ url_for('dept_testing.library_trace', gap=0 if gap else 1) }}">{{ '查看全部链路' if gap else '只看缺口' }}</a>
@@ -33,6 +33,8 @@
       <span class="qt-tag t-gray">孤立用例 {{ it.summary.orphan_cases }}</span>
     </div>
     {% if it.rows %}
+    <details class="qt-trace-fold">
+      <summary>展开链路明细（{{ it.rows|length }} 条{{ '，另有 %d 条'|format(it.more) if it.more else '' }}）</summary>
     <div class="qt-table-wrap qt-scroll">
       <table class="qt-table">
         <thead><tr><th>需求</th><th>测试点</th><th>用例</th><th>最近执行</th><th>结果</th></tr></thead>
@@ -53,6 +55,7 @@
       </table>
     </div>
     {% if it.more %}<p class="qt-small qt-muted">还有 {{ it.more }} 条未展示，请到任务内追溯页查看。</p>{% endif %}
+    </details>
     {% else %}
     <div class="qt-empty">当前口径下没有缺口。</div>
     {% endif %}
@@ -60,5 +63,12 @@
   {% else %}
   <div class="qt-card qt-mt"><div class="qt-empty">还没有转测任务。</div></div>
   {% endfor %}
+  {% if pages > 1 %}
+  <div class="qt-inline" style="justify-content:flex-end;margin-top:12px">
+    <span class="qt-small qt-muted">第 {{ trace_page }} / {{ pages }} 页 · 共 {{ total_campaigns }} 个任务 · 每页 {{ per_page }} 个</span>
+    {% if trace_page > 1 %}<a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.library_trace', gap=0 if not gap else 1, page=trace_page-1) }}">上一页</a>{% endif %}
+    {% if trace_page < pages %}<a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.library_trace', gap=0 if not gap else 1, page=trace_page+1) }}">下一页</a>{% endif %}
+  </div>
+  {% endif %}
 </div>
 {% endblock %}

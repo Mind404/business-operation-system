@@ -557,6 +557,51 @@ def _save_bundle_files(cid, rid, bundle, files, note=''):
     return saved, skipped
 
 
+def _task_gate(preview, product, version):
+    """新建测试任务页顶部的即时门禁提示。
+
+    选完产品/版本后，GET 预览已经拿到 version_snapshot；这里把“为什么不能建、下一步去哪”
+    变成一条红色门禁条和可点击动作，不再等用户填完整张表单、提交后才报错。
+    """
+    if not preview or not product or not version:
+        return None
+    snap = preview.get('snap') or {}
+    existing = preview.get('existing')
+    if existing:
+        return {
+            'ready': False, 'title': '该版本已有测试任务',
+            'detail': '不要重复创建；直接进入已有任务，或在任务内新建补测迭代。',
+            'action_label': '打开已有任务', 'action_url': url_for('dept_testing.task_detail', cid=existing['id']),
+        }
+    if snap.get('transfer_ready'):
+        return {'ready': True, 'title': '转测门禁已满足',
+                'detail': '创建后仍需研发侧确认和测试侧接测，不会自动开始执行。',
+                'action_label': '', 'action_url': ''}
+    owner = _display_user((_product_owner(product) or {}).get('owner') or '') or '产品负责人'
+    blocker = snap.get('transfer_blocker') or '版本还不满足转测条件'
+    no_wbs = bool(snap.get('no_wbs'))
+    unfinished = bool(snap.get('unfinished'))
+    if no_wbs:
+        detail = blocker + '。先由产品负责人把本版需求展开到 WBS，再回来创建。'
+        action_label, action_url = '去版本详情展开 WBS', url_for(
+            'version_plan.version_detail', no=version, product=product, expand_wbs=1)
+    elif unfinished:
+        detail = blocker + '。先到 WBS 版本交付页完成剩余任务，再回来创建。'
+        action_label, action_url = '去 WBS 完成任务', url_for(
+            'wbs.version_delivery', version=version, product=product)
+    elif (snap.get('version_status') or '') not in ('开发中', '测试中'):
+        detail = (blocker + '。先由产品负责人 %s 在版本详情确认范围并展开 WBS；'
+                  '如果已展开但状态未刷新，打开版本详情会自动对齐。') % owner
+        action_label, action_url = '去版本详情查看', url_for(
+            'version_plan.version_detail', no=version, product=product)
+    else:
+        detail = blocker + '。'
+        action_label, action_url = '去版本详情查看', url_for(
+            'version_plan.version_detail', no=version, product=product)
+    return {'ready': False, 'title': '版本还没满足转测门禁', 'detail': detail,
+            'action_label': action_label, 'action_url': action_url}
+
+
 @blueprint.route('/tasks/new', methods=['GET', 'POST'])
 def task_new():
     """部门测试管理内的唯一新建入口：选版本 → 带范围 → 上传包 → 转测单。"""
@@ -654,13 +699,13 @@ def task_new():
             except Exception:
                 version_status = ''
         if version_status in ('已发布', '已归档'):
-            flash('版本 %s 已%s，不能再发起转测；如需补测请新建补测版本。' % (version, version_status), 'error')
+            flash('版本 %s 已%s，不能再发起转测；如需补测请新建补测版本。已保留你填写的转测单内容。' % (version, version_status), 'error')
         elif not product or not version:
             flash('请选择产品和版本', 'error')
         elif preview and preview.get('existing'):
             flash('该产品+版本已有测试任务「%s」，不能重复创建；请进入已有任务，或在任务内新建补测迭代。'
                   % preview['existing']['name'], 'error')
-            return redirect(url_for('dept_testing.task_detail', cid=preview['existing']['id']))
+            return redirect(url_for('dept_testing.task_detail', cid=preview['existing']['id']))  # 已有任务，直接带走
         elif not (request.form.get('owner') or '').strip():
             flash('请填写测试负责人（接测人）：产品负责人建任务时不能默认把自己当成测试执行人', 'error')
         elif (request.form.get('owner') or '').strip() not in {
@@ -816,6 +861,7 @@ def task_new():
     return render_template('qt_lean_task_new.html', **_ctx(
         page='tasks', products=products, product=product, version=version, versions=versions,
         preview=preview, selected_existing=selected_existing,
+        gate=_task_gate(preview, product, version),
         today=(effective.get('plan_release_date') or datetime.now().strftime('%Y-%m-%d')),
         owner_value=effective.get('owner') or '',
         test_start_value=effective.get('test_start_date') or '',
@@ -3442,12 +3488,26 @@ def library_export():
 @blueprint.route('/library/trace')
 def library_trace():
     only_gap = request.args.get('gap', '1') != '0'
-    campaigns = D.q('SELECT * FROM %s ORDER BY id DESC' % D.t('qt_campaigns'))
+    try:
+        page = max(int(request.args.get('page') or 1), 1)
+    except (TypeError, ValueError):
+        page = 1
+    per_page = 6
+    rows_limit = 20
+    total_campaigns = D.scalar('SELECT COUNT(*) FROM %s' % D.t('qt_campaigns')) or 0
+    pages = max((total_campaigns + per_page - 1) // per_page, 1)
+    page = min(page, pages)
+    campaigns = D.q('SELECT * FROM %s ORDER BY id DESC LIMIT ? OFFSET ?' % D.t('qt_campaigns'),
+                    (per_page, (page - 1) * per_page))
     items = []
     for c in campaigns:
         rows, summary = _trace_data(c['id'], 0, only_gap)
-        items.append({'c': c, 'rows': rows[:200], 'summary': summary, 'more': max(len(rows) - 200, 0)})
-    return render_template('qt_library_trace.html', **_ctx(page='library', items=items, gap=only_gap))
+        items.append({'c': c, 'rows': rows[:rows_limit], 'summary': summary,
+                      'more': max(len(rows) - rows_limit, 0), 'total_rows': len(rows)})
+    return render_template('qt_library_trace.html', **_ctx(page='library', items=items, gap=only_gap,
+                                                           trace_page=page, pages=pages,
+                                                           total_campaigns=total_campaigns,
+                                                           per_page=per_page, rows_limit=rows_limit))
 
 
 # ==================== 分析 ====================

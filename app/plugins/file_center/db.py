@@ -184,6 +184,7 @@ SCHEMA = [
         updated_at TEXT DEFAULT ''
     )''',
     'CREATE INDEX IF NOT EXISTS idx_fc_files_plugin ON fc_files(source_plugin, category)',
+    'CREATE INDEX IF NOT EXISTS idx_fc_files_plugin_status ON fc_files(source_plugin, status)',
     'CREATE INDEX IF NOT EXISTS idx_fc_files_version ON fc_files(product_code, version_no)',
     'CREATE INDEX IF NOT EXISTS idx_fc_files_status ON fc_files(status)',
     'CREATE INDEX IF NOT EXISTS idx_fc_links_file ON fc_links(file_id)',

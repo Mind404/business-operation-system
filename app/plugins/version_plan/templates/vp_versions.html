@@ -18,6 +18,7 @@
     {% for p in products %}<option value="{{ p['code'] }}" {{ 'selected' if product == p['code'] }}>{{ p['name'] }}</option>{% endfor %}
   </select>
   <input type="hidden" name="status" value="{{ status }}">
+  <a class="vp-btn" href="{{ url_for('version_plan.versions', product=product, status=status, refresh=1) }}" title="按需求、WBS、测试的实际进度重算版本状态">↻ 刷新状态</a>
   <a class="vp-btn" href="{{ url_for('version_plan.report_csv') }}" style="margin-left:auto">⬇ 导出报表 CSV</a>
 </form>
 

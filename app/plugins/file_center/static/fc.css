@@ -61,3 +61,6 @@
 .fc-code{font-family:Consolas,monospace;font-size:11px;color:var(--fc-muted);word-break:break-all}
 .fc-two{display:grid;grid-template-columns:1.15fr .85fr;gap:16px}
 @media(max-width:900px){.fc-grid{grid-template-columns:1fr 1fr}.fc-two{grid-template-columns:1fr}.fc-kv{grid-template-columns:110px 1fr}}
+.fc-source-tabs .split{font-size:10.5px;color:#8a96ad;font-weight:500;white-space:nowrap}
+.fc-source-tabs a.zero{opacity:.45;filter:grayscale(1)}
+.fc-source-tabs a.zero:hover{opacity:.75}
