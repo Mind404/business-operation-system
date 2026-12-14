@@ -82,6 +82,13 @@
       <a class="qt-btn qt-btn-danger" href="?tab=defects{% if round %}&rid={{ round.id }}{% endif %}">缺陷台账 {{ defects|length }}</a>
       <a class="qt-btn" href="{{ url_for('dept_testing.tasks') }}">← 返回任务列表</a>
       {% if camp.target_version %}<a class="qt-btn" href="{{ url_for('version_plan.version_detail', no=camp.target_version, product=camp.product_code) }}">版本详情</a>{% endif %}
+      {% if version and snap and snap.test_state and snap.test_state.test_complete and snap.version_status not in ('已发布', '已归档') and round and round.status in ('已完成', '已归档', '完成') %}
+        {% if snap.review_status == '待评审' %}
+        <a class="qt-btn" href="{{ url_for('version_plan.version_detail', no=version, product=camp.product_code) }}#release-review">查看发布评审进度</a>
+        {% else %}
+        <a class="qt-btn qt-btn-green" href="{{ url_for('version_plan.version_detail', no=version, product=camp.product_code) }}#release-review">提交版本发布评审 →</a>
+        {% endif %}
+      {% endif %}
       {% if qt_platform_admin %}
       <form method="post" action="{{ url_for('dept_testing.task_delete', cid=camp.id) }}" onsubmit="return confirm('确认删除测试任务「{{ camp.name }}」？\n\n该任务下的迭代、用例快照、执行记录、缺陷、报告、批次和附件都会一并删除，不可恢复。')" style="display:inline">
         <button class="qt-btn qt-btn-danger" type="submit" title="平台管理员纠错：删除错误创建的测试任务">删除任务</button>
@@ -89,6 +96,22 @@
       {% endif %}
     </div>
   </div>
+
+  {% if version and snap and snap.test_state and snap.test_state.test_complete and snap.version_status not in ('已发布', '已归档') and round and round.status in ('已完成', '已归档', '完成') %}
+  <div class="qt-card" style="margin:12px 0;border-color:#bbf7d0;background:#f0fdf4">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap">
+      <div>
+        <b style="color:#166534;font-size:15px">测试已完成，下一步：版本发布评审</b>
+        <div class="qt-small qt-muted" style="margin-top:4px;line-height:1.7">
+          本任务的测试批次和用例已经全部闭环，不需要再发起转测。请到版本详情核对需求/缺陷，填写测试情况后提交给产品负责人确认{% if snap.review_status == '待评审' %}；当前已在等待产品负责人评审{% endif %}。
+        </div>
+      </div>
+      <a class="qt-btn qt-btn-green" href="{{ url_for('version_plan.version_detail', no=version, product=camp.product_code) }}#release-review">
+        {% if snap.review_status == '待评审' %}查看发布评审进度 →{% else %}去版本发布评审 →{% endif %}
+      </a>
+    </div>
+  </div>
+  {% endif %}
 
   {% set accepted = confirm_status in ('已接收', '测试中', '测试完成', '已完成') %}
   {% set progress_tone = 'k-green' if task_stats.case_total and task_stats.executed_case_count >= task_stats.case_total else ('k-amber' if task_stats.executed_case_count else 'k-blue') %}
@@ -778,7 +801,7 @@
     <div class="qt-grid qt-grid-3" style="margin-bottom:14px">
       {% if round %}<a class="qt-note" style="text-decoration:none;display:block" href="/dept_testing/rounds/{{ round.id }}/report.html"><b>生成 / 查看报告</b><div class="qt-small qt-muted" style="margin-top:4px">按本轮范围、执行与缺陷生成 HTML 报告</div></a>{% endif %}
       {% if round %}<a class="qt-note" style="text-decoration:none;display:block" href="/dept_testing/rounds/{{ round.id }}/report.docx"><b>导出 Word</b><div class="qt-small qt-muted" style="margin-top:4px">给版本发布评审或客户交付使用</div></a>{% endif %}
-      {% if camp.target_version %}<a class="qt-note" style="text-decoration:none;display:block" href="{{ url_for('version_plan.version_detail', no=camp.target_version, product=camp.product_code) }}"><b>去版本发布评审</b><div class="qt-small qt-muted" style="margin-top:4px">把测试结论带进版本发布流程</div></a>{% endif %}
+      {% if camp.target_version %}<a class="qt-note" style="text-decoration:none;display:block" href="{{ url_for('version_plan.version_detail', no=camp.target_version, product=camp.product_code) }}#release-review"><b>{% if snap.version_status in ('已发布','已归档') %}查看已发布版本{% elif snap.review_status == '待评审' %}查看发布评审进度{% elif snap.review_status == '已驳回' %}整改后重新提交发布评审{% else %}去版本发布评审{% endif %}</b><div class="qt-small qt-muted" style="margin-top:4px">{% if snap.version_status in ('已发布','已归档') %}版本已发布，查看发布结论与材料{% elif snap.review_status == '待评审' %}已提交，等待产品负责人确认{% else %}把测试结论带进版本发布流程{% endif %}</div></a>{% endif %}
     </div>
     {% if report_rows %}
     <div class="qt-table-wrap" style="margin-bottom:14px">

@@ -1378,6 +1378,7 @@ def version_detail(no):
                            can_submit_release=_release_submitter_allowed(v),
                            can_review_release=_release_reviewer_allowed(v),
                            product_owner_name=_product_owner_name(v.get('product_code')),
+                           test_owner_name=_release_test_owner(v),
                            unfreeze_info=_version_unfreeze_view(v),
                            can_manage=_can_manage_version(v), today=_today(), chain=chain,
                            wbs_projects=wbs_projects, can_expand_wbs=can_expand_wbs,
@@ -1569,6 +1570,24 @@ def _product_owner_name(code):
 
 def _is_product_owner(code):
     return _is_admin() or (_can_manage_product(code or ''))
+
+
+def _release_test_owner(v):
+    """取本版本测试任务的负责人名字，用于页面上说清楚该找谁提交。"""
+    try:
+        con = get_plugin_db('dept_testing')
+        rows = con.execute(
+            'SELECT owner FROM qt_campaigns WHERE COALESCE(target_version,"")=? '
+            'AND COALESCE(product_code,"")=? AND COALESCE(archived_at,"")=""',
+            (v.get('version_no') or '', v.get('product_code') or '')).fetchall()
+        names = []
+        for r in rows:
+            name = (r['owner'] or '').strip()
+            if name and name not in names:
+                names.append(name)
+        return '、'.join(names)
+    except Exception:
+        return ''
 
 
 def _release_submitter_allowed(v):

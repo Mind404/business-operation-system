@@ -125,10 +125,12 @@
       <div class="cs-sub">{% if chain.test_state.latest %}{{ chain.test_state.latest.batch_no }} · {{ chain.test_state.latest.status }}{% else %}还没有测试批次{% endif %}</div>
       <div class="cs-bar"><i style="width:{{ chain.test_state.percent }}%"></i></div>
     </a>
+    {% set review_pending = (chain.review_status or '') == '待评审' %}
+    {% set review_ready_to_submit = chain.test_state.test_complete and (chain.review_status or '') not in ('待评审', '已通过') %}
     <a class="vp-chain-step {{ 'ok' if v['status'] == '已发布' else ('doing' if v['status'] in ('测试中','待发布评审') else 'blocked') }}" href="#release-review">
-      <div class="cs-top"><span class="cs-no">4</span><span class="cs-name">发布评审</span><span class="cs-pct">{{ v['status'] }}</span></div>
-      <div class="cs-main">{% if v['status'] == '已发布' %}已发布{% elif v['status'] == '待发布评审' %}等待评审{% else %}未到评审阶段{% endif %}</div>
-      <div class="cs-sub">{% if v['status'] == '已发布' %}发布评审已通过{% elif v['status'] == '待发布评审' %}{% if release_blockers %}{{ release_blockers|length }} 个未闭环项{% else %}门禁项已满足{% endif %}{% elif v['status'] == '测试中' %}测试完成后提交{% else %}未到评审阶段{% endif %}</div>
+      <div class="cs-top"><span class="cs-no">4</span><span class="cs-name">发布评审</span><span class="cs-pct">{{ '已发布' if v['status'] == '已发布' else ('待产品确认' if review_pending else ('待提交' if review_ready_to_submit else v['status'])) }}</span></div>
+      <div class="cs-main">{% if v['status'] == '已发布' %}已发布{% elif review_pending %}等待产品负责人评审{% elif review_ready_to_submit %}测试完成，待提交{% else %}未到评审阶段{% endif %}</div>
+      <div class="cs-sub">{% if v['status'] == '已发布' %}发布评审已通过{% elif review_pending %}{% if release_blockers %}{{ release_blockers|length }} 个未闭环项{% else %}已提交，门禁项已满足{% endif %}{% elif review_ready_to_submit %}{% if release_blockers %}{{ release_blockers|length }} 个未闭环项，先处理{% elif not can_submit_release %}等待测试负责人 {{ test_owner_name or '（未指定）' }} 提交{% else %}下一步：填写测试情况并提交{% endif %}{% elif v['status'] == '测试中' %}测试完成后提交{% else %}未到评审阶段{% endif %}</div>
       <div class="cs-bar"><i style="width:{{ 100 if v['status'] == '已发布' else (60 if v['status'] in ('测试中','待发布评审') else 15) }}%"></i></div>
     </a>
   </div>
@@ -136,7 +138,36 @@
     {% if v['status'] in ('已发布', '已归档') %}
       <span class="vp-chain-ok">版本已{{ v['status'] }}，流程结束{% if v['status'] == '已发布' %}；可在页面底部归档{% endif %}。</span>
     {% elif v['status'] == '待发布评审' %}
-      <span class="vp-chain-ok">测试已完成，已进入发布评审；无需再发起转测。</span>
+      {% if chain.review_status == '待评审' %}
+        <span class="vp-chain-ok">测试已完成，已提交发布评审；等待产品负责人 {{ product_owner_name or '（未指定）' }} 逐项确认。无需再发起转测。</span>
+        <a class="vp-btn" href="#release-review">查看发布评审 →</a>
+      {% elif chain.test_state.test_complete %}
+        {% if release_blockers %}
+          <span class="vp-chain-ok">测试已完成，但提交发布评审前还有 {{ release_blockers|length }} 个未闭环项，先在下方处理。</span>
+          <a class="vp-btn" href="#release-review">查看未闭环项 →</a>
+        {% else %}
+          <span class="vp-chain-ok">测试已完成，下一步是提交版本发布评审；无需再发起转测。</span>
+          {% if can_submit_release %}
+            <a class="vp-btn vp-btn-primary" href="#release-review">填写测试情况并提交 →</a>
+          {% else %}
+            <span class="vp-muted">请由测试负责人 {{ test_owner_name or '（未指定）' }} 提交；当前账号只能查看。</span>
+          {% endif %}
+        {% endif %}
+      {% else %}
+        <span class="vp-chain-ok">当前是「待发布评审」，但测试数据还没有全部完成；请先补完测试，系统会自动撤回到测试中。</span>
+      {% endif %}
+    {% elif v['status'] == '测试中' and chain.test_state.test_complete %}
+      {% if release_blockers %}
+        <span class="vp-chain-ok">测试已完成，但提交发布评审前还有 {{ release_blockers|length }} 个未闭环项，先在下方处理。</span>
+        <a class="vp-btn" href="#release-review">查看未闭环项 →</a>
+      {% else %}
+        <span class="vp-chain-ok">测试已完成，下一步是提交版本发布评审。</span>
+        {% if can_submit_release %}
+          <a class="vp-btn vp-btn-primary" href="#release-review">填写测试情况并提交 →</a>
+        {% else %}
+          <span class="vp-muted">请由测试负责人 {{ test_owner_name or '（未指定）' }} 提交；当前账号只能查看。</span>
+        {% endif %}
+      {% endif %}
     {% elif chain.transfer_ready %}
       {% if v['status'] == '开发中' %}
       <form method="post" action="{{ url_for('wbs.wbs_version_transfer') }}" style="margin:0" onsubmit="return confirm('确认发起版本转测？将打开部门测试新建页并带入 {{ chain.demand_state.total }} 条需求；测试任务创建后，版本按测试事实自动进入「测试中」。');">
@@ -254,12 +285,12 @@ document.addEventListener('DOMContentLoaded',function(){
   <div class="vp-card-hd">
     <h3 style="margin:0">🚦 发布评审</h3>
     <span class="vp-muted">
-      {% if v['status'] == '待发布评审' and (v['release_review_status'] or '') == '待评审' %}
-        评审人 {{ v['release_reviewer']|disp or '未指定' }} · 待产品负责人确认
-      {% elif v['status'] == '待发布评审' %}
-        测试已完成，等待测试负责人提交发布评审
-      {% elif (v['release_review_status'] or '') == '已驳回' %}
-        发布评审已驳回，整改后重新提交
+      {% if (v['release_review_status'] or '') == '待评审' %}
+        评审人 {{ v['release_reviewer']|disp or product_owner_name or '未指定' }} · 待产品负责人确认
+      {% elif (v['release_review_status'] or '') in ('已驳回', '已撤回') %}
+        发布评审{{ v['release_review_status'] }}，整改后重新提交
+      {% elif chain and chain.test_state.test_complete %}
+        测试已完成，等待测试负责人 {{ test_owner_name or '（未指定）' }} 提交
       {% else %}测试完成后由测试负责人提交，产品负责人确认{% endif %}
     </span>
   </div>
@@ -305,12 +336,12 @@ document.addEventListener('DOMContentLoaded',function(){
       <textarea class="vp-textarea" name="note" required style="min-height:80px" placeholder="如：本版 6 条需求已完成测试，部门测试批次 DT-20261202-001 完成；遗留 2 条缺陷转下版，建议有条件发布"></textarea>
       <div class="vp-muted" style="font-size:12px;margin-top:5px">测试负责人确认测试范围、执行结论和遗留风险后，再转产品负责人审批。</div>
     </div>
-    <div class="vp-actions"><button class="vp-btn vp-btn-primary" type="submit">提交版本发布审批</button></div>
+    <div class="vp-actions"><button class="vp-btn vp-btn-primary" type="submit">提交版本发布审批 → 产品负责人确认</button></div>
   </form>
   {% elif need_submit and can_submit_release and release_blockers %}
   <p class="vp-muted" style="margin:0">上面的结构门禁处理完，提交按钮才会出现。</p>
   {% elif need_submit %}
-  <p class="vp-muted" style="margin:0">测试完成后由这个版本的测试负责人提交发布评审；当前账号只能查看。</p>
+  <p class="vp-muted" style="margin:0">测试完成后由这个版本的测试负责人 <b>{{ test_owner_name or '（未指定）' }}</b> 提交发布评审；当前账号只能查看，可联系测试负责人或平台管理员。</p>
   {% elif v['status'] == '待发布评审' %}
     {% if can_review_release %}
     <div class="vp-note" style="border-color:#fde68a;background:#fffbeb;color:#92400e;margin-bottom:10px">

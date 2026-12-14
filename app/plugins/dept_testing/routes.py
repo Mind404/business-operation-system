@@ -1286,8 +1286,8 @@ def round_status(rid):
         if not ok:
             flash(reason or '暂不满足完成条件', 'error')
             return redirect(url_for('dept_testing.round_detail', rid=rid, tab='exec'))
-        flash('迭代已完成；通过的用例对应需求已写回「待验收确认」，批次同步为测试完成，可去版本规划提交发布评审', 'success')
-        return redirect(url_for('dept_testing.round_detail', rid=rid, tab='analysis'))
+        flash('迭代已完成，测试批次同步为「测试完成」。下一步：在「报告与完成」页核对结果，然后去版本发布评审提交给产品负责人确认。', 'success')
+        return redirect(url_for('dept_testing.task_detail', cid=r['campaign_id'], tab='report', rid=rid))
     if target in ('准备中', '测试中'):
         D.run('UPDATE %s SET status=?, conclusion="", completed_by="", completed_at=NULL, case_snapshot="", updated_at=? WHERE id=?'
               % D.t('qt_rounds'), (target, D.now(), rid))

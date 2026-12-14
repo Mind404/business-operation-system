@@ -538,7 +538,9 @@ def task_detail(cid):
         tab = 'transfer'
     tr = _transfer(cid, (r or {}).get('id', 0))
     st = _status_of_transfer(tr)
-    version = ((r or {}).get('version_no') or camp.get('target_version') or '')
+    # 版本上下文按任务所属版本；选中回归迭代（如 2.0.1-REG）时不能拿它覆盖 2.0.0，
+    # 否则任务页的发布评审卡会看错版本状态。
+    version = (camp.get('target_version') or (r or {}).get('version_no') or '')
     snap = {}
     try:
         import version_chain
