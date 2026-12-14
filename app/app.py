@@ -2542,7 +2542,13 @@ def _admin_restore_group_body():
                     fresh = False
                 moved, no_such, defaulted = _restore_data_only(src, target, include_users=fresh)
             else:
-                moved, no_such, defaulted = _restore_data_only(src, target, include_users=False)
+                # v17.9.13.1：整组恢复和单库恢复一样，必须先把当前版本的插件表建齐再搬数据。
+                # 插件库是懒创建的（dept_testing/version_plan 在没人打开页面前可能只有空文件），
+                # 直接 _restore_data_only 会把备份里的同名表当成“当前库没有”整张跳过，
+                # 然后再补建空表，用户看到的就是“恢复成功但插件数据全没了”。
+                _reinit_plugin_schema(pre)
+                moved, no_such, defaulted = _restore_data_only(
+                    src, target, include_users=False, create_missing=True)
                 _reinit_plugin_schema(pre)
         except Exception as e:
             flash('整组恢复已中止：恢复 %s 失败（%s）。已恢复的库：%s。'
@@ -3268,12 +3274,12 @@ def _ensure_plugin_schema_for_restore(pid):
     """
     if not pid:
         return
-    for mod_name in (f'plugins.{pid}.routes', f'plugins.{pid}', f'plugins.{pid}.db'):
+    for mod_name in (f'plugins.{pid}.routes', f'plugins.{pid}', f'plugins.{pid}.db', f'plugins.{pid}.qt_db'):
         try:
             mod = importlib.import_module(mod_name)
         except Exception:
             continue
-        for fn_name in ('_ensure_tables', 'ensure_schema', '_ensure', 'init_tables'):
+        for fn_name in ('_ensure_tables', 'ensure_schema', '_ensure', 'init_tables', 'ensure'):
             fn = getattr(mod, fn_name, None)
             if callable(fn):
                 try:
