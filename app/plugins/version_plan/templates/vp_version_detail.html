@@ -183,7 +183,7 @@
       </div>
       <button type="button" class="vp-modal-x" onclick="closeExpandWbs()" aria-label="关闭">×</button>
     </div>
-    <form method="post" action="{{ url_for('version_plan.version_expand_wbs', no=v['version_no']) }}">
+    <form id="expandWbsForm" method="post" onsubmit="return lockExpandSubmit(this)" action="{{ url_for('version_plan.version_expand_wbs', no=v['version_no']) }}">
       <input type="hidden" name="product" value="{{ v['product_code'] or '' }}">
       <div class="vp-field" style="margin-bottom:10px">
         <label class="vp-check-line"><input type="radio" name="project_mode" value="existing" checked onchange="toggleWbsMode()"> 选已有 WBS 项目</label>
@@ -205,7 +205,7 @@
       </div>
       <div class="vp-modal-actions">
         <button class="vp-btn" type="button" onclick="closeExpandWbs()">取消</button>
-        <button class="vp-btn vp-btn-primary" type="submit">展开并回到版本详情</button>
+        <button class="vp-btn vp-btn-primary" type="submit" id="expandWbsSubmit">展开并回到版本详情</button>
       </div>
     </form>
   </div>
@@ -220,6 +220,14 @@
 <script>
 function openExpandWbs(){var m=document.getElementById('expandWbsModal');if(m)m.style.display='flex';toggleWbsMode();}
 function closeExpandWbs(){var m=document.getElementById('expandWbsModal');if(m)m.style.display='none';}
+function lockExpandSubmit(form){
+  if(form.dataset.submitting==='1') return false;
+  form.dataset.submitting='1';
+  var btn=document.getElementById('expandWbsSubmit');
+  if(btn){btn.disabled=true;btn.textContent='正在展开…请稍候';}
+  setTimeout(function(){if(btn){btn.disabled=false;btn.textContent='展开并回到版本详情';}form.dataset.submitting='0';},8000);
+  return true;
+}
 function toggleWbsMode(){
   var mode=(document.querySelector('#expandWbsModal input[name="project_mode"]:checked')||{}).value;
   var box=document.getElementById('expandWbsNewBox');var sel=document.getElementById('expandWbsProject');

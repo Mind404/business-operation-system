@@ -1177,11 +1177,20 @@ def version_new():
                   '请先勾选「我确认补排期风险」再提交' % len(risk_rows), 'error')
             return redirect(url_for('version_plan.version_new', product=product_code))
 
-    db.execute('INSERT INTO %s (version_no, product_code, vtype, base_version_no, freeze_date, test_date, '
-               'release_date, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)' % _t(L_VERSIONS),
-               (version_no, product_code, _form('vtype', '迭代'), _form('base_version_no'),
-                _form('freeze_date'), _form('test_date'), _form('release_date'), '规划中', _now(), _now()))
-    db.commit()
+    try:
+        db.execute('INSERT INTO %s (version_no, product_code, vtype, base_version_no, freeze_date, test_date, '
+                   'release_date, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)' % _t(L_VERSIONS),
+                   (version_no, product_code, _form('vtype', '迭代'), _form('base_version_no'),
+                    _form('freeze_date'), _form('test_date'), _form('release_date'), '规划中', _now(), _now()))
+        db.commit()
+    except sqlite3.IntegrityError:
+        # 并发双击/重复提交：数据库唯一约束兜底，只保留第一个版本，不返回 500。
+        db.rollback()
+        flash('该产品下版本 %s 已存在（并发提交只保留一个）；已保留你勾选的需求和版本信息，请改版本号后重提。' % version_no, 'error')
+        return redirect(url_for('version_plan.version_new', product=product_code, version_no=version_no,
+                                order_ids=request.form.getlist('order_ids'),
+                                freeze_date=_form('freeze_date'), test_date=_form('test_date'),
+                                release_date=_form('release_date')))
     v = _get_version(version_no, product_code)
 
     if mode == 'empty':
@@ -1236,11 +1245,14 @@ def version_expand_wbs(no):
     mode = _form('project_mode', 'existing')
     pid = request.form.get('project_id', type=int) or 0
     if mode == 'new':
-        pid = wbs_create_project_for_version(product, no, _form('new_project_name'),
-                                             v.get('freeze_date') or v.get('test_date') or _today(),
-                                             v.get('release_date') or '')
-        flash('已创建 WBS 项目「%s」，正在展开本版需求。' % (_form('new_project_name') or ('%s %s 版本交付' % (product, no))),
-              'success')
+        pid, created = wbs_create_project_for_version(product, no, _form('new_project_name'),
+                                                      v.get('freeze_date') or v.get('test_date') or _today(),
+                                                      v.get('release_date') or '')
+        if created:
+            flash('已创建 WBS 项目「%s」，正在展开本版需求。' % (_form('new_project_name') or ('%s %s 版本交付' % (product, no))),
+                  'success')
+        else:
+            flash('本版已有 WBS 项目 #%s，已直接复用，不会重复建项目。' % pid, 'warning')
     if not pid:
         flash('请选择已有 WBS 项目，或选择“新建项目”', 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=product, expand_wbs=1))

@@ -2,7 +2,7 @@ from plugins.base import make_blueprint
 from flask import g, render_template, request, redirect, url_for, flash, send_from_directory, jsonify, session
 import sqlite3
 from datetime import datetime, date, timedelta
-import os, json, time, random, io, re as _re
+import os, json, time, random, io, re as _re, threading
 from plugin_system import log_operation, get_plugin_db
 from version_chain import (demand_version_map, demands_of_version, reconcile_version_status, version_snapshot,
                           _task_demand_no)
@@ -12,6 +12,7 @@ blueprint = make_blueprint('wbs', __name__)
 # 上传限制：单文件 50MB，单任务最多 10 个附件
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 MAX_TASK_ATTACHMENTS = 10
+_VERSION_PROJECT_LOCK = threading.Lock()
 
 def get_db():
     if 'db' not in g:
@@ -1200,28 +1201,42 @@ def wbs_version_project_options(product='', version_no=''):
     return out
 
 
-def wbs_create_project_for_version(product, version_no, name='', start_date='', end_date=''):
-    """产品负责人从版本详情一键建 WBS 项目。
-
-    调用方已在版本侧校验产品负责人/管理员权限；这里直接按“已通过”落库，
-    避免用户建完项目后还要再等一次项目审批，才能完成版本到 WBS 的交棒。
-    """
+def wbs_find_project_for_version(product, version_no):
+    """按产品+版本查已有 WBS 项目，优先返回同版本项目。"""
     db = get_db()
-    now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    row = db.execute(
+        "SELECT id FROM wbs_projects WHERE COALESCE(version_no,'')=? "
+        "AND COALESCE(version_product,'')=? ORDER BY id LIMIT 1",
+        (version_no or '', product or '')
+    ).fetchone()
+    return row['id'] if row else 0
+
+
+def wbs_create_project_for_version(product, version_no, name='', start_date='', end_date=''):
+    """产品负责人从版本详情一键建 WBS 项目，返回 (项目ID, 是否新建)。
+
+    同一产品+版本已有项目时直接复用，避免快速重复点击或并发提交生成多个同名项目。
+    """
     owner = (session.get('username') or '').strip()
     pname = (name or '').strip() or ('%s %s 版本交付' % (product or '未指定产品', version_no or '未指定版本'))
-    group_tag = _wbs_group_tag(pname, '')
-    db.execute('''INSERT INTO wbs_projects
-        (name, description, owner, participants, start_date, end_date, status, approver, approval_status,
-         version_no, version_product, group_tag, created_at, updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
-        (pname, '由版本 %s / %s 一键创建，用于展开本版需求并承接交付任务。' % (product or '-', version_no or '-'),
-         owner, '', start_date or '', end_date or '', '进行中', 'system:version_expand', '已通过',
-         version_no or '', product or '', group_tag, now, now))
-    pid = db.execute('SELECT last_insert_rowid()').fetchone()[0]
-    db.commit()
+    with _VERSION_PROJECT_LOCK:
+        db = get_db()
+        existing = wbs_find_project_for_version(product, version_no)
+        if existing:
+            return existing, False
+        now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        group_tag = _wbs_group_tag(pname, '')
+        db.execute('''INSERT INTO wbs_projects
+            (name, description, owner, participants, start_date, end_date, status, approver, approval_status,
+             version_no, version_product, group_tag, created_at, updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+            (pname, '由版本 %s / %s 一键创建，用于展开本版需求并承接交付任务。' % (product or '-', version_no or '-'),
+             owner, '', start_date or '', end_date or '', '进行中', 'system:version_expand', '已通过',
+             version_no or '', product or '', group_tag, now, now))
+        pid = db.execute('SELECT last_insert_rowid()').fetchone()[0]
+        db.commit()
     log_operation('WBS', '版本一键建项目', 'P%s %s / %s' % (pid, product or '-', version_no or '-'), owner)
-    return pid
+    return pid, True
 
 
 def wbs_expand_version_tasks(pid, product, version_no):
@@ -1229,6 +1244,11 @@ def wbs_expand_version_tasks(pid, product, version_no):
 
     返回 {'created': [...], 'skipped': [...], 'error': ''}，不 flash，由路由层决定提示和跳转。
     """
+    with _VERSION_PROJECT_LOCK:
+        return _wbs_expand_version_tasks_impl(pid, product, version_no)
+
+
+def _wbs_expand_version_tasks_impl(pid, product, version_no):
     db = get_db()
     p = db.execute('SELECT * FROM wbs_projects WHERE id=?', (pid,)).fetchone()
     if not p:
