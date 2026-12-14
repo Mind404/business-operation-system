@@ -58,6 +58,7 @@ except Exception:
     APP_VERSION = '13.0.0.11'
 
 import lock_service  # v17.8.28.0：锁定变更审批（需求方案/测试方案/版本范围）
+import email_service  # v17.9.13.0：工作台新待办的一次性邮件入口提醒
 
 # v12.7.2 性能优化：WSGI 层 gzip 压缩中间件（静态文件也能压缩，15MB manifest→~4MB）
 class GzipMiddleware:
@@ -394,6 +395,7 @@ def _session_is_current():
 # ============================================================
 NAV_ADMIN_ITEMS = [
     {'id': 'admin_users',    'name': '用户管理',     'icon': '👥', 'endpoint': 'admin_users',    'nav_path': '/admin/users'},
+    {'id': 'admin_email',    'name': '邮件服务',     'icon': '✉️', 'endpoint': 'admin_email',    'nav_path': '/admin/email'},
     {'id': 'admin_plugins',  'name': '插件管理',     'icon': '🧩', 'endpoint': 'admin_plugins',  'nav_path': '/admin/plugins'},
     {'id': 'admin_backup',   'name': '数据备份',     'icon': '💾', 'endpoint': 'admin_backup',   'nav_path': '/admin/backup'},
     {'id': 'admin_ai',       'name': 'AI 智能分析',  'icon': '🤖', 'endpoint': 'ai_admin.index', 'nav_path': '/admin/ai'},
@@ -412,6 +414,7 @@ NAV_DEFAULT_ORDER = [
     'univer_sheet',
     'version_plan',
     'admin_users',
+    'admin_email',
     'admin_plugins',
     'admin_backup',
     'admin_ai',
@@ -783,13 +786,14 @@ def register():
     if session.get('user_id'):
         flash('当前已登录，无需重复注册', 'info')
         return redirect(url_for('index'))
-    form = {'username': '', 'display_name': ''}
+    form = {'username': '', 'display_name': '', 'email': ''}
     error = None
     if request.method == 'POST':
         username = (request.form.get('username') or '').strip()
         display_name = (request.form.get('display_name') or '').strip()
         password = request.form.get('password') or ''
-        form = {'username': username, 'display_name': display_name}
+        email = (request.form.get('email') or '').strip()
+        form = {'username': username, 'display_name': display_name, 'email': email}
         if (request.form.get('company') or '').strip():
             error = '提交失败，请重试'
         elif not re.match(r'^[A-Za-z0-9._-]{3,32}$', username):
@@ -798,6 +802,8 @@ def register():
             error = '姓名必填，且不超过 30 个字'
         elif len(password) < 6 or len(password) > 64:
             error = '密码需为 6–64 位'
+        elif email and not email_service.EMAIL_RE.match(email):
+            error = '内网邮箱格式不正确，可留空，后续在用户管理里补'
         if not error:
             db = get_db()
             exists = db.execute('SELECT id FROM users WHERE username=? COLLATE NOCASE',
@@ -813,10 +819,10 @@ def register():
                 now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
                 try:
                     db.execute('INSERT INTO user_registrations '
-                               '(username, display_name, password_hash, status, created_at) '
-                               'VALUES (?,?,?,?,?)',
+                               '(username, display_name, password_hash, status, created_at, email) '
+                               'VALUES (?,?,?,?,?,?)',
                                (username, display_name, generate_password_hash(password),
-                                '待审批', now))
+                                '待审批', now, email))
                     db.commit()
                     log_operation('用户注册', '提交申请',
                                   f'注册申请 {username}（{display_name}）等待系统管理员审批', username)
@@ -861,6 +867,87 @@ def _require_admin():
     """系统管理校验：仅平台管理员可访问"""
     return is_platform_admin()
 
+@app.route('/admin/email', methods=['GET', 'POST'])
+def admin_email():
+    """系统管理 → 邮件服务：只做工作台新待办的一次性入口提醒。"""
+    if not _require_admin():
+        flash('无权限访问邮件服务配置', 'error')
+        return redirect(url_for('index'))
+    if request.method == 'POST':
+        email_service.save_settings({
+            'enabled': 1 if request.form.get('enabled') == '1' else 0,
+            'smtp_host': request.form.get('smtp_host', ''),
+            'smtp_port': request.form.get('smtp_port', 25),
+            'security': request.form.get('security', 'none'),
+            'smtp_user': request.form.get('smtp_user', ''),
+            'smtp_password': request.form.get('smtp_password', ''),
+            'sender_name': request.form.get('sender_name', ''),
+            'sender_email': request.form.get('sender_email', ''),
+            'reply_to': request.form.get('reply_to', ''),
+            'base_url': request.form.get('base_url', ''),
+            'max_per_minute': request.form.get('max_per_minute', 5),
+            'max_per_day': request.form.get('max_per_day', 100),
+            'max_per_user_per_day': request.form.get('max_per_user_per_day', 1),
+            'merge_minutes': request.form.get('merge_minutes', 10),
+            'test_mode': 1 if request.form.get('test_mode') == '1' else 0,
+            'test_recipient': request.form.get('test_recipient', ''),
+        })
+        log_operation('系统管理', '邮件配置', '保存邮件提醒配置', session.get('username'))
+        flash('邮件配置已保存。建议先发一封测试邮件，确认内网 SMTP 链路。', 'success')
+        return redirect(url_for('admin_email'))
+    settings = email_service.get_settings()
+    stats = email_service.queue_stats()
+    return render_template('admin_email.html', settings=settings, stats=stats,
+                           app_version=APP_VERSION)
+
+
+@app.route('/admin/email/test', methods=['POST'])
+def admin_email_test():
+    if not _require_admin():
+        flash('无权限', 'error')
+        return redirect(url_for('index'))
+    to_email = (request.form.get('test_recipient') or '').strip()
+    ok, err = email_service.send_test(to_email)
+    if ok:
+        flash('测试邮件已发送，请到收件箱确认。', 'success')
+        log_operation('系统管理', '邮件测试', '发送测试邮件成功', session.get('username'))
+    else:
+        flash('测试邮件发送失败：%s' % (err or '未知错误'), 'error')
+    return redirect(url_for('admin_email'))
+
+
+@app.route('/admin/email/scan', methods=['POST'])
+def admin_email_scan():
+    if not _require_admin():
+        flash('无权限', 'error')
+        return redirect(url_for('index'))
+    db = get_db()
+    scan = email_service.scan_and_enqueue(db=db, force=True)
+    send = email_service.process_queue(db=db)
+    parts = ['扫描 %d 个有邮箱账号' % scan.get('users', 0),
+             '新入队 %d 项待办' % scan.get('enqueued', 0),
+             '发送 %d 封' % send.get('sent', 0)]
+    if scan.get('skipped'):
+        parts.append(scan['skipped'])
+    flash('；'.join(parts), 'success' if not scan.get('skipped') else 'error')
+    return redirect(url_for('admin_email'))
+
+
+@app.route('/admin/email/retry', methods=['POST'])
+def admin_email_retry():
+    if not _require_admin():
+        flash('无权限', 'error')
+        return redirect(url_for('index'))
+    db = get_db()
+    db.execute("UPDATE email_outbox SET status='pending', attempts=0, due_at=?, next_at=? "
+               "WHERE status='failed' AND is_test=0", (datetime.now().strftime('%Y-%m-%d %H:%M:%S'),) * 2)
+    db.execute("UPDATE email_sent_todos SET status='queued' WHERE outbox_id IN "
+               "(SELECT id FROM email_outbox WHERE status='pending' AND is_test=0)")
+    db.commit()
+    flash('失败的队列已重新排队，下一轮发送会重试。', 'success')
+    return redirect(url_for('admin_email'))
+
+
 @app.route('/admin/users')
 def admin_users():
     """用户管理：用户列表（仅平台管理员）"""
@@ -885,17 +972,18 @@ def admin_users_export():
         return redirect(url_for('index'))
     db = get_db()
     rows = db.execute(
-        'SELECT username, display_name, role, is_active, department, created_at '
-        'FROM users WHERE COALESCE(deleted,0)=0 ORDER BY id').fetchall()
+        "SELECT username, display_name, role, is_active, department, created_at, "
+        "COALESCE(email,'') AS email FROM users WHERE COALESCE(deleted,0)=0 ORDER BY id").fetchall()
     role_cn = {'platform_admin': '平台管理员', 'admin': '管理员', 'user': '普通用户', 'guest': '访客'}
     import csv
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(['登录账号', '显示名称', '角色', '状态', '部门', '创建时间'])
+    w.writerow(['登录账号', '显示名称', '角色', '状态', '部门', '创建时间', '内网邮箱'])
     for r in rows:
         w.writerow([
             r['username'], r['display_name'] or '', role_cn.get(r['role'], r['role'] or ''),
             '启用' if r['is_active'] else '停用', r['department'] or '', r['created_at'] or '',
+            r['email'] or '',
         ])
     data = ('\ufeff' + buf.getvalue()).encode('utf-8')
     fname = '人员信息_%s.csv' % datetime.now().strftime('%Y%m%d_%H%M')
@@ -930,8 +1018,9 @@ def _review_registration(rid, result, reason=''):
             return redirect(url_for('admin_users'))
         try:
             db.execute('INSERT INTO users (username, password, display_name, role, is_active, '
-                       'created_at, department) VALUES (?,?,?,?,1,?,?)',
-                       (reg['username'], reg['password_hash'], reg['display_name'], 'user', now, ''))
+                       'created_at, department, email) VALUES (?,?,?,?,1,?,?,?)',
+                       (reg['username'], reg['password_hash'], reg['display_name'], 'user', now, '',
+                        (reg['email'] if 'email' in reg.keys() else '') or ''))
         except sqlite3.IntegrityError:
             db.rollback()
             flash('创建账号失败：登录账号已存在', 'error')
@@ -977,6 +1066,7 @@ def admin_user_create():
     display_name = request.form.get('display_name', '').strip() or username
     role = request.form.get('role', 'user')
     department = request.form.get('department', '').strip()
+    email = (request.form.get('email') or '').strip()
     if not username or not password:
         flash('用户名和密码不能为空', 'error')
         return redirect(url_for('admin_users'))
@@ -985,6 +1075,9 @@ def admin_user_create():
         return redirect(url_for('admin_users'))
     if role not in ('platform_admin', 'admin', 'user', 'guest'):
         role = 'user'
+    if email and not email_service.EMAIL_RE.match(email):
+        flash('邮箱格式不正确；可留空，后续再补', 'error')
+        return redirect(url_for('admin_users'))
     db = get_db()
     exists = db.execute('SELECT id, deleted FROM users WHERE username=?', (username,)).fetchone()
     if exists and not exists['deleted']:
@@ -993,16 +1086,16 @@ def admin_user_create():
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     if exists:
         # v12.5.17：同名账号此前被删除（软删）→ 复用记录并恢复启用，历史归属自动接回
-        db.execute('UPDATE users SET password=?, display_name=?, role=?, department=?, is_active=1, deleted=0 WHERE id=?',
-                   (generate_password_hash(password), display_name, role, department, exists['id']))
+        db.execute('UPDATE users SET password=?, display_name=?, role=?, department=?, email=?, is_active=1, deleted=0 WHERE id=?',
+                   (generate_password_hash(password), display_name, role, department, email, exists['id']))
         db.commit()
         log_operation('用户管理', '创建用户', f'复用已删除账号 {username}（{display_name}，角色：{role}）并恢复启用', session.get('username'))
         flash(f'账号 {username} 原已被删除，现已重新启用并更新为「{display_name}」', 'success')
         return redirect(url_for('admin_users'))
-    db.execute('INSERT INTO users (username, password, display_name, role, is_active, created_at, department) '
-               'VALUES (?,?,?,?,1,?,?)',
+    db.execute('INSERT INTO users (username, password, display_name, role, is_active, created_at, department, email) '
+               'VALUES (?,?,?,?,1,?,?,?)',
                (username, generate_password_hash(password), display_name, role,
-                now, department))
+                now, department, email))
     db.commit()
     log_operation('用户管理', '创建用户', f'创建账号 {username}（{display_name}，角色：{role}）', session.get('username'))
     flash(f'用户 {display_name} 创建成功', 'success')
@@ -1022,16 +1115,16 @@ def admin_users_template():
         wb = openpyxl.Workbook()
         ws = wb.active
         ws.title = '用户导入'
-        ws.append(['登录名', '初始密码', '显示名称', '角色', '部门'])
+        ws.append(['登录名', '初始密码', '显示名称', '角色', '部门', '内网邮箱'])
         for c in ws[1]:
             c.font = Font(bold=True, color='FFFFFF')
             c.fill = PatternFill('solid', fgColor='2563EB')
             c.alignment = Alignment(horizontal='center')
-        ws.append(['zhangsan', '123456', '张三', '普通用户', '计划管理部'])
-        ws.append(['', '', '', '', ''])
-        ws.append(['说明：登录名必填且唯一；初始密码至少4位；角色填写 普通用户/管理员/平台管理员/访客；显示名留空默认用登录名；部门选填。导入从第2行开始逐行读取，遇到空登录名即停止。', '', '', '', ''])
+        ws.append(['zhangsan', '123456', '张三', '普通用户', '计划管理部', 'zhangsan@chinasatnet.com.cn'])
+        ws.append(['', '', '', '', '', ''])
+        ws.append(['说明：登录名必填且唯一；初始密码至少4位；角色填写 普通用户/管理员/平台管理员/访客；显示名留空默认用登录名；部门选填；内网邮箱选填，填了才会收到待办提醒。导入从第2行开始逐行读取，遇到空登录名即停止。', '', '', '', '', ''])
         ws['A4'].font = Font(color='9CA3AF', size=9)
-        for col, w in zip('ABCDE', [18, 12, 14, 14, 16]):
+        for col, w in zip('ABCDEF', [18, 12, 14, 14, 16, 30]):
             ws.column_dimensions[col].width = w
         buf = io.BytesIO()
         wb.save(buf)
@@ -1080,6 +1173,7 @@ def admin_users_import():
         display_name = str(row[2]).strip() if len(row) > 2 and row[2] is not None else username
         role_raw = str(row[3]).strip() if len(row) > 3 and row[3] is not None else '普通用户'
         department = str(row[4]).strip() if len(row) > 4 and row[4] is not None else ''
+        email = str(row[5]).strip() if len(row) > 5 and row[5] is not None else ''
         role = role_map.get(role_raw)
         if not role:
             fail.append((idx, f'角色「{role_raw}」不合法（应为 普通用户/管理员/平台管理员/访客）'))
@@ -1087,19 +1181,22 @@ def admin_users_import():
         if len(password) < 4:
             fail.append((idx, '初始密码少于4位'))
             continue
+        if email and not email_service.EMAIL_RE.match(email):
+            fail.append((idx, '内网邮箱格式不正确'))
+            continue
         exists = db.execute('SELECT id, deleted FROM users WHERE username=?', (username,)).fetchone()
         if exists and not exists['deleted']:
             fail.append((idx, f'用户名 {username} 已存在（未删除）'))
             continue
         if exists:
             # v12.5.17：同名账号此前被删除（软删）→ 复用记录并恢复启用，历史归属自动接回
-            db.execute('UPDATE users SET password=?, display_name=?, role=?, department=?, is_active=1, deleted=0 WHERE id=?',
-                       (generate_password_hash(password), display_name, role, department, exists['id']))
+            db.execute('UPDATE users SET password=?, display_name=?, role=?, department=?, email=?, is_active=1, deleted=0 WHERE id=?',
+                       (generate_password_hash(password), display_name, role, department, email, exists['id']))
             ok += 1
             continue
-        db.execute('INSERT INTO users (username, password, display_name, role, is_active, created_at, department) '
-                   'VALUES (?,?,?,?,1,?,?)',
-                   (username, generate_password_hash(password), display_name, role, now, department))
+        db.execute('INSERT INTO users (username, password, display_name, role, is_active, created_at, department, email) '
+                   'VALUES (?,?,?,?,1,?,?,?)',
+                   (username, generate_password_hash(password), display_name, role, now, department, email))
         ok += 1
     db.commit()
     log_operation('用户管理', '批量导入', f'Excel导入用户：成功{ok}条（含复用已删除账号），失败{len(fail)}条', session.get('username'))
@@ -1126,6 +1223,10 @@ def admin_user_update(uid):
     display_name = request.form.get('display_name', '').strip() or user['username']
     role = request.form.get('role', user['role'])
     department = request.form.get('department', '').strip()
+    email = (request.form.get('email') or '').strip()
+    if email and not email_service.EMAIL_RE.match(email):
+        flash('邮箱格式不正确，未保存；可留空', 'error')
+        return redirect(url_for('admin_users'))
     # v12.7.10.24：表单若不带启用状态字段（如只改部门/角色），保持原状态，避免误停用
     if 'is_active' in request.form:
         is_active = 1 if request.form.get('is_active') == '1' else 0
@@ -1139,8 +1240,8 @@ def admin_user_update(uid):
         if admins <= 1:
             flash('不能停用最后一个平台管理员', 'error')
             return redirect(url_for('admin_users'))
-    db.execute('UPDATE users SET display_name=?, role=?, department=?, is_active=? WHERE id=?',
-               (display_name, role, department, is_active, uid))
+    db.execute('UPDATE users SET display_name=?, role=?, department=?, is_active=?, email=? WHERE id=?',
+               (display_name, role, department, is_active, email, uid))
     db.commit()
     log_operation('用户管理', '编辑用户', f'编辑用户#{uid} {user["username"]} → {display_name}（角色：{role}）', session.get('username'))
     flash(f'用户 {display_name} 已更新', 'success')
@@ -3309,6 +3410,14 @@ def index():
         }
     todo_total = sum(len(g['items']) for g in todo_groups)
     todo_overdue = sum(1 for g in todo_groups for it in g['items'] if it.get('level') == 'overdue')
+    # v17.9.13.0：全平台待审批总览。只给平台管理员，独立于“我的待办”统计；
+    # 各插件/流程/平台表只提供数量和入口，不把明细混进个人待办。
+    admin_approvals = {'total': 0, 'cards': []}
+    if session.get('user_role') == 'platform_admin':
+        try:
+            admin_approvals = plugin_system.collect_admin_approvals(db, current_user)
+        except Exception:
+            admin_approvals = {'total': 0, 'cards': []}
     # v13.0.0.16：面板头部四格统计（总数/逾期/3天内/7天内）+ 收起态预览
     _all_todos = [it for g in todo_groups for it in g['items']]
     todo_stats = {
@@ -3342,6 +3451,7 @@ def index():
                            **lock_ctx,
                            todo_groups=todo_groups, todo_total=todo_total, todo_overdue=todo_overdue,
                            todo_stats=todo_stats, my_wbs_overdue=my_wbs_overdue,
+                           admin_approvals=admin_approvals,
                            now_day=now.day, now_month=now.month, now_week=week_map[now.weekday()],
                            now_date=now.strftime('%Y-%m-%d'), wbs_on=wbs_on)
 
@@ -3957,6 +4067,14 @@ if __name__ == '__main__':
         # v17.8.3.0：表一致性校验改为服务就绪后后台执行，不再挡在登录页前面。
     _startup_stage('插件建表与自愈')
     host, port, debug, https_mode = get_config()
+    # v17.9.13.0：邮件提醒后台扫描/发送。只发“新待办一次入口提醒”，
+    # 频率由 email_settings 里的保险丝控制；未启用时线程空转，不产生任何邮件。
+    # debug 模式下只让 reloader 子进程启动，避免父进程也扫一遍造成重复队列。
+    if (not debug) or os.environ.get('WERKZEUG_RUN_MAIN') == 'true':
+        try:
+            email_service.start_worker(app)
+        except Exception as e:
+            print(f'[邮件提醒] 后台线程启动失败（不影响主服务）: {e}', flush=True)
     _startup_stage('配置读取')
 
     # v13.0.0.1 端口占用自动顺延：避免"新版没起来、浏览器还在看旧的"这种假故障

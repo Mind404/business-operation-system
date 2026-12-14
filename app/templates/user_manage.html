@@ -15,7 +15,7 @@
 
 <!-- 待审批注册（公开注册提交后进入这里，审批通过才写用户表） -->
 {% if pending_regs %}
-<div style="background:#fffbeb;padding:20px;border-radius:10px;border:1px solid #fcd34d;margin-bottom:16px;">
+<div id="pending-registrations" style="background:#fffbeb;padding:20px;border-radius:10px;border:1px solid #fcd34d;margin-bottom:16px;">
     <h3 style="margin:0 0 6px;font-size:15px;color:#92400e;">🕓 待审批注册（{{ pending_regs|length }}）</h3>
     <p style="margin:0 0 14px;font-size:12px;color:#92400e;">公开注册只提交申请，不直接建账号。通过后自动创建普通用户并进入下方用户列表；驳回不建账号。</p>
     <table style="width:100%;border-collapse:collapse;font-size:13px;">
@@ -24,6 +24,7 @@
                 <th style="padding:8px 10px;border-bottom:1px solid #fde68a;">申请时间</th>
                 <th style="padding:8px 10px;border-bottom:1px solid #fde68a;">登录账号</th>
                 <th style="padding:8px 10px;border-bottom:1px solid #fde68a;">姓名</th>
+                <th style="padding:8px 10px;border-bottom:1px solid #fde68a;">内网邮箱</th>
                 <th style="padding:8px 10px;border-bottom:1px solid #fde68a;width:190px;">操作</th>
             </tr>
         </thead>
@@ -33,6 +34,7 @@
                 <td style="padding:8px 10px;color:#64748b;">{{ r.created_at or '-' }}</td>
                 <td style="padding:8px 10px;font-weight:600;">{{ r.username }}</td>
                 <td style="padding:8px 10px;">{{ r.display_name }}</td>
+                <td style="padding:8px 10px;color:#64748b;">{{ r.email or '未填' }}</td>
                 <td style="padding:8px 10px;">
                     <form method="post" action="{{ url_for('admin_registration_approve', rid=r.id) }}" style="display:inline;"
                           data-name="{{ r.display_name }}" data-account="{{ r.username }}"
@@ -81,6 +83,10 @@
             <label style="font-size:12px;color:#6b7280;">部门</label>
             <input name="department" placeholder="如 计划管理部" style="display:block;padding:7px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:13px;width:140px;">
         </div>
+        <div>
+            <label style="font-size:12px;color:#6b7280;">内网邮箱（用于待办提醒）</label>
+            <input name="email" type="email" placeholder="如 zhangsan@chinasatnet.com.cn" style="display:block;padding:7px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:13px;width:230px;">
+        </div>
         <button type="submit" style="padding:8px 18px;background:#2563eb;color:#fff;border:none;border-radius:6px;font-size:13px;cursor:pointer;">创建用户</button>
     </form>
 </div>
@@ -111,6 +117,7 @@
                 <th style="padding:9px 10px;border-bottom:1px solid #e5e7eb;">显示名</th>
                 <th style="padding:9px 10px;border-bottom:1px solid #e5e7eb;">角色</th>
                 <th style="padding:9px 10px;border-bottom:1px solid #e5e7eb;">部门</th>
+                <th style="padding:9px 10px;border-bottom:1px solid #e5e7eb;">内网邮箱</th>
                 <th style="padding:9px 10px;border-bottom:1px solid #e5e7eb;">状态</th>
                 <th style="padding:9px 10px;border-bottom:1px solid #e5e7eb;">创建时间</th>
                 <th style="padding:9px 10px;border-bottom:1px solid #e5e7eb;width:230px;">操作</th>
@@ -130,6 +137,7 @@
                     {% else %}<span style="background:#f3f4f6;color:#6b7280;padding:2px 8px;border-radius:4px;font-size:12px;">{{ u.role }}</span>{% endif %}
                 </td>
                 <td style="padding:8px 10px;">{{ u.department or '-' }}</td>
+                <td style="padding:8px 10px;color:#64748b;font-size:12px;">{{ u.email or '未填' }}</td>
                 <td style="padding:8px 10px;">
                     {% if u.is_active %}<span style="color:#059669;font-weight:600;">✓ 启用</span>
                     {% else %}<span style="color:#dc2626;font-weight:600;">✗ 停用</span>{% endif %}
@@ -152,7 +160,7 @@
             </tr>
             <!-- 行内编辑区 -->
             <tr id="edit-row-{{ u.id }}" style="display:none;background:#fafbff;">
-                <td colspan="8" style="padding:10px 14px;">
+                <td colspan="9" style="padding:10px 14px;">
                     <form method="post" action="{{ url_for('admin_user_update', uid=u.id) }}" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;">
                         <div>
                             <label style="font-size:12px;color:#6b7280;">显示名</label>
@@ -170,6 +178,10 @@
                         <div>
                             <label style="font-size:12px;color:#6b7280;">部门</label>
                             <input name="department" value="{{ u.department or '' }}" style="display:block;padding:6px 9px;border:1px solid #d1d5db;border-radius:5px;font-size:13px;width:140px;">
+                        </div>
+                        <div>
+                            <label style="font-size:12px;color:#6b7280;">内网邮箱</label>
+                            <input name="email" type="email" value="{{ u.email or '' }}" placeholder="用于待办提醒" style="display:block;padding:6px 9px;border:1px solid #d1d5db;border-radius:5px;font-size:13px;width:230px;">
                         </div>
                         <div>
                             <label style="font-size:12px;color:#6b7280;">账号状态</label>

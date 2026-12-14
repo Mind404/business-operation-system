@@ -54,6 +54,8 @@ def init_core_tables():
         db.execute("ALTER TABLE users ADD COLUMN display_name TEXT")
     if 'is_active' not in cols:
         db.execute("ALTER TABLE users ADD COLUMN is_active INTEGER DEFAULT 1")
+    if 'email' not in cols:
+        db.execute("ALTER TABLE users ADD COLUMN email TEXT DEFAULT ''")
     db.execute('''CREATE TABLE IF NOT EXISTS plugin_registry (
         id TEXT PRIMARY KEY, name TEXT, icon TEXT, grp TEXT, core INTEGER DEFAULT 0,
         description TEXT, endpoint TEXT, tables TEXT, enabled INTEGER DEFAULT 1,
@@ -185,6 +187,7 @@ MIGRATIONS = [
     (20, 'v17.8.28: 锁定变更审批（方案/测试方案/版本范围的解除申请）', None),
     (21, 'v17.8.28.5: 用户注册申请与平台管理员审批', None),
     (22, 'v17.8.29: 部门测试插件编号 quality_testing → dept_testing（库/附件/表登记/订阅/启停）', None),
+    (23, 'v17.9.13: 邮件提醒（用户邮箱 + 配置/队列/去重表）', None),
 ]
 
 
@@ -493,6 +496,16 @@ def run_migrations():
                                (versions[0]['version_no'], versions[0]['version_product'], proj['id']))
         elif ver == 22:
             _migrate_v22_quality_testing_to_dept(db, note)
+        elif ver == 23:
+            # v17.9.13.0：邮件提醒基础。只做“新待办一次入口提醒”，不催办、不逐条发。
+            # users 加邮箱；注册申请也收邮箱，审批通过后直接迁入。
+            for table, col in (('users', 'email'), ('user_registrations', 'email')):
+                try:
+                    db.execute("ALTER TABLE %s ADD COLUMN %s TEXT DEFAULT ''" % (table, col))
+                except sqlite3.OperationalError:
+                    pass
+            from email_service import ensure_tables as _ensure_email_tables
+            _ensure_email_tables(db)
         elif ver == 21:
             # v17.8.28.5：公开注册只落申请，不直接写 users；平台管理员审批通过后才建账号。
             db.execute('''CREATE TABLE IF NOT EXISTS user_registrations (

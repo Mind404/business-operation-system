@@ -27,7 +27,7 @@
             <h3 class="panel-title">🔒 变更审批</h3>
             <span class="lock-sum">待审批 <b>{{ lock_counts.get('待审批', 0) }}</b> 条</span>
         </div>
-        <p class="panel-sub">方案、测试方案固定或版本需求冻结后，普通用户只能提交解除申请。批准后才产生限时修改窗口或解冻，改完须重新固定。</p>
+        <p class="panel-sub">方案、测试方案固定或版本需求冻结后，普通用户只能提交解除申请。批准后才产生限时修改窗口或解冻，改完须重新固定。此面板是快捷处理区，待审批数量同时计入下方「我的待办」。</p>
         <div class="lock-tabs">
             {% for s in lock_statuses %}
             <a class="lock-tab {{ 'on' if lock_status == s }}" href="{{ url_for('index', lock_status=s, _anchor='lock-approval') }}">
@@ -72,8 +72,32 @@
     </div>
     {% endif %}
 
+    {% if current_role == 'platform_admin' and admin_approvals is defined %}
+    <!-- v17.9.13.0：全平台待审批总览。只给平台管理员，独立于个人待办，不触发邮件 -->
+    <div class="dash-panel admin-approval-panel" id="admin-approvals">
+        <div class="panel-head">
+            <h3 class="panel-title">🛡️ 全平台待审批总览</h3>
+            <span class="approval-sum">共 <b>{{ admin_approvals.total }}</b> 项待审批</span>
+        </div>
+        <p class="panel-sub">按插件和平台表汇总，只做“有多少、去哪里处理”；总览数字独立统计，不叠加到下方「我的待办」总数。平台注册/锁定变更只放在这里，不再混入下方「我的待办」，避免重复计数；总览不发邮件。</p>
+        <div class="approval-grid">
+            {% for c in admin_approvals.cards %}
+            <a class="approval-card {{ 'is-zero' if c.count == 0 else '' }}" href="{{ c.url }}">
+                <span class="approval-icon">{{ c.icon }}</span>
+                <span class="approval-main">
+                    <strong>{{ c.name }}</strong>
+                    <em>{{ c.note or '打开处理页' }}</em>
+                </span>
+                <span class="approval-count">{{ c.count }}</span>
+            </a>
+            {% endfor %}
+        </div>
+        <div class="approval-note">口径说明：只统计“等待审批/评审/确认”的单据；任务执行、普通待办、已驳回和已完成不计入。总览只给平台管理员看统计和入口，具体批准/驳回仍在各插件页按原有权限执行，不是越权入口。</div>
+    </div>
+    {% endif %}
+
     <!-- 我的待办（v13.0.0.18：分组标题 + 可点击筛选统计 + 筛选式清单） -->
-    <div class="dash-panel">
+    <div class="dash-panel" id="my-todos">
         <div class="panel-head">
             <h3 class="panel-title">📌 我的待办</h3>
             {% if todo_groups %}
@@ -286,6 +310,32 @@
 .panel-sub { font-size: 12.5px; color: #5d6d84; margin: -4px 0 12px; line-height: 1.7; }
 .panel-link { font-size: 12px; color: #2563eb; text-decoration: none; }
 .panel-link:hover { text-decoration: underline; }
+/* v17.9.13.0 全平台待审批总览 */
+.admin-approval-panel { margin-bottom: 18px; border-top: 3px solid #1e3a8a; }
+.approval-sum { font-size: 12.5px; color: #475569; }
+.approval-sum b { color: #1e3a8a; font-size: 17px; }
+.approval-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(208px, 1fr)); gap: 10px; }
+.approval-card {
+    display: flex; align-items: center; gap: 10px; min-height: 62px;
+    padding: 10px 12px; border: 1px solid #dbe4f0; border-radius: 9px;
+    background: #f8fafc; color: #1f2937; text-decoration: none;
+    transition: border-color .12s, background .12s, transform .12s;
+}
+.approval-card:hover { border-color: #93c5fd; background: #eff6ff; transform: translateY(-1px); }
+.approval-card.is-zero { opacity: .56; }
+.approval-icon { font-size: 20px; flex-shrink: 0; width: 28px; text-align: center; }
+.approval-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.approval-main strong { font-size: 13.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.approval-main em { font-style: normal; font-size: 11px; color: #64748b; line-height: 1.45; }
+.approval-count { flex-shrink: 0; min-width: 34px; text-align: right; font-size: 23px; font-weight: 800; color: #1e3a8a; line-height: 1; }
+.approval-note { margin-top: 10px; font-size: 11.5px; color: #64748b; line-height: 1.7; }
+@media (max-width: 640px) {
+    .approval-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
+    .approval-card { min-height: 64px; padding: 9px; gap: 7px; }
+    .approval-main strong { font-size: 12.5px; }
+    .approval-main em { display: none; }
+    .approval-count { font-size: 20px; min-width: 26px; }
+}
 .log-export-btn { font-size: 12px; color: #fff; background: #1e3a8a; padding: 4px 12px; border-radius: 6px; text-decoration: none; }
 .log-export-btn:hover { background: #2563eb; }
 .log-clear-btn { background: #b91c1c; margin-left: 6px; border: none; cursor: pointer; font-size: 12px; }

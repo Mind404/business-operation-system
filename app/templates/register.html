@@ -92,6 +92,12 @@
                    placeholder="如 张三" required>
         </div>
         <div class="form-group">
+            <label>内网邮箱（选填，用于待办提醒）</label>
+            <input type="email" name="email" class="form-control" value="{{ form.email }}" maxlength="120"
+                   placeholder="如 zhangsan@chinasatnet.com.cn">
+            <div class="hint">只用来接收“工作台有新待办”的入口提醒；不填也能正常使用系统。</div>
+        </div>
+        <div class="form-group">
             <label>密码 <span style="color:#dc2626;">*</span></label>
             <input type="password" name="password" class="form-control" minlength="6" maxlength="64"
                    placeholder="至少 6 位" required>

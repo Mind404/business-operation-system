@@ -738,6 +738,15 @@ def wbs_projects():
         rows = [r for r in rows if not r['group_tag']]
     elif group_filter:
         rows = [r for r in rows if r['group_tag'] == group_filter]
+    # v17.9.13.0：全平台待审批总览的 WBS 卡片直接落到“有待审批项目/任务”的列表，
+    # 不让管理员进了插件还要自己找。只收敛行，不改任何审批状态。
+    approval_filter = (request.args.get('approval') or '').strip()
+    if approval_filter == 'pending':
+        pending_pids = {r['project_id'] for r in db.execute(
+            "SELECT DISTINCT project_id FROM wbs_tasks WHERE approval_status='待审批'").fetchall()}
+        pending_pids |= {r['id'] for r in db.execute(
+            "SELECT id FROM wbs_projects WHERE approval_status='待审批'").fetchall()}
+        rows = [r for r in rows if r['id'] in pending_pids or (r['approval_status'] or '') == '待审批']
     # v17.9.1.1：项目列表按「完成月份」筛选。
     # 口径：项目结束日期的年月（end_date 就是项目计划完成日）；没有结束日期的归入「未排期」。
     # 全部月份仍保留原「按产品归拢」顺序；选了月份只收敛行，不改分组口径。
@@ -3211,3 +3220,24 @@ def global_search(q, username):
     except Exception:
         pass
     return out
+
+
+# ------------------------------------------------------------------ 全平台待审批总览契约
+def admin_approval_summary(db, username):
+    """平台管理员看到的 WBS 待审批总量：项目 + 任务。
+
+    只做统计和入口，不把 50 条明细塞进工作台；管理员点进 WBS 列表逐个处理。
+    """
+    try:
+        p = db.execute("SELECT COUNT(*) c FROM wbs_projects WHERE approval_status='待审批'").fetchone()['c']
+        t = db.execute("SELECT COUNT(*) c FROM wbs_tasks WHERE approval_status='待审批'").fetchone()['c']
+    except Exception:
+        p, t = 0, 0
+    return [{
+        'key': 'wbs_pending',
+        'name': 'WBS 项目/任务审批',
+        'count': int(p or 0) + int(t or 0),
+        'url': '/wbs?approval=pending',
+        'icon': '📊',
+        'note': '项目 %d · 任务 %d' % (int(p or 0), int(t or 0)),
+    }]

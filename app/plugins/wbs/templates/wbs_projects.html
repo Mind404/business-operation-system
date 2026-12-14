@@ -86,6 +86,7 @@ document.addEventListener('click', function (e) {
             {% endfor %}
         </select>
         {% if current_group %}<input type="hidden" name="group" value="{{ current_group }}">{% endif %}
+        {% if request.args.get('approval') %}<input type="hidden" name="approval" value="{{ request.args.get('approval') }}">{% endif %}
     </form>
     <a class="wbs-btn wbs-btn-sm" href="{{ url_for('wbs.wbs_projects', month=this_month, group=current_group or '') }}">本月</a>
     {% if current_month_filter %}
@@ -93,6 +94,12 @@ document.addEventListener('click', function (e) {
     {% endif %}
     <span style="margin-left:auto;color:#6b7280;font-size:12px;">显示 {{ rows|length }} 个项目{% if current_month_filter or current_group %}（全部 {{ all_count }}）{% endif %}</span>
 </div>
+{% if request.args.get('approval') == 'pending' %}
+<div style="margin:-4px 0 12px;padding:9px 12px;border:1px solid #f5d08a;border-radius:8px;background:#fffbeb;color:#8a5a00;font-size:12.5px;line-height:1.7;">
+  当前只显示「有待审批项目或任务」的 WBS 项目，避免从全平台总览点进来还要自己找。
+  <a href="{{ url_for('wbs.wbs_projects') }}" style="color:#1d4ed8;text-decoration:none;font-weight:600;">清除筛选</a>
+</div>
+{% endif %}
 
 <table class="wbs-list">
     <thead>

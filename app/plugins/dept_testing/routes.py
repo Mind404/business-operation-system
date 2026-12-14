@@ -5522,3 +5522,31 @@ def my_todos(db, username):
 
 # v17.8.9.0 精简版页面（必须放在文件末尾，避免与旧路由循环导入）
 from . import qt_lean  # noqa: E402,F401
+
+
+# ------------------------------------------------------------------ 全平台待审批总览契约
+def admin_approval_summary(db, username):
+    """平台管理员看到的部门测试待审批：转测双确认 + 用例会签。"""
+    transfer_n = case_n = 0
+    try:
+        D.ensure()
+        transfer_n = D.q(
+            'SELECT COUNT(*) c FROM %s t JOIN %s r ON r.id=t.round_id JOIN %s c ON c.id=r.campaign_id '
+            'WHERE r.status IN (?,?) AND c.status="active" AND t.confirm_status IN (?,?)'
+            % (D.t('qt_transfers'), D.t('qt_rounds'), D.t('qt_campaigns')),
+            ('待研发确认', '待测试接收', '待研发确认', '待测试接收'))[0]['c']
+        case_n = D.q(
+            "SELECT COUNT(*) c FROM %s cr JOIN %s cs ON cs.id=cr.case_id "
+            "WHERE cr.decision='pending' AND cs.deleted_at IS NULL" % (
+                D.t('qt_case_reviewers'), D.t('qt_cases')))[0]['c']
+    except Exception:
+        pass
+    total = int(transfer_n or 0) + int(case_n or 0)
+    return [{
+        'key': 'dept_testing_pending',
+        'name': '部门测试审批',
+        'count': total,
+        'url': '/dept_testing/tasks',
+        'icon': '🧪',
+        'note': '转测确认 %d · 用例会签 %d' % (int(transfer_n or 0), int(case_n or 0)),
+    }]

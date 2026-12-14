@@ -609,6 +609,94 @@ def collect_my_todos(db, username):
     return groups
 
 
+def collect_admin_approvals(db, username):
+    """v17.9.13.0 全平台待审批总览（仅平台管理员）。
+
+    与「我的待办」刻意分开：
+    - 我的待办：只显示“这件事需要我做的下一步”，按人/角色过滤；
+    - 全平台待审批：平台管理员看各插件/流程/平台表里所有待审批数量，只做统计和跳转。
+    因此这里的数字不并入 todo_stats.total，也不触发邮件提醒。
+
+    插件契约：plugins/<id>/routes.py 可提供 admin_approval_summary(db, username)
+    -> list[dict]，每项含 key/name/count/url/icon/note。
+    """
+    if session.get('user_role') != 'platform_admin':
+        return {'total': 0, 'cards': []}
+    cards = []
+
+    def add(key, name, count, url, icon='', note='', rank=99):
+        cards.append({
+            'key': key, 'name': name, 'count': max(0, int(count or 0)),
+            'url': url, 'icon': icon, 'note': note, 'rank': rank,
+        })
+
+    # 平台主库里的审批：注册申请、锁定变更
+    try:
+        reg_n = db.execute("SELECT COUNT(*) c FROM user_registrations WHERE status='待审批'").fetchone()['c']
+    except Exception:
+        reg_n = 0
+    add('platform_registration', '用户注册审批', reg_n,
+        '/admin/users#pending-registrations', '👥', '新账号申请，通过后才建账号', 0)
+    try:
+        lock_n = db.execute("SELECT COUNT(*) c FROM lock_change_requests WHERE status='待审批'").fetchone()['c']
+    except Exception:
+        lock_n = 0
+    add('platform_lock', '锁定变更审批', lock_n,
+        url_for('index', lock_status='待审批', _anchor='lock-approval'), '🔒',
+        '方案/测试方案/版本冻结后的解除申请', 1)
+
+    # 流程引擎
+    try:
+        wf_n = db.execute("SELECT COUNT(*) c FROM wf_tasks WHERE status='pending'").fetchone()['c']
+    except Exception:
+        wf_n = 0
+    add('workflow', '流程审批', wf_n, '/workflow/', '🧭', '所有待处理的流程任务', 2)
+
+    # 各业务插件：逐个发现可选契约，单个插件异常不影响其它卡片
+    import importlib
+    try:
+        enabled = _enabled_ids()
+    except Exception:
+        enabled = set()
+    candidates = [{'id': p.get('id'), 'name': p.get('name'), 'icon': p.get('icon')}
+                  for p in PLUGINS if not p.get('core')]
+    try:
+        _con = sqlite3.connect(current_app.config['DATABASE'], timeout=3.0)
+        _con.row_factory = sqlite3.Row
+        _rows = _con.execute('SELECT id, name, icon FROM plugin_registry WHERE enabled=1').fetchall()
+        _con.close()
+        _static = {c['id'] for c in candidates}
+        for r in _rows:
+            if r['id'] in _static or r['id'] in ('profile', 'workbench'):
+                continue
+            candidates.append({'id': r['id'], 'name': r['name'], 'icon': r['icon']})
+    except Exception:
+        pass
+    rank_map = {'wbs': 3, 'demand_order': 4, 'version_plan': 5, 'dept_testing': 6}
+    for p in candidates:
+        pid = p.get('id')
+        if not pid or (enabled and pid not in enabled):
+            continue
+        try:
+            mod = importlib.import_module('plugins.%s.routes' % pid)
+            fn = getattr(mod, 'admin_approval_summary', None)
+            if not callable(fn):
+                continue
+            rows = fn(db, username) or []
+        except Exception:
+            continue
+        for c in rows:
+            if not isinstance(c, dict):
+                continue
+            add(c.get('key') or '%s_pending' % pid,
+                c.get('name') or '%s 待审批' % (p.get('name') or pid),
+                c.get('count') or 0, c.get('url') or '/',
+                c.get('icon') or p.get('icon') or '📋', c.get('note') or '',
+                rank_map.get(pid, 50))
+    cards.sort(key=lambda c: (c['rank'], c['name']))
+    return {'total': sum(c['count'] for c in cards), 'cards': cards}
+
+
 def collect_global_search(q, username, per_plugin=5):
     """v17.8.3.2：跨插件全局搜索。
 
@@ -1304,7 +1392,9 @@ _PLATFORM_SYSTEM_TABLES = {'schema_version', 'plugin_registry', 'plugin_tables',
                            'user_sessions', 'ui_prefs',
                            # v17.8.29.3 平台账号注册与锁定变更审批表由 db_migrations 统一建表，
                            # 不是插件业务表；登记进系统表白名单，避免插件管理页误报“未统一建表”。
-                           'user_registrations', 'lock_change_requests'}
+                           'user_registrations', 'lock_change_requests',
+                           # v17.9.13.0 邮件提醒表：平台基础设施，不是插件业务表
+                           'email_settings', 'email_outbox', 'email_sent_todos'}
 # 平台早期无前缀遗留业务表（白名单豁免；v12.4.8 已删除 42 张 8 模块时代业务表，
 # 仅剩 users/tasks 两张核心在用：登录与工作台待办）
 _PLATFORM_LEGACY_TABLES = {'users', 'tasks'}

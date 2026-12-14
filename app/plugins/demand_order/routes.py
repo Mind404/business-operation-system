@@ -5436,3 +5436,20 @@ def openapi_rows():
                         'total': total, 'limit': limit, 'offset': offset})
     finally:
         con.close()
+
+
+# ------------------------------------------------------------------ 全平台待审批总览契约
+def admin_approval_summary(db, username):
+    """平台管理员看到的待评审需求总量。"""
+    try:
+        n = db.execute("SELECT COUNT(*) c FROM %s WHERE status='待评审'" % _t(L_ORDERS)).fetchone()['c']
+    except Exception:
+        n = 0
+    return [{
+        'key': 'demand_pending_review',
+        'name': '需求评审',
+        'count': int(n or 0),
+        'url': '/demand_orders?status=待评审',
+        'icon': '📝',
+        'note': '状态为「待评审」的需求工单',
+    }]

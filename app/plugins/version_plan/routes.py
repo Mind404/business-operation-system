@@ -2817,3 +2817,32 @@ def openapi_rows():
                         'total': total, 'limit': limit, 'offset': offset})
     finally:
         con.close()
+
+
+# ------------------------------------------------------------------ 全平台待审批总览契约
+def admin_approval_summary(db, username):
+    """平台管理员看到的版本发布评审总量。"""
+    n = 0
+    pdb = None
+    try:
+        _ensure()
+        pdb = get_plugin_db(PID) or db
+        n = pdb.execute(
+            "SELECT COUNT(*) c FROM %s WHERE release_review_status='待评审'" % _t(L_VERSIONS)
+        ).fetchone()['c']
+    except Exception:
+        n = 0
+    finally:
+        if pdb is not None and pdb is not db:
+            try:
+                pdb.close()
+            except Exception:
+                pass
+    return [{
+        'key': 'version_release_review',
+        'name': '版本发布评审',
+        'count': int(n or 0),
+        'url': '/version_plan/versions?status=待发布评审',
+        'icon': '🚀',
+        'note': '已提交发布评审、等待审批的版本',
+    }]

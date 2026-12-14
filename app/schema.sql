@@ -50,7 +50,8 @@ CREATE TABLE IF NOT EXISTS users (
     role TEXT DEFAULT 'user',
     is_active INTEGER DEFAULT 1,
     created_at TEXT DEFAULT (datetime('now','localtime')),
-    deleted INTEGER DEFAULT 0
+    deleted INTEGER DEFAULT 0,
+    email TEXT DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS user_registrations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -61,7 +62,8 @@ CREATE TABLE IF NOT EXISTS user_registrations (
     reject_reason TEXT DEFAULT '',
     reviewed_by TEXT DEFAULT '',
     reviewed_at TEXT DEFAULT '',
-    created_at TEXT DEFAULT (datetime('now','localtime'))
+    created_at TEXT DEFAULT (datetime('now','localtime')),
+    email TEXT DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_user_reg_status ON user_registrations(status, id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_user_reg_pending ON user_registrations(username) WHERE status='待审批';
