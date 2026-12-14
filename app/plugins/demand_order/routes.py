@@ -2456,7 +2456,7 @@ def overview():
     orders = [dict(r) for r in db.execute(
         'SELECT id, no, title, product_code, status, priority, expected_date, complete_date, '
         'version_no, version_product, owner, scheme_owner, customer_name, '
-        'created_at, updated_at FROM %s ORDER BY id DESC' % _t(L_ORDERS)
+        'created_at, updated_at, proposer, created_by FROM %s ORDER BY id DESC' % _t(L_ORDERS)
     ).fetchall()]
 
     products = _product_options(active_only=False)
@@ -2650,8 +2650,255 @@ def overview():
         else:
             r['_coordinate'] = '跟进'
     attention_total = len(attention)
-    attention = attention[:10]
     risk_total = len(risk_ids)
+
+    # ---- 合并“我的需求”：个人待办、我负责、我提交，全部放进本页 ----
+    # 原来的 /my 是一个独立子页面；这里只读聚合，不改变任何工单状态。
+    me = _me()
+    display = _my_name()
+    aliases = {x for x in (me, display, _display_name(me)) if x}
+
+    def mine(value):
+        v = (value or '').strip()
+        return bool(v and (v in aliases or _display_name(v) in aliases))
+
+    def is_open(r):
+        return (r.get('status') or '') not in ('已发布', STATUS_CLOSED)
+
+    def due_label(days):
+        if days is None:
+            return '未设时间', False
+        if days < 0:
+            return '逾期 %d 天' % (-days), True
+        if days == 0:
+            return '今天到期', False
+        return '剩余 %d 天' % days, False
+
+    def row_person(r):
+        return (_display_name(r.get('owner') or r.get('scheme_owner') or
+                              r.get('test_plan_owner') or '') or '待指派')
+
+    def stage_class(status):
+        status = (status or '')
+        if status == '方案已定':
+            return 'sa'
+        if status == '交付中':
+            return 'sd'
+        if status in ('待验收确认', '验收通过'):
+            return 'sc'
+        return ''
+
+    order_map = {r['id']: r for r in orders}
+    my_todos_data = my_todos(db, me)
+    todo_by_id = {t['id']: t for t in my_todos_data}
+    todo_ids = set(todo_by_id)
+
+    owned_open = [r for r in orders if is_open(r) and any(
+        mine(r.get(k)) for k in ('owner', 'scheme_owner', 'test_plan_owner'))]
+    my_ids = set(todo_ids) | {r['id'] for r in owned_open}
+
+    my_rows = []
+    for oid in my_ids:
+        r = order_map.get(oid)
+        if not r:
+            continue
+        t = todo_by_id.get(oid) or {}
+        action = (t.get('todo') or t.get('action') or '').strip()
+        flags = []
+        if action:
+            flags.append('confirm' if action == '需求闭环确认' else 'todo')
+        is_owned = any(mine(r.get(k)) for k in ('owner', 'scheme_owner', 'test_plan_owner'))
+        if is_owned:
+            flags.append('owned')
+        days = t.get('days_left')
+        if t:
+            due_text, hot = due_label(days)
+        else:
+            raw_due = (r.get('complete_date') or r.get('expected_date') or '').strip()
+            days = None
+            if raw_due:
+                try:
+                    days = (datetime.strptime(raw_due[:10], '%Y-%m-%d').date() - today).days
+                except ValueError:
+                    days = None
+            due_text, hot = due_label(days)
+        my_rows.append({
+            'id': r['id'],
+            'no': r.get('no') or ('#' + str(r['id'])),
+            'title': r.get('title') or '未命名需求',
+            'product_code': (r.get('product_code') or '').strip(),
+            'product_name': r.get('_product_name') or '未指定产品',
+            'status': r.get('status') or '—',
+            'stage_cls': stage_class(r.get('status')),
+            'due_text': due_text,
+            'hot': hot,
+            'age_days': r.get('_age_days') or 0,
+            'action': action or ('负责跟进' if is_owned else '处理'),
+            'person': row_person(r),
+            'flags': flags,
+            'days': days,
+            'tab': 'my',
+        })
+    my_rows.sort(key=lambda x: (x['days'] is None,
+                                x['days'] if x['days'] is not None else 9999,
+                                -x['id']))
+
+    # ---- 我提出的需求：按“当前状态”做互斥分类，便于直接筛选和跟踪 ----
+    submitted = [r for r in orders if mine(r.get('created_by')) or mine(r.get('proposer'))]
+
+    def submitted_bucket(r):
+        status = (r.get('status') or '').strip()
+        if status == '已发布':
+            return '已发布'
+        if status == STATUS_HOLD:
+            return '挂起'
+        if status in ('待评审', '待方案', STATUS_TEST_PLAN):
+            return '评审中'
+        if (r.get('version_no') or '').strip():
+            return '已排版本'
+        return '其他'
+
+    submitted_rows = []
+    for r in sorted(submitted, key=lambda x: ((x.get('updated_at') or ''), x.get('id') or 0), reverse=True):
+        bucket = submitted_bucket(r)
+        age = r.get('_age_days') or 0
+        if bucket == '已发布':
+            due_text, hot = '已完成', False
+        elif bucket == '挂起':
+            due_text, hot = '已挂起', False
+        else:
+            due_text, hot = '已停留 %d 天' % age, False
+        submitted_rows.append({
+            'id': r['id'],
+            'no': r.get('no') or ('#' + str(r['id'])),
+            'title': r.get('title') or '未命名需求',
+            'product_code': (r.get('product_code') or '').strip(),
+            'product_name': r.get('_product_name') or '未指定产品',
+            'status': r.get('status') or '—',
+            'stage_cls': stage_class(r.get('status')),
+            'bucket': bucket,
+            'due_text': due_text,
+            'hot': hot,
+            'age_days': age,
+            'action': {'评审中': '等评审', '已排版本': '跟踪交付', '已发布': '看闭环', '挂起': '看原因', '其他': '看状态'}.get(bucket, '跟踪'),
+            'person': row_person(r),
+            'flags': [],
+            'days': None,
+            'tab': 'submitted',
+        })
+
+    # ---- 全平台卡点：沿用总览原有风险队列，不再截断 ----
+    global_rows = []
+    for r in attention:
+        global_rows.append({
+            'id': r['id'],
+            'no': r.get('no') or ('#' + str(r['id'])),
+            'title': r.get('title') or '未命名需求',
+            'product_code': (r.get('product_code') or '').strip(),
+            'product_name': r.get('_product_name') or '未指定产品',
+            'status': r.get('status') or '—',
+            'stage_cls': stage_class(r.get('status')),
+            'due_text': '停留 %d 天' % (r.get('_age_days') or 0),
+            'hot': bool(r.get('_overdue_days')),
+            'age_days': r.get('_age_days') or 0,
+            'action': r.get('_coordinate') or '跟进',
+            'person': row_person(r),
+            'flags': [],
+            'days': None,
+            'tab': 'global',
+        })
+
+    todo_only_n = sum(1 for r in my_rows if 'todo' in r['flags'])
+    confirm_n = sum(1 for r in my_rows if 'confirm' in r['flags'])
+    my_stats = {
+        'total': len(my_rows),
+        'todo': todo_only_n + confirm_n,
+        'todo_only': todo_only_n,
+        'confirm': confirm_n,
+        'owned': len(owned_open),
+    }
+    submitted_stats = {
+        'total': len(submitted_rows),
+        'reviewing': sum(1 for r in submitted_rows if r['bucket'] == '评审中'),
+        'versioned': sum(1 for r in submitted_rows if r['bucket'] == '已排版本'),
+        'published': sum(1 for r in submitted_rows if r['bucket'] == '已发布'),
+        'hold': sum(1 for r in submitted_rows if r['bucket'] == '挂起'),
+        'other': sum(1 for r in submitted_rows if r['bucket'] == '其他'),
+    }
+
+    # 工单卡：页签 + 当前页，每页 5 条；产品矩阵每页 5 个产品。
+    queue_tab = (request.args.get('tab') or 'my').strip()
+    if queue_tab not in ('my', 'submitted', 'global'):
+        queue_tab = 'my'
+    if queue_tab == 'my':
+        queue_filters = [
+            {'key': 'all', 'label': '全部待办', 'count': my_stats['todo']},
+            {'key': 'todo', 'label': '待我处理', 'count': my_stats['todo_only']},
+            {'key': 'confirm', 'label': '等我确认', 'count': my_stats['confirm']},
+            {'key': 'owned', 'label': '我负责', 'count': my_stats['owned']},
+        ]
+        tab_rows = my_rows
+    elif queue_tab == 'submitted':
+        queue_filters = [
+            {'key': 'all', 'label': '全部', 'count': submitted_stats['total']},
+            {'key': '评审中', 'label': '评审中', 'count': submitted_stats['reviewing']},
+            {'key': '已排版本', 'label': '已排版本', 'count': submitted_stats['versioned']},
+            {'key': '已发布', 'label': '已发布', 'count': submitted_stats['published']},
+            {'key': '挂起', 'label': '挂起', 'count': submitted_stats['hold']},
+            {'key': '其他', 'label': '其他', 'count': submitted_stats['other']},
+        ]
+        tab_rows = submitted_rows
+    else:
+        queue_filters = []
+        tab_rows = global_rows
+
+    queue_filter = (request.args.get('qfilter') or 'all').strip()
+    filter_keys = {f['key'] for f in queue_filters}
+    if queue_filter not in filter_keys:
+        queue_filter = 'all'
+    if queue_tab == 'my':
+        if queue_filter == 'all':
+            active_rows = [r for r in tab_rows if ('todo' in r['flags'] or 'confirm' in r['flags'])]
+        else:
+            active_rows = [r for r in tab_rows if queue_filter in r['flags']]
+    elif queue_tab == 'submitted':
+        active_rows = tab_rows if queue_filter == 'all' else [
+            r for r in tab_rows if r['bucket'] == queue_filter]
+    else:
+        active_rows = tab_rows
+
+    queue_per_page = 5
+    try:
+        queue_page = int(request.args.get('page') or 1)
+    except (TypeError, ValueError):
+        queue_page = 1
+    queue_pages = max(1, (len(active_rows) + queue_per_page - 1) // queue_per_page)
+    # 从详情返回时如果 hl 落在后面的页，自动翻到那一页，保证闪烁定位可见。
+    try:
+        hl_id = int(request.args.get('hl') or 0)
+    except (TypeError, ValueError):
+        hl_id = 0
+    if hl_id:
+        for idx, r in enumerate(active_rows):
+            if r.get('id') == hl_id:
+                queue_page = idx // queue_per_page + 1
+                break
+    queue_page = min(max(queue_page, 1), queue_pages)
+    queue_rows = active_rows[(queue_page - 1) * queue_per_page:queue_page * queue_per_page]
+    queue_total = len(active_rows)
+    queue_page_start = (queue_page - 1) * queue_per_page + 1 if queue_total else 0
+    queue_page_end = min(queue_page * queue_per_page, queue_total)
+
+    matrix_rows = [p for p in product_rows if p['total']]
+    prod_per_page = 5
+    try:
+        prod_page = int(request.args.get('prod_page') or 1)
+    except (TypeError, ValueError):
+        prod_page = 1
+    prod_pages = max(1, (len(matrix_rows) + prod_per_page - 1) // prod_per_page)
+    prod_page = min(max(prod_page, 1), prod_pages)
+    products_page = matrix_rows[(prod_page - 1) * prod_per_page:prod_page * prod_per_page]
+    prod_total = len(matrix_rows)
 
     for p in product_rows:
         p['risk_count'] = risk_by_product.get(p['code'], 0)
@@ -2705,7 +2952,15 @@ def overview():
     return render_template('do_overview_v2.html', stats=stats, products=product_rows,
                            stage_rows=stage_rows, closed_row=closed_row,
                            attention=attention, recent=recent, today=today,
-                           stage_groups=STAGE_GROUPS)
+                           stage_groups=STAGE_GROUPS,
+                           my_stats=my_stats, submitted_stats=submitted_stats,
+                           queue_tab=queue_tab, queue_filter=queue_filter,
+                           queue_filters=queue_filters, queue_rows=queue_rows,
+                           queue_total=queue_total, queue_page=queue_page,
+                           queue_pages=queue_pages, queue_page_start=queue_page_start,
+                           queue_page_end=queue_page_end,
+                           products_page=products_page, prod_total=prod_total,
+                           prod_page=prod_page, prod_pages=prod_pages)
 
 
 def _bug_context(bug_no):
@@ -4984,93 +5239,8 @@ body{margin:0;background:#f4f7fb;color:#172033;font:15px/1.65 "微软雅黑","Mi
 
 @blueprint.route('/my')
 def my():
-    """我的需求：默认首屏。待办与工作台共用 my_todos，不做角色分发。"""
-    db = get_db()
-    _ensure_tables()
-    me = _me()
-    display = _my_name()
-    aliases = {x for x in (me, display, _display_name(me)) if x}
-
-    todos = my_todos(db, me)
-    rows = [dict(r) for r in db.execute(
-        'SELECT id, no, title, product_code, status, priority, expected_date, '
-        'complete_date, version_no, owner, scheme_owner, test_plan_owner, '
-        'proposer, created_by FROM %s ORDER BY id DESC' % _t(L_ORDERS)
-    ).fetchall()]
-    by_id = {r['id']: r for r in rows}
-    product_names = {p.get('code'): (p.get('name') or p.get('code'))
-                     for p in _product_options(active_only=False)}
-
-    def mine(value):
-        v = (value or '').strip()
-        return bool(v and (v in aliases or _display_name(v) in aliases))
-
-    def is_open(r):
-        return (r.get('status') or '') not in ('已发布', STATUS_CLOSED)
-
-    owned = [r for r in rows if any(mine(r.get(k)) for k in
-                                    ('owner', 'scheme_owner', 'test_plan_owner'))]
-    owned_open = [r for r in owned if is_open(r)]
-    today = date.today()
-    week_end = today + timedelta(days=7)
-    due_week, overdue = 0, 0
-    for r in owned_open:
-        raw = (r.get('complete_date') or r.get('expected_date') or '').strip()
-        if not raw:
-            continue
-        try:
-            d = datetime.strptime(raw[:10], '%Y-%m-%d').date()
-        except ValueError:
-            continue
-        if today <= d <= week_end:
-            due_week += 1
-        elif d < today:
-            overdue += 1
-
-    submitted = [r for r in rows if mine(r.get('created_by')) or mine(r.get('proposer'))]
-    submitted_stats = {
-        'total': len(submitted),
-        'reviewing': sum(1 for r in submitted if (r.get('status') or '') in ('待评审', '待方案')),
-        'versioned': sum(1 for r in submitted if (r.get('version_no') or '').strip()),
-        'published': sum(1 for r in submitted if (r.get('status') or '') == '已发布'),
-    }
-
-    priority_cls = {'紧急': 'p-紧急', '高': 'p-高', '中': 'p-中', '低': 'p-低'}
-    enriched = []
-    for t in todos:
-        r = by_id.get(t['id'], {})
-        code = (r.get('product_code') or '').strip()
-        days = t.get('days_left')
-        if days is None:
-            due_text = '未设时间'
-        elif days < 0:
-            due_text = '逾期 %d 天' % (-days)
-        elif days == 0:
-            due_text = '今天到期'
-        else:
-            due_text = '剩余 %d 天' % days
-        enriched.append(dict(t,
-            product_code=code,
-            product_name=product_names.get(code) or code or '未指定产品',
-            priority=(r.get('priority') or '中'),
-            priority_cls=priority_cls.get((r.get('priority') or '中'), 'p-中'),
-            status_label=STATUS_LABELS.get((r.get('status') or ''), r.get('status') or '—'),
-            due_text=due_text,
-            owner_display=_display_name(r.get('owner') or r.get('scheme_owner') or ''),
-            action=t.get('todo') or t.get('action') or '处理',
-            is_confirm=(t.get('todo') or t.get('action') or '') == '需求闭环确认',
-        ))
-
-    stats = {
-        'todo': len(enriched),
-        'confirm': sum(1 for t in enriched if t['is_confirm']),
-        'owned': len(owned_open),
-        'owned_week': due_week,
-        'owned_overdue': overdue,
-        'submitted': submitted_stats,
-        'all': len(rows),
-    }
-    return render_template('do_my.html', todos=enriched[:8], stats=stats)
+    """旧“我的需求”入口：v17.9.9.0 起合并到需求总览，保留跳转兼容旧链接。"""
+    return redirect(url_for('demand_order.overview', tab='my'))
 
 
 @blueprint.route('/export.csv')
@@ -5139,7 +5309,7 @@ def my_todos(db, username):
             'due': due,
             'days_left': days,
             'level': level,
-            'url': '/demand_orders/%d?tab=%s&return_to=/demand_orders/my' % (
+            'url': '/demand_orders/%d?tab=%s&return_to=/demand_orders/overview?tab=my' % (
                 r['id'],
                 'overview' if status == STATUS_NEW else
                 ('scheme' if status in ('待方案', '方案已定') else
