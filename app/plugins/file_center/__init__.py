@@ -28,7 +28,7 @@ manifest = {
     'icon': '🗂️',
     'group': '业务插件',
     'core': False,
-    'version': '17.9.10.0',
+    'version': '17.9.10.1',
     'min_role': 'user',
     'description': '全平台业务文件索引、版本测试报告与发布资料包；按版本汇总版本说明、测试报告、版本文件与闭环证据，支持来源与关键节点追溯',
     'endpoint': 'file_center.index',
@@ -175,7 +175,8 @@ def files():
     plugin = (request.args.get('plugin') or '').strip()
     # 默认只看有业务归属的文件；目录扫描兜底文件单独成“目录兜底”入口，不混在业务页签里。
     category = (request.args.get('category') or '').strip()
-    status = (request.args.get('status') or 'active').strip()
+    # “全部资料”默认展示全部状态，否则缺失资料会把来源页签隐藏，看起来像没有分类。
+    status = (request.args.get('status') if 'status' in request.args else '').strip()
     product = (request.args.get('product') or '').strip()
     version = (request.args.get('version') or '').strip()
     try:

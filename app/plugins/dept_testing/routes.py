@@ -4741,6 +4741,11 @@ def report_file(report_id):
         flash('报告不存在', 'error')
         return redirect(url_for('dept_testing.campaigns'))
     url = rp.get('url') or ''
+    # 兼容旧版 /quality_testing/rounds/<rid>/report.html 记录：旧地址已不存在，
+    # 直接转到当前插件的同一轮次报告，不要让用户点开历史报告就吃 404。
+    legacy = re.match(r'^/quality_testing/rounds/(\d+)/report\.html$', url)
+    if legacy:
+        return redirect(url_for('dept_testing.round_report_html', rid=int(legacy.group(1))))
     if not url.startswith('local:'):
         return redirect(url)
     path = os.path.join(_report_dir(), os.path.basename(url[6:]))
