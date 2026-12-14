@@ -537,6 +537,31 @@ def _set_order_status(order_id, status, close_reason='', close_source=''):
         con.close()
 
 
+def _record_release_acceptance(order_id, reviewer):
+    """发布评审确认闭环时，若老数据只有「验收通过」没有验收记录，补一条确认留痕。
+
+    不伪造历史验收时间：只有 accept_result / accept_by / accept_at 全为空才补，
+    补的是本次发布评审的确认人、时间和结论「达成」。
+    """
+    con = _orders_db()
+    if con is None:
+        return
+    try:
+        con.execute(
+            'UPDATE demand_order_orders SET accept_result=?, accept_by=?, accept_at=?, updated_at=? '
+            'WHERE id=? AND COALESCE(accept_result,"")="" '
+            'AND COALESCE(accept_by,"")="" AND COALESCE(accept_at,"")=""',
+            ('达成', reviewer or '发布评审', _now(), _now(), order_id))
+        con.commit()
+    except Exception:
+        try:
+            con.rollback()
+        except Exception:
+            pass
+    finally:
+        con.close()
+
+
 def _order_timeline(order_id, action, detail):
     con = _orders_db()
     if con is None:
@@ -1206,6 +1231,8 @@ def version_detail(no):
     release_draft = ''
     if v['status'] in ('测试中', '待发布评审'):
         release_demands, release_defects = _release_closure(v)
+        for _dm in release_demands:
+            _dm['accept_ok'], _dm['accept_label'] = _demand_accept_state(_dm)
         checked_demands = {int(d['id']) for d in release_demands if (d.get('status') or '') in ORDER_DONE}
         checked_defects = {int(d['id']) for d in release_defects if (d.get('status') or '') == '已关闭'}
         release_draft = _compose_release_content((release or {}).get('content') or '', v,
@@ -1463,6 +1490,29 @@ def _release_closure(v):
     return demands, defects
 
 
+def _demand_accept_state(d):
+    """发布评审里的需求是否真的验收过。只看状态，不把“交付中”当已闭环。
+
+    v17.9.8.1：发布评审曾允许把任意需求勾成「已关闭」，勾完直接写「已发布」，
+    验收记录还是空的。这里把口径收回到业务事实：已发布 / 验收通过 才算验收过；
+    验收通过但没有任何验收记录（accept_result / accept_by / accept_at 都为空）的，
+    允许发布评审时补一条确认记录，但不会把未验收需求直接改成已发布。
+    """
+    status = (d.get('status') or '').strip()
+    result = (d.get('accept_result') or '').strip()
+    by = (d.get('accept_by') or '').strip()
+    at = (d.get('accept_at') or '').strip()
+    if status == '已发布':
+        return True, '已发布'
+    if status == '验收通过':
+        if result == '达成' or by or at:
+            return True, '验收通过'
+        return True, '验收通过（待补记录）'
+    if result == '达成':
+        return True, '已验收'
+    return False, status or '未验收'
+
+
 RELEASE_AUTO_START = '【系统自动生成·闭环摘要】'
 RELEASE_AUTO_END = '【系统自动生成结束】'
 
@@ -1690,6 +1740,24 @@ def version_release_review(no):
         _ignored, defects = _release_closure(v)
         checked_demands = {int(x) for x in request.form.getlist('demand_closed') if str(x).isdigit()}
         checked_defects = {int(x) for x in request.form.getlist('defect_closed') if str(x).isdigit()}
+        # v17.9.8.1：未验收需求不能被勾成「已关闭」。
+        # 以前这里完全不校验，产品负责人手一抖把「交付中」的需求勾上，发布后需求直接变
+        # 「已发布」，验收人/验收结论全是空。现在只允许已发布 / 验收通过 / 有达成结论的需求闭环；
+        # 其余需求保持不勾选，版本按「有条件发布」走。
+        unchecked = []
+        for d in demands:
+            if int(d['id']) in checked_demands:
+                ok_accept, _label = _demand_accept_state(d)
+                if not ok_accept:
+                    unchecked.append('%s %s（%s）' % (d.get('no') or '', d.get('title') or '', _label))
+        if unchecked:
+            _unchecked_tip = '；'.join(unchecked[:6])
+            if len(unchecked) > 6:
+                _unchecked_tip += ' 等 %d 条' % len(unchecked)
+            flash('这些需求还没有验收通过，不能勾成「已关闭」：%s。'
+                  '请保持不勾选按「有条件发布」处理，或先完成需求验收确认再发布。'
+                  % _unchecked_tip, 'error')
+            return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
         open_demands = [d for d in demands if int(d['id']) not in checked_demands]
         open_defects = [d for d in defects if int(d['id']) not in checked_defects]
         release_type = '完整发布' if (not open_demands and not open_defects) else '有条件发布'
@@ -1726,6 +1794,7 @@ def version_release_review(no):
             if int(d['id']) not in checked_demands:
                 continue
             try:
+                _record_release_acceptance(int(d['id']), _my_name())
                 _set_order_status(d['id'], '已发布')
                 _order_timeline(d['id'], '随版本发布',
                                 '版本 %s 发布评审通过（%s）' % (no, release_type))

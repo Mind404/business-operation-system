@@ -57,9 +57,9 @@
             <div class="qt-field"><label>计划发布日期 <span class="qt-muted">版本对外节点</span></label><input class="qt-input" type="date" name="plan_release_date" value="{{ plan_release_value or '' }}" data-auto-value="{{ plan_release_value or '' }}"></div>
           </div>
           <div class="qt-grid" style="grid-template-columns:1fr 1fr 1fr;margin-top:10px">
-            <div class="qt-field"><label>测试开始 *</label><input class="qt-input" type="date" name="test_start_date" value="{{ test_start_value }}" data-auto-value="{{ test_start_value }}" required></div>
-            <div class="qt-field"><label>测试结束 *</label><input class="qt-input" type="date" name="test_end_date" value="{{ test_end_value }}" data-auto-value="{{ test_end_value }}" required></div>
-            <div class="qt-small qt-muted" style="align-self:end;padding-bottom:8px">首轮测试周期；接测前会核对，后续迭代可单独改。计划发布是版本对外节点，两者可以不同。</div>
+            <div class="qt-field"><label>测试开始 <span class="qt-muted">（可选，先建后补）</span></label><input class="qt-input" type="date" name="test_start_date" value="{{ test_start_value }}" data-auto-value="{{ test_start_value }}"></div>
+            <div class="qt-field"><label>测试结束 <span class="qt-muted">（可选，先建后补）</span></label><input class="qt-input" type="date" name="test_end_date" value="{{ test_end_value }}" data-auto-value="{{ test_end_value }}"></div>
+            <div class="qt-small qt-muted" style="align-self:end;padding-bottom:8px">首轮测试周期；不确定可先留空，建好任务后进详情补。计划发布是版本对外节点，两者可以不同。</div>
           </div>
           {% if preview and preview.snap and preview.snap.regression_only %}
           <div class="qt-new-alert" style="margin-top:10px">纯回归版本：本版允许 0 条需求（{{ preview.snap.regression_reason or '未填写原因' }}），接测时必须从公共用例库带入回归用例。</div>

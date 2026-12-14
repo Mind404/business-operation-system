@@ -668,9 +668,8 @@ def task_new():
         }:
             flash('测试负责人「%s」不是系统里的有效账号或姓名，请从人员中选择，避免任务没人能接测。'
                   % (request.form.get('owner') or '').strip(), 'error')
-        elif not ((request.form.get('test_start_date') or '').strip() and (request.form.get('test_end_date') or '').strip()):
-            flash('请填写首轮测试开始/结束日期：接测前要核对测试周期', 'error')
-        elif (request.form.get('test_start_date') or '') > (request.form.get('test_end_date') or ''):
+        elif (request.form.get('test_start_date') or '').strip() and (request.form.get('test_end_date') or '').strip() \
+                and (request.form.get('test_start_date') or '') > (request.form.get('test_end_date') or ''):
             flash('测试结束日期不能早于开始日期', 'error')
         elif not (request.form.get('software_version_code') or '').strip():
             flash('软件版本编号必填：公司规则人工填写一次，全公司唯一', 'error')
