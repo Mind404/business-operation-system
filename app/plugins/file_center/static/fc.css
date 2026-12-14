@@ -16,6 +16,14 @@
 .fc-nav a{padding:6px 11px;border-radius:7px;color:var(--fc-muted);text-decoration:none;font-size:13px}
 .fc-nav a.on{background:var(--fc-blue2);color:var(--fc-blue);font-weight:700}
 .fc-nav a:hover{background:#f4f7ff;color:var(--fc-blue)}
+.fc-source-tabs{display:flex;gap:18px;flex-wrap:wrap;align-items:center;margin:14px 0 2px;padding:0 2px;border-bottom:1px solid var(--fc-line)}
+.fc-source-tabs a{display:inline-flex;align-items:center;gap:6px;padding:8px 1px 9px;border-bottom:2px solid transparent;color:var(--fc-muted);text-decoration:none;font-size:13px;white-space:nowrap}
+.fc-source-tabs a:hover{color:var(--fc-blue)}
+.fc-source-tabs a.on{border-bottom-color:var(--fc-blue);color:var(--fc-blue);font-weight:700}
+.fc-source-tabs .n{min-width:20px;text-align:center;border-radius:999px;background:#f0f4fb;color:#51617f;padding:1px 6px;font-size:11px;font-weight:600}
+.fc-source-tabs a.on .n{background:var(--fc-blue2);color:var(--fc-blue)}
+.fc-source-tabs .fc-source-more{margin-left:auto;font-size:12px;color:#7b869e}
+.fc-source-tabs .fc-source-more.on{color:var(--fc-blue)}
 .fc-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:12px 0 20px}
 .fc-card{border:1px solid var(--fc-line);background:#fff;border-radius:11px;padding:14px 16px}
 .fc-card .n{font-size:26px;font-weight:800;color:var(--fc-blue);line-height:1.2}

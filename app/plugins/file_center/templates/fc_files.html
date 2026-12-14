@@ -7,19 +7,25 @@
   <div class="fc-head">
     <div>
       <h1>全部资料</h1>
-      <p>按来源、分类、版本筛选。点文件名看来源与经历；下载走原插件，权限不变。</p>
+      <p>先按业务插件分页签，再用分类、版本收窄；目录兜底文件默认收起。</p>
     </div>
     <form method="post" action="{{ url_for('file_center.sync') }}"><button class="fc-btn primary" type="submit">立即同步</button></form>
   </div>
   {% set active = 'files' %}{% include 'fc_nav.html' %}
 
+  <div class="fc-source-tabs" aria-label="按业务来源筛选">
+    <a class="{{ 'on' if not plugin }}" href="{{ url_for('file_center.files', q=q, category=category, status=status, product=product, version=version) }}">全部业务 <span class="n">{{ business_total }}</span></a>
+    {% for s in source_tabs %}
+    <a class="{{ 'on' if plugin == s.v }}" href="{{ url_for('file_center.files', plugin=s.v, q=q, category=category, status=status, product=product, version=version) }}">{{ s.label }} <span class="n">{{ s.n }}</span></a>
+    {% endfor %}
+    {% if fallback_count %}
+    <a class="fc-source-more {{ 'on' if plugin == 'file_system' }}" href="{{ url_for('file_center.files', plugin='file_system', q=q, category=category, status=status, product=product, version=version) }}">目录兜底 <span class="n">{{ fallback_count }}</span></a>
+    {% endif %}
+  </div>
+
   <form method="get" class="fc-toolbar">
+    <input type="hidden" name="plugin" value="{{ plugin }}">
     <input class="fc-input" name="q" value="{{ q }}" placeholder="搜文件名 / 单号 / 负责人 / 上下文">
-    <select class="fc-select" name="plugin">
-      <option value="" {{ 'selected' if not plugin }}>业务来源（不含目录兜底）</option>
-      <option value="__all__" {{ 'selected' if plugin == '__all__' }}>全部来源</option>
-      {% for s in sources %}<option value="{{ s.v }}" {{ 'selected' if plugin == s.v }}>{{ fc_source_label(s.v) }}</option>{% endfor %}
-    </select>
     <select class="fc-select" name="category">
       <option value="">全部分类</option>
       {% for c in cats %}<option value="{{ c.v }}" {{ 'selected' if category == c.v }}>{{ c.v }}</option>{% endfor %}
@@ -38,7 +44,7 @@
 
   {% if rows %}
   <table class="fc-table">
-    <thead><tr><th>文件</th><th>来源</th><th>归属</th><th>负责人 / 上传</th><th>时间</th><th>状态</th><th>操作</th></tr></thead>
+    <thead><tr><th>文件</th><th>来源 / 分类</th><th>归属</th><th>负责人 / 上传</th><th>时间</th><th>状态</th><th>操作</th></tr></thead>
     <tbody>
     {% for f in rows %}
       <tr>
@@ -47,9 +53,9 @@
           <span class="fc-muted">{{ f.original_name }}</span>
           {% if f.note %}<br><span class="fc-muted" style="font-size:11px">{{ f.note }}</span>{% endif %}
         </td>
-        <td><span class="fc-chip blue">{{ f.source_type or f.source_plugin }}</span><br><span class="fc-muted" style="font-size:11px">{{ f.category }}</span></td>
+        <td><span class="fc-chip blue">{{ fc_source_label(f.source_plugin) }}</span><br><span class="fc-muted" style="font-size:11px">{{ f.source_type or '' }}{% if f.category and f.category != f.source_type %} · {{ f.category }}{% endif %}</span></td>
         <td>{{ f.product_code or '' }} {{ f.version_no or '' }}<br><span class="fc-muted">{{ f.business_no or '' }}</span></td>
-        <td>{{ f.owner or '缺失' }}{% if f.participants %}<br><span class="fc-muted" style="font-size:11px">参与：{{ f.participants }}</span>{% endif %}<br><span class="fc-muted" style="font-size:11px">上传：{{ f.uploader or '缺失' }}</span></td>
+        <td>{{ f.owner or '未指定' }}{% if f.participants %}<br><span class="fc-muted" style="font-size:11px">参与：{{ f.participants }}</span>{% endif %}<br><span class="fc-muted" style="font-size:11px">上传：{{ f.uploader or '—' }}</span></td>
         <td class="fc-muted">{{ f.source_time or f.first_seen or '' }}</td>
         <td>{% if f.status == 'active' %}<span class="fc-chip green">在库</span>{% else %}<span class="fc-chip red">缺失</span>{% endif %}</td>
         <td>

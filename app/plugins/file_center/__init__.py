@@ -28,7 +28,7 @@ manifest = {
     'icon': '🗂️',
     'group': '业务插件',
     'core': False,
-    'version': '17.9.2.0',
+    'version': '17.9.10.0',
     'min_role': 'user',
     'description': '全平台业务文件索引、版本测试报告与发布资料包；按版本汇总版本说明、测试报告、版本文件与闭环证据，支持来源与关键节点追溯',
     'endpoint': 'file_center.index',
@@ -65,6 +65,8 @@ SOURCE_LABELS = {
     'demand_order': '需求工单',
     'wbs': 'WBS 计划',
     'dept_testing': '部门测试',
+    'version_plan': '版本规划',
+    'shared_info': '共享信息',
     'file_system': '目录兜底',
     'file_center': '资料中心生成',
 }
@@ -171,8 +173,7 @@ def files():
     _ready()
     q = (request.args.get('q') or '').strip()
     plugin = (request.args.get('plugin') or '').strip()
-    # 默认只看有业务归属的文件；目录扫描兜底文件要显式选择“全部来源”或“目录兜底”才展示。
-    include_fallback = plugin == '__all__'
+    # 默认只看有业务归属的文件；目录扫描兜底文件单独成“目录兜底”入口，不混在业务页签里。
     category = (request.args.get('category') or '').strip()
     status = (request.args.get('status') or 'active').strip()
     product = (request.args.get('product') or '').strip()
@@ -182,36 +183,48 @@ def files():
     except (TypeError, ValueError):
         page = 1
     size = 60
-    where, args = ['1=1'], []
+    # 先算不包含来源页签的公共条件，各页签的数量才能随搜索/分类/版本一起变化。
+    base_where, base_args = ['1=1'], []
     if status:
-        where.append('status=?'); args.append(status)
-    if plugin and plugin != '__all__':
-        where.append('source_plugin=?'); args.append(plugin)
-    elif not include_fallback:
-        where.append("COALESCE(source_plugin,'')<>'file_system'")
+        base_where.append('status=?'); base_args.append(status)
     if category:
-        where.append('category=?'); args.append(category)
+        base_where.append('category=?'); base_args.append(category)
     if product:
-        where.append('product_code=?'); args.append(product)
+        base_where.append('product_code=?'); base_args.append(product)
     if version:
-        where.append('version_no=?'); args.append(version)
+        base_where.append('version_no=?'); base_args.append(version)
     if q:
-        where.append('(title LIKE ? OR original_name LIKE ? OR business_no LIKE ? OR owner LIKE ? OR context_json LIKE ?)')
-        args += ['%' + q + '%'] * 5
+        base_where.append('(title LIKE ? OR original_name LIKE ? OR business_no LIKE ? OR owner LIKE ? OR context_json LIKE ?)')
+        base_args += ['%' + q + '%'] * 5
+    where, args = list(base_where), list(base_args)
+    if plugin == '__all__':
+        pass
+    elif plugin:
+        where.append('source_plugin=?'); args.append(plugin)
+    else:
+        where.append("COALESCE(source_plugin,'')<>'file_system'")
     con = _db()
     try:
         total = con.execute('SELECT COUNT(*) FROM fc_files WHERE ' + ' AND '.join(where), tuple(args)).fetchone()[0]
         rows = _rows(con, 'SELECT * FROM fc_files WHERE ' + ' AND '.join(where) +
                      ' ORDER BY id DESC LIMIT ? OFFSET ?', tuple(args + [size, (page - 1) * size]))
-        sources = _rows(con, 'SELECT DISTINCT source_plugin v FROM fc_files ORDER BY v')
+        source_rows = _rows(con, "SELECT COALESCE(source_plugin,'') v,COUNT(*) n FROM fc_files WHERE " +
+                            ' AND '.join(base_where) + ' GROUP BY COALESCE(source_plugin,\'\') ORDER BY n DESC',
+                            tuple(base_args))
         cats = _rows(con, 'SELECT DISTINCT category v FROM fc_files ORDER BY v')
         products = _rows(con, 'SELECT DISTINCT product_code v FROM fc_files WHERE product_code<>\'\' ORDER BY v')
     finally:
         con.close()
+    counts = {r['v']: r['n'] for r in source_rows}
+    fallback_count = counts.pop('file_system', 0)
+    business_total = sum(counts.values())
+    source_tabs = [{'v': v, 'n': n, 'label': SOURCE_LABELS.get(v, v or '未知来源')}
+                   for v, n in counts.items()]
     pages = max((total + size - 1) // size, 1)
     return render_template('fc_files.html', rows=rows, total=total, page=page, pages=pages,
                            q=q, plugin=plugin, category=category, status=status, product=product, version=version,
-                           sources=sources, cats=cats, products=products)
+                           source_tabs=source_tabs, business_total=business_total,
+                           fallback_count=fallback_count, cats=cats, products=products)
 
 
 @blueprint.route('/files/<int:fid>')
