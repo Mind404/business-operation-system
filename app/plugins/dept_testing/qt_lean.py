@@ -1299,7 +1299,7 @@ def defects():
                     'FROM %s c JOIN %s d ON d.campaign_id=c.id '
                     'GROUP BY c.id, c.name, c.product_code, c.target_version ORDER BY c.id DESC'
                     % (D.t('qt_campaigns'), D.t('qt_defects')))
-    highlight = (request.args.get('highlight') or '').strip()
+    highlight = (request.args.get('highlight') or request.args.get('hl') or '').strip()
     return render_template('qt_lean_defects.html', **_ctx(
         page='defects', rows=rows, status=status, keyword=keyword, campaign=campaign,
         campaigns=campaigns, defect_status=DEFECT_STATUS, highlight=highlight,

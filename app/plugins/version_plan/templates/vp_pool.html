@@ -2,6 +2,13 @@
 {% block title %}需求池 · 版本规划管理{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('version_plan.vp_css') }}">
+{% set hl = request.args.get('hl','') %}
+<style>
+.vp-return-hit td{animation:vpReturnFlash 1.5s ease-in-out 2;background-color:#fff6d8!important;}
+.vp-kan.vp-return-hit{animation:vpKanFlash 1.5s ease-in-out 2;background-color:#fff6d8!important;}
+@keyframes vpReturnFlash{0%,100%{background-color:#fff6d8;}50%{background-color:#ffe3a3;}}
+@keyframes vpKanFlash{0%,100%{background-color:#fff6d8;}50%{background-color:#ffe3a3;}}
+</style>
 <div class="vp-page-head">
   <div>
     <h1>📋 需求池</h1>
@@ -96,7 +103,7 @@
       </tr></thead>
       <tbody>
       {% for d in rows %}
-        <tr class="{{ 'vp-row-history' if d.plan_history else '' }}">
+        <tr data-return-hit="{{ d['id'] }}" class="{{ 'vp-row-history' if d.plan_history else '' }}{% if hl and (d['id']|string) == hl %} vp-return-hit{% endif %}">
           <td>
             <a class="vp-code" href="{{ url_for('demand_order.detail', order_id=d['id'], return_to=request.full_path) }}" data-vp-return="1">{{ d['no'] or ('#' ~ d['id']) }}</a>
             <div class="vp-muted" style="margin-top:3px">{{ d['status'] }}</div>
@@ -237,7 +244,7 @@
       <span class="cnt">{{ counts[s] }}</span>
     </div>
     {% for d in rows if d.plan_state == s %}
-    <article class="vp-kan">
+    <article data-return-hit="{{ d['id'] }}" class="vp-kan{% if hl and (d['id']|string) == hl %} vp-return-hit{% endif %}">
       <div class="vp-kan-top">
         <a class="vp-code" href="{{ url_for('demand_order.detail', order_id=d['id'], return_to=request.full_path) }}" data-vp-return="1">{{ d['no'] or ('#' ~ d['id']) }}</a>
         <span class="vp-tag {{ 't-red' if d['priority'] == '紧急' else ('t-wait' if d['priority'] == '高' else '') }}">{{ d['priority'] or '中' }}</span>
@@ -272,7 +279,7 @@
     <details class="vp-history-fold vp-history-in-col">
       <summary>已发布 / 归档 · {{ history_counts['已排期'] }} 条</summary>
       {% for d in history_rows %}
-      <a class="vp-kan vp-kan-history" href="{{ url_for('demand_order.detail', order_id=d['id'], return_to=request.full_path) }}" data-vp-return="1">
+      <a data-return-hit="{{ d['id'] }}" class="vp-kan vp-kan-history{% if hl and (d['id']|string) == hl %} vp-return-hit{% endif %}" href="{{ url_for('demand_order.detail', order_id=d['id'], return_to=request.full_path) }}" data-vp-return="1">
         <div class="vp-kan-top"><span class="vp-code">{{ d['no'] }}</span><span class="cust">{{ d['version_no'] or '版本异常' }}</span></div>
         <p>{{ d['title'] }}</p>
       </a>
@@ -339,6 +346,27 @@ document.querySelectorAll('a[data-vp-return]').forEach(function(a) {
       sessionStorage.removeItem('vp_pool_return');
     }
   } catch (e) {}
+})();
+(function () {
+  var id = '{{ hl }}';
+  if (!id) return;
+  var nodes = document.querySelectorAll('[data-return-hit="' + id + '"]');
+  var row = null;
+  for (var i = 0; i < nodes.length; i++) {
+    if (nodes[i].offsetParent !== null) { row = nodes[i]; break; }
+  }
+  row = row || nodes[0];
+  if (!row) return;
+  row.scrollIntoView({behavior: 'smooth', block: 'center'});
+  row.classList.add('vp-return-hit');
+  setTimeout(function () {
+    row.classList.remove('vp-return-hit');
+    try {
+      var u = new URL(location.href);
+      u.searchParams.delete('hl');
+      history.replaceState(null, '', u.pathname + u.search + u.hash);
+    } catch (e) {}
+  }, 3200);
 })();
 </script>
 {% endblock %}

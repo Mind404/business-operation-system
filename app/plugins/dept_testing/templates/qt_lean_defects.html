@@ -19,7 +19,8 @@
   .qt-defect-table td { vertical-align:middle; }
   .qt-defect-table tbody tr.bug-row { cursor:pointer; }
   .qt-defect-table tbody tr.bug-row:hover td { background:#f8fbff; }
-  .qt-defect-table tbody tr.bug-row.is-highlight td { background:#fffdf1; }
+  .qt-defect-table tbody tr.bug-row.is-highlight td { animation:bugReturnFlash 1.5s ease-in-out 2; background:#fff6d8 !important; }
+  @keyframes bugReturnFlash { 0%,100% { background:#fff6d8; } 50% { background:#ffe3a3; } }
   .qt-defect-table .desc { line-height:1.55; overflow-wrap:anywhere; color:#0f1b2d; font-weight:600; }
   .bug-no-cell { min-width:0; }
   .bug-no-cell .bug-id { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12px; line-height:1.45; font-weight:650; color:#0f1b2d; white-space:normal; overflow-wrap:anywhere; }
@@ -102,7 +103,7 @@
         {% set zurl = d.zentao_url or ((d.bug_no or '') if (d.bug_no or '').startswith('http') else '') %}
         {% set ver = d.round_version or d.found_version or d.target_version or '—' %}
         {% set hl = highlight|int if highlight else 0 %}
-          <tr class="bug-row{{ ' is-highlight' if hl and d.id|int == hl }}" data-href="{{ url_for('dept_testing.task_defect_edit', cid=d.campaign_id, bid=d.id, return_to=request.full_path) if (d.campaign_id and d.can_edit) else '' }}">
+          <tr id="bug-hit-{{ d.id }}" class="bug-row{{ ' is-highlight' if hl and d.id|int == hl }}" data-href="{{ url_for('dept_testing.task_defect_edit', cid=d.campaign_id, bid=d.id, return_to=request.full_path) if (d.campaign_id and d.can_edit) else '' }}">
             <td class="bug-no-cell">
               <div class="bug-id">{{ d.display_no }}</div>
               <div class="qt-small qt-muted">{{ (d.created_at or '')[:16] }}</div>
@@ -209,5 +210,19 @@ document.querySelectorAll('.bug-row[data-href]').forEach(function (tr) {
     window.location.href = href;
   });
 });
+(function () {
+  var id = '{{ hl or "" }}';
+  if (!id) return;
+  var row = document.getElementById('bug-hit-' + id);
+  if (!row) return;
+  row.scrollIntoView({behavior: 'smooth', block: 'center'});
+  setTimeout(function () {
+    try {
+      var u = new URL(location.href);
+      u.searchParams.delete('hl');
+      history.replaceState(null, '', u.pathname + u.search + u.hash);
+    } catch (e) {}
+  }, 3200);
+})();
 </script>
 {% endblock %}

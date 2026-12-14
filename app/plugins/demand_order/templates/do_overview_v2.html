@@ -3,6 +3,11 @@
 {% block content %}
 {% include 'do_css.html' %}
 {% include 'do_overview_v2_css.html' %}
+{% set hl = request.args.get('hl','') %}
+<style>
+.ov2-return-hit td{animation:ov2ReturnFlash 1.5s ease-in-out 2;background-color:#fff6d8!important;}
+@keyframes ov2ReturnFlash{0%,100%{background-color:#fff6d8;}50%{background-color:#ffe3a3;}}
+</style>
 {% macro heat(n) -%}{{ 'h0' if n == 0 else ('h1' if n <= 2 else ('h2' if n <= 5 else 'h3')) }}{%- endmacro %}
 <div class="dq-wrap">
 
@@ -64,9 +69,9 @@
         </tr></thead>
         <tbody>
         {% for r in attention[:7] %}
-        <tr>
-          <td><a class="ov2-code" href="{{ url_for('demand_order.detail', order_id=r['id']) }}">{{ r['no'] or ('#' ~ r['id']) }}</a></td>
-          <td><a class="ov2-title" href="{{ url_for('demand_order.detail', order_id=r['id']) }}" title="{{ r['title'] }}">{{ r['title'] }}</a></td>
+        <tr data-return-hit="{{ r['id'] }}"{% if hl and (r['id']|string) == hl %} class="ov2-return-hit"{% endif %}>
+          <td><a class="ov2-code" href="{{ url_for('demand_order.detail', order_id=r['id'], return_to=request.full_path) }}">{{ r['no'] or ('#' ~ r['id']) }}</a></td>
+          <td><a class="ov2-title" href="{{ url_for('demand_order.detail', order_id=r['id'], return_to=request.full_path) }}" title="{{ r['title'] }}">{{ r['title'] }}</a></td>
           <td><span class="ov2-product-code">{{ r['product_code'] or '—' }}</span></td>
           <td><span class="ov2-stage {{ 'sa' if r['status'] == '方案已定' else ('sd' if r['status'] == '交付中' else ('sc' if r['status'] in ('待验收确认','验收通过') else '')) }}">{{ r['status'] }}</span></td>
           <td><span class="ov2-days {{ 'hot' if r['_age_days'] >= 10 else '' }}">{{ r['_age_days'] }} 天</span></td>
@@ -76,7 +81,7 @@
             {% endfor %}
           </td>
           <td><span class="ov2-owner"><span class="av">{{ (r['owner'] or r['scheme_owner'] or '待')[0] }}</span>{{ r['owner'] or r['scheme_owner'] or '待指派' }}</span></td>
-          <td><a class="ov2-action" href="{{ url_for('demand_order.detail', order_id=r['id']) }}">{{ r['_coordinate'] }} →</a></td>
+          <td><a class="ov2-action" href="{{ url_for('demand_order.detail', order_id=r['id'], return_to=request.full_path) }}">{{ r['_coordinate'] }} →</a></td>
         </tr>
         {% else %}
         <tr><td colspan="8" style="padding:28px;text-align:center;color:#98a2b3">当前没有需要协调的卡点。</td></tr>
@@ -126,4 +131,27 @@
 
   <div class="ov2-foot">趋势和阶段分布不在首屏，避免总览变成统计报表；需要复盘时再进入分析视图。</div>
 </div>
+<script>
+(function () {
+  var id = '{{ hl }}';
+  if (!id) return;
+  var nodes = document.querySelectorAll('[data-return-hit="' + id + '"]');
+  var row = null;
+  for (var i = 0; i < nodes.length; i++) {
+    if (nodes[i].offsetParent !== null) { row = nodes[i]; break; }
+  }
+  row = row || nodes[0];
+  if (!row) return;
+  row.scrollIntoView({behavior: 'smooth', block: 'center'});
+  row.classList.add('ov2-return-hit');
+  setTimeout(function () {
+    row.classList.remove('ov2-return-hit');
+    try {
+      var u = new URL(location.href);
+      u.searchParams.delete('hl');
+      history.replaceState(null, '', u.pathname + u.search + u.hash);
+    } catch (e) {}
+  }, 3200);
+})();
+</script>
 {% endblock %}

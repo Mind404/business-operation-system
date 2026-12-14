@@ -13,7 +13,7 @@
     var SCROLL_PREFIX = '__bos_scroll:';
     var PREV_KEY = '__bos_prev_url';
     var CURRENT_KEY = '__bos_current_url';
-    var SKIP_RESTORE = /(?:^|[?&])(task_highlight|highlight|scroll_to|scroll)(?:=|&|$)/.test(location.search);
+    var SKIP_RESTORE = /(?:^|[?&])(task_highlight|highlight|hl|month|scroll_to|scroll)(?:=|&|$)/.test(location.search);
     var lastKnownY = 0;
     var leaving = false;
 
@@ -134,6 +134,13 @@
 
         e.preventDefault();
         saveState();
-        location.href = previousUrl.href;
+        /* 服务端返回链接可能追加了高亮/月份等提示参数；回退到上一页完整 URL 时不能把它们丢掉，
+           否则“返回后高亮刚看的记录”“WBS 返回保留月份”会被这里的窄改写覆盖。 */
+        var finalUrl = new URL(previousUrl.href);
+        ['hl', 'highlight', 'month'].forEach(function (key) {
+            if (targetUrl.searchParams.has(key)) finalUrl.searchParams.set(key, targetUrl.searchParams.get(key));
+            else finalUrl.searchParams.delete(key);
+        });
+        location.href = finalUrl.href;
     }, true);
 })();

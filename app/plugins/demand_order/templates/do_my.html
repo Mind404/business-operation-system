@@ -3,6 +3,11 @@
 {% block content %}
 {% include 'do_css.html' %}
 {% include 'do_my_css.html' %}
+{% set hl = request.args.get('hl','') %}
+<style>
+.my-return-hit td{animation:myReturnFlash 1.5s ease-in-out 2;background-color:#fff6d8!important;}
+@keyframes myReturnFlash{0%,100%{background-color:#fff6d8;}50%{background-color:#ffe3a3;}}
+</style>
 <div class="dq-wrap">
 
   <div class="dq-head">
@@ -63,7 +68,7 @@
         </tr></thead>
         <tbody>
         {% for t in todos %}
-        <tr>
+        <tr data-return-hit="{{ t.id }}"{% if hl and (t.id|string) == hl %} class="my-return-hit"{% endif %}>
           <td class="my-req"><span class="my-req-no">{{ t.code }}</span><a href="{{ t.url }}" title="{{ t.title }}">{{ t.title }}</a></td>
           <td class="my-product"><b>{{ t.product_name }}</b><small>{{ t.product_code or '未指定产品' }}</small></td>
           <td><span class="my-status">{{ t.status_label }}</span><span class="my-priority {{ t.priority_cls }}">{{ t.priority }}</span></td>
@@ -90,4 +95,27 @@
 
   <div class="my-foot-note">默认首屏：我的需求。需求总览、业务阶段、规划视角仍保留在顶部，随时可以切换。</div>
 </div>
+<script>
+(function () {
+  var id = '{{ hl }}';
+  if (!id) return;
+  var nodes = document.querySelectorAll('[data-return-hit="' + id + '"]');
+  var row = null;
+  for (var i = 0; i < nodes.length; i++) {
+    if (nodes[i].offsetParent !== null) { row = nodes[i]; break; }
+  }
+  row = row || nodes[0];
+  if (!row) return;
+  row.scrollIntoView({behavior: 'smooth', block: 'center'});
+  row.classList.add('my-return-hit');
+  setTimeout(function () {
+    row.classList.remove('my-return-hit');
+    try {
+      var u = new URL(location.href);
+      u.searchParams.delete('hl');
+      history.replaceState(null, '', u.pathname + u.search + u.hash);
+    } catch (e) {}
+  }, 3200);
+})();
+</script>
 {% endblock %}

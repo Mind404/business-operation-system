@@ -46,6 +46,8 @@
     border:1px solid #ccd;border-radius:6px;color:#333;font-size:13px;line-height:1;text-decoration:none;
     cursor:pointer;white-space:nowrap;box-sizing:border-box;}
 .wbs-tb-btn:hover{background:#e3eaf4;}
+.wbs-month-select{height:30px;padding:0 26px 0 8px;border:1px solid #c7d2e5;border-radius:6px;background:#fff;color:#33415c;font-size:12px;max-width:168px;cursor:pointer;}
+.wbs-month-select:focus{outline:none;border-color:#2563eb;box-shadow:0 0 0 2px #dbeafe;}
 </style>
 
 <div class="wbs-toolbar">
@@ -83,6 +85,15 @@
         <button type="button" onclick="wbsExpandAll()"
                 style="height:30px;padding:0 10px;font-size:12px;border:1px solid #c7d2e5;background:#fff;color:#2b579a;border-radius:6px;cursor:pointer;white-space:nowrap;">
             ⊞ 展开全部
+        </button>
+        <span style="width:1px;height:22px;background:#dfe6f1;"></span>
+        <label for="wbsMonthFilter" style="font-size:12px;color:#64748b;white-space:nowrap;">结束月份</label>
+        <select id="wbsMonthFilter" class="wbs-month-select" onchange="wbsMonthChange(this.value)" title="按任务结束日期所属月份筛选">
+            <option value="">全部月份</option>
+        </select>
+        <button type="button" id="btnClearMonth" onclick="wbsClearMonth()" title="清除月份筛选"
+                style="display:none;height:30px;padding:0 8px;font-size:12px;border:1px solid #fecaca;background:#fff;color:#dc2626;border-radius:6px;cursor:pointer;white-space:nowrap;">
+            ✕
         </button>
         <button type="button" class="wbs-st-btn" data-st="进行中" onclick="wbsToggleStatus('进行中')">进行中 <b class="wbs-st-n">0</b></button>
         <button type="button" class="wbs-st-btn" data-st="未开始" onclick="wbsToggleStatus('未开始')">未开始 <b class="wbs-st-n">0</b></button>
@@ -227,7 +238,7 @@
         {% set is_phase = t.has_kids %}
         {% set depth = 0 if t.orphan else (t.depth if t.depth is defined else ((t.wbs_code or '').split('.')|length - 1)) %}
         {% set pad = (depth if depth < 5 else 5) * 12 %}
-        <tr data-tid="{{ t.id }}" data-code="{{ t.wbs_code or '' }}" data-status="{{ t.status or '' }}"
+        <tr data-tid="{{ t.id }}" data-code="{{ t.wbs_code or '' }}" data-status="{{ t.status or '' }}" data-end="{{ t.plan_end or '' }}"
             class="{% if is_phase %}phase-row{% else %}task-row{% endif %}"
             style="{% if is_phase %}background:#d6e4f5;font-weight:600;{% else %}background:#fff;{% endif %}">
             <td data-pl="{{ pad + 8 }}" style="padding:7px 6px 7px {{ pad + 8 }}px;border:1px solid #d0d7e5;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
@@ -1379,6 +1390,8 @@ function setZoom(z) {
     var collapsed = {};      // 被收起的父任务编号集合
     var hideDone = false;    // 是否折叠已完成
     var statusSel = {};      // v12.7.10.20 状态多选筛选：{ '进行中': true }
+    var monthFilter = '';    // v17.9.8.3 按结束月份筛选：'YYYY-MM'，空=全部
+    try { monthFilter = new URLSearchParams(location.search).get('month') || ''; } catch (e) { monthFilter = ''; }
 
     function statusOf(tr) { return (tr.getAttribute('data-status') || '').trim(); }
     function selectedStatuses() {
@@ -1395,6 +1408,39 @@ function setZoom(z) {
     }
 
     function codeOf(tr) { return (tr.getAttribute('data-code') || '').trim(); }
+    function monthOf(tr) {
+        var raw = (tr.getAttribute('data-end') || '').trim();
+        var m = raw.match(/(\d{4})[-/.](\d{1,2})/);
+        return m ? m[1] + '-' + (m[2].length === 1 ? '0' + m[2] : m[2]) : '';
+    }
+    function buildMonthOptions() {
+        var sel = document.getElementById('wbsMonthFilter');
+        if (!sel) return;
+        var months = {}, counts = {};
+        dataRows.forEach(function (tr) {
+            var m = monthOf(tr);
+            if (!m) return;
+            months[m] = true;
+            counts[m] = (counts[m] || 0) + 1;
+        });
+        var list = Object.keys(months).sort();
+        var html = '<option value="">全部月份</option>';
+        list.forEach(function (m) {
+            html += '<option value="' + m + '">' + m + '（' + counts[m] + ' 项）</option>';
+        });
+        sel.innerHTML = html;
+        sel.value = monthFilter;
+        if (monthFilter && months[monthFilter] === undefined) {
+            // URL 里的月份在本计划中不存在：回到全部，避免页面看起来“空表”
+            monthFilter = '';
+            sel.value = '';
+        }
+        syncMonthUi();
+    }
+    function syncMonthUi() {
+        var cb = document.getElementById('btnClearMonth');
+        if (cb) cb.style.display = monthFilter ? '' : 'none';
+    }
     function isDone(tr) { return (tr.getAttribute('data-status') || '').indexOf('已完成') === 0; }
     function ancestors(code) {
         var parts = code.split('.'), out = [];
@@ -1417,29 +1463,35 @@ function setZoom(z) {
     function refresh() {
         var sel = selectedStatuses();
         var anySel = sel.length > 0;
+        var anyMonth = !!monthFilter;
+        var anyFilter = anySel || anyMonth;
         var keep = null, ctxRows = 0;
-        if (anySel) {
+        if (anyFilter) {
             // 命中的行 + 它的所有祖先行（祖先是层级上下文，必须保留，否则会出现挂在缺失父下的孤儿行）
             keep = {};
-            rows.forEach(function (tr) {
-                if (sel.indexOf(statusOf(tr)) >= 0) {
+            dataRows.forEach(function (tr) {
+                var okStatus = !anySel || sel.indexOf(statusOf(tr)) >= 0;
+                var okMonth = !anyMonth || monthOf(tr) === monthFilter;
+                if (okStatus && okMonth) {
                     var c0 = codeOf(tr);
                     keep[c0] = 'match';
                     ancestors(c0).forEach(function (a) { if (!keep[a]) keep[a] = 'ctx'; });
                 }
             });
         }
-        var hidden = 0;
+        var hidden = 0, matchRows = 0;
         rows.forEach(function (tr) {
             var code = codeOf(tr);
             var byParent = ancestors(code).some(function (a) { return collapsed[a]; });
-            // 用户显式选了状态时，以筛选为准，“折叠已完成”让位（否则选了已完成却看不到）
-            var byDone = hideDone && !anySel && canCollapseDone(tr);
-            var byStatus = anySel && !keep[code];
-            var hide = byParent || byDone || byStatus;
+            // 用户显式选了状态/月份时，以筛选为准，“折叠已完成”让位（否则选了已完成却看不到）
+            var byDone = hideDone && !anyFilter && canCollapseDone(tr);
+            var byFilter = anyFilter && !keep[code];
+            var hide = byParent || byDone || byFilter;
             tr.style.display = hide ? 'none' : '';
             if (hide && tr.getAttribute('data-status') !== null) hidden++;
-            var isCtx = anySel && !hide && keep[code] === 'ctx';
+            var token = anyFilter && !hide ? keep[code] : '';
+            var isCtx = token === 'ctx';
+            if (token === 'match' && tr.getAttribute('data-status') !== null) matchRows++;
             if (tr.classList) tr.classList.toggle('wbs-ctx', !!isCtx);
             if (isCtx) ctxRows++;
             var btn = tr.querySelector('.wbs-toggle');
@@ -1452,11 +1504,13 @@ function setZoom(z) {
         var info = document.getElementById('wbsCollapseInfo');
         if (info) {
             var parts = [];
-            if (anySel) parts.push('命中 ' + (dataRows.length - hidden - ctxRows) + ' 行');
+            if (anyFilter) parts.push('命中 ' + matchRows + ' 行');
+            if (anyMonth) parts.push('结束 ' + monthFilter);
+            if (anySel) parts.push('状态 ' + sel.join('/'));
             if (hidden) parts.push('隐藏 ' + hidden + ' 行');
             if (Object.keys(collapsed).length) parts.push('收起 ' + Object.keys(collapsed).length + ' 个');
-            if (hideDone && !anySel) parts.push('已折叠完成项');
-            if (anySel && ctxRows) parts.push('父级 ' + ctxRows + ' 行（灰）');
+            if (hideDone && !anyFilter) parts.push('已折叠完成项');
+            if (anyFilter && ctxRows) parts.push('父级 ' + ctxRows + ' 行（灰）');
             info.textContent = parts.length ? parts.join(' · ') : '';
         }
         // 按钮选中态 / 清除按钮显隐
@@ -1465,6 +1519,7 @@ function setZoom(z) {
         });
         var cb = document.getElementById('btnClearStatus');
         if (cb) cb.style.display = anySel ? '' : 'none';
+        syncMonthUi();
         recount();
         var btnDone = document.getElementById('btnCollapseDone');
         if (btnDone) btnDone.textContent = hideDone ? '⊞ 显示完成' : '⊟ 折叠完成';
@@ -1498,9 +1553,28 @@ function setZoom(z) {
         refresh();
     };
     window.wbsClearStatus = function () { statusSel = {}; refresh(); };
+    // v17.9.8.3 按结束月份筛选：写入 URL，返回/刷新/从需求详情返回都能保留
+    window.wbsMonthChange = function (val) {
+        monthFilter = val || '';
+        var u = new URL(location.href);
+        if (monthFilter) u.searchParams.set('month', monthFilter);
+        else u.searchParams.delete('month');
+        history.replaceState(null, '', u.pathname + u.search + u.hash);
+        refresh();
+    };
+    window.wbsClearMonth = function () {
+        monthFilter = '';
+        var sel = document.getElementById('wbsMonthFilter');
+        if (sel) sel.value = '';
+        var u = new URL(location.href);
+        u.searchParams.delete('month');
+        history.replaceState(null, '', u.pathname + u.search + u.hash);
+        refresh();
+    };
     // v12.7.10.22：行内改状态后同步行上的 data-status，并重算按钮数字与筛选结果
     window.wbsRefreshStatus = function () { refresh(); };
     window.wbsExpandAll = function () { collapsed = {}; hideDone = false; refresh(); };
+    buildMonthOptions();
     refresh();
 })();
 </script>

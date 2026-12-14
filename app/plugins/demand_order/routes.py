@@ -18,7 +18,7 @@ import shutil
 import sqlite3
 import uuid
 from datetime import date, datetime, timedelta
-from urllib.parse import parse_qs, unquote, urlsplit, urlunparse
+from urllib.parse import parse_qs, unquote, urlencode, urlsplit, urlunparse
 
 from flask import (Response, abort, flash, g, has_request_context, jsonify, redirect,
                    render_template, request, send_file, send_from_directory, session, url_for)
@@ -3189,21 +3189,57 @@ def _safe_return_to(raw):
     return urlunparse(('', '', p.path, '', p.query, ''))
 
 
-def _return_context(raw):
+def _append_query(back, key, value):
+    """在站内返回地址后追加参数，保留原筛选/分页/锚点。"""
+    p = urlsplit(back)
+    q = parse_qs(p.query, keep_blank_values=True)
+    q[key] = [str(value)]
+    return urlunparse(('', '', p.path, '', urlencode(q, doseq=True), p.fragment))
+
+
+def _return_context(raw, highlight_id=None):
+    raw = (raw or '').strip()
+    # 兜底：老链接或外部入口没带 return_to 时，用来源页恢复筛选；
+    # 但来源是本详情页（刷新/页签）时不采用，避免“返回自己”。
+    if not raw and request.referrer:
+        ref = urlsplit(request.referrer)
+        if ref.netloc == request.host:
+            cand = ref.path + ('?' + ref.query if ref.query else '')
+            if not re.match(r'^/demand_orders/(?:\d+|by-no/|detail)', cand):
+                raw = cand
     back = _safe_return_to(raw)
     if not back:
         return {'back_url': url_for('demand_order.index'), 'back_label': '← 返回需求工单',
                 'back_breadcrumb': '需求工单'}
     path = urlsplit(back).path
+    list_paths = ('/demand_orders', '/demand_orders/my', '/demand_orders/overview', '/demand_orders/overview_v2')
+    # 回到列表时把刚看的那条带上 hl，由列表页滚动定位并闪烁提示；筛选串原样保留
+    if highlight_id and (path.rstrip('/') in list_paths
+                         or path.startswith('/version_plan/pool')
+                         or path.startswith('/dept_testing')):
+        back = _append_query(back, 'hl', highlight_id)
     if path.startswith('/demand_orders'):
-        return {'back_url': back, 'back_label': '← 返回需求工单',
-                'back_breadcrumb': '需求工单'}
+        q = parse_qs(urlsplit(back).query, keep_blank_values=True)
+        has_filter = any(k for k in q if k != 'hl')
+        if path.rstrip('/') == '/demand_orders/my':
+            label, crumb = '← 返回我的需求', '需求工单 / 我的需求'
+        elif path.rstrip('/') in ('/demand_orders/overview', '/demand_orders/overview_v2'):
+            label, crumb = '← 返回需求总览', '需求工单 / 需求总览'
+        elif has_filter:
+            label, crumb = '← 返回筛选结果', '需求工单 / 筛选结果'
+        else:
+            label, crumb = '← 返回需求工单', '需求工单'
+        return {'back_url': back, 'back_label': label, 'back_breadcrumb': crumb}
     if path.startswith('/wbs'):
-        return {'back_url': back, 'back_label': '← 返回 WBS 项目',
-                'back_breadcrumb': '计划管理 / WBS 项目'}
+        month = (parse_qs(urlsplit(back).query).get('month') or [''])[0]
+        label = '← 返回 WBS 项目 · %s' % month if month else '← 返回 WBS 项目'
+        return {'back_url': back, 'back_label': label,
+                'back_breadcrumb': '计划管理 / WBS 项目' + (' / ' + month if month else '')}
     if path.startswith('/dept_testing'):
-        return {'back_url': back, 'back_label': '← 返回部门测试',
-                'back_breadcrumb': '部门测试管理'}
+        has_filter = any(k for k in parse_qs(urlsplit(back).query, keep_blank_values=True) if k != 'hl')
+        return {'back_url': back,
+                'back_label': '← 返回部门测试 · 筛选结果' if has_filter else '← 返回部门测试',
+                'back_breadcrumb': '部门测试管理' + (' / 筛选结果' if has_filter else '')}
     if path.startswith('/version_plan/pool'):
         state = (parse_qs(urlsplit(back).query).get('state') or ['需求池'])[0] or '需求池'
         return {'back_url': back, 'back_label': '← 返回需求池 · %s' % state,
@@ -3303,7 +3339,7 @@ def detail(order_id):
                       if not _same_user(u['username'], row['proposer'])
                       and not _same_user(u['username'], row['created_by'])
                       and not _same_user(u['username'], effective_confirmer)]
-    back_ctx = _return_context(request.args.get('return_to'))
+    back_ctx = _return_context(request.args.get('return_to'), highlight_id=row['id'])
     plan_meta = _plan_meta(dict(row), _version_status_lookup())
     return render_template('do_detail.html', row=row, tab=tab, default_tab=default_tab, scheme=scheme,
                            timeline=timeline, can_edit=can_edit_basic, can_edit_role=can_edit_role,
@@ -5103,7 +5139,7 @@ def my_todos(db, username):
             'due': due,
             'days_left': days,
             'level': level,
-            'url': '/demand_orders/%d?tab=%s' % (
+            'url': '/demand_orders/%d?tab=%s&return_to=/demand_orders/my' % (
                 r['id'],
                 'overview' if status == STATUS_NEW else
                 ('scheme' if status in ('待方案', '方案已定') else
