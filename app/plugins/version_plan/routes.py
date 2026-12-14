@@ -2579,19 +2579,41 @@ def customer_delete(name):
 
 
 # ---------------------------------------------------------------- 报表
-@blueprint.route('/version_plan/report')
-def report():
-    _ensure()
+def _report_rows(include_release=True):
+    """版本报告批量口径：需求只读一次、发布记录只读一次，按版本分组后再汇总。
+    原来每个版本都调用 _orders_of_version/_release_of，400 个版本会重复扫 400 次
+    需求库；数据量上去后报告页会变成 O(版本×需求)。"""
     db = get_db()
-    rows = [dict(r) for r in db.execute('SELECT * FROM %s ORDER BY COALESCE(release_date,"9999"), version_no'
-                                        % _t(L_VERSIONS)).fetchall()]
-    for v in rows:
-        ds = _orders_of_version(v['version_no'], v.get('product_code') or '')
+    versions = [dict(r) for r in db.execute(
+        'SELECT * FROM %s ORDER BY COALESCE(release_date,"9999"), version_no' % _t(L_VERSIONS)).fetchall()]
+    by_version = {}
+    for d in _orders():
+        by_version.setdefault(d.get('version_no') or '', []).append(d)
+    releases = {}
+    if include_release:
+        try:
+            for r in db.execute('SELECT * FROM %s' % _t(L_RELEASES)).fetchall():
+                releases[(r['version_no'] or '', r['product_code'] or '')] = dict(r)
+        except Exception:
+            releases = {}
+    for v in versions:
+        vp = v.get('product_code') or ''
+        ds = by_version.get(v['version_no'] or '', [])
+        if vp:
+            ds = [d for d in ds if not (d.get('version_product') or '') or d.get('version_product') == vp]
         v['demand_total'] = len(ds)
         v['demand_done'] = sum(1 for d in ds if d['status'] in ORDER_DONE)
         v['demand_open'] = sum(1 for d in ds if d['status'] in ORDER_OPEN)
         v['rate'] = int(v['demand_done'] * 100 / v['demand_total']) if v['demand_total'] else 0
-        v['release'] = _release_of(v['version_no'], v.get('product_code') or '')
+        if include_release:
+            v['release'] = releases.get((v['version_no'] or '', vp))
+    return versions
+
+
+@blueprint.route('/version_plan/report')
+def report():
+    _ensure()
+    rows = _report_rows()
     unplanned = _unplanned()
     return render_template('vp_report.html', active='report', rows=rows, unplanned=unplanned,
                            STATUS_TAG=STATUS_TAG, NOW=_now())
@@ -2600,16 +2622,14 @@ def report():
 @blueprint.route('/version_plan/report.csv')
 def report_csv():
     _ensure()
-    db = get_db()
-    rows = [dict(r) for r in db.execute('SELECT * FROM %s ORDER BY version_no' % _t(L_VERSIONS)).fetchall()]
+    rows = _report_rows(include_release=False)
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(['产品', '版本', '类型', '状态', '需求总数', '已完成', '进行中', '完成率%', '冻结日', '提测日', '发布日'])
     for v in rows:
-        ds = _orders_of_version(v['version_no'], v.get('product_code') or '')
-        done = sum(1 for d in ds if d['status'] in ORDER_DONE)
-        w.writerow([v.get('product_code', ''), v['version_no'], v['vtype'], v['status'], len(ds), done,
-                    len(ds) - done, int(done * 100 / len(ds)) if ds else 0,
+        done = v['demand_done']
+        w.writerow([v.get('product_code', ''), v['version_no'], v['vtype'], v['status'],
+                    v['demand_total'], done, v['demand_total'] - done, v['rate'],
                     v.get('freeze_date', ''), v.get('test_date', ''), v.get('release_date', '')])
     return Response(buf.getvalue(), mimetype='text/csv; charset=utf-8',
                     headers={'Content-Disposition': 'attachment; filename="version_report.csv"'})

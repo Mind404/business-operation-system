@@ -602,8 +602,24 @@ def queue_stats(db=None):
             con.close()
 
 
+_send_lock = threading.Lock()
+
+
 def process_queue(app=None, db=None, limit=20):
-    """发送到期的 outbox。返回 {'sent': n, 'failed': n, 'skipped': n}。"""
+    """发送到期的 outbox。返回 {'sent': n, 'failed': n, 'skipped': n}。
+
+    后台线程和“立即扫描”按钮可能同时触发；原来两条线程会捞到同一封 pending
+    邮件并各发一次。这里用进程内非阻塞锁把发送串行化，抢不到就直接跳过。
+    """
+    if not _send_lock.acquire(blocking=False):
+        return {'sent': 0, 'failed': 0, 'skipped': 1, 'reason': '另一个发送任务正在执行'}
+    try:
+        return _process_queue_locked(app=app, db=db, limit=limit)
+    finally:
+        _send_lock.release()
+
+
+def _process_queue_locked(app=None, db=None, limit=20):
     settings = get_settings(db)
     result = {'sent': 0, 'failed': 0, 'skipped': 0}
     if not settings.get('enabled'):

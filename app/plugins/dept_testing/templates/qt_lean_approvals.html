@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}部门测试 · 待审批清单{% endblock %}
+{% block page_title %}待审批清单{% endblock %}
+{% block content %}
+{% include 'qt_nav.html' %}
+<div class="qt-wrap">
+<style>
+  .apr-head { display:flex; align-items:flex-end; justify-content:space-between; gap:16px; margin-bottom:14px; }
+  .apr-head h1 { margin:0; font-size:22px; color:#0f1b2d; }
+  .apr-head p { margin:6px 0 0; color:#64748b; font-size:13px; line-height:1.7; }
+  .apr-count { font-size:13px; color:#475569; white-space:nowrap; }
+  .apr-count b { font-size:22px; color:#1e3a8a; }
+  .apr-sec { margin-top:18px; }
+  .apr-sec h2 { font-size:15px; margin:0 0 8px; color:#0f1b2d; }
+  .apr-sec h2 span { font-weight:400; color:#64748b; font-size:12px; margin-left:8px; }
+  .apr-table { width:100%; border-collapse:collapse; background:#fff; border:1px solid #dbe4f0; border-radius:10px; overflow:hidden; }
+  .apr-table th, .apr-table td { padding:10px 12px; border-bottom:1px solid #eef2f7; text-align:left; font-size:13px; color:#1f2937; }
+  .apr-table th { background:#f8fafc; color:#475569; font-size:12px; font-weight:700; }
+  .apr-table td a { color:#2455d6; text-decoration:none; font-weight:600; }
+  .apr-table td a:hover { text-decoration:underline; }
+  .apr-empty { padding:14px 12px; color:#94a3b8; font-size:13px; background:#fff; border:1px dashed #dbe4f0; border-radius:10px; }
+  .apr-tag { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; background:#fff7ed; color:#b45309; border:1px solid #fed7aa; }
+  .apr-actions { display:flex; gap:8px; align-items:center; }
+  .apr-btn { display:inline-block; padding:6px 12px; border-radius:8px; background:#2455d6; color:#fff !important; font-size:12px; text-decoration:none; }
+  .apr-btn.ghost { background:#fff; color:#2455d6 !important; border:1px solid #bfdbfe; }
+</style>
+
+<div class="apr-head">
+  <div>
+    <h1>部门测试待审批</h1>
+    <p>这里只汇总需要管理员处理的转测确认和用例会签；点开直接进入对应转测单或用例评审，不再从 35 个测试任务里逐个找。</p>
+  </div>
+  <div class="apr-count">共 <b>{{ total }}</b> 项</div>
+</div>
+
+<div class="qt-head-actions" style="margin-bottom:10px;">
+  <a class="apr-btn ghost" href="{{ url_for('dept_testing.tasks') }}">返回测试任务</a>
+</div>
+
+<div class="apr-sec">
+  <h2>转测双确认 <span>{{ transfers|length }} 项</span></h2>
+  {% if transfers %}
+  <table class="apr-table">
+    <thead><tr><th>状态</th><th>测试任务</th><th>版本</th><th>产品</th><th>确认人</th><th>操作</th></tr></thead>
+    <tbody>
+      {% for r in transfers %}
+      <tr>
+        <td><span class="apr-tag">{{ r.confirm_status }}</span></td>
+        <td>{{ r.campaign_name or '—' }}</td>
+        <td>{{ r.version_no or '—' }}</td>
+        <td>{{ r.product_code or '—' }}</td>
+        <td>{% if r.confirm_status == '待研发确认' %}{{ r.product_manager or '—' }}{% else %}{{ r.test_manager or '—' }}{% endif %}</td>
+        <td><a href="/dept_testing/tasks/{{ r.campaign_id }}?tab=transfer&rid={{ r.round_id }}">去确认 →</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="apr-empty">暂无待确认的转测单。</div>
+  {% endif %}
+</div>
+
+<div class="apr-sec">
+  <h2>用例会签 <span>{{ cases|length }} 项</span></h2>
+  {% if cases %}
+  <table class="apr-table">
+    <thead><tr><th>用例编号</th><th>用例标题</th><th>测试任务</th><th>产品</th><th>评审人</th><th>操作</th></tr></thead>
+    <tbody>
+      {% for r in cases %}
+      <tr>
+        <td>{{ r.code or '—' }}</td>
+        <td>{{ r.title or '—' }}</td>
+        <td>{{ r.campaign_name or '—' }}</td>
+        <td>{{ r.product_code or '—' }}</td>
+        <td>{{ r.reviewer or '—' }}</td>
+        <td><a href="/dept_testing/campaigns/{{ r.campaign_id }}/cases/{{ r.case_id }}/review">去评审 →</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="apr-empty">暂无待会签的用例。</div>
+  {% endif %}
+</div>
+</div>
+{% endblock %}

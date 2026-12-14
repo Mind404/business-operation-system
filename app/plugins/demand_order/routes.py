@@ -364,6 +364,16 @@ def _migrate_columns():
         # 新流程只保留需求定义、方案、交付中、需求闭环确认、已发布。
         for old, new in LEGACY_STATUS_MAP.items():
             con.execute('UPDATE %s SET status=? WHERE status=?' % table, (new, old))
+        # 需求库是独立库，建表 DDL 没有索引；工单列表/版本池按状态、产品、版本、
+        # 工单号、提出人反复筛选，8,000 条后全表扫描会拖慢首屏。幂等补常用索引。
+        for idx, col in (('idx_do_status', 'status'), ('idx_do_product', 'product_code'),
+                         ('idx_do_version', 'version_no'), ('idx_do_no', 'no'),
+                         ('idx_do_proposer', 'proposer'), ('idx_do_confirmer', 'confirmer'),
+                         ('idx_do_created_by', 'created_by'), ('idx_do_owner', 'owner')):
+            try:
+                con.execute('CREATE INDEX IF NOT EXISTS %s ON %s(%s)' % (idx, table, col))
+            except Exception:
+                pass
         con.commit()
     except Exception:
         pass

@@ -133,10 +133,11 @@ app.config['DATABASE'] = os.path.join(os.path.dirname(os.path.abspath(__file__))
 # v12.2.0 会话安全：登录会话 12 小时过期
 app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(hours=12)
 # v12.5.28 安全加固：
-# ① 请求体大小上限 64MB（覆盖 WBS 单附件 50MB 上限 + 余量；插件包/Excel/JSON 均远低于此），
-#    防止超大请求耗尽内存（此前无全局上限，100MB 请求会被完整读入）
+# ① 请求体大小上限 512MB：部门测试单个被测产物上限 200MB，新建任务可一次带多个文件；
+#    64MB 的旧上限会让 70MB 的包直接 413，和页面“单个 200MB”口径冲突。512MB 仍给
+#    多文件 + 表单留余量，同时保留总请求上限，避免无界请求耗尽内存/磁盘。
 # ② Session cookie 显式加固：HttpOnly（防 JS 窃取）+ SameSite=Lax（缓解跨站请求伪造 CSRF）
-app.config['MAX_CONTENT_LENGTH'] = 64 * 1024 * 1024
+app.config['MAX_CONTENT_LENGTH'] = 512 * 1024 * 1024
 app.config['SESSION_COOKIE_HTTPONLY'] = True
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 

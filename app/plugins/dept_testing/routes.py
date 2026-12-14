@@ -5525,6 +5525,36 @@ from . import qt_lean  # noqa: E402,F401
 
 
 # ------------------------------------------------------------------ 全平台待审批总览契约
+@blueprint.route('/approvals')
+def approvals():
+    """平台待审批总览的落地页：把转测双确认和用例会签汇总成可直接点开的清单。
+    总览卡片只给数量；没有这个页面，管理员点进来只会看到 35 个测试任务的普通列表，
+    仍要自己逐个找，14 项待审批等于没有入口。"""
+    if not D.is_admin():
+        flash('无权限查看审批清单', 'error')
+        return redirect(url_for('dept_testing.tasks'))
+    D.ensure()
+    transfers = D.q(
+        'SELECT t.confirm_status, t.product_manager, t.test_manager, '
+        '       r.version_no, r.id AS round_id, '
+        '       c.id AS campaign_id, c.name AS campaign_name, c.product_code '
+        'FROM %s t JOIN %s r ON r.id=t.round_id JOIN %s c ON c.id=r.campaign_id '
+        'WHERE r.status IN (?,?) AND c.status="active" AND t.confirm_status IN (?,?) '
+        'ORDER BY r.id' % (D.t('qt_transfers'), D.t('qt_rounds'), D.t('qt_campaigns')),
+        ('待研发确认', '待测试接收', '待研发确认', '待测试接收'))
+    cases = D.q(
+        'SELECT cr.case_id, cs.code, cs.title, cs.campaign_id, cs.review_status, '
+        '       c.name AS campaign_name, c.product_code, cr.reviewer '
+        'FROM %s cr JOIN %s cs ON cs.id=cr.case_id '
+        'LEFT JOIN %s c ON c.id=cs.campaign_id '
+        'WHERE cr.decision=? AND cs.deleted_at IS NULL AND cs.review_status="reviewing" '
+        'ORDER BY cr.id LIMIT 200' % (D.t('qt_case_reviewers'), D.t('qt_cases'), D.t('qt_campaigns')),
+        ('pending',))
+    return render_template('qt_lean_approvals.html', **_ctx(page='approvals',
+                           transfers=transfers, cases=cases,
+                           total=len(transfers) + len(cases)))
+
+
 def admin_approval_summary(db, username):
     """平台管理员看到的部门测试待审批：转测双确认 + 用例会签。"""
     transfer_n = case_n = 0
@@ -5546,7 +5576,7 @@ def admin_approval_summary(db, username):
         'key': 'dept_testing_pending',
         'name': '部门测试审批',
         'count': total,
-        'url': '/dept_testing/tasks',
+        'url': '/dept_testing/approvals',
         'icon': '🧪',
         'note': '转测确认 %d · 用例会签 %d' % (int(transfer_n or 0), int(case_n or 0)),
     }]

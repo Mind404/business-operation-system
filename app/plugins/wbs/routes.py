@@ -566,7 +566,7 @@ def version_delivery():
     tasks = []
     for r in rows:
         d = dict(r)
-        eff_no, eff_product = _effective_task_version(d, dmap, {x['id']: dict(x) for x in rows})
+        eff_no, eff_product = _effective_task_version(d, dmap, row_dicts)
         if not eff_no:
             continue
         if ver and eff_no != ver:
@@ -1105,8 +1105,9 @@ def wbs_project_detail(pid):
     # v13.0.0.13：任务负责人显示名（v13 起 owner 存 username，展示统一转人名）
     tasks = [_with_owner_disp(t) for t in tasks]
     dmap = demand_version_map([(t.get('demand_no') or '') for t in tasks])
+    task_map = {t['id']: t for t in tasks}
     for x in tasks:
-        eff_no, eff_product = _effective_task_version(x, dmap, {t['id']: t for t in tasks})
+        eff_no, eff_product = _effective_task_version(x, dmap, task_map)
         x['version_no_display'] = eff_no
         x['version_product_display'] = eff_product
         x['version_inherited'] = ((x.get('version_mode') or 'demand') == 'demand'
