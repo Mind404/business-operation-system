@@ -2303,6 +2303,26 @@ def version_release_md(no):
         lines.append('- %s %s（%s）' % (d.get('no') or '待编号', d['title'], d['status']))
     lines += ['', '## 发布内容', '', rel.get('content') or '（未填写）', '',
               '## 回滚方案', '', rel.get('rollback_plan') or v.get('rollback_plan') or '（未填写）']
+    # 发布说明必须能追溯过程：版本、需求、测试任务、缺陷、资料包都给绝对链接。
+    base = request.host_url.rstrip('/')
+    detail = base + url_for('version_plan.version_detail', no=no, product=v['product_code'])
+    campaign_id = 0
+    try:
+        qdb = get_plugin_db('dept_testing')
+        row = qdb.execute('SELECT id FROM qt_campaigns WHERE COALESCE(product_code,"")=? '
+                          'AND COALESCE(target_version,"")=? ORDER BY id DESC LIMIT 1',
+                          (v['product_code'] or '', no)).fetchone()
+        campaign_id = int(row['id']) if row else 0
+    except Exception:
+        campaign_id = 0
+    lines += ['', '## 过程追溯', '',
+              '- 版本详情：%s' % detail,
+              '- 需求清单：%s#version-demands' % detail,
+              '- 部门测试任务：%s' % ((base + url_for('dept_testing.task_detail', cid=campaign_id))
+                                      if campaign_id else '（本版没有测试任务）'),
+              '- 缺陷台账：%s' % ((base + url_for('dept_testing.defects') + '?campaign_id=%s' % campaign_id)
+                                  if campaign_id else '（本版没有测试任务）'),
+              '- 发布资料包：%s' % (base + url_for('file_center.bundles'))]
     return Response('\n'.join(lines), mimetype='text/markdown; charset=utf-8',
                     headers={'Content-Disposition': 'attachment; filename="release_%s_%s.md"'
                              % ((v['product_code'] or 'NA').replace('/', '_'), no.replace('/', '_'))})
@@ -2718,7 +2738,34 @@ def archive():
         available = True
     except Exception:
         rows, available = [], False
-    return render_template('vp_archive.html', active='archive', rows=rows, available=available)
+    released = []
+    try:
+        vdb = get_plugin_db('version_plan')
+        for v in vdb.execute(
+                "SELECT * FROM %s WHERE status IN ('已发布','已归档') "
+                "ORDER BY COALESCE(release_date,'') DESC, id DESC LIMIT 200" % _t(L_VERSIONS)):
+            item = dict(v)
+            orders = _orders_of_version(item['version_no'], item.get('product_code') or '')
+            item['demand_total'] = len(orders)
+            item['demand_closed'] = sum(1 for d in orders if (d.get('status') or '') in DONE_STATUSES)
+            try:
+                defs = _release_defects(item['version_no'], item.get('product_code') or '')
+                item['defect_total'] = len(defs)
+                item['defect_open'] = sum(1 for d in defs if (d.get('status') or '') not in ('已关闭',))
+            except Exception:
+                item['defect_total'] = item['defect_open'] = 0
+            try:
+                fdb = get_plugin_db('file_center')
+                item['bundle_total'] = fdb.execute(
+                    'SELECT COUNT(*) FROM fc_bundles WHERE version_no=? AND COALESCE(product_code,"")=?',
+                    (item['version_no'], item.get('product_code') or '')).fetchone()[0]
+            except Exception:
+                item['bundle_total'] = 0
+            released.append(item)
+    except Exception:
+        released = []
+    return render_template('vp_archive.html', active='archive', rows=rows, available=available,
+                           released=released)
 
 
 # ---------------------------------------------------------------- 样式

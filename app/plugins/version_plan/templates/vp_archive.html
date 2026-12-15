@@ -3,12 +3,38 @@
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('version_plan.vp_css') }}">
 <div class="vp-page-head">
-  <div><h1>🗄️ 历史需求归档</h1><p>v13 旧版「需求与过滤」里的记录，只读保留，不再参与流程。新需求请到「需求工单」登记。</p></div>
+  <div><h1>🗄️ 发布归档</h1><p>按版本回看已发布版本的需求、缺陷和资料包；往下是 v13 旧版需求只读记录，不再参与流程。</p></div>
 </div>
 {% set active = 'archive' %}
 {% include 'vp_nav.html' with context %}
 
+<div class="vp-card" style="margin-bottom:16px">
+  <h2 style="margin:0 0 8px">已发布版本</h2>
+  {% if released %}
+  <div class="vp-table-wrap" style="max-height:46vh">
+    <table class="vp-table">
+      <thead><tr><th>产品 / 版本</th><th>状态</th><th>发布类型</th><th>发布日期</th><th>需求关闭</th><th>缺陷</th><th>资料包</th><th>查过程</th></tr></thead>
+      <tbody>
+      {% for v in released %}
+        <tr>
+          <td><strong>{{ v['product_code'] or '未指定' }} · {{ v['version_no'] }}</strong></td>
+          <td>{{ v['status'] }}</td>
+          <td>{{ v['release_type'] or '—' }}</td>
+          <td>{{ v['release_date'] or '—' }}</td>
+          <td>{{ v['demand_closed'] }}/{{ v['demand_total'] }}</td>
+          <td>{{ v['defect_total'] }} 条{% if v['defect_open'] %}（未关闭 {{ v['defect_open'] }}）{% endif %}</td>
+          <td>{{ v['bundle_total'] }} 个</td>
+          <td><a class="vp-btn" href="{{ url_for('version_plan.version_detail', no=v['version_no'], product=v['product_code']) }}">版本详情 →</a></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<div class="vp-empty">还没有已发布版本。</div>{% endif %}
+</div>
+
 <div class="vp-card">
+  <h2 style="margin:0 0 8px">v13 旧版需求</h2>
   {% if not available %}
     <div class="vp-empty">本实例没有旧版需求表（干净安装），无需迁移。</div>
   {% elif rows %}

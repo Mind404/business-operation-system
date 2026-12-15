@@ -296,7 +296,7 @@ def version_snapshot(version_no, product_code=''):
     wbs = wbs_summary([d['no'] for d in demands], version_no, product_code)
     batches = test_batches_of_version(version_no, product_code)
     done_batches = [b for b in batches if (b.get('status') or '') in ('测试完成', '已完成')]
-    accepted = [d for d in demands if (d.get('status') or '') in ('验收通过', '已发布', '已关闭')]
+    accepted = [d for d in demands if (d.get('status') or '') in ('验收通过', '已关闭')]
     published = [d for d in demands if (d.get('status') or '') == '已发布']
     demand_state = {
         'total': len(demands),

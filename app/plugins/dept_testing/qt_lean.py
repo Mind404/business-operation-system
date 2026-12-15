@@ -1563,6 +1563,13 @@ def defect_status(bid):
             flash('独立缺陷只有登记人、测试管理员可以修改状态', 'error')
             return redirect(back)
     old_status = row.get('status') or ''
+    # 缺陷流转必须有归属：没有处理人不能进入待修复/修复中；没有解决方案不能送验证。
+    if status in ('待修复', '修复中', '待验证') and not (row.get('assignee') or '').strip():
+        flash('请先指派处理人，再流转到「%s」' % status, 'error')
+        return redirect(back)
+    if status in ('待验证', '已关闭') and not (row.get('resolution') or '').strip():
+        flash('请先在缺陷详情填写解决方案，再「%s」' % status, 'error')
+        return redirect(back)
     extra = ''
     vals = [status]
     if status == '已关闭':
