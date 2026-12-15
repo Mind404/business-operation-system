@@ -547,8 +547,17 @@ let currentTid = null;
             + 'background:#fffbeb;border:1px solid #fde68a;color:#92400e;padding:10px 16px;border-radius:8px;'
             + 'box-shadow:0 6px 20px rgba(0,0,0,.12);font-size:13px;';
         t.textContent = '任务已创建，等待管理员审批通过后才能编辑状态、进度和产出物';
+        t.title = '鼠标悬停暂停，移开后继续计时';
         document.body.appendChild(t);
-        setTimeout(function(){ t.remove(); }, 7000);
+        var remain = 12000, startedAt = 0, timer = null, closed = false;
+        function hide(){ if (closed) return; closed = true; t.style.transition = 'opacity .35s ease'; t.style.opacity = '0'; setTimeout(function(){ t.remove(); }, 350); }
+        function start(){ if (closed || timer) return; startedAt = Date.now(); timer = setTimeout(hide, remain); }
+        function pause(){ if (closed || !timer) return; clearTimeout(timer); timer = null; remain = Math.max(remain - (Date.now() - startedAt), 0); t.style.borderColor = '#f59e0b'; }
+        t.addEventListener('mouseenter', pause);
+        t.addEventListener('mouseleave', function(){ t.style.borderColor = '#fde68a'; start(); });
+        t.addEventListener('pointerenter', pause);
+        t.addEventListener('pointerleave', function(){ t.style.borderColor = '#fde68a'; start(); });
+        start();
     } catch(e) {}
 })();
 

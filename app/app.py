@@ -4088,6 +4088,7 @@ if __name__ == '__main__':
     def _port_free(p):
         import socket
         sk = socket.socket()
+        sk.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             sk.bind(('127.0.0.1', p))
             return True

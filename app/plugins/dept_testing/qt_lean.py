@@ -773,6 +773,7 @@ def task_detail(cid):
     fix_ids = [int(x['id']) for x in fix_defects]
     defects_all = _task_defects(cid)
     defect_total = len(defects_all)
+    defect_open_total = len([d for d in defects_all if (d.get('status') or '') not in ('已关闭', '已解决')])
     # 缺陷台账每页 50 条；其他页签只取表头需要的计数和最近选择项，避免把百条缺陷全塞进转测页。
     try:
         defect_page = max(1, int(request.args.get('dpage') or 1))
@@ -791,9 +792,9 @@ def task_detail(cid):
                 transfer_pick_defects.append(d)
             elif int(d['id']) in set(fix_ids):
                 transfer_pick_defects.append(d)
-            if len(transfer_pick_defects) >= 30:
+            if len(transfer_pick_defects) >= 500:
                 break
-        # 保证当前已选中但排在前 30 之外的缺陷仍能被取消勾选。
+        # 保证当前已选中但排在 500 条之外的缺陷仍能被取消勾选。
         existing = {int(d['id']) for d in transfer_pick_defects}
         for d in defects_all:
             if int(d['id']) in set(fix_ids) and int(d['id']) not in existing:
@@ -806,6 +807,15 @@ def task_detail(cid):
                 regression_selected_ids.append(int(m.group(1)))
     if not regression_selected_ids:
         regression_selected_ids = list(fix_ids)
+    # 已选缺陷可能不在前 500 条里；单独带出，页面用“已选”标签保留，不因搜索丢失。
+    selected_defect_rows = []
+    selected_id_set = set(int(x) for x in regression_selected_ids)
+    for d in defects_all:
+        if int(d['id']) in selected_id_set:
+            selected_defect_rows.append({'id': int(d['id']), 'display_no': d.get('display_no') or '',
+                                         'description': d.get('description') or '',
+                                         'status': d.get('status') or '',
+                                         'found_version': d.get('found_version') or ''})
     # 新增设计：优先用结构化需求 ID；老数据回退到文本里的需求编号。
     transfer_reqs = D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NULL '
                         'ORDER BY COALESCE(NULLIF(module,""),"未分模块"), id'
@@ -879,8 +889,9 @@ def task_detail(cid):
         transfer=tr, confirm_status=st, status_label=status_label, accepted=accepted,
         version=version, vinfo=vinfo, version_comp=version_comp, snap=snap, stats=stats, task_stats=task_stats, report_count=report_count, report_rows=report_rows, reqs=reqs, base_cases=base_cases,
         open_defects=D.open_defect_count(cid) if not round_done else int((r or {}).get('open_defects_at_complete') or 0),
-        exec_map=exec_map, exec_atts=exec_atts, defects=defects, defect_total=defect_total, defect_page=defect_page, defect_pages=defect_pages, defect_status=DEFECT_STATUS,
+        exec_map=exec_map, exec_atts=exec_atts, defects=defects, defect_total=defect_total, defect_open_total=defect_open_total, defect_page=defect_page, defect_pages=defect_pages, defect_status=DEFECT_STATUS,
         fix_defects=fix_defects, fix_ids=fix_ids, regression_selected_ids=regression_selected_ids, transfer_pick_defects=transfer_pick_defects,
+        selected_defect_rows=selected_defect_rows,
         transfer_reqs=transfer_reqs, new_req_ids=new_req_ids,
         transfer_wf=transfer_wf, transfer_scope=transfer_scope, dev_users=_platform_users(),
         default_dev_owner=transfer_wf.get('approvers') or [],
@@ -892,6 +903,33 @@ def task_detail(cid):
         can_dev=can_dev, can_accept=can_accept, can_edit_transfer=can_edit_transfer, can_exec=can_exec,
         can_scope=can_scope, can_manage_round=can_prepare, has_report=has_report, product_label=product_label,
         is_test_owner=_is_test_owner(camp), is_product_owner=_is_product_owner(camp.get('product_code'))))
+
+
+@blueprint.route('/tasks/<int:cid>/defect-picker')
+def task_defect_picker(cid):
+    """转测页缺陷勾选搜索：按缺陷号/描述/状态/发现版本返回，避免百条缺陷只能看最近一屏。"""
+    camp = _task(cid)
+    if not camp:
+        return jsonify({'ok': False, 'error': '任务不存在'}), 404
+    q = (request.args.get('q') or '').strip().lower()
+    show_all = (request.args.get('all') or '') == '1'
+    all_rows = _task_defects(cid)
+    if q:
+        matched = [d for d in all_rows if q in ' '.join([
+            str(d.get('display_no') or ''), str(d.get('bug_no') or ''),
+            str(d.get('description') or ''), str(d.get('status') or ''),
+            str(d.get('found_version') or '')]).lower()]
+    else:
+        matched = [d for d in all_rows if (d.get('status') or '') not in ('已关闭', '已解决')]
+    total = len(all_rows)
+    open_total = len([d for d in all_rows if (d.get('status') or '') not in ('已关闭', '已解决')])
+    limit = 500 if show_all else 50
+    items = [{'id': int(d['id']), 'display_no': d.get('display_no') or '', 'description': d.get('description') or '',
+              'status': d.get('status') or '', 'found_version': d.get('found_version') or ''}
+             for d in matched[:limit]]
+    return jsonify({'ok': True, 'total': total, 'open_total': open_total, 'matched': len(matched),
+                    'shown': len(items), 'all': show_all,
+                    'truncated': len(matched) > limit, 'items': items})
 
 
 @blueprint.route('/tasks/<int:cid>/transfer/save', methods=['POST'])
@@ -927,7 +965,9 @@ def transfer_save(cid):
     # 本迭代修复/回归缺陷：从台账多选，转成 BUG 编号存入转测单；范围推导直接复用。
     if f.get('regression_present'):
         defect_ids = []
-        for raw in f.getlist('regression_defect_ids'):
+        raw_ids = list(f.getlist('regression_defect_ids')) + \
+            [x for x in (f.get('regression_keep_ids') or '').split(',') if x.strip()]
+        for raw in raw_ids:
             try:
                 did = int(raw)
             except (TypeError, ValueError):
@@ -1639,6 +1679,34 @@ def defects():
         page='defects', rows=rows, status=status, keyword=keyword, campaign=campaign,
         campaigns=campaigns, defect_status=DEFECT_STATUS, highlight=highlight, assignees=_assignee_options(),
         ref=ref, ref_order=ref_order, page_no=page, pages=pages, total=total, size=size))
+
+
+@blueprint.route('/defects/<int:bid>/detail')
+def defect_detail(bid):
+    """按需返回单条缺陷详情，避免全局台账 50 行把 100 多份隐藏详情一次塞进页面。"""
+    row = D.one('SELECT d.*, c.name AS campaign_name, c.target_version, rd.name AS round_name, '
+                'rd.version_no AS round_version, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 '
+                'THEN r.code ELSE r.demand_no END AS req_code, r.title AS req_title, '
+                'cs.code AS case_code, cs.title AS case_title '
+                'FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id '
+                'LEFT JOIN %s rd ON rd.id=d.round_id '
+                'LEFT JOIN %s r ON r.id=d.requirement_id '
+                'LEFT JOIN %s cs ON cs.id=d.case_id WHERE d.id=?'
+                % (D.t('qt_defects'), D.t('qt_campaigns'), D.t('qt_rounds'),
+                   D.t('qt_requirements'), D.t('qt_cases')), (bid,))
+    if not row:
+        return jsonify({'ok': False, 'msg': '缺陷不存在'}), 404
+    zurl = row.get('zentao_url') or ((row.get('bug_no') or '') if (row.get('bug_no') or '').startswith('http') else '')
+    cid = int(row.get('campaign_id') or 0)
+    if cid:
+        camp = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (cid,))
+        can_edit = bool(camp and D.can_edit(camp)) or _same(D.my_name(), (row.get('assignee') or '').strip()) \
+            or _same(D.me(), (row.get('assignee') or '').strip())
+    else:
+        can_edit = _can_edit_defect(row)
+    row['display_no'] = row.get('bug_no') or D.defect_no(row)
+    return jsonify({'ok': True, 'html': render_template('_qt_defect_detail.html', d=row, zurl=zurl,
+                                                         can_edit=can_edit, defect_status=DEFECT_STATUS)})
 
 
 @blueprint.route('/defects/<int:bid>/assign', methods=['POST'])

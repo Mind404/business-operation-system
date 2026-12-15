@@ -1,0 +1,32 @@
+<tr class="bug-detail" id="bd-{{ d.id }}"><td colspan="9">
+  <dl class="bug-detail-grid">
+    <div><dt>复现步骤</dt><dd>{{ d.reproduce_steps or '—' }}</dd></div>
+    <div><dt>实际结果</dt><dd>{{ d.actual_result or '—' }}</dd></div>
+    <div><dt>预期结果</dt><dd>{{ d.expected_result or '—' }}</dd></div>
+    <div><dt>处理人</dt><dd>{{ d.assignee or '未指定' }}</dd></div>
+    <div><dt>发现版本</dt><dd>{{ d.found_version or '—' }}</dd></div>
+    <div><dt>所属迭代</dt><dd>{{ d.round_name or d.round_version or '—' }}</dd></div>
+    <div><dt>解决说明</dt><dd>{{ d.resolution or '—' }}</dd></div>
+    <div><dt>关联需求</dt><dd>{{ d.req_code or '—' }} {{ d.req_title or '' }}</dd></div>
+    <div><dt>关联用例</dt><dd>{{ d.case_code or '—' }} {{ d.case_title or '' }}</dd></div>
+    <div><dt>禅道</dt><dd>{% if zurl %}<a href="{{ zurl }}" target="_blank" rel="noopener">{{ zurl }}</a>{% else %}—{% endif %}</dd></div>
+    <div><dt>重开次数</dt><dd>{{ d.reopen_count or 0 }}</dd></div>
+    <div><dt>最后更新</dt><dd>{{ (d.updated_at or '—')[:16] }}</dd></div>
+  </dl>
+  {% if can_edit %}
+  <div class="bug-detail-actions">
+    <form method="post" action="{{ url_for('dept_testing.defect_status', bid=d.id) }}" class="bug-status-form" title="修改后立即保存状态">
+      <label class="qt-small qt-muted">状态</label>
+      <select name="status" aria-label="缺陷 {{ d.display_no or d.id }} 状态">
+        {% for s in defect_status %}<option value="{{ s }}" {{ 'selected' if (d.status or '') == s }}>{{ s }}</option>{% endfor %}
+      </select>
+      <button type="submit">保存状态</button>
+    </form>
+    <form method="post" action="{{ url_for('dept_testing.defect_assign', bid=d.id) }}" class="bug-status-form" title="直接指派处理人">
+      <label class="qt-small qt-muted">处理人</label>
+      <input name="assignee" value="{{ d.assignee or '' }}" placeholder="处理人" aria-label="缺陷 {{ d.display_no or d.id }} 处理人" style="width:110px">
+      <button type="submit">指派</button>
+    </form>
+  </div>
+  {% endif %}
+</td></tr>

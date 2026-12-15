@@ -70,12 +70,23 @@
   </div>
 
   <div class="qt-field">
-    <label>回归缺陷 / 本迭代修复项 <span class="qt-muted">从缺陷台账勾选</span></label>
+    <label>回归缺陷 / 本迭代修复项 <span class="qt-muted">从缺陷台账勾选或搜索</span></label>
     <input type="hidden" name="regression_present" value="1">
-    <div class="qt-pick-list">
+    <input type="hidden" name="regression_keep_ids" id="defect-keep-ids" value="{{ regression_selected_ids|join(',') }}">
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap">
+      <input class="qt-input" type="search" id="defect-picker-q" style="flex:1;min-width:190px"
+             placeholder="搜索缺陷号 / 描述 / 状态 / 发现版本" autocomplete="off"
+             aria-label="搜索缺陷">
+      <button class="qt-btn qt-btn-sm" type="button" id="defect-picker-clear">清空搜索</button>
+      <button class="qt-btn qt-btn-sm" type="button" id="defect-picker-all" title="一次显示全部未关闭缺陷">显示全部</button>
+      <span class="qt-small qt-muted" id="defect-picker-summary">已选 {{ regression_selected_ids|length }} 条</span>
+    </div>
+    <div id="defect-selected-chips" class="qt-small" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"></div>
+    <div class="qt-pick-list" id="defect-picker-list">
       {% for d in (transfer_pick_defects or []) %}
       <label class="qt-pick-item">
         <input type="checkbox" name="regression_defect_ids" value="{{ d.id }}"
+          data-no="{{ d.display_no }}" data-desc="{{ d.description or '' }}" data-status="{{ d.status or '' }}" data-ver="{{ d.found_version or '' }}"
           {{ 'checked' if d.id in regression_selected_ids }} {{ 'disabled' if not can_edit_transfer }}>
         <span class="code">{{ d.display_no }}</span>
         <span class="desc">{{ d.description[:90] }}{% if d.description|length > 90 %}…{% endif %}
@@ -85,10 +96,173 @@
       </label>
       {% else %}<div class="qt-pick-empty">本任务还没有缺陷。可先在“缺陷台账”登记，或到执行页对失败用例直接登记。</div>{% endfor %}
     </div>
+    <div class="qt-small qt-muted" id="defect-picker-hint">共 {{ defect_total }} 条缺陷，其中未关闭 {{ defect_open_total or 0 }} 条；已列出全部未关闭缺陷（最多 500 条，超出请搜索）。</div>
     <textarea class="qt-input" name="regression_defects" rows="2" style="margin-top:6px" {{ 'disabled' if not can_edit_transfer }}
       placeholder="补充说明（可选），如：协议栈重连时序、低温启动">{{ transfer.regression_note or '' }}</textarea>
-    {% if defect_total > (transfer_pick_defects or [])|length %}<div class="qt-small qt-muted">勾选区只列未关闭/最近 30 条；完整 {{ defect_total }} 条到「5 缺陷台账」查看。</div>{% endif %}
     <div class="qt-small qt-muted">选中项自动进入测试范围「回归缺陷」；缺陷描述和状态以缺陷台账为准。</div>
+    <script>
+    (function () {
+      var list = document.getElementById('defect-picker-list');
+      if (!list) { return; }
+      var input = document.getElementById('defect-picker-q');
+      var clearBtn = document.getElementById('defect-picker-clear');
+      var summary = document.getElementById('defect-picker-summary');
+      var chips = document.getElementById('defect-selected-chips');
+      var hint = document.getElementById('defect-picker-hint');
+      var hidden = document.getElementById('defect-keep-ids');
+      var canEdit = {{ 'true' if can_edit_transfer else 'false' }};
+      var cid = {{ camp.get('id', 0) or 0 }};
+      var total = {{ defect_total or 0 }};
+      var openTotal = {{ defect_open_total or 0 }};
+      var defaultTotal = {{ (transfer_pick_defects or [])|length }};
+      var searchUrl = '{{ url_for("dept_testing.task_defect_picker", cid=(camp.get('id', 0) or 0)) }}';
+      var selected = new Map();
+      var seq = 0, timer = null;
+      ({{ selected_defect_rows|tojson }}).forEach(function (d) {
+        selected.set(String(d.id), d);
+      });
+      function syncHidden() { hidden.value = Array.from(selected.keys()).join(','); }
+      function chip(d) {
+        var box = document.createElement('span');
+        box.className = 'qt-tag t-blue';
+        box.style.display = 'inline-flex';
+        box.style.alignItems = 'center';
+        box.style.gap = '5px';
+        box.appendChild(document.createTextNode(d.display_no || ('#' + d.id)));
+        if (canEdit) {
+          var x = document.createElement('button');
+          x.type = 'button';
+          x.textContent = '×';
+          x.title = '取消选择';
+          x.style.cssText = 'border:0;background:transparent;color:#245e9c;cursor:pointer;font-size:13px;padding:0;line-height:1';
+          x.addEventListener('click', function () {
+            selected.delete(String(d.id));
+            var cb = list.querySelector('input[name="regression_defect_ids"][value="' + d.id + '"]');
+            if (cb) { cb.checked = false; }
+            syncHidden(); drawChips(); drawSummary();
+          });
+          box.appendChild(x);
+        }
+        return box;
+      }
+      function drawChips() {
+        chips.innerHTML = '';
+        if (!selected.size) {
+          var empty = document.createElement('span');
+          empty.className = 'qt-muted';
+          empty.textContent = '未选择回归缺陷';
+          chips.appendChild(empty);
+          return;
+        }
+        selected.forEach(function (d) { chips.appendChild(chip(d)); });
+      }
+      function drawSummary() {
+        summary.textContent = '已选 ' + selected.size + ' 条';
+        syncHidden();
+      }
+      function statusTag(status) {
+        var tag = document.createElement('span');
+        tag.className = 'qt-tag ' + (status === '已关闭' || status === '已解决' ? 't-green' : 't-amber');
+        tag.textContent = status || '—';
+        return tag;
+      }
+      function item(d) {
+        var label = document.createElement('label');
+        label.className = 'qt-pick-item';
+        var cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.name = 'regression_defect_ids';
+        cb.value = d.id;
+        cb.checked = selected.has(String(d.id));
+        cb.disabled = !canEdit;
+        cb.dataset.no = d.display_no || '';
+        cb.dataset.desc = d.description || '';
+        cb.dataset.status = d.status || '';
+        cb.dataset.ver = d.found_version || '';
+        var code = document.createElement('span');
+        code.className = 'code';
+        code.textContent = d.display_no || ('#' + d.id);
+        var desc = document.createElement('span');
+        desc.className = 'desc';
+        var text = (d.description || '').slice(0, 90) + ((d.description || '').length > 90 ? '…' : '');
+        desc.appendChild(document.createTextNode(text));
+        desc.appendChild(document.createTextNode(' '));
+        desc.appendChild(statusTag(d.status));
+        if (d.found_version) {
+          desc.appendChild(document.createTextNode(' '));
+          var ver = document.createElement('span');
+          ver.className = 'qt-tag t-gray';
+          ver.textContent = d.found_version;
+          desc.appendChild(ver);
+        }
+        label.appendChild(cb); label.appendChild(code); label.appendChild(desc);
+        return label;
+      }
+      function render(items) {
+        list.innerHTML = '';
+        if (!items.length) {
+          var empty = document.createElement('div');
+          empty.className = 'qt-pick-empty';
+          empty.textContent = '没有匹配的缺陷。可换缺陷号或描述关键词。';
+          list.appendChild(empty);
+        } else {
+          items.forEach(function (d) { list.appendChild(item(d)); });
+        }
+      }
+      var allMode = false;
+      function runSearch(forceAll) {
+        var q = input.value.trim();
+        var useAll = typeof forceAll === 'boolean' ? forceAll : (allMode && !q);
+        var my = ++seq;
+        hint.textContent = q ? '正在搜索…' : '正在加载…';
+        fetch(searchUrl + '?q=' + encodeURIComponent(q) + (useAll ? '&all=1' : ''), {headers: {'Accept': 'application/json'}})
+          .then(function (r) { return r.json(); })
+          .then(function (data) {
+            if (my !== seq || !data || !data.ok) { return; }
+            render(data.items || []);
+            hint.textContent = q
+              ? '匹配 ' + data.matched + ' 条' + (data.truncated ? '，已显示前 ' + data.shown + ' 条，请再精确些' : '')
+              : (data.all
+                 ? '共 ' + data.total + ' 条缺陷，其中未关闭 ' + data.open_total + ' 条；已显示全部未关闭缺陷' + (data.truncated ? '（前 ' + data.shown + ' 条）' : '') + '。'
+                 : '共 ' + data.total + ' 条缺陷，其中未关闭 ' + data.open_total + ' 条；已显示全部未关闭缺陷（最多 500 条）。');
+            drawSummary();
+          })
+          .catch(function () {
+            hint.textContent = '搜索失败，请重试；已选项不会被清空。';
+          });
+      }
+      list.addEventListener('change', function (e) {
+        var cb = e.target.closest('input[name="regression_defect_ids"]');
+        if (!cb) { return; }
+        if (cb.checked) {
+          selected.set(cb.value, {id: cb.value, display_no: cb.dataset.no, description: cb.dataset.desc,
+                                  status: cb.dataset.status, found_version: cb.dataset.ver});
+        } else {
+          selected.delete(cb.value);
+        }
+        drawChips(); drawSummary();
+      });
+      input.addEventListener('input', function () {
+        clearTimeout(timer);
+        timer = setTimeout(runSearch, 260);
+      });
+      input.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); runSearch(); }
+      });
+      clearBtn.addEventListener('click', function () {
+        allMode = false; input.value = ''; clearTimeout(timer); runSearch(false); input.focus();
+      });
+      var allBtn = document.getElementById('defect-picker-all');
+      if (allBtn) {
+        allBtn.addEventListener('click', function () {
+          allMode = true; clearTimeout(timer); runSearch(true);
+        });
+      }
+      // 初始页签一次渲染全部未关闭缺陷（最多 500 条）；搜索会替换列表，但已选项由 keep 隐藏字段保留，不会因搜索丢失。
+      drawChips(); drawSummary();
+      if (total > defaultTotal) { hint.textContent = '共 ' + total + ' 条缺陷，其中未关闭 ' + openTotal + ' 条；已列出全部未关闭缺陷（最多 500 条，超出请搜索）。'; }
+    })();
+    </script>
   </div>
 
   <div class="qt-field"><label>基线功能</label><textarea class="qt-input" name="basic_features" rows="3" data-auto-value="{{ transfer.basic_features or '' }}" {{ 'disabled' if not can_edit_transfer }}>{{ transfer.basic_features or '' }}</textarea></div>

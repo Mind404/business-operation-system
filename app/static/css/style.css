@@ -950,6 +950,22 @@ ul, ol { list-style: none; }
     opacity: 0.6;
 }
 .flash-close:hover { opacity: 1; }
+.flash-text { flex: 1; min-width: 0; line-height: 1.5; }
+.flash-hover-hint {
+    margin-left: auto;
+    font-size: 11px;
+    font-weight: 400;
+    opacity: .55;
+    white-space: nowrap;
+}
+.flash-message .flash-close { margin-left: 8px; }
+.flash-message.flash-paused {
+    box-shadow: 0 6px 22px rgba(15, 23, 42, .22);
+    filter: saturate(1.05);
+}
+.flash-message.flash-paused .flash-hover-hint { opacity: .85; }
+.bug-detail-actions { display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-top:10px;padding-top:10px;border-top:1px dashed #dfe6f1; }
+.bug-detail-actions form { display:inline-flex;align-items:center;gap:6px;margin:0; }
 
 /* ============================================================
    库存参考表格样式

@@ -143,43 +143,16 @@
             <td class="qt-small c-zentao">{% if zurl %}<a href="{{ zurl }}" target="_blank" rel="noopener" title="{{ zurl }}">查看</a>{% else %}<span class="qt-muted">—</span>{% endif %}</td>
             <td class="c-status">
               <span class="bug-status {{ st_cls }}">{{ st }}</span>
-              {% if d.can_edit %}
-              <form method="post" action="{{ url_for('dept_testing.defect_status', bid=d.id) }}" class="bug-status-form" title="修改后立即保存状态">
-                <select name="status" aria-label="缺陷 {{ d.display_no }} 状态">
-                  {% for s in defect_status %}<option value="{{ s }}" {{ 'selected' if st == s }}>{{ s }}</option>{% endfor %}
-                </select>
-                <button type="submit">存</button>
-              </form>
-              <form method="post" action="{{ url_for('dept_testing.defect_assign', bid=d.id) }}" class="bug-status-form" title="直接指派处理人，不用先点修改">
-                <input name="assignee" value="{{ d.assignee or '' }}" placeholder="处理人" aria-label="缺陷 {{ d.display_no }} 处理人" style="width:86px">
-                <button type="submit">指派</button>
-              </form>
-              {% endif %}
+              {% if d.can_edit %}<div class="qt-small qt-muted" style="margin-top:2px">点详情改状态</div>{% endif %}
             </td>
             <td class="bug-toggle c-ops" style="white-space:nowrap">
-              <button type="button" class="qt-btn qt-btn-sm bug-more" data-target="bd-{{ d.id }}" aria-expanded="false">详情</button>
+              <button type="button" class="qt-btn qt-btn-sm bug-more" data-target="bd-{{ d.id }}" data-url="{{ url_for('dept_testing.defect_detail', bid=d.id) }}" aria-expanded="false">详情</button>
               {% if d.can_edit %}<a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.task_defect_edit', cid=d.campaign_id, bid=d.id, return_to=request.full_path) if d.campaign_id else url_for('dept_testing.defect_standalone_edit', bid=d.id, return_to=request.full_path) }}">修改</a>{% endif %}
               {% if not d.linked_demands %}
               <a class="qt-btn qt-btn-sm" style="border-color:#c7d9ff;color:#1d4ed8;background:#f7faff" href="{{ url_for('demand_order.new', bug=d.display_no) }}" title="新建一条需求并关联此缺陷；缺陷仍保留在部门测试">{% if d.test_demand %}转修复需求{% else %}转需求{% endif %}</a>
               {% endif %}
             </td>
           </tr>
-          <tr class="bug-detail" id="bd-{{ d.id }}" hidden><td colspan="9">
-            <dl class="bug-detail-grid">
-              <div><dt>复现步骤</dt><dd>{{ d.reproduce_steps or '—' }}</dd></div>
-              <div><dt>实际结果</dt><dd>{{ d.actual_result or '—' }}</dd></div>
-              <div><dt>预期结果</dt><dd>{{ d.expected_result or '—' }}</dd></div>
-              <div><dt>处理人</dt><dd>{{ d.assignee or '未指定' }}</dd></div>
-              <div><dt>发现版本</dt><dd>{{ d.found_version or '—' }}</dd></div>
-              <div><dt>所属迭代</dt><dd>{{ d.round_name or d.round_version or '—' }}</dd></div>
-              <div><dt>解决说明</dt><dd>{{ d.resolution or '—' }}</dd></div>
-              <div><dt>关联需求</dt><dd>{{ d.req_code or '—' }} {{ d.req_title or '' }}</dd></div>
-              <div><dt>关联用例</dt><dd>{{ d.case_code or '—' }} {{ d.case_title or '' }}</dd></div>
-              <div><dt>禅道</dt><dd>{% if zurl %}<a href="{{ zurl }}" target="_blank" rel="noopener">{{ zurl }}</a>{% else %}—{% endif %}</dd></div>
-              <div><dt>重开次数</dt><dd>{{ d.reopen_count or 0 }}</dd></div>
-              <div><dt>最后更新</dt><dd>{{ (d.updated_at or '—')[:16] }}</dd></div>
-            </dl>
-          </td></tr>
         {% else %}
           <tr><td colspan="9"><div class="qt-empty">没有符合条件的缺陷。{% if campaign or keyword or status %}可清除筛选后查看全部。{% endif %}</div></td></tr>
         {% endfor %}
@@ -197,13 +170,35 @@
 </div>
 <script>
 document.querySelectorAll('.bug-more').forEach(function (btn) {
+  var busy = false;
   btn.addEventListener('click', function (e) {
     e.stopPropagation();
-    var row = document.getElementById(btn.getAttribute('data-target'));
-    var open = row.hasAttribute('hidden');
-    if (open) { row.removeAttribute('hidden'); } else { row.setAttribute('hidden', ''); }
-    btn.textContent = open ? '收起' : '详情';
-    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    var id = btn.getAttribute('data-target');
+    var row = document.getElementById(id);
+    if (row) {
+      var open = row.hasAttribute('hidden');
+      if (open) { row.removeAttribute('hidden'); } else { row.setAttribute('hidden', ''); }
+      btn.textContent = open ? '收起' : '详情';
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      return;
+    }
+    if (busy) { return; }
+    busy = true;
+    btn.textContent = '加载中…';
+    fetch(btn.getAttribute('data-url'), {credentials: 'same-origin'})
+      .then(function (r) { if (!r.ok) { throw new Error('HTTP ' + r.status); } return r.json(); })
+      .then(function (d) {
+        if (!d.ok || !d.html) { throw new Error(d.msg || '详情加载失败'); }
+        var tr = btn.closest('tr');
+        tr.insertAdjacentHTML('afterend', d.html);
+        btn.textContent = '收起';
+        btn.setAttribute('aria-expanded', 'true');
+      })
+      .catch(function (err) {
+        btn.textContent = '详情';
+        alert('详情加载失败：' + err.message + '，请刷新后重试');
+      })
+      .finally(function () { busy = false; });
   });
 });
 document.querySelectorAll('.bug-row[data-href]').forEach(function (tr) {

@@ -186,8 +186,8 @@
                 <div class="flash-messages">
                     {% for category, message in messages %}
                     <div class="flash-message flash-{{ category }}">
+                        <span class="flash-text">{{ message }}</span>
                         <span class="flash-close" onclick="this.parentElement.style.display='none'">×</span>
-                        {{ message }}
                     </div>
                     {% endfor %}
                 </div>
@@ -611,15 +611,64 @@
     </script>
     {% block scripts %}{% endblock %}
     <script>
-    // 全局：所有 flash 提示条幅 1 秒后自动淡出消失（任何模板渲染的 flash 都生效，可手动点 × 提前关闭）
+    // 全局：flash 提示条幅默认停留 8 秒（错误/警告 12 秒），鼠标悬停或键盘聚焦时暂停计时。
+    // 任何模板渲染的 flash 都生效，可手动点 × 提前关闭；剩余时间在鼠标移开后继续，不重置。
     (function(){
+        var arm = function(m){
+            var base = (m.classList.contains('flash-error') || m.classList.contains('flash-warning')) ? 12000 : 8000;
+            var remain = base, startedAt = 0, timer = null, closed = false;
+            function hide(){
+                if (closed) { return; }
+                closed = true;
+                m.style.transition = 'opacity .45s ease';
+                m.style.opacity = '0';
+                setTimeout(function(){ m.style.display = 'none'; }, 450);
+            }
+            function start(){
+                if (closed || timer) { return; }
+                m.classList.remove('flash-paused');
+                var hint = m.querySelector('.flash-hover-hint');
+                if (hint) { hint.textContent = '悬停暂停'; }
+                startedAt = Date.now();
+                timer = setTimeout(hide, Math.max(remain, 0));
+            }
+            function pause(){
+                if (closed) { return; }
+                if (timer) {
+                    clearTimeout(timer); timer = null;
+                    remain = Math.max(remain - (Date.now() - startedAt), 0);
+                }
+                m.classList.add('flash-paused');
+                var hint = m.querySelector('.flash-hover-hint');
+                if (hint) { hint.textContent = '已暂停，移开继续'; }
+            }
+            m.addEventListener('mouseenter', pause);
+            m.addEventListener('pointerenter', pause);
+            m.addEventListener('mouseleave', start);
+            m.addEventListener('pointerleave', start);
+            m.addEventListener('focusin', pause);
+            m.addEventListener('focusout', start);
+            var close = m.querySelector('.flash-close');
+            if (close) {
+                close.addEventListener('click', function(){
+                    closed = true;
+                    if (timer) { clearTimeout(timer); timer = null; }
+                    m.style.display = 'none';
+                });
+            }
+            start();
+        };
         var autoHide = function(){
+            document.querySelectorAll('.flash-message').forEach(arm);
+            // 悬停时鼠标在条幅上、但页面切换后 DOM 重建，hover 状态会丢；给条幅一个可读的停留提示。
             document.querySelectorAll('.flash-message').forEach(function(m){
-                setTimeout(function(){
-                    m.style.transition = 'opacity .5s ease';
-                    m.style.opacity = '0';
-                    setTimeout(function(){ m.style.display = 'none'; }, 500);
-                }, 1000);
+                if (!m.querySelector('.flash-hover-hint')) {
+                    var hint = document.createElement('span');
+                    hint.className = 'flash-hover-hint';
+                    hint.textContent = '悬停暂停';
+                    var closeBtn = m.querySelector('.flash-close');
+                    if (closeBtn) { m.insertBefore(hint, closeBtn); } else { m.appendChild(hint); }
+                }
             });
         };
         if (document.readyState === 'loading') {

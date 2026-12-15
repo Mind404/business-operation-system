@@ -926,7 +926,8 @@ def task_new():
         external_link_value=effective.get('external_link') or '',
         file_note_value=effective.get('file_note') or '',
         transfer_reqs=transfer_reqs, new_req_ids=[], new_feature_codes=new_feature_codes,
-        defects=[], defect_total=0, transfer_pick_defects=[], fix_ids=[], regression_selected_ids=[],
+        defects=[], defect_total=0, defect_open_total=0, transfer_pick_defects=[], fix_ids=[], regression_selected_ids=[],
+        selected_defect_rows=[],
         dev_confirm={}, dev_directions=[], dev_ready=False))
 
 
