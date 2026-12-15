@@ -1,3 +1,12 @@
+## v17.9.15.6 WBS 版本展开 500 修复与结构自愈（2026-12-15）
+
+- **P0 修复：版本详情「展开到 WBS」不再 500**：`wbs_create_project_for_version` 写入 `wbs_projects.product_code`，但历史库和早期建库脚本没有这一列，SQLite 报 `table wbs_projects has no column named product_code`。新增 schema 迁移 24 补齐列，并在每次启动做幂等结构自愈，恢复库即使 `schema_version` 已到 24 也能自动补列。
+- **建库口径统一**：`schema.sql`、`db_migrations.init_wbs_tables`、迁移 24 三处都补上 `product_code / version_no / version_product / group_tag`；旧项目按 `version_product` 回填 `product_code`。
+- **不丢数据、不改业务表结构之外的内容**：只做加列与回填，已有 WBS 项目、任务、需求、版本数据保持原样。
+- **回归证据**：旧库（schema 23、缺列）升级后自动到 24；空库全新启动即带 `product_code`；两个环境均成功执行 `POST /version_plan/versions/1.1.0/expand-wbs`，返回 302，生成 1 个项目、3 条需求交付任务。
+- **压力测试**：同一版本 20 个并发展开请求全部 302，无 500；最终仍只有 1 个项目、3 条任务。核心页面 280 个并发 GET 全部 200，平均 0.186s，P95 0.476s，最大 0.588s。
+- **版本**：`APP_VERSION=17.9.15.6`；新增迁移 24。
+
 ## v17.9.15.5 负责人转派卡横向整行改版（2026-12-15）
 
 - **转派卡与页面卡片对齐**：去掉 `max-width:680px` 和卡内嵌套表单边框，方案负责人转派卡改为与「方案编制任务」「方案与验收标准」同宽。

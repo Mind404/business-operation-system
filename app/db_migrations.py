@@ -77,7 +77,8 @@ def init_wbs_tables():
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT, description TEXT, owner TEXT, participants TEXT,
         start_date TEXT, end_date TEXT, status TEXT DEFAULT '进行中',
-        version_no TEXT DEFAULT '', version_product TEXT DEFAULT '',
+        product_code TEXT DEFAULT '', version_no TEXT DEFAULT '', version_product TEXT DEFAULT '',
+        group_tag TEXT DEFAULT '',
         created_at TEXT, updated_at TEXT)''')
     db.execute('''CREATE TABLE IF NOT EXISTS wbs_tasks (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -188,6 +189,7 @@ MIGRATIONS = [
     (21, 'v17.8.28.5: 用户注册申请与平台管理员审批', None),
     (22, 'v17.8.29: 部门测试插件编号 quality_testing → dept_testing（库/附件/表登记/订阅/启停）', None),
     (23, 'v17.9.13: 邮件提醒（用户邮箱 + 配置/队列/去重表）', None),
+    (24, 'v17.9.15.6: WBS 项目补 product_code 等版本归属列（修复版本一键展开 500）', None),
 ]
 
 
@@ -506,6 +508,19 @@ def run_migrations():
                     pass
             from email_service import ensure_tables as _ensure_email_tables
             _ensure_email_tables(db)
+        elif ver == 24:
+            # v17.9.15.6：版本详情“展开到 WBS”会写 wbs_projects.product_code，
+            # 但历史库和早期建库脚本都没有这一列，导致 POST /expand-wbs 直接 500。
+            for col, ddl in (('product_code', "TEXT DEFAULT ''"),
+                             ('version_no', "TEXT DEFAULT ''"),
+                             ('version_product', "TEXT DEFAULT ''"),
+                             ('group_tag', "TEXT DEFAULT ''")):
+                try:
+                    db.execute(f'ALTER TABLE wbs_projects ADD COLUMN {col} {ddl}')
+                except sqlite3.OperationalError:
+                    pass
+            db.execute("UPDATE wbs_projects SET product_code=version_product "
+                       "WHERE COALESCE(product_code,'')='' AND COALESCE(version_product,'')<>''")
         elif ver == 21:
             # v17.8.28.5：公开注册只落申请，不直接写 users；平台管理员审批通过后才建账号。
             db.execute('''CREATE TABLE IF NOT EXISTS user_registrations (
@@ -596,6 +611,16 @@ def run_migrations():
         pass
     # 历史版本一键展开时只写了 version_product，没有写 product_code，
     # 导致按产品筛选/资料包回查时项目“看起来没产品”。按版本产品回填一次。
+    # v17.9.15.6 结构自愈：即使 schema_version 已到 24，恢复的旧库也可能缺列。
+    # 每次启动做一次幂等补齐，保证版本详情“展开到 WBS”不会因缺 product_code 直接 500。
+    for col, ddl in (('product_code', "TEXT DEFAULT ''"),
+                     ('version_no', "TEXT DEFAULT ''"),
+                     ('version_product', "TEXT DEFAULT ''"),
+                     ('group_tag', "TEXT DEFAULT ''")):
+        try:
+            db.execute(f'ALTER TABLE wbs_projects ADD COLUMN {col} {ddl}')
+        except sqlite3.OperationalError:
+            pass
     try:
         db.execute("UPDATE wbs_projects SET product_code=version_product "
                    "WHERE COALESCE(product_code,'')='' AND COALESCE(version_product,'')<>''")

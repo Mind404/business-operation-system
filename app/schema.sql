@@ -101,7 +101,8 @@ CREATE TABLE IF NOT EXISTS wbs_projects (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT, description TEXT, owner TEXT,
     start_date TEXT, end_date TEXT, status TEXT DEFAULT '进行中',
-    created_at TEXT, updated_at TEXT, participants TEXT, approver TEXT DEFAULT '', approval_status TEXT DEFAULT '已通过'
+    created_at TEXT, updated_at TEXT, participants TEXT, approver TEXT DEFAULT '', approval_status TEXT DEFAULT '已通过',
+    product_code TEXT DEFAULT '', version_no TEXT DEFAULT '', version_product TEXT DEFAULT '', group_tag TEXT DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS wbs_tasks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
