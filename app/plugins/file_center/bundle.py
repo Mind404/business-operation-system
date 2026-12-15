@@ -440,6 +440,13 @@ def _ensure_bundle(product, version, phase='review', actor='system', force=False
                '是' if ('关闭' in (d.get('status') or '') or '已验证' in (d.get('status') or '')) else '否']
               for d in report['defects']])
         _add_item(items, xpath, '缺陷闭环', '05_闭环清单/缺陷闭环.csv', 'ok', '')
+        wpath = os.path.join(out_dir, '05_闭环清单', 'WBS交付任务.csv')
+        _csv(wpath, ['WBS编号', '任务', '状态', '负责人', '参与人', '计划开始', '计划结束', '实际开始', '实际结束', '关闭判定'],
+             [[w.get('wbs_code') or ('WBS-%s' % w.get('id')), w.get('name') or '', w.get('status') or '',
+               w.get('owner') or '', w.get('participants') or '', w.get('plan_start') or '',
+               w.get('plan_end') or '', w.get('actual_start') or '', w.get('actual_end') or '',
+               w.get('closure') or ''] for w in report.get('wbs') or []])
+        _add_item(items, wpath, 'WBS交付任务', '05_闭环清单/WBS交付任务.csv', 'ok', '')
         _write_text(os.path.join(out_dir, '05_闭环清单', '完整性说明.txt'),
                     '\n'.join(report.get('missing') or ['资料完整。']))
         _add_item(items, os.path.join(out_dir, '05_闭环清单', '完整性说明.txt'),

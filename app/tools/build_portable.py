@@ -155,6 +155,26 @@ def remove_plugins(app_dir, plugin_ids):
 
 
 def readme(version, demo, excluded=()):
+    if version == '17.9.16.0':
+        return '\n'.join([
+            '业务高效运转系统 v%s' % version,
+            '=' * 56,
+            '',
+            '【启动】双击 启动系统.bat，浏览器访问 http://127.0.0.1:5000',
+            '【停止】双击 停止系统.bat',
+            '【默认账号】admin / admin123（首次登录后请改密）',
+            '',
+            '【本版变化 v%s】' % version,
+            '',
+            '1. 发布资料包新增 WBS 交付任务清单：05_闭环清单/WBS交付任务.csv，列出任务、负责人、计划/实际时间和关闭判定。',
+            '2. 资料中心 WBS 汇总增加任务状态，版本测试报告与资料包口径一致。',
+            '3. 保留 v17.9.15.9 的转测入口收敛、任务页减重、缺陷分页和验收审计双字段。',
+            '',
+            '【数据】%s' % ('含脱敏演示数据，可直接登录体验。' if demo else
+                              '首次启动自动创建空库，不携带任何演示账号或业务数据。'),
+            '【备份】定期复制 app 下的 business.db 与 data 目录。',
+            '',
+        ])
     if version == '17.9.15.9':
         return '\n'.join([
             '业务高效运转系统 v%s' % version,

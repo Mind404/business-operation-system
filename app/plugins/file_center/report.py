@@ -155,7 +155,7 @@ def _wbs_tasks(product, version):
         for t in rows:
             h = _wbs_closure(t, logs.get(t.get('id'), []))
             out.append({'id': t.get('id'), 'name': t.get('name') or '', 'wbs_code': t.get('wbs_code') or '',
-                        'owner': t.get('owner') or '缺失', 'participants': t.get('participants') or t.get('collaborators') or '缺失',
+                        'status': t.get('status') or '', 'owner': t.get('owner') or '缺失', 'participants': t.get('participants') or t.get('collaborators') or '缺失',
                         'plan_start': _date(t.get('plan_start')) or '缺失',
                         'plan_end': _date(t.get('plan_end')) or '缺失',
                         **h})
