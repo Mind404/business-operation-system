@@ -436,17 +436,74 @@
           {% endif %}
           {% if can_dev %}
           <div class="qt-field">
-            <label>研发确认人（至少 2 人，可多选）</label>
-            <div class="qt-approver-grid">
-              {% for u in dev_users %}
-              <label class="qt-approver">
-                <input type="checkbox" name="dev_approvers" value="{{ u.username }}" {{ 'checked' if u.username in (transfer_wf.approvers or []) }}>
-                <span><b>{{ u.display_name or u.username }}</b><small>{{ u.username }}{% if u.department %} · {{ u.department }}{% endif %}</small></span>
-              </label>
+            <label>研发确认人 <span class="qt-muted">至少 2 人；全部同意才确认，不是或签</span></label>
+            {% set chosen = transfer_wf.approvers or [] %}
+            {% set row_count = chosen|length if chosen|length > 2 else 2 %}
+            <div class="qt-approver-list" id="approverRows">
+              {% for i in range(row_count) %}
+              <div class="qt-approver-row">
+                <select class="qt-input" name="dev_approvers" data-searchable aria-label="研发确认人 {{ i + 1 }}">
+                  <option value="">请选择会签人</option>
+                  {% for u in dev_users %}
+                  <option value="{{ u.username }}" {{ 'selected' if i < chosen|length and u.username == chosen[i] }}>{{ u.display_name or u.username }}（{{ u.username }}）</option>
+                  {% endfor %}
+                </select>
+                <button class="qt-approver-btn" type="button" data-approver-add title="在下方增加一个会签人" aria-label="增加会签人">＋</button>
+                <button class="qt-approver-btn qt-approver-del" type="button" data-approver-del title="移除这一行" aria-label="移除会签人">×</button>
+              </div>
               {% endfor %}
             </div>
-            <div class="qt-small qt-muted">会签人由系统审批引擎逐人生成待办；全部同意才流转，任一人驳回则退回本单。上次同产品确认人会默认带出。</div>
+            <div class="qt-small qt-muted">点右侧「＋」继续增加会签人。会签人由系统审批引擎逐人生成待办，<b>全部同意后才进入待测试接收</b>；任一人驳回即退回本单。上次同产品确认人会默认带出。</div>
           </div>
+          <template id="approverRowTpl">
+            <div class="qt-approver-row">
+              <select class="qt-input" name="dev_approvers" data-searchable aria-label="研发确认人">
+                <option value="">请选择会签人</option>
+                {% for u in dev_users %}
+                <option value="{{ u.username }}">{{ u.display_name or u.username }}（{{ u.username }}）</option>
+                {% endfor %}
+              </select>
+              <button class="qt-approver-btn" type="button" data-approver-add title="在下方增加一个会签人" aria-label="增加会签人">＋</button>
+              <button class="qt-approver-btn qt-approver-del" type="button" data-approver-del title="移除这一行" aria-label="移除会签人">×</button>
+            </div>
+          </template>
+          <script>
+          (function () {
+            var rows = document.getElementById('approverRows');
+            if (!rows) return;
+            var tpl = document.getElementById('approverRowTpl');
+            function list() { return Array.prototype.slice.call(rows.querySelectorAll('.qt-approver-row')); }
+            function syncDel() {
+              var rs = list();
+              rs.forEach(function (r) {
+                var del = r.querySelector('[data-approver-del]');
+                if (del) del.style.visibility = rs.length > 2 ? 'visible' : 'hidden';
+              });
+            }
+            rows.addEventListener('click', function (e) {
+              var add = e.target.closest('[data-approver-add]');
+              var del = e.target.closest('[data-approver-del]');
+              if (add) {
+                var row = add.closest('.qt-approver-row');
+                var node = tpl.content.firstElementChild.cloneNode(true);
+                row.parentNode.insertBefore(node, row.nextSibling);
+                syncDel();
+                return;
+              }
+              if (del) {
+                var r = del.closest('.qt-approver-row');
+                if (list().length > 2) { r.parentNode.removeChild(r); syncDel(); }
+              }
+            });
+            var form = rows.closest('form');
+            if (form) form.addEventListener('submit', function () {
+              rows.querySelectorAll('select[name="dev_approvers"]').forEach(function (sel) {
+                sel.disabled = !sel.value;
+              });
+            });
+            syncDel();
+          })();
+          </script>
           <div class="qt-actions" style="margin-top:10px">
             <button class="qt-btn qt-btn-primary" type="submit" name="start_approval" value="1">提交研发会签</button>
             <span class="qt-small qt-muted">提交前请先保存好版本号、被测文件和范围；提交后转测单锁定。</span>
