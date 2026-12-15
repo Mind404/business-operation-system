@@ -42,7 +42,7 @@ def _request_cache():
 
 from plugin_system import create_plugin_table, get_db, get_plugin_db, log_operation
 import lock_service
-from demand_status import (ACTIVE_STATUSES, CLOSE_SOURCE_LABELS, CLOSE_SOURCE_LOOP, CLOSE_SOURCE_MANUAL, STATUS_LABELS,
+from demand_status import (ACTIVE_STATUSES, CLOSE_SOURCE_LABELS, CLOSE_SOURCE_MANUAL, STATUS_LABELS,
                            CLOSE_SOURCE_REVIEW, LEGACY_STATUS_MAP, NEXT_STEP, STAGE_BY_STATUS,
                            STAGE_CLOSED, STAGE_GROUPS, STATUS_CLOSED, STATUS_FLOW, STATUS_HOLD,
                            STATUS_NEW, STATUS_TEST_PLAN, WORKFLOW_VIEWS, WORKFLOW_VIEW_KEYS,
@@ -999,7 +999,7 @@ def _product_owner_aliases(product_code):
 def _can_accept_order(row):
     """产品验收（决定是否接受风险）：产品负责人 / 需求确认人 / 管理员。
 
-    需求提出人只能做「发布后确认关闭」，不能替产品负责人接受风险。
+    需求提出人不能替产品负责人接受风险；关闭由版本发布评审自动完成。
     """
     if not row or row['status'] != '待验收确认':
         return False
@@ -1010,14 +1010,6 @@ def _can_accept_order(row):
         return True
     return any(_same_user(me, x) for x in _product_owner_aliases(row['product_code']))
 
-
-def _can_close_order(row):
-    """需求关闭确认：需求提出人 / 需求确认人 / 牵头人 / 管理员。"""
-    if not row or row['status'] != '验收通过':
-        return False
-    me = _me()
-    return (_is_admin() or _same_user(me, row['proposer']) or
-            _same_user(me, row['confirmer']) or _same_user(me, row['owner']))
 
 
 def _todo_action_for(row):
@@ -1050,9 +1042,6 @@ def _todo_action_for(row):
         action = '编写并锁定测试方案' if _can_test_design_edit(row) and (not admin or assigned) else ''
     elif status == '待验收确认':
         action = '产品验收（决定是否接受风险）' if _can_accept_order(row) and (not admin or assigned) else ''
-    elif status == '验收通过':
-        if (row['release_notice_at'] or '').strip() or not (row['version_no'] or '').strip():
-            action = '确认关闭需求' if _can_close_order(row) and (not admin or assigned) else ''
     if cache is not None:
         cache[cache_key] = action
     return action
@@ -1101,8 +1090,6 @@ def _todo_sql_condition():
             "(status='待测试方案' AND (%s OR %s))" % (
                 person_in('test_plan_owner'), participants_in('test_plan_participants')),
             "(status='待验收确认' AND %s)" % person_in('confirmer', 'owner'),
-            "(status='验收通过' AND (COALESCE(release_notice_at,'')<>'' OR COALESCE(version_no,'')='') AND %s)"
-            % person_in('proposer', 'confirmer', 'owner'),
         ]
     else:
         # 普通用户待评审：确认人（或回退的负责人）必须是本人，且提出人不能自审。
@@ -1114,8 +1101,6 @@ def _todo_sql_condition():
             "(status='待测试方案' AND (%s OR %s))" % (
                 person_in('test_plan_owner'), participants_in('test_plan_participants')),
             "(status='待验收确认' AND %s)" % person_in('confirmer', 'owner'),
-            "(status='验收通过' AND (COALESCE(release_notice_at,'')<>'' OR COALESCE(version_no,'')='') AND %s)"
-            % person_in('proposer', 'confirmer', 'owner'),
         ]
     return '(' + ' OR '.join(conds) + ')', args
 
@@ -3630,9 +3615,8 @@ def detail(order_id):
     }.get(row['status'], 'overview')
     tab = (request.args.get('tab') or default_tab).strip()
     me = _me()
-    # 产品验收与需求关闭确认分开：产品负责人验收风险，需求提出人确认关闭。
+    # 产品验收与关单分开：产品负责人验收风险，版本发布评审通过后系统自动关闭。
     can_accept = _can_accept_order(row)
-    can_close = _can_close_order(row)
     if tab in ('dev', 'build', 'delivery'):
         tab = 'confirm'
     if tab not in ('overview', 'scheme', 'test_design', 'confirm', 'records'):
@@ -3721,8 +3705,8 @@ def detail(order_id):
                            approver_users=[u for u in _users() if not _same_user(u['username'], _me())],
                            products=_product_options(),
                            close_source_labels=CLOSE_SOURCE_LABELS,
-                           loop=loop, can_loop=can_accept or can_close,
-                           can_accept=can_accept, can_close=can_close,
+                           loop=loop, can_loop=_can_loop_confirm(row),
+                           can_accept=can_accept,
                            urge_logs=[t for t in timeline if t['action'] == '催办'],
                            back_url=back_ctx['back_url'], back_label=back_ctx['back_label'],
                            back_breadcrumb=back_ctx['back_breadcrumb'],
@@ -4867,44 +4851,11 @@ def urge(order_id):
 
 @blueprint.route('/<int:order_id>/close_loop', methods=['POST'])
 def close_loop(order_id):
-    """版本发布后的需求关闭确认：只关工单，不再代替产品验收。"""
-    _ensure_tables()
+    """旧版人工确认关闭入口：保留软着陆，不再写库，统一提示已改为自动关闭。"""
     row = _get(order_id)
-    if not _can_view(row):
-        abort(403)
-    if row['status'] in (STATUS_CLOSED, '已发布'):
-        flash('这张需求已经闭环，不需要重复确认', 'warning')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
-    if row['status'] != '验收通过':
-        flash('只有「已验收、待关闭」的工单才能确认关闭（当前：%s）' % row['status'], 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
-    if not _can_close_order(row):
-        flash('只有需求提出人、需求确认人、牵头人或管理员可以确认关闭工单', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
-    note = _form('close_note')
-    if not note:
-        flash('关闭确认意见必须填写：说明验收结论和关闭依据', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
-    loop = _loop_info(row)
-    v = loop['version']
-    if v['included'] and not v['released']:
-        flash('所属版本 %s 还没发布，不能关闭需求；发布后系统会提醒需求提出人确认关闭' % v['version_no'], 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
-    db = get_db()
-    db.execute(
-        'UPDATE %s SET status=?, close_reason=?, close_source=?, complete_date=?, updated_at=? WHERE id=?'
-        % _t(L_ORDERS),
-        (STATUS_CLOSED, note, CLOSE_SOURCE_LOOP, _now(), _now(), order_id))
-    db.commit()
-    _tl(order_id, '版本发布后确认关闭需求',
-        '%s｜版本：%s' % (note, v['summary'] or '未纳入版本'))
-    log_operation('demand_order', 'close_loop',
-                  '工单 %s 发布后确认关闭' % (row['no'] or order_id), operator=_my_name())
-    _wf('demand_order.acceptance.passed', business_key=row['no'] or 'D%d' % order_id,
-        title=row['title'], record_id=order_id,
-        context={'no': row['no'], 'result': 'close', 'version_no': row['version_no'],
-                 'close_by': _my_name()})
-    flash('需求工单已关闭；关闭依据和验收记录已留痕', 'success')
+    if not row:
+        abort(404)
+    flash('人工确认关闭已取消：需求在关联版本发布评审通过后自动关闭，不需要提出人再确认', 'warning')
     return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
 
 
@@ -4917,7 +4868,7 @@ def accept(order_id):
         flash('只有「待验收确认」的工单能做产品验收（当前：%s）' % row['status'], 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
     if not _can_accept_order(row):
-        flash('只有产品负责人、需求确认人或管理员可以做产品验收；需求提出人负责发布后确认关闭', 'error')
+        flash('只有产品负责人、需求确认人或管理员可以做产品验收；关单由版本发布自动完成', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
     result = _form('result')
     note = _form('accept_note') or _form('close_note')
@@ -4936,13 +4887,10 @@ def accept(order_id):
     released = bool(loop['version']['included'] and loop['version']['released'])
     db = get_db()
     target = '验收通过' if result == 'pass' else '交付中'
-    release_at = _now() if (result == 'pass' and released) else ''
     db.execute('UPDATE %s SET status=?, accept_result=?, accept_note=?, accept_by=?, accept_at=?, '
-               'release_notice_at=CASE WHEN ?<>"" THEN ? ELSE release_notice_at END, '
-               'release_notice_by=CASE WHEN ?<>"" THEN ? ELSE release_notice_by END, '
                'updated_at=? WHERE id=?' % _t(L_ORDERS),
                (target, '达成' if result == 'pass' else '未达成', note, _my_name(), _now(),
-                release_at, release_at, release_at, _my_name(), _now(), order_id))
+                _now(), order_id))
     if result != 'pass':
         db.execute('UPDATE %s SET superseded=1 WHERE order_id=?' % _t(L_TRANSFERS), (order_id,))
     db.commit()
@@ -4955,7 +4903,7 @@ def accept(order_id):
     if result == 'pass':
         _tl(order_id, '产品验收通过（接受风险）' if loop['quality']['result'] == '有条件通过' else '产品验收通过',
             '%s｜版本：%s%s' % (note, loop['version']['summary'] or '未纳入版本',
-                              '｜版本已发布，待提出人确认关闭' if released else '｜等待版本发布'))
+                              '｜版本已发布，系统自动关闭' if released else '｜等待版本发布后自动关闭'))
     else:
         _tl(order_id, '验收未通过，退回开发', note)
     log_operation('demand_order', 'accept',
@@ -4965,7 +4913,7 @@ def accept(order_id):
         record_id=order_id, context={'no': row['no'], 'result': 'pass' if result == 'pass' else 'rework',
                                      'version_no': row['version_no'], 'accept_by': _my_name()})
     if result == 'pass':
-        flash('产品验收已通过，验收记录已留痕；版本发布后由需求提出人确认关闭需求工单', 'success')
+        flash('产品验收已通过，验收记录已留痕；%s' % ('版本已发布，需求已自动关闭' if released else '版本发布评审通过后系统会自动关闭需求工单'), 'success')
     else:
         touched = _reopen_after_rework(row, note)
         flash('已标记不接受风险并退回：版本退回开发中，作废 %d 个旧批次，重开 %d 个 WBS 任务；'

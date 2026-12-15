@@ -4075,6 +4075,14 @@ if __name__ == '__main__':
     # 插件建表 + 增量迁移（必须在 init_db() 之后：全新库先有 users 表与种子，再执行 v6 角色升级等迁移）
     with app.app_context():
         plugin_system.init_plugin_tables()
+        # v17.9.16.7：历史已发布版本中仍停在“验收通过/已发布”的需求，启动时自动转已关闭。
+        try:
+            from plugins.version_plan.routes import auto_close_all_released_demands
+            _auto_closed = auto_close_all_released_demands()
+            if _auto_closed:
+                print('[自动闭环] 历史已发布版本自动关闭需求 %d 条' % _auto_closed, flush=True)
+        except Exception as _e:
+            print('[自动闭环] 历史需求同步失败（不影响启动）: %s' % _e, flush=True)
         # v13.0.0.1 启动自愈：外部插件库缺失/空库→从 data/_seed 恢复，并主动建表
         # （原实现要等用户首次打开插件页才建表，一旦库缺失，管理页会满屏"尚未建表"告警）
         try:

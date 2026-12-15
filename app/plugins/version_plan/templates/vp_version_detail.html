@@ -283,7 +283,7 @@ document.addEventListener('DOMContentLoaded',function(){
   <form method="post" action="{{ url_for('version_plan.version_release_submit', no=v['version_no'], product=v['product_code']) }}">
     <div class="vp-note" style="border-color:#bfdbfe;background:#f8fbff;color:#1e3a8a;margin-bottom:12px">
       <b>测试侧提交，产品负责人审批</b>
-      <span style="margin-left:8px">审批人：{{ product_owner_name or '未指定产品负责人' }}。提交后由产品负责人逐项勾选需求与缺陷是否关闭，系统据此判定完整发布或有条件发布。</span>
+      <span style="margin-left:8px">审批人：{{ product_owner_name or '未指定产品负责人' }}。提交后由产品负责人按需求验收状态和缺陷关闭状态确认，系统据此判定完整发布或有条件发布。</span>
     </div>
     <div style="border:1px solid #dbe4ef;background:#fff;border-radius:8px;padding:10px 12px;margin-bottom:12px">
       <div style="font-weight:700;color:#1e3a5f;margin-bottom:6px">提交前检查（缺项可在本卡直接补）</div>
@@ -314,7 +314,7 @@ document.addEventListener('DOMContentLoaded',function(){
     {% if can_review_release %}
     <div class="vp-note" style="border-color:#fde68a;background:#fffbeb;color:#92400e;margin-bottom:10px">
       <b>发布只看真实状态，不在这里替需求验收/关闭</b>
-      <span style="margin-left:8px">需求是否验收通过取需求工单状态，缺陷是否关闭取部门测试状态。未验收的需求留在原状态，版本按「有条件发布」；发布后由需求提出人确认关闭，版本页不再提供“勾选即关闭”。</span>
+      <span style="margin-left:8px">需求是否验收通过取需求工单状态，缺陷是否关闭取部门测试状态。未验收的需求保留在需求工单，版本按「有条件发布」；已验收需求在评审通过时自动关闭，不再由提出人二次确认，版本页也不提供“勾选即关闭”。</span>
     </div>
     <form method="post" action="{{ url_for('version_plan.version_release_review', no=v['version_no'], product=v['product_code']) }}">
       <div class="vp-card-hd" style="margin:6px 0 4px"><h3 style="margin:0;font-size:14px">版本关联需求 · {{ release_demands|length }} 条</h3></div>
@@ -362,7 +362,7 @@ document.addEventListener('DOMContentLoaded',function(){
         <div class="vp-muted" style="font-size:12px;margin-top:5px">块内「系统自动生成·闭环摘要」会随勾选自动更新；产品负责人可在块外补充发布范围、客户影响和风险说明。</div>
       </div>
       <div class="vp-field" style="margin-top:10px"><label class="vp-label">产品负责人确认意见 *</label>
-        <textarea class="vp-textarea" name="note" style="min-height:70px" required placeholder="如：3 条需求已关闭，1 条缺陷转下版，按有条件发布"></textarea>
+        <textarea class="vp-textarea" name="note" style="min-height:70px" required placeholder="如：3 条需求已验收并自动关闭，1 条缺陷转下版，按有条件发布"></textarea>
       </div>
       <div class="vp-actions" style="gap:10px">
         <button class="vp-btn vp-btn-green" type="submit" name="result" value="pass">确认发布（按真实验收/关闭状态判定）</button>
@@ -376,17 +376,16 @@ document.addEventListener('DOMContentLoaded',function(){
 </div>
 {% endif %}
 
-{% if v['status'] in ('已发布', '已归档') and (v['release_type'] == '有条件发布' or close_pending_demands) %}
+{% if v['status'] in ('已发布', '已归档') and v['release_type'] == '有条件发布' %}
 <div class="vp-card" id="release-leftover" style="border-color:#fde68a;background:#fffdf5">
   <div class="vp-card-hd">
     <h3 style="margin:0">📌 发布后待办</h3>
-    <span class="vp-muted">发布不等于验收，也不等于需求关闭；这里只做导航和缺陷收口</span>
+    <span class="vp-muted">发布不等于验收；已验收需求由发布评审自动关闭，这里只导航待验收需求和遗留缺陷</span>
   </div>
   <div class="vp-note" style="border-color:#fde68a;background:#fffbeb;color:#92400e;margin-bottom:12px">
     {% if leftover_demands %}需求 {{ leftover_demands|length }} 条待产品验收；{% endif %}
-    {% if close_pending_demands %}需求 {{ close_pending_demands|length }} 条待提出人确认关闭；{% endif %}
     {% if leftover_defects %}缺陷 {{ leftover_defects|length }} 条待关闭。{% endif %}
-    需求关闭请到需求工单完成，版本页不再提供“关闭需求”按钮。
+    满足关系：本版共 {{ release_demands|length }} 条需求，已验收 {{ release_demands|length - release_open_demands|length }} 条（已自动关闭）；未验收 {{ release_open_demands|length }} 条（不计为已满足，验收后才自动关闭）。
   </div>
   {% if leftover_demands %}
   <div class="vp-card-hd" style="margin:4px 0"><h3 style="margin:0;font-size:14px">待产品验收 · {{ leftover_demands|length }} 条</h3></div>
@@ -395,16 +394,6 @@ document.addEventListener('DOMContentLoaded',function(){
     <tbody>{% for d in leftover_demands %}
       <tr><td><b>{{ d.no }}</b></td><td>{{ d.title }}</td><td><span class="vp-tag t-wait">{{ d.status }}</span></td>
         <td><a class="vp-btn" href="{{ url_for('demand_order.detail', order_id=d.id, tab='confirm') }}">去产品验收 →</a></td></tr>
-    {% endfor %}</tbody>
-  </table></div>
-  {% endif %}
-  {% if close_pending_demands %}
-  <div class="vp-card-hd" style="margin:14px 0 4px"><h3 style="margin:0;font-size:14px">待提出人确认关闭 · {{ close_pending_demands|length }} 条</h3></div>
-  <div class="vp-table-wrap"><table class="vp-table">
-    <thead><tr><th style="width:120px">需求编号</th><th>标题</th><th style="width:150px">通知时间</th><th style="width:150px">操作</th></tr></thead>
-    <tbody>{% for d in close_pending_demands %}
-      <tr><td><b>{{ d.no }}</b></td><td>{{ d.title }}</td><td>{{ d.release_notice_at or '—' }}</td>
-        <td><a class="vp-btn" href="{{ url_for('demand_order.detail', order_id=d.id, tab='confirm') }}">去确认关闭 →</a></td></tr>
     {% endfor %}</tbody>
   </table></div>
   {% endif %}
@@ -420,8 +409,8 @@ document.addEventListener('DOMContentLoaded',function(){
     {% endfor %}</tbody>
   </table></div>
   {% endif %}
-  {% if not leftover_demands and not close_pending_demands and not leftover_defects %}
-    <p class="vp-muted" style="margin:0">当前没有发布后待办。需求关闭确认完成后，版本才是业务意义上的完整收口。</p>
+  {% if not leftover_demands and not leftover_defects %}
+    <p class="vp-muted" style="margin:0">当前没有发布后待办。已验收需求自动关闭；未验收需求完成产品验收后，版本才是业务意义上的完整收口。</p>
   {% endif %}
 </div>
 {% endif %}

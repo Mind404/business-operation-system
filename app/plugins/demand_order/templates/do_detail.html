@@ -53,9 +53,7 @@
         {% else %}<span class="do-btn ghost" style="cursor:default" title="{{ review_blocked_reason or '等待当前需求确认人评审' }}">待 {{ reviewer_label }} 评审</span>{% endif %}
       {% endif %}
       <a class="do-btn defect" href="{{ url_for('dept_testing.defect_new', ref=row['id'], origin='demand') }}" title="发现这条需求相关的问题？直接登记到部门测试缺陷库">报缺陷</a>
-      {% if row['status'] != STATUS_CLOSED and can_close %}
-      <button class="do-btn danger" type="button" onclick="openCloseBox()">关闭工单</button>
-      {% elif row['status'] != STATUS_CLOSED and row['version_no'] %}
+      {% if row['status'] != STATUS_CLOSED and row['version_no'] %}
       <span class="do-pill" style="background:#eef4ff;color:#1d4ed8;border-color:#c7d9ff">已纳入版本</span>
       {% endif %}
       {% if is_platform_admin %}
@@ -69,16 +67,16 @@
   {% if row['status'] == '待验收确认' %}
   <div class="do-attention" style="border-color:#f5c76b;background:#fff9ec">
     <div>
-      <b>下一步：需求闭环确认</b>
-      <p>开发与测试已完成，请对照验收标准逐条确认；确认后进入版本发布门禁，版本发布时自动闭环。</p>
-      <a class="do-btn primary" style="margin-top:8px;display:inline-flex" href="?tab=confirm{% if request.args.get('return_to') %}&return_to={{ request.args.get('return_to')|urlencode }}{% endif %}">去需求闭环确认 →</a>
+      <b>下一步：产品验收</b>
+      <p>开发与测试已完成，请产品负责人对照验收标准确认是否接受风险；通过后进入版本发布，发布评审通过后系统自动关闭工单。</p>
+      <a class="do-btn primary" style="margin-top:8px;display:inline-flex" href="?tab=confirm{% if request.args.get('return_to') %}&return_to={{ request.args.get('return_to')|urlencode }}{% endif %}">去产品验收 →</a>
     </div>
   </div>
   {% elif row['status'] == '验收通过' %}
   <div class="do-attention" style="border-color:#86efac;background:#f0fdf4">
     <div>
-      <b>下一步：等待版本发布</b>
-      <p>需求人已确认达成，所属版本尚未发布；版本发布评审通过后，这条需求会自动转为「已发布」，不需要再点一次闭环。</p>
+      <b>下一步：等待版本发布自动关闭</b>
+      <p>产品负责人已验收达成，所属版本尚未发布；发布评审通过后系统会自动关闭此需求，不需要提出人再确认。</p>
       <a class="do-btn" style="margin-top:8px;display:inline-flex" href="{{ url_for('version_plan.version_detail', no=row['version_no'], product=row['version_product']) if row['version_product'] else url_for('version_plan.versions') }}">去版本规划 →</a>
     </div>
   </div>
@@ -98,16 +96,6 @@
       <b>缺少产品，无法进入任何版本候选</b>
       <p>需求工单允许先登记，但方案锁定和排版本前必须补齐产品。请在「基本信息」里选择产品档案中的产品。</p>
     </div>
-  </div>
-  {% endif %}
-
-  {% if can_close %}
-  <div id="closeBox" class="do-card" style="display:none;border-color:#fecaca">
-    <form method="post" action="{{ url_for('demand_order.close', order_id=row['id']) }}" style="display:flex;gap:8px;align-items:center">
-      <input class="do-input" name="close_reason" placeholder="填写关闭原因（必填）" required>
-      <button class="do-btn danger" type="submit">确认关闭</button>
-      <button class="do-btn" type="button" onclick="document.getElementById('closeBox').style.display='none'">取消</button>
-    </form>
   </div>
   {% endif %}
 
@@ -903,8 +891,8 @@
     <div class="do-card loop-action-card">
       <div class="loop-action-head">
         <div>
-          <h2 style="margin:0">产品验收与关闭确认</h2>
-          <p class="do-muted" style="margin:4px 0 0">产品负责人先决定是否接受风险；版本发布后，再由需求提出人确认是否关闭工单。两件事分开留痕。</p>
+          <h2 style="margin:0">产品验收与自动关闭</h2>
+          <p class="do-muted" style="margin:4px 0 0">产品负责人决定是否接受风险；版本发布评审通过后系统自动关闭已满足需求，不再需要提出人二次确认。</p>
         </div>
         <span class="loop-badge {{ loop['tone'] }}">{{ loop['badge'] }}</span>
       </div>
@@ -912,7 +900,7 @@
       <div class="loop-callout ok" style="margin-top:12px"><b>已闭环</b><span>{{ STATUS_LABELS.get(row['status'], row['status']) }}{% if row['accept_by'] %} · 验收 {{ row['accept_by'] }} {{ row['accept_at'] }}{% endif %}{% if row['close_reason'] %} · 关闭依据：{{ row['close_reason'] }}{% endif %}</span></div>
       {% elif row['status'] == '待验收确认' %}
         {% if not can_accept %}
-        <div class="loop-callout"><b>等待产品负责人验收</b><span>测试结论为「{{ lq['conclusion'] or lq['result'] or '待定' }}」。只有产品负责人、需求确认人或管理员可以决定是否接受风险；需求提出人负责发布后确认关闭。</span></div>
+        <div class="loop-callout"><b>等待产品负责人验收</b><span>测试结论为「{{ lq['conclusion'] or lq['result'] or '待定' }}」。只有产品负责人、需求确认人或管理员可以决定是否接受风险；关单由版本发布自动完成。</span></div>
         {% else %}
         {% if lq['conditional'] %}
         <div class="loop-callout warn" style="margin-top:12px"><b>有条件通过，需要明确接受风险</b><span>测试存在失败用例，但批次结论为「有条件通过」。接受风险请写清接受哪些风险、上线后如何兜底；不接受请退回重做。</span></div>
@@ -924,27 +912,16 @@
           <label class="do-label">产品验收意见 *（对照验收标准逐条说明是否达成、接受/不接受什么风险）</label>
           <textarea class="do-textarea" name="accept_note" required placeholder="如：3 条验收标准已达成；已知问题 1 项为低概率唤醒延迟，接受该风险，上线后按灰度策略兜底"></textarea>
           <div class="do-actions">
-            <button class="do-btn primary" type="submit" name="result" value="pass" onclick="return confirm('确认接受当前测试结论和风险，完成产品验收？验收后还要等版本发布，再由需求提出人关闭工单。')">接受风险并验收</button>
+            <button class="do-btn primary" type="submit" name="result" value="pass" onclick="return confirm('确认接受当前测试结论和风险，完成产品验收？验收后还要等版本发布评审，通过后系统自动关闭工单。')">接受风险并验收</button>
             <button class="do-btn danger" type="submit" name="result" value="rework" onclick="return confirm('确认不接受风险并退回 WBS 重做？旧测试批次会作废，WBS 任务会重开。')">不接受风险，退回重做</button>
           </div>
-          <p class="do-muted" style="margin:8px 0 0">验收通过只代表产品接受风险，不等于版本已发布，也不等于需求工单已关闭。</p>
+          <p class="do-muted" style="margin:8px 0 0">验收通过只代表产品接受风险；版本发布评审通过后系统自动关闭，不需要提出人二次确认。</p>
         </form>
         {% endif %}
       {% elif row['status'] == '验收通过' %}
+        <div class="loop-callout ok" style="margin-top:12px"><b>已验收，等待自动关闭</b><span>{% if lv['included'] and not lv['released'] %}所属版本 {{ lv['version_no'] }} 还未发布；发布评审通过后系统会自动关闭，不需要人工确认。{% elif lv['released'] %}版本 {{ lv['version_no'] }} 已发布，系统正在自动关闭；若页面仍显示此状态，刷新后会变为「已关闭」。{% else %}本条需求没有关联正式版本，不能自动关闭；请到版本规划纳入版本后走发布评审。{% endif %}</span></div>
         {% if lv['included'] and not lv['released'] %}
-        <div class="loop-callout" style="margin-top:12px"><b>等待版本发布</b><span>产品验收已通过。所属版本 {{ lv['version_no'] }} 还未发布，版本发布后系统会提醒需求提出人确认关闭；不能提前关闭工单。</span></div>
         <div class="do-actions"><a class="do-btn" href="{{ url_for('version_plan.version_detail', no=lv['version_no'], product=lv['product_code']) }}">去版本详情查看发布评审</a></div>
-        {% elif can_close and loop['close_ready'] %}
-        <div class="loop-callout ok" style="margin-top:12px"><b>版本已发布</b><span>{% if row['release_notice_at'] %}系统已于 {{ row['release_notice_at'] }} 提醒需求提出人确认关闭。{% else %}请需求提出人确认本次发布是否满足需求，确认后关闭工单。{% endif %}</span></div>
-        <form method="post" action="{{ url_for('demand_order.close_loop', order_id=row['id']) }}" style="margin-top:12px">
-          <label class="do-label">关闭确认意见 *（说明发布结果是否满足需求、是否同意关闭）</label>
-          <textarea class="do-textarea" name="close_note" required placeholder="如：版本 4.1.0 已发布，验收标准全部达成，同意关闭需求工单"></textarea>
-          <div class="do-actions"><button class="do-btn primary" type="submit">确认关闭需求工单</button></div>
-        </form>
-        {% elif not can_close %}
-        <div class="loop-callout"><b>等待需求提出人确认关闭</b><span>产品验收已通过{% if lv['released'] %}，版本也已发布{% endif %}。关闭确认只归需求提出人、需求确认人、牵头人或管理员。</span></div>
-        {% else %}
-        <div class="loop-callout warn" style="margin-top:12px"><b>还不能关闭</b><span>{{ loop['blocker_text'] or '版本或测试记录还未闭环' }}。</span></div>
         {% endif %}
       {% else %}
       <div class="loop-callout" style="margin-top:12px"><b>未到验收阶段</b><span>当前状态「{{ STATUS_LABELS.get(row['status'], row['status']) }}」。先在 WBS 推进交付，部门测试完成并回填本需求结论后，才会进入「待验收确认」。</span></div>
