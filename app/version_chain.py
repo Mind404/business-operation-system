@@ -339,6 +339,14 @@ def version_snapshot(version_no, product_code=''):
         case_total = sum(int(b.get('total') or 0) for b in batches)
         case_executed = sum(int(b.get('passed') or 0) + int(b.get('failed') or 0)
                             + int(b.get('blocked') or 0) for b in batches)
+    confirm_status = test_transfer_status(batches[0] if batches else None)
+    latest_status = (batches[0].get('status') or '') if batches else ''
+    test_complete = bool(batches and len(done_batches) == len(batches)
+                         and case_total > 0 and case_executed >= case_total)
+    # “有测试任务”不等于“已进入测试”。只有测试侧接测、开始执行或已完成，版本才进入测试阶段；
+    # 停在待研发确认/待测试接收时仍属于开发收尾，不能因为建了转测单就把版本提前标成测试中。
+    test_started = bool(test_complete or confirm_status in ('已接收', '已完成')
+                        or latest_status in ('测试中', '执行中', '已完成'))
     test_state = {
         'total': len(batches),
         'done': len(done_batches),
@@ -350,10 +358,10 @@ def version_snapshot(version_no, product_code=''):
         'case_by_round': counted,
         'latest': batches[0] if batches else None,
         'done_batches': done_batches,
-        'confirm_status': test_transfer_status(batches[0] if batches else None),
-        'latest_status': (batches[0].get('status') or '') if batches else '',
-        'test_complete': bool(batches and len(done_batches) == len(batches)
-                              and case_total > 0 and case_executed >= case_total),
+        'confirm_status': confirm_status,
+        'latest_status': latest_status,
+        'started': test_started,
+        'test_complete': test_complete,
     }
     version_status = (version_meta.get('status') or '').strip()
     version_exists = bool(version_meta)
@@ -366,7 +374,7 @@ def version_snapshot(version_no, product_code=''):
         stage_label, stage_note, next_action = '已归档', '版本流程已结束', '无需操作'
     elif version_status == '已发布':
         stage_label, stage_note, next_action = '已发布', '发布评审已通过', '可归档或导出发布说明'
-    elif test_state['total']:
+    elif test_state['total'] and test_state.get('started'):
         if test_state['test_complete']:
             if review_status == '待评审':
                 stage_label, stage_note, next_action = '测试完成 · 待产品负责人评审', '测试完成，发布评审已提交', '产品负责人逐项确认需求/缺陷'
@@ -380,11 +388,21 @@ def version_snapshot(version_no, product_code=''):
             if confirm == '待测试接收':
                 stage_label, stage_note, next_action = '测试中 · 待测试接测', '研发已确认，等待测试负责人接测', '测试负责人核对并接测'
             elif confirm == '待研发确认' or latest_status in ('待测试', '准备中'):
-                stage_label, stage_note, next_action = '测试中 · 待研发确认', '测试任务已创建，尚未进入执行', '研发完成三方向确认'
+                stage_label, stage_note, next_action = '测试中 · 待研发确认', '测试任务已创建，尚未进入执行', '研发完成转测会签'
             elif latest_status in ('测试中', '执行中'):
                 stage_label, stage_note, next_action = '测试中 · 用例执行中', '测试任务已接测，按批次推进执行', '完成剩余用例并填写结论'
             else:
                 stage_label, stage_note, next_action = '测试中 · 待执行', '测试任务已创建，等待开始执行', '按测试范围开始执行用例'
+    elif test_state['total']:
+        # 转测单已建但还没接测：版本主状态仍是开发中，页面文案必须说“开发收尾/转测确认”，
+        # 不能落回 WBS 分支再提示“去发起版本测试”，否则用户会以为任务没建。
+        confirm = test_state.get('confirm_status') or ''
+        if confirm == '待测试接收':
+            stage_label, stage_note, next_action = '开发收尾 · 待测试接测', '研发会签已通过，等待测试负责人接测', '测试负责人核对并接测'
+        elif confirm == '待研发确认':
+            stage_label, stage_note, next_action = '开发收尾 · 转测待研发确认', '测试任务已创建，等待研发确认人全部同意', '研发完成转测会签'
+        else:
+            stage_label, stage_note, next_action = '开发收尾 · 转测准备中', '测试任务已创建，尚未进入测试执行', '补齐转测信息并发起研发会签'
     elif wbs['total']:
         # 需求交付任务决定能否转测；版本级交付任务（客户验证包/发布材料）单独展示，不阻塞测试。
         if (wbs['demand_total'] and wbs['demand_pending'] == 0
@@ -472,7 +490,7 @@ def version_auto_target(snap):
     if review_status == '已通过':
         return '已发布'
     test_state = snap.get('test_state') or {}
-    if test_state.get('total'):
+    if test_state.get('total') and test_state.get('started'):
         if not test_state.get('test_complete'):
             return '测试中'
         # 评审被驳回后停在测试中，必须由测试负责人整改并重新提交，不能自动再弹回待评审。

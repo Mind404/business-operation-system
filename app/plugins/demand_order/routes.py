@@ -3144,20 +3144,28 @@ def new():
                 refs.append(bug_no)
             source_ref = ','.join(refs)
         db = get_db()
-        cur = db.execute(
-            'INSERT INTO %s (title, source, source_ref, product_code, customer_name, contact_name, demand_type, priority, '
-            'description, acceptance, remark, proposer, raised_at, expected_date, review_mode, confirmer, owner, '
-            'scheme_owner, scheme_participants, scheme_output_date, lead_group, dev_group, complete_date, version_no, '
-            'level, level_source, status, created_by, created_at, updated_at) '
-            'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % _t(L_ORDERS),
-            (title, _form('source'), source_ref, _form('product_code'), _form('customer_name'),
-             _form('contact_name'), _form('demand_type'), priority, _form('description'),
-             _form('acceptance'), _form('remark'), proposer,
-             _form('raised_at', _today()), _form('expected_date'), mode, confirmer, '', '', '', '',
-             _form('lead_group'), _form('dev_group'), _form('complete_date'), '',
-             _form('level'), _form('level_source', '登记时初判'), STATUS_NEW, _me(), _now(), _now()))
-        oid = cur.lastrowid
-        db.commit()
+        # 工单号在登记时生成：评审前也能用编号沟通、追溯，不必等到评审通过才有号。
+        # BEGIN IMMEDIATE 让“取最大号 + 插入”在同一写事务里串行，避免并发登记撞号。
+        db.execute('BEGIN IMMEDIATE')
+        try:
+            demand_no = _next_no(_form('product_code'))
+            cur = db.execute(
+                'INSERT INTO %s (no, title, source, source_ref, product_code, customer_name, contact_name, demand_type, priority, '
+                'description, acceptance, remark, proposer, raised_at, expected_date, review_mode, confirmer, owner, '
+                'scheme_owner, scheme_participants, scheme_output_date, lead_group, dev_group, complete_date, version_no, '
+                'level, level_source, status, created_by, created_at, updated_at) '
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % _t(L_ORDERS),
+                (demand_no, title, _form('source'), source_ref, _form('product_code'), _form('customer_name'),
+                 _form('contact_name'), _form('demand_type'), priority, _form('description'),
+                 _form('acceptance'), _form('remark'), proposer,
+                 _form('raised_at', _today()), _form('expected_date'), mode, confirmer, '', '', '', '',
+                 _form('lead_group'), _form('dev_group'), _form('complete_date'), '',
+                 _form('level'), _form('level_source', '登记时初判'), STATUS_NEW, _me(), _now(), _now()))
+            oid = cur.lastrowid
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
         _tl(oid, '登记', '创建需求「%s」，优先级 %s' % (title, _form('priority', '中')))
         if bug_context and bug_no:
             _tl(oid, '关联缺陷', '由缺陷 %s 转需求' % bug_no)
