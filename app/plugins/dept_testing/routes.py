@@ -5356,6 +5356,12 @@ def feedback_to_defect(fid):
 
 
 # ==================== 兼容：批次详情 ====================
+@blueprint.route('/batches/<int:bid>')
+def batch_detail_legacy(bid):
+    """旧履历快照与外部导出里使用 /batches/<id>，统一转到批次详情。"""
+    return redirect(url_for('dept_testing.batch_detail', bid=bid))
+
+
 @blueprint.route('/batch/<int:bid>')
 def batch_detail(bid):
     b = D.one('SELECT * FROM %s WHERE id=?' % D.t('dt_batches'), (bid,))

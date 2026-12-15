@@ -175,6 +175,25 @@ SCHEMA = [
         note TEXT DEFAULT '',
         created_at TEXT DEFAULT ''
     )''',
+    '''CREATE TABLE IF NOT EXISTS fc_traces (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        trace_key TEXT NOT NULL UNIQUE,
+        trace_no TEXT DEFAULT '',
+        kind TEXT DEFAULT 'version',
+        product_code TEXT DEFAULT '',
+        version_no TEXT DEFAULT '',
+        demand_no TEXT DEFAULT '',
+        order_id INTEGER DEFAULT 0,
+        source TEXT DEFAULT 'release',
+        snapshot_json TEXT DEFAULT '{}',
+        html_path TEXT DEFAULT '',
+        sha256 TEXT DEFAULT '',
+        generated_at TEXT DEFAULT '',
+        frozen_at TEXT DEFAULT '',
+        created_by TEXT DEFAULT '',
+        created_at TEXT DEFAULT '',
+        updated_at TEXT DEFAULT ''
+    )''',
     '''CREATE TABLE IF NOT EXISTS fc_scan_state (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         source TEXT NOT NULL UNIQUE,
@@ -190,6 +209,8 @@ SCHEMA = [
     'CREATE INDEX IF NOT EXISTS idx_fc_links_file ON fc_links(file_id)',
     'CREATE INDEX IF NOT EXISTS idx_fc_events_file ON fc_events(file_id)',
     'CREATE INDEX IF NOT EXISTS idx_fc_bundle_version ON fc_bundles(product_code, version_no, phase)',
+    'CREATE INDEX IF NOT EXISTS idx_fc_traces_version ON fc_traces(product_code, version_no, kind)',
+    'CREATE INDEX IF NOT EXISTS idx_fc_traces_demand ON fc_traces(demand_no)',
 ]
 
 

@@ -13,6 +13,7 @@
   </div>
   <div class="vp-head-actions">
     <a class="vp-btn" href="{{ url_for('version_plan.versions') }}">← 返回版本</a>
+    <a class="vp-btn" href="{{ url_for('file_center.trace_version', product=v['product_code'], version=v['version_no']) }}">查看版本履历 →</a>
     {% if v['status'] in ('已发布', '已归档') %}<a class="vp-btn" href="{{ url_for('version_plan.version_release_md', no=v['version_no']) }}">⬇ 发布说明 .md</a>{% endif %}
     {% if is_platform_admin %}
     <form method="post" action="{{ url_for('version_plan.version_delete', no=v['version_no']) }}" style="display:inline"

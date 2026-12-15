@@ -16,6 +16,7 @@ from flask import (abort, current_app, flash, jsonify, redirect, render_template
 from plugin_system import log_operation
 from plugins.base import make_blueprint
 from . import bundle as bundle_mod
+from . import trace as trace_mod
 from .db import abspath, app_root, connect, ensure_schema, event, json_load, now, rel
 from .sources import health, scan_all
 from .worker import start_worker
@@ -28,7 +29,7 @@ manifest = {
     'icon': '🗂️',
     'group': '业务插件',
     'core': False,
-    'version': '17.9.13.0',
+    'version': '17.9.16.9',
     'min_role': 'user',
     'description': '全平台业务文件索引、版本测试报告与发布资料包；按版本汇总版本说明、测试报告、版本文件与闭环证据，支持来源与关键节点追溯',
     'endpoint': 'file_center.index',
@@ -36,7 +37,7 @@ manifest = {
     'source': 'builtin',
     'bundled': True,
     'data': {'mode': 'own_db'},
-    'tables': ['fc_files', 'fc_links', 'fc_events', 'fc_bundles', 'fc_bundle_items', 'fc_scan_state'],
+    'tables': ['fc_files', 'fc_links', 'fc_events', 'fc_bundles', 'fc_bundle_items', 'fc_traces', 'fc_scan_state'],
     'menu': [
         {'name': '总览', 'endpoint': 'file_center.index', 'icon': '🏠'},
         {'name': '全部资料', 'endpoint': 'file_center.files', 'icon': '🗂️'},
@@ -53,7 +54,9 @@ manifest = {
                         'source_url 原插件下载入口，context_json 业务上下文）；'
                         'fc_bundles 一行=一个版本资料包（phase review/final，status review/frozen/stale/incomplete/failed，'
                         'bundle_no 资料包编号，sha256/size 包文件，missing_json 缺失项）；'
-                        'fc_events 一行=一次资料事件（indexed/missing/recovered/content_changed/bundle_created/bundle_frozen/download）'),
+                        'fc_events 一行=一次资料事件（indexed/missing/recovered/content_changed/bundle_created/bundle_frozen/download）；'
+                        'fc_traces 一行=一次版本/需求履历快照（kind=version/demand，snapshot_json 只读快照，html_path 独立 HTML，'
+                        'source=release 发布冻结/post 事后补档）'),
     },
 }
 
@@ -321,6 +324,114 @@ def versions():
     return render_template('fc_versions.html', rows=rows, products=products, product=product)
 
 
+@blueprint.route('/traces/version/<product>/<version>')
+def trace_version(product, version):
+    _ready()
+    admin_view = session.get('user_role') in ('platform_admin', 'admin') and request.args.get('admin') == '1'
+    data, row = trace_mod.resolve_version_trace(product, version, admin=admin_view, audit=False)
+    if not data:
+        abort(404)
+    data['admin'] = admin_view
+    data['export_url'] = url_for('file_center.trace_version_export', product=product, version=version)
+    data['print_url'] = url_for('file_center.trace_version_print', product=product, version=version)
+    data['admin_toggle_url'] = url_for('file_center.trace_version', product=product, version=version,
+                                       admin='0' if admin_view else '1')
+    data['is_admin'] = session.get('user_role') in ('platform_admin', 'admin')
+    return render_template('fc_trace.html', data=data)
+
+
+@blueprint.route('/traces/version/<product>/<version>/print')
+def trace_version_print(product, version):
+    _ready()
+    data, row = trace_mod.resolve_version_trace(product, version, admin=False, audit=False)
+    if not data:
+        abort(404)
+    data['admin'] = False
+    body = trace_mod.render_standalone(data, base_url=request.host_url)
+    return body
+
+
+@blueprint.route('/traces/version/<product>/<version>/export')
+def trace_version_export(product, version):
+    _ready()
+    data, row = trace_mod.resolve_version_trace(product, version, admin=False, audit=False)
+    if not data:
+        abort(404)
+    data['admin'] = False
+    if row and row.get('html_path') and os.path.isfile(abspath(row['html_path'])):
+        with open(abspath(row['html_path']), encoding='utf-8') as f:
+            body = f.read()
+        body = trace_mod.absolutize_links(body, request.host_url)
+    else:
+        body = trace_mod.render_standalone(data, base_url=request.host_url)
+    return send_file(__import__('io').BytesIO(body.encode('utf-8')), as_attachment=True,
+                     download_name='%s-%s-版本履历.html' % (product, version), mimetype='text/html')
+
+
+@blueprint.route('/traces/demand/<path:no>')
+def trace_demand(no):
+    _ready()
+    admin_view = session.get('user_role') in ('platform_admin', 'admin') and request.args.get('admin') == '1'
+    data, row = trace_mod.resolve_demand_trace(no, admin=admin_view, audit=False)
+    if not data:
+        abort(404)
+    data['admin'] = admin_view
+    data['export_url'] = url_for('file_center.trace_demand_export', no=no)
+    data['print_url'] = url_for('file_center.trace_demand_print', no=no)
+    data['admin_toggle_url'] = url_for('file_center.trace_demand', no=no,
+                                       admin='0' if admin_view else '1')
+    data['is_admin'] = session.get('user_role') in ('platform_admin', 'admin')
+    if data.get('version_no') and data.get('product_code'):
+        data['demand_links'] = [{'title': '所属版本 %s' % data['version_no'],
+                                 'href': url_for('file_center.trace_version', product=data['product_code'],
+                                                 version=data['version_no'])}]
+    return render_template('fc_trace.html', data=data)
+
+
+@blueprint.route('/traces/demand/<path:no>/print')
+def trace_demand_print(no):
+    _ready()
+    data, row = trace_mod.resolve_demand_trace(no, admin=False, audit=False)
+    if not data:
+        abort(404)
+    data['admin'] = False
+    return trace_mod.render_standalone(data, base_url=request.host_url)
+
+
+@blueprint.route('/traces/demand/<path:no>/export')
+def trace_demand_export(no):
+    _ready()
+    data, row = trace_mod.resolve_demand_trace(no, admin=False, audit=False)
+    if not data:
+        abort(404)
+    data['admin'] = False
+    if row and row.get('html_path') and os.path.isfile(abspath(row['html_path'])):
+        with open(abspath(row['html_path']), encoding='utf-8') as f:
+            body = f.read()
+        body = trace_mod.absolutize_links(body, request.host_url)
+    else:
+        body = trace_mod.render_standalone(data, base_url=request.host_url)
+    return send_file(__import__('io').BytesIO(body.encode('utf-8')), as_attachment=True,
+                     download_name='%s-需求履历.html' % no, mimetype='text/html')
+
+
+@blueprint.route('/traces/demand/<path:no>/freeze', methods=['POST'])
+def trace_demand_freeze(no):
+    _ready()
+    if session.get('user_role') not in ('platform_admin', 'admin'):
+        abort(403)
+    try:
+        prior, _row = trace_mod.get_frozen('demand', no=no)
+        if prior and prior.get('source') in ('release', 'post'):
+            flash('该需求已随版本发布归档，不能用手工归档覆盖发布快照。', 'error')
+        else:
+            info = trace_mod.freeze_demand(no, actor=_op(), source='manual')
+            flash('需求履历已归档：%s' % info['trace_no'], 'ok')
+    except Exception as e:
+        flash('归档失败：%s' % e, 'error')
+    return redirect(url_for('file_center.trace_demand', no=no))
+
+
 @blueprint.route('/bundles')
 def bundles():
     _ready()
@@ -441,6 +552,8 @@ OPENAPI_TABLES = [
                                   'review_status', 'review_submitted_by', 'review_submitted_at', 'released_at',
                                   'sha256', 'size', 'missing_json', 'generated_at', 'frozen_at']),
     ('fc_events', '资料事件', ['id', 'file_id', 'bundle_id', 'event_type', 'actor', 'at']),
+    ('fc_traces', '版本/需求履历快照', ['id', 'trace_no', 'kind', 'product_code', 'version_no', 'demand_no',
+                                        'source', 'html_path', 'sha256', 'generated_at', 'frozen_at', 'created_by']),
 ]
 
 

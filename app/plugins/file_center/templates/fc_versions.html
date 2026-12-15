@@ -25,7 +25,7 @@
   </form>
 
   <table class="fc-table">
-    <thead><tr><th>产品 / 版本</th><th>版本状态</th><th>发布评审</th><th>评审稿</th><th>发布终稿</th><th>操作</th></tr></thead>
+    <thead><tr><th>产品 / 版本</th><th>版本状态</th><th>发布评审</th><th>评审稿</th><th>发布终稿</th><th>履历</th><th>操作</th></tr></thead>
     <tbody>
     {% for v in rows %}
       <tr>
@@ -48,6 +48,7 @@
             <span class="fc-muted">未生成</span>
           {% endif %}
         </td>
+        <td><a class="fc-btn sm" href="{{ url_for('file_center.trace_version', product=v.product_code, version=v.version_no) }}">查看履历</a></td>
         <td>
           {% if v.status in ['测试中','待发布评审'] %}
           <form method="post" action="{{ url_for('file_center.generate') }}" style="display:inline">

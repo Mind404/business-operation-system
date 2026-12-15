@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}{{ data.title }} · 资料中心{% endblock %}
+{% block page_title %}{{ data.title }}{% endblock %}
+{% block header_actions %}<a class="btn btn-light" href="{{ url_for('file_center.versions') }}">返回版本与资料包</a>{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{{ url_for('file_center.static', filename='fc_trace.css') }}">{% endblock %}
+{% block content %}
+{% include "_trace_body.html" %}
+{% endblock %}

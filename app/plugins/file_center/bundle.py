@@ -333,7 +333,9 @@ def _ensure_bundle(product, version, phase='review', actor='system', force=False
             '  03_版本文件/       本次发布/评审使用的版本包\n'
             '  04_测试证据/       部门测试原始报告、测试产物、执行附件\n'
             '  05_闭环清单/       需求闭环与缺陷闭环 CSV\n'
-            '  06_评审记录/       发布评审检查项与签核记录\n\n'
+            '  06_评审记录/       发布评审检查项与签核记录\n'
+            '  07_履历/           版本履历与需求履历单页（发布时冻结）\n'
+            '  08_方案与测试方案/ 每条需求的实现方案与测试方案单页\n\n'
             '说明：版本测试报告是版本级汇总，不替代部门测试原始报告；缺失项已在 MANIFEST.json 标记。\n'
         ) % (no, product, version, '评审稿' if phase == 'review' else '发布终稿', now()))
         _add_item(items, readme, '说明', '00_README.txt', 'ok', '')
@@ -463,6 +465,51 @@ def _ensure_bundle(product, version, phase='review', actor='system', force=False
              [[s.get('role') or '', s.get('reviewer') or '', s.get('verdict') or '',
                s.get('comment') or '', s.get('signed_at') or ''] for s in report['signoffs']])
         _add_item(items, spath, '评审签核', '06_评审记录/签核记录.csv', 'ok', '')
+
+        # 07/08：发布终稿才生成；履历先冻结，再把单页放进包内。
+        if phase == 'final':
+            try:
+                from . import trace as trace_mod
+                demand_rows = report.get('demands') or []
+                planned = len(items) + 1 + len(demand_rows) * 3
+                infos = trace_mod.freeze_version_bundle(
+                    product, version, actor=actor, source='release',
+                    archive={'bundle_no': no, 'count': planned,
+                             'status': '完整' if not missing else '待核',
+                             'frozen_at': now(), 'generated_at': now(), 'created_by': actor},
+                    demand_nos=[d.get('no') for d in demand_rows if d.get('no')])
+                ledger_dir = os.path.join(out_dir, '07_履历')
+                for info in infos:
+                    src = abspath(info.get('html_path') or '')
+                    if not src or not os.path.isfile(src):
+                        continue
+                    if info.get('demand_no'):
+                        name = '%s_需求履历.html' % _clean(info['demand_no'], 40)
+                        role = '需求履历'
+                    else:
+                        name = '版本履历_%s.html' % _clean(version, 40)
+                        role = '版本履历'
+                    item = _copy(src, ledger_dir, name, role, items, missing, required=True)
+                    if item.get('status') != 'ok':
+                        continue
+                    item['bundle_rel'] = '07_履历/' + os.path.basename(item.get('path') or name)
+                for d in demand_rows:
+                    no = d.get('no') or ''
+                    if not no:
+                        continue
+                    plan_dir = os.path.join(out_dir, '08_方案与测试方案')
+                    scheme_html = trace_mod.render_demand_doc(no, 'scheme')
+                    test_html = trace_mod.render_demand_doc(no, 'test_plan')
+                    sname = '%s_实现方案.html' % _clean(no, 40)
+                    tname = '%s_测试方案.html' % _clean(no, 40)
+                    _write_text(os.path.join(plan_dir, sname), scheme_html)
+                    _write_text(os.path.join(plan_dir, tname), test_html)
+                    _add_item(items, os.path.join(plan_dir, sname), '需求实现方案',
+                              '08_方案与测试方案/' + sname, 'ok', '')
+                    _add_item(items, os.path.join(plan_dir, tname), '需求测试方案',
+                              '08_方案与测试方案/' + tname, 'ok', '')
+            except Exception as e:
+                missing.append('履历/方案归档失败：%s' % e)
 
         # MANIFEST：只暴露包内路径，不写平台内部存储路径。
         manifest_items = []

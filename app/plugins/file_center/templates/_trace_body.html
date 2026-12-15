@@ -1,0 +1,180 @@
+{% set dash = '—' %}
+<div class="trace-page">
+  <header class="tr-head">
+    <div class="tr-head-main">
+      <div class="tr-eyebrow">{{ data.eyebrow or 'TRACE' }}</div>
+      <h1>{{ data.title }}</h1>
+      <p>{{ data.subtitle }}</p>
+    </div>
+    <div class="tr-head-actions">
+      <span class="tr-badge {{ data.status_tone or 'muted' }}">{{ data.status_label or dash }}</span>
+      {% if data.frozen %}
+      <span class="tr-badge muted">归档快照{% if data.source == 'post' %} · 事后补档{% endif %}</span>
+      {% endif %}
+      {% if data.admin %}<span class="tr-admin-flag">管理员视图</span>{% endif %}
+      {% if data.is_admin %}<a class="tr-btn ghost" href="{{ data.admin_toggle_url }}">{{ '退出管理员视图' if data.admin else '管理员视图' }}</a>{% endif %}
+      {% if export_url %}<a class="tr-btn" href="{{ export_url }}">导出 HTML</a>{% endif %}
+      {% if print_url %}<a class="tr-btn" href="{{ print_url }}" target="_blank" rel="noopener">打印 / PDF</a>{% endif %}
+    </div>
+  </header>
+
+  {% if data.frozen %}
+  <div class="tr-alert{% if data.source == 'post' %} amber{% endif %}">
+    {% if data.source == 'post' %}
+    该版本在发布时没有留存履历快照，本页为按现有数据生成的事后补档，内容以生成时点的记录为准。
+    {% else %}
+    本页是版本发布时冻结的履历快照，后续业务数据变化不会改写已归档内容。
+    {% endif %}
+    快照编号 {{ data.snapshot_no or dash }} · 生成 {{ data.frozen_at or data.generated_at }}
+  </div>
+  {% elif data.frozen_at %}
+  <div class="tr-alert">已归档 · {{ data.frozen_at }}</div>
+  {% endif %}
+
+  <section class="tr-meta" aria-label="基本信息">
+    {% for item in data.meta %}
+    <div class="tr-meta-item"><div class="k">{{ item[0] }}</div><div class="v" title="{{ item[1] }}">{{ item[1] or dash }}</div></div>
+    {% endfor %}
+  </section>
+
+  <section class="tr-metrics" aria-label="关键数字">
+    {% for m in data.metrics %}
+    <div class="tr-metric {{ m.tone or 'muted' }}">
+      <div class="k">{{ m.label }}</div>
+      <div class="v">{{ m.value or dash }}</div>
+      <div class="note">{{ m.note or '' }}</div>
+    </div>
+    {% endfor %}
+  </section>
+
+  <div class="tr-layout">
+    <aside class="tr-side">
+      <div class="tr-side-card">
+        <div class="tr-side-title">{% if data.kind == 'demand' %}需求上下文{% else %}版本范围 · 需求{% endif %}</div>
+        {% if data.kind == 'version' and data.demand_links %}
+        <div class="tr-side-list">
+          {% for d in data.demand_links %}
+          <a class="tr-side-link" href="{{ d.href or '#' }}" title="{{ d.title }}">
+            <span>{{ d.no }}</span><span class="tr-side-dot {{ d.tone or 'muted' }}"></span>
+          </a>
+          {% endfor %}
+        </div>
+        {% elif data.demand_links %}
+        <div class="tr-side-list">
+          {% for d in data.demand_links %}
+          <a class="tr-side-link" href="{{ d.href or '#' }}"><span>{{ d.title }}</span></a>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="tr-side-note">没有关联记录。</div>
+        {% endif %}
+        <div class="tr-side-note">
+          {% if data.kind == 'demand' %}
+          这张需求卡只记录该需求自己的 8 个节点；测试执行仍在部门测试，点击“查看测试任务详情”过去看原始用例与报告。
+          {% else %}
+          版本履历记录版本级全过程；单条需求的过程在需求履历里，两边用版本号和需求号互相跳转。
+          {% endif %}
+        </div>
+      </div>
+    </aside>
+
+    <main class="tr-main">
+      {% for s in data.stages %}
+      <article class="tr-stage {{ s.tone or 'muted' }}">
+        <div class="tr-stage-head">
+          <div class="tr-stage-no">{{ '%02d' % s.no }}</div>
+          <div class="tr-stage-title">
+            <h2>{{ s.title }}</h2>
+            <div class="sub">{{ s.sub }}</div>
+          </div>
+          <div class="tr-stage-right">
+            <span class="tr-badge {{ s.tone or 'muted' }}">{{ s.status or dash }}</span>
+            <span class="tr-stage-time">{{ s.time or dash }}</span>
+            <span class="tr-stage-actor">{{ s.actor or '' }}</span>
+          </div>
+        </div>
+        {% if s.body %}<div class="tr-stage-body">{{ s.body }}</div>{% endif %}
+        {% if s.details %}
+        <div class="tr-stage-detail{% if (s.details|length) % 3 != 0 %} cols-2{% endif %}">
+          {% for item in s.details %}
+          <div class="di">
+            <div class="k">{{ item.label }}</div>
+            <div class="v{% if item.value == dash or item.missing %} dash{% endif %}">{{ item.value }}
+              {% if data.admin and item.missing %}<span class="tr-admin-mini">缺记录</span>{% endif %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        {% endif %}
+        {% if s.chips %}
+        <div class="tr-chips">
+          {% for c in s.chips %}<span class="tr-chip {{ c.tone or 'muted' }}">{{ c.text }}</span>{% endfor %}
+        </div>
+        {% endif %}
+        {% if s.actions %}
+        <div class="tr-actions">
+          {% for a in s.actions %}
+          {% if a.href %}
+          <a class="tr-action {{ a.tone or 'soft' }}" href="{{ a.href }}"{% if data.kind == 'version' or a.target != 'bundle' %} target="_blank" rel="noopener"{% endif %}>{{ a.label }} <span aria-hidden="true">→</span></a>
+          {% endif %}
+          {% endfor %}
+        </div>
+        {% endif %}
+        {% if s.table and s.table.rows %}
+        <div class="tr-table-wrap">
+          <table class="tr-table">
+            <thead><tr>{% for c in s.table.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+            <tbody>{% for row in s.table.rows %}<tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+          </table>
+        </div>
+        {% endif %}
+        {% if data.admin and s.missing_note %}
+        <div class="tr-admin-note">缺失提示：{{ s.missing_note }}</div>
+        {% endif %}
+      </article>
+      {% endfor %}
+
+      {% if data.kind == 'version' and data.matrix %}
+      <section class="tr-matrix">
+        <div class="tr-matrix-head">
+          <h2>需求 × 8 个节点</h2>
+          <div class="hint">一眼看出哪条需求在哪一步停住</div>
+        </div>
+        <div class="tr-matrix-wrap">
+          <table>
+            <thead>
+              <tr><th>需求</th><th>标题</th><th>提出</th><th>评审</th><th>方案</th><th>测试方案</th><th>版本</th><th>计划</th><th>测试</th><th>关闭</th><th>状态</th></tr>
+            </thead>
+            <tbody>
+              {% for row in data.matrix %}
+              <tr>
+                <td>{{ row.no }}</td>
+                <td class="m-title" title="{{ row.title }}">{{ row.title }}</td>
+                {% for cell in row.cells %}<td><span class="tr-cell {{ cell.tone or 'muted' }}" title="{{ cell.title }}"></span></td>{% endfor %}
+                <td><span class="tr-badge {{ row.tone or 'muted' }}">{{ row.status or dash }}</span></td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {% endif %}
+
+      {% if data.admin %}
+      <section class="tr-admin">
+        <h3>管理员缺失清单</h3>
+        {% if data.missing %}
+        <ul>{% for m in data.missing %}<li>{{ m }}</li>{% endfor %}</ul>
+        {% else %}
+        <div class="empty">当前没有缺失项。</div>
+        {% endif %}
+      </section>
+      {% endif %}
+
+      <footer class="tr-foot">
+        <span>{% if data.frozen %}快照 {{ data.snapshot_no }}{% else %}实时预览 · 未冻结{% endif %}</span>
+        <span class="hash">{{ data.sha256 or '' }}</span>
+      </footer>
+    </main>
+  </div>
+</div>
