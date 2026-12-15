@@ -576,6 +576,36 @@ def _order_timeline(order_id, action, detail):
         con.close()
 
 
+def _notify_release_demands(version_no, demands):
+    """版本发布只发「可关闭确认」通知，不代替产品验收、不替需求人关闭工单。"""
+    if not demands:
+        return 0
+    con = _orders_db()
+    if con is None:
+        return 0
+    n = 0
+    try:
+        for d in demands:
+            oid = int(d['id'])
+            con.execute('UPDATE demand_order_orders SET release_notice_at=?, release_notice_by=?, '
+                        'updated_at=? WHERE id=?', (_now(), _my_name(), _now(), oid))
+            con.execute('INSERT INTO demand_order_timeline (order_id, action, detail, operator, created_at) '
+                        'VALUES (?,?,?,?,?)',
+                        (oid, '版本发布通知',
+                         '版本 %s 已发布；请需求提出人确认发布结果，验收通过后关闭需求工单' % version_no,
+                         _my_name(), _now()))
+            n += 1
+        con.commit()
+    except Exception:
+        try:
+            con.rollback()
+        except Exception:
+            pass
+    finally:
+        con.close()
+    return n
+
+
 def _same_no_count(version_no):
     try:
         return get_db().execute('SELECT COUNT(*) c FROM %s WHERE version_no=?'
@@ -618,7 +648,8 @@ def _customers():
 def _get_version(no, product=None):
     # 版本号不再全局唯一：同一版本号可以出现在不同产品下（如 NB 的 3.2.1 与 NB2 的 3.2.1），
     # 所以必须带产品编号定位；没带时优先取产品为空/最早建的那条，避免被后建的同名版本顶掉。
-    db = get_db()
+    # 版本库必须显式取：这个 helper 也会被需求工单等跨插件请求调用。
+    db = get_plugin_db('version_plan')
     if product:
         row = db.execute('SELECT * FROM %s WHERE version_no=? AND COALESCE(product_code,"")=? '
                          'ORDER BY id LIMIT 1' % _t(L_VERSIONS), (no, product)).fetchone()
@@ -636,8 +667,9 @@ def _ver_product():
 
 
 def _release_of(version_no, product_code=''):
-    row = get_db().execute('SELECT * FROM %s WHERE version_no=? AND COALESCE(product_code,"")=?'
-                           % _t(L_RELEASES), (version_no, product_code or '')).fetchone()
+    row = get_plugin_db('version_plan').execute(
+        'SELECT * FROM %s WHERE version_no=? AND COALESCE(product_code,"")=?'
+        % _t(L_RELEASES), (version_no, product_code or '')).fetchone()
     return dict(row) if row else None
 
 
@@ -1113,7 +1145,10 @@ def version_new():
     if request.method == 'GET':
         product_code = (request.args.get('product') or '').strip()
         if product_code not in {p['code'] for p in owned}:
-            product_code = owned[0]['code']
+            mine = _owned_products()
+            # 新建版本默认落到“我负责的产品”，没有负责人身份时不预选，避免把张产品
+            # 从顶部新建版本带到 AE1 这种完全无关的产品。
+            product_code = mine[0]['code'] if mine else ''
         candidates = _version_candidates(product_code)
         normal = [d for d in candidates if not d.get('risk')]
         risk = [d for d in candidates if d.get('risk')]
@@ -1349,12 +1384,15 @@ def version_detail(no):
         release_demands, release_defects = _release_closure(v)
         for _dm in release_demands:
             _dm['accept_ok'], _dm['accept_label'] = _demand_accept_state(_dm)
-        checked_demands = {int(d['id']) for d in release_demands if (d.get('status') or '') in ORDER_DONE}
+        checked_demands = {int(d['id']) for d in release_demands if d.get('accept_ok')}
         checked_defects = {int(d['id']) for d in release_defects if (d.get('status') or '') == '已关闭'}
         release_draft = _compose_release_content((release or {}).get('content') or '', v,
                                                  checked_demands, checked_defects,
                                                  release_demands, release_defects)
+    release_open_demands = [d for d in release_demands if not d.get('accept_ok')]
     leftover_demands, leftover_defects = _release_leftover(v, release) if release else ([], [])
+    close_pending_demands = ([d for d in _orders_of_version(no, product) if (d.get('status') or '') == '验收通过']
+                             if v['status'] in ('已发布', '已归档') else [])
     chain = version_snapshot(no, product)
     wbs_projects = []
     try:
@@ -1373,7 +1411,9 @@ def version_detail(no):
                            release_blockers=release_blockers, release_package=release_package,
                            review_users=_review_users(),
                            release_demands=release_demands, release_defects=release_defects,
+                           release_open_demands=release_open_demands,
                            release_draft=release_draft, leftover_demands=leftover_demands,
+                           close_pending_demands=close_pending_demands,
                            leftover_defects=leftover_defects,
                            can_submit_release=_release_submitter_allowed(v),
                            can_review_release=_release_reviewer_allowed(v),
@@ -1381,7 +1421,7 @@ def version_detail(no):
                            test_owner_name=_release_test_owner(v),
                            unfreeze_info=_version_unfreeze_view(v),
                            can_manage=_can_manage_version(v), today=_today(), chain=chain,
-                           wbs_projects=wbs_projects, can_expand_wbs=can_expand_wbs,
+                           wbs_projects=wbs_projects, can_expand_wbs=can_expand_wbs, wbs_default_new=not wbs_projects,
                            wbs_project_id=request.args.get('wbs_project_id', type=int) or 0)
 
 
@@ -1647,8 +1687,8 @@ def _demand_accept_state(d):
     result = (d.get('accept_result') or '').strip()
     by = (d.get('accept_by') or '').strip()
     at = (d.get('accept_at') or '').strip()
-    if status == '已发布':
-        return True, '已发布'
+    if status in ('已发布', '已关闭'):
+        return True, ('已关闭' if status == '已关闭' else '已发布')
     if status == '验收通过':
         if result == '达成' or by or at:
             return True, '验收通过'
@@ -1704,7 +1744,7 @@ def _compose_release_content(base, v, checked_demands=None, checked_defects=None
                      + (' 等 %d 条' % len(open_defects) if len(open_defects) > 12 else ''))
     elif not defects:
         lines.append('本版未登记缺陷。')
-    lines += ['按当前勾选判定：%s。' % release_type]
+    lines += ['按当前验收/关闭状态判定：%s。' % release_type]
     pkg = _release_test_package(v.get('version_no') or '', v.get('product_code') or '')
     if pkg:
         lines.append('发布版本包：%s / %s / SHA256 %s（复用测试迭代上传件，未重复上传）'
@@ -1716,20 +1756,43 @@ def _compose_release_content(base, v, checked_demands=None, checked_defects=None
 
 
 def _release_leftover(v, release=None):
-    """有条件发布后仍未关闭的需求/缺陷；用发布时冻结在版本表里的 id 清单做收口。"""
-    try:
-        data = json.loads((v or {}).get('release_confirm_json') or '{}')
-    except Exception:
-        data = {}
-    demand_ids = {int(x) for x in (data.get('open_demand_ids') or []) if str(x).isdigit()}
-    defect_ids = {int(x) for x in (data.get('open_defect_ids') or []) if str(x).isdigit()}
-    if not demand_ids and not defect_ids:
-        return [], []
+    """发布后仍待收口的项：按当前真实状态算，不拿冻结时的旧清单糊弄人。"""
     demands = [d for d in _orders_of_version(v.get('version_no') or '', v.get('product_code') or '')
-               if int(d['id']) in demand_ids]
+               if (d.get('status') or '') not in ('验收通过', '已关闭', '已发布')]
     defects = [d for d in _release_defects(v.get('version_no') or '', v.get('product_code') or '')
-               if int(d['id']) in defect_ids]
+               if (d.get('status') or '') != '已关闭']
     return demands, defects
+
+
+def sync_release_after_accept(version_no, product=''):
+    """产品验收后刷新发布口径：需求验收通过就不再算遗留，但不替提出人关闭工单。"""
+    v = _get_version(version_no, product or None)
+    if not v or (v.get('status') or '') != '已发布':
+        return
+    demands = _orders_of_version(v['version_no'], v.get('product_code') or '')
+    defects = _release_defects(v['version_no'], v.get('product_code') or '')
+    open_demands = [d for d in demands if (d.get('status') or '') not in ('验收通过', '已关闭', '已发布')]
+    open_defects = [d for d in defects if (d.get('status') or '') != '已关闭']
+    checked_d = [int(d['id']) for d in demands if int(d['id']) not in {int(x['id']) for x in open_demands}]
+    checked_f = [int(d['id']) for d in defects if int(d['id']) not in {int(x['id']) for x in open_defects}]
+    release_type = '完整发布' if (not open_demands and not open_defects) else '有条件发布'
+    data = {
+        'demand_total': len(demands), 'demand_closed': len(demands) - len(open_demands),
+        'defect_total': len(defects), 'defect_closed': len(defects) - len(open_defects),
+        'open_demand_ids': [int(d['id']) for d in open_demands],
+        'open_defect_ids': [int(d['id']) for d in open_defects],
+    }
+    rel = _release_of(v['version_no'], v.get('product_code') or '') or {}
+    content = _compose_release_content((rel or {}).get('content') or '', v, checked_d, checked_f,
+                                       demands, defects)
+    # 这个函数可能由需求工单请求调用，不能按“当前请求插件”取库，必须显式取版本库。
+    db = get_plugin_db('version_plan')
+    db.execute('UPDATE %s SET release_type=?, release_confirm_json=?, updated_at=? WHERE id=?'
+               % _t(L_VERSIONS), (release_type, json.dumps(data, ensure_ascii=False), _now(), v['id']))
+    if rel:
+        db.execute('UPDATE %s SET content=?, status=?, updated_at=? WHERE version_no=? AND COALESCE(product_code,"")=?'
+                   % _t(L_RELEASES), (content, '已发布', _now(), v['version_no'], v.get('product_code') or ''))
+    db.commit()
 
 
 def _release_test_package(no, product):
@@ -1780,7 +1843,7 @@ def _release_test_package(no, product):
 
 
 def _release_blockers(v):
-    """发布前的结构门禁；需求/缺陷是否关闭不在这里拦，交给产品负责人逐项勾选。"""
+    """发布前的结构门禁；需求/缺陷是否关闭不在这里拦，由发布页按真实状态判定完整/有条件。"""
     no, product = v['version_no'], v['product_code'] or ''
     blockers = []
     if not (v['frozen_at'] or '').strip():
@@ -1841,6 +1904,9 @@ def version_release_submit(no):
     if not note:
         flash('测试负责人必须填写测试情况：测了哪些范围、结论是什么、还有哪些风险', 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    if not (v.get('rollback_plan') or '').strip():
+        flash('提交发布评审前必须填写回滚方案：出问题怎么退、退到哪个版本、谁执行', 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     db = get_db()
     db.execute('UPDATE %s SET status=?, release_review_status=?, release_reviewer=?, '
                'release_review_submitted_by=?, release_review_submitted_at=?, release_review_submit_note=?, '
@@ -1849,8 +1915,13 @@ def version_release_submit(no):
     db.execute('UPDATE %s SET status=?, updated_at=? WHERE version_no=? AND COALESCE(product_code,"")=?'
                % _t(L_RELEASES), ('待评审', _now(), no, v['product_code'] or ''))
     db.commit()
+    try:
+        from plugins.file_center.bundle import ensure_bundle
+        ensure_bundle(v['product_code'] or '', no, 'review', _my_name())
+    except Exception:
+        pass
     _log('version', no, '提交发布评审', '评审人 %s（产品 %s）' % (reviewer, v['product_code'] or '未填'))
-    flash('已提交发布评审，等待 %s 评审' % reviewer, 'success')
+    flash('已提交发布评审，评审资料包已生成；等待 %s 评审' % reviewer, 'success')
     return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
 
 
@@ -1883,26 +1954,10 @@ def version_release_review(no):
             flash('发布门禁未通过：%s' % '；'.join(blockers), 'error')
             return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
         _ignored, defects = _release_closure(v)
-        checked_demands = {int(x) for x in request.form.getlist('demand_closed') if str(x).isdigit()}
-        checked_defects = {int(x) for x in request.form.getlist('defect_closed') if str(x).isdigit()}
-        # v17.9.8.1：未验收需求不能被勾成「已关闭」。
-        # 以前这里完全不校验，产品负责人手一抖把「交付中」的需求勾上，发布后需求直接变
-        # 「已发布」，验收人/验收结论全是空。现在只允许已发布 / 验收通过 / 有达成结论的需求闭环；
-        # 其余需求保持不勾选，版本按「有条件发布」走。
-        unchecked = []
-        for d in demands:
-            if int(d['id']) in checked_demands:
-                ok_accept, _label = _demand_accept_state(d)
-                if not ok_accept:
-                    unchecked.append('%s %s（%s）' % (d.get('no') or '', d.get('title') or '', _label))
-        if unchecked:
-            _unchecked_tip = '；'.join(unchecked[:6])
-            if len(unchecked) > 6:
-                _unchecked_tip += ' 等 %d 条' % len(unchecked)
-            flash('这些需求还没有验收通过，不能勾成「已关闭」：%s。'
-                  '请保持不勾选按「有条件发布」处理，或先完成需求验收确认再发布。'
-                  % _unchecked_tip, 'error')
-            return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+        # 发布不等于验收，也不等于需求关闭：这里不再接受“勾选即关闭”。
+        # 需求是否验收通过取需求工单的真实状态；缺陷是否关闭取部门测试的真实状态。
+        checked_demands = {int(d['id']) for d in demands if _demand_accept_state(d)[0]}
+        checked_defects = {int(d['id']) for d in defects if (d.get('status') or '') == '已关闭'}
         open_demands = [d for d in demands if int(d['id']) not in checked_demands]
         open_defects = [d for d in defects if int(d['id']) not in checked_defects]
         release_type = '完整发布' if (not open_demands and not open_defects) else '有条件发布'
@@ -1934,17 +1989,15 @@ def version_release_review(no):
                        'created_at, updated_at, finalized_by) VALUES (?,?,?,?,?,?,?,?)'
                        % _t(L_RELEASES), (no, v['product_code'] or '', release_content, '已发布',
                                           v.get('rollback_plan') or '', _now(), _now(), _my_name()))
-        # 只把产品负责人勾选“已关闭”的需求随版本闭环；未勾选的留在原状态，作为有条件发布的后续项。
-        for d in demands:
-            if int(d['id']) not in checked_demands:
-                continue
-            try:
-                _record_release_acceptance(int(d['id']), _my_name())
-                _set_order_status(d['id'], '已发布')
-                _order_timeline(d['id'], '随版本发布',
-                                '版本 %s 发布评审通过（%s）' % (no, release_type))
-            except Exception:
-                pass
+        # 先提交版本状态，资料包生成会另开连接读库，未提交会被判“还没发布”。
+        db.commit()
+        # 发布只发通知：需求仍停在「验收通过/待验收确认」，由提出人确认关闭。
+        _notify_release_demands(no, demands)
+        try:
+            from plugins.file_center.bundle import ensure_bundle
+            ensure_bundle(v['product_code'] or '', no, 'final', _my_name())
+        except Exception as e:
+            flash('版本已发布，但终稿资料包生成失败：%s；可到资料中心重新生成' % e, 'warning')
         # 产品负责人勾选“缺陷已关闭”的，落库为已关闭；未勾选的保持原状态。
         if defects:
             try:
@@ -1962,12 +2015,13 @@ def version_release_review(no):
                 except Exception:
                     pass
         _log('version', no, '发布评审通过',
-             '%s；需求 %d/%d 关闭，缺陷 %d/%d 关闭；评审人 %s'
-             % (release_type, len(demands) - len(open_demands), len(demands),
-                len(defects) - len(open_defects), len(defects), _my_name()))
-        flash('发布完成：%s；需求 %d/%d 已关闭，缺陷 %d/%d 已关闭'
-              % (release_type, len(demands) - len(open_demands), len(demands),
-                 len(defects) - len(open_defects), len(defects)), 'success')
+             '%s；需求验收 %d/%d，缺陷关闭 %d/%d；已通知 %d 条需求提出人确认关闭；评审人 %s'
+             % (release_type, len(checked_demands), len(demands),
+                len(checked_defects), len(defects), len(demands), _my_name()))
+        flash('版本已发布：%s；需求验收 %d/%d，缺陷关闭 %d/%d。'
+              '被本版囊括的需求已通知提出人确认关闭，关闭确认在需求工单完成。'
+              % (release_type, len(checked_demands), len(demands),
+                 len(checked_defects), len(defects)), 'success')
     else:
         db.execute('UPDATE %s SET status=?, release_review_status=?, release_review_by=?, '
                    'release_review_at=?, release_review_note=?, release_type="", release_confirm_json="", '
@@ -2019,10 +2073,8 @@ def version_release_leftover_close(no):
         flash('遗留项在当前数据里找不到，可能已被删除或改挂其他版本', 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     if kind == 'demand':
-        _set_order_status(item_id, '已发布')
-        _order_timeline(item_id, '发布遗留项收口',
-                        '版本 %s 有条件发布后，需求已关闭并随版本补齐' % no)
-        label = '%s %s' % (item.get('no') or '', item.get('title') or '')
+        flash('需求不能在版本页直接关闭：请到需求工单完成产品验收，版本发布后由需求提出人确认关闭', 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     else:
         qcon = get_plugin_db('dept_testing')
         try:

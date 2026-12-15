@@ -23,7 +23,18 @@
       {{ owner_value or transfer.test_manager or '未填写' }}
       <div class="qt-small qt-muted">同第 1 段「测试负责人（接测人）」，保存后自动带入转测单</div>
     </div>
-    {% else %}<input class="qt-input" name="test_manager" value="{{ transfer.test_manager or camp.owner or '' }}" data-auto-value="{{ transfer.test_manager or camp.owner or '' }}" data-tester-input {{ 'disabled' if not can_edit_transfer }} oninput="qtSyncTester(this)">{% endif %}
+    {% else %}
+    {% set tm = transfer.test_manager or camp.owner or '' %}
+    <select class="qt-input" name="test_manager" data-tester-input {{ 'disabled' if not can_edit_transfer }}>
+      <option value="">请选择接测人</option>
+      {% for u in dev_users %}
+      <option value="{{ u.username }}" {{ 'selected' if tm in (u.username, u.display_name) }}>{{ u.display_name or u.username }}</option>
+      {% endfor %}
+      {% if tm and tm not in (dev_users | map(attribute='username') | list) and tm not in (dev_users | map(attribute='display_name') | list) %}
+      <option value="{{ tm }}" selected>{{ tm }}（历史填写）</option>
+      {% endif %}
+    </select>
+    {% endif %}
   </div>
   <div class="qt-field"><label>重点关注 <span class="qt-muted">本轮测试风险点</span></label><input class="qt-input" name="focus_points" value="{{ transfer.focus_points or '' }}" data-auto-value="{{ transfer.focus_points or '' }}" placeholder="如：重连时序、低温启动、现场兼容性" {{ 'disabled' if not can_edit_transfer }}></div>
 </div>

@@ -143,9 +143,13 @@ def _wbs_tasks(product, version):
         return []
     con = _ro(MAIN_DB)
     try:
-        rows = _safe_rows(con, "SELECT * FROM wbs_tasks WHERE version_no=? "
-                               "AND (version_product=? OR COALESCE(version_product,'')='') ORDER BY id",
-                          (version or '', product or ''))
+        # 任务级 version_no 是首选；老项目只写了项目级版本归属，按项目兜底，
+        # 否则一键展开后资料中心会报“未找到该版本的 WBS 交付任务”。
+        rows = _safe_rows(con, "SELECT * FROM wbs_tasks WHERE "
+                               "(version_no=? AND (version_product=? OR COALESCE(version_product,'')='')) "
+                               "OR project_id IN (SELECT id FROM wbs_projects WHERE version_no=? "
+                               "AND COALESCE(version_product,'')=?) ORDER BY id",
+                          (version or '', product or '', version or '', product or ''))
         logs = _wbs_status_logs(con)
         out = []
         for t in rows:

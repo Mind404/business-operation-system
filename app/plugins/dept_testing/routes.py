@@ -605,6 +605,42 @@ def _task_gate(preview, product, version):
             'action_label': action_label, 'action_url': action_url}
 
 
+def _start_regression_round(camp, version, product):
+    """已发布版本的回归：版本不能再转测，但必须在原测试任务里开一轮回归。"""
+    cid = int(camp['id'])
+    n = D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=?' % D.t('qt_rounds'), (cid,)) + 1
+    name = '%s-REG' % version
+    existing = D.one('SELECT id FROM %s WHERE campaign_id=? AND version_no=?' % D.t('qt_rounds'),
+                     (cid, name))
+    if existing:
+        return int(existing['id'])
+    rid = D.run('INSERT INTO %s(campaign_id, name, description, iteration_no, version_no, is_release, '
+                'pure_regression, pure_regression_reason, status, created_by, created_at, updated_at) '
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)' % D.t('qt_rounds'),
+                (cid, name, '发布后回归：验证已发布版本在真实使用中的稳定性，重点覆盖上个版本遗留缺陷与基础功能。',
+                 n, name, 0, 1, '版本发布后回归', '准备中', D.me(), D.now(), D.now()))
+    # 回归范围：本版需求 + 产品基础回归用例；有历史缺陷的用例一并带上。
+    for req in D.q('SELECT id FROM %s WHERE campaign_id=? AND deleted_at IS NULL' % D.t('qt_requirements'), (cid,)):
+        D.run('INSERT OR IGNORE INTO %s(round_id, requirement_id, updated_at) VALUES (?,?,?)'
+              % D.t('qt_iter_reqs'), (rid, req['id'], D.now()))
+    case_ids = set()
+    for case in D.q('SELECT id FROM %s WHERE deleted_at IS NULL AND requirement_id IN '
+                    '(SELECT id FROM %s WHERE campaign_id=?)' % (D.t('qt_cases'), D.t('qt_requirements')), (cid,)):
+        case_ids.add(int(case['id']))
+    for case in D.q('SELECT id FROM %s WHERE COALESCE(product_code,"")=? AND case_kind="baseline" '
+                    'AND COALESCE(status,"active")="active" AND deleted_at IS NULL'
+                    % D.t('qt_cases'), (product or '',)):
+        case_ids.add(int(case['id']))
+    for case_id in sorted(case_ids):
+        D.run('INSERT OR IGNORE INTO %s(round_id, case_id, created_at) VALUES (?,?,?)'
+              % D.t('qt_iter_cases'), (rid, case_id, D.now()))
+    D.sync_round(rid)
+    if not D.one('SELECT id FROM %s WHERE round_id=?' % D.t('qt_transfers'), (rid,)):
+        D.run('INSERT INTO %s(round_id, software_version, product_manager, test_manager, updated_by, updated_at) '
+              'VALUES (?,?,?,?,?,?)' % D.t('qt_transfers'),
+              (rid, name, (camp.get('owner') or '').strip(), D.my_name(), D.my_name(), D.now()))
+    return rid
+
 @blueprint.route('/tasks/new', methods=['GET', 'POST'])
 def task_new():
     """部门测试管理内的唯一新建入口：选版本 → 带范围 → 上传包 → 转测单。"""
@@ -688,6 +724,15 @@ def task_new():
         # 新建任务不再要求产品负责人：普通用户也能为公开版本发起测试，
         # 建好之后任务 owner、执行人与缺陷处理人按具体人员收口。
         version_status = ''
+        # 已发布版本的“回归测试”不是重新转测：复用原任务，新开一轮 REG 迭代。
+        if (request.form.get('regression') or '').strip() in ('1', 'on', 'true') and product and version:
+            camp_row = D.one('SELECT * FROM %s WHERE COALESCE(product_code,"")=? AND COALESCE(target_version,"")=? '
+                             'AND COALESCE(archived_at,"")="" ORDER BY id DESC LIMIT 1'
+                             % D.t('qt_campaigns'), (product, version))
+            if camp_row:
+                rid = _start_regression_round(camp_row, version, product)
+                flash('已为已发布版本 %s 创建回归迭代，测试范围已带入本版需求与基础回归用例' % version, 'success')
+                return redirect(url_for('dept_testing.round_detail', rid=rid, tab='order'))
         if product and version:
             try:
                 import version_chain as _vc
@@ -1038,7 +1083,13 @@ def round_new(cid):
         D.run('INSERT OR IGNORE INTO %s(round_id, case_id, created_at) VALUES (?,?,?)'
               % D.t('qt_iter_cases'), (rid, case_id, D.now()))
     D.sync_round(rid)
-    flash('迭代 %s 已创建%s，去「转测单」核对修改点与回归缺陷，测试范围会自动生成'
+    # 每个迭代都必须有转测单：回归轮次如果只建了轮次没有单，会停在“准备中”，
+    # 转测/接测链路整段断掉。这里先落一张待补资料的转测单，页面可直接续填。
+    if not D.one('SELECT id FROM %s WHERE round_id=?' % D.t('qt_transfers'), (rid,)):
+        D.run('INSERT INTO %s(round_id, software_version, product_manager, test_manager, updated_by, updated_at) '
+              'VALUES (?,?,?,?,?,?)' % D.t('qt_transfers'),
+              (rid, version_no, (c.get('owner') or '').strip(), D.my_name(), D.my_name(), D.now()))
+    flash('迭代 %s 已创建%s，转测单已同步生成；去「转测单」核对修改点、回归缺陷和被测文件，测试范围会自动生成'
           % (version_no, '，已带入 %d 条修复缺陷' % fix_count if fix_count else ''), 'success')
     nxt = (request.form.get('next') or '').strip()
     if nxt.startswith('/') and not nxt.startswith('//'):

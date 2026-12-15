@@ -26,7 +26,7 @@ CONFIRMED_STATUSES = ['验收通过', '已发布']
 # 版本规划可以纳入/已纳入的需求状态（方案已定后即可排版本）
 PLANNABLE_STATUSES = ['方案已定', '交付中', '待验收确认', '验收通过', '已发布']
 # 已交付完成，不再参与新版本
-DONE_STATUSES = ['已发布']
+DONE_STATUSES = ['已发布', STATUS_CLOSED]
 OPEN_STATUSES = ['待评审', '待方案', STATUS_TEST_PLAN, '方案已定', '交付中',
                   '待验收确认', '验收通过']
 
@@ -98,9 +98,9 @@ STAGE_GROUPS = [
         'next': '核对三项结论 · 催办未完成项 · 确认闭环',
     },
     {
-        'key': 'done', 'no': '05', 'name': '已发布', 'short': '版本已发布',
+        'key': 'done', 'no': '05', 'name': '已发布（历史）', 'short': '旧版闭环记录',
         'statuses': ['已发布'],
-        'desc': '所属版本已发布，需求闭环。',
+        'desc': '旧版流程的发布即闭环记录；新流程发布后还要由需求提出人确认关闭。',
         'next': '查看发布版本 · 回看历史明细',
     },
     {
@@ -112,10 +112,10 @@ STAGE_GROUPS = [
 ]
 
 STAGE_CLOSED = {
-    'key': 'closed', 'no': '—', 'name': '已关闭', 'short': '异常出口',
+    'key': 'closed', 'no': '—', 'name': '已关闭', 'short': '最终归档',
     'statuses': [STATUS_CLOSED],
-    'desc': '需求评审不做、版本规划不做或人工关闭；可从任意阶段关闭。',
-    'next': '查看关闭来源 · 必要时恢复',
+    'desc': '评审不做、版本不做、人工关闭，或版本发布后需求提出人确认关闭；关闭来源和依据在工单里留痕。',
+    'next': '查看关闭来源 / 验收记录 · 必要时恢复',
 }
 
 STAGE_BY_STATUS = {}

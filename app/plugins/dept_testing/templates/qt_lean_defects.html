@@ -150,6 +150,10 @@
                 </select>
                 <button type="submit">存</button>
               </form>
+              <form method="post" action="{{ url_for('dept_testing.defect_assign', bid=d.id) }}" class="bug-status-form" title="直接指派处理人，不用先点修改">
+                <input name="assignee" value="{{ d.assignee or '' }}" placeholder="处理人" aria-label="缺陷 {{ d.display_no }} 处理人" style="width:86px">
+                <button type="submit">指派</button>
+              </form>
               {% endif %}
             </td>
             <td class="bug-toggle c-ops" style="white-space:nowrap">

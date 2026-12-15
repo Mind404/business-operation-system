@@ -31,6 +31,7 @@
   </div>
 
   <form id="task-new-form" method="post" enctype="multipart/form-data" autocomplete="off" action="{{ url_for('dept_testing.task_new') }}" data-draft-form="dept-test-new">
+  {% if request.args.get("regression") %}<input type="hidden" name="regression" value="1">{% endif %}
     <div class="qt-new-grid">
       <div>
         <div class="qt-new-sec">

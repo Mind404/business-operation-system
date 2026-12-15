@@ -160,7 +160,7 @@
                 <a class="vp-btn vp-btn-sm vp-btn-warn" href="{{ url_for('demand_order.detail', order_id=d['id'], tab='overview', return_to=request.full_path) }}" data-vp-return="1">去补排期</a>
               {% endif %}
             {% elif d.plan_state == '规划池' %}
-              <a class="vp-btn vp-btn-sm vp-btn-primary" href="{{ url_for('version_plan.version_new', product=d['product_code']) }}">纳入版本</a>
+              <a class="vp-btn vp-btn-sm vp-btn-primary" href="{{ url_for('version_plan.version_new', product=d['product_code'], order_ids=d['id']) }}">纳入版本</a>
               <button class="vp-btn vp-btn-sm" type="button" onclick="openPoolAction('hold', {{ d['id'] }}, '{{ d['title']|e }}')">挂起</button>
               <button class="vp-btn vp-btn-sm vp-btn-danger" type="button" onclick="openPoolAction('drop', {{ d['id'] }}, '{{ d['title']|e }}')">不做</button>
             {% elif d.plan_state == '挂起' %}
@@ -260,7 +260,7 @@
       </div>
       {% if s == '规划池' %}
       <div class="vp-kan-actions">
-        <a class="vp-btn vp-btn-sm" href="{{ url_for('version_plan.version_new', product=d['product_code']) }}">纳入版本</a>
+        <a class="vp-btn vp-btn-sm" href="{{ url_for('version_plan.version_new', product=d['product_code'], order_ids=d['id']) }}">纳入版本</a>
         <button class="vp-btn vp-btn-sm" type="button" onclick="openPoolAction('hold', {{ d['id'] }}, '{{ d['title']|e }}')">挂起</button>
         <button class="vp-btn vp-btn-sm vp-btn-danger" type="button" onclick="openPoolAction('drop', {{ d['id'] }}, '{{ d['title']|e }}')">不做</button>
       </div>

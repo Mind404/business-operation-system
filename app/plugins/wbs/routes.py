@@ -1309,7 +1309,7 @@ def _wbs_expand_version_tasks_impl(pid, product, version_no):
                  _to_username(d.get('dev_owner') or d.get('scheme_owner') or d.get('owner') or ''), '',
                  (p['start_date'] or ''), (d.get('expected_date') or p['end_date'] or ''),
                  '需求交付：%s' % demand_no, 'P2中', '未开始', 0, approval,
-                 '', '', 'demand', '需求交付', demand_no))
+                 version_no or '', product or '', 'demand', '需求交付', demand_no))
             existing.add(demand_no)
             created.append('%s %s' % (demand_no, d.get('title') or ''))
         db.commit()
@@ -2252,6 +2252,22 @@ def wbs_import(pid):
 
 # ============ v9.4 行内编辑 AJAX 接口 ============
 
+def _sync_project_status(db, pid):
+    """项目状态按任务事实收敛：全部完成就收口，避免版本 100% 项目还“进行中”。"""
+    if not pid:
+        return
+    rows = db.execute("SELECT status, progress FROM wbs_tasks WHERE project_id=? "
+                      "AND COALESCE(status,'') NOT IN ('已取消')", (pid,)).fetchall()
+    if not rows:
+        return
+    done = all((r['status'] or '') == '已完成' or int(r['progress'] or 0) >= 100 for r in rows)
+    started = any((r['status'] or '') not in ('未开始', '') or int(r['progress'] or 0) > 0 for r in rows)
+    target = '已完成' if done else ('进行中' if started else '未开始')
+    db.execute("UPDATE wbs_projects SET status=? WHERE id=? "
+               "AND COALESCE(status,'') NOT IN ('已归档')", (target, pid))
+    db.commit()
+
+
 @blueprint.route('/wbs/task/<int:tid>/inline', methods=['POST'])
 def wbs_task_inline(tid):
     """单元格行内保存（v17.9.2.0 项目/任务两级权限）。
@@ -2406,6 +2422,7 @@ def wbs_task_inline(tid):
         new_parent = _resolve_parent_by_code(db, t['project_id'], value, exclude_id=tid)
         db.execute('UPDATE wbs_tasks SET parent_id=? WHERE id=?', (new_parent, tid))
     db.commit()
+    _sync_project_status(db, t['project_id'])
     if field == 'wbs_code' and code_updates:
         # 旧父任务掉了一个子任务、新父任务多了一个，两边都按剩余子任务重算状态与时间窗口
         # v17.8.25.0：时间改按现存子任务包络重算（旧父任务不能一直挂着搬走的子任务的时间）

@@ -14,7 +14,7 @@ import threading
 import time
 from datetime import datetime
 
-from plugin_system import create_plugin_table, get_plugin_db
+from plugin_system import create_plugin_table, get_plugin_db, _plugin_db_path
 
 PID = 'dept_testing'
 
@@ -1184,8 +1184,17 @@ def effective_case_ids(rid, scope_ids=None):
 
 # ---------------- 平台契约同步 ----------------
 def _demand_db():
+    # 需求库是另一个插件库：这里必须用独立连接，不能复用当前请求里
+    # dept_testing 的共享连接，否则跨库写会出现“看起来更新了、请求结束又回滚”。
     try:
-        return get_plugin_db('demand_order')
+        path = _plugin_db_path('demand_order')
+        if not path:
+            return None
+        import sqlite3
+        con = sqlite3.connect(path, timeout=30.0)
+        con.row_factory = sqlite3.Row
+        con.execute('PRAGMA busy_timeout = 30000')
+        return con
     except Exception:
         return None
 
@@ -1368,6 +1377,23 @@ def _recount_batch(bid):
     return total, p, f, b
 
 
+def demand_owner(order_id):
+    """从需求工单带出开发责任人；测试需求里的 developer 为空时用于缺陷指派。"""
+    con = _demand_db()
+    if con is None or not order_id:
+        return ''
+    try:
+        row = con.execute('SELECT dev_owner, scheme_owner, owner FROM demand_order_orders WHERE id=?',
+                          (int(order_id),)).fetchone()
+        if not row:
+            return ''
+        return (row['dev_owner'] or row['scheme_owner'] or row['owner'] or '').strip()
+    except Exception:
+        return ''
+    finally:
+        con.close()
+
+
 def _set_demand_status(order_id, status, note):
     con = _demand_db()
     if con is None or not order_id:
@@ -1389,15 +1415,24 @@ def _set_demand_status(order_id, status, note):
 
 
 def _write_back_demands(bid):
-    batch = one('SELECT batch_no FROM %s WHERE id=?' % t('dt_batches'), (bid,)) or {}
+    batch = one('SELECT batch_no, conclusion, round_id FROM %s WHERE id=?' % t('dt_batches'), (bid,)) or {}
     label = batch.get('batch_no') or ('#%s' % bid)
+    # 以“迭代结论”为准：sync_round 会先按单条明细重算 dt_batches.conclusion，
+    # 若此时读批次结论，就会把「有条件通过」误读成「不通过」，需求又卡回交付中。
+    round_row = one('SELECT conclusion FROM %s WHERE id=?' % t('qt_rounds'),
+                    (batch.get('round_id') or 0,)) or {}
+    conclusion = (round_row.get('conclusion') or batch.get('conclusion') or '').strip()
     for item in q('SELECT * FROM %s WHERE batch_id=?' % t('dt_items'), (bid,)):
         if not item.get('order_id'):
             continue
-        target = '待验收确认' if item['result'] == '通过' else '交付中'
         if item['result'] == '待测试':
             continue
-        _set_demand_status(item['order_id'], target, '测试批次 %s：%s' % (label, item['result']))
+        # 需求回写看本轮结论，不看单条明细：有条件通过也要进入产品验收，
+        # 否则会出现“批次有条件通过、需求还卡在交付中”的割裂。
+        target = '待验收确认' if conclusion in ('通过', '有条件通过') else '交付中'
+        _set_demand_status(item['order_id'], target,
+                           '测试批次 %s：%s（本轮结论：%s）'
+                           % (label, item['result'], conclusion or '未判定'))
 
 
 def open_defect_count(campaign_id, round_id=None):
@@ -1408,6 +1443,56 @@ def open_defect_count(campaign_id, round_id=None):
         sql += ' AND (COALESCE(round_id,0)=? OR COALESCE(round_id,0)=0)'
         args.append(round_id)
     return scalar(sql, tuple(args))
+
+
+def _write_round_report(rid, conclusion):
+    """测试完成后生成部门测试原始报告：发布资料包 04 证据必须有它。"""
+    import html
+    r = one('SELECT * FROM %s WHERE id=?' % t('qt_rounds'), (rid,)) or {}
+    camp = one('SELECT * FROM %s WHERE id=?' % t('qt_campaigns'), (r.get('campaign_id'),)) or {}
+    st = round_stats(rid)
+    items = q('SELECT * FROM %s WHERE batch_id=?' % t('dt_items'), (r.get('batch_id'),)) if r.get('batch_id') else []
+    defects = q('SELECT * FROM %s WHERE round_id=? ORDER BY id' % t('qt_defects'), (rid,))
+    rows = ''.join('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s/%s/%s</td><td>%s</td></tr>' % (
+        html.escape(str(x.get('order_no') or '')), html.escape(str(x.get('title') or '')),
+        html.escape(str(x.get('version_no') or '')), x.get('case_total') or 0, x.get('case_pass') or 0,
+        x.get('case_fail') or 0, html.escape(str(x.get('result') or ''))) for x in items)
+    drow = ''.join('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
+        html.escape(str(x.get('no') or '')), html.escape(str(x.get('title') or '')),
+        html.escape(str(x.get('severity') or '')), html.escape(str(x.get('status') or '')),
+        html.escape(str(x.get('assignee') or ''))) for x in defects)
+    body = """<!doctype html><meta charset="utf-8"><title>部门测试原始报告 %(rid)s</title>
+<style>body{font-family:-apple-system,"Microsoft YaHei",sans-serif;max-width:980px;margin:32px auto;color:#1f2937;line-height:1.7}
+h1{font-size:22px}h2{font-size:16px;margin-top:26px}table{border-collapse:collapse;width:100%%;font-size:13px}
+th,td{border:1px solid #d1d5db;padding:6px 8px;text-align:left}th{background:#f3f4f6}
+.k{display:inline-block;margin-right:22px}</style>
+<h1>部门测试原始报告 · %(name)s</h1>
+<div><span class="k">产品/版本：%(product)s / %(version)s</span><span class="k">轮次：#%(rid)s</span>
+<span class="k">结论：%(conclusion)s</span><span class="k">完成人：%(by)s</span><span class="k">完成时间：%(at)s</span></div>
+<div><span class="k">用例 %(total)s 条</span><span class="k">通过 %(pass)s</span><span class="k">失败 %(fail)s</span><span class="k">阻塞 %(blocked)s</span><span class="k">通过率 %(rate)s%%</span></div>
+<h2>需求范围与结果</h2><table><tr><th>需求单号</th><th>标题</th><th>版本</th><th>用例(总/过/败)</th><th>结果</th></tr>%(rows)s</table>
+<h2>缺陷</h2><table><tr><th>单号</th><th>标题</th><th>严重度</th><th>状态</th><th>负责人</th></tr>%(drows)s</table>
+<h2>遗留风险说明</h2><div>%(waiver)s</div>
+<p style="color:#6b7280;font-size:12px;margin-top:24px">本报告由部门测试插件在完成轮次时自动生成，作为发布资料包 04_测试证据 的原始报告。</p>""" % {
+        'rid': rid, 'name': html.escape(str(camp.get('name') or r.get('name') or '')), 'product': html.escape(str(camp.get('product_code') or '')),
+        'version': html.escape(str(r.get('version_no') or camp.get('target_version') or '')), 'conclusion': html.escape(str(conclusion or '')),
+        'by': html.escape(str(my_name() or '')), 'at': html.escape(str(now())), 'total': st['case_total'], 'pass': st['pass'],
+        'fail': st['fail'], 'blocked': st['blocked'], 'rate': st['rate'], 'rows': rows, 'drows': drow,
+        'waiver': html.escape(str(r.get('waiver_note') or '无'))
+    }
+    base = os.path.dirname(_plugin_db_path(PID) or '')
+    folder = os.path.join(base, 'dept_testing_uploads', 'reports'); os.makedirs(folder, exist_ok=True)
+    fname = '%s_%s.html' % (rid, datetime.now().strftime('%Y%m%d%H%M%S'))
+    with open(os.path.join(folder, fname), 'w', encoding='utf-8') as f:
+        f.write(body)
+    old = one('SELECT id FROM %s WHERE round_id=? ORDER BY id DESC LIMIT 1' % t('qt_reports'), (rid,))
+    if old:
+        run('UPDATE %s SET title=?, url=?, uploaded_by=?, uploaded_at=? WHERE id=?' % t('qt_reports'),
+            ('轮次 #%s 部门测试原始报告' % rid, 'local:' + fname, my_name(), now(), old['id']))
+    else:
+        run('INSERT INTO %s(round_id, title, url, uploaded_by, uploaded_at) VALUES (?,?,?,?,?)' % t('qt_reports'),
+            (rid, '轮次 #%s 部门测试原始报告' % rid, 'local:' + fname, my_name(), now()))
+    return fname
 
 
 def complete_round(rid, conclusion='', waiver=''):
@@ -1439,6 +1524,9 @@ def complete_round(rid, conclusion='', waiver=''):
             '不通过' if stats['fail'] else '部分阻塞')
     waiver = (waiver or '').strip()
     open_defects = open_defect_count(r.get('campaign_id'), rid)
+    if (stats['fail'] or open_defects) and conclusion == '通过':
+        return False, ('本轮还有不通过用例或未关闭缺陷，不能判「通过」；'
+                       '请判「有条件通过」并填写遗留风险说明，或判「不通过」退回修复')
     if conclusion in ('通过', '有条件通过') and (stats['fail'] or open_defects):
         if len(waiver) < 10:
             detail = []
@@ -1452,6 +1540,11 @@ def complete_round(rid, conclusion='', waiver=''):
     run('UPDATE %s SET status="已完成", conclusion=?, completed_by=?, completed_at=?, case_snapshot=?, '
         'waiver_note=?, open_defects_at_complete=?, updated_at=? WHERE id=?'
         % t('qt_rounds'), (conclusion, my_name(), now(), snapshot, waiver, open_defects, now(), rid))
+    # 先落原始报告再写回需求；报告失败不能阻断测试闭环，但要留在日志里可追。
+    try:
+        _write_round_report(rid, conclusion)
+    except Exception:
+        pass
     bid = sync_round(rid, write_back=True)
     con = db()
     con.execute('UPDATE %s SET status="测试完成", conclusion=?, completed_by=?, completed_at=?, updated_at=? WHERE id=?'

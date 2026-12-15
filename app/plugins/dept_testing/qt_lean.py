@@ -1019,9 +1019,11 @@ def task_exec_save(cid):
         detail = remark or actual
         desc = ('%s 执行不通过' % (case.get('title') or case.get('code') or '')) + (('：' + detail) if detail else '')
         effective_bug = bug_no or (defect.get('bug_no') if defect else '')
-        req = D.one('SELECT developer, req_type FROM %s WHERE id=?' % D.t('qt_requirements'),
+        req = D.one('SELECT developer, req_type, demand_id FROM %s WHERE id=?' % D.t('qt_requirements'),
                     (int(case.get('requirement_id') or 0),)) or {}
         assignee = (req.get('developer') or '').strip()
+        if not assignee and req.get('demand_id'):
+            assignee = D.demand_owner(req.get('demand_id'))
         dtype = (req.get('req_type') or '功能').strip() or '功能'
         if defect:
             D.run('UPDATE %s SET description=?, bug_no=?, status=?, '
@@ -1224,6 +1226,21 @@ def _linked_demands_map():
     return _demand_index()[2]
 
 
+def _assignee_options():
+    """缺陷负责人候选：平台用户优先，取不到就退回任务/成员里出现过的名字。"""
+    names = []
+    try:
+        from plugin_system import get_plugin_db
+        con = get_plugin_db(None)
+        names = [r['username'] for r in con.execute('SELECT username FROM users ORDER BY username')]
+        con.close()
+    except Exception:
+        names = []
+    if not names:
+        names = [r['name'] for r in D.q('SELECT DISTINCT assignee name FROM %s WHERE COALESCE(assignee,"")<>""' % D.t('qt_defects'))]
+    return [n for n in names if n]
+
+
 @blueprint.route('/defects')
 def defects():
     status = (request.args.get('status') or '').strip()
@@ -1312,8 +1329,29 @@ def defects():
     highlight = (request.args.get('highlight') or request.args.get('hl') or '').strip()
     return render_template('qt_lean_defects.html', **_ctx(
         page='defects', rows=rows, status=status, keyword=keyword, campaign=campaign,
-        campaigns=campaigns, defect_status=DEFECT_STATUS, highlight=highlight,
+        campaigns=campaigns, defect_status=DEFECT_STATUS, highlight=highlight, assignees=_assignee_options(),
         ref=ref, ref_order=ref_order, page_no=page, pages=pages, total=total, size=size))
+
+
+@blueprint.route('/defects/<int:bid>/assign', methods=['POST'])
+def defect_assign(bid):
+    """缺陷列表快速指派负责人：谁处理这个 bug，不再只有“下状态”没有“给人”。"""
+    row = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_defects'), (bid,))
+    if not row:
+        abort(404)
+    cid = int(row.get('campaign_id') or 0)
+    camp = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (cid,)) if cid else None
+    allowed = bool(camp and D.can_edit(camp)) or _can_edit_defect(row) or _is_admin()
+    if not allowed:
+        flash('只有任务负责人、缺陷登记人或测试管理员可以指派缺陷', 'error')
+        return redirect(url_for('dept_testing.defects'))
+    who = (request.form.get('assignee') or '').strip()
+    if not who:
+        flash('请填写缺陷负责人', 'error')
+        return redirect(request.referrer or url_for('dept_testing.defects'))
+    D.run('UPDATE %s SET assignee=?, updated_at=? WHERE id=?' % D.t('qt_defects'), (who, D.now(), bid))
+    flash('缺陷 %s 已指派给 %s' % (row.get('bug_no') or D.defect_no(row), who), 'success')
+    return redirect(request.referrer or url_for('dept_testing.defects'))
 
 
 @blueprint.route('/defects/new', methods=['GET', 'POST'])
