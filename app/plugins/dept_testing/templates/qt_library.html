@@ -255,7 +255,7 @@
       </span>
       {% if kind == 'cases' %}
       <span id="libBulkReview" style="display:none;gap:6px;align-items:center">
-        <select class="qt-select" name="reviewers" multiple size="3" style="min-width:220px">
+        <select class="qt-select" name="reviewers" multiple size="3" style="min-width:220px" data-searchable>
           {% for u in users %}<option value="{{ u.username }}">{{ u.display_name or u.username }}{% if u.department %} · {{ u.department }}{% endif %}</option>{% endfor %}
         </select>
         <span class="qt-small qt-muted">可多选评审人</span>

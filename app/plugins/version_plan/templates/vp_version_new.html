@@ -5,7 +5,7 @@
 <div class="vp-page-head">
   <div>
     <h1>＋ 新建版本</h1>
-    <p>先选产品，再选这个版本要纳入的需求。默认至少纳入 1 条；只占版本号时走「仅创建空版本」。</p>
+    <p>先选产品，再选这个版本要纳入的需求。提交后立即冻结需求范围；只占版本号时走「仅创建空版本」。</p>
   </div>
   <div class="vp-head-actions">
     <a class="vp-btn" href="{{ url_for('version_plan.versions') }}">← 返回版本与排期</a>
@@ -73,7 +73,7 @@
   <div class="vp-card">
     <div class="vp-card-hd">
       <h3 style="margin:0">③ 纳入需求</h3>
-      <span class="vp-muted">已勾选的需求会随版本一起写入，失败项会逐条返回</span>
+      <span class="vp-muted">已勾选的需求会随版本一起纳入并冻结，未通过准入的会逐条返回</span>
     </div>
 
     {% if normal %}
@@ -144,9 +144,9 @@
   <div class="vp-card">
     <div class="vp-toolbar" style="margin:0;flex-wrap:wrap">
       <button class="vp-btn" type="button" data-draft-save title="只保存在本机浏览器，不创建版本；已勾选需求不保存">保存草稿</button>
-      <button class="vp-btn vp-btn-primary" type="submit" name="create_mode" value="with_demands" data-submit-label="提交并纳入所选需求">提交并纳入所选需求</button>
+      <button class="vp-btn vp-btn-primary" type="submit" name="create_mode" value="with_demands" data-submit-label="提交并冻结需求">提交并冻结需求</button>
       <button class="vp-btn" type="submit" name="create_mode" value="empty" onclick="return prepareEmptyVersion(this.form)" data-submit-label="仅创建空版本">仅创建空版本</button>
-      <span class="vp-muted">默认至少选 1 条；空版本用于先占版本号，后续可在版本详情继续纳入。</span>
+      <span class="vp-muted">提交后立即冻结需求范围；空版本只占版本号，不冻结，后续再纳入需求。</span>
     </div>
   </div>
 </form>

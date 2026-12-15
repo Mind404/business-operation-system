@@ -414,7 +414,7 @@
         <div class="qt-form-row qt-mt">
           <div class="qt-field" style="flex:1">
             <label>评审人（可多选，Ctrl / Cmd 点选）</label>
-            <select class="qt-select" name="reviewers" multiple size="4">
+            <select class="qt-select" name="reviewers" multiple size="4" data-searchable>
               {% for u in users %}<option value="{{ u.username }}">{{ u.display_name or u.username }}{% if u.department %} · {{ u.department }}{% endif %}</option>{% endfor %}
             </select>
           </div>

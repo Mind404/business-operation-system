@@ -167,6 +167,9 @@ def summary_for(order):
         'requirement_id': int(req['id']) if req else 0,
         'dev_plan': (req.get('dev_plan') or '') if req else '',
         'change_scope': (req.get('change_scope') or '') if req else '',
+        'test_scope': (req.get('test_scope') or '') if req else '',
+        'qa_test_points': (req.get('qa_test_points') or '') if req else '',
+        'test_plan_note': (req.get('test_plan_note') or '') if req else '',
         'case_count': len(cases),
         # v17.8.22：需求详情/版本页读的是 custom_count，这里补别名，避免 KPI 显示空白
         'custom_count': len(cases),

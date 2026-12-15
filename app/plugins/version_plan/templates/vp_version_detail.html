@@ -548,7 +548,7 @@ document.addEventListener('DOMContentLoaded',function(){
 </div>
 
 <div class="vp-card" id="version-composition">
-  <div class="vp-card-hd"><h3 style="margin:0">🧾 版本构成</h3><span class="vp-muted">自动汇总 · 冻结时确认一次</span></div>
+  <div class="vp-card-hd"><h3 style="margin:0">🧾 版本构成</h3><span class="vp-muted">自动汇总 · 新建或冻结时确认一次</span></div>
   <div class="vp-note" style="border-color:#dbeafe;background:#f8fbff;color:#1e3a8a;margin-bottom:12px">
     版本号、基线、冻结/提测/发布日来自新建版本；需求、模块、客户、修改范围、测试范围和未关闭缺陷从需求工单、测试用例与缺陷台账自动汇总。<b>这里不再重复填写</b>，冻结时确认“本版本就这些内容”即可。
   </div>
@@ -619,7 +619,7 @@ document.addEventListener('DOMContentLoaded',function(){
         <span class="vp-missing">⚠ 版本构成已变化</span>
         <span class="vp-muted">需求或方案有增减，请在冻结时重新确认；转测会使用最后一次确认的快照。</span>
       {% else %}
-        <span class="vp-muted">尚未确认；冻结需求范围时系统会要求确认“本版本就这些内容”。</span>
+        <span class="vp-muted">尚未确认；新建带需求版本或冻结需求范围时，系统会要求确认“本版本就这些内容”。</span>
       {% endif %}
     </div>
 

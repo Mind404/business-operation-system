@@ -377,7 +377,7 @@
         </div>
         <label class="do-transfer-field">
           <span>接收人</span>
-          <select class="do-select" name="target" required>
+          <select class="do-select" name="target" required data-searchable>
             <option value="">选择接收人</option>
             {% for u in users if u.username != row['scheme_owner'] %}<option value="{{ u.username }}">{{ u.display_name or u.username }}</option>{% endfor %}
           </select>
@@ -433,7 +433,7 @@
         <div class="do-sec-head"><span class="do-sec-no">3</span><div><b>测试方案交接</b><span>锁定方案时必须指定确认人；三个确认人都确认后才能接测</span></div></div>
         <div class="do-grid">
           <div class="do-field"><label class="do-label">测试方案确认人 <em class="do-req">*</em><span class="do-hint">锁定方案时必选</span></label>
-            <select class="do-select" name="test_plan_owner" form="schemeForm" {{ 'disabled' if not can_scheme_edit }}>
+            <select class="do-select" name="test_plan_owner" form="schemeForm" data-searchable {{ 'disabled' if not can_scheme_edit }}>
               <option value="">请选择测试方案确认人</option>
               {% for u in users %}<option value="{{ u['username'] }}" {{ 'selected' if (scheme and scheme['test_plan_owner']==u['username']) or (not scheme and row['test_plan_owner']==u['username']) }}>{{ u['display_name'] or u['username'] }}</option>{% endfor %}
             </select>

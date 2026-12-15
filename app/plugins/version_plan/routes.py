@@ -375,9 +375,9 @@ def _all_products():
 
 @blueprint.context_processor
 def _vp_template_context():
-    """新建版本是公开业务，普通用户都能发起；已有版本的管理仍按产品负责人收口。"""
+    """新建版本只允许产品负责人发起；普通用户只读并提示联系对应负责人。"""
     try:
-        can_create = bool(_me()) and not _is_guest()
+        can_create = bool(_owned_products()) and not _is_guest()
     except Exception:
         can_create = False
     return {'can_create_version': can_create, 'can_manage_versions': bool(_owned_products())}
@@ -509,13 +509,27 @@ def _version_composition(no, product=''):
         else:
             missing_changes += 1
         test = (scheme.get('test_scope') or scheme.get('qa_test_points') or
-                scheme.get('test_plan_note') or '').strip()
+                scheme.get('test_plan_note') or summary.get('test_scope') or
+                summary.get('qa_test_points') or summary.get('test_plan_note') or '').strip()
+        case_list = summary.get('cases') or []
+        if not test and case_list:
+            # 需求方案只写了测试点、用例已锁定但没有 test_scope 文本时，
+            # “测试/回归范围”不能再判为缺失；直接用已关联用例生成可追溯摘要。
+            labels = []
+            for c in case_list[:8]:
+                code = (c.get('code') or '#%s' % c.get('id') or '').strip()
+                title = (c.get('title') or '').strip()
+                labels.append(('%s %s' % (code, title)).strip())
+            test = '已关联用例 %d 条：%s%s' % (
+                len(case_list), '；'.join(labels),
+                '；…' if len(case_list) > len(labels) else '')
         if test:
             tests.append('%s %s：%s' % (d.get('no') or '#%s' % d['id'], d.get('title') or '', test[:1000]))
         else:
             missing_tests += 1
         add_unique(customers, d.get('customer_name') or '')
-        for c in summary.get('cases') or []:
+        add_unique(modules, d.get('module') or '')
+        for c in case_list:
             add_unique(modules, c.get('module') or '')
         case_total += int(summary.get('case_count') or 0)
 
@@ -1272,22 +1286,21 @@ def version_check():
 @blueprint.route('/version_plan/versions/new', methods=['GET', 'POST'])
 def version_new():
     _ensure()
-    # 新建版本属于公开业务：普通用户都可以发起，不要求当前账号是产品负责人；访客只读。
+    # 新建版本只允许该产品的负责人操作；管理员保留平台兜底能力。
     if _is_guest():
         flash('访客只能查看，不能新建版本', 'error')
         return redirect(url_for('version_plan.versions'))
-    # 版本建好后的元数据、冻结与发布仍按这个版本的产品负责人/指定人员收口。
-    owned = _all_products()
+    owned = _owned_products()
     if not owned:
-        flash('当前系统还没有产品档案，请先在版本规划的产品页新增产品', 'error')
+        flash('新建版本仅产品负责人可操作。当前账号不是任何产品的负责人，请联系对应产品负责人创建，或由管理员将该产品负责人设为你。', 'error')
         return redirect(url_for('version_plan.versions'))
 
     if request.method == 'GET':
         product_code = (request.args.get('product') or '').strip()
         if product_code not in {p['code'] for p in owned}:
             mine = _owned_products()
-            # 新建版本默认落到“我负责的产品”，没有负责人身份时不预选，避免把张产品
-            # 从顶部新建版本带到 AE1 这种完全无关的产品。
+            # 新建页只对产品负责人开放，默认落到“我负责的第一个产品”，
+            # 避免从顶部入口进来时落到一个无关产品。
             product_code = mine[0]['code'] if mine else ''
         candidates = _version_candidates(product_code)
         normal = [d for d in candidates if not d.get('risk')]
@@ -1335,7 +1348,7 @@ def version_new():
         return redirect(url_for('version_plan.version_new', product=product_code))
     if mode == 'empty':
         if ids:
-            flash('「仅创建空版本」模式不会纳入已勾选需求；如要纳入，请用「创建并纳入所选需求」', 'error')
+            flash('「仅创建空版本」模式不会纳入已勾选需求；如要纳入，请用「提交并冻结需求」', 'error')
             return redirect(url_for('version_plan.version_new', product=product_code))
     else:
         mode = 'with_demands'
@@ -1343,6 +1356,12 @@ def version_new():
             flash('默认新建版本至少要纳入 1 条需求；如果只想先占版本号，请点「仅创建空版本」', 'error')
             return redirect(url_for('version_plan.version_new', product=product_code))
 
+    if mode == 'with_demands' and not _form('freeze_date'):
+        flash('提交并冻结需求前必须填写「需求冻结日」', 'error')
+        return redirect(url_for('version_plan.version_new', product=product_code,
+                                order_ids=request.form.getlist('order_ids'),
+                                freeze_date=_form('freeze_date'), test_date=_form('test_date'),
+                                release_date=_form('release_date')))
     risk_ack = _form('risk_ack') == '1'
     if mode == 'with_demands':
         selected = _orders_by_ids(ids)
@@ -1388,15 +1407,31 @@ def version_new():
         flash('版本未创建：所选需求都没有通过准入。%s' % '；'.join(errors), 'error')
         return redirect(url_for('version_plan.version_new', product=product_code))
 
-    _log('version', version_no, '新建版本',
-         '产品 %s · 纳入 %d 条需求' % (product_code or '未填', len(added)))
-    _log('version', version_no, '需求纳入版本',
-         '新建版本并纳入工单 #%s · 产品 %s' % (','.join(str(x['id']) for x in added), product_code))
     if errors:
-        flash('版本 %s 已创建并纳入 %d 条；未纳入 %d 条：%s'
+        _log('version', version_no, '新建版本',
+             '产品 %s · 纳入 %d 条需求（部分未纳入）' % (product_code or '未填', len(added)))
+        _log('version', version_no, '需求纳入版本',
+             '新建版本并纳入工单 #%s · 产品 %s' % (','.join(str(x['id']) for x in added), product_code))
+        flash('版本 %s 已创建并纳入 %d 条；未纳入 %d 条，暂不自动冻结：%s'
               % (version_no, len(added), len(errors), '；'.join(errors)), 'warning')
     else:
-        flash('版本 %s 已创建并纳入 %d 条需求' % (version_no, len(added)), 'success')
+        # “提交并冻结需求”即冻结：创建成功后一次写成需求范围快照，
+        # 不再要求用户回到详情页再点一次“冻结需求范围”，避免忘点卡流程。
+        composition = _version_composition(version_no, product_code)
+        comp_json = json.dumps(composition, ensure_ascii=False)
+        db.execute('UPDATE %s SET status=?, status_override="", frozen_at=?, frozen_by=?, '
+                   'scope_frozen_at=?, composition_snapshot=?, composition_hash=?, '
+                   'composition_confirmed_by=?, composition_confirmed_at=?, updated_at=? WHERE id=?'
+                   % _t(L_VERSIONS),
+                   ('已冻结', _now(), _my_name(), _now(), comp_json, composition['hash'],
+                    _my_name(), _now(), _now(), v['id']))
+        db.commit()
+        _log('version', version_no, '新建版本并冻结需求范围',
+             '产品 %s · 纳入 %d 条需求 · 构成已确认' % (product_code or '未填', len(added)))
+        _log('version', version_no, '需求纳入版本',
+             '新建版本并冻结 · 工单 #%s · 产品 %s' % (','.join(str(x['id']) for x in added), product_code))
+        flash('版本 %s 已创建，纳入 %d 条需求并冻结需求范围；可直接去展开 WBS'
+              % (version_no, len(added)), 'success')
     return redirect(url_for('version_plan.version_detail', no=version_no, product=product_code))
 
 
