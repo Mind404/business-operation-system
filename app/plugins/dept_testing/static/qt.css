@@ -508,3 +508,15 @@ select.qt-input[multiple] option { padding: 2px 4px; }
 .qt-input::placeholder, .qt-select::placeholder, .qt-textarea::placeholder { color: #6b7a90; opacity: 1; }
 .qt-table th { color: #31435c; }
 .qt-head p { font-size: 13px; }
+
+/* v17.9.15.7 转测研发会签 */
+.qt-wf-list{display:grid;gap:6px}
+.qt-wf-item{display:flex;align-items:center;gap:10px;border:1px solid var(--qt-line,#e2e8f0);border-radius:10px;background:#fff;padding:8px 10px}
+.qt-wf-avatar{width:28px;height:28px;border-radius:50%;background:#e0efff;color:#1d4ed8;display:flex;align-items:center;justify-content:center;font-weight:700;flex:0 0 auto}
+.qt-wf-item>div{flex:1;min-width:0}
+.qt-approver-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px;margin:6px 0 4px}
+.qt-approver{display:flex;align-items:center;gap:8px;border:1px solid #e2e8f0;border-radius:9px;background:#fff;padding:7px 9px;cursor:pointer;font-size:12px}
+.qt-approver:hover{border-color:#bfdbfe;background:#f8fbff}
+.qt-approver input{width:15px;height:15px;accent-color:#2563eb}
+.qt-approver b{display:block;color:#0f172a;font-size:12.5px}
+.qt-approver small{display:block;color:#64748b;font-size:11px}

@@ -5634,3 +5634,8 @@ def admin_approval_summary(db, username):
         'icon': '🧪',
         'note': '转测确认 %d · 用例会签 %d' % (int(transfer_n or 0), int(case_n or 0)),
     }]
+
+
+def workflow_action(ctx):
+    """内置审批引擎回调：转测研发会签通过后推进业务状态。"""
+    return qt_lean.transfer_workflow_action(ctx)

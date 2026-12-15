@@ -206,6 +206,9 @@ TABLES = [
         new_feature_note TEXT DEFAULT '',
         regression_note TEXT DEFAULT '',
         dev_confirm_json TEXT DEFAULT '',
+        dev_approvers TEXT DEFAULT '',
+        wf_instance_id TEXT DEFAULT '',
+        wf_started_at TEXT DEFAULT '',
         updated_by TEXT DEFAULT '',
         updated_at TEXT)'''),
     ('qt_modules', '''CREATE TABLE IF NOT EXISTS qt_modules (
@@ -431,6 +434,8 @@ DT_EXTRA = {
                      ('test_accept_by', 'TEXT DEFAULT ""'), ('test_accept_at', 'TEXT DEFAULT ""'),
                      ('scope_snapshot', 'TEXT DEFAULT ""'), ('change_version', 'INTEGER DEFAULT 0'),
                      ('dev_confirm_json', 'TEXT DEFAULT ""'),
+                     ('dev_approvers', 'TEXT DEFAULT ""'), ('wf_instance_id', 'TEXT DEFAULT ""'),
+                     ('wf_started_at', 'TEXT DEFAULT ""'),
                      ('new_feature_note', 'TEXT DEFAULT ""'), ('regression_note', 'TEXT DEFAULT ""')],
     'dt_batches': [('round_id', 'INTEGER DEFAULT 0'), ('campaign_id', 'INTEGER DEFAULT 0'),
                    ('report_url', 'TEXT DEFAULT ""'), ('source', 'TEXT DEFAULT ""'),

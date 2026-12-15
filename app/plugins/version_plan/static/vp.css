@@ -58,6 +58,7 @@
 .vp-card-hd h3 { margin: 0; }
 .vp-row2 { display: grid; grid-template-columns: 1.35fr 1fr; gap: 14px; align-items: start; }
 .vp-row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; align-items: start; }
+.vp-row4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; align-items: start; }
 
 /* ---------- KPI 卡 ---------- */
 .vp-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 14px; }
@@ -241,7 +242,7 @@
 /* ---------- 响应式 ---------- */
 @media (max-width: 1180px) {
   .vp-kpis { grid-template-columns: repeat(2, 1fr); }
-  .vp-row2, .vp-row3 { grid-template-columns: 1fr; }
+  .vp-row2, .vp-row3, .vp-row4 { grid-template-columns: 1fr; }
   .vp-board { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 760px) {
@@ -529,3 +530,20 @@
 
 .vp-btn-danger-solid { background: #b91c1c; border-color: #b91c1c; color: #fff; font-weight: 600; }
 .vp-btn-danger-solid:hover { background: #991b1b; border-color: #991b1b; color: #fff; }
+
+/* v17.9.15.7 版本构成：自动汇总 + 冻结确认 */
+.vp-comp-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:0 0 14px}
+.vp-comp-stats>div{border:1px solid var(--vp-line);border-radius:10px;background:#fff;padding:10px 12px}
+.vp-comp-stats b{display:block;font-size:20px;line-height:1.2;color:#0f172a}
+.vp-comp-stats span{display:block;margin-top:2px;font-size:12px;color:var(--vp-muted)}
+.vp-comp-ro{border:1px solid var(--vp-line);border-radius:8px;background:#f8fafc;padding:8px 10px;font-size:13px;color:#334155;min-height:36px;display:flex;align-items:center}
+.vp-comp-chips{display:flex;flex-wrap:wrap;gap:6px;min-height:34px;align-items:center}
+.vp-comp-list{max-height:230px;overflow:auto;border:1px solid var(--vp-line);border-radius:8px;background:#fff;padding:8px 10px;font-size:12px;line-height:1.7;color:#334155}
+.vp-comp-list>div{padding:3px 0;border-bottom:1px dashed #f1f5f9}
+.vp-comp-list>div:last-child{border-bottom:0}
+.vp-comp-risk{margin-top:12px;border:1px dashed var(--vp-line);border-radius:10px;padding:8px 12px;background:#fcfdff}
+.vp-comp-risk summary{cursor:pointer;font-size:13px;font-weight:600;color:#334155}
+.vp-comp-state{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid var(--vp-line);font-size:12px}
+.vp-ok{color:#047857;font-weight:600}
+.vp-missing{color:#b45309;font-weight:600}
+@media(max-width:760px){.vp-comp-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}

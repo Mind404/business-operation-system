@@ -335,8 +335,8 @@
     {% set round_done = round and round.status in ('已完成', '已归档') %}
     <div class="qt-flow" style="grid-template-columns:repeat(2,minmax(0,1fr))">
       <div class="qt-flow-step {{ 'done' if dev_done else 'active' }}">
-        <div><span class="no">1</span><b>研发三方向确认</b></div>
-        <small>{% if dev_done %}{{ transfer.dev_confirm_by|disp or '产品负责人' }}{% if transfer.dev_confirm_at %} · {{ transfer.dev_confirm_at }}{% endif %}{% else %}待协议栈 / 物联网 / 平台侧三个确认人各自确认{% endif %}</small>
+        <div><span class="no">1</span><b>研发会签</b></div>
+        <small>{% if dev_done %}{{ transfer.dev_confirm_by|disp or '产品负责人' }}{% if transfer.dev_confirm_at %} · {{ transfer.dev_confirm_at }}{% endif %}{% else %}待研发确认人会签；全部同意后自动进入待测试接收{% endif %}</small>
       </div>
       <div class="qt-flow-step {{ 'done' if test_done else ('active' if dev_done else '') }}">
         <div><span class="no">2</span><b>测试侧核对并接测</b></div>
@@ -353,6 +353,17 @@
     <div class="qt-note">
       <b>自动带出（只读）</b>
       <span>版本：{{ version or '—' }}；版本状态：{{ vinfo.status or '—' }}；需求 {{ reqs|length }} 条；用例 {{ stats.case_total }} 条；WBS {{ snap.get('wbs', {}).get('done', 0) }}/{{ snap.get('wbs', {}).get('total', 0) }} 完成。需求清单与范围维护见“2 测试范围”。</span>
+      {% if version %}
+      <span style="margin-left:8px">版本构成：
+        {% if version_comp.confirmed %}<b style="color:#047857">已确认</b> · {{ version_comp.demand_count }} 条需求 / {{ version_comp.case_total }} 条用例 · {{ version_comp.confirmed_at[:16] }}
+        {% elif version_comp.changed %}<b style="color:#b45309">已变化，待重新确认</b>
+        {% else %}<b style="color:#b45309">未确认（冻结版本时确认）</b>{% endif %}
+        <a href="{{ url_for('version_plan.version_detail', no=version, product=camp.get('product_code') or '') }}#version-composition" target="_blank">查看 →</a>
+      </span>
+      {% if transfer_scope.version_scope %}
+      <span style="margin-left:8px">转测冻结依据：<b>版本构成 {{ transfer_scope.version_scope.hash[:8] }}</b>{% if transfer_scope.version_scope.confirmed_at %} · {{ transfer_scope.version_scope.confirmed_at[:16] }}{% endif %}</span>
+      {% endif %}
+      {% endif %}
     </div>
 
     {% if not can_edit_transfer and not can_dev and not can_accept and not round_done %}
@@ -360,7 +371,7 @@
       {% if confirm_status == '已接收' %}
       已接测，转测单已锁定；要改版本号、被测文件或测试范围，请先点“发起变更退回”，退回研发确认后再保存；接测即执行，不再单独进入“接收并执行”。
       {% elif confirm_status == '待研发确认' %}
-      等待产品负责人做研发侧确认；保存按钮只对测试负责人开放。
+      等待产品负责人发起研发会签；会签期间转测单锁定，全部同意后测试侧接测。
       {% elif confirm_status == '待测试接收' %}
       等待测试负责人接测；接测前执行页只读。
       {% else %}
@@ -379,60 +390,57 @@
       <input type="hidden" name="round_id" value="{{ round.id }}">
       {% include '_qt_transfer_fields.html' %}
 
-      {% if dev_directions and (can_dev or dev_confirm['protocol']['rows'] or dev_confirm['iot']['rows'] or dev_confirm['platform']['rows']) %}
+      {% if confirm_status == '待研发确认' %}
       <div class="qt-card" style="margin-top:12px;background:#fcfdff">
         <div class="qt-card-hd">
-          <h3>研发侧确认：协议栈 / 物联网 / 平台侧修改边界</h3>
-          <span class="qt-sub">产品负责人先给三个方向各指定一名不同的研发确认人；每位确认人登录后各自勾选留痕，三方都确认后自动转测试接测</span>
+          <h3>研发会签</h3>
+          <span class="qt-sub">系统内置审批 · 产品负责人选择研发确认人 · 全部同意后自动进入「待测试接收」</span>
         </div>
-        {% if can_dev %}<input type="hidden" name="dev_scope_present" value="1">{% endif %}
-        <div class="qt-dev-grid">
-          {% for key, label in dev_directions %}
-          {% set d = dev_confirm[key] %}
-          {% set assigned = d['by'] or dev_confirm.assignees.get(key) or '待指定' %}
-          {% set can_confirm = dev_can_confirm[key] %}
-          {% set can_edit_card = (can_dev or can_confirm) and not d.confirmed %}
-          <section class="qt-dev-card {{ 'k-iot' if key=='iot' else ('k-platform' if key=='platform' else '') }}">
-            <div class="qt-dev-head"><span class="dot"></span>{{ label }} <span class="qt-tag {{ 't-green' if d.confirmed else 't-gray' }}">{{ '已确认' if d.confirmed else '待确认' }}</span><span class="qt-muted" style="margin-left:auto;font-size:11px">{{ d['rows']|length }} 条</span></div>
-            {% if can_dev and not d.confirmed %}
-            <div class="qt-field" style="margin:6px 0 8px">
-              <label style="font-size:12px;color:#475569">本方向确认人</label>
-              <select class="qt-input" name="dev_owner_{{ key }}">
-                <option value="" {{ 'selected' if not dev_confirm.assignees.get(key) }}>请选择研发确认人</option>
-                {% for u in dev_users %}
-                <option value="{{ u.username or u.display_name }}" {{ 'selected' if (dev_confirm.assignees.get(key) or '') in (u.username, u.display_name) }}>{{ u.display_name or u.username }}（{{ u.username or '—' }}）</option>
-                {% endfor %}
-              </select>
+        {% if transfer_wf.running or transfer_wf.error %}
+          <div class="qt-note" style="border-color:{{ '#fecaca' if transfer_wf.error else '#bfdbfe' }};background:{{ '#fff7f7' if transfer_wf.error else '#f8fbff' }};margin-bottom:10px">
+            <b>{{ '会签执行异常' if transfer_wf.error else '会签进行中' }}</b><span>{% if transfer_wf.error %}审批已提交，但业务写回失败；请联系管理员在审批中心重试或查看错误，不要重复发起。{% else %}已通过 {{ transfer_wf.tasks|selectattr('status','equalto','approved')|list|length }}/{{ transfer_wf.tasks|length }} 人；当前转测单锁定，全部同意后自动流转。{% endif %}</span>
+            <a href="{{ url_for('workflow.instance', instance_id=transfer_wf.instance_id) }}" target="_blank" style="margin-left:auto">查看审批详情 →</a>
+          </div>
+          <div class="qt-wf-list">
+            {% for t in transfer_wf.tasks %}
+            <div class="qt-wf-item">
+              <span class="qt-wf-avatar">{{ (t.assignee_name or t.assignee_id or '?')[:1] }}</span>
+              <div><b>{{ t.assignee_name or t.assignee_id }}</b><div class="qt-small qt-muted">{{ t.name or '研发影响面会签' }}</div></div>
+              <span class="qt-tag {{ 't-green' if t.status == 'approved' else ('t-red' if t.status == 'rejected' else 't-gray') }}">{{ {'approved':'已同意','pending':'待确认','rejected':'已驳回','cancelled':'已取消'}.get(t.status, t.status) }}</span>
             </div>
-            {% elif d.by %}
-            <div class="qt-small qt-muted" style="margin:6px 0 8px">确认人：<b style="color:#334155">{{ d.by|disp }}</b>{% if d.at %} · {{ d.at }}{% endif %}</div>
-            {% elif not d.confirmed %}
-            <div class="qt-small qt-muted" style="margin:6px 0 8px">确认人：{{ assigned|disp }}</div>
-            {% endif %}
-            {% if can_edit_card %}
-            <textarea name="dev_{{ key }}" rows="5" placeholder="一行一条修改点/边界，例如：重连时序只改状态机，不改射频参数">{{ d['rows']|join('\n') }}</textarea>
-            {% else %}
-            {% if d['rows'] %}<div class="qt-dev-ro">{% for item in d['rows'] %}<div>• {{ item }}</div>{% endfor %}</div>{% else %}<div class="qt-small qt-muted">产品负责人尚未填写。</div>{% endif %}
-            {% endif %}
-            {% if d.confirmed %}
-            <div class="qt-dev-ok">✓ {{ d.by or assigned }} 已确认{% if d.at %} · {{ d.at }}{% endif %}</div>
-            {% elif can_confirm %}
-            <label class="qt-dev-check"><input type="checkbox" name="dev_ok_{{ key }}"> 我确认{{ label }}的修改方向与边界</label>
-            <div style="margin-top:8px"><button class="qt-btn qt-btn-sm qt-btn-primary" type="submit"
-              formaction="{{ url_for('dept_testing.transfer_dev_confirm_direction', cid=camp.id) }}"
-              name="direction" value="{{ key }}">确认「{{ label }}」并留痕</button></div>
-            {% else %}
-            <div class="qt-small qt-muted" style="margin-top:8px">等待确认人 <b>{{ assigned|disp }}</b> 登录确认；当前账号不能代确认。</div>
-            {% endif %}
-            {% if can_dev and d.confirmed %}
-            <div style="margin-top:8px"><button class="qt-btn qt-btn-sm" type="submit"
-              formaction="{{ url_for('dept_testing.transfer_dev_reset', cid=camp.id) }}"
-              name="direction" value="{{ key }}" onclick="return confirm('撤回「{{ label }}」确认？撤回后该方向需重新确认。')">撤回本方向确认</button></div>
-            {% endif %}
-          </section>
-          {% endfor %}
-        </div>
-        {% if can_dev and not dev_ready %}<div class="qt-small" style="margin-top:8px;color:#a35a00">提示：产品负责人先保存修改边界与三个确认人；每位确认人登录后各自确认，三方齐全才转测试接测。</div>{% endif %}
+            {% endfor %}
+          </div>
+          <div class="qt-small qt-muted" style="margin-top:8px">审批人如需留言/驳回，请到审批详情页处理；驳回后本单自动退回修改，可重新发起。</div>
+        {% else %}
+          {% if transfer_wf.rejected %}
+          <div class="qt-note" style="border-color:#fecaca;background:#fff7f7;color:#991b1b;margin-bottom:10px">
+            <b>上次会签被驳回</b><span>按审批意见修改转测内容后，重新选择确认人并发起。</span>
+          </div>
+          {% endif %}
+          {% if can_dev %}
+          <div class="qt-field">
+            <label>研发确认人（至少 2 人，可多选）</label>
+            <div class="qt-approver-grid">
+              {% for u in dev_users %}
+              <label class="qt-approver">
+                <input type="checkbox" name="dev_approvers" value="{{ u.username }}" {{ 'checked' if u.username in (transfer_wf.approvers or []) }}>
+                <span><b>{{ u.display_name or u.username }}</b><small>{{ u.username }}{% if u.department %} · {{ u.department }}{% endif %}</small></span>
+              </label>
+              {% endfor %}
+            </div>
+            <div class="qt-small qt-muted">会签人由系统审批引擎逐人生成待办；全部同意才流转，任一人驳回则退回本单。上次同产品确认人会默认带出。</div>
+          </div>
+          <div class="qt-actions" style="margin-top:10px">
+            <button class="qt-btn qt-btn-primary" type="submit" name="start_approval" value="1">提交研发会签</button>
+            <span class="qt-small qt-muted">提交前请先保存好版本号、被测文件和范围；提交后转测单锁定。</span>
+          </div>
+          {% else %}
+          <div class="qt-small qt-muted">等待产品负责人选择研发确认人并发起会签；当前账号只读。</div>
+          {% if transfer_wf.approvers %}
+          <div class="qt-note" style="margin-top:8px"><b>已选确认人</b><span>{% for x in transfer_wf.approvers %}{{ x }}{{ '、' if not loop.last }}{% endfor %}（{{ transfer_wf.approvers|length }} 人）</span></div>
+          {% endif %}
+          {% endif %}
+        {% endif %}
       </div>
       {% endif %}
 
@@ -466,10 +474,10 @@
       {% endif %}
 
       <div class="qt-actions" style="margin-top:12px">
-        {% if can_edit_transfer %}<button class="qt-btn qt-btn-primary" type="submit">保存转测单</button>{% endif %}
+        {% if can_edit_transfer %}<button class="qt-btn{% if not can_dev %} qt-btn-primary{% endif %}" type="submit">{% if can_dev %}保存草稿（不发起会签）{% else %}保存转测单{% endif %}</button>{% endif %}
         {% if can_accept %}<button class="qt-btn qt-btn-primary" type="submit" formaction="{{ url_for('dept_testing.transfer_test_accept', cid=camp.id) }}" {{ 'disabled title="先补齐接测核对项"' if not accept_gate.ok }}>测试侧接测确认，开始执行</button>{% endif %}
         {% if confirm_status in ('待测试接收', '已接收') and (is_test_owner or is_product_owner) %}
-          <button class="qt-btn" type="submit" formaction="{{ url_for('dept_testing.transfer_reopen', cid=camp.id) }}" onclick="return confirm('退回研发侧修改？确认后需要重新做三方向确认再交测试接测。')">{{ '退回研发修改' if confirm_status == '待测试接收' else '发起变更退回' }}</button>
+          <button class="qt-btn" type="submit" formaction="{{ url_for('dept_testing.transfer_reopen', cid=camp.id) }}" onclick="return confirm('退回研发侧修改？确认后需要重新发起研发会签再交测试接测。')">{{ '退回研发修改' if confirm_status == '待测试接收' else '发起变更退回' }}</button>
           <input class="qt-input" name="reason" placeholder="退回/变更原因" style="max-width:220px">
         {% endif %}
       </div>

@@ -131,6 +131,10 @@ DDL = [
         release_confirm_json TEXT DEFAULT '',
         regression_only INTEGER DEFAULT 0,
         regression_reason TEXT DEFAULT '',
+        composition_snapshot TEXT DEFAULT '',
+        composition_hash TEXT DEFAULT '',
+        composition_confirmed_by TEXT DEFAULT '',
+        composition_confirmed_at TEXT DEFAULT '',
         created_at TEXT,
         updated_at TEXT,
         UNIQUE(product_code, version_no))''' ),
@@ -208,6 +212,10 @@ _RELEASE_COLUMNS = [
     ('regression_only', 'INTEGER DEFAULT 0'),
     ('regression_reason', "TEXT DEFAULT ''"),
     ('status_override', "TEXT DEFAULT ''"),
+    ('composition_snapshot', "TEXT DEFAULT ''"),
+    ('composition_hash', "TEXT DEFAULT ''"),
+    ('composition_confirmed_by', "TEXT DEFAULT ''"),
+    ('composition_confirmed_at', "TEXT DEFAULT ''"),
 ]
 
 
@@ -422,6 +430,138 @@ def _orders_of_version(version_no, product_code=''):
                        "(COALESCE(version_product,'')='' OR version_product=?) ORDER BY id",
                        (version_no or '', product_code))
     return _orders("WHERE COALESCE(version_no,'')=? ORDER BY id", (version_no or '',))
+
+
+def _composition_schemes(order_ids):
+    """版本构成只读需求工单当前方案，不在版本页重复维护第二份。"""
+    ids = [int(x) for x in (order_ids or []) if str(x).strip()]
+    if not ids:
+        return {}
+    con = _orders_db()
+    if con is None:
+        return {}
+    try:
+        marks = ','.join('?' * len(ids))
+        rows = con.execute(
+            'SELECT * FROM demand_order_schemes WHERE order_id IN (%s) '
+            'AND COALESCE(is_current,1)=1 ORDER BY id DESC' % marks, tuple(ids)).fetchall()
+        out = {}
+        for r in rows:
+            d = dict(r)
+            out.setdefault(int(d['order_id']), d)
+        return out
+    except Exception:
+        return {}
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
+
+
+def _version_composition(no, product=''):
+    """版本详情“版本构成”：需求、模块、客户、修改范围、测试范围、未关闭缺陷自动汇总。"""
+    import hashlib
+    v = _get_version(no, product or None) or {}
+    demands = _orders_of_version(no, product or '')
+    schemes = _composition_schemes([d['id'] for d in demands])
+    modules, customers, changes, tests, open_defects = [], [], [], [], []
+    case_total = 0
+    missing_changes = 0
+    missing_tests = 0
+
+    def add_unique(target, value):
+        for piece in re.split(r'[，,、;；\n]+', value or ''):
+            piece = piece.strip()
+            if piece and piece not in target:
+                target.append(piece)
+
+    for d in demands:
+        scheme = schemes.get(int(d['id'])) or {}
+        try:
+            import test_design
+            summary = test_design.summary_for(d)
+        except Exception:
+            summary = {}
+        # 需求工单的测试方案还没回写测试插件时，直接按 demand_id/单号补齐用例数与模块。
+        if not (summary.get('cases') or []):
+            try:
+                con = get_plugin_db('dept_testing')
+                rows = [dict(x) for x in con.execute(
+                    'SELECT DISTINCT c.id,c.code,c.title,c.module FROM qt_cases c '
+                    'LEFT JOIN qt_requirements r ON r.id=c.requirement_id '
+                    'WHERE c.deleted_at IS NULL AND (c.demand_id=? OR c.demand_no=? '
+                    'OR r.demand_id=? OR r.demand_no=?) '
+                    'AND (COALESCE(c.product_code,"")=? OR COALESCE(c.product_code,"")="") ORDER BY c.id',
+                    (int(d['id']), d.get('no') or '', int(d['id']), d.get('no') or '',
+                     product or '')).fetchall()]
+                con.close()
+                if rows:
+                    summary['cases'] = rows
+                    summary['case_count'] = len(rows)
+                    summary['case_total'] = len(rows)
+            except Exception:
+                pass
+        change = (scheme.get('change_scope') or summary.get('change_scope') or
+                  scheme.get('dev_plan') or summary.get('dev_plan') or '').strip()
+        if change:
+            changes.append('%s %s：%s' % (d.get('no') or '#%s' % d['id'], d.get('title') or '', change[:1000]))
+        else:
+            missing_changes += 1
+        test = (scheme.get('test_scope') or scheme.get('qa_test_points') or
+                scheme.get('test_plan_note') or '').strip()
+        if test:
+            tests.append('%s %s：%s' % (d.get('no') or '#%s' % d['id'], d.get('title') or '', test[:1000]))
+        else:
+            missing_tests += 1
+        add_unique(customers, d.get('customer_name') or '')
+        for c in summary.get('cases') or []:
+            add_unique(modules, c.get('module') or '')
+        case_total += int(summary.get('case_count') or 0)
+
+    add_unique(modules, v.get('modules') or '')
+    add_unique(customers, v.get('target_customers') or '')
+    try:
+        con = get_plugin_db('dept_testing')
+        for r in con.execute(
+                "SELECT bug_no,description,status,severity FROM qt_defects "
+                "WHERE COALESCE(found_version,'')=? AND status NOT IN ('已关闭') "
+                "ORDER BY id DESC LIMIT 30", (no or '',)).fetchall():
+            open_defects.append(dict(r))
+        con.close()
+    except Exception:
+        pass
+
+    base = {
+        'version_no': no or '',
+        'product_code': product or '',
+        'demand_count': len(demands),
+        'demand_ids': [int(d['id']) for d in demands],
+        'modules': modules,
+        'customers': customers,
+        'changes': changes,
+        'tests': tests,
+        'case_total': case_total,
+        'open_defects': open_defects,
+        'base_version_no': v.get('base_version_no') or '',
+        'freeze_date': v.get('freeze_date') or '',
+        'test_date': v.get('test_date') or '',
+        'release_date': v.get('release_date') or '',
+    }
+    # 缺陷状态是动态执行信息，不进“版本构成”指纹；否则关一个缺陷就提示构成变化。
+    hash_base = {k: base[k] for k in ('version_no', 'product_code', 'demand_count', 'demand_ids',
+                                      'modules', 'customers', 'changes', 'tests',
+                                      'base_version_no', 'freeze_date', 'test_date', 'release_date')}
+    raw = json.dumps(hash_base, ensure_ascii=False, sort_keys=True)
+    digest = hashlib.sha256(raw.encode('utf-8')).hexdigest()
+    stored = (v.get('composition_hash') or '').strip()
+    return dict(base, hash=digest, confirmed=bool(stored and stored == digest),
+                confirmed_by=v.get('composition_confirmed_by') or '',
+                confirmed_at=v.get('composition_confirmed_at') or '',
+                changed=bool(stored and stored != digest),
+                missing_change=missing_changes, missing_test=missing_tests,
+                snapshot_raw=v.get('composition_snapshot') or '')
+
 
 
 def _unplanned(product_code=None, limit=0):
@@ -1348,7 +1488,7 @@ def version_detail(no):
             db.execute('UPDATE %s SET %s, updated_at=? WHERE id=?' % (_t(L_VERSIONS), ', '.join(sets)),
                        tuple(args) + (_now(), v['id']))
             db.commit()
-            _log('version', no, '更新版本元数据', '产品 %s' % (v['product_code'] or '未填'))
+            _log('version', no, '更新版本风险补充', '产品 %s' % (v['product_code'] or '未填'))
             flash('已保存', 'success')
         return redirect(url_for('version_plan.version_detail', no=no, product=product))
     demands = _orders_of_version(no, product)
@@ -1403,6 +1543,7 @@ def version_detail(no):
         wbs_projects = []
     can_expand_wbs = bool(_can_manage_version(v) and v['status'] not in ('已发布', '已归档', '待发布评审')
                           and not chain.get('regression_only'))
+    composition = _version_composition(no, product)
     return render_template('vp_version_detail.html', active='versions', v=v, demands=active_demands,
                            done_demands=done_demands, demand_total=len(demands),
                            release=release, unplanned=unplanned, products=_product_map(),
@@ -1422,6 +1563,7 @@ def version_detail(no):
                            test_owner_name=_release_test_owner(v),
                            unfreeze_info=_version_unfreeze_view(v),
                            can_manage=_can_manage_version(v), today=_today(), chain=chain,
+                           composition=composition,
                            wbs_projects=wbs_projects, can_expand_wbs=can_expand_wbs, wbs_default_new=not wbs_projects,
                            wbs_project_id=request.args.get('wbs_project_id', type=int) or 0)
 
@@ -1538,16 +1680,26 @@ def version_status(no):
             problems.append('没挂需求（至少 1 条）')
         if int(v.get('regression_only') or 0) and not (v.get('regression_reason') or '').strip():
             problems.append('纯回归版本必须写明原因/范围')
+        if _form('composition_confirm') != '1':
+            problems.append('请先确认「版本构成」无误')
         if problems:
             flash('冻结前还有未满足项：%s' % '；'.join(problems), 'error')
             return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+        composition = _version_composition(no, v['product_code'] or '')
+        comp_json = json.dumps(composition, ensure_ascii=False)
         if v['status'] == '规划中':
-            db.execute('UPDATE %s SET status=?, status_override="", frozen_at=?, frozen_by=?, scope_frozen_at=?, updated_at=? WHERE id=?'
-                       % _t(L_VERSIONS), (target, _now(), _my_name(), _now(), _now(), v['id']))
+            db.execute('UPDATE %s SET status=?, status_override="", frozen_at=?, frozen_by=?, scope_frozen_at=?, '
+                       'composition_snapshot=?, composition_hash=?, composition_confirmed_by=?, '
+                       'composition_confirmed_at=?, updated_at=? WHERE id=?'
+                       % _t(L_VERSIONS), (target, _now(), _my_name(), _now(), comp_json,
+                                         composition['hash'], _my_name(), _now(), _now(), v['id']))
         else:
             # 开发中/测试中/待发布评审阶段补做冻结：只登记冻结事实，主状态不动，继续按事实自动推进。
-            db.execute('UPDATE %s SET frozen_at=?, frozen_by=?, scope_frozen_at=?, updated_at=? WHERE id=?'
-                       % _t(L_VERSIONS), (_now(), _my_name(), _now(), _now(), v['id']))
+            db.execute('UPDATE %s SET frozen_at=?, frozen_by=?, scope_frozen_at=?, composition_snapshot=?, '
+                       'composition_hash=?, composition_confirmed_by=?, composition_confirmed_at=?, '
+                       'updated_at=? WHERE id=?'
+                       % _t(L_VERSIONS), (_now(), _my_name(), _now(), comp_json, composition['hash'],
+                                         _my_name(), _now(), _now(), v['id']))
     elif target == '已发布':
         flash('发布不能直接点：请走「发布评审」，评审通过后由系统发布', 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
@@ -1868,7 +2020,7 @@ def _release_blockers(v):
         blockers.append('版本范围未冻结')
     demands = _orders_of_version(no, product)
     if not demands and not int(v.get('regression_only') or 0):
-        blockers.append('本版没有需求；若是纯回归/纯补丁版本，请先在版本元数据里标记「纯回归版本」并写明原因')
+        blockers.append('本版没有需求；若是纯回归/纯补丁版本，请先在版本构成的风险补充里标记「纯回归版本」并写明原因')
     batches = _test_batches(no, product)
     active_batches = [b for b in batches if (b.get('status') or '') != '已作废']
     done_batches = [b for b in active_batches if (b.get('status') or '') in ('测试完成', '已完成')]

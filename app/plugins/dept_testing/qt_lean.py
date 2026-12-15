@@ -28,6 +28,194 @@ CONFIRM_CHANGE = '变更中'
 DEFECT_STATUS = ['待定位', '待修复', '修复中', '待验证', '已关闭', '重新打开', '挂起']
 SWCODE_RE = re.compile(r'^[A-Za-z0-9._/\- ]{1,64}$')
 
+_TRANSFER_DEF_PREFIX = 'dept_transfer_c'
+
+
+def _wf_main_db():
+    """流程引擎在平台主库，不能用 get_db()（请求插件库会路由到 dept_testing.db）。"""
+    from app import get_db as main_db
+    return main_db()
+
+
+def _wf_instance(instance_id):
+    if not instance_id:
+        return None
+    try:
+        from workflow_engine import get_instance
+        row = get_instance(_wf_main_db(), instance_id)
+        return dict(row) if row else None
+    except Exception:
+        return None
+
+
+def _wf_tasks(instance_id):
+    if not instance_id:
+        return []
+    try:
+        from workflow_engine import get_tasks
+        return [dict(x) for x in (get_tasks(_wf_main_db(), instance_id) or [])]
+    except Exception:
+        return []
+
+
+def _wf_user_names():
+    users = _platform_users()
+    return {u.get('username'): (u.get('display_name') or u.get('username')) for u in users if u.get('username')}
+
+
+def _approver_names(raw):
+    """审批人存 username（流程引擎 record_field 解析用），页面显示 display_name。"""
+    labels = _wf_user_names()
+    by_label = {v: k for k, v in labels.items()}
+    out = []
+    for x in re.split(r'[,，;；\s]+', raw or ''):
+        x = x.strip()
+        if not x:
+            continue
+        key = x if x in labels else by_label.get(x)
+        if key and key not in out:
+            out.append(key)
+    return out
+
+
+def _default_transfer_approvers(camp, tr=None):
+    # 先取同产品上一张转测单的会签人，避免每次重新选。
+    try:
+        rows = D.q(
+            'SELECT t.dev_approvers FROM %s t JOIN %s r ON r.id=t.round_id '
+            'JOIN %s c ON c.id=r.campaign_id WHERE c.product_code=? '
+            'AND COALESCE(t.dev_approvers,"")<>"" ORDER BY t.id DESC LIMIT 1'
+            % (D.t('qt_transfers'), D.t('qt_rounds'), D.t('qt_campaigns')),
+            (camp.get('product_code') or '',))
+        if rows:
+            names = _approver_names(rows[0].get('dev_approvers') or '')
+            if names:
+                return names
+    except Exception:
+        pass
+    # 旧三向数据：把原确认人映射为账号，作为默认会签人。
+    try:
+        data = _load_dev_confirm((tr or {}).get('dev_confirm_json'), '', '')
+        raw = ' '.join((data.get('assignees') or {}).values())
+        names = _approver_names(raw)
+        if names:
+            return names
+    except Exception:
+        pass
+    return []
+
+
+def _ensure_transfer_definition(camp):
+    key = '%s%d' % (_TRANSFER_DEF_PREFIX, int(camp['id']))
+    db = _wf_main_db()
+    from workflow_engine import build_simple_definition, get_current_version, save_definition
+    if get_current_version(db, key)[0]:
+        return key
+    definition = build_simple_definition(
+        key, '%s · 转测研发会签' % (camp.get('name') or '测试任务'),
+        [{'name': '研发影响面会签', 'assignee_type': 'record_field',
+          'assignee_value': 'approvers', 'mode': 'countersign',
+          'require_comment': False}],
+        action={'key': 'dept_testing.transfer.apply', 'label': '转测试接收',
+                'plugin': 'dept_testing'}, category='部门测试',
+        description='产品负责人提交转测单后，由指定研发确认人会签；全部同意才进入待测试接收。')
+    save_definition(db, key, definition['name'], definition, actor='系统',
+                    category='部门测试', description=definition.get('description') or '')
+    return key
+
+
+def _start_transfer_approval(camp, r, tr, approvers):
+    labels = _wf_user_names()
+    if len(approvers) < 2:
+        raise RuntimeError('至少选择 2 名研发确认人')
+    bad = [x for x in approvers if x not in labels]
+    if bad:
+        raise RuntimeError('审批人不是有效账号：%s' % '、'.join(bad))
+    key = _ensure_transfer_definition(camp)
+    version = (camp.get('target_version') or (r or {}).get('version_no') or '')
+    ctx = {
+        'approvers': list(approvers),
+        'approver_labels': [labels[x] for x in approvers],
+        'transfer_id': int(tr['id']),
+        'campaign_id': int(camp['id']),
+        'round_id': int(r['id']),
+        'product_code': camp.get('product_code') or '',
+        'version_no': version,
+        'software_version_code': tr.get('software_version_code') or '',
+        'demand_count': len(D.scope_requirement_ids(r['id'])),
+    }
+    inst = __import__('workflow_engine').start_instance(
+        _wf_main_db(), key, plugin_id='dept_testing', record_type='qt_transfer',
+        record_id=str(tr['id']), business_key='QT-T%d' % int(tr['id']),
+        title='%s · %s 转测研发会签' % (camp.get('name') or '测试任务',
+                                      tr.get('software_version_code') or version or ''),
+        context=ctx, initiator_name=D.my_name())
+    D.run('UPDATE %s SET dev_approvers=?, wf_instance_id=?, wf_started_at=?, updated_at=? WHERE id=?'
+          % D.t('qt_transfers'), (','.join(approvers), inst['id'], _now(), _now(), int(tr['id'])))
+    return inst
+
+
+def _sync_transfer_wf(tr, camp):
+    """页面读取时把流程终态同步回转测单；驳回后允许修改并重新发起。"""
+    if not tr or not tr.get('wf_instance_id'):
+        return {'running': False, 'status': '', 'tasks': [], 'instance_id': '',
+                'approvers': _approver_names(tr.get('dev_approvers') or '') if tr else [],
+                'rejected': False, 'approved': False}
+    inst = _wf_instance(tr['wf_instance_id'])
+    tasks = _wf_tasks(tr['wf_instance_id'])
+    status = (inst or {}).get('status') or ''
+    if not inst:
+        status = 'missing'
+    approved = status == 'completed'
+    rejected = status == 'rejected'
+    if rejected and _status_of_transfer(tr) == CONFIRM_DEV:
+        D.run('UPDATE %s SET wf_instance_id="", dev_confirm_by="", dev_confirm_at="", updated_at=? WHERE id=?'
+              % D.t('qt_transfers'), (_now(), int(tr['id'])))
+        try:
+            _write_change(tr, '研发会签', '进行中', '已驳回', '研发会签驳回，退回修改后重新发起')
+        except Exception:
+            pass
+        tr['wf_instance_id'] = ''
+    return {'running': status == 'running', 'status': status, 'tasks': tasks,
+            'instance_id': tr.get('wf_instance_id') or '',
+            'approvers': _approver_names(tr.get('dev_approvers') or ''),
+            'rejected': rejected, 'approved': approved, 'error': status in ('error', 'missing')}
+
+
+def transfer_workflow_action(ctx):
+    """内置审批引擎动作：全部会签同意后把转测单推进到「待测试接收」。"""
+    inst = ctx.get('instance') or {}
+    if (inst.get('record_type') or '') != 'qt_transfer':
+        return {'ok': True}
+    try:
+        tid = int(inst.get('record_id') or 0)
+    except Exception:
+        tid = 0
+    tr = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_transfers'), (tid,))
+    if not tr:
+        return {'ok': False, 'message': '转测单不存在'}
+    r = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_rounds'), (int(tr['round_id']),))
+    camp = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'),
+                 (int(r['campaign_id']),)) if r else None
+    if not camp or not r:
+        return {'ok': False, 'message': '转测单所属任务/轮次不存在'}
+    if _status_of_transfer(tr) != CONFIRM_DEV:
+        return {'ok': True, 'message': '转测单已推进，跳过重复写回'}
+    names = _approver_names(tr.get('dev_approvers') or '')
+    labels = _wf_user_names()
+    name_text = '；'.join(labels.get(x, x) for x in names) or (ctx.get('actor_name') or '研发会签')
+    D.run('UPDATE %s SET confirm_status=?, dev_confirm_by=?, dev_confirm_at=?, '
+          'scope_snapshot=?, updated_at=? WHERE id=?'
+          % D.t('qt_transfers'), (CONFIRM_TEST, name_text, _now(), _scope_snapshot(r['id']),
+                                _now(), int(tr['id'])))
+    try:
+        _write_change(tr, '确认状态', CONFIRM_DEV, CONFIRM_TEST, '研发会签全部通过')
+    except Exception:
+        pass
+    _sync_campaign_confirm(camp['id'], CONFIRM_TEST)
+    _sync_batch_confirm(camp['id'], CONFIRM_TEST, '', r['id'])
+    return {'ok': True, 'message': '研发会签通过，已转测试接收'}
+
 
 def _now():
     return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
@@ -304,9 +492,31 @@ def _parse_sections(raw):
 def _scope_snapshot(rid):
     req_ids = sorted(D.scope_requirement_ids(rid))
     case_ids = sorted(D.effective_case_ids(rid))
-    return json.dumps({'requirements': req_ids, 'cases': case_ids,
-                       'requirement_count': len(req_ids), 'case_count': len(case_ids)},
-                      ensure_ascii=False)
+    snap = {'requirements': req_ids, 'cases': case_ids,
+            'requirement_count': len(req_ids), 'case_count': len(case_ids)}
+    # 转测范围同时记下版本规划已确认的“版本构成”指纹，后续查转测依据不用回翻版本页。
+    try:
+        row = D.one('SELECT c.product_code, r.version_no FROM %s r JOIN %s c ON c.id=r.campaign_id '
+                    'WHERE r.id=?' % (D.t('qt_rounds'), D.t('qt_campaigns')), (int(rid),))
+        if row and row.get('version_no'):
+            from plugin_system import get_plugin_db
+            con = get_plugin_db('version_plan')
+            v = con.execute(
+                'SELECT composition_hash, composition_confirmed_at, composition_confirmed_by, composition_snapshot '
+                'FROM version_plan_versions WHERE version_no=? AND COALESCE(product_code,"")=? LIMIT 1',
+                (row['version_no'], row.get('product_code') or '')).fetchone()
+            if v:
+                snap['version_scope'] = {
+                    'version_no': row['version_no'], 'product_code': row.get('product_code') or '',
+                    'confirmed': bool(v['composition_hash']),
+                    'hash': v['composition_hash'] or '',
+                    'confirmed_at': v['composition_confirmed_at'] or '',
+                    'confirmed_by': v['composition_confirmed_by'] or '',
+                }
+            con.close()
+    except Exception:
+        pass
+    return json.dumps(snap, ensure_ascii=False)
 
 
 def _selected_req_ids(form, cid):
@@ -549,6 +759,11 @@ def task_detail(cid):
     except Exception:
         snap = {}
     vinfo = _version_info(camp.get('product_code'), version)
+    try:
+        from plugins.version_plan.routes import _version_composition
+        version_comp = _version_composition(version, camp.get('product_code') or '') if version else {}
+    except Exception:
+        version_comp = {}
     stats = D.round_stats(r['id']) if r else {'total': 0, 'executed': 0}
     task_stats = D.campaign_progress(cid)
     reqs, base_cases = test_assets.scope_rows(r['id']) if r else ([], [])
@@ -577,16 +792,16 @@ def task_detail(cid):
             for req in transfer_reqs:
                 if req.get('code') and re.search(r'\b%s\b' % re.escape(req['code']), text):
                     new_req_ids.append(int(req['id']))
-    dev_confirm = _load_dev_confirm((tr or {}).get('dev_confirm_json'),
-                                    (tr or {}).get('dev_confirm_by') or '',
-                                    (tr or {}).get('dev_confirm_at') or '')
-    default_dev_owner = ''
-    dev_can_confirm = {}
-    for _key, _label in DEV_DIRECTIONS:
-        _assignee = _dev_assignee(dev_confirm, _key)
-        dev_can_confirm[_key] = bool(st == CONFIRM_DEV and not dev_confirm[_key]['confirmed']
-                                     and (_same(D.my_name(), _assignee) or _same(D.me(), _assignee)
-                                          or D.is_admin()))
+    try:
+        transfer_scope = json.loads((tr or {}).get('scope_snapshot') or '{}')
+    except Exception:
+        transfer_scope = {}
+    transfer_wf = _sync_transfer_wf(tr, camp) if tr else {
+        'running': False, 'status': '', 'tasks': [], 'instance_id': '',
+        'approvers': [], 'rejected': False, 'approved': False, 'error': False}
+    default_approvers = _default_transfer_approvers(camp, tr)
+    if not (transfer_wf.get('approvers') or []):
+        transfer_wf['approvers'] = default_approvers
     bundle, bundle_files, bundle_history, bundle_primary = _bundle_context(r['id'] if r else 0)
     accept_gate = _accept_gate(r, tr, bundle, bundle_files,
                                len(D.scope_requirement_ids(r['id'])) if r else 0,
@@ -617,10 +832,11 @@ def task_detail(cid):
                             for x in extra if isinstance(x, dict))
     changes = D.q('SELECT * FROM %s WHERE transfer_id=? ORDER BY id DESC LIMIT 12'
                   % D.t('qt_transfer_changes'), (int(tr.get('id') or 0),)) if tr else []
-    can_dev = _is_product_owner(camp.get('product_code')) and st == CONFIRM_DEV
+    can_dev = bool(_is_product_owner(camp.get('product_code')) and st == CONFIRM_DEV)
     can_accept = _is_test_owner(camp) and st == CONFIRM_TEST
     can_edit_transfer = bool((_is_test_owner(camp) or _is_product_owner(camp.get('product_code'))
-                              or D.can_edit(camp)) and st == CONFIRM_DEV)
+                              or D.can_edit(camp)) and st == CONFIRM_DEV
+                             and not transfer_wf.get('running') and not transfer_wf.get('error'))
     can_exec = st == CONFIRM_OK and _is_test_owner(camp) and r and r['status'] not in ('已完成', '已归档')
     can_prepare = bool(D.can_edit(camp) or _is_test_owner(camp) or _is_product_owner(camp.get('product_code')))
     can_scope = bool(_is_test_owner(camp) and r and r['status'] not in ('已完成', '已归档'))
@@ -634,13 +850,13 @@ def task_detail(cid):
     return render_template('qt_lean_task.html', **_ctx(
         page='tasks', camp=camp, round=r, rounds=_rounds(cid), round_cards=round_cards, tab=tab,
         transfer=tr, confirm_status=st, status_label=status_label, accepted=accepted,
-        version=version, vinfo=vinfo, snap=snap, stats=stats, task_stats=task_stats, report_count=report_count, report_rows=report_rows, reqs=reqs, base_cases=base_cases,
+        version=version, vinfo=vinfo, version_comp=version_comp, snap=snap, stats=stats, task_stats=task_stats, report_count=report_count, report_rows=report_rows, reqs=reqs, base_cases=base_cases,
         open_defects=D.open_defect_count(cid) if not round_done else int((r or {}).get('open_defects_at_complete') or 0),
         exec_map=exec_map, exec_atts=exec_atts, defects=defects, defect_status=DEFECT_STATUS,
         fix_defects=fix_defects, fix_ids=fix_ids, regression_selected_ids=regression_selected_ids,
-        transfer_reqs=transfer_reqs, new_req_ids=new_req_ids, dev_confirm=dev_confirm,
-        dev_directions=DEV_DIRECTIONS, dev_ready=_dev_confirm_ready(dev_confirm),
-        dev_can_confirm=dev_can_confirm, dev_users=_platform_users(), default_dev_owner=default_dev_owner,
+        transfer_reqs=transfer_reqs, new_req_ids=new_req_ids,
+        transfer_wf=transfer_wf, transfer_scope=transfer_scope, dev_users=_platform_users(),
+        default_dev_owner=transfer_wf.get('approvers') or [],
         scope_sources=D.scope_source_map(r['id']) if r else {},
         defect_severity=D.DEFECT_SEVERITY, defect_priority=D.DEFECT_PRIORITY, defect_type=D.DEFECT_TYPE,
         suites=[], baseline=baseline, changes=changes, extra_text=extra_text, points=points, case_options=case_options,
@@ -661,6 +877,9 @@ def transfer_save(cid):
     tr = _transfer(cid, r['id'])
     if _status_of_transfer(tr) != CONFIRM_DEV:
         flash('转测单已提交，修改关键字段请先退回研发确认', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    if tr and tr.get('wf_instance_id'):
+        flash('研发会签正在进行中，不能修改转测单；等全部确认或被驳回后再改', 'error')
         return redirect(_task_back(cid, 'transfer'))
     if not (_is_test_owner(camp) or _is_product_owner(camp.get('product_code')) or D.can_edit(camp)):
         flash('只有产品负责人、任务负责人或测试管理员可以填写转测单', 'error')
@@ -707,6 +926,9 @@ def transfer_save(cid):
     if regression_note:
         regression_text = (regression_text + '\n' if regression_text else '') + '说明：' + regression_note
 
+    approvers = _approver_names(' '.join(f.getlist('dev_approvers')))
+    approvers_store = (','.join(approvers) if (_is_product_owner(camp.get('product_code'))
+                        and f.getlist('dev_approvers')) else ((tr or {}).get('dev_approvers') or ''))
     fields = {
         'confirm_status': CONFIRM_DEV,
         'software_version_code': code,
@@ -722,6 +944,7 @@ def transfer_save(cid):
         'basic_features': (f.get('basic_features') or '').strip(),
         'focus_points': (f.get('focus_points') or '').strip(),
         'sections_json': json.dumps(_parse_sections(f.get('extra_items')), ensure_ascii=False),
+        'dev_approvers': approvers_store,
         'updated_by': D.my_name(), 'updated_at': _now(),
     }
     if tr:
@@ -738,39 +961,27 @@ def transfer_save(cid):
         D.run('INSERT INTO %s(round_id, %s) VALUES (?, %s)' % (D.t('qt_transfers'), cols, marks),
               (int(r['id']),) + tuple(fields[k] for k in fields))
         tr = D.transfer_of(r['id'])
-    if _is_product_owner(camp.get('product_code')) and f.get('dev_scope_present'):
-        old_dev = _load_dev_confirm(tr.get('dev_confirm_json'), tr.get('dev_confirm_by') or '',
-                                    tr.get('dev_confirm_at') or '')
-        new_dev = _parse_dev_confirm(f, old_dev)
-        # 产品负责人只维护修改边界和确认人；已确认的方向不被一次保存重新勾选/覆盖。
-        owners = []
-        valid_names = {x for u in _platform_users() for x in ((u.get('username') or ''),
-                                                              (u.get('display_name') or '')) if x}
-        for key, _label in DEV_DIRECTIONS:
-            if old_dev[key]['confirmed']:
-                new_dev[key]['rows'] = old_dev[key]['rows']
-                new_dev[key]['confirmed'] = True
-                new_dev[key]['by'] = old_dev[key]['by']
-                new_dev[key]['at'] = old_dev[key]['at']
-            owner = (f.get('dev_owner_' + key) or '').strip()
-            if owner and owner not in valid_names:
-                flash('研发确认人「%s」不是系统有效账号，请重新选择' % owner, 'error')
-                return redirect(_task_back(cid, 'transfer'))
-            if not owner:
-                owner = (old_dev.get('assignees') or {}).get(key) or ''
-            new_dev['assignees'][key] = owner
-            owners.append(owner)
-        # 三方向必须是三个不同的人；不允许产品负责人把三个方向都挂给同一个人，
-        # 否则“独立确认”会退化成一个人代所有人确认。
-        if len(set(owners)) < 3 or any(not x for x in owners):
-            flash('请为协议栈、物联网、平台侧分别指定三个不同的研发确认人，不能同一个人代确认', 'error')
+    start = bool(f.get('start_approval'))
+    if start:
+        if not _is_product_owner(camp.get('product_code')):
+            flash('只有产品负责人可以发起研发会签', 'error')
             return redirect(_task_back(cid, 'transfer'))
-        D.run('UPDATE %s SET dev_confirm_json=?, updated_at=? WHERE id=?'
-              % D.t('qt_transfers'), (json.dumps(new_dev, ensure_ascii=False), _now(), int(tr['id'])))
-        tr = D.transfer_of(r['id'])
-    _sync_campaign_confirm(cid, CONFIRM_DEV, code)
-    _sync_batch_confirm(cid, CONFIRM_DEV, code, r['id'])
-    flash('转测单已保存，已通知产品负责人做研发侧确认；三个确认人都确认后才能接测', 'success')
+        if len(approvers) < 2:
+            flash('请至少选择 2 名研发确认人；全部同意后才会进入待测试接收', 'error')
+            return redirect(_task_back(cid, 'transfer'))
+        try:
+            _start_transfer_approval(camp, r, tr, approvers)
+        except Exception as exc:
+            flash('发起研发会签失败：%s' % exc, 'error')
+            return redirect(_task_back(cid, 'transfer'))
+        _sync_campaign_confirm(cid, CONFIRM_DEV, code)
+        _sync_batch_confirm(cid, CONFIRM_DEV, code, r['id'])
+        flash('转测单已提交研发会签；已通知 %d 名确认人，全部同意后自动进入待测试接收'
+              % len(approvers), 'success')
+    else:
+        _sync_campaign_confirm(cid, CONFIRM_DEV, code)
+        _sync_batch_confirm(cid, CONFIRM_DEV, code, r['id'])
+        flash('转测单草稿已保存；确认无误后点「提交研发会签」', 'success')
     return redirect(url_for('dept_testing.task_detail', cid=cid, tab='transfer', rid=r['id']))
 
 
@@ -807,6 +1018,9 @@ def transfer_dev_confirm(cid):
     if _status_of_transfer(tr) != CONFIRM_DEV:
         flash('当前状态不是「待研发确认」', 'error')
         return redirect(_task_back(cid, 'transfer'))
+    if tr.get('wf_instance_id'):
+        flash('本单已接入研发会签，请到审批详情处理；不再使用旧三向确认', 'error')
+        return redirect(_task_back(cid, 'transfer'))
     dev_data = _load_dev_confirm(tr.get('dev_confirm_json'))
     if not _dev_confirm_ready(dev_data):
         missing = [label for key, label in DEV_DIRECTIONS if not dev_data[key]['confirmed']]
@@ -828,6 +1042,9 @@ def transfer_dev_confirm_direction(cid):
         return redirect(_task_back(cid, 'transfer'))
     if _status_of_transfer(tr) != CONFIRM_DEV:
         flash('当前状态不是「待研发确认」', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    if tr.get('wf_instance_id'):
+        flash('本单已接入研发会签，请到审批详情处理；不再使用旧三向确认', 'error')
         return redirect(_task_back(cid, 'transfer'))
     key = (request.form.get('direction') or '').strip()
     labels = {k: str(v) for k, v in DEV_DIRECTIONS}
@@ -876,6 +1093,9 @@ def transfer_dev_reset(cid):
     tr = _transfer(cid, (r or {}).get('id', 0))
     if not camp or not r or not tr or _status_of_transfer(tr) != CONFIRM_DEV:
         flash('当前不能撤回研发确认', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    if tr.get('wf_instance_id'):
+        flash('本单已接入研发会签，不能使用旧三向撤回', 'error')
         return redirect(_task_back(cid, 'transfer'))
     if not _is_product_owner(camp.get('product_code')):
         flash('只有产品负责人可以撤回研发方向确认', 'error')
@@ -958,7 +1178,7 @@ def transfer_reopen(cid):
     _write_change(tr, '确认状态', _status_of_transfer(tr), CONFIRM_DEV, reason)
     _sync_campaign_confirm(cid, CONFIRM_DEV)
     _sync_batch_confirm(cid, CONFIRM_DEV, '', r['id'])
-    flash('已退回研发侧修改，修改后需重新做三方向确认再交测试接测', 'warning')
+    flash('已退回研发侧修改，修改后需重新发起研发会签再交测试接测', 'warning')
     return redirect(url_for('dept_testing.task_detail', cid=cid, tab='transfer', rid=r['id']))
 
 

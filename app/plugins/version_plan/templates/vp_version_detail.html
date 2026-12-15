@@ -544,55 +544,96 @@ document.addEventListener('DOMContentLoaded',function(){
   {% endif %}
 </div>
 
-<div class="vp-card" id="version-metadata">
-  <div class="vp-card-hd"><h3 style="margin:0">🧾 版本计划输入（元数据）</h3><span class="vp-muted">计划时间 / 影响面 / 技术输入 / 客户承诺</span></div>
+<div class="vp-card" id="version-composition">
+  <div class="vp-card-hd"><h3 style="margin:0">🧾 版本构成</h3><span class="vp-muted">自动汇总 · 冻结时确认一次</span></div>
   <div class="vp-note" style="border-color:#dbeafe;background:#f8fbff;color:#1e3a8a;margin-bottom:12px">
-    这里维护版本的计划输入和对外承诺：冻结日、提测日、发布日确定时间线；模块、接口变更和回归范围确定测试影响面；已知问题、升级路径和回滚方案用于发布风险控制。<b>保存这里不会改变版本状态</b>，状态由需求、WBS、测试和评审的实际进度自动推进。
+    版本号、基线、冻结/提测/发布日来自新建版本；需求、模块、客户、修改范围、测试范围和未关闭缺陷从需求工单、测试用例与缺陷台账自动汇总。<b>这里不再重复填写</b>，冻结时确认“本版本就这些内容”即可。
   </div>
-  {% if not can_manage %}<p class="vp-muted" style="margin:0 0 10px;font-size:12px">只读：改元数据需要产品负责人权限。</p>{% endif %}
-  <form method="post" action="{{ url_for('version_plan.version_detail', no=v['version_no'], product=v['product_code']) }}">
-    <fieldset {{ 'disabled' if not can_manage }} style="border:0;padding:0;margin:0">
-    <div class="vp-row3">
-      <div class="vp-field"><label class="vp-label">基线版本</label><input class="vp-input" name="base_version_no" value="{{ v['base_version_no'] }}"></div>
-      <div class="vp-field"><label class="vp-label">需求冻结日</label><input class="vp-input" type="date" name="freeze_date" value="{{ v['freeze_date'] }}"></div>
-      <div class="vp-field"><label class="vp-label">提测日</label><input class="vp-input" type="date" name="test_date" value="{{ v['test_date'] }}"></div>
+  <div class="vp-comp-stats">
+    <div><b>{{ composition.demand_count }}</b><span>需求</span></div>
+    <div><b>{{ composition.modules|length }}</b><span>模块</span></div>
+    <div><b>{{ composition.customers|length }}</b><span>客户</span></div>
+    <div><b>{{ composition.case_total }}</b><span>测试用例</span></div>
+    <div><b>{{ composition.open_defects|length }}</b><span>未关闭缺陷</span></div>
+  </div>
+  <div class="vp-row3">
+    <div class="vp-field"><label class="vp-label">基线版本</label><div class="vp-comp-ro">{{ composition.base_version_no or '—' }}</div></div>
+    <div class="vp-field"><label class="vp-label">需求冻结日</label><div class="vp-comp-ro">{{ composition.freeze_date or '—' }}</div></div>
+    <div class="vp-field"><label class="vp-label">提测日 / 计划发布日</label><div class="vp-comp-ro">{{ composition.test_date or '—' }} / {{ composition.release_date or '—' }}</div></div>
+  </div>
+  <div class="vp-row2">
+    <div class="vp-field"><label class="vp-label">涉及模块 <span class="vp-muted">自动去重</span></label>
+      <div class="vp-comp-chips">{% for x in composition.modules %}<span class="vp-tag">{{ x }}</span>{% else %}<span class="vp-missing">未从需求/用例识别到模块，去需求工单补方案或用例模块</span>{% endfor %}</div>
     </div>
-    <div class="vp-row3">
-      <div class="vp-field"><label class="vp-label">计划发布日</label><input class="vp-input" type="date" name="release_date" value="{{ v['release_date'] }}"></div>
-      <div class="vp-field"><label class="vp-label">涉及模块</label><input class="vp-input" name="modules" value="{{ v['modules'] }}" placeholder="如 电源管理、射频"></div>
-      <div class="vp-field"><label class="vp-label">目标客户</label><input class="vp-input" name="target_customers" value="{{ v['target_customers'] }}"></div>
+    <div class="vp-field"><label class="vp-label">目标客户 <span class="vp-muted">自动去重</span></label>
+      <div class="vp-comp-chips">{% for x in composition.customers %}<span class="vp-tag">{{ x }}</span>{% else %}<span class="vp-muted">未关联客户</span>{% endfor %}</div>
     </div>
-    <div class="vp-row2">
-      <div class="vp-field"><label class="vp-label">接口变更说明</label><textarea class="vp-textarea" name="interface_change" style="min-height:64px">{{ v['interface_change'] }}</textarea></div>
-      <div class="vp-field"><label class="vp-label">回归范围（测试输入）</label><textarea class="vp-textarea" name="regression_scope" style="min-height:64px">{{ v['regression_scope'] }}</textarea></div>
+  </div>
+  <div class="vp-row2">
+    <div class="vp-field"><label class="vp-label">修改范围 <span class="vp-muted">来自需求方案，共 {{ composition.changes|length }} 条{% if composition.missing_change %}，{{ composition.missing_change }} 条需求缺方案{% endif %}</span></label>
+      <div class="vp-comp-list">{% for x in composition.changes[:20] %}<div>• {{ x }}</div>{% else %}<div class="vp-missing">暂无需求方案修改范围，先去需求工单补齐方案。</div>{% endfor %}{% if composition.changes|length > 20 %}<div class="vp-muted">还有 {{ composition.changes|length - 20 }} 条，见下方需求清单。</div>{% endif %}</div>
     </div>
-    <div class="vp-row3">
-      <div class="vp-field"><label class="vp-label">纯回归版本</label>
-        <select class="vp-input" name="regression_only">
-          <option value="0" {{ 'selected' if not v.get('regression_only') }}>否（必须有关联需求）</option>
-          <option value="1" {{ 'selected' if v.get('regression_only') }}>是（允许 0 条需求）</option>
-        </select>
+    <div class="vp-field"><label class="vp-label">测试 / 回归范围 <span class="vp-muted">来自需求方案与用例，共 {{ composition.tests|length }} 条{% if composition.missing_test %}，{{ composition.missing_test }} 条需求缺测试范围{% endif %}</span></label>
+      <div class="vp-comp-list">{% for x in composition.tests[:20] %}<div>• {{ x }}</div>{% else %}<div class="vp-missing">暂无需求测试范围，先去需求工单补齐测试方案。</div>{% endfor %}{% if composition.tests|length > 20 %}<div class="vp-muted">还有 {{ composition.tests|length - 20 }} 条，见下方需求清单。</div>{% endif %}</div>
+    </div>
+  </div>
+  <div class="vp-field"><label class="vp-label">未关闭缺陷 <span class="vp-muted">从缺陷台账自动汇总</span></label>
+    <div class="vp-comp-list">{% for d in composition.open_defects[:8] %}<div>• {{ d.bug_no or ('#%s'|format(d.id)) }} · {{ d.description[:100] }}{% if d.description|length > 100 %}…{% endif %} <span class="vp-tag t-wait">{{ d.status }}</span></div>{% else %}<div class="vp-muted">当前版本没有未关闭缺陷。</div>{% endfor %}</div>
+  </div>
+
+  {% if can_manage and v['status'] not in ('已发布', '已归档') %}
+  <details class="vp-comp-risk">
+    <summary>发布风险补充（可选，不影响版本构成）</summary>
+    <form method="post" action="{{ url_for('version_plan.version_detail', no=v['version_no'], product=v['product_code']) }}">
+      <div class="vp-row2" style="margin-top:10px">
+        <div class="vp-field"><label class="vp-label">已知问题</label><textarea class="vp-textarea" name="known_issues" style="min-height:56px" placeholder="缺陷台账之外的已知风险，可不填">{{ v['known_issues'] }}</textarea></div>
+        <div class="vp-field"><label class="vp-label">升级路径</label><textarea class="vp-textarea" name="upgrade_path" style="min-height:56px" placeholder="仅升级交付需要，可不填">{{ v['upgrade_path'] }}</textarea></div>
       </div>
-      <div class="vp-field" style="grid-column:span 2"><label class="vp-label">纯回归原因 / 范围</label>
-        <input class="vp-input" name="regression_reason" value="{{ v.get('regression_reason') or '' }}" placeholder="如：只做 4.2.0 全量回归，无新增需求；或 hotfix 补丁验证">
-      </div>
-    </div>
-    <div class="vp-row2">
-      <div class="vp-field"><label class="vp-label">已知问题</label><textarea class="vp-textarea" name="known_issues" style="min-height:56px">{{ v['known_issues'] }}</textarea></div>
-      <div class="vp-field"><label class="vp-label">升级路径</label><textarea class="vp-textarea" name="upgrade_path" style="min-height:56px">{{ v['upgrade_path'] }}</textarea></div>
-    </div>
-    <div class="vp-row2">
-      <div class="vp-field"><label class="vp-label">回滚方案</label><textarea class="vp-textarea" name="rollback_plan" style="min-height:56px">{{ v['rollback_plan'] }}</textarea></div>
-      <div class="vp-field"><label class="vp-label">定制合回目标 / 期限</label>
-        <div class="vp-inline" style="gap:8px">
-          <input class="vp-input" name="merge_target_no" value="{{ v['merge_target_no'] }}" placeholder="合回主线的版本号" style="flex:1">
-          <input class="vp-input" type="date" name="merge_deadline" value="{{ v['merge_deadline'] }}" style="max-width:160px">
+      <div class="vp-row2">
+        <div class="vp-field"><label class="vp-label">回滚方案</label><textarea class="vp-textarea" name="rollback_plan" style="min-height:56px" placeholder="出问题退到哪个版本，可不填">{{ v['rollback_plan'] }}</textarea></div>
+        <div class="vp-field"><label class="vp-label">纯回归版本</label>
+          <div class="vp-inline" style="gap:8px;align-items:center">
+            <select class="vp-select" name="regression_only" style="max-width:120px"><option value="0" {{ 'selected' if not v.get('regression_only') }}>否</option><option value="1" {{ 'selected' if v.get('regression_only') }}>是（允许 0 条需求）</option></select>
+            <input class="vp-input" name="regression_reason" value="{{ v.get('regression_reason') or '' }}" placeholder="纯回归原因/范围">
+          </div>
         </div>
       </div>
-    </div>
-    {% if can_manage %}<div class="vp-actions" style="margin-top:6px"><button class="vp-btn vp-btn-primary" type="submit">保存元数据</button></div>{% endif %}
-    </fieldset>
-  </form>
+      {% if v['vtype'] == '定制' %}
+      <div class="vp-row2">
+        <div class="vp-field"><label class="vp-label">定制合回目标</label><input class="vp-input" name="merge_target_no" value="{{ v['merge_target_no'] }}" placeholder="合回主线的版本号"></div>
+        <div class="vp-field"><label class="vp-label">合回期限</label><input class="vp-input" type="date" name="merge_deadline" value="{{ v['merge_deadline'] }}"></div>
+      </div>
+      {% endif %}
+      <div class="vp-actions" style="margin-top:8px"><button class="vp-btn" type="submit">保存补充信息</button></div>
+    </form>
+  </details>
+  {% endif %}
+
+  <div class="vp-comp-state">
+    {% if composition.confirmed %}
+      <span class="vp-ok">✓ 版本构成已确认</span>
+      <span class="vp-muted">{{ composition.confirmed_at[:16] }} · {{ composition.confirmed_by|disp }} · {{ composition.demand_count }} 条需求 / {{ composition.case_total }} 条用例</span>
+    {% elif composition.changed %}
+      <span class="vp-missing">⚠ 版本构成已变化</span>
+      <span class="vp-muted">需求或方案有增减，请在冻结时重新确认；转测会使用最后一次确认的快照。</span>
+    {% else %}
+      <span class="vp-muted">尚未确认；冻结需求范围时系统会要求确认“本版本就这些内容”。</span>
+    {% endif %}
+  </div>
+  {% if can_manage and v['status'] not in ('已发布', '已归档') %}
+  <details class="vp-comp-risk">
+    <summary>计划日期校正（可选，只改日期，不动需求构成）</summary>
+    <form method="post" action="{{ url_for('version_plan.version_detail', no=v['version_no'], product=v['product_code']) }}">
+      <div class="vp-row4" style="margin-top:10px">
+        <div class="vp-field"><label class="vp-label">基线版本</label><input class="vp-input" name="base_version_no" value="{{ v['base_version_no'] }}"></div>
+        <div class="vp-field"><label class="vp-label">需求冻结日</label><input class="vp-input" type="date" name="freeze_date" value="{{ v['freeze_date'] }}"></div>
+        <div class="vp-field"><label class="vp-label">提测日</label><input class="vp-input" type="date" name="test_date" value="{{ v['test_date'] }}"></div>
+        <div class="vp-field"><label class="vp-label">计划发布日</label><input class="vp-input" type="date" name="release_date" value="{{ v['release_date'] }}"></div>
+      </div>
+      <div class="vp-actions" style="margin-top:8px"><button class="vp-btn" type="submit">只保存日期</button></div>
+    </form>
+  </details>
+  {% endif %}
 </div>
 
 <div class="vp-card" id="release-note">
@@ -620,7 +661,7 @@ document.addEventListener('DOMContentLoaded',function(){
       {% elif v['status'] == '测试中' %}
         当前还在测试中。测试完成并提交发布评审、评审通过后，系统自动生成发布说明。
       {% else %}
-        当前还在{{ v['status'] }}阶段。版本元数据只记录计划输入，不是发布说明；必须等测试完成并通过发布评审后才生成。
+        当前还在{{ v['status'] }}阶段。版本构成不是发布说明；必须等测试完成并通过发布评审后才生成。
       {% endif %}
     </div>
   {% endif %}
@@ -632,8 +673,9 @@ document.addEventListener('DOMContentLoaded',function(){
   <p class="vp-muted" style="margin:0 0 10px">日常阶段由全链路数据自动推进。这里只保留两件必须人工确认的边界动作：冻结需求范围、发布后归档；管理员可处理强制解冻与恢复自动流转。</p>
   <div class="vp-boundary-actions">
     {% if v['status'] in ('规划中', '开发中', '测试中', '待发布评审') and can_manage and not v['frozen_at'] %}
-      <form method="post" action="{{ url_for('version_plan.version_status', no=v['version_no'], product=v['product_code']) }}">
+      <form method="post" action="{{ url_for('version_plan.version_status', no=v['version_no'], product=v['product_code']) }}" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
         <input type="hidden" name="to" value="已冻结">
+        <label class="vp-check-line"><input type="checkbox" name="composition_confirm" value="1" required> 我已确认：本版本就是 {{ composition.demand_count }} 条需求 / {{ composition.modules|length }} 个模块 / {{ composition.case_total }} 条用例</label>
         <button class="vp-btn vp-btn-primary" type="submit"
           {{ 'disabled' if (not v['freeze_date'] or (not demand_total and not v['regression_only'])) }}>冻结需求范围</button>
         <span class="vp-muted">{% if not v['freeze_date'] %}先填需求冻结日{% elif not demand_total and not v['regression_only'] %}先纳入至少 1 条需求{% elif v['status'] == '规划中' %}冻结后需求构成锁定{% else %}本版已进入{{ v['status'] }}，可补做冻结；只登记冻结时间，不回退状态{% endif %}</span>
