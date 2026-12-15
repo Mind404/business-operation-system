@@ -1238,11 +1238,11 @@ def wbs_create_project_for_version(product, version_no, name='', start_date='', 
         group_tag = _wbs_group_tag(pname, '')
         db.execute('''INSERT INTO wbs_projects
             (name, description, owner, participants, start_date, end_date, status, approver, approval_status,
-             version_no, version_product, group_tag, created_at, updated_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+             product_code, version_no, version_product, group_tag, created_at, updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
             (pname, '由版本 %s / %s 一键创建，用于展开本版需求并承接交付任务。' % (product or '-', version_no or '-'),
              owner, '', start_date or '', end_date or '', '进行中', 'system:version_expand', '已通过',
-             version_no or '', product or '', group_tag, now, now))
+             product or '', version_no or '', product or '', group_tag, now, now))
         pid = db.execute('SELECT last_insert_rowid()').fetchone()[0]
         db.commit()
     log_operation('WBS', '版本一键建项目', 'P%s %s / %s' % (pid, product or '-', version_no or '-'), owner)

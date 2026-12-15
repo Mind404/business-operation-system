@@ -1114,7 +1114,12 @@ def _can_edit_defect(row):
     cid = int(row.get('campaign_id') or 0)
     if cid:
         camp = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (cid,))
-        return bool(camp and D.can_edit(camp))
+        if not camp:
+            return False
+        if D.can_edit(camp):
+            return True
+        return bool(_same(D.my_name(), (row.get('assignee') or '').strip())
+                    or _same(D.me(), (row.get('assignee') or '').strip()))
     if D.role() not in ('admin', 'user'):
         return False
     return bool(D.is_admin() or (row.get('created_by') or '') == D.my_name())
@@ -1317,7 +1322,9 @@ def defects():
             if cid not in can_edit_cache:
                 camp = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (cid,))
                 can_edit_cache[cid] = bool(camp and D.can_edit(camp))
-            r['can_edit'] = can_edit_cache[cid]
+            # 任务负责人/测试管理员可管全部缺陷；处理人只能改自己名下这条。
+            r['can_edit'] = can_edit_cache[cid] or _same(D.my_name(), (r.get('assignee') or '').strip()) \
+                or _same(D.me(), (r.get('assignee') or '').strip())
         else:
             # 独立缺陷不能共用任务缓存，否则一个登记人的权限会串给所有独立缺陷。
             r['can_edit'] = _can_edit_defect(r)
@@ -1668,8 +1675,13 @@ def task_defect_edit(cid, bid):
     if not camp or not d:
         flash('缺陷不存在或不属于当前任务', 'error')
         return redirect(default_return)
-    if not D.can_edit(camp):
-        flash('只有任务负责人或测试管理员可以编辑缺陷', 'error')
+    manager = bool(D.can_edit(camp))
+    # 缺陷处理人必须能填解决方案并推进状态，否则“指派给研发”之后研发无处落笔，
+    # 只能再由测试负责人代填，责任链断裂。处理人可改自己的缺陷，但不能关闭或转派。
+    is_assignee = (_same(D.my_name(), (d.get('assignee') or '').strip())
+                   or _same(D.me(), (d.get('assignee') or '').strip()))
+    if not (manager or is_assignee):
+        flash('只有任务负责人、测试管理员或缺陷处理人可以编辑缺陷', 'error')
         return redirect(return_url)
     if request.method == 'POST':
         f = request.form
@@ -1681,6 +1693,14 @@ def task_defect_edit(cid, bid):
         status = (f.get('status') or d.get('status') or '待修复').strip()
         if status not in DEFECT_STATUS:
             status = d.get('status') or '待修复'
+        if not manager:
+            # 处理人只负责修复和送验；关闭必须由测试负责人/管理员复验。
+            if status == '已关闭':
+                flash('缺陷关闭必须由测试负责人复验，处理人最多推进到「待验证」', 'error')
+                return redirect(url_for('dept_testing.task_defect_edit', cid=cid, bid=bid,
+                                        return_to=f.get('return_to') or ''))
+            f = dict(f)
+            f['assignee'] = (d.get('assignee') or '').strip()
         severity = (f.get('severity') or '').strip()
         if severity not in D.DEFECT_SEVERITY:
             severity = d.get('severity') or '一般'

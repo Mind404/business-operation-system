@@ -255,9 +255,10 @@ def test_batches_of_version(version_no, product_code=''):
         rows = con.execute(
             'SELECT id, batch_no, name, version_no, product_code, status, total, passed, failed, '
             'blocked, conclusion, created_at, completed_at, round_id, campaign_id '
-            'FROM dt_batches WHERE version_no=? AND COALESCE(product_code,"")=? '
+            'FROM dt_batches WHERE (version_no=? OR version_no LIKE ?) '
+            'AND COALESCE(product_code,"")=? '
             'AND COALESCE(status,"")<>"已作废" ORDER BY id DESC',
-            (version_no or '', product_code or '')).fetchall()
+            (version_no or '', (version_no or '') + '-%', product_code or '')).fetchall()
         return [dict(r) for r in rows]
     except Exception:
         return []
@@ -279,6 +280,9 @@ def test_transfer_status(batch):
 def version_snapshot(version_no, product_code=''):
     """版本详情总控台用的四段快照。只读，不改数据。"""
     demands = demands_of_version(version_no, product_code)
+    # 已关闭需求仍属于本版范围，只是不再参与推进；统计不能把它们抹成 0，
+    # 否则版本页会显示“需求范围 0 条”，而下方清单明明有 1 条已关闭需求。
+    demands_all = demands_of_version(version_no, product_code, include_closed=True)
     regression_only = False
     regression_reason = ''
     version_meta = {}
@@ -296,13 +300,13 @@ def version_snapshot(version_no, product_code=''):
     wbs = wbs_summary([d['no'] for d in demands], version_no, product_code)
     batches = test_batches_of_version(version_no, product_code)
     done_batches = [b for b in batches if (b.get('status') or '') in ('测试完成', '已完成')]
-    accepted = [d for d in demands if (d.get('status') or '') in ('验收通过', '已关闭')]
-    published = [d for d in demands if (d.get('status') or '') == '已发布']
+    accepted = [d for d in demands_all if (d.get('status') or '') in ('验收通过', '已关闭')]
+    published = [d for d in demands_all if (d.get('status') or '') in ('已发布', '已关闭')]
     demand_state = {
-        'total': len(demands),
+        'total': len(demands_all),
         'accepted': len(accepted),
         'published': len(published),
-        'percent': int(round(len(accepted) * 100.0 / len(demands))) if demands else 0,
+        'percent': int(round(len(accepted) * 100.0 / len(demands_all))) if demands_all else 0,
     }
     no_wbs = [d['no'] for d in demands if (wbs['by_demand'].get(d['no']) or {}).get('total', 0) == 0]
     unfinished = []

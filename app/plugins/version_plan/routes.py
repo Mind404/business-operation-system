@@ -1596,8 +1596,9 @@ def _test_batches(no, product):
     try:
         con = get_plugin_db('dept_testing')
         rows = con.execute(
-            'SELECT * FROM dt_batches WHERE version_no=? AND COALESCE(product_code, "")=? ORDER BY id DESC',
-            (no, product or '')).fetchall()
+            'SELECT * FROM dt_batches WHERE (version_no=? OR version_no LIKE ?) '
+            'AND COALESCE(product_code, "")=? ORDER BY id DESC',
+            (no, (no or '') + '-%', product or '')).fetchall()
         return [dict(r) for r in rows]
     except Exception:
         return []
@@ -1803,11 +1804,15 @@ def _release_test_package(no, product):
     """
     try:
         con = get_plugin_db('dept_testing')
+        # 补测/回归轮次的 version_no 是 5.0.0-R2 / 5.0.0-REG，精确相等只会拿到
+        # 首轮 RC1，发布页就会把已经修过缺陷的版本仍指向旧包。按基础版本聚合，
+        # 取最近完成的迭代包作为发布依据。
         batches = [dict(r) for r in con.execute(
-            'SELECT * FROM dt_batches WHERE version_no=? AND COALESCE(product_code, "")=? '
+            'SELECT * FROM dt_batches WHERE (version_no=? OR version_no LIKE ?) '
+            'AND COALESCE(product_code, "")=? '
             'AND COALESCE(status, "") IN ("测试完成", "已完成", "有条件通过") '
             'ORDER BY COALESCE(completed_at, "") DESC, id DESC',
-            (no, product or '')).fetchall()]
+            (no, (no or '') + '-%', product or '')).fetchall()]
         for batch in batches:
             rid = batch.get('round_id')
             if not rid:

@@ -3358,7 +3358,15 @@ def _quality_loop_info(row):
             "WHERE i.order_id=? ORDER BY i.id DESC" % tm_expr, (order_id,)).fetchall()
         info['items'] = [dict(x) for x in items]
         if info['version_no']:
-            matched = [x for x in info['items'] if (x.get('version_no') or x.get('batch_version') or '') == info['version_no']]
+            # 同一版本内会有补测、发布后回归等迭代（5.0.0-R2 / 5.0.0-REG）。
+            # 只看批次自身的 version_no 精确相等，会永远停在首轮「不通过」，
+            # 让已验收关闭的需求在确认页继续显示失败结论。按基础版本匹配全部迭代。
+            def _same_base(v):
+                v = (v or '').strip()
+                base = v.split('-')[0]
+                return base == info['version_no']
+            matched = [x for x in info['items']
+                       if _same_base(x.get('version_no') or x.get('batch_version') or '')]
             info['items'] = matched
         batches = []
         if info['version_no']:

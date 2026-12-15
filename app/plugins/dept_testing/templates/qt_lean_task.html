@@ -584,7 +584,7 @@
           {% set e = exec_map.get(c.id) %}
           {% set atts = exec_atts.get(c.id, []) %}
           <tr class="qt-case-row">
-            <td><span class="qt-mono qt-strong">{{ c.code }}</span> · {{ c.title }}</td>
+            <td><span class="qt-mono qt-strong">{{ c.code }}</span> · {{ c.title }}{% if c.origin_case_id and c.ref_code %}<br><span class="qt-muted" style="font-size:11px">来源用例 {{ c.ref_code }}</span>{% endif %}</td>
             <td>{{ c.priority }}</td>
             <td class="qt-small" style="white-space:nowrap">{{ c.case_type or '—' }}{% if c.case_type and c.test_env %} · {% endif %}{{ c.test_env or '' }}</td>
             <td>

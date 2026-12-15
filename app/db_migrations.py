@@ -594,6 +594,13 @@ def run_migrations():
         db.execute("ALTER TABLE wbs_tasks ADD COLUMN dates_auto INTEGER DEFAULT 0")
     except sqlite3.OperationalError:
         pass
+    # 历史版本一键展开时只写了 version_product，没有写 product_code，
+    # 导致按产品筛选/资料包回查时项目“看起来没产品”。按版本产品回填一次。
+    try:
+        db.execute("UPDATE wbs_projects SET product_code=version_product "
+                   "WHERE COALESCE(product_code,'')='' AND COALESCE(version_product,'')<>''")
+    except sqlite3.OperationalError:
+        pass
     db.commit()
 
 

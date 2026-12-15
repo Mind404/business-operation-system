@@ -614,11 +614,14 @@ def _start_regression_round(camp, version, product):
                      (cid, name))
     if existing:
         return int(existing['id'])
+    from datetime import date, timedelta
+    start = date.today().isoformat()
+    end = (date.today() + timedelta(days=3)).isoformat()
     rid = D.run('INSERT INTO %s(campaign_id, name, description, iteration_no, version_no, is_release, '
-                'pure_regression, pure_regression_reason, status, created_by, created_at, updated_at) '
-                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)' % D.t('qt_rounds'),
+                'pure_regression, pure_regression_reason, start_date, end_date, status, created_by, created_at, updated_at) '
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % D.t('qt_rounds'),
                 (cid, name, '发布后回归：验证已发布版本在真实使用中的稳定性，重点覆盖上个版本遗留缺陷与基础功能。',
-                 n, name, 0, 1, '版本发布后回归', '准备中', D.me(), D.now(), D.now()))
+                 n, name, 0, 1, '版本发布后回归', start, end, '准备中', D.me(), D.now(), D.now()))
     # 回归范围：本版需求 + 产品基础回归用例；有历史缺陷的用例一并带上。
     for req in D.q('SELECT id FROM %s WHERE campaign_id=? AND deleted_at IS NULL' % D.t('qt_requirements'), (cid,)):
         D.run('INSERT OR IGNORE INTO %s(round_id, requirement_id, updated_at) VALUES (?,?,?)'
