@@ -180,11 +180,11 @@ def remove_suite_case(suite_id, case_id):
 
 # ---------------- 需求测试方案 ----------------
 def plan_summary(order):
-    """需求工单 / 版本页共用：需求用例与锁定状态；v17.9 起没有引用。"""
+    """需求工单 / 版本页共用：需求自建用例 + 用例库引用，统一锁定口径。"""
     import test_design
     req = _req(order)
     custom = test_design.cases_for(order) if req else []
-    locked_custom = [c for c in custom if (c.get('design_status') or '') == 'locked']
+    locked_custom = [c for c in custom if c.get('is_linked') or (c.get('design_status') or '') == 'locked']
     complete = bool(custom) and len(locked_custom) == len(custom)
     return {
         'requirement_id': int(req['id']) if req else 0,

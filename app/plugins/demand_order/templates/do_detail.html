@@ -346,7 +346,7 @@
   {% elif tab == 'scheme' %}
     <div class="do-card" style="border-color:#dbeafe;background:#f8fbff">
       <h2>方案编制任务 <span class="do-muted" style="font-weight:400">评审通过时已指定</span></h2>
-      <div class="do-grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+      <div class="do-grid" style="grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 18px">
         <div class="do-field"><label class="do-label">需求确认人</label><div class="do-readonly">{{ (row['confirmer'] or row['owner'])|disp or '—' }}</div></div>
         <div class="do-field"><label class="do-label">方案负责人</label><div class="do-readonly">{{ row['scheme_owner']|disp or '评审通过时指定' }}</div></div>
         <div class="do-field"><label class="do-label">参与人</label><div class="do-readonly">{{ row['scheme_participants'] or '—' }}</div></div>
@@ -365,12 +365,12 @@
       {% elif not can_scheme_edit %}<p class="do-muted" style="margin:10px 0 0">{% if scheme_status_locked %}方案已锁定，方案与验收标准只读；需要修改请提交「申请解除方案固定」。{% else %}当前账号不是这条需求的方案负责人/参与人，方案内容只读；需要调整责任人请联系需求确认人或管理员。{% endif %}</p>{% endif %}
     </div>
 
-    {% if can_scheme_transfer or can_test_transfer %}
-    <div class="do-card" style="border-color:#e2e8f0;background:#fcfdff">
+    {% if can_scheme_transfer %}
+    <div class="do-card" style="border-color:#e2e8f0;background:#fcfdff;max-width:680px">
       <h2>负责人转派 <span class="do-muted" style="font-weight:400">内部流转时不用重开工单，写清原因即可交接</span></h2>
-      <div class="do-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:14px">
+      <div style="display:flex;flex-wrap:wrap;gap:14px;max-width:900px">
         {% if can_scheme_transfer %}
-        <form method="post" action="{{ url_for('demand_order.assign_plan', order_id=row['id']) }}" style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;background:#fff">
+        <form method="post" action="{{ url_for('demand_order.assign_plan', order_id=row['id']) }}" style="flex:1 1 360px;max-width:430px;border:1px solid #e2e8f0;border-radius:10px;padding:12px;background:#fff">
           <input type="hidden" name="kind" value="scheme">
           <b style="display:block;margin-bottom:4px">转派实现方案负责人</b>
           <p class="do-muted" style="margin:0 0 8px;font-size:12px">当前：{{ row['scheme_owner']|disp or '未指定' }}。接收人会在「我的待办」看到待方案。</p>
@@ -380,19 +380,6 @@
           </select>
           <input class="do-input" name="reason" required placeholder="转派原因（至少 5 个字）" style="margin-bottom:8px">
           <button class="do-btn" type="submit">转派方案负责人</button>
-        </form>
-        {% endif %}
-        {% if can_test_transfer %}
-        <form method="post" action="{{ url_for('demand_order.assign_plan', order_id=row['id']) }}" style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;background:#fff">
-          <input type="hidden" name="kind" value="test">
-          <b style="display:block;margin-bottom:4px">转派测试方案确认人</b>
-          <p class="do-muted" style="margin:0 0 8px;font-size:12px">当前：{{ row['test_plan_owner']|disp or '未指定' }}。接收人会在「我的待办」看到待测试方案。</p>
-          <select class="do-select" name="target" required style="margin-bottom:8px">
-            <option value="">选择接收人</option>
-            {% for u in users if u.username != row['test_plan_owner'] %}<option value="{{ u.username }}">{{ u.display_name or u.username }}</option>{% endfor %}
-          </select>
-          <input class="do-input" name="reason" required placeholder="转派原因（至少 5 个字）" style="margin-bottom:8px">
-          <button class="do-btn" type="submit">转派测试方案确认人</button>
         </form>
         {% endif %}
       </div>
@@ -427,7 +414,18 @@
       </div>
 
       <div class="do-sec">
-        <div class="do-sec-head"><span class="do-sec-no">2</span><div><b>测试方案交接</b><span>锁定方案时必须指定确认人；三个确认人都确认后才能接测</span></div></div>
+        <div class="do-sec-head"><span class="do-sec-no">2</span><div><b>验收与自测</b><span>验收标准要能逐条判断；自测点一行一条，后续转测直接引用</span></div></div>
+        <div class="do-grid">
+          <div class="do-field do-span3"><label class="do-label">验收标准 <em class="do-req">*</em><span class="do-hint">需求人逐条确认，锁定前必填</span></label><textarea class="do-textarea" name="acceptance" form="schemeForm" style="min-height:{{ 96 if can_scheme_edit else 200 }}px" {{ 'disabled' if not can_scheme_edit }}>{{ row['acceptance'] or '' }}</textarea></div>
+          <div class="do-field"><label class="do-label">开发自测点 <em class="do-req">*</em><span class="do-hint">一行一条，附件可选</span></label><textarea class="do-textarea" name="self_test_points" form="schemeForm" style="min-height:140px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['self_test_points'] if scheme else '' }}</textarea>
+            {{ scheme_attachment('self_test_points', '开发自测点', scheme_files.get('self_test_points', []), row['id'], can_scheme_edit, '可上传：自测清单、自测截图、运行日志；只填上方文本也可以。') }}</div>
+          <div class="do-field do-span2"><label class="do-label">测试要点摘要（可选，详细用例在「测试方案」页）</label><textarea class="do-textarea" name="qa_test_points" form="schemeForm" style="min-height:140px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['qa_test_points'] if scheme else '' }}</textarea>
+            {{ scheme_attachment('qa_test_points', '测试要点', scheme_files.get('qa_test_points', []), row['id'], can_scheme_edit, '可上传：测试用例、验收脚本、测试数据说明；详细用例请在「测试方案」页录入，部门测试会直接引用。') }}</div>
+          <div class="do-field do-span2"><label class="do-label">备注</label><input class="do-input" name="note" form="schemeForm" value="{{ scheme['note'] if scheme else '' }}" {{ 'disabled' if not can_scheme_edit }}></div>
+        </div>
+      </div>
+      <div class="do-sec">
+        <div class="do-sec-head"><span class="do-sec-no">3</span><div><b>测试方案交接</b><span>锁定方案时必须指定确认人；三个确认人都确认后才能接测</span></div></div>
         <div class="do-grid">
           <div class="do-field"><label class="do-label">测试方案确认人 <em class="do-req">*</em><span class="do-hint">锁定方案时必选</span></label>
             <select class="do-select" name="test_plan_owner" form="schemeForm" {{ 'disabled' if not can_scheme_edit }}>
@@ -441,17 +439,6 @@
         </div>
       </div>
 
-      <div class="do-sec">
-        <div class="do-sec-head"><span class="do-sec-no">3</span><div><b>验收与自测</b><span>验收标准要能逐条判断；自测点一行一条，后续转测直接引用</span></div></div>
-        <div class="do-grid">
-          <div class="do-field do-span3"><label class="do-label">验收标准 <em class="do-req">*</em><span class="do-hint">需求人逐条确认，锁定前必填</span></label><textarea class="do-textarea" name="acceptance" form="schemeForm" style="min-height:{{ 96 if can_scheme_edit else 200 }}px" {{ 'disabled' if not can_scheme_edit }}>{{ row['acceptance'] or '' }}</textarea></div>
-          <div class="do-field"><label class="do-label">开发自测点 <em class="do-req">*</em><span class="do-hint">一行一条，附件可选</span></label><textarea class="do-textarea" name="self_test_points" form="schemeForm" style="min-height:140px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['self_test_points'] if scheme else '' }}</textarea>
-            {{ scheme_attachment('self_test_points', '开发自测点', scheme_files.get('self_test_points', []), row['id'], can_scheme_edit, '可上传：自测清单、自测截图、运行日志；只填上方文本也可以。') }}</div>
-          <div class="do-field do-span2"><label class="do-label">测试要点摘要（可选，详细用例在「测试方案」页）</label><textarea class="do-textarea" name="qa_test_points" form="schemeForm" style="min-height:140px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['qa_test_points'] if scheme else '' }}</textarea>
-            {{ scheme_attachment('qa_test_points', '测试要点', scheme_files.get('qa_test_points', []), row['id'], can_scheme_edit, '可上传：测试用例、验收脚本、测试数据说明；详细用例请在「测试方案」页录入，部门测试会直接引用。') }}</div>
-          <div class="do-field do-span2"><label class="do-label">备注</label><input class="do-input" name="note" form="schemeForm" value="{{ scheme['note'] if scheme else '' }}" {{ 'disabled' if not can_scheme_edit }}></div>
-        </div>
-      </div>
         {% if can_scheme_edit %}
         <div class="do-actions">
           <button class="do-btn" type="submit" form="schemeForm">保存方案</button>
@@ -542,6 +529,22 @@
       {% endif %}
     </div>
 
+    {% if can_test_transfer %}
+    <div class="do-card" style="border-color:#e2e8f0;background:#fcfdff;max-width:680px">
+      <h2>测试方案负责人转派 <span class="do-muted" style="font-weight:400">内部流转不用重开工单；方案已锁定，只转测试方案编写/确认责任</span></h2>
+      <form method="post" action="{{ url_for('demand_order.assign_plan', order_id=row['id']) }}" style="max-width:560px;border:1px solid #e2e8f0;border-radius:10px;padding:12px;background:#fff">
+        <input type="hidden" name="kind" value="test">
+        <p class="do-muted" style="margin:0 0 8px;font-size:12px">当前：{{ row['test_plan_owner']|disp or '未指定' }}。接收人会在「我的待办」看到待测试方案。</p>
+        <select class="do-select" name="target" required data-searchable style="margin-bottom:8px">
+          <option value="">选择接收人</option>
+          {% for u in users if u.username != row['test_plan_owner'] %}<option value="{{ u.username }}">{{ u.display_name or u.username }}</option>{% endfor %}
+        </select>
+        <input class="do-input" name="reason" required minlength="5" placeholder="转派原因（至少 5 个字）" style="margin-bottom:8px">
+        <button class="do-btn" type="submit">转派测试方案确认人</button>
+      </form>
+    </div>
+    {% endif %}
+
     <div class="do-card" style="border-color:#e6edf7;background:#fbfcff">
       <h2>方案约定（只读参考） <span class="do-muted" style="font-weight:400">写测试方案时直接对照，不用来回切页</span></h2>
       {% if scheme %}
@@ -585,7 +588,7 @@
       {% if test_cases %}
       <div style="overflow-x:auto">
         <table class="do-case-table">
-          <thead><tr><th style="width:86px">编号</th><th>用例标题 / 测试方法</th><th style="width:54px">优先级</th><th style="width:64px">类型</th><th style="width:76px">环境</th><th style="width:92px">步骤 / 预期</th><th style="width:72px">状态</th>{% if test_design_form_editable %}<th style="width:104px">操作</th>{% endif %}</tr></thead>
+          <thead><tr><th style="width:110px">编号</th><th>用例标题 / 测试方法</th><th style="width:54px">优先级</th><th style="width:64px">类型</th><th style="width:76px">环境</th><th style="width:92px">步骤 / 预期</th><th style="width:72px">状态</th>{% if test_design_form_editable %}<th style="width:104px">操作</th>{% endif %}</tr></thead>
           <tbody>
           {% for c in test_cases %}
             <tr>
@@ -597,10 +600,14 @@
               <td><details><summary>查看</summary><div class="do-pre">{{ c['steps'] }}{% if c['expected'] %}
 
 预期：{{ c['expected'] }}{% endif %}</div></details></td>
-              <td><span class="do-case-status {{ 'locked' if c['design_status']=='locked' }}">{{ '已锁定' if c['design_status']=='locked' else '草稿' }}</span></td>
+              <td>{% if c.get('is_linked') %}<span class="do-case-status locked">引用</span>{% else %}<span class="do-case-status {{ 'locked' if c['design_status']=='locked' }}">{{ '已锁定' if c['design_status']=='locked' else '草稿' }}</span>{% endif %}</td>
               {% if test_design_form_editable %}
               <td><div class="do-case-actions">
-                {% if c['design_status'] != 'locked' %}
+                {% if c.get('is_linked') %}
+                <form method="post" action="{{ url_for('demand_order.test_case_ref_remove', order_id=row['id'], case_id=c['id']) }}" onsubmit="return confirm('移除这条引用？公共用例库中的原用例不会删除。')" style="display:inline">
+                  <button class="do-btn" type="submit" style="padding:3px 8px;font-size:11px">移除引用</button>
+                </form>
+                {% elif c['design_status'] != 'locked' %}
                 <a class="do-btn" style="padding:3px 8px;font-size:11px" href="?tab=test_design&edit_case={{ c['id'] }}#case-form">编辑</a>
                 <form method="post" action="{{ url_for('demand_order.test_case_delete', order_id=row['id'], case_id=c['id']) }}" onsubmit="return confirm('删除这条用例？')" style="display:inline">
                   <button class="do-btn danger" type="submit" style="padding:3px 8px;font-size:11px">删除</button>
@@ -614,30 +621,48 @@
         </table>
       </div>
       {% else %}
-      <div class="do-empty" style="padding:24px">还没有需求用例。可以按需求新增，也可以从下方公共用例库复制一条成熟用例再改。</div>
+      <div class="do-empty" style="padding:24px">还没有需求用例。可以按本需求新增，也可以从下方用例库选择成熟用例引用进来。</div>
       {% endif %}
 
       <div class="do-flow-note" style="margin-top:14px">
-        <b>从公共用例库复制</b>
-        <span>看到合适的成熟用例，复制一条到本需求再改；复制后就是普通需求用例，不再维护“引用/漂移”关系。需求用例页也可直接点「去需求」回到这里。</span>
+        <b>从公共用例库引用</b>
+        <span>只登记引用关系，不复制用例正文，用例库不会因多个需求选用同一条用例而膨胀。引用后可移除；转测时按版本快照复制到测试任务，之后源用例再改也不影响已转测版本。</span>
       </div>
       {% if test_design_form_editable and baseline_cases %}
       <div style="margin-top:10px;padding:12px;border:1px dashed #cbd5e1;border-radius:8px;background:#f8fafc">
-        <form method="get" style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
-          <input type="hidden" name="tab" value="test_design">
-          <input class="do-input" name="baseline_q" value="{{ baseline_keyword }}" placeholder="按编号、标题、模块或需求搜索公共用例" style="max-width:320px">
-          <button class="do-btn" type="submit">搜索</button>
-        </form>
-        <form method="post" action="{{ url_for('demand_order.test_case_ref_add', order_id=row['id']) }}" style="display:flex;gap:8px;align-items:center">
-          <select class="do-select" name="case_id" required data-searchable style="flex:1">
-            <option value="">选择一条公共用例复制</option>
+        <form method="post" action="{{ url_for('demand_order.test_case_ref_add', order_id=row['id']) }}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <select class="do-select" id="caseTypeFilter" name="case_type_filter" style="max-width:130px">
+            <option value="">用例类型：全部</option>
+            {% for t in test_case_types %}<option value="{{ t }}">{{ t }}</option>{% endfor %}
+          </select>
+          <select class="do-select" id="casePick" name="case_id" required data-searchable style="flex:1;min-width:320px">
+            <option value="">输入编号 / 标题 / 模块 / 需求搜索公共用例</option>
             {% for b in baseline_cases[:300] %}
-            <option value="{{ b['id'] }}">{{ b['code'] }} · {{ b['title'] }} · {{ b['module_name'] or b['module'] or '未分模块' }}{% if b['demand_no_show'] %} · {{ b['demand_no_show'] }}{% endif %}</option>
+            <option value="{{ b['id'] }}" data-case-type="{{ b['case_type'] or '' }}">{{ b['code'] }} · {{ b['title'] }} · {{ b['case_type'] or '未分类' }} · {{ b['module_name'] or b['module'] or '未分模块' }}{% if b['demand_no_show'] %} · {{ b['demand_no_show'] }}{% endif %}</option>
             {% endfor %}
           </select>
-          <button class="do-btn" type="submit">复制为需求用例</button>
+          <button class="do-btn" type="submit">引用到本需求</button>
         </form>
-        <div class="do-muted" style="font-size:12px;margin-top:6px">默认只列前 300 条，找不到就换关键词搜索；复制后独立编辑，不再跟随原用例变化。</div>
+        <div class="do-muted" style="font-size:12px;margin-top:6px">搜索和选择在同一个框内；先用左侧「用例类型」缩小范围，再输入编号、标题、模块或需求定位。引用不生成副本，默认最多展示 300 条。</div>
+        <script>
+        (function () {
+          var typeSel = document.getElementById('caseTypeFilter');
+          var pick = document.getElementById('casePick');
+          if (!typeSel || !pick) return;
+          function applyType() {
+            var t = typeSel.value;
+            var chosenHidden = false;
+            Array.prototype.forEach.call(pick.options, function (o) {
+              if (!o.value) return;
+              var on = !t || (o.getAttribute('data-case-type') || '') === t;
+              o.hidden = !on;
+              if (!on && o.selected) chosenHidden = true;
+            });
+            if (chosenHidden) { pick.value = ''; pick.dispatchEvent(new Event('change', {bubbles: true})); }
+          }
+          typeSel.addEventListener('change', applyType);
+        })();
+        </script>
       </div>
       {% endif %}
     </div>
@@ -684,7 +709,7 @@
     {% if row['status'] == '方案已定' and test_summary.locked %}
     <div class="do-card" style="border-color:#bbf7d0;background:#f7fffb">
       <h2>测试方案已锁定 <span class="do-muted" style="font-weight:400">版本规划已可见</span></h2>
-      <p class="do-muted" style="margin:0 0 10px">需求信息、实现方案和 {{ test_summary.locked_count }} 条测试用例已同步到部门测试公共资产库；转测时会复制到对应版本的测试任务。</p>
+      <p class="do-muted" style="margin:0 0 10px">测试方案已锁定：共 {{ test_summary.locked_count }} 条用例{% set ref_n = test_cases|selectattr('is_linked')|list|length %}{% if ref_n %}（其中 {{ ref_n }} 条为公共用例引用，公共库不产生副本）{% endif %}；转测时按版本快照复制到对应测试任务。</p>
       <div class="do-actions">
         <a class="do-btn" href="{{ url_for('version_plan.pool') }}">去版本规划需求池</a>
         <a class="do-btn" href="{{ url_for('dept_testing.assets') }}">查看部门测试资产库</a>

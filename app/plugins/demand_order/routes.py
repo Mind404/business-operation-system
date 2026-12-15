@@ -4216,6 +4216,9 @@ def assign_plan(order_id):
         if row['status'] != STATUS_TEST_PLAN:
             flash('只有「待测试方案」阶段可以转派测试方案确认人', 'error')
             return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+        if not _scheme_is_locked(row):
+            flash('实现方案还未锁定，不能转派测试方案确认人', 'error')
+            return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
         if (row['test_plan_locked_at'] or '').strip():
             flash('测试方案已锁定，不能直接转派；请先走解除锁定审批', 'error')
             return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
@@ -4458,7 +4461,7 @@ def test_design_lock(order_id):
 
 @blueprint.route('/<int:order_id>/test-design/refs', methods=['POST'])
 def test_case_ref_add(order_id):
-    """从公共用例库复制一条用例到当前需求；复制后可独立修改，不再维护引用关系。"""
+    """把公共用例库中的用例引用到当前需求；只登记关系，不复制用例行。"""
     _ensure_tables()
     row = _get(order_id)
     if not _can_test_design_edit(row):
@@ -4466,14 +4469,32 @@ def test_case_ref_add(order_id):
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
     case_id = int(_form('case_id') or 0)
     if not case_id:
-        flash('请选择要复制的公共用例', 'error')
+        flash('请选择要引用的公共用例', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
-    new_id, msg = test_design.copy_library_case(dict(row), case_id, _my_name())
+    link_id, msg = test_design.link_library_case(dict(row), case_id, _my_name())
     if msg:
         flash(msg, 'error')
     else:
-        _tl(order_id, '从用例库复制用例', '公共用例 #%s → 需求用例 #%s' % (case_id, new_id))
-        flash('已从用例库复制为需求用例，可继续编辑', 'success')
+        _tl(order_id, '引用用例库用例', '公共用例 #%s → 当前需求引用 #%s' % (case_id, link_id))
+        flash('已引用到当前需求；用例库不会生成副本，转测时再按版本快照带入', 'success')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+
+
+@blueprint.route('/<int:order_id>/test-design/refs/<int:case_id>/remove', methods=['POST'])
+def test_case_ref_remove(order_id, case_id):
+    """移除需求对公共用例的引用，不删除公共库原用例。"""
+    _ensure_tables()
+    row = _get(order_id)
+    if not _can_test_design_edit(row):
+        flash('测试方案已固定或当前账号无权限；如需调整请先申请解除测试方案固定', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    try:
+        test_design.unlink_library_case(dict(row), case_id, _my_name())
+    except ValueError as exc:
+        flash(str(exc), 'error')
+    else:
+        _tl(order_id, '移除用例库引用', '移除公共用例 #%s 的引用' % case_id)
+        flash('已移除引用；公共用例库中的原用例不受影响', 'success')
     return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
 
 

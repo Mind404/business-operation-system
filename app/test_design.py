@@ -120,25 +120,49 @@ def sync_demand_requirement(order, scheme=None, actor=''):
 
 
 def _case_rows(req_id):
+    """本需求自己编写的用例；引用用例单独从 link 表读取。"""
     if not req_id:
         return []
     return Q.q('SELECT * FROM %s WHERE requirement_id=? AND campaign_id=0 AND deleted_at IS NULL '
                'ORDER BY id' % Q.t('qt_cases'), (req_id,))
 
 
+def _linked_rows(req_id):
+    """需求引用的公共用例：只登记关系，不复制用例正文。"""
+    if not req_id:
+        return []
+    rows = Q.q('SELECT l.id AS link_id, l.link_source, c.* FROM %s l JOIN %s c ON c.id=l.case_id '
+               'WHERE l.requirement_id=? AND l.deleted_at IS NULL AND c.deleted_at IS NULL '
+               'ORDER BY l.id' % (Q.t('qt_req_case_links'), Q.t('qt_cases')), (req_id,))
+    out = []
+    for row in rows:
+        item = dict(row)
+        item['is_linked'] = True
+        item['source_requirement_id'] = int(item.get('requirement_id') or 0)
+        item['requirement_id'] = req_id
+        item['ref_code'] = item.get('code') or ''
+        out.append(item)
+    return out
+
+
 def cases_for(order):
-    """返回需求下未删除的测试用例（公共资产库原始记录）。"""
+    """返回需求下的用例：自己编写的 + 从用例库引用的。"""
     ensure()
     req = requirement_for(order)
-    return _case_rows(req['id'] if req else 0)
+    if not req:
+        return []
+    own = _case_rows(req['id'])
+    own_ids = {int(c['id']) for c in own}
+    links = [c for c in _linked_rows(req['id']) if int(c.get('id') or 0) not in own_ids]
+    return own + links
 
 
 def summary_for(order):
-    """返回版本规划/详情页需要的只读摘要。v17.9 起不再有基础用例引用。"""
+    """返回版本规划/详情页需要的只读摘要；引用用例按已锁定资产计入。"""
     ensure()
     req = requirement_for(order)
-    cases = _case_rows(req['id'] if req else 0)
-    locked = [c for c in cases if (c.get('design_status') or '') == 'locked']
+    cases = cases_for(order) if req else []
+    locked = [c for c in cases if c.get('is_linked') or (c.get('design_status') or '') == 'locked']
     return {
         'requirement_id': int(req['id']) if req else 0,
         'dev_plan': (req.get('dev_plan') or '') if req else '',
@@ -242,40 +266,59 @@ def save_case(order, form, actor='', case_id=0):
     return new_id
 
 
-def copy_library_case(order, case_id, actor=''):
-    """把公共库一条用例复制成当前需求的用例；不建立引用，复制后可独立改。"""
+def link_library_case(order, case_id, actor=''):
+    """把公共用例库中的一条用例“引用”到当前需求。
+
+    只在 qt_req_case_links 登记关系，不复制 qt_cases 行；因此用例库不会因为
+    多个需求选择同一条用例而膨胀。转测时才按版本快照复制到测试任务。
+    """
     ensure()
+    req = sync_demand_requirement(order)
     src = Q.one('SELECT * FROM %s WHERE id=? AND campaign_id=0 AND deleted_at IS NULL'
                 % Q.t('qt_cases'), (int(case_id),))
     if not src:
-        return 0, '公共库用例不存在'
-    req_id = sync_demand_requirement(order)
-    title = (src.get('title') or '').strip()
-    exists = Q.one('SELECT id FROM %s WHERE campaign_id=0 AND requirement_id=? AND title=? AND deleted_at IS NULL'
-                   % Q.t('qt_cases'), (req_id, title))
-    if exists:
-        return 0, '当前需求下已有同名用例「%s」，请在原用例上修改' % title
-    module_name = (src.get('module') or '').strip() or '未分模块'
-    module_id = int(src.get('module_id') or 0) or Q.ensure_module(module_name, actor='system')
-    module_name = Q.module_by_id(module_id)['name']
-    demand_no = (_order_value(order, 'no', '') or '').strip()
-    order_id = int(_order_value(order, 'id', 0) or 0)
-    product_code = ((_order_value(order, 'product_code', '') or '').strip()
-                    or (src.get('product_code') or ''))
-    maintainer = ((_order_value(order, 'test_plan_owner', '') or actor or '').strip()
-                  or (src.get('maintainer') or ''))
-    new_id = int(Q.run(
-        'INSERT INTO %s(campaign_id, code, ref_code, title, requirement_id, point_id, priority, case_type, '
-        'test_env, precondition, steps, expected, design_method, design_status, case_kind, origin, demand_no, '
-        'demand_id, review_status, product_code, module, module_id, maintainer, status, created_at, updated_at) '
-        'VALUES (0,?,?,?,?,0,?,?,?,?,?,?,?,"draft","requirement","copy_library",?,?,"draft",?,?,?,?,"active",?,?)'
-        % Q.t('qt_cases'),
-        (Q.next_code('case'), src.get('code') or '', title, req_id, src.get('priority') or '中',
-         src.get('case_type') or '手动', src.get('test_env') or '内场', src.get('precondition') or '',
-         src.get('steps') or '', src.get('expected') or '', src.get('design_method') or '',
-         demand_no, order_id, product_code, module_name, module_id, maintainer, now(), now())))
-    Q.refresh_case_hash(new_id)
-    return new_id, ''
+        return 0, '公共用例不存在或已删除'
+    if (src.get('status') or 'active') != 'active':
+        return 0, '这条公共用例已停用，不能引用'
+    rid = int(req or 0)
+    if not rid:
+        return 0, '当前需求还没有测试方案，不能引用'
+    own_dup = Q.one('SELECT id FROM %s WHERE campaign_id=0 AND requirement_id=? AND deleted_at IS NULL '
+                    'AND (COALESCE(ref_code,"")=? AND COALESCE(ref_code,"")<>"" OR title=?) '
+                    'ORDER BY id LIMIT 1' % Q.t('qt_cases'),
+                    (rid, src.get('code') or '', src.get('title') or ''))
+    if own_dup:
+        return 0, '当前需求已有这条用例，请在原用例上修改或先删除重复项'
+    old = Q.one('SELECT id, deleted_at FROM %s WHERE requirement_id=? AND case_id=?'
+                % Q.t('qt_req_case_links'), (rid, int(case_id)))
+    if old and not old.get('deleted_at'):
+        return 0, '这条用例已经引用，无需重复选择'
+    if old:
+        # 软删过的引用再次选择时复用原行，避免撞 UNIQUE(requirement_id, case_id)。
+        Q.run('UPDATE %s SET deleted_at=NULL, link_source=?, content_hash=?, created_by=?, created_at=? WHERE id=?'
+              % Q.t('qt_req_case_links'),
+              ('library_ref', Q.case_hash(src), actor or '', now(), int(old['id'])))
+        return int(old['id']), ''
+    link_id = int(Q.run(
+        'INSERT INTO %s(requirement_id, case_id, link_source, content_hash, created_by, created_at) '
+        'VALUES (?,?,?,?,?,?)' % Q.t('qt_req_case_links'),
+        (rid, int(case_id), 'library_ref', Q.case_hash(src), actor or '', now())))
+    return link_id, ''
+
+
+def unlink_library_case(order, case_id, actor=''):
+    """移除需求对公共用例的引用，不删除公共库中的原用例。"""
+    ensure()
+    req = requirement_for(order)
+    if not req:
+        raise ValueError('测试方案还不存在')
+    row = Q.one('SELECT id FROM %s WHERE requirement_id=? AND case_id=? AND deleted_at IS NULL'
+                % Q.t('qt_req_case_links'), (int(req['id']), int(case_id)))
+    if not row:
+        raise ValueError('这条引用不存在或已移除')
+    Q.run('UPDATE %s SET deleted_at=?, created_by=COALESCE(NULLIF(created_by,""),?) WHERE id=?'
+          % Q.t('qt_req_case_links'), (now(), actor or '', int(row['id'])))
+    return True
 
 
 def delete_case(order, case_id):
@@ -336,7 +379,7 @@ def copy_to_campaign(order, campaign_id, requirement_id, actor=''):
         return {'points': 0, 'cases': 0}
     point_map = _copy_points(int(shared['id']), int(campaign_id), int(requirement_id))
     copied = 0
-    for c in _case_rows(int(shared['id'])):
+    for c in cases_for(order):
         old = Q.one('SELECT id FROM %s WHERE campaign_id=? AND requirement_id=? AND deleted_at IS NULL '
                     'AND (ref_code=? OR title=?) ORDER BY id LIMIT 1' % Q.t('qt_cases'),
                     (campaign_id, requirement_id, c.get('code') or '', c.get('title') or ''))
