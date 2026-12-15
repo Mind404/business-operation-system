@@ -45,6 +45,10 @@ def copy_base(base, out):
 
 def copy_app(src, dst):
     shutil.copytree(src, dst, ignore=ignore_app, dirs_exist_ok=True)
+    # 仓库根 README 是开发说明且版本号容易过期，交付包不再带，避免与“0-先看这个”冲突。
+    p = os.path.join(dst, 'README.md')
+    if os.path.exists(p):
+        os.remove(p)
 
 
 def copy_demo(demo_src, app_dir):
@@ -501,8 +505,6 @@ def main():
     content = readme(args.version, demo, excluded)
     with open(os.path.join(root, '0-先看这个.txt'), 'w', encoding='utf-8-sig') as f:
         f.write(content)
-    # 根目录 README 与使用说明始终跟当前版本一致，避免沿用上一版说明。
-    shutil.copyfile(os.path.join(args.app, 'README.md'), os.path.join(root, 'README.md'))
     with open(os.path.join(root, '使用说明.txt'), 'w', encoding='utf-8-sig') as f:
         f.write(content)
 
