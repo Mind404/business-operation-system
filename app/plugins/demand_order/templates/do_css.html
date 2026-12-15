@@ -417,4 +417,20 @@
 .do-btn.danger-solid{background:#b91c1c;border-color:#b91c1c;color:#fff;font-weight:600;}
 .do-btn.danger-solid:hover{background:#991b1b;border-color:#991b1b;color:#fff;}
 
+
+/* v17.9.15.5：转派卡改为整行横向排布，和其他卡片同宽 */
+.do-transfer-row{display:grid;grid-template-columns:minmax(150px,.78fr) minmax(180px,220px) minmax(260px,1fr) auto;gap:12px;align-items:end;}
+.do-transfer-meta{min-width:0;padding-bottom:2px;}
+.do-transfer-meta>span{display:block;font-size:12px;color:#51627a;font-weight:600;margin-bottom:5px;}
+.do-transfer-meta>b{display:block;font-size:14px;color:#172033;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.do-transfer-meta>small{display:block;margin-top:3px;font-size:11.5px;color:#7a8aa2;line-height:1.35;}
+.do-transfer-field{display:flex;flex-direction:column;gap:6px;min-width:0;}
+.do-transfer-field>span{font-size:12px;color:#51627a;font-weight:600;line-height:1.2;}
+.do-transfer-btn{height:40px;white-space:nowrap;}
+@media (max-width:900px){
+  .do-transfer-row{grid-template-columns:1fr 1fr;}
+  .do-transfer-meta{grid-column:1/-1;}
+  .do-transfer-field{grid-column:span 1;}
+  .do-transfer-btn{grid-column:1/-1;width:100%;}
+}
 </style>

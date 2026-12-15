@@ -366,23 +366,28 @@
     </div>
 
     {% if can_scheme_transfer %}
-    <div class="do-card" style="border-color:#e2e8f0;background:#fcfdff;max-width:680px">
+    <div class="do-card" style="border-color:#e2e8f0;background:#fcfdff">
       <h2>负责人转派 <span class="do-muted" style="font-weight:400">内部流转时不用重开工单，写清原因即可交接</span></h2>
-      <div style="display:flex;flex-wrap:wrap;gap:14px;max-width:900px">
-        {% if can_scheme_transfer %}
-        <form method="post" action="{{ url_for('demand_order.assign_plan', order_id=row['id']) }}" style="flex:1 1 360px;max-width:430px;border:1px solid #e2e8f0;border-radius:10px;padding:12px;background:#fff">
-          <input type="hidden" name="kind" value="scheme">
-          <b style="display:block;margin-bottom:4px">转派实现方案负责人</b>
-          <p class="do-muted" style="margin:0 0 8px;font-size:12px">当前：{{ row['scheme_owner']|disp or '未指定' }}。接收人会在「我的待办」看到待方案。</p>
-          <select class="do-select" name="target" required style="margin-bottom:8px">
+      <form method="post" action="{{ url_for('demand_order.assign_plan', order_id=row['id']) }}" class="do-transfer-row">
+        <input type="hidden" name="kind" value="scheme">
+        <div class="do-transfer-meta">
+          <span>当前方案负责人</span>
+          <b>{{ row['scheme_owner']|disp or '未指定' }}</b>
+          <small>接收人会在「我的待办」看到待方案</small>
+        </div>
+        <label class="do-transfer-field">
+          <span>接收人</span>
+          <select class="do-select" name="target" required>
             <option value="">选择接收人</option>
             {% for u in users if u.username != row['scheme_owner'] %}<option value="{{ u.username }}">{{ u.display_name or u.username }}</option>{% endfor %}
           </select>
-          <input class="do-input" name="reason" required placeholder="转派原因（至少 5 个字）" style="margin-bottom:8px">
-          <button class="do-btn" type="submit">转派方案负责人</button>
-        </form>
-        {% endif %}
-      </div>
+        </label>
+        <label class="do-transfer-field">
+          <span>转派原因</span>
+          <input class="do-input" name="reason" required minlength="5" placeholder="写清交接原因（至少 5 个字）">
+        </label>
+        <button class="do-btn do-transfer-btn" type="submit">转派方案负责人</button>
+      </form>
     </div>
     {% endif %}
 
@@ -530,17 +535,27 @@
     </div>
 
     {% if can_test_transfer %}
-    <div class="do-card" style="border-color:#e2e8f0;background:#fcfdff;max-width:680px">
+    <div class="do-card" style="border-color:#e2e8f0;background:#fcfdff">
       <h2>测试方案负责人转派 <span class="do-muted" style="font-weight:400">内部流转不用重开工单；方案已锁定，只转测试方案编写/确认责任</span></h2>
-      <form method="post" action="{{ url_for('demand_order.assign_plan', order_id=row['id']) }}" style="max-width:560px;border:1px solid #e2e8f0;border-radius:10px;padding:12px;background:#fff">
+      <form method="post" action="{{ url_for('demand_order.assign_plan', order_id=row['id']) }}" class="do-transfer-row">
         <input type="hidden" name="kind" value="test">
-        <p class="do-muted" style="margin:0 0 8px;font-size:12px">当前：{{ row['test_plan_owner']|disp or '未指定' }}。接收人会在「我的待办」看到待测试方案。</p>
-        <select class="do-select" name="target" required data-searchable style="margin-bottom:8px">
-          <option value="">选择接收人</option>
-          {% for u in users if u.username != row['test_plan_owner'] %}<option value="{{ u.username }}">{{ u.display_name or u.username }}</option>{% endfor %}
-        </select>
-        <input class="do-input" name="reason" required minlength="5" placeholder="转派原因（至少 5 个字）" style="margin-bottom:8px">
-        <button class="do-btn" type="submit">转派测试方案确认人</button>
+        <div class="do-transfer-meta">
+          <span>当前测试方案确认人</span>
+          <b>{{ row['test_plan_owner']|disp or '未指定' }}</b>
+          <small>接收人会在「我的待办」看到待测试方案</small>
+        </div>
+        <label class="do-transfer-field">
+          <span>接收人</span>
+          <select class="do-select" name="target" required data-searchable>
+            <option value="">选择接收人</option>
+            {% for u in users if u.username != row['test_plan_owner'] %}<option value="{{ u.username }}">{{ u.display_name or u.username }}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="do-transfer-field">
+          <span>转派原因</span>
+          <input class="do-input" name="reason" required minlength="5" placeholder="写清交接原因（至少 5 个字）">
+        </label>
+        <button class="do-btn do-transfer-btn" type="submit">转派测试方案确认人</button>
       </form>
     </div>
     {% endif %}
