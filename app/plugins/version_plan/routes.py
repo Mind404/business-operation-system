@@ -537,10 +537,14 @@ def _version_composition(no, product=''):
     add_unique(customers, v.get('target_customers') or '')
     try:
         con = get_plugin_db('dept_testing')
+        # 同一版本号可能出现在不同产品；用测试任务所属产品做隔离，避免跨产品串缺陷。
+        # 没有测试任务归属的孤立缺陷不进入任何版本的“未关闭缺陷”，防止误挂。
         for r in con.execute(
-                "SELECT bug_no,description,status,severity FROM qt_defects "
-                "WHERE COALESCE(found_version,'')=? AND status NOT IN ('已关闭') "
-                "ORDER BY id DESC LIMIT 30", (no or '',)).fetchall():
+                "SELECT d.bug_no,d.description,d.status,d.severity FROM qt_defects d "
+                "JOIN qt_campaigns c ON c.id=d.campaign_id "
+                "WHERE COALESCE(d.found_version,'')=? AND COALESCE(c.product_code,'')=? "
+                "AND d.status NOT IN ('已关闭') "
+                "ORDER BY d.id DESC LIMIT 30", (no or '', product or '')).fetchall():
             open_defects.append(dict(r))
         con.close()
     except Exception:
@@ -1356,12 +1360,6 @@ def version_new():
             flash('默认新建版本至少要纳入 1 条需求；如果只想先占版本号，请点「仅创建空版本」', 'error')
             return redirect(url_for('version_plan.version_new', product=product_code))
 
-    if mode == 'with_demands' and not _form('freeze_date'):
-        flash('提交并冻结需求前必须填写「需求冻结日」', 'error')
-        return redirect(url_for('version_plan.version_new', product=product_code,
-                                order_ids=request.form.getlist('order_ids'),
-                                freeze_date=_form('freeze_date'), test_date=_form('test_date'),
-                                release_date=_form('release_date')))
     risk_ack = _form('risk_ack') == '1'
     if mode == 'with_demands':
         selected = _orders_by_ids(ids)
@@ -1372,10 +1370,12 @@ def version_new():
             return redirect(url_for('version_plan.version_new', product=product_code))
 
     try:
+        # 需求冻结日不再手填：带需求提交时直接记录当天；空版本暂不冻结，留空。
+        freeze_day = _today() if mode == 'with_demands' else ''
         db.execute('INSERT INTO %s (version_no, product_code, vtype, base_version_no, freeze_date, test_date, '
                    'release_date, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)' % _t(L_VERSIONS),
                    (version_no, product_code, _form('vtype', '迭代'), _form('base_version_no'),
-                    _form('freeze_date'), _form('test_date'), _form('release_date'), '规划中', _now(), _now()))
+                    freeze_day, _form('test_date'), _form('release_date'), '规划中', _now(), _now()))
         db.commit()
     except sqlite3.IntegrityError:
         # 并发双击/重复提交：数据库唯一约束兜底，只保留第一个版本，不返回 500。
@@ -1709,8 +1709,7 @@ def version_status(no):
     db = get_db()
     if target == '已冻结':
         problems = []
-        if not v['freeze_date']:
-            problems.append('没填「需求冻结日」')
+        freeze_day = v['freeze_date'] or _today()
         if not _orders_of_version(no, v['product_code'] or '') and not int(v.get('regression_only') or 0):
             problems.append('没挂需求（至少 1 条）')
         if int(v.get('regression_only') or 0) and not (v.get('regression_reason') or '').strip():
@@ -1723,18 +1722,18 @@ def version_status(no):
         composition = _version_composition(no, v['product_code'] or '')
         comp_json = json.dumps(composition, ensure_ascii=False)
         if v['status'] == '规划中':
-            db.execute('UPDATE %s SET status=?, status_override="", frozen_at=?, frozen_by=?, scope_frozen_at=?, '
-                       'composition_snapshot=?, composition_hash=?, composition_confirmed_by=?, '
+            db.execute('UPDATE %s SET status=?, status_override="", freeze_date=?, frozen_at=?, frozen_by=?, '
+                       'scope_frozen_at=?, composition_snapshot=?, composition_hash=?, composition_confirmed_by=?, '
                        'composition_confirmed_at=?, updated_at=? WHERE id=?'
-                       % _t(L_VERSIONS), (target, _now(), _my_name(), _now(), comp_json,
+                       % _t(L_VERSIONS), (target, freeze_day, _now(), _my_name(), _now(), comp_json,
                                          composition['hash'], _my_name(), _now(), _now(), v['id']))
         else:
             # 开发中/测试中/待发布评审阶段补做冻结：只登记冻结事实，主状态不动，继续按事实自动推进。
-            db.execute('UPDATE %s SET frozen_at=?, frozen_by=?, scope_frozen_at=?, composition_snapshot=?, '
-                       'composition_hash=?, composition_confirmed_by=?, composition_confirmed_at=?, '
-                       'updated_at=? WHERE id=?'
-                       % _t(L_VERSIONS), (_now(), _my_name(), _now(), comp_json, composition['hash'],
-                                         _my_name(), _now(), _now(), v['id']))
+            db.execute('UPDATE %s SET freeze_date=?, frozen_at=?, frozen_by=?, scope_frozen_at=?, '
+                       'composition_snapshot=?, composition_hash=?, composition_confirmed_by=?, '
+                       'composition_confirmed_at=?, updated_at=? WHERE id=?'
+                       % _t(L_VERSIONS), (freeze_day, _now(), _my_name(), _now(), comp_json,
+                                         composition['hash'], _my_name(), _now(), _now(), v['id']))
     elif target == '已发布':
         flash('发布不能直接点：请走「发布评审」，评审通过后由系统发布', 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))

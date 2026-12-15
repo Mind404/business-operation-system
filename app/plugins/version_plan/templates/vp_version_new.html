@@ -58,7 +58,7 @@
     </div>
     <div class="vp-row3">
       <div class="vp-field"><label class="vp-label">基线版本</label><input class="vp-input" name="base_version_no" placeholder="如 3.3.0"></div>
-      <div class="vp-field"><label class="vp-label">需求冻结日</label><input class="vp-input" type="date" name="freeze_date" value="{{ freeze_value or '' }}"></div>
+      <div class="vp-field"><label class="vp-label">需求冻结日</label><input class="vp-input" value="提交并冻结时自动记录当天" readonly></div>
       <div class="vp-field"><label class="vp-label">提测日</label><input class="vp-input" type="date" name="test_date" value="{{ test_value or '' }}"></div>
     </div>
     <div class="vp-row2">
