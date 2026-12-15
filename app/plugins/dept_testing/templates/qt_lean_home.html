@@ -42,13 +42,13 @@
     {% if tasks %}
     <div class="qt-table-wrap">
       <table class="qt-table">
-        <thead><tr><th>任务 / 产品</th><th>版本</th><th>软件版本编号</th><th>确认状态</th><th>执行进度</th><th>通过 / 失败 / 阻塞</th><th></th></tr></thead>
+        <thead><tr><th>任务 / 产品</th><th>当前迭代</th><th>软件版本编号</th><th>确认状态</th><th>执行进度</th><th>通过 / 失败 / 阻塞</th><th></th></tr></thead>
         <tbody>
         {% for x in tasks %}
           <tr>
             <td><div class="qt-strong">{{ x.camp.name }}</div><div class="qt-small qt-muted">{{ x.camp.product_code or '未填产品' }}</div></td>
-            <td>{{ x.camp.target_version or (x.round.version_no if x.round else '') or '—' }}</td>
-            <td><span class="qt-small">{{ x.camp.software_version_code or '历史未登记' }}</span></td>
+            <td>{{ x.round.version_no or x.camp.target_version or '—' }}<div class="qt-small qt-muted">{{ x.round.name if x.round else '未建迭代' }}</div></td>
+            <td><span class="qt-small">{{ (x.transfer.software_version_code if x.transfer else '') or x.camp.software_version_code or '历史未登记' }}</span></td>
             <td><span class="qt-tag {{ 't-green' if x.confirm == '已接收' else ('t-blue' if x.confirm == '待研发确认' else 't-gray') }}">{{ x.confirm }}</span></td>
             <td style="min-width:160px">
               <div class="qt-inline" style="gap:8px">

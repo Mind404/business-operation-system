@@ -637,11 +637,41 @@ def _start_regression_round(camp, version, product):
     for case_id in sorted(case_ids):
         D.run('INSERT OR IGNORE INTO %s(round_id, case_id, created_at) VALUES (?,?,?)'
               % D.t('qt_iter_cases'), (rid, case_id, D.now()))
-    D.sync_round(rid)
     if not D.one('SELECT id FROM %s WHERE round_id=?' % D.t('qt_transfers'), (rid,)):
-        D.run('INSERT INTO %s(round_id, software_version, product_manager, test_manager, updated_by, updated_at) '
-              'VALUES (?,?,?,?,?,?)' % D.t('qt_transfers'),
-              (rid, name, (camp.get('owner') or '').strip(), D.my_name(), D.my_name(), D.now()))
+        # 已发布版本的回归不是重新转测：沿用原发布轮已经完成的研发会签和测试接测，
+        # 直接给回归轮一张“已接收”的转测单，否则回归会被新的双确认门禁卡在“待研发确认”。
+        prev = D.one('SELECT * FROM %s WHERE confirm_status IN ("已接收","已完成") '
+                     'ORDER BY id DESC LIMIT 1' % D.t('qt_transfers')) or {}
+        prev_code = (prev.get('software_version_code') or version or '').strip()
+        code = prev_code + '-REG'
+        if len(code) > 64:
+            code = code[:60] + '-REG'
+        if D.one('SELECT 1 FROM %s WHERE software_version_code=?' % D.t('qt_transfers'), (code,)):
+            code = code[:55] + '-' + uuid.uuid4().hex[:4].upper() + '-REG'
+        D.run('INSERT INTO %s(round_id, software_version, software_version_code, hw_sn, download_url, '
+              'product_manager, test_manager, bundle_id, new_features, new_feature_req_ids, '
+              'regression_defects, regression_defect_nos, basic_features, basic_feature_req_ids, '
+              'focus_points, sections_json, confirm_status, dev_confirm_by, dev_confirm_at, '
+              'test_accept_by, test_accept_at, dev_approvers, updated_by, updated_at) '
+              'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % D.t('qt_transfers'),
+              (rid, name, code, prev.get('hw_sn') or '', prev.get('download_url') or '',
+               (prev.get('product_manager') or camp.get('owner') or '').strip(),
+               (prev.get('test_manager') or camp.get('owner') or '').strip(),
+               int(prev.get('bundle_id') or 0),
+               '发布后回归：沿用原发布轮已确认的版本范围与基础回归用例，不新增需求。',
+               '', prev.get('regression_defects') or '', prev.get('regression_defect_nos') or '',
+               prev.get('basic_features') or '', prev.get('basic_feature_req_ids') or '',
+               prev.get('focus_points') or '', '[]', '已接收',
+               prev.get('dev_confirm_by') or '', prev.get('dev_confirm_at') or '',
+               prev.get('test_accept_by') or '', prev.get('test_accept_at') or '',
+               prev.get('dev_approvers') or '', D.my_name(), D.now()))
+        try:
+            from .qt_lean import _scope_snapshot
+            snap = _scope_snapshot(rid)
+            D.run('UPDATE %s SET scope_snapshot=? WHERE round_id=?' % D.t('qt_transfers'), (snap, rid))
+        except Exception:
+            pass
+    D.sync_round(rid)
     return rid
 
 @blueprint.route('/tasks/new', methods=['GET', 'POST'])
@@ -1337,6 +1367,11 @@ def round_status(rid):
     if target not in D.ROUND_STATUS:
         flash('状态不合法', 'error')
         return redirect(url_for('dept_testing.round_detail', rid=rid))
+    if target in ('测试中', '已完成'):
+        tr = D.transfer_of(rid) or {}
+        if (tr.get('confirm_status') or '').strip() not in ('已接收', '已完成'):
+            flash('转测单还没完成研发确认和测试接测，不能进入测试或完成迭代', 'error')
+            return redirect(url_for('dept_testing.round_detail', rid=rid, tab='transfer'))
     if target == '已完成':
         ok, reason = D.complete_round(rid, (request.form.get('conclusion') or '').strip())
         if not ok:
@@ -1510,6 +1545,9 @@ def exec_save(rid):
         return jsonify({'ok': False, 'msg': '迭代不存在'}), 404
     if not D.can_edit_round(r) or r['status'] in ('已完成', '已归档'):
         return jsonify({'ok': False, 'msg': '只读：无权修改，或迭代已完成/已归档（先改回测试中）'}), 403
+    tr = D.transfer_of(rid) or {}
+    if (tr.get('confirm_status') or '').strip() not in ('已接收', '已完成'):
+        return jsonify({'ok': False, 'msg': '转测单还没完成研发确认和测试接测，不能执行'}), 403
     f = request.form
     case_id = int(f.get('case_id') or 0)
     case = D.one('SELECT * FROM %s WHERE id=? AND deleted_at IS NULL' % D.t('qt_cases'), (case_id,))

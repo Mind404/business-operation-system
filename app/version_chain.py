@@ -325,12 +325,17 @@ def version_snapshot(version_no, product_code=''):
         try:
             qcon = get_plugin_db('dept_testing')
             ph = ','.join(['?'] * len(rids))
-            case_total = int(qcon.execute(
-                'SELECT COUNT(DISTINCT case_id) c FROM qt_iter_cases WHERE round_id IN (%s)' % ph,
-                rids).fetchone()['c'] or 0)
-            case_executed = int(qcon.execute(
-                'SELECT COUNT(DISTINCT case_id) c FROM qt_executions WHERE round_id IN (%s) '
-                'AND COALESCE(result,"")<>""' % ph, rids).fetchone()['c'] or 0)
+            # 按“每个轮次各算一次”统计，而不是跨轮次去重：发布后回归轮即使复用了
+            # 主轮同一批用例，也要算作尚未执行，否则会出现“1/2 批次完成、用例执行 3/3、100%”。
+            for row in qcon.execute(
+                    'SELECT round_id, COUNT(DISTINCT case_id) c FROM qt_iter_cases '
+                    'WHERE round_id IN (%s) GROUP BY round_id' % ph, rids).fetchall():
+                case_total += int(row['c'] or 0)
+            for row in qcon.execute(
+                    'SELECT round_id, COUNT(DISTINCT case_id) c FROM qt_executions '
+                    'WHERE round_id IN (%s) AND COALESCE(result,"")<>"" GROUP BY round_id' % ph,
+                    rids).fetchall():
+                case_executed += int(row['c'] or 0)
             counted = bool(case_total)
         except Exception:
             counted = False

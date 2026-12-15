@@ -1584,8 +1584,9 @@ def version_detail(no):
         d['hard_missing'] = blocking_plan_fields(d)
         d['plan_state'] = plan_bucket_info(d, version_status=v['status'],
                                            missing=d['missing']).get('bucket') or '已排期'
-    done_demands = [d for d in demands
-                    if d['status'] in ORDER_DONE or v['status'] in ('已发布', '已归档')]
+    # 已发布不等于需求已完成：有条件发布时，未验收需求仍要留在“当前进行”，
+    # 否则会被折叠进“已完成”，和发布说明里的开放需求矛盾。
+    done_demands = [d for d in demands if d['status'] in ORDER_DONE]
     active_demands = [d for d in demands if d not in done_demands]
     release = _release_of(no, product)
     unplanned = _version_candidates(product)
@@ -1823,7 +1824,33 @@ def _test_batches(no, product):
             'SELECT * FROM dt_batches WHERE (version_no=? OR version_no LIKE ?) '
             'AND COALESCE(product_code, "")=? ORDER BY id DESC',
             (no, (no or '') + '-%', product or '')).fetchall()
-        return [dict(r) for r in rows]
+        batches = [dict(r) for r in rows]
+        # dt_batches.passed/failed 是“需求条目”口径（dt_items 一行=一个需求），
+        # 版本页不能拿它冒充用例数。这里按轮次读执行明细，补一份用例口径。
+        for b in batches:
+            b.update(case_total=0, case_pass=0, case_fail=0, case_block=0,
+                     case_executed=0)
+            rid = int(b.get('round_id') or 0)
+            if not rid:
+                continue
+            try:
+                total = con.execute(
+                    'SELECT COUNT(DISTINCT case_id) c FROM qt_iter_cases WHERE round_id=?',
+                    (rid,)).fetchone()
+                b['case_total'] = int((total['c'] if total else 0) or 0)
+                latest = {}
+                for x in con.execute(
+                        'SELECT case_id, result FROM qt_executions WHERE round_id=? '
+                        'AND COALESCE(result,"")<>"" ORDER BY id', (rid,)).fetchall():
+                    latest[int(x['case_id'])] = (x['result'] or '').lower()
+                b['case_executed'] = len(latest)
+                b['case_pass'] = sum(1 for v in latest.values() if v == 'pass')
+                b['case_fail'] = sum(1 for v in latest.values() if v == 'fail')
+                b['case_block'] = sum(1 for v in latest.values() if v == 'block')
+                b['case_total'] = max(b['case_total'], len(latest))
+            except Exception:
+                pass
+        return batches
     except Exception:
         return []
 
@@ -2004,7 +2031,18 @@ def sync_release_after_accept(version_no, product=''):
     open_demands = [d for d in demands if not _demand_accept_state(d)[0]]
     open_defects = [d for d in defects if (d.get('status') or '') != '已关闭']
     checked_f = [int(d['id']) for d in defects if int(d['id']) not in {int(x['id']) for x in open_defects}]
-    _auto_close_released_demands(v['version_no'], v.get('product_code') or '', checked_d, _my_name())
+    closed_ids = set(_auto_close_released_demands(v['version_no'], v.get('product_code') or '',
+                                                  checked_d, _my_name()))
+    # 发布时冻结的需求履历会停在“待验收确认”。验收后自动关闭时补一份“验收后”快照，
+    # 让网页履历的最终状态与需求工单一致；发布终稿包内的历史快照保持发布当时原样。
+    if closed_ids:
+        try:
+            from plugins.file_center import trace as trace_mod
+            for d in demands:
+                if int(d.get('id') or 0) in closed_ids and d.get('no'):
+                    trace_mod.freeze_demand(d['no'], actor=_my_name(), source='acceptance')
+        except Exception:
+            pass
     release_type = '完整发布' if (not open_demands and not open_defects) else '有条件发布'
     data = {
         'demand_total': len(demands), 'demand_closed': len(demands) - len(open_demands),

@@ -558,7 +558,9 @@ def _demand_table_view(row, product_names=None):
     if review == 'rejected':
         response_main, response_sub, response_kind = '不采纳', '评审未通过', 'no'
     elif status == STATUS_CLOSED:
-        response_main, response_sub, response_kind = '未响应', '工单已关闭', 'no'
+        # 已关闭不是“没人响应”。按关闭来源给出可读的闭环口径，避免交付完成后列表仍显示“未响应”。
+        source_label = CLOSE_SOURCE_LABELS.get((row['close_source'] or '').strip(), '已关闭')
+        response_main, response_sub, response_kind = '已闭环', source_label, 'yes'
     elif (row['version_no'] or '').strip():
         vp = (row['version_product'] or code or '').strip()
         response_main, response_sub, response_kind = '已响应', ('%s %s · %s' % (vp, row['version_no'], status_label)).strip(), 'yes'

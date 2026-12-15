@@ -97,6 +97,13 @@
     </div>
   </div>
 
+  {% if round and round.pure_regression %}
+  <div class="qt-note" style="background:#f0f7ff;border-color:#c7dcf6;color:#24527f">
+    <b>发布后回归轮</b>沿用版本 {{ version }} 原发布轮已完成的转测会签与发布结论，不重复研发确认；
+    下方执行只针对本轮回归，不回退已发布状态。
+  </div>
+  {% endif %}
+
   {% set ch = snap or {} %}
   {% set req_total = (ch.demand_state or {}).get('total', 0) %}
   {% set wbs_total = (ch.wbs or {}).get('demand_total', 0) %}
@@ -129,28 +136,28 @@
   {% endif %}
 
   {% set accepted = confirm_status in ('已接收', '测试中', '测试完成', '已完成') %}
-  {% set progress_tone = 'k-green' if task_stats.case_total and task_stats.executed_case_count >= task_stats.case_total else ('k-amber' if task_stats.executed_case_count else 'k-blue') %}
-  {% set rate_tone = 'k-blue' if not task_stats.executed_case_count else ('k-green' if task_stats.pass_rate >= 95 else ('k-red' if task_stats.pass_rate < 60 else 'k-amber')) %}
+  {% set progress_tone = 'k-green' if stats.case_total and stats.executed >= stats.case_total else ('k-amber' if stats.executed else 'k-blue') %}
+  {% set rate_tone = 'k-blue' if not stats.executed else ('k-green' if stats.rate >= 95 else ('k-red' if stats.rate < 60 else 'k-amber')) %}
   <div class="qt-grid qt-grid-6" style="margin-bottom:10px">
-    <div class="qt-card qt-kpi k-blue"><div class="lab">覆盖需求</div><div class="val">{{ task_stats.requirement_count }}<small>条</small></div><div class="hint">任务累计 · {{ task_stats.iterations_total }} 个迭代去重</div></div>
-    <div class="qt-card qt-kpi k-purple"><div class="lab">测试点</div><div class="val">{{ task_stats.test_point_count }}<small>个</small></div><div class="hint">任务累计 · 范围内测试点</div></div>
-    <div class="qt-card qt-kpi k-blue"><div class="lab">用例范围</div><div class="val">{{ task_stats.case_total }}<small>条</small></div><div class="hint">任务累计 · 当前迭代 {{ stats.case_total }} 条</div></div>
-    <div class="qt-card qt-kpi k-cyan"><div class="lab">已执行</div><div class="val">{{ task_stats.executed_case_count }}<small>条</small></div><div class="hint">任务累计 · 通过 {{ task_stats.pass_count }} · 失败 {{ task_stats.fail_count }}</div></div>
-    <div class="qt-card qt-kpi {{ progress_tone }}"><div class="lab">执行率</div><div class="val">{{ task_stats.exec_rate }}<small>%</small></div><div class="hint">任务累计 · 已执行 / 用例范围</div></div>
-    <div class="qt-card qt-kpi {{ rate_tone }}"><div class="lab">通过率</div><div class="val">{{ task_stats.pass_rate }}<small>%</small></div><div class="hint">任务累计 · 阻塞 {{ task_stats.blocked_count }}</div></div>
+    <div class="qt-card qt-kpi k-blue"><div class="lab">本迭代需求</div><div class="val">{{ stats.reqs }}<small>条</small></div><div class="hint">当前迭代 · 范围内需求</div></div>
+    <div class="qt-card qt-kpi k-purple"><div class="lab">本迭代测试点</div><div class="val">{{ stats.points }}<small>个</small></div><div class="hint">当前迭代 · 已设计测试点</div></div>
+    <div class="qt-card qt-kpi k-blue"><div class="lab">本迭代用例</div><div class="val">{{ stats.case_total }}<small>条</small></div><div class="hint">当前迭代 · 含基础回归用例</div></div>
+    <div class="qt-card qt-kpi k-cyan"><div class="lab">已执行</div><div class="val">{{ stats.executed }}<small>条</small></div><div class="hint">当前迭代 · 通过 {{ stats.pass }} · 失败 {{ stats.fail }}</div></div>
+    <div class="qt-card qt-kpi {{ progress_tone }}"><div class="lab">执行率</div><div class="val">{{ stats.progress }}<small>%</small></div><div class="hint">当前迭代 · 已执行 / 用例范围</div></div>
+    <div class="qt-card qt-kpi {{ rate_tone }}"><div class="lab">通过率</div><div class="val">{{ stats.rate }}<small>%</small></div><div class="hint">当前迭代 · 阻塞 {{ stats.blocked }}</div></div>
   </div>
   {% if round %}
   <div class="qt-current-strip">
-    <span>当前迭代 <b>{{ round.name }}</b>（{{ round.version_no or '—' }}）</span>
-    <span>需求 <b>{{ stats.reqs }}</b></span>
-    <span>用例 <b>{{ stats.case_total }}</b></span>
-    <span>已执行 <b>{{ stats.executed }}</b> / 执行率 <b>{{ stats.progress }}%</b></span>
-    <span>通过率 <b>{{ stats.rate }}%</b></span>
-    <a href="?tab={{ tab }}&rid={{ round.id }}">切换迭代 ↓</a>
+    <span>任务累计 <b>{{ task_stats.iterations_total }}</b> 个迭代</span>
+    <span>需求 <b>{{ task_stats.requirement_count }}</b></span>
+    <span>用例 <b>{{ task_stats.case_total }}</b></span>
+    <span>已执行 <b>{{ task_stats.executed_case_count }}</b> / 执行率 <b>{{ task_stats.exec_rate }}%</b></span>
+    <span>通过率 <b>{{ task_stats.pass_rate }}%</b></span>
+    <a href="#iter-panel">切换迭代 ↓</a>
   </div>
   {% endif %}
 
-  <div class="qt-card qt-iter-panel">
+  <div class="qt-card qt-iter-panel" id="iter-panel">
     <div class="qt-iter-head">
       <div>
         <h3>迭代与转测版本</h3>

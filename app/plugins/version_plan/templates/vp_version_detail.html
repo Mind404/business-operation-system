@@ -46,7 +46,7 @@
   <div class="vp-stage-summary">
     <div class="vp-stage-main">
       <span class="vp-tag {{ STATUS_TAG.get(v['status'], '') }}">{{ v['status'] }}</span>
-      <b>{{ chain.stage_label }}</b>
+      <b>{{ '发布流程完成' if v['status'] == '已发布' else ('版本已归档' if v['status'] == '已归档' else chain.stage_label) }}</b>
       {% if v.get('status_override') %}<span class="vp-tag t-hold">人工锁定</span>{% endif %}
     </div>
     <p>{{ chain.stage_note }}。下一步：<b>{{ chain.next_action }}</b>。</p>
@@ -76,9 +76,9 @@
     {% set review_pending = (chain.review_status or '') == '待评审' %}
     {% set review_ready_to_submit = chain.test_state.test_complete and (chain.review_status or '') not in ('待评审', '已通过') %}
     <a class="vp-chain-step {{ 'ok' if v['status'] == '已发布' else ('doing' if v['status'] in ('测试中','待发布评审') else 'blocked') }}" href="#release-review">
-      <div class="cs-top"><span class="cs-no">4</span><span class="cs-name">发布评审</span><span class="cs-pct">{{ '已发布' if v['status'] == '已发布' else ('待产品确认' if review_pending else ('待提交' if review_ready_to_submit else v['status'])) }}</span></div>
-      <div class="cs-main">{% if v['status'] == '已发布' %}已发布{% elif review_pending %}等待产品负责人评审{% elif review_ready_to_submit %}测试完成，待提交{% else %}未到评审阶段{% endif %}</div>
-      <div class="cs-sub">{% if v['status'] == '已发布' %}发布评审已通过{% elif review_pending %}{% if release_blockers %}{{ release_blockers|length }} 个结构门禁未通过{% elif release_open_demands %}结构门禁已满足，{{ release_open_demands|length }} 条需求未验收（将按有条件发布）{% else %}已提交，结构门禁已满足{% endif %}{% elif review_ready_to_submit %}{% if release_blockers %}{{ release_blockers|length }} 个结构门禁未通过，先处理{% elif not can_submit_release %}等待测试负责人 {{ test_owner_name or '（未指定）' }} 提交{% else %}下一步：填写测试情况并提交{% endif %}{% elif v['status'] == '测试中' %}测试完成后提交{% else %}未到评审阶段{% endif %}</div>
+      <div class="cs-top"><span class="cs-no">4</span><span class="cs-name">发布评审</span><span class="cs-pct">{{ '已通过' if v['status'] == '已发布' else ('待产品确认' if review_pending else ('待提交' if review_ready_to_submit else v['status'])) }}</span></div>
+      <div class="cs-main">{% if v['status'] == '已发布' %}发布评审通过{% elif review_pending %}等待产品负责人评审{% elif review_ready_to_submit %}测试完成，待提交{% else %}未到评审阶段{% endif %}</div>
+      <div class="cs-sub">{% if v['status'] == '已发布' %}版本已发布，主流程完成{% elif review_pending %}{% if release_blockers %}{{ release_blockers|length }} 个结构门禁未通过{% elif release_open_demands %}结构门禁已满足，{{ release_open_demands|length }} 条需求未验收（将按有条件发布）{% else %}已提交，结构门禁已满足{% endif %}{% elif review_ready_to_submit %}{% if release_blockers %}{{ release_blockers|length }} 个结构门禁未通过，先处理{% elif not can_submit_release %}等待测试负责人 {{ test_owner_name or '（未指定）' }} 提交{% else %}下一步：填写测试情况并提交{% endif %}{% elif v['status'] == '测试中' %}测试完成后提交{% else %}未到评审阶段{% endif %}</div>
       <div class="cs-bar"><i style="width:{{ 100 if v['status'] == '已发布' else (60 if v['status'] in ('测试中','待发布评审') else 15) }}%"></i></div>
     </a>
   </div>
@@ -447,13 +447,15 @@ document.addEventListener('DOMContentLoaded',function(){
 </div>
 {% endif %}
 
-{% set ns_batch = namespace(pre=0, post=0, passed=0, failed=0, blocked=0, bad=0) %}
+{% set ns_batch = namespace(pre=0, post=0, passed=0, failed=0, blocked=0, executed=0, total=0, bad=0) %}
 {% for b in test_batches %}
   {% if '-REG' in (b['version_no'] or '') %}{% set ns_batch.post = ns_batch.post + 1 %}{% else %}{% set ns_batch.pre = ns_batch.pre + 1 %}{% endif %}
-  {% set ns_batch.passed = ns_batch.passed + (b['passed'] or 0) %}
-  {% set ns_batch.failed = ns_batch.failed + (b['failed'] or 0) %}
-  {% set ns_batch.blocked = ns_batch.blocked + (b['blocked'] or 0) %}
-  {% if (b['failed'] or 0) > 0 or (b['blocked'] or 0) > 0 or b['status'] != '测试完成' %}{% set ns_batch.bad = ns_batch.bad + 1 %}{% endif %}
+  {% set ns_batch.passed = ns_batch.passed + (b['case_pass'] or 0) %}
+  {% set ns_batch.failed = ns_batch.failed + (b['case_fail'] or 0) %}
+  {% set ns_batch.blocked = ns_batch.blocked + (b['case_block'] or 0) %}
+  {% set ns_batch.executed = ns_batch.executed + (b['case_executed'] or 0) %}
+  {% set ns_batch.total = ns_batch.total + (b['case_total'] or 0) %}
+  {% if (b['case_fail'] or 0) > 0 or (b['case_block'] or 0) > 0 or b['status'] != '测试完成' %}{% set ns_batch.bad = ns_batch.bad + 1 %}{% endif %}
 {% endfor %}
 <div class="vp-card" id="test-batches">
   <div class="vp-card-hd">
@@ -462,14 +464,14 @@ document.addEventListener('DOMContentLoaded',function(){
   </div>
   <div class="vp-comp-stats">
     <div><b>{{ test_batches|length }}</b><span>测试批次</span></div>
-    <div><b>{{ ns_batch.passed }}</b><span>通过</span></div>
-    <div><b class="{{ 'vp-missing' if ns_batch.failed else '' }}">{{ ns_batch.failed }}</b><span>不通过</span></div>
-    <div><b class="{{ 'vp-missing' if ns_batch.blocked else '' }}">{{ ns_batch.blocked }}</b><span>阻塞</span></div>
+    <div><b>{{ ns_batch.passed }}</b><span>通过用例</span></div>
+    <div><b class="{{ 'vp-missing' if ns_batch.failed else '' }}">{{ ns_batch.failed }}</b><span>失败用例</span></div>
+    <div><b class="{{ 'vp-missing' if ns_batch.blocked else '' }}">{{ ns_batch.blocked }}</b><span>阻塞用例</span></div>
   </div>
   <div class="vp-test-summary">
     <div>
       <b>发布前 {{ ns_batch.pre }} 轮 · 发布后回归 {{ ns_batch.post }} 轮</b>
-      <div class="vp-muted">{% if test_batches %}{% set latest = test_batches[0] %}最近批次 {{ latest['batch_no'] }} · {{ latest['status'] }}{% if latest['conclusion'] %} · {{ latest['conclusion'] }}{% endif %}{% else %}还没有测试批次。版本到测试中后，去部门测试选版本建批次。{% endif %}</div>
+      <div class="vp-muted">{% if test_batches %}{% set latest = test_batches[0] %}用例执行 {{ ns_batch.executed }}/{{ ns_batch.total }} · 最近批次 {{ latest['batch_no'] }} · {{ latest['status'] }}{% if latest['conclusion'] %} · {{ latest['conclusion'] }}{% endif %}{% else %}还没有测试批次。版本到测试中后，去部门测试选版本建批次。{% endif %}</div>
     </div>
     <div class="vp-test-summary-actions">
       {% if chain and chain.test_state.latest and chain.test_state.latest.campaign_id %}
@@ -480,10 +482,10 @@ document.addEventListener('DOMContentLoaded',function(){
   </div>
   {% if ns_batch.bad %}
   <div class="vp-test-bad">
-    <b>需要处理的异常批次 · {{ ns_batch.bad }} 个</b>
+    <b>待完成或异常批次 · {{ ns_batch.bad }} 个</b>
     <div>
-    {% for b in test_batches if (b['failed'] or 0) > 0 or (b['blocked'] or 0) > 0 or b['status'] != '测试完成' %}
-      <a href="{{ url_for('dept_testing.batch_detail', bid=b['id']) }}">{{ b['batch_no'] }} · {{ b['status'] }}{% if b['failed'] %} · 失败 {{ b['failed'] }}{% endif %}{% if b['blocked'] %} · 阻塞 {{ b['blocked'] }}{% endif %} →</a>
+    {% for b in test_batches if (b['case_fail'] or 0) > 0 or (b['case_block'] or 0) > 0 or b['status'] != '测试完成' %}
+      <a href="{{ url_for('dept_testing.batch_detail', bid=b['id']) }}">{{ b['batch_no'] }} · {{ b['status'] }}{% if b['case_fail'] %} · 失败 {{ b['case_fail'] }}{% endif %}{% if b['case_block'] %} · 阻塞 {{ b['case_block'] }}{% endif %} →</a>
     {% endfor %}
     </div>
   </div>

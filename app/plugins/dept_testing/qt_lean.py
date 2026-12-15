@@ -588,7 +588,7 @@ def _home_payload():
         st = _status_of_transfer(tr)
         if st in (CONFIRM_DEV, CONFIRM_TEST):
             pending_confirm += 1
-        rows.append({'camp': c, 'stats': p, 'confirm': st, 'round': r})
+        rows.append({'camp': c, 'stats': p, 'confirm': st, 'round': r, 'transfer': tr})
     open_defects = D.scalar('SELECT COUNT(*) FROM %s WHERE status NOT IN ("已关闭","已解决")' % D.t('qt_defects'))
     baseline_count = D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=0 AND deleted_at IS NULL'
                               % D.t('qt_cases'))
@@ -874,7 +874,7 @@ def task_detail(cid):
     can_edit_transfer = bool((_is_test_owner(camp) or _is_product_owner(camp.get('product_code'))
                               or D.can_edit(camp)) and st == CONFIRM_DEV
                              and not transfer_wf.get('running') and not transfer_wf.get('error'))
-    can_exec = st == CONFIRM_OK and _is_test_owner(camp) and r and r['status'] not in ('已完成', '已归档')
+    can_exec = st in (CONFIRM_OK, '已完成') and _is_test_owner(camp) and r and r['status'] not in ('已完成', '已归档')
     can_prepare = bool(D.can_edit(camp) or _is_test_owner(camp) or _is_product_owner(camp.get('product_code')))
     can_scope = bool(_is_test_owner(camp) and r and r['status'] not in ('已完成', '已归档'))
     round_done = bool(r and r['status'] in ('已完成', '已归档'))
@@ -882,7 +882,11 @@ def task_detail(cid):
     report_rows = D.q('SELECT * FROM %s WHERE round_id=? ORDER BY id DESC LIMIT 8' % D.t('qt_reports'), (r['id'],)) if r else []
     has_report = bool(report_count)
     product_label = (camp.get('product_code') or (camp.get('name') or '').split(' ')[0] or '—')
-    status_label = '已完成' if round_done else st
+    if r and int(r.get('pure_regression') or 0):
+        status_label = ('回归已完成' if round_done else
+                        ('回归执行中' if (r.get('status') or '') == '测试中' else '回归准备中'))
+    else:
+        status_label = '已完成' if round_done else st
     accepted = st in (CONFIRM_OK, '测试中', '测试完成', '已完成') or round_done
     return render_template('qt_lean_task.html', **_ctx(
         page='tasks', camp=camp, round=r, rounds=_rounds(cid), round_cards=round_cards, tab=tab,
@@ -1349,7 +1353,7 @@ def task_exec_save(cid):
     if not camp or not r:
         flash('任务或轮次不存在', 'error')
         return redirect(url_for('dept_testing.tasks'))
-    if _status_of_transfer(_transfer(cid, r['id'])) != CONFIRM_OK:
+    if _status_of_transfer(_transfer(cid, r['id'])) not in (CONFIRM_OK, '已完成'):
         flash('转测单还没完成双确认，不能执行', 'error')
         return redirect(_task_back(cid, 'transfer'))
     if r['status'] in ('已完成', '已归档'):
@@ -1376,7 +1380,7 @@ def task_exec_batch(cid):
     r = _round_for_id(cid, payload.get('round_id') if isinstance(payload, dict) else 0)
     if not camp or not r:
         return jsonify(ok=False, message='任务或轮次不存在'), 404
-    if _status_of_transfer(_transfer(cid, r['id'])) != CONFIRM_OK:
+    if _status_of_transfer(_transfer(cid, r['id'])) not in (CONFIRM_OK, '已完成'):
         return jsonify(ok=False, message='转测单还没完成双确认，不能执行'), 400
     if r['status'] in ('已完成', '已归档'):
         return jsonify(ok=False, message='轮次已完成，不能修改执行结果'), 400
@@ -2166,7 +2170,7 @@ def task_complete(cid):
     if not _is_test_owner(camp):
         flash('只有这个版本的测试负责人或测试管理员可以完成本轮测试', 'error')
         return redirect(_task_back(cid, 'exec'))
-    if _status_of_transfer(_transfer(cid, r['id'])) != CONFIRM_OK:
+    if _status_of_transfer(_transfer(cid, r['id'])) not in (CONFIRM_OK, '已完成'):
         flash('转测单未完成双确认，不能完成', 'error')
         return redirect(_task_back(cid, 'transfer'))
     conclusion = (request.form.get('conclusion') or '').strip()

@@ -147,9 +147,12 @@ def _test_context(product, version):
         round_row = _one(DEPT_DB, 'SELECT * FROM qt_rounds WHERE campaign_id=? AND is_release=1 '
                                   'ORDER BY id DESC', (campaign['id'],))
     transfer = {}
+    raw_report = {}
     if round_row.get('id'):
         transfer = _one(DEPT_DB, 'SELECT * FROM qt_transfers WHERE round_id=? ORDER BY id DESC',
                         (round_row['id'],))
+        raw_report = _one(DEPT_DB, 'SELECT * FROM qt_reports WHERE round_id=? ORDER BY id LIMIT 1',
+                          (round_row['id'],))
     exec_rows = []
     if round_row.get('id'):
         exec_rows = _rows(DEPT_DB, 'SELECT * FROM qt_executions WHERE round_id=? ORDER BY id',
@@ -167,6 +170,7 @@ def _test_context(product, version):
         passed, failed, blocked = int(batch.get('passed') or 0), int(batch.get('failed') or 0), int(batch.get('blocked') or 0)
     return {
         'campaign': campaign, 'round': round_row, 'batch': batch, 'transfer': transfer,
+        'raw_report': raw_report,
         'execs': exec_rows, 'total': total, 'passed': passed, 'failed': failed, 'blocked': blocked,
         'notrun': max(0, total - passed - failed - blocked),
     }
@@ -217,7 +221,9 @@ def _version_stages(product, version, report, test, wbs, demands, bundle, logs):
     test_status = (round_row.get('conclusion') or batch.get('conclusion') or '')
     review_status = v.get('release_review_status') or ''
     released = v.get('released_at') or ''
-    report_ok = any((e.get('type') or '') == '测试报告' for e in (report.get('evidence') or []))
+    # 原始报告的事实来源是 qt_reports；不能只看终稿包 evidence，否则报告已生成也会被判缺失。
+    report_ok = bool((test.get('raw_report') or {}).get('id')) or any(
+        (e.get('type') or '') == '测试报告' for e in (report.get('evidence') or []))
     total = test.get('total') or 0
     passed = test.get('passed') or 0
     failed = test.get('failed') or 0
@@ -444,7 +450,9 @@ def _demand_test(order):
     round_row = {}
     for req in reqs:
         candidates = _rows(DEPT_DB, 'SELECT r.* FROM qt_iter_reqs ir JOIN qt_rounds r ON r.id=ir.round_id '
-                                   'WHERE ir.requirement_id=? ORDER BY r.is_release DESC, r.id DESC', (req.get('id'),))
+                                   'WHERE ir.requirement_id=? ORDER BY r.is_release DESC, '
+                                   '(CASE WHEN r.status IN ("已完成","已归档") THEN 1 ELSE 0 END) DESC, '
+                                   'r.id DESC', (req.get('id'),))
         if candidates:
             round_row = candidates[0]
             break
@@ -471,8 +479,11 @@ def _demand_test(order):
     failed = sum(1 for x in execs if (x.get('result') or '') in ('fail', 'failed', '不通过'))
     blocked = sum(1 for x in execs if (x.get('result') or '') in ('block', 'blocked', '阻塞'))
     campaign = _one(DEPT_DB, 'SELECT * FROM qt_campaigns WHERE id=?', (batch.get('campaign_id'),)) if batch.get('campaign_id') else {}
+    raw_report = _one(DEPT_DB, 'SELECT * FROM qt_reports WHERE round_id=? ORDER BY id LIMIT 1',
+                      (round_row.get('id'),)) if round_row.get('id') else {}
     return {'round': round_row, 'batch': batch, 'campaign': campaign, 'execs': execs, 'cases': cases,
-            'total': total, 'passed': passed, 'failed': failed, 'blocked': blocked}
+            'raw_report': raw_report, 'total': total, 'passed': passed, 'failed': failed,
+            'blocked': blocked}
 
 
 def _demand_release(order):
@@ -505,6 +516,7 @@ def build_demand(no, admin=False):
     test_pass = test.get('passed') or 0
     test_fail = test.get('failed') or 0
     test_blocked = test.get('blocked') or 0
+    report_ok = bool((test.get('raw_report') or {}).get('id'))
     round_row = test.get('round') or {}
     batch = test.get('batch') or {}
     review_status = release.get('release_review_status') or ''
@@ -565,20 +577,26 @@ def build_demand(no, admin=False):
                '本轮 %d 条用例：%d 通过、%d 失败、%d 阻塞；批次结论为“%s”。' % (
                    test_total, test_pass, test_fail, test_blocked, _v(batch.get('conclusion'))),
                [('测试批次', batch.get('batch_no')), ('用例执行', '%d 条 · %d 通过 / %d 失败' % (test_total, test_pass, test_fail)),
-                ('轮次结论', round_row.get('conclusion')), ('失败项', '%d 条' % test_fail if test_fail else '无')],
+                ('轮次结论', round_row.get('conclusion')), ('失败项', '%d 条' % test_fail if test_fail else '无'),
+                ('测试报告', '部门测试原始报告' if report_ok else '', 'missing' if not report_ok else '')],
                [_chip('批次：%s' % _v(batch.get('conclusion')), 'red' if '不通过' in (batch.get('conclusion') or '') else 'amber'),
-                _chip('轮次：%s' % _v(round_row.get('conclusion')), 'amber'),
-                _chip('原始报告已归档', 'blue')],
+                _chip('轮次：%s' % _v(round_row.get('conclusion')), 'amber')] +
+               ([_chip('原始报告已归档', 'blue')] if report_ok else []),
                [_action('查看测试任务详情', 'task', 'primary'), _action('查看用例执行', 'exec'), _action('查看原始报告', 'report')],
                missing_note='需求已纳入版本，但没有找到关联的测试批次' if not batch else '',
                table={'columns': ['批次', '用例执行', '结论'], 'rows': [[_v(batch.get('batch_no')),
                        '%d 条 · %d 通过 / %d 失败' % (test_total, test_pass, test_fail), _v(round_row.get('conclusion'))]] if batch else []}),
         _stage(8, '版本评审可发布', '发布评审通过后自动关闭需求', '已关闭' if is_closed else (review_status or '—'),
                released_at or _time(order.get('accept_at')), release.get('release_review_by') or order.get('accept_by') or '',
-               ('发布评审通过，需求随版本发布自动关闭。' if is_closed else '等待版本发布评审。'),
+               ('发布评审通过，需求随版本发布自动关闭。' if is_closed else
+                ('发布评审已通过；等待需求验收与关闭。' if review_status == '已通过' else
+                 ('发布评审已驳回，等待整改后重新提交。' if review_status == '驳回' else
+                  ('发布评审进行中。' if review_status == '待评审' else '等待版本发布评审。')))),
                [('发布结论', review_status or '—'), ('评审人', release.get('release_review_by')),
                 ('评审时间', release.get('release_review_at')), ('关闭来源', order.get('close_source'))],
-               [_chip('版本发布后可关闭', 'green') if is_closed else _chip('尚未发布', 'amber')],
+               [_chip('版本发布后自动关闭', 'green') if is_closed else
+                (_chip('评审已通过，待验收关闭', 'amber') if review_status == '已通过' else
+                 (_chip('评审已驳回', 'red') if review_status == '驳回' else _chip('尚未发布', 'amber')))],
                missing_note='需求已关闭，但找不到发布评审或关闭来源' if is_closed and not review_status else ''),
     ]
     missing = [s['missing_note'] for s in stages if s.get('missing_note')]
