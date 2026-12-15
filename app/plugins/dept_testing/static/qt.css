@@ -520,3 +520,14 @@ select.qt-input[multiple] option { padding: 2px 4px; }
 .qt-approver input{width:15px;height:15px;accent-color:#2563eb}
 .qt-approver b{display:block;color:#0f172a;font-size:12.5px}
 .qt-approver small{display:block;color:#64748b;font-size:11px}
+/* 全链路进度条：任务页一眼看到“现在在哪、下一步是什么” */
+.qt-flowbar{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:12px 0 14px;padding:10px 12px;border:1px solid var(--qt-line);border-radius:10px;background:#fff}
+.qt-flowbar .step{display:flex;align-items:center;gap:7px;min-width:0;padding:7px 9px;border-radius:8px;background:#f7f9fc;color:#5b6b80}
+.qt-flowbar .step b{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:#e3eaf5;color:#5b6b80;font-size:11px;flex:0 0 auto}
+.qt-flowbar .step span{font-weight:650;font-size:12.5px;white-space:nowrap}
+.qt-flowbar .step em{font-style:normal;font-size:11.5px;margin-left:auto;text-align:right;color:#6b7b92;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qt-flowbar .step.done{background:#f0fdf4;color:#166534}
+.qt-flowbar .step.done b{background:#16a34a;color:#fff}
+.qt-flowbar .step.doing{background:#eff6ff;color:#1d4ed8;box-shadow:inset 0 0 0 1px #bfdbfe}
+.qt-flowbar .step.doing b{background:#2455d6;color:#fff}
+@media(max-width:900px){.qt-flowbar{grid-template-columns:repeat(2,minmax(0,1fr))}}

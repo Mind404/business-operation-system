@@ -408,7 +408,7 @@ TABLES = [
 DT_EXTRA = {
     'qt_defects': [('bug_no', 'TEXT DEFAULT ""'),
                    ('found_round', 'INTEGER DEFAULT 0'), ('verified_round', 'INTEGER DEFAULT 0'),
-                   ('verified_by', 'TEXT DEFAULT ""'), ('verified_at', 'TEXT DEFAULT ""'),
+                   ('verified_by', 'TEXT DEFAULT ""'), ('verified_by_name', 'TEXT DEFAULT ""'), ('verified_at', 'TEXT DEFAULT ""'),
                    ('reopen_count', 'INTEGER DEFAULT 0'),
                    ('severity', 'TEXT DEFAULT "一般"'), ('priority', 'TEXT DEFAULT "P2"'),
                    ('defect_type', 'TEXT DEFAULT "功能"'), ('assignee', 'TEXT DEFAULT ""'),

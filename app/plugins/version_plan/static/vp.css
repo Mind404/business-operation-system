@@ -543,6 +543,7 @@
 .vp-comp-list>div:last-child{border-bottom:0}
 .vp-comp-risk{margin-top:12px;border:1px dashed var(--vp-line);border-radius:10px;padding:8px 12px;background:#fcfdff}
 .vp-comp-risk summary{cursor:pointer;font-size:13px;font-weight:600;color:#334155}
+.vp-subsep{margin-top:14px;padding-top:10px;border-top:1px solid var(--vp-line);font-size:13px;font-weight:600;color:#334155}
 .vp-comp-state{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid var(--vp-line);font-size:12px}
 .vp-ok{color:#047857;font-weight:600}
 .vp-missing{color:#b45309;font-weight:600}

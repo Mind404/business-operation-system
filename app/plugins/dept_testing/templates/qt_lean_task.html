@@ -79,7 +79,7 @@
       <p>{{ product_label }} · {{ version or '未填版本' }} · 软件版本编号 <b>{{ transfer.software_version_code or '历史未登记' }}</b> · 当前状态 <b>{{ status_label }}</b> · 负责人 {{ camp.owner|disp or '未指定' }}</p>
     </div>
     <div class="qt-head-actions">
-      <a class="qt-btn qt-btn-danger" href="?tab=defects{% if round %}&rid={{ round.id }}{% endif %}">缺陷台账 {{ defects|length }}</a>
+      <a class="qt-btn qt-btn-danger" href="?tab=defects{% if round %}&rid={{ round.id }}{% endif %}">缺陷台账 {{ defect_total }}</a>
       <a class="qt-btn" href="{{ url_for('dept_testing.tasks') }}">← 返回任务列表</a>
       {% if camp.target_version %}<a class="qt-btn" href="{{ url_for('version_plan.version_detail', no=camp.target_version, product=camp.product_code) }}">版本详情</a>{% endif %}
       {% if version and snap and snap.test_state and snap.test_state.test_complete and snap.version_status not in ('已发布', '已归档') and round and round.status in ('已完成', '已归档', '完成') %}
@@ -95,6 +95,21 @@
       </form>
       {% endif %}
     </div>
+  </div>
+
+  {% set ch = snap or {} %}
+  {% set req_total = (ch.demand_state or {}).get('total', 0) %}
+  {% set wbs_total = (ch.wbs or {}).get('demand_total', 0) %}
+  {% set wbs_pending = (ch.wbs or {}).get('demand_pending', 0) %}
+  {% set transfer_done = confirm_status in ('已接收', '已完成') %}
+  {% set exec_done = round and round.status in ('已完成', '已归档', '完成') %}
+  {% set release_done = (snap.version_status or '') in ('已发布', '已归档') %}
+  <div class="qt-flowbar">
+    <div class="step {{ 'done' if req_total else 'doing' }}"><b>1</b><span>需求范围</span><em>{{ req_total }} 条需求</em></div>
+    <div class="step {{ 'done' if wbs_total and not wbs_pending else ('doing' if wbs_total else '') }}"><b>2</b><span>WBS 任务</span><em>{{ '已完成' if wbs_total and not wbs_pending else (wbs_pending ~ ' 个未完成' if wbs_total else '待展开') }}</em></div>
+    <div class="step {{ 'done' if transfer_done else ('doing' if round else '') }}"><b>3</b><span>转测会签</span><em>{{ '已接测' if transfer_done else confirm_status }}</em></div>
+    <div class="step {{ 'done' if exec_done else ('doing' if transfer_done else '') }}"><b>4</b><span>测试执行</span><em>{{ stats.executed }}/{{ stats.case_total }} 条</em></div>
+    <div class="step {{ 'done' if release_done else ('doing' if exec_done else '') }}"><b>5</b><span>发布评审</span><em>{{ '已发布' if release_done else (snap.review_status or snap.version_status or '未到阶段') }}</em></div>
   </div>
 
   {% if version and snap and snap.test_state and snap.test_state.test_complete and snap.version_status not in ('已发布', '已归档') and round and round.status in ('已完成', '已归档', '完成') %}
@@ -143,7 +158,7 @@
       </div>
       {% if can_manage_round and round %}
       <div class="qt-inline">
-        <a class="qt-btn qt-btn-sm" href="?tab=defects&rid={{ round.id }}">本任务缺陷 {{ defects|length }}</a>
+        <a class="qt-btn qt-btn-sm" href="?tab=defects&rid={{ round.id }}">本任务缺陷 {{ defect_total }}</a>
         <form method="post" action="{{ url_for('dept_testing.round_release', rid=round.id) }}" onsubmit="return confirm('{{ '取消发布标记？' if round.is_release else '标记发布前需已有测试报告；确定把本轮作为发布版本？' }}')">
           <input type="hidden" name="next" value="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='transfer', rid=round.id) }}">
           <input type="hidden" name="release" value="{{ '0' if round.is_release else '1' }}">
@@ -151,7 +166,7 @@
         </form>
       </div>
       {% elif round %}
-      <a class="qt-btn qt-btn-sm" href="?tab=defects&rid={{ round.id }}">本任务缺陷 {{ defects|length }}</a>
+      <a class="qt-btn qt-btn-sm" href="?tab=defects&rid={{ round.id }}">本任务缺陷 {{ defect_total }}</a>
       {% endif %}
     </div>
     <div class="qt-iter-strip">
@@ -197,8 +212,9 @@
           </div>
           <div class="qt-field"><label>本次修复 / 回归缺陷 <span class="qt-muted" style="margin-left:4px">从本任务缺陷台账多选</span></label>
             <select class="qt-input" name="fix_defect_ids" multiple size="4">
-              {% for d in defects %}<option value="{{ d.id }}">BUG-{{ '%04d'|format(d.id) }} · {{ d.status }} · {{ d.description[:56] }}</option>{% else %}<option value="0" disabled>本任务暂无缺陷，可先在「缺陷」页登记</option>{% endfor %}
+              {% for d in transfer_pick_defects %}<option value="{{ d.id }}">BUG-{{ '%04d'|format(d.id) }} · {{ d.status }} · {{ d.description[:56] }}</option>{% else %}<option value="0" disabled>本任务暂无缺陷，可先在「缺陷」页登记</option>{% endfor %}
             </select>
+            {% if defect_total > transfer_pick_defects|length %}<div class="qt-small qt-muted">下拉只列未关闭/最近 30 条；完整 {{ defect_total }} 条到「5 缺陷台账」查看。</div>{% endif %}
             <div class="qt-small qt-muted">按住 Ctrl 多选；选中项会自动进入转测单的回归缺陷，并影响测试范围。</div>
           </div>
           <button class="qt-btn qt-btn-primary qt-btn-sm" style="margin-top:8px">创建迭代</button>
@@ -229,8 +245,9 @@
           </div>
           <div class="qt-field" style="grid-column:1/-1"><label>本次修复 / 回归缺陷 <span class="qt-muted" style="margin-left:4px">从本任务缺陷台账多选</span></label>
             <select class="qt-input" name="fix_defect_ids" multiple size="4">
-              {% for d in defects %}<option value="{{ d.id }}" {{ 'selected' if d.id in fix_ids }}>BUG-{{ '%04d'|format(d.id) }} · {{ d.status }} · {{ d.description[:56] }}</option>{% endfor %}
+              {% for d in transfer_pick_defects %}<option value="{{ d.id }}" {{ 'selected' if d.id in fix_ids }}>BUG-{{ '%04d'|format(d.id) }} · {{ d.status }} · {{ d.description[:56] }}</option>{% endfor %}
             </select>
+            {% if defect_total > transfer_pick_defects|length %}<div class="qt-small qt-muted">下拉只列未关闭/最近 30 条；完整 {{ defect_total }} 条到「5 缺陷台账」查看。</div>{% endif %}
           </div>
           <button class="qt-btn" type="submit">保存迭代</button>
         </form>
@@ -567,7 +584,7 @@
 
   {% elif tab == 'exec' %}
   <div class="qt-card">
-    <div class="qt-card-hd"><h3>用例执行</h3><span class="qt-sub">{{ round.name if round else '无轮次' }} · {{ round.status if round else '' }} · <a href="?tab=defects{% if round %}&rid={{ round.id }}{% endif %}">本任务缺陷 {{ defects|length }} →</a>
+    <div class="qt-card-hd"><h3>用例执行</h3><span class="qt-sub">{{ round.name if round else '无轮次' }} · {{ round.status if round else '' }} · <a href="?tab=defects{% if round %}&rid={{ round.id }}{% endif %}">本任务缺陷 {{ defect_total }} →</a>
       {% if can_exec and round and (round.status or '') not in ('已完成','已归档','完成') %}
       <button class="qt-btn qt-btn-primary" type="button" id="save-all-exec" style="margin-left:12px">保存本轮全部结果</button>
       {% endif %}
@@ -797,6 +814,15 @@
         </tbody>
       </table>
     </div>
+    {% if defect_pages > 1 %}
+    <div class="qt-inline" style="justify-content:space-between;margin-top:10px">
+      <span class="qt-small qt-muted">共 {{ defect_total }} 条 · 第 {{ defect_page }}/{{ defect_pages }} 页 · 每页 50 条</span>
+      <span class="qt-inline" style="gap:6px">
+        {% if defect_page > 1 %}<a class="qt-btn qt-btn-sm" href="?tab=defects{% if round %}&rid={{ round.id }}{% endif %}&dpage={{ defect_page - 1 }}">← 上一页</a>{% endif %}
+        {% if defect_page < defect_pages %}<a class="qt-btn qt-btn-sm" href="?tab=defects{% if round %}&rid={{ round.id }}{% endif %}&dpage={{ defect_page + 1 }}">下一页 →</a>{% endif %}
+      </span>
+    </div>
+    {% endif %}
     {% if request.args.get('new') %}
     <script>document.addEventListener('DOMContentLoaded',function(){var d=document.getElementById('defect-dialog'); d&&d.showModal();});</script>
     {% endif %}
@@ -807,7 +833,7 @@
     <div class="qt-card-hd"><h3>报告与完成</h3><span class="qt-sub">{% if round and round.status in ('已完成', '已归档') %}本轮已完成，可导出报告并提交发布评审{% else %}未执行完或必需用例缺失时不能完成{% endif %}</span></div>
     <div class="qt-grid qt-grid-3" style="margin-bottom:14px">
       <div class="qt-note"><div class="qt-small qt-muted">本轮执行</div><div class="qt-strong" style="font-size:20px;margin-top:3px">{{ stats.executed }} / {{ stats.case_total }} 条</div><div class="qt-small qt-muted">执行率 {{ stats.progress }}% · 通过率 {{ stats.rate }}%</div></div>
-      <div class="qt-note"><div class="qt-small qt-muted">当前迭代未解决</div><div class="qt-strong" style="font-size:20px;margin-top:3px">{{ stats.defects }} 个未解决</div><div class="qt-small qt-muted">任务台账共 {{ defects|length }} 条</div></div>
+      <div class="qt-note"><div class="qt-small qt-muted">当前迭代未解决</div><div class="qt-strong" style="font-size:20px;margin-top:3px">{{ stats.defects }} 个未解决</div><div class="qt-small qt-muted">任务台账共 {{ defect_total }} 条</div></div>
       <div class="qt-note"><div class="qt-small qt-muted">报告产物</div><div class="qt-strong" style="font-size:20px;margin-top:3px">{{ report_count }} 份</div><div class="qt-small qt-muted">发布评审前至少生成 1 份</div></div>
     </div>
     <div class="qt-grid qt-grid-3" style="margin-bottom:14px">

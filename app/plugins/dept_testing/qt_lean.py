@@ -767,11 +767,37 @@ def task_detail(cid):
     stats = D.round_stats(r['id']) if r else {'total': 0, 'executed': 0}
     task_stats = D.campaign_progress(cid)
     reqs, base_cases = test_assets.scope_rows(r['id']) if r else ([], [])
-    exec_map = _case_exec_map(r['id']) if r else {}
-    exec_atts = _exec_attachment_map(r['id']) if r else {}
-    defects = _task_defects(cid)
+    exec_map = _case_exec_map(r['id']) if r and tab == 'exec' else {}
+    exec_atts = _exec_attachment_map(r['id']) if r and tab == 'exec' else {}
     fix_defects = D.round_fix_defects(r['id']) if r else []
     fix_ids = [int(x['id']) for x in fix_defects]
+    defects_all = _task_defects(cid)
+    defect_total = len(defects_all)
+    # 缺陷台账每页 50 条；其他页签只取表头需要的计数和最近选择项，避免把百条缺陷全塞进转测页。
+    try:
+        defect_page = max(1, int(request.args.get('dpage') or 1))
+    except Exception:
+        defect_page = 1
+    defect_pages = max(1, (defect_total + 49) // 50)
+    defect_page = min(defect_page, defect_pages)
+    if tab == 'defects':
+        defects = defects_all[(defect_page - 1) * 50:defect_page * 50]
+    else:
+        defects = defects_all
+    transfer_pick_defects = []
+    if tab == 'transfer':
+        for d in defects_all:
+            if (d.get('status') or '') not in ('已关闭', '已解决'):
+                transfer_pick_defects.append(d)
+            elif int(d['id']) in set(fix_ids):
+                transfer_pick_defects.append(d)
+            if len(transfer_pick_defects) >= 30:
+                break
+        # 保证当前已选中但排在前 30 之外的缺陷仍能被取消勾选。
+        existing = {int(d['id']) for d in transfer_pick_defects}
+        for d in defects_all:
+            if int(d['id']) in set(fix_ids) and int(d['id']) not in existing:
+                transfer_pick_defects.append(d)
     regression_selected_ids = []
     if tr:
         for x in D.jloads(tr.get('regression_defect_nos'), []):
@@ -796,13 +822,13 @@ def task_detail(cid):
         transfer_scope = json.loads((tr or {}).get('scope_snapshot') or '{}')
     except Exception:
         transfer_scope = {}
-    transfer_wf = _sync_transfer_wf(tr, camp) if tr else {
+    transfer_wf = _sync_transfer_wf(tr, camp) if tr and tab == 'transfer' else {
         'running': False, 'status': '', 'tasks': [], 'instance_id': '',
         'approvers': [], 'rejected': False, 'approved': False, 'error': False}
     default_approvers = _default_transfer_approvers(camp, tr)
     if not (transfer_wf.get('approvers') or []):
         transfer_wf['approvers'] = default_approvers
-    bundle, bundle_files, bundle_history, bundle_primary = _bundle_context(r['id'] if r else 0)
+    bundle, bundle_files, bundle_history, bundle_primary = _bundle_context(r['id'] if r and tab == 'transfer' else 0)
     accept_gate = _accept_gate(r, tr, bundle, bundle_files,
                                len(D.scope_requirement_ids(r['id'])) if r else 0,
                                (stats or {}).get('case_total') or 0)
@@ -813,16 +839,17 @@ def task_detail(cid):
     points = D.q('SELECT p.*, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code, r.title AS req_title FROM %s p '
                  'LEFT JOIN %s r ON r.id=p.requirement_id WHERE p.deleted_at IS NULL '
                  'AND (p.campaign_id=? OR p.campaign_id=0) ORDER BY p.requirement_id, p.id'
-                 % (D.t('qt_points'), D.t('qt_requirements')), (cid,))
+                 % (D.t('qt_points'), D.t('qt_requirements')), (cid,)) if tab == 'defects' else []
     case_options = []
-    for x in reqs:
-        for cs in x['cases']:
-            case_options.append({'id': cs['id'], 'label': '%s · %s' % (cs.get('code') or '', cs.get('title') or ''),
-                                 'req_id': x['req']['id']})
-    for cs in base_cases:
-        case_options.append({'id': cs['id'], 'label': '%s · %s（公共）' % (cs.get('code') or '', cs.get('title') or ''),
-                             'req_id': 0})
-    baseline = D.library_cases(product_code=camp.get('product_code') or '', demand_filter='no')
+    if tab == 'defects':
+        for x in reqs:
+            for cs in x['cases']:
+                case_options.append({'id': cs['id'], 'label': '%s · %s' % (cs.get('code') or '', cs.get('title') or ''),
+                                     'req_id': x['req']['id']})
+        for cs in base_cases:
+            case_options.append({'id': cs['id'], 'label': '%s · %s（公共）' % (cs.get('code') or '', cs.get('title') or ''),
+                                 'req_id': 0})
+    baseline = D.library_cases(product_code=camp.get('product_code') or '', demand_filter='no') if tab == 'scope' else []
     extra = []
     try:
         extra = json.loads(tr.get('sections_json') or '[]')
@@ -852,8 +879,8 @@ def task_detail(cid):
         transfer=tr, confirm_status=st, status_label=status_label, accepted=accepted,
         version=version, vinfo=vinfo, version_comp=version_comp, snap=snap, stats=stats, task_stats=task_stats, report_count=report_count, report_rows=report_rows, reqs=reqs, base_cases=base_cases,
         open_defects=D.open_defect_count(cid) if not round_done else int((r or {}).get('open_defects_at_complete') or 0),
-        exec_map=exec_map, exec_atts=exec_atts, defects=defects, defect_status=DEFECT_STATUS,
-        fix_defects=fix_defects, fix_ids=fix_ids, regression_selected_ids=regression_selected_ids,
+        exec_map=exec_map, exec_atts=exec_atts, defects=defects, defect_total=defect_total, defect_page=defect_page, defect_pages=defect_pages, defect_status=DEFECT_STATUS,
+        fix_defects=fix_defects, fix_ids=fix_ids, regression_selected_ids=regression_selected_ids, transfer_pick_defects=transfer_pick_defects,
         transfer_reqs=transfer_reqs, new_req_ids=new_req_ids,
         transfer_wf=transfer_wf, transfer_scope=transfer_scope, dev_users=_platform_users(),
         default_dev_owner=transfer_wf.get('approvers') or [],
@@ -1253,8 +1280,8 @@ def _save_exec_one(camp, r, case_id, result, actual, remark, bug_no, cid):
             D.run('UPDATE %s SET bug_no=? WHERE id=?' % D.t('qt_defects'), (effective_bug, defect_id))
         _sync_exec_bug_nos(exec_id)
     elif defect:
-        D.run('UPDATE %s SET status="已关闭", verified_by=?, verified_at=?, updated_at=? WHERE id=?'
-              % D.t('qt_defects'), (D.my_name(), _now(), _now(), defect['id']))
+        D.run('UPDATE %s SET status="已关闭", verified_by=?, verified_by_name=?, verified_at=?, updated_at=? WHERE id=?'
+              % D.t('qt_defects'), (D.me(), D.my_name(), _now(), _now(), defect['id']))
         _sync_exec_bug_nos(exec_id)
     D.recompute_round_status(r['id'])
     D.sync_round(r['id'])
@@ -1798,10 +1825,12 @@ def defect_standalone_edit(bid):
             'resolution': (f.get('resolution') or '').strip(),
         }
         if status == '已关闭':
-            fields['verified_by'] = D.my_name()
+            fields['verified_by'] = D.me()
+            fields['verified_by_name'] = D.my_name()
             fields['verified_at'] = _now()
         else:
             fields['verified_by'] = ''
+            fields['verified_by_name'] = ''
             fields['verified_at'] = ''
             if (d.get('status') or '') in ('已关闭', '已解决'):
                 fields['reopen_count'] = int(d.get('reopen_count') or 0) + 1
@@ -1854,13 +1883,13 @@ def defect_status(bid):
     extra = ''
     vals = [status]
     if status == '已关闭':
-        extra = ', verified_by=?, verified_at=?, reopen_count=COALESCE(reopen_count,0)'
-        vals += [D.my_name(), _now()]
+        extra = ', verified_by=?, verified_by_name=?, verified_at=?, reopen_count=COALESCE(reopen_count,0)'
+        vals += [D.me(), D.my_name(), _now()]
     elif old_status in ('已关闭', '已解决'):
         # 从关闭态重新打开时计一次重开，同时清掉旧验收人，避免状态回退后仍显示已验收。
-        extra = ', reopen_count=COALESCE(reopen_count,0)+1, verified_by="", verified_at=""'
+        extra = ', reopen_count=COALESCE(reopen_count,0)+1, verified_by="", verified_by_name="", verified_at=""'
     else:
-        extra = ', verified_by="", verified_at=""'
+        extra = ', verified_by="", verified_by_name="", verified_at=""'
     vals += [_now(), bid]
     D.run('UPDATE %s SET status=?%s, updated_at=? WHERE id=?' % (D.t('qt_defects'), extra),
           tuple(vals))
@@ -2010,11 +2039,13 @@ def task_defect_edit(cid, bid):
             'requirement_id': req_id, 'point_id': point_id, 'case_id': case_id,
         }
         if status == '已关闭':
-            fields['verified_by'] = D.my_name()
+            fields['verified_by'] = D.me()
+            fields['verified_by_name'] = D.my_name()
             fields['verified_at'] = _now()
         else:
             # 从关闭态重新打开/回退时清掉旧验收信息，并按一次重开计数。
             fields['verified_by'] = ''
+            fields['verified_by_name'] = ''
             fields['verified_at'] = ''
             if (d.get('status') or '') in ('已关闭', '已解决'):
                 fields['reopen_count'] = int(d.get('reopen_count') or 0) + 1

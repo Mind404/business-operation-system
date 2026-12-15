@@ -73,7 +73,7 @@
     <label>回归缺陷 / 本迭代修复项 <span class="qt-muted">从缺陷台账勾选</span></label>
     <input type="hidden" name="regression_present" value="1">
     <div class="qt-pick-list">
-      {% for d in (defects or []) %}
+      {% for d in (transfer_pick_defects or []) %}
       <label class="qt-pick-item">
         <input type="checkbox" name="regression_defect_ids" value="{{ d.id }}"
           {{ 'checked' if d.id in regression_selected_ids }} {{ 'disabled' if not can_edit_transfer }}>
@@ -87,6 +87,7 @@
     </div>
     <textarea class="qt-input" name="regression_defects" rows="2" style="margin-top:6px" {{ 'disabled' if not can_edit_transfer }}
       placeholder="补充说明（可选），如：协议栈重连时序、低温启动">{{ transfer.regression_note or '' }}</textarea>
+    {% if defect_total > (transfer_pick_defects or [])|length %}<div class="qt-small qt-muted">勾选区只列未关闭/最近 30 条；完整 {{ defect_total }} 条到「5 缺陷台账」查看。</div>{% endif %}
     <div class="qt-small qt-muted">选中项自动进入测试范围「回归缺陷」；缺陷描述和状态以缺陷台账为准。</div>
   </div>
 

@@ -119,20 +119,23 @@
         {% endif %}
       {% endif %}
     {% elif chain.transfer_ready %}
-      {% if v['status'] == '开发中' %}
+      {% if chain.test_state.total and chain.test_state.latest and chain.test_state.latest.campaign_id %}
+      <span class="vp-chain-ok">本版测试任务已创建，尚未完成；继续在原任务里处理，不重复建任务。</span>
+      <a class="vp-btn vp-btn-primary" href="{{ url_for('dept_testing.task_detail', cid=chain.test_state.latest.campaign_id, tab='transfer') }}">继续当前转测 →</a>
+      {% elif v['status'] == '开发中' %}
       <form method="post" action="{{ url_for('wbs.wbs_version_transfer') }}" style="margin:0" onsubmit="return confirm('确认发起版本转测？将打开部门测试新建页并带入 {{ chain.demand_state.total }} 条需求；测试任务创建后，版本按测试事实自动进入「测试中」。');">
         <input type="hidden" name="product" value="{{ v['product_code'] }}">
         <input type="hidden" name="version" value="{{ v['version_no'] }}">
         <button class="vp-btn vp-btn-primary" type="submit">发起版本转测 → 部门测试</button>
       </form>
-      {% elif v['status'] == '测试中' and not chain.test_state.total %}
+      {% elif v['status'] == '测试中' %}
       <form method="post" action="{{ url_for('wbs.wbs_version_transfer') }}" style="margin:0" onsubmit="return confirm('确认补齐部门测试承接？');">
         <input type="hidden" name="product" value="{{ v['product_code'] }}">
         <input type="hidden" name="version" value="{{ v['version_no'] }}">
         <button class="vp-btn" type="submit">补齐部门测试承接</button>
       </form>
       {% else %}
-      <span class="vp-chain-ok">需求 WBS 已全部完成，部门测试已承接；版本交付任务 {{ chain.wbs.version_done }}/{{ chain.wbs.version_total }}{% if chain.wbs.version_total and chain.wbs.version_done < chain.wbs.version_total %} 未完成{% endif %}。</span>
+      <span class="vp-chain-ok">需求 WBS 已全部完成；版本交付任务 {{ chain.wbs.version_done }}/{{ chain.wbs.version_total }}{% if chain.wbs.version_total and chain.wbs.version_done < chain.wbs.version_total %} 未完成（不阻塞转测）{% endif %}。</span>
       {% endif %}
     {% else %}
     <div class="vp-chain-block"><b>当前卡点：</b>{{ chain.transfer_blocker }}
@@ -583,11 +586,12 @@ document.addEventListener('DOMContentLoaded',function(){
 
   {% if can_manage and v['status'] not in ('已发布', '已归档') %}
   <details class="vp-comp-risk">
-    <summary>发布风险补充（可选，不影响版本构成）</summary>
+    <summary>补充信息（可选：日期校正 / 发布风险，不改变版本构成）</summary>
+    <div class="vp-small vp-muted" style="margin:8px 0 0">已知问题优先看上方“未关闭缺陷”自动汇总；只有台账之外的客户约束、升级注意事项才需要手填。</div>
     <form method="post" action="{{ url_for('version_plan.version_detail', no=v['version_no'], product=v['product_code']) }}">
       <div class="vp-row2" style="margin-top:10px">
-        <div class="vp-field"><label class="vp-label">已知问题</label><textarea class="vp-textarea" name="known_issues" style="min-height:56px" placeholder="缺陷台账之外的已知风险，可不填">{{ v['known_issues'] }}</textarea></div>
-        <div class="vp-field"><label class="vp-label">升级路径</label><textarea class="vp-textarea" name="upgrade_path" style="min-height:56px" placeholder="仅升级交付需要，可不填">{{ v['upgrade_path'] }}</textarea></div>
+        <div class="vp-field"><label class="vp-label">已知问题 <span class="vp-muted">台账外补充，可不填</span></label><textarea class="vp-textarea" name="known_issues" style="min-height:56px" placeholder="缺陷台账之外的已知风险，可不填">{{ v['known_issues'] }}</textarea></div>
+        <div class="vp-field"><label class="vp-label">升级路径 <span class="vp-muted">仅升级交付需要</span></label><textarea class="vp-textarea" name="upgrade_path" style="min-height:56px" placeholder="仅升级交付需要，可不填">{{ v['upgrade_path'] }}</textarea></div>
       </div>
       <div class="vp-row2">
         <div class="vp-field"><label class="vp-label">回滚方案</label><textarea class="vp-textarea" name="rollback_plan" style="min-height:56px" placeholder="出问题退到哪个版本，可不填">{{ v['rollback_plan'] }}</textarea></div>
@@ -606,23 +610,20 @@ document.addEventListener('DOMContentLoaded',function(){
       {% endif %}
       <div class="vp-actions" style="margin-top:8px"><button class="vp-btn" type="submit">保存补充信息</button></div>
     </form>
-  </details>
-  {% endif %}
 
-  <div class="vp-comp-state">
-    {% if composition.confirmed %}
-      <span class="vp-ok">✓ 版本构成已确认</span>
-      <span class="vp-muted">{{ composition.confirmed_at[:16] }} · {{ composition.confirmed_by|disp }} · {{ composition.demand_count }} 条需求 / {{ composition.case_total }} 条用例</span>
-    {% elif composition.changed %}
-      <span class="vp-missing">⚠ 版本构成已变化</span>
-      <span class="vp-muted">需求或方案有增减，请在冻结时重新确认；转测会使用最后一次确认的快照。</span>
-    {% else %}
-      <span class="vp-muted">尚未确认；冻结需求范围时系统会要求确认“本版本就这些内容”。</span>
-    {% endif %}
-  </div>
-  {% if can_manage and v['status'] not in ('已发布', '已归档') %}
-  <details class="vp-comp-risk">
-    <summary>计划日期校正（可选，只改日期，不动需求构成）</summary>
+    <div class="vp-comp-state">
+      {% if composition.confirmed %}
+        <span class="vp-ok">✓ 版本构成已确认</span>
+        <span class="vp-muted">{{ composition.confirmed_at[:16] }} · {{ composition.confirmed_by|disp }} · {{ composition.demand_count }} 条需求 / {{ composition.case_total }} 条用例</span>
+      {% elif composition.changed %}
+        <span class="vp-missing">⚠ 版本构成已变化</span>
+        <span class="vp-muted">需求或方案有增减，请在冻结时重新确认；转测会使用最后一次确认的快照。</span>
+      {% else %}
+        <span class="vp-muted">尚未确认；冻结需求范围时系统会要求确认“本版本就这些内容”。</span>
+      {% endif %}
+    </div>
+
+    <div class="vp-subsep">计划日期校正 <span class="vp-muted">只改日期，不动需求构成</span></div>
     <form method="post" action="{{ url_for('version_plan.version_detail', no=v['version_no'], product=v['product_code']) }}">
       <div class="vp-row4" style="margin-top:10px">
         <div class="vp-field"><label class="vp-label">基线版本</label><input class="vp-input" name="base_version_no" value="{{ v['base_version_no'] }}"></div>

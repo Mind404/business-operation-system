@@ -2181,8 +2181,8 @@ def version_release_review(no):
                 qcon = get_plugin_db('dept_testing')
                 for d in defects:
                     if int(d['id']) in checked_defects and (d.get('status') or '') != '已关闭':
-                        qcon.execute('UPDATE qt_defects SET status=?, verified_by=?, verified_at=?, updated_at=? '
-                                     'WHERE id=?', ('已关闭', _my_name(), _now(), _now(), int(d['id'])))
+                        qcon.execute('UPDATE qt_defects SET status=?, verified_by=?, verified_by_name=?, verified_at=?, updated_at=? '
+                                     'WHERE id=?', ('已关闭', _me(), _my_name(), _now(), _now(), int(d['id'])))
                 qcon.commit()
             except Exception:
                 pass
@@ -2255,8 +2255,8 @@ def version_release_leftover_close(no):
     else:
         qcon = get_plugin_db('dept_testing')
         try:
-            qcon.execute('UPDATE qt_defects SET status=?, verified_by=?, verified_at=?, updated_at=? WHERE id=?',
-                         ('已关闭', _my_name(), _now(), _now(), item_id))
+            qcon.execute('UPDATE qt_defects SET status=?, verified_by=?, verified_by_name=?, verified_at=?, updated_at=? WHERE id=?',
+                         ('已关闭', _me(), _my_name(), _now(), _now(), item_id))
             qcon.commit()
         finally:
             try:
