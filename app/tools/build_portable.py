@@ -32,7 +32,7 @@ def ignore_app(_dir, names):
             skip.add(n)
         elif n.startswith('quality_testing_convert_report_') and n.endswith('.json'):
             skip.add(n)
-        elif n.endswith('.db') or n.endswith(EXCLUDE_SUFFIX) or n.startswith('version_plan-') and n.endswith('.zip'):
+        elif n.endswith('.whl') or n.endswith('.db') or n.endswith(EXCLUDE_SUFFIX) or (n.startswith('version_plan-') and n.endswith('.zip')):
             skip.add(n)
     return skip
 
@@ -155,6 +155,27 @@ def remove_plugins(app_dir, plugin_ids):
 
 
 def readme(version, demo, excluded=()):
+    if version == '17.9.16.5':
+        return '\n'.join([
+            '业务高效运转系统 v%s' % version,
+            '=' * 56,
+            '',
+            '【启动】双击 启动系统.bat，浏览器访问 http://127.0.0.1:5000',
+            '【停止】双击 停止系统.bat',
+            '【默认账号】admin / admin123（首次登录后请改密）',
+            '',
+            '【本版变化 v%s】' % version,
+            '',
+            '1. 修复便携包未带流程引擎依赖，点“提交研发会签”报 SpiffWorkflow 未安装的问题。',
+            '2. 流程引擎 SpiffWorkflow 与解析依赖 lxml 已直接内置到包里的 Python，换电脑无需联网安装。',
+            '3. 研发会签、审批流、待办推进等所有内置审批功能恢复可用。',
+            '4. 不改业务表结构、不改审批流程、不改既有业务数据。',
+            '',
+            '【数据】%s' % ('含脱敏演示数据，可直接登录体验。' if demo else
+                              '首次启动自动创建空库，不携带任何演示账号或业务数据。'),
+            '【备份】定期复制 app 下的 business.db 与 data 目录。',
+            '',
+        ])
     if version == '17.9.16.4':
         return '\n'.join([
             '业务高效运转系统 v%s' % version,
@@ -603,6 +624,33 @@ def readme(version, demo, excluded=()):
     return '\n'.join(lines)
 
 
+def install_vendor_python_deps(root):
+    """把流程引擎依赖装进便携包自带的 Python，避免换电脑后缺包。
+
+    SpiffWorkflow 是纯 Python；lxml 必须使用 cp311-win_amd64 轮子。
+    这里只解包到 python/Lib/site-packages，不依赖构建机联网或本机环境。
+    """
+    site_dir = os.path.join(root, 'python', 'Lib', 'site-packages')
+    if not os.path.isdir(site_dir):
+        raise SystemExit('便携包自带 Python 不完整：缺少 %s' % site_dir)
+    vendor_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'vendor')
+    wheels = sorted(
+        os.path.join(vendor_dir, n) for n in os.listdir(vendor_dir)
+        if n.lower().endswith('.whl') and (n.lower().startswith('spiffworkflow-')
+                                           or n.lower().startswith('lxml-'))
+    ) if os.path.isdir(vendor_dir) else []
+    need = {'spiffworkflow', 'lxml'}
+    got = set()
+    for wheel in wheels:
+        got.add(os.path.basename(wheel).split('-')[0].lower())
+        with zipfile.ZipFile(wheel) as z:
+            z.extractall(site_dir)
+    missing = need - got
+    if missing:
+        raise SystemExit('构建缺少流程引擎轮子：%s（请放入 tools/vendor）' % '、'.join(sorted(missing)))
+    print('已内置流程引擎依赖：%s' % '、'.join(sorted(got)))
+
+
 def make_zip(root, zip_path):
     with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED, compresslevel=9,
                          strict_timestamps=False) as z:
@@ -638,6 +686,7 @@ def main():
         shutil.rmtree(app_dir)
     copy_app(args.app, app_dir)
     copy_converter(root, args.app)
+    install_vendor_python_deps(root)
     excluded = [x.strip() for x in args.exclude_plugins.split(',') if x.strip()]
     remove_plugins(app_dir, excluded)
 
