@@ -52,7 +52,17 @@
         {% if can_review %}<a class="do-btn primary" href="#review">去评审 →</a>
         {% else %}<span class="do-btn ghost" style="cursor:default" title="{{ review_blocked_reason or '等待当前需求确认人评审' }}">待 {{ reviewer_label }} 评审</span>{% endif %}
       {% endif %}
+      {% if can_report_defect %}
       <a class="do-btn defect" href="{{ url_for('dept_testing.defect_new', ref=row['id'], origin='demand') }}" title="发现这条需求相关的问题？直接登记到部门测试缺陷库">报缺陷</a>
+      {% else %}
+      <details class="do-more">
+        <summary class="do-btn ghost" title="更多低频操作">更多操作 ▾</summary>
+        <div class="do-more-panel">
+          <a href="{{ url_for('dept_testing.defect_new', ref=row['id'], origin='demand') }}">报缺陷</a>
+          <p>只登记到部门测试缺陷库，不新建需求。测试、研发日常可直接使用。</p>
+        </div>
+      </details>
+      {% endif %}
       {% if row['status'] != STATUS_CLOSED and row['version_no'] %}
       <span class="do-pill" style="background:#eef4ff;color:#1d4ed8;border-color:#c7d9ff">已纳入版本</span>
       {% endif %}

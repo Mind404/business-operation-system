@@ -247,6 +247,26 @@ document.addEventListener('DOMContentLoaded',function(){
       {% else %}测试完成后由测试负责人提交，产品负责人确认{% endif %}
     </span>
   </div>
+  {% set need_submit = v['status'] == '测试中' or (v['status'] == '待发布评审' and (v['release_review_status'] or '') not in ('待评审', '已通过')) %}
+  {% set review_submitted = (v['release_review_status'] or '') in ('待评审', '已通过') %}
+  <div class="vp-review-flow">
+    <div class="vp-review-step {{ 'done' if review_submitted else 'active' }}">
+      <span class="vp-review-no">1</span>
+      <div>
+        <b>测试负责人提交评审{% if review_submitted %}<span class="vp-review-lock">已提交 · 已锁定</span>{% endif %}</b>
+        <small>{% if review_submitted %}提交于 {{ v['release_review_submitted_at'] or '—' }}，不能重复提交{% elif need_submit and can_submit_release %}填写测试情况，提交后进入产品确认{% elif need_submit %}等待测试负责人 {{ test_owner_name or '（未指定）' }} 提交{% else %}测试完成并补齐门禁后开放{% endif %}</small>
+      </div>
+    </div>
+    <span class="vp-review-arrow">→</span>
+    <div class="vp-review-step {{ 'active' if review_submitted and can_review_release else ('waiting' if review_submitted else 'locked') }}">
+      <span class="vp-review-no">2</span>
+      <div>
+        <b>产品负责人确认{% if review_submitted and not can_review_release %}<span class="vp-review-lock">等待确认</span>{% endif %}</b>
+        <small>{% if review_submitted and can_review_release %}已提交，轮到你确认发布类型{% elif review_submitted %}等待 {{ (product_owner_name or v['release_reviewer'])|disp or '产品负责人' }} 确认{% else %}第一步提交后开放，未提交前不能确认{% endif %}</small>
+      </div>
+    </div>
+  </div>
+
   {% if release_package %}
   <div style="padding:10px 14px;border:1px solid #bbf7d0;background:#f0fdf4;border-radius:8px;margin-bottom:12px;font-size:13px;color:#166534;line-height:1.8">
     <b>发布版本包（来自测试迭代，不重复上传）</b>
@@ -278,9 +298,8 @@ document.addEventListener('DOMContentLoaded',function(){
   </div>
   {% endif %}
 
-  {% set need_submit = v['status'] == '测试中' or (v['status'] == '待发布评审' and (v['release_review_status'] or '') not in ('待评审', '已通过')) %}
   {% if need_submit and can_submit_release and not release_blockers %}
-  <form method="post" action="{{ url_for('version_plan.version_release_submit', no=v['version_no'], product=v['product_code']) }}">
+  <form method="post" action="{{ url_for('version_plan.version_release_submit', no=v['version_no'], product=v['product_code']) }}" onsubmit="return lockReleaseSubmit(this)">
     <div class="vp-note" style="border-color:#bfdbfe;background:#f8fbff;color:#1e3a8a;margin-bottom:12px">
       <b>测试侧提交，产品负责人审批</b>
       <span style="margin-left:8px">审批人：{{ product_owner_name or '未指定产品负责人' }}。提交后由产品负责人按需求验收状态和缺陷关闭状态确认，系统据此判定完整发布或有条件发布。</span>
@@ -304,7 +323,7 @@ document.addEventListener('DOMContentLoaded',function(){
       <textarea class="vp-textarea" name="note" required style="min-height:80px" placeholder="如：本版 6 条需求已完成测试，部门测试批次 DT-20261202-001 完成；遗留 2 条缺陷转下版，建议有条件发布"></textarea>
       <div class="vp-muted" style="font-size:12px;margin-top:5px">测试负责人确认测试范围、执行结论和遗留风险后，再转产品负责人审批。</div>
     </div>
-    <div class="vp-actions"><button class="vp-btn vp-btn-primary" type="submit">提交版本发布审批 → 产品负责人确认</button></div>
+    <div class="vp-actions"><button class="vp-btn vp-btn-primary" type="submit" id="releaseSubmitBtn">提交版本发布审批 → 产品负责人确认</button></div>
   </form>
   {% elif need_submit and can_submit_release and release_blockers %}
   <p class="vp-muted" style="margin:0">上面的结构门禁处理完，提交按钮才会出现。</p>
@@ -374,6 +393,18 @@ document.addEventListener('DOMContentLoaded',function(){
     {% endif %}
   {% endif %}
 </div>
+<script>
+function lockReleaseSubmit(form){
+  if(form.dataset.submitting==='1') return false;
+  form.dataset.submitting='1';
+  var btn=document.getElementById('releaseSubmitBtn');
+  if(btn){btn.disabled=true;btn.textContent='正在提交，锁定第一步…';}
+  return true;
+}
+document.addEventListener('DOMContentLoaded',function(){
+  document.querySelectorAll('.vp-review-step.done').forEach(function(el){el.title='已提交，第一步已锁定，不能重复提交';});
+});
+</script>
 {% endif %}
 
 {% if v['status'] in ('已发布', '已归档') and v['release_type'] == '有条件发布' %}
@@ -415,33 +446,48 @@ document.addEventListener('DOMContentLoaded',function(){
 </div>
 {% endif %}
 
-{% set ns_batch = namespace(pre=0, post=0) %}
-{% for b in test_batches %}{% if '-REG' in (b['version_no'] or '') %}{% set ns_batch.post = ns_batch.post + 1 %}{% else %}{% set ns_batch.pre = ns_batch.pre + 1 %}{% endif %}{% endfor %}
+{% set ns_batch = namespace(pre=0, post=0, passed=0, failed=0, blocked=0, bad=0) %}
+{% for b in test_batches %}
+  {% if '-REG' in (b['version_no'] or '') %}{% set ns_batch.post = ns_batch.post + 1 %}{% else %}{% set ns_batch.pre = ns_batch.pre + 1 %}{% endif %}
+  {% set ns_batch.passed = ns_batch.passed + (b['passed'] or 0) %}
+  {% set ns_batch.failed = ns_batch.failed + (b['failed'] or 0) %}
+  {% set ns_batch.blocked = ns_batch.blocked + (b['blocked'] or 0) %}
+  {% if (b['failed'] or 0) > 0 or (b['blocked'] or 0) > 0 or b['status'] != '测试完成' %}{% set ns_batch.bad = ns_batch.bad + 1 %}{% endif %}
+{% endfor %}
 <div class="vp-card" id="test-batches">
   <div class="vp-card-hd">
-    <h3 style="margin:0">🧪 部门测试批次</h3>
-    <span class="vp-muted" style="font-size:12px">发布前 {{ ns_batch.pre }} 轮 · 发布后回归 {{ ns_batch.post }} 轮；发起转测请用页面顶部入口</span>
+    <h3 style="margin:0">🧪 部门测试概览</h3>
+    <span class="vp-muted" style="font-size:12px">这里只看汇总与异常；用例、执行明细、批次结论统一到部门测试查看</span>
   </div>
-  {% if test_batches %}
-  <div class="vp-table-wrap" style="max-height:none">
-    <table class="vp-table">
-      <thead><tr><th>阶段</th><th>批次</th><th>状态</th><th>通过</th><th>不通过</th><th>阻塞</th><th>结论</th><th>完成</th></tr></thead>
-      <tbody>
-      {% for b in test_batches %}
-      <tr>
-        <td>{% if '-REG' in (b['version_no'] or '') %}<span class="vp-tag t-blue">发布后回归</span>{% else %}<span class="vp-tag">发布前</span>{% endif %}</td>
-        <td><a href="{{ url_for('dept_testing.batch_detail', bid=b['id']) }}">{{ b['batch_no'] }}</a><div class="vp-muted">{{ b['name'] or '' }}</div></td>
-        <td><span class="vp-tag {{ 't-done' if b['status']=='测试完成' else 't-wait' }}">{{ b['status'] }}</span></td>
-        <td>{{ b['passed'] }}</td><td>{{ b['failed'] }}</td><td>{{ b['blocked'] }}</td>
-        <td style="max-width:320px">{{ b['conclusion'] or '—' }}</td>
-        <td>{{ b['completed_by'] or '' }}<div class="vp-muted">{{ (b['completed_at'] or '')[:16] }}</div></td>
-      </tr>
-      {% endfor %}
-      </tbody>
-    </table>
+  <div class="vp-comp-stats">
+    <div><b>{{ test_batches|length }}</b><span>测试批次</span></div>
+    <div><b>{{ ns_batch.passed }}</b><span>通过</span></div>
+    <div><b class="{{ 'vp-missing' if ns_batch.failed else '' }}">{{ ns_batch.failed }}</b><span>不通过</span></div>
+    <div><b class="{{ 'vp-missing' if ns_batch.blocked else '' }}">{{ ns_batch.blocked }}</b><span>阻塞</span></div>
   </div>
-  {% else %}
-  <p class="vp-muted" style="margin:0">这个版本还没有测试批次。版本到测试中后，去部门测试选版本建批次。</p>
+  <div class="vp-test-summary">
+    <div>
+      <b>发布前 {{ ns_batch.pre }} 轮 · 发布后回归 {{ ns_batch.post }} 轮</b>
+      <div class="vp-muted">{% if test_batches %}{% set latest = test_batches[0] %}最近批次 {{ latest['batch_no'] }} · {{ latest['status'] }}{% if latest['conclusion'] %} · {{ latest['conclusion'] }}{% endif %}{% else %}还没有测试批次。版本到测试中后，去部门测试选版本建批次。{% endif %}</div>
+    </div>
+    <div class="vp-test-summary-actions">
+      {% if chain and chain.test_state.latest and chain.test_state.latest.campaign_id %}
+      <a class="vp-btn" href="{{ url_for('dept_testing.task_detail', cid=chain.test_state.latest.campaign_id, tab='exec') }}">查看用例执行 →</a>
+      {% endif %}
+      <a class="vp-btn" href="{{ url_for('dept_testing.tasks') }}">打开部门测试 →</a>
+    </div>
+  </div>
+  {% if ns_batch.bad %}
+  <div class="vp-test-bad">
+    <b>需要处理的异常批次 · {{ ns_batch.bad }} 个</b>
+    <div>
+    {% for b in test_batches if (b['failed'] or 0) > 0 or (b['blocked'] or 0) > 0 or b['status'] != '测试完成' %}
+      <a href="{{ url_for('dept_testing.batch_detail', bid=b['id']) }}">{{ b['batch_no'] }} · {{ b['status'] }}{% if b['failed'] %} · 失败 {{ b['failed'] }}{% endif %}{% if b['blocked'] %} · 阻塞 {{ b['blocked'] }}{% endif %} →</a>
+    {% endfor %}
+    </div>
+  </div>
+  {% elif test_batches %}
+  <p class="vp-ok" style="margin:10px 0 0">✓ 当前批次无失败、无阻塞，均已测试完成。</p>
   {% endif %}
 </div>
 
@@ -565,12 +611,13 @@ document.addEventListener('DOMContentLoaded',function(){
     <div class="vp-field"><label class="vp-label">修改范围 <span class="vp-muted">来自需求方案，共 {{ composition.changes|length }} 条{% if composition.missing_change %}，{{ composition.missing_change }} 条需求缺方案{% endif %}</span></label>
       <div class="vp-comp-list">{% for x in composition.changes[:20] %}<div>• {{ x }}</div>{% else %}<div class="vp-missing">暂无需求方案修改范围，先去需求工单补齐方案。</div>{% endfor %}{% if composition.changes|length > 20 %}<div class="vp-muted">还有 {{ composition.changes|length - 20 }} 条，见下方需求清单。</div>{% endif %}</div>
     </div>
-    <div class="vp-field"><label class="vp-label">测试 / 回归范围 <span class="vp-muted">来自需求方案与用例，共 {{ composition.tests|length }} 条{% if composition.missing_test %}，{{ composition.missing_test }} 条需求缺测试范围{% endif %}</span></label>
-      <div class="vp-comp-list">{% for x in composition.tests[:20] %}<div>• {{ x }}</div>{% else %}<div class="vp-missing">暂无需求测试范围，先去需求工单补齐测试方案。</div>{% endfor %}{% if composition.tests|length > 20 %}<div class="vp-muted">还有 {{ composition.tests|length - 20 }} 条，见下方需求清单。</div>{% endif %}</div>
+    <div class="vp-field"><label class="vp-label">测试覆盖 <span class="vp-muted">只留汇总，明细去部门测试</span></label>
+      <div class="vp-comp-ro" style="margin-bottom:8px"><b>{{ composition.case_total }}</b> 条用例 · <b>{{ composition.tests|length }}</b> 条测试范围{% if composition.missing_test %} · <span class="vp-missing">{{ composition.missing_test }} 条需求缺测试范围</span>{% endif %}</div>
+      <a class="vp-btn" href="{{ url_for('dept_testing.tasks') }}">查看用例与批次 →</a>
     </div>
   </div>
-  <div class="vp-field"><label class="vp-label">未关闭缺陷 <span class="vp-muted">从缺陷台账自动汇总</span></label>
-    <div class="vp-comp-list">{% for d in composition.open_defects[:8] %}<div>• {{ d.bug_no or ('#%s'|format(d.id)) }} · {{ d.description[:100] }}{% if d.description|length > 100 %}…{% endif %} <span class="vp-tag t-wait">{{ d.status }}</span></div>{% else %}<div class="vp-muted">当前版本没有未关闭缺陷。</div>{% endfor %}</div>
+  <div class="vp-field"><label class="vp-label">未关闭缺陷 <span class="vp-muted">只留数量与异常入口</span></label>
+    <div class="vp-comp-ro">{% if composition.open_defects %}<span class="vp-missing"><b>{{ composition.open_defects|length }}</b> 条未关闭，发布前需逐条确认</span> <a class="vp-btn" href="{{ url_for('dept_testing.defects', q=v['version_no']) }}">打开缺陷台账 →</a>{% else %}<span class="vp-ok">✓ 当前版本没有未关闭缺陷</span>{% endif %}</div>
   </div>
 
   {% if can_manage and v['status'] not in ('已发布', '已归档') %}
@@ -637,7 +684,7 @@ document.addEventListener('DOMContentLoaded',function(){
       <div class="vp-release-preview">{{ (release['rollback_plan'] if release and release['rollback_plan'] else v['rollback_plan']) or '未填写' }}</div></div>
     <div class="vp-actions" style="margin-top:12px;flex-wrap:wrap">
       <a class="vp-btn" href="#version-demands">需求清单（{{ demand_total }} 条）→</a>
-      <a class="vp-btn" href="#test-batches">测试批次（{{ test_batches|length }} 个）→</a>
+      <a class="vp-btn" href="#test-batches">部门测试概览（{{ test_batches|length }} 个批次）→</a>
       <a class="vp-btn" href="{{ url_for('dept_testing.defects', q=v['version_no']) }}">缺陷台账 →</a>
       <a class="vp-btn" href="{{ url_for('file_center.versions') }}">资料包 →</a>
     </div>

@@ -2216,6 +2216,9 @@ def index():
     version = (request.args.get('version') or '').strip()
     version_product, version_no = _split_version_filter(version)
     owner = (request.args.get('owner') or '').strip()
+    close_source = (request.args.get('close_source') or '').strip()
+    if close_source not in CLOSE_SOURCE_LABELS:
+        close_source = ''
     wf = (request.args.get('wf') or '').strip()
     if wf not in WORKFLOW_VIEW_KEYS:
         wf = ''
@@ -2263,6 +2266,9 @@ def index():
     if owner:
         base_where.append('owner=?')
         base_args.append(owner)
+    if close_source:
+        base_where.append('close_source=?')
+        base_args.append(close_source)
 
     me_aliases = [x for x in {_me(), _my_name(), _display_name(_me())} if x]
     alias_marks = ','.join('?' * len(me_aliases)) if me_aliases else ''
@@ -2296,6 +2302,15 @@ def index():
 
     counts = {k: count_for(k) for k in ('todo', 'submitted', 'active', 'closed', 'all')}
     total = counts['all']
+    # 自动关闭快捷入口：计数沿用当前产品/优先级/版本/负责人/关键词筛选，但不叠加关闭来源
+    auto_where, auto_args = list(base_where), list(base_args)
+    if close_source:
+        auto_where = auto_where[:-1]
+        auto_args = auto_args[:-1]
+    auto_where.append('close_source=?')
+    auto_args.append('release_auto')
+    auto_sql = 'SELECT COUNT(*) c FROM %s WHERE %s' % (_t(L_ORDERS), ' AND '.join(auto_where))
+    auto_count = db.execute(auto_sql, tuple(auto_args)).fetchone()['c']
 
     where, args = list(base_where), list(base_args)
     qc, qa = queue_clause(queue)
@@ -2460,6 +2475,7 @@ def index():
         'closed': counts['closed'],
         'pending_review': db.execute("SELECT COUNT(*) c FROM %s WHERE status='待评审'" % _t(L_ORDERS)).fetchone()['c'],
         'waiting_confirm': db.execute("SELECT COUNT(*) c FROM %s WHERE status='待验收确认'" % _t(L_ORDERS)).fetchone()['c'],
+        'release_auto': auto_count,
     }
     products = _product_options()
     versions = []
@@ -2479,6 +2495,7 @@ def index():
                            products=products, versions=versions, owners=owners,
                            filter_product=product, filter_priority=priority,
                            filter_version=version, filter_owner=owner,
+                           filter_close_source=close_source, close_sources=CLOSE_SOURCE_LABELS,
                            filter_wf=wf, wf_views=WORKFLOW_VIEWS, wf_counts=wf_counts,
                            PRIORITIES=PRIORITIES, LEVEL_MAP=LEVEL_MAP, NEXT_STEP=NEXT_STEP,
                            view=view, plan_filter=plan_filter, plan_counts=plan_counts,
@@ -3645,6 +3662,16 @@ def detail(order_id):
     baseline_keyword = (request.args.get('baseline_q') or '').strip()
     baseline_list = test_assets.Q.library_cases(keyword=baseline_keyword, include_disabled=False)
     can_review = _can_review(row)
+    # “报缺陷”默认只给直接参与测试/研发的人；管理者、提出人折叠到“更多操作”，减少误触。
+    def _assigned_to_me(*values):
+        me_name = _me()
+        for raw in values:
+            for token in re.split(r'[,，、;；/]', raw or ''):
+                if _same_user(me_name, token.strip()):
+                    return True
+        return False
+    can_report_defect = bool(not _is_admin() and _assigned_to_me(
+        row['dev_owner'], row['test_plan_owner'], row['test_plan_participants']))
     confirmer_raw = (row['confirmer'] or '').strip()
     effective_confirmer = confirmer_raw or (row['owner'] or '').strip()
     reviewer_label = _display_name(effective_confirmer) or '未指定确认人'
@@ -3666,7 +3693,8 @@ def detail(order_id):
     return render_template('do_detail.html', row=row, tab=tab, default_tab=default_tab, scheme=scheme,
                            timeline=timeline, can_edit=can_edit_basic, can_edit_role=can_edit_role,
                            edit_status_locked=bool(can_edit_role and not can_edit_basic),
-                           can_review=can_review, can_transfer=_can_transfer(row),
+                           can_review=can_review, can_report_defect=can_report_defect,
+                           can_transfer=_can_transfer(row),
                            admin_override_review=admin_override_review,
                            reviewer_label=reviewer_label, review_blocked_reason=review_blocked_reason,
                            transfer_users=transfer_users,
@@ -5097,6 +5125,9 @@ def _export_query():
     version_product, version_no = _split_version_filter(version)
     owner = (request.args.get('owner') or '').strip()
     status = (request.args.get('status') or '').strip()
+    close_source = (request.args.get('close_source') or '').strip()
+    if close_source not in CLOSE_SOURCE_LABELS:
+        close_source = ''
     where, args = [], []
     if q:
         where.append('(title LIKE ? OR no LIKE ? OR customer_name LIKE ? OR description LIKE ?)')
@@ -5122,6 +5153,9 @@ def _export_query():
     if status:
         where.append('status=?')
         args.append(status)
+    if close_source:
+        where.append('close_source=?')
+        args.append(close_source)
     sql = 'SELECT * FROM %s' % _t(L_ORDERS)
     if where:
         sql += ' WHERE ' + ' AND '.join(where)
