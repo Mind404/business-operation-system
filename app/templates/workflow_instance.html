@@ -276,10 +276,12 @@
     </div>
 </div>
 
+{% if is_admin %}
 <div class="wf-block">
     <div class="wf-block-head"><h3>业务上下文</h3><span style="font-size:12px;color:#64748b;">插件记录 {{ inst.plugin_id }} / {{ inst.record_type }} #{{ inst.record_id }}</span></div>
     <pre class="wf-code">{{ context | tojson(indent=2) }}</pre>
 </div>
+{% endif %}
 
 {% if is_admin %}
 <div class="wf-block">

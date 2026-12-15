@@ -155,6 +155,28 @@ def remove_plugins(app_dir, plugin_ids):
 
 
 def readme(version, demo, excluded=()):
+    if version == '17.9.16.6':
+        return '\n'.join([
+            '业务高效运转系统 v%s' % version,
+            '=' * 56,
+            '',
+            '【启动】双击 启动系统.bat，浏览器访问 http://127.0.0.1:5000',
+            '【停止】双击 停止系统.bat',
+            '【默认账号】admin / admin123（首次登录后请改密）',
+            '',
+            '【本版变化 v%s】' % version,
+            '',
+            '1. 数据备份导入支持重新压缩的整组包，不再只认 zip 根目录下的 manifest.json。',
+            '2. 支持有/无 manifest 的备份目录、单库备份、pluginpack 和 files 附件包。',
+            '3. 坏包、空包、数据库损坏分别提示具体原因，不再统一报“不是有效的 zip”。',
+            '4. 普通审批人、发起人不再显示审批实例底部的原始业务上下文 JSON，仅管理员可见。',
+            '5. 不改业务表结构，不改审批流程。',
+            '',
+            '【数据】%s' % ('含脱敏演示数据，可直接登录体验。' if demo else
+                              '首次启动自动创建空库，不携带任何演示账号或业务数据。'),
+            '【备份】定期复制 app 下的 business.db 与 data 目录。',
+            '',
+        ])
     if version == '17.9.16.5':
         return '\n'.join([
             '业务高效运转系统 v%s' % version,

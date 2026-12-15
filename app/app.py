@@ -2676,69 +2676,114 @@ def admin_backup_upload():
     dst = os.path.join(bdir, fname)
     if fname.endswith('.zip'):
         # v13.0.0.34：附件文件包可能比库大得多，zip 走磁盘流式落盘，不再整包读进内存。
-        # v17.9.8.1：先识别旧版「整组备份」zip（manifest.json + 多个 *_备份_*.db），
-        # 展开到 backups/ 后就能直接点「整组恢复」；插件包 / 附件包仍走原逻辑。
+        # v17.9.16.6：兼容用户把整组备份解压后再用 Windows「压缩文件夹」重新打包，
+        # manifest.json 和备份库不一定在 zip 根目录；不再要求顶层目录结构，按文件名识别。
         ZIP_MAX = 2048 * 1024 * 1024
         tmp = os.path.join(bdir, '.import_%s.tmp' % os.urandom(6).hex())
         try:
             f.save(tmp)
+        except Exception as e:
+            try:
+                os.remove(tmp)
+            except Exception:
+                pass
+            flash('备份文件保存失败：%s' % e, 'error')
+            return redirect(url_for('admin_backup'))
+        try:
+            if os.path.getsize(tmp) <= 0:
+                os.remove(tmp)
+                flash('上传的压缩包是空文件，请重新选择', 'error')
+                return redirect(url_for('admin_backup'))
             if os.path.getsize(tmp) > ZIP_MAX:
                 os.remove(tmp)
                 flash('压缩包超过 2GB 上限，已拒绝导入', 'error')
                 return redirect(url_for('admin_backup'))
             import zipfile
+            if not zipfile.is_zipfile(tmp):
+                os.remove(tmp)
+                flash('文件不是有效的 zip 压缩包（可能已损坏或没有上传完整），已拒绝导入', 'error')
+                return redirect(url_for('admin_backup'))
+            if re.fullmatch(r'(pluginpack|files)_备份_\d{8}_\d{6}\.zip', fname):
+                os.replace(tmp, dst)
+                if fname.startswith('pluginpack_'):
+                    flash('✅ 已导入插件包：%s，仅作代码留档，不参与数据恢复。' % fname, 'success')
+                else:
+                    flash('✅ 已导入附件文件包：%s，整组恢复时可用来补齐缺失附件。' % fname, 'success')
+                return redirect(url_for('admin_backup'))
             with zipfile.ZipFile(tmp) as z:
                 names = [n.replace('\\', '/') for n in z.namelist()]
-                if 'manifest.json' in names:
-                    # 旧版「下载整套备份」的包结构：manifest.json + 主库/插件库 + 可选附件包
+                bases = {n.rsplit('/', 1)[-1]: n for n in names if n and not n.endswith('/')}
+                man = {}
+                man_name = bases.get('manifest.json')
+                if man_name:
                     try:
-                        man = json.loads(z.read('manifest.json').decode('utf-8'))
+                        man = json.loads(z.read(man_name).decode('utf-8'))
                     except Exception:
                         man = {}
-                    db_names = []
-                    for n in names:
-                        base = os.path.basename(n)
-                        if not base.endswith('.db'):
-                            continue
-                        if not re.fullmatch(r'[\w\u4e00-\u9fff\-_]+_备份_\d{8}_\d{6}\.db', base):
-                            continue
+                db_names, pack_names, attachment_names = [], [], []
+                seen = set()
+                for n in names:
+                    if not n or n.endswith('/'):
+                        continue
+                    base = n.rsplit('/', 1)[-1]
+                    if base in seen:
+                        continue
+                    if re.fullmatch(r'[\w\u4e00-\u9fff\-_]+_备份_\d{8}_\d{6}\.db', base):
                         data = z.read(n)
                         if len(data) < 16 or data[:16] != b'SQLite format 3\x00':
-                            raise ValueError('备份里的 %s 不是有效 SQLite 库' % base)
-                        out = os.path.join(bdir, base)
-                        with open(out, 'wb') as wf:
+                            raise ValueError('%s 不是有效 SQLite 数据库' % base)
+                        with open(os.path.join(bdir, base), 'wb') as wf:
                             wf.write(data)
                         db_names.append(base)
-                    if not db_names:
-                        os.remove(tmp)
-                        flash('整组备份包里没有可识别的数据库文件，已拒绝导入', 'error')
-                        return redirect(url_for('admin_backup'))
-                    # 附件包一并放进来；插件包代码不导入，避免旧代码覆盖新版本
-                    for n in names:
-                        base = os.path.basename(n)
-                        if re.fullmatch(r'files_备份_\d{8}_\d{6}\.zip', base):
-                            with open(os.path.join(bdir, base), 'wb') as wf:
-                                wf.write(z.read(n))
+                        seen.add(base)
+                    elif re.fullmatch(r'(pluginpack|files)_备份_\d{8}_\d{6}\.zip', base):
+                        with open(os.path.join(bdir, base), 'wb') as wf:
+                            wf.write(z.read(n))
+                        if base.startswith('pluginpack_'):
+                            pack_names.append(base)
+                        else:
+                            attachment_names.append(base)
+                        seen.add(base)
+                if db_names:
                     os.remove(tmp)
                     _ver = (man.get('app_version') or '未知版本') if isinstance(man, dict) else '未知版本'
                     _ts = (man.get('group_ts') or '') if isinstance(man, dict) else ''
-                    flash('✅ 已导入整组备份：旧版本 %s，共 %d 个数据库（%s）。'
+                    _extra = ''
+                    if pack_names or attachment_names:
+                        _extra = '；另导入插件包/附件包 %d 个（仅留档，不参与整组恢复）' % (len(pack_names) + len(attachment_names))
+                    flash('✅ 已导入整组备份：旧版本 %s，共 %d 个数据库%s。'
                           '已展开到下方「备份组」，请对时间戳 %s 点「整组恢复」，'
                           '系统会按「只恢复数据」处理，表结构保持当前版本。'
-                          % (_ver, len(db_names), '、'.join(db_names[:5]) + (' 等' if len(db_names) > 5 else ''),
+                          % (_ver, len(db_names), _extra,
                              _ts or '对应组'), 'success')
                     return redirect(url_for('admin_backup'))
-            if not any(n.startswith('plugins/') or n.startswith('uploads/') for n in names):
-                os.remove(tmp)
-                flash('压缩包里既没有整组备份清单，也没有 plugins/ 或 uploads/ 目录结构，不是本系统的备份包，已拒绝导入', 'error')
-                return redirect(url_for('admin_backup'))
-            os.replace(tmp, dst)
-        except Exception:
+                if pack_names or attachment_names:
+                    os.remove(tmp)
+                    flash('✅ 已导入%s。插件包/附件包只作留档，不参与整组恢复；'
+                          '要恢复业务数据，请再导入同组的 *_备份_*.db 或整组 zip。'
+                          % '、'.join(pack_names + attachment_names), 'success')
+                    return redirect(url_for('admin_backup'))
+                if any(n.startswith('plugins/') or n.startswith('uploads/') for n in names):
+                    os.replace(tmp, dst)
+                    flash('✅ 已导入附件/插件文件包：%s。该包只参与文件补齐，不用于数据库恢复。' % fname, 'success')
+                    return redirect(url_for('admin_backup'))
+            os.remove(tmp)
+            flash('压缩包里没有找到 manifest.json、*_备份_*.db、pluginpack_备份_*.zip 或 plugins/、uploads/ 目录，'
+                  '不是本系统的备份包。请选择「整组下载 zip」得到的那一个文件，不要选解压后的数据库。', 'error')
+            return redirect(url_for('admin_backup'))
+        except ValueError as e:
             try:
                 os.remove(tmp)
             except Exception:
                 pass
-            flash('文件不是有效的 zip 压缩包或整组备份包，已拒绝导入', 'error')
+            flash('备份包内容校验失败：%s，已拒绝导入' % e, 'error')
+            return redirect(url_for('admin_backup'))
+        except Exception as e:
+            try:
+                os.remove(tmp)
+            except Exception:
+                pass
+            flash('压缩包处理失败：%s，已拒绝导入。请重新下载「整组下载 zip」后再导入。' % e, 'error')
             return redirect(url_for('admin_backup'))
     else:
         MAX = 512 * 1024 * 1024  # 512MB 上限
