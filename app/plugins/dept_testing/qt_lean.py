@@ -12,7 +12,7 @@ import shutil
 from datetime import datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from flask import flash, redirect, render_template, request, send_file, url_for
+from flask import flash, jsonify, redirect, render_template, request, send_file, url_for
 
 from plugins.dept_testing import qt_db as D
 from plugins.dept_testing import qt_excel
@@ -973,34 +973,18 @@ def _sync_exec_bug_nos(exec_id):
     D.run('UPDATE %s SET bug_no=?, updated_at=? WHERE id=?' % D.t('qt_executions'), (text, _now(), int(exec_id)))
 
 
-@blueprint.route('/tasks/<int:cid>/exec/save', methods=['POST'])
-def task_exec_save(cid):
-    camp = _task(cid)
-    r = _round_for(cid)
-    if not camp or not r:
-        flash('任务或轮次不存在', 'error')
-        return redirect(url_for('dept_testing.tasks'))
-    if _status_of_transfer(_transfer(cid, r['id'])) != CONFIRM_OK:
-        flash('转测单还没完成双确认，不能执行', 'error')
-        return redirect(_task_back(cid, 'transfer'))
-    if r['status'] in ('已完成', '已归档'):
-        flash('轮次已完成，不能修改执行结果', 'error')
-        return redirect(_task_back(cid, 'exec'))
-    if not _is_test_owner(camp):
-        flash('只有这个版本的测试负责人或测试管理员可以填写执行结果', 'error')
-        return redirect(_task_back(cid, 'exec'))
-    f = request.form
-    case_id = int(f.get('case_id') or 0)
+def _save_exec_one(camp, r, case_id, result, actual, remark, bug_no, cid):
+    """保存一条执行结果；执行页单条保存和批量保存共用。返回 (case, error)。"""
+    case_id = int(case_id or 0)
     if case_id not in D.effective_case_ids(r['id']):
-        flash('用例不在本任务测试范围内', 'error')
-        return redirect(_task_back(cid, 'exec'))
+        return None, '用例不在本任务测试范围内'
     case = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_cases'), (case_id,)) or {}
-    result = (f.get('result') or 'notrun').strip()
+    result = (result or 'notrun').strip()
     if result not in D.RESULTS:
         result = 'notrun'
-    actual = (f.get('actual') or '').strip()
-    remark = (f.get('remark') or '').strip()
-    bug_no = (f.get('bug_no') or '').strip()
+    actual = (actual or '').strip()
+    remark = (remark or '').strip()
+    bug_no = (bug_no or '').strip()
     old = D.one('SELECT * FROM %s WHERE round_id=? AND case_id=?' % D.t('qt_executions'),
                 (r['id'], case_id))
     values = (result, actual, D.my_name(), D.today(), bug_no, '待修复' if result in ('fail', 'blocked') else '待修复',
@@ -1036,13 +1020,14 @@ def task_exec_save(cid):
                   r.get('version_no') or camp.get('target_version') or '', _now(), defect['id']))
             defect_id = defect['id']
         else:
-            defect_id = D.run('INSERT INTO %s(campaign_id, round_id, requirement_id, case_id, point_id, bug_no, description, '
-                  'zentao_url, status, exec_id, severity, priority, defect_type, environment, assignee, found_version, '
-                  'created_by, created_at, updated_at) '
-                  'VALUES (?,?,?,?,0,?,?,"",?,?,?,?,?,?,?,?,"测试执行",?,?)' % D.t('qt_defects'),
-                  (cid, r['id'], int(case.get('requirement_id') or 0), case_id, effective_bug, desc,
-                   '待修复', exec_id, '一般', 'P2', dtype, case.get('test_env') or '内场',
-                   assignee, r.get('version_no') or camp.get('target_version') or '', _now(), _now()))
+            cols = ('campaign_id, round_id, requirement_id, case_id, point_id, bug_no, description, '
+                    'zentao_url, status, exec_id, severity, priority, defect_type, environment, assignee, '
+                    'found_version, created_by, created_at, updated_at')
+            vals = (cid, r['id'], int(case.get('requirement_id') or 0), case_id, 0, effective_bug, desc,
+                    '', '待修复', exec_id, '一般', 'P2', dtype, case.get('test_env') or '内场',
+                    assignee, r.get('version_no') or camp.get('target_version') or '', '测试执行', _now(), _now())
+            defect_id = D.run('INSERT INTO %s(%s) VALUES (%s)'
+                              % (D.t('qt_defects'), cols, ','.join('?' * len(vals))), vals)
         if not effective_bug and defect_id:
             effective_bug = 'BUG-%s-%03d' % (datetime.now().strftime('%Y-%m%d'), defect_id)
             D.run('UPDATE %s SET bug_no=? WHERE id=?' % D.t('qt_defects'), (effective_bug, defect_id))
@@ -1053,8 +1038,77 @@ def task_exec_save(cid):
         _sync_exec_bug_nos(exec_id)
     D.recompute_round_status(r['id'])
     D.sync_round(r['id'])
-    flash('已保存：%s / %s' % (case.get('code') or case_id, D.RESULT_LABEL.get(result, result)), 'success')
+    return case, ''
+
+
+def _round_for_id(cid, rid):
+    """按页面传入的 round_id 取轮次；老链接没带时退回当前轮次，避免批量保存写错迭代。"""
+    try:
+        rid = int(rid or 0)
+    except Exception:
+        rid = 0
+    if rid:
+        row = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=?' % D.t('qt_rounds'), (rid, cid))
+        if row:
+            return row
+    return _round_for(cid)
+
+
+@blueprint.route('/tasks/<int:cid>/exec/save', methods=['POST'])
+def task_exec_save(cid):
+    camp = _task(cid)
+    f = request.form
+    r = _round_for_id(cid, f.get('round_id'))
+    if not camp or not r:
+        flash('任务或轮次不存在', 'error')
+        return redirect(url_for('dept_testing.tasks'))
+    if _status_of_transfer(_transfer(cid, r['id'])) != CONFIRM_OK:
+        flash('转测单还没完成双确认，不能执行', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    if r['status'] in ('已完成', '已归档'):
+        flash('轮次已完成，不能修改执行结果', 'error')
+        return redirect(_task_back(cid, 'exec'))
+    if not _is_test_owner(camp):
+        flash('只有这个版本的测试负责人或测试管理员可以填写执行结果', 'error')
+        return redirect(_task_back(cid, 'exec'))
+    case, msg = _save_exec_one(camp, r, f.get('case_id'), f.get('result'), f.get('actual'),
+                               f.get('remark'), f.get('bug_no'), cid)
+    if msg:
+        flash(msg, 'error')
+        return redirect(_task_back(cid, 'exec'))
+    result = (f.get('result') or 'notrun').strip()
+    flash('已保存：%s / %s' % (case.get('code') or f.get('case_id'), D.RESULT_LABEL.get(result, result)), 'success')
     return redirect(url_for('dept_testing.task_detail', cid=cid, tab='exec', rid=r['id']))
+
+
+@blueprint.route('/tasks/<int:cid>/exec/batch', methods=['POST'])
+def task_exec_batch(cid):
+    """本轮全部结果一次保存；逐条复用单条保存逻辑，失败项不阻断其他项。"""
+    camp = _task(cid)
+    payload = request.get_json(silent=True) or {}
+    r = _round_for_id(cid, payload.get('round_id') if isinstance(payload, dict) else 0)
+    if not camp or not r:
+        return jsonify(ok=False, message='任务或轮次不存在'), 404
+    if _status_of_transfer(_transfer(cid, r['id'])) != CONFIRM_OK:
+        return jsonify(ok=False, message='转测单还没完成双确认，不能执行'), 400
+    if r['status'] in ('已完成', '已归档'):
+        return jsonify(ok=False, message='轮次已完成，不能修改执行结果'), 400
+    if not _is_test_owner(camp):
+        return jsonify(ok=False, message='只有这个版本的测试负责人或测试管理员可以填写执行结果'), 403
+    items = payload.get('results') if isinstance(payload, dict) else None
+    if not isinstance(items, list) or not items:
+        return jsonify(ok=False, message='没有可保存的用例结果'), 400
+    saved, errors = 0, []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        case, msg = _save_exec_one(camp, r, it.get('case_id'), it.get('result'), it.get('actual'),
+                                   it.get('remark'), it.get('bug_no'), cid)
+        if msg:
+            errors.append('%s：%s' % (it.get('case_id') or '用例', msg))
+        else:
+            saved += 1
+    return jsonify(ok=True, saved=saved, total=len(items), errors=errors)
 
 
 @blueprint.route('/tasks/<int:cid>/scope/cases', methods=['POST'])
@@ -1494,7 +1548,7 @@ def defect_standalone_edit(bid):
         return redirect(return_url)
     if request.method == 'POST':
         f = request.form
-        desc = (f.get('description') or '').strip()
+        desc = (f.get('description') or d.get('description') or '').strip()
         if not desc:
             flash('缺陷描述必填', 'error')
             return redirect(url_for('dept_testing.defect_standalone_edit', bid=bid,
@@ -1685,7 +1739,7 @@ def task_defect_edit(cid, bid):
         return redirect(return_url)
     if request.method == 'POST':
         f = request.form
-        desc = (f.get('description') or '').strip()
+        desc = (f.get('description') or d.get('description') or '').strip()
         if not desc:
             flash('缺陷描述必填', 'error')
             return redirect(url_for('dept_testing.task_defect_edit', cid=cid, bid=bid,

@@ -282,6 +282,21 @@ document.addEventListener('DOMContentLoaded',function(){
       <b>测试侧提交，产品负责人审批</b>
       <span style="margin-left:8px">审批人：{{ product_owner_name or '未指定产品负责人' }}。提交后由产品负责人逐项勾选需求与缺陷是否关闭，系统据此判定完整发布或有条件发布。</span>
     </div>
+    <div style="border:1px solid #dbe4ef;background:#fff;border-radius:8px;padding:10px 12px;margin-bottom:12px">
+      <div style="font-weight:700;color:#1e3a5f;margin-bottom:6px">提交前检查（缺项可在本卡直接补）</div>
+      <div style="font-size:12.5px;line-height:1.9">
+        <div>{% if release_package %}<span class="vp-ok">✓</span> 发布包：{{ release_package.bundle.bundle_no or '-' }} / {{ release_package.file_name or '未命名' }}{% else %}<span class="vp-missing">✗ 缺少发布包</span>，先到部门测试上传{% endif %}</div>
+        <div>{% if chain and chain.test_state.test_complete %}<span class="vp-ok">✓</span> 测试批次：{{ chain.test_state.done }}/{{ chain.test_state.total }} 完成{% else %}<span class="vp-missing">✗ 测试尚未全部完成</span>（{{ chain.test_state.done if chain else 0 }}/{{ chain.test_state.total if chain else 0 }}）{% endif %}</div>
+        <div>{% if release_open_demands %}<span class="vp-missing">!</span> 需求：{{ release_demands|length }} 条，{{ release_open_demands|length }} 条未验收，将按有条件发布{% else %}<span class="vp-ok">✓</span> 需求：{{ release_demands|length }} 条，均已验收{% endif %}</div>
+        <div>{% if release_open_defects %}<span class="vp-missing">!</span> 缺陷：{{ release_defects|length }} 条，{{ release_open_defects|length }} 条未关闭{% else %}<span class="vp-ok">✓</span> 缺陷：{{ release_defects|length }} 条，均已关闭{% endif %}</div>
+        <div>{% if v['rollback_plan'] %}<span class="vp-ok">✓</span> 回滚方案：已填写{% else %}<span class="vp-missing">✗ 回滚方案未填写</span>，请在下方补齐{% endif %}</div>
+      </div>
+    </div>
+    {% if not v['rollback_plan'] %}
+    <div class="vp-field"><label class="vp-label">回滚方案 *（当前缺失，提交前必填）</label>
+      <textarea class="vp-textarea" name="rollback_plan" required style="min-height:64px" placeholder="出问题怎么退、退到哪个版本、谁执行、多久完成"></textarea>
+    </div>
+    {% endif %}
     <div class="vp-field"><label class="vp-label">测试情况确认 *</label>
       <textarea class="vp-textarea" name="note" required style="min-height:80px" placeholder="如：本版 6 条需求已完成测试，部门测试批次 DT-20261202-001 完成；遗留 2 条缺陷转下版，建议有条件发布"></textarea>
       <div class="vp-muted" style="font-size:12px;margin-top:5px">测试负责人确认测试范围、执行结论和遗留风险后，再转产品负责人审批。</div>
@@ -408,18 +423,21 @@ document.addEventListener('DOMContentLoaded',function(){
 </div>
 {% endif %}
 
+{% set ns_batch = namespace(pre=0, post=0) %}
+{% for b in test_batches %}{% if '-REG' in (b['version_no'] or '') %}{% set ns_batch.post = ns_batch.post + 1 %}{% else %}{% set ns_batch.pre = ns_batch.pre + 1 %}{% endif %}{% endfor %}
 <div class="vp-card" id="test-batches">
   <div class="vp-card-hd">
     <h3 style="margin:0">🧪 部门测试批次</h3>
-    <span class="vp-muted" style="font-size:12px">发起转测请用页面顶部「发起版本转测」；这里只看批次结果</span>
+    <span class="vp-muted" style="font-size:12px">发布前 {{ ns_batch.pre }} 轮 · 发布后回归 {{ ns_batch.post }} 轮；发起转测请用页面顶部入口</span>
   </div>
   {% if test_batches %}
   <div class="vp-table-wrap" style="max-height:none">
     <table class="vp-table">
-      <thead><tr><th>批次</th><th>状态</th><th>通过</th><th>不通过</th><th>阻塞</th><th>结论</th><th>完成</th></tr></thead>
+      <thead><tr><th>阶段</th><th>批次</th><th>状态</th><th>通过</th><th>不通过</th><th>阻塞</th><th>结论</th><th>完成</th></tr></thead>
       <tbody>
       {% for b in test_batches %}
       <tr>
+        <td>{% if '-REG' in (b['version_no'] or '') %}<span class="vp-tag t-blue">发布后回归</span>{% else %}<span class="vp-tag">发布前</span>{% endif %}</td>
         <td><a href="{{ url_for('dept_testing.batch_detail', bid=b['id']) }}">{{ b['batch_no'] }}</a><div class="vp-muted">{{ b['name'] or '' }}</div></td>
         <td><span class="vp-tag {{ 't-done' if b['status']=='测试完成' else 't-wait' }}">{{ b['status'] }}</span></td>
         <td>{{ b['passed'] }}</td><td>{{ b['failed'] }}</td><td>{{ b['blocked'] }}</td>
@@ -475,7 +493,7 @@ document.addEventListener('DOMContentLoaded',function(){
   {% else %}<div class="vp-empty">本版没有进行中的需求。{% if done_demands %}已完成 {{ done_demands|length }} 条，见下方折叠。{% endif %}</div>{% endif %}
 
   {% if done_demands %}
-  <details class="vp-history-fold">
+  <details class="vp-history-fold"{% if v['status'] in ('已发布', '已归档') %} open{% endif %}>
     <summary>已完成 {{ done_demands|length }} 条 <span>验收通过 / 已发布 / 已关闭，默认收起</span></summary>
     <div class="vp-table-wrap" style="max-height:360px;margin-top:8px">
       <table class="vp-table vp-history-table">

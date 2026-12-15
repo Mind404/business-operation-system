@@ -17,7 +17,7 @@ import re
 import sqlite3
 from datetime import date, datetime
 
-from flask import (Response, abort, flash, jsonify, redirect, render_template, request, session, url_for)
+from flask import (Response, abort, flash, jsonify, redirect, render_template, request, send_file, session, url_for)
 
 from plugin_system import create_plugin_table, get_db, get_plugin_db
 from plugins.base import make_blueprint
@@ -1390,6 +1390,7 @@ def version_detail(no):
                                                  checked_demands, checked_defects,
                                                  release_demands, release_defects)
     release_open_demands = [d for d in release_demands if not d.get('accept_ok')]
+    release_open_defects = [d for d in release_defects if (d.get('status') or '') != '已关闭']
     leftover_demands, leftover_defects = _release_leftover(v, release) if release else ([], [])
     close_pending_demands = ([d for d in _orders_of_version(no, product) if (d.get('status') or '') == '验收通过']
                              if v['status'] in ('已发布', '已归档') else [])
@@ -1411,7 +1412,7 @@ def version_detail(no):
                            release_blockers=release_blockers, release_package=release_package,
                            review_users=_review_users(),
                            release_demands=release_demands, release_defects=release_defects,
-                           release_open_demands=release_open_demands,
+                           release_open_demands=release_open_demands, release_open_defects=release_open_defects,
                            release_draft=release_draft, leftover_demands=leftover_demands,
                            close_pending_demands=close_pending_demands,
                            leftover_defects=leftover_defects,
@@ -1813,6 +1814,18 @@ def _release_test_package(no, product):
             'AND COALESCE(status, "") IN ("测试完成", "已完成", "有条件通过") '
             'ORDER BY COALESCE(completed_at, "") DESC, id DESC',
             (no, (no or '') + '-%', product or '')).fetchall()]
+        # 已发布版本不能把“发布后回归”的包当成发布依据。发布说明冻结在评审时刻，
+        # 这里同样按 release_review_at 截止，之后补跑的 REG 只进批次历史，不改发布包。
+        cutoff = ''
+        try:
+            vrow = get_db().execute(
+                'SELECT release_review_at FROM %s WHERE version_no=? AND COALESCE(product_code,"")=? LIMIT 1'
+                % _t(L_VERSIONS), (no, product or '')).fetchone()
+            cutoff = (dict(vrow).get('release_review_at') or '') if vrow else ''
+        except Exception:
+            cutoff = ''
+        if cutoff:
+            batches = [b for b in batches if not (b.get('completed_at') or '') or (b.get('completed_at') or '') <= cutoff]
         for batch in batches:
             rid = batch.get('round_id')
             if not rid:
@@ -1909,6 +1922,13 @@ def version_release_submit(no):
     if not note:
         flash('测试负责人必须填写测试情况：测了哪些范围、结论是什么、还有哪些风险', 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    rollback = _form('rollback_plan').strip()
+    if rollback:
+        db0 = get_db()
+        db0.execute('UPDATE %s SET rollback_plan=?, updated_at=? WHERE id=?' % _t(L_VERSIONS),
+                    (rollback, _now(), v['id']))
+        db0.commit()
+        v['rollback_plan'] = rollback
     if not (v.get('rollback_plan') or '').strip():
         flash('提交发布评审前必须填写回滚方案：出问题怎么退、退到哪个版本、谁执行', 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
@@ -2771,6 +2791,86 @@ def archive():
         released = []
     return render_template('vp_archive.html', active='archive', rows=rows, available=available,
                            released=released)
+
+
+# ---------------------------------------------------------------- 过程包
+@blueprint.route('/version_plan/versions/<no>/process-package')
+def version_process_package(no):
+    """把一个已发布版本的过程产物打成一个 ZIP，供归档/客户交付直接下载。"""
+    _ensure()
+    v = _get_version(no, _ver_product() or None)
+    if not v or (v.get('status') or '') not in ('已发布', '已归档'):
+        abort(404)
+    product = v.get('product_code') or ''
+    orders = _orders_of_version(no, product)
+    defects = _release_defects(no, product)
+    batches = _test_batches(no, product)
+    rel = _release_of(no, product) or {}
+    pkg = _release_test_package(no, product)
+    cases = []
+    try:
+        qdb = get_plugin_db('dept_testing')
+        cases = [dict(r) for r in qdb.execute(
+            'SELECT cs.code, cs.ref_code, cs.title, cs.priority, cs.case_type, cs.module, '
+            'cs.steps, cs.expected, c.name AS campaign_name, c.target_version '
+            'FROM qt_cases cs JOIN qt_campaigns c ON c.id=cs.campaign_id '
+            'WHERE COALESCE(c.target_version,"")=? AND COALESCE(c.product_code,"")=? '
+            'ORDER BY c.id, cs.id', (no, product)).fetchall()]
+    except Exception:
+        cases = []
+
+    def _csv(rows, fields):
+        buf = io.StringIO()
+        w = csv.DictWriter(buf, fieldnames=[x[0] for x in fields], extrasaction='ignore')
+        w.writeheader()
+        for row in rows:
+            w.writerow({k: (row.get(k) if row.get(k) is not None else '') for k, _ in fields})
+        return ('\ufeff' + buf.getvalue()).encode('utf-8')
+
+    readme = []
+    readme += ['# %s %s 发布过程包' % (product or '未指定', no), '',
+               '- 版本状态：%s' % (v.get('status') or ''),
+               '- 发布类型：%s' % (v.get('release_type') or '—'),
+               '- 发布日期：%s' % (v.get('release_date') or '—'),
+               '- 需求：%s 条（关闭 %s 条）' % (len(orders), sum(1 for d in orders if (d.get('status') or '') in DONE_STATUSES)),
+               '- 测试批次：发布前 %s 轮，发布后回归 %s 轮' % (
+                   sum(1 for b in batches if '-REG' not in (b.get('version_no') or '')),
+                   sum(1 for b in batches if '-REG' in (b.get('version_no') or ''))),
+               '- 缺陷：%s 条（未关闭 %s 条）' % (len(defects), sum(1 for d in defects if (d.get('status') or '') != '已关闭')),
+               '- 发布包：%s / %s / SHA256 %s' % (
+                   (pkg or {}).get('bundle', {}).get('bundle_no') or '—',
+                   (pkg or {}).get('file_name') or '—', (pkg or {}).get('sha256') or '—'),
+               '', '## 包含文件', '',
+               '- `发布说明.md`：评审通过时冻结的发布说明与回滚方案',
+               '- `需求清单.csv`：本版需求及验收/关闭状态',
+               '- `测试批次.csv`：发布前后全部测试批次与结论',
+               '- `测试用例.csv`：任务态用例与来源用例编号',
+               '- `缺陷清单.csv`：本版缺陷、处理人、解决说明',
+               '']
+    rel_md = (rel.get('content') or '（发布说明未生成）')
+    rel_md += '\n\n## 回滚方案\n\n' + (rel.get('rollback_plan') or v.get('rollback_plan') or '（未填写）') + '\n'
+    data = io.BytesIO()
+    import zipfile
+    with zipfile.ZipFile(data, 'w', zipfile.ZIP_DEFLATED) as z:
+        z.writestr('README.md', ('\n'.join(readme)).encode('utf-8'))
+        z.writestr('发布说明.md', rel_md.encode('utf-8'))
+        z.writestr('需求清单.csv', _csv(orders, [
+            ('no', '需求编号'), ('title', '标题'), ('status', '状态'), ('accept_result', '验收结果'),
+            ('version_no', '版本'), ('owner', '负责人'), ('complete_date', '完成日期')]))
+        z.writestr('测试批次.csv', _csv(batches, [
+            ('batch_no', '批次'), ('version_no', '测试版本'), ('name', '名称'), ('status', '状态'),
+            ('conclusion', '结论'), ('completed_at', '完成时间')]))
+        z.writestr('测试用例.csv', _csv(cases, [
+            ('code', '任务用例编号'), ('ref_code', '来源用例编号'), ('title', '用例标题'),
+            ('priority', '优先级'), ('case_type', '类型'), ('module', '模块'),
+            ('campaign_name', '测试任务'), ('target_version', '版本')]))
+        z.writestr('缺陷清单.csv', _csv(defects, [
+            ('bug_no', '缺陷编号'), ('description', '描述'), ('status', '状态'), ('severity', '严重程度'),
+            ('priority', '优先级'), ('assignee', '处理人'), ('requirement_id', '需求'),
+            ('case_code', '用例'), ('resolution', '解决说明'), ('found_version', '发现版本')]))
+    data.seek(0)
+    filename = '%s_%s_过程包.zip' % (product or '版本', no)
+    return send_file(data, mimetype='application/zip', as_attachment=True, download_name=filename)
 
 
 # ---------------------------------------------------------------- 样式

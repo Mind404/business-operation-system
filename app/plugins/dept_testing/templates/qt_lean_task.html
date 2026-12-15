@@ -559,7 +559,11 @@
 
   {% elif tab == 'exec' %}
   <div class="qt-card">
-    <div class="qt-card-hd"><h3>用例执行</h3><span class="qt-sub">{{ round.name if round else '无轮次' }} · {{ round.status if round else '' }} · <a href="?tab=defects{% if round %}&rid={{ round.id }}{% endif %}">本任务缺陷 {{ defects|length }} →</a></span></div>
+    <div class="qt-card-hd"><h3>用例执行</h3><span class="qt-sub">{{ round.name if round else '无轮次' }} · {{ round.status if round else '' }} · <a href="?tab=defects{% if round %}&rid={{ round.id }}{% endif %}">本任务缺陷 {{ defects|length }} →</a>
+      {% if can_exec and round and (round.status or '') not in ('已完成','已归档','完成') %}
+      <button class="qt-btn qt-btn-primary" type="button" id="save-all-exec" style="margin-left:12px">保存本轮全部结果</button>
+      {% endif %}
+    </span></div>
     {% if round and round.status == '已完成' %}
       <div class="qt-note" style="border-color:#86efac;background:#f0fdf4"><b>测试已完成，执行结果只读</b><span>本轮用例已执行完毕，结果用于发布结论与追溯；如需复测请新建迭代或回退本轮。</span></div>
     {% elif confirm_status not in ('已接收', '已完成') %}
@@ -584,7 +588,7 @@
           {% set e = exec_map.get(c.id) %}
           {% set atts = exec_atts.get(c.id, []) %}
           <tr class="qt-case-row">
-            <td><span class="qt-mono qt-strong">{{ c.code }}</span> · {{ c.title }}{% if c.origin_case_id and c.ref_code %}<br><span class="qt-muted" style="font-size:11px">来源用例 {{ c.ref_code }}</span>{% endif %}</td>
+            <td>{% if c.origin_case_id and c.ref_code %}<span class="qt-mono qt-strong">{{ c.ref_code }}</span>{% else %}<span class="qt-mono qt-strong">{{ c.code }}</span>{% endif %} · {{ c.title }}{% if c.origin_case_id and c.ref_code %}<br><span class="qt-muted" style="font-size:11px">任务内编号 {{ c.code }}</span>{% endif %}</td>
             <td>{{ c.priority }}</td>
             <td class="qt-small" style="white-space:nowrap">{{ c.case_type or '—' }}{% if c.case_type and c.test_env %} · {% endif %}{{ c.test_env or '' }}</td>
             <td>
@@ -844,4 +848,31 @@
   </div>
   {% endif %}
 </div>
+
+<script>
+(function(){
+  var btn = document.getElementById('save-all-exec');
+  if (!btn) return;
+  btn.addEventListener('click', async function(){
+    var forms = Array.prototype.slice.call(document.querySelectorAll('.qt-exec-form'));
+    if (!forms.length) return;
+    var results = forms.map(function(f){
+      function v(n){ var el=f.querySelector('[name="'+n+'"]'); return el ? el.value : ''; }
+      return {case_id:v('case_id'), result:v('result'), actual:v('actual'), remark:v('remark'), bug_no:v('bug_no')};
+    });
+    btn.disabled = true; var old = btn.textContent; btn.textContent = '保存中…';
+    try {
+      var resp = await fetch('{{ url_for("dept_testing.task_exec_batch", cid=camp.id) }}', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({round_id:v('round_id'),results:results})
+      });
+      var data = await resp.json();
+      if (!resp.ok || !data.ok) throw new Error(data.message || '保存失败');
+      if (data.errors && data.errors.length) alert('部分用例保存失败：\n' + data.errors.join('\n'));
+      location.reload();
+    } catch(e) {
+      alert(e.message || '保存失败'); btn.disabled = false; btn.textContent = old;
+    }
+  });
+})();
+</script>
 {% endblock %}
