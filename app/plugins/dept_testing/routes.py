@@ -5525,9 +5525,8 @@ def my_todos(db, username):
             '       r.id AS round_id, r.version_no, r.end_date, '
             '       c.id AS campaign_id, c.name AS campaign_name, c.product_code '
             'FROM %s t JOIN %s r ON r.id=t.round_id JOIN %s c ON c.id=r.campaign_id '
-            'WHERE r.status IN (?,?) AND c.status="active" '
-            'ORDER BY r.id' % (D.t('qt_transfers'), D.t('qt_rounds'), D.t('qt_campaigns')),
-            ('待研发确认', '待测试接收'))
+            'WHERE c.status="active" AND COALESCE(r.status,"") NOT IN ("已完成","已归档") '
+            'ORDER BY r.id' % (D.t('qt_transfers'), D.t('qt_rounds'), D.t('qt_campaigns')))
     except Exception:
         rounds = []
     for r in rounds:

@@ -15,6 +15,30 @@ import workflow_engine as wf
 
 workflow_bp = Blueprint('workflow', __name__, url_prefix='/workflow')
 
+_WF_STATUS_CN = {
+    'running': '进行中', 'completed': '已完成', 'rejected': '已驳回',
+    'cancelled': '已取消', 'error': '异常', 'draft': '草稿',
+}
+
+
+def _workflow_return_url(inst, fallback=None):
+    """转测会签回到转测单子页，让审批人处理完还能看到审批对象；其他流程回审批详情。"""
+    try:
+        record_type = inst['record_type'] if not isinstance(inst, dict) else inst.get('record_type')
+        raw = inst['context_json'] if not isinstance(inst, dict) else inst.get('context_json')
+        if (record_type or '') == 'qt_transfer':
+            ctx = json.loads(raw or '{}')
+            cid = int(ctx.get('campaign_id') or 0)
+            rid = int(ctx.get('round_id') or 0)
+            if cid:
+                url = url_for('dept_testing.task_detail', cid=cid, tab='transfer')
+                if rid:
+                    url += '&rid=%d' % rid
+                return url + '#wf-approval'
+    except Exception:
+        pass
+    return fallback or url_for('workflow.instance', instance_id=inst['id'])
+
 
 def _current_user():
     return {
@@ -350,12 +374,15 @@ def task_action(task_id):
             attachment = stored
         inst = wf.approve_task(db, task_id, user['id'], user['name'], user['role'], decision, comment,
                                attachment=attachment, checklist=request.form.get('checklist') or '')
-        flash('审批已提交：%s' % _STATUS_CN.get(inst['status'], inst['status']), 'success')
-        return redirect(url_for('workflow.instance', instance_id=inst['id']))
+        flash('审批已提交：%s' % _WF_STATUS_CN.get(inst['status'], inst['status']), 'success')
+        return redirect(_workflow_return_url(inst))
     except Exception as e:
         flash('审批失败：%s' % e, 'error')
         task = db.execute('SELECT * FROM wf_tasks WHERE id=?', (task_id,)).fetchone()
         if task:
+            inst = db.execute('SELECT * FROM wf_instances WHERE id=?', (task['instance_id'],)).fetchone()
+            if inst:
+                return redirect(_workflow_return_url(inst))
             return redirect(url_for('workflow.instance', instance_id=task['instance_id']))
         return redirect(url_for('index'))
 

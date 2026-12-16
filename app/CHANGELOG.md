@@ -1,3 +1,16 @@
+## v17.9.18.2 转测会签、接测通知与发布七个链路问题（2026-12-16）
+
+- **首次提交无反馈**：`transfer_save()` 原先先落草稿再校验确认人，首次点击写成 `wf_instance_id`，第二次就被“会签进行中”挡住。现在产品负责人、≥2 名确认人、账号有效性全部前移校验，不通过不写库；重复提交改为中性提示，转测表单加确认弹窗和提交锁。
+- **审批成功误报失败**：`workflow_routes.task_action()` 引用未定义 `_STATUS_CN`，事务已提交后抛 `NameError`，页面却 flash“审批失败”。补 `_WF_STATUS_CN` 与 `_workflow_return_url()`；`qt_transfer` 审批完成回跳 `/dept_testing/tasks/<cid>?tab=transfer&rid=<rid>#wf-approval`，失败也回业务记录。
+- **审批对象嵌回转测单**：转测单页新增“待我确认 · 研发影响面会签”卡片，展示版本、软件版本编号、测试周期、被测文件、需求/用例数量、本迭代修改点，在卡内提交同意/驳回，并保留完整审批流入口。
+- **工作台无接测通知**：`my_todos()` 原按 `qt_rounds.status IN ('待研发确认','待测试接收')` 查询，实际状态在 `qt_transfers.confirm_status`。改为 `c.status='active' AND r.status NOT IN ('已完成','已归档')` 后按确认状态分发，测试负责人工作台出现“测试接测”。
+- **批量保存 v 未定义**：`qt_lean_task.html` 的 `v()` 定义在 `forms.map` 回调内部，回调外调用报 `v is not defined`。提取 `fieldValue(form,name)`，`round_id` 直接用模板值；保存全部结果后 3/3、执行率 100%，不再残留未执行。
+- **测试范围信息丢失**：`qt_requirements` 快照新增 `test_scope / qa_test_points / self_test_points / test_plan_snapshot_at`；`version_chain._ensure_requirements()` 从需求工单当前方案复制，`backfill_requirement_plans()` 对存量任务按 `demand_id` 只补空字段。页面改为逐需求方案卡 + 用例明细。
+- **有条件通过与未执行计数**：waiver 区常驻 DOM，选“有条件通过”动态显示；`complete_round()` 强制说明≥10 字。报告页新增“未执行用例”明细（编号、标题、去执行），解决只显示“还有 1 条”却不知道是哪条。
+- **确认发布 500**：`version_release_review()` 外层加 try/except：异常回滚、打印/记录 traceback，并检查版本是否其实已发布；已发布提示“发布后处理未完成”，未发布提示“仍停在待发布评审”，不再直接 500。发布评审表单加 `lockReleaseReviewSubmit()` 二次提交锁。
+- **验证**：干净库 E2E 81/81；本轮专项验证首次错误提交不落库、双确认后进入待测试接收、审批回跳转测单、工作台接测待办、批量 3/3 保存、有条件通过无说明被拒/有说明完成、测试范围方案回读和发布门禁不 500。新增列由启动迁移自动补齐，整组备份可继续恢复。
+- **版本**：`APP_VERSION=17.9.18.2`；新增 `qt_requirements` 快照列，旧库启动自动迁移，不重建库。
+
 ## v17.9.18.1 Windows 备份导入修复与阶段交接边界（2026-12-16）
 
 - **Windows 备份导入修复**：整组 zip 导入时，程序在 `zipfile.ZipFile` 尚未关闭时就删除或移动临时文件，Windows 报 `WinError 32`（另一个程序正在使用此文件）；现改为先关闭句柄再删除/替换，失败时清理临时文件也不影响主流程。不是备份损坏，也不是下载不完整。

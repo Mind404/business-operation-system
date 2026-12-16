@@ -415,7 +415,9 @@ DT_EXTRA = {
                    ('environment', 'TEXT DEFAULT ""'), ('found_version', 'TEXT DEFAULT ""'),
                    ('reproduce_steps', 'TEXT DEFAULT ""'), ('expected_result', 'TEXT DEFAULT ""'),
                    ('actual_result', 'TEXT DEFAULT ""'), ('resolution', 'TEXT DEFAULT ""')],
-    'qt_requirements': [('dev_plan', 'TEXT DEFAULT ""'), ('change_scope', 'TEXT DEFAULT ""')],
+    'qt_requirements': [('dev_plan', 'TEXT DEFAULT ""'), ('change_scope', 'TEXT DEFAULT ""'),
+                         ('test_scope', 'TEXT DEFAULT ""'), ('qa_test_points', 'TEXT DEFAULT ""'),
+                         ('self_test_points', 'TEXT DEFAULT ""'), ('test_plan_snapshot_at', 'TEXT DEFAULT ""')],
     'qt_cases': [('design_method', 'TEXT DEFAULT ""'), ('design_status', 'TEXT DEFAULT "draft"'),
                  ('demand_no', 'TEXT DEFAULT ""'), ('demand_id', 'INTEGER DEFAULT 0'),
                  ('case_kind', 'TEXT DEFAULT "requirement"'), ('product_code', 'TEXT DEFAULT ""'),
@@ -1033,6 +1035,18 @@ def round_stats(rid):
     return d
 
 
+def round_notrun_cases(rid):
+    """当前轮次范围内还没有有效执行结果的用例，用于报告页定位“还差哪条”。"""
+    ids = effective_case_ids(rid)
+    if not ids:
+        return []
+    marks = ','.join('?' * len(ids))
+    return q('SELECT c.id, c.code, c.title FROM %s c WHERE c.deleted_at IS NULL AND c.id IN (%s) '
+             'AND NOT EXISTS (SELECT 1 FROM %s e WHERE e.round_id=? AND e.case_id=c.id '
+             'AND COALESCE(e.result,"") IN ("pass","fail","blocked")) ORDER BY c.id'
+             % (t('qt_cases'), marks, t('qt_executions')), (rid,) + tuple(ids))
+
+
 def campaign_round_rows(cid=None, status=''):
     sql = ('SELECT r.*, c.name AS campaign_name, c.product_code, c.target_version, c.owner, c.created_by AS camp_created_by '
            'FROM %s r JOIN %s c ON c.id=r.campaign_id WHERE 1=1' % (t('qt_rounds'), t('qt_campaigns')))
@@ -1260,6 +1274,60 @@ def link_demand(campaign_id):
         if not product and hit[2]:
             product = hit[2]
             run('UPDATE %s SET product_code=?, updated_at=? WHERE id=?' % t('qt_campaigns'), (product, now(), campaign_id))
+    try:
+        backfill_requirement_plans(campaign_id)
+    except Exception:
+        pass
+    return n
+
+
+def backfill_requirement_plans(campaign_id=None):
+    """把需求工单当前测试方案补到测试需求快照（只补空字段，不覆盖转测时的原值）。
+
+    老版本只复制了需求标题/实现方案，没有带测试范围、测试要点和开发自测点，
+    接测后的测试范围页就会“只看到一个需求行”。这里按 demand_id 回读当前方案，
+    让存量任务也能看到需求工单里已经定过的内容；新转测由 version_chain 直接落快照。
+    """
+    con = _demand_db()
+    if con is None:
+        return 0
+    sql = ('SELECT id, demand_id FROM %s WHERE deleted_at IS NULL '
+           'AND COALESCE(demand_id,0)>0 AND ('
+           'COALESCE(test_scope,"")="" OR COALESCE(qa_test_points,"")="" '
+           'OR COALESCE(self_test_points,"")="" OR COALESCE(dev_plan,"")="" '
+           'OR COALESCE(change_scope,"")="")' % t('qt_requirements'))
+    args = ()
+    if campaign_id:
+        sql += ' AND campaign_id=?'
+        args = (int(campaign_id),)
+    rows = q(sql + ' ORDER BY id', args)
+    n = 0
+    for req in rows:
+        try:
+            scheme = con.execute(
+                'SELECT dev_plan, change_scope, test_scope, qa_test_points, self_test_points '
+                'FROM demand_order_schemes WHERE order_id=? AND COALESCE(is_current,1)=1 '
+                'ORDER BY id DESC LIMIT 1', (int(req['demand_id']),)).fetchone()
+        except Exception:
+            scheme = None
+        if not scheme:
+            continue
+        scheme = dict(scheme)
+        run('UPDATE %s SET dev_plan=CASE WHEN COALESCE(dev_plan,"")="" THEN ? ELSE dev_plan END, '
+            'change_scope=CASE WHEN COALESCE(change_scope,"")="" THEN ? ELSE change_scope END, '
+            'test_scope=CASE WHEN COALESCE(test_scope,"")="" THEN ? ELSE test_scope END, '
+            'qa_test_points=CASE WHEN COALESCE(qa_test_points,"")="" THEN ? ELSE qa_test_points END, '
+            'self_test_points=CASE WHEN COALESCE(self_test_points,"")="" THEN ? ELSE self_test_points END, '
+            'test_plan_snapshot_at=CASE WHEN COALESCE(test_plan_snapshot_at,"")="" THEN ? ELSE test_plan_snapshot_at END, '
+            'updated_at=? WHERE id=?'
+            % t('qt_requirements'),
+            (scheme.get('dev_plan') or '', scheme.get('change_scope') or '', scheme.get('test_scope') or '',
+             scheme.get('qa_test_points') or '', scheme.get('self_test_points') or '', now(), now(), int(req['id'])))
+        n += 1
+    try:
+        con.close()
+    except Exception:
+        pass
     return n
 
 
@@ -1529,6 +1597,9 @@ def complete_round(rid, conclusion='', waiver=''):
             '不通过' if stats['fail'] else '部分阻塞')
     waiver = (waiver or '').strip()
     open_defects = open_defect_count(r.get('campaign_id'), rid)
+    if conclusion == '有条件通过' and len(waiver) < 10:
+        return False, ('判「有条件通过」必须在遗留风险说明里写明至少 10 个字：'
+                       '影响范围、临时规避办法、后续修复计划与责任人')
     if (stats['fail'] or open_defects) and conclusion == '通过':
         return False, ('本轮还有不通过用例或未关闭缺陷，不能判「通过」；'
                        '请判「有条件通过」并填写遗留风险说明，或判「不通过」退回修复')

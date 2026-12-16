@@ -71,7 +71,13 @@ def demands_of_version(version_no, product_code='', include_closed=False):
            '(SELECT s.dev_plan FROM demand_order_schemes s WHERE s.order_id=demand_order_orders.id '
            ' AND s.is_current=1 ORDER BY s.id DESC LIMIT 1) AS dev_plan, '
            '(SELECT s.change_scope FROM demand_order_schemes s WHERE s.order_id=demand_order_orders.id '
-           ' AND s.is_current=1 ORDER BY s.id DESC LIMIT 1) AS change_scope '
+           ' AND s.is_current=1 ORDER BY s.id DESC LIMIT 1) AS change_scope, '
+           '(SELECT s.test_scope FROM demand_order_schemes s WHERE s.order_id=demand_order_orders.id '
+           ' AND s.is_current=1 ORDER BY s.id DESC LIMIT 1) AS test_scope, '
+           '(SELECT s.qa_test_points FROM demand_order_schemes s WHERE s.order_id=demand_order_orders.id '
+           ' AND s.is_current=1 ORDER BY s.id DESC LIMIT 1) AS qa_test_points, '
+           '(SELECT s.self_test_points FROM demand_order_schemes s WHERE s.order_id=demand_order_orders.id '
+           ' AND s.is_current=1 ORDER BY s.id DESC LIMIT 1) AS self_test_points '
            'FROM demand_order_orders WHERE version_no=?')
     params = [version_no.strip()]
     if (product_code or '').strip():
@@ -623,6 +629,7 @@ def _ensure_round(cid, version_no, operator, start_date='', end_date='', pure_re
 
 def _ensure_requirements(cid, demands, operator):
     Q = _qt()
+    Q.ensure()
     ids = []
     for d in demands:
         demand_no = (d.get('no') or '').strip()
@@ -644,27 +651,36 @@ def _ensure_requirements(cid, demands, operator):
             'acceptance': d.get('acceptance') or '',
             'dev_plan': d.get('dev_plan') or '',
             'change_scope': d.get('change_scope') or '',
+            'test_scope': d.get('test_scope') or '',
+            'qa_test_points': d.get('qa_test_points') or '',
+            'self_test_points': d.get('self_test_points') or '',
+            'test_plan_snapshot_at': _now(),
             'demand_id': int(d.get('id') or 0),
         }
         if row:
             rid = row['id']
             Q.run('UPDATE %s SET title=?, description=?, priority=?, req_type=?, source=?, system_type=?, '
-                  'module=?, developer=?, acceptance=?, dev_plan=?, change_scope=?, demand_id=?, updated_at=? WHERE id=?'
+                  'module=?, developer=?, acceptance=?, dev_plan=?, change_scope=?, test_scope=?, '
+                  'qa_test_points=?, self_test_points=?, test_plan_snapshot_at=?, demand_id=?, updated_at=? WHERE id=?'
                   % Q.t('qt_requirements'),
                   (values['title'], values['description'], values['priority'], values['req_type'],
                    values['source'], values['system_type'], values['module'], values['developer'],
                    values['acceptance'], values['dev_plan'], values['change_scope'],
-                   values['demand_id'], _now(), rid))
+                   values['test_scope'], values['qa_test_points'], values['self_test_points'],
+                   values['test_plan_snapshot_at'], values['demand_id'], _now(), rid))
         else:
             code = demand_no
             rid = Q.run('INSERT INTO %s(campaign_id, code, title, description, priority, req_type, source, '
-                        'system_type, module, developer, tester, acceptance, dev_plan, change_scope, demand_no, '
+                        'system_type, module, developer, tester, acceptance, dev_plan, change_scope, '
+                        'test_scope, qa_test_points, self_test_points, test_plan_snapshot_at, demand_no, '
                         'demand_id, created_at, updated_at) '
-                        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % Q.t('qt_requirements'),
+                        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % Q.t('qt_requirements'),
                         (cid, code, values['title'], values['description'], values['priority'],
                          values['req_type'], values['source'], values['system_type'], values['module'],
                          values['developer'], '', values['acceptance'], values['dev_plan'],
-                         values['change_scope'], demand_no, values['demand_id'], _now(), _now()))
+                         values['change_scope'], values['test_scope'], values['qa_test_points'],
+                         values['self_test_points'], values['test_plan_snapshot_at'], demand_no,
+                         values['demand_id'], _now(), _now()))
         ids.append(int(rid))
     return ids
 

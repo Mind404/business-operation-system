@@ -2306,93 +2306,118 @@ def version_release_review(no):
         flash('发布评审必须写评审意见', 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     db = get_db()
-    if result == 'pass':
-        blockers, demands, batches = _release_blockers(v)
-        if blockers:
-            flash('发布门禁未通过：%s' % '；'.join(blockers), 'error')
-            return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
-        _ignored, defects = _release_closure(v)
-        # 发布不等于验收，也不等于需求关闭：这里不再接受“勾选即关闭”。
-        # 需求是否验收通过取需求工单的真实状态；缺陷是否关闭取部门测试的真实状态。
-        checked_demands = {int(d['id']) for d in demands if _demand_accept_state(d)[0]}
-        checked_defects = {int(d['id']) for d in defects if (d.get('status') or '') == '已关闭'}
-        open_demands = [d for d in demands if int(d['id']) not in checked_demands]
-        open_defects = [d for d in defects if int(d['id']) not in checked_defects]
-        release_type = '完整发布' if (not open_demands and not open_defects) else '有条件发布'
-        rel = _release_of(no, v['product_code'] or '') or {}
-        base_content = _form('release_content') or (rel.get('content') or '')
-        release_content = _compose_release_content(base_content, v, checked_demands, checked_defects,
-                                                   demands, defects)
-        confirm_json = json.dumps({
-            'demand_total': len(demands), 'demand_closed': len(demands) - len(open_demands),
-            'defect_total': len(defects), 'defect_closed': len(defects) - len(open_defects),
-            'satisfied_demand_ids': [d['id'] for d in checked_demands],
-            'open_demand_ids': [d['id'] for d in open_demands],
-            'open_defect_ids': [d['id'] for d in open_defects],
-        }, ensure_ascii=False)
-        db.execute('UPDATE %s SET status=?, status_override="", release_review_status=?, release_review_by=?, '
-                   'release_review_at=?, release_review_note=?, release_type=?, release_confirm_json=?, '
-                   'released_at=?, updated_at=? WHERE id=?'
-                   % _t(L_VERSIONS),
-                   ('已发布', '已通过', _my_name(), _now(), note, release_type, confirm_json,
-                    _now(), _now(), v['id']))
-        if rel:
-            db.execute('UPDATE %s SET status=?, content=?, rollback_plan=?, updated_at=? '
-                       'WHERE version_no=? AND COALESCE(product_code,"")=?'
-                       % _t(L_RELEASES), ('已发布', release_content, v.get('rollback_plan') or '',
-                                          _now(), no, v['product_code'] or ''))
-        else:
-            # 发布说明改为评审通过后由系统生成，评审前不再要求预填内容；
-            # 因此评审通过时必须自己补一条发布记录，不能只 UPDATE 一条不存在的行。
-            db.execute('INSERT INTO %s (version_no, product_code, content, status, rollback_plan, '
-                       'created_at, updated_at, finalized_by) VALUES (?,?,?,?,?,?,?,?)'
-                       % _t(L_RELEASES), (no, v['product_code'] or '', release_content, '已发布',
-                                          v.get('rollback_plan') or '', _now(), _now(), _my_name()))
-        # 先提交版本状态，资料包生成会另开连接读库，未提交会被判“还没发布”。
-        db.commit()
-        # 发布评审通过即自动关闭本版已验收需求；有条件发布只关已满足的，
-        # 未验收需求保留，后续验收通过会再次触发自动关闭。
-        auto_closed = _auto_close_released_demands(no, v['product_code'] or '', checked_demands, _my_name())
-        try:
-            from plugins.file_center.bundle import ensure_bundle
-            ensure_bundle(v['product_code'] or '', no, 'final', _my_name())
-        except Exception as e:
-            flash('版本已发布，但终稿资料包生成失败：%s；可到资料中心重新生成' % e, 'warning')
-        # 产品负责人勾选“缺陷已关闭”的，落库为已关闭；未勾选的保持原状态。
-        if defects:
+    try:
+        if result == 'pass':
+            blockers, demands, batches = _release_blockers(v)
+            if blockers:
+                flash('发布门禁未通过：%s' % '；'.join(blockers), 'error')
+                return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+            _ignored, defects = _release_closure(v)
+            # 发布不等于验收，也不等于需求关闭：这里不再接受“勾选即关闭”。
+            # 需求是否验收通过取需求工单的真实状态；缺陷是否关闭取部门测试的真实状态。
+            checked_demands = {int(d['id']) for d in demands if _demand_accept_state(d)[0]}
+            checked_defects = {int(d['id']) for d in defects if (d.get('status') or '') == '已关闭'}
+            open_demands = [d for d in demands if int(d['id']) not in checked_demands]
+            open_defects = [d for d in defects if int(d['id']) not in checked_defects]
+            release_type = '完整发布' if (not open_demands and not open_defects) else '有条件发布'
+            rel = _release_of(no, v['product_code'] or '') or {}
+            base_content = _form('release_content') or (rel.get('content') or '')
+            release_content = _compose_release_content(base_content, v, checked_demands, checked_defects,
+                                                       demands, defects)
+            confirm_json = json.dumps({
+                'demand_total': len(demands), 'demand_closed': len(demands) - len(open_demands),
+                'defect_total': len(defects), 'defect_closed': len(defects) - len(open_defects),
+                'satisfied_demand_ids': [d['id'] for d in checked_demands],
+                'open_demand_ids': [d['id'] for d in open_demands],
+                'open_defect_ids': [d['id'] for d in open_defects],
+            }, ensure_ascii=False)
+            db.execute('UPDATE %s SET status=?, status_override="", release_review_status=?, release_review_by=?, '
+                       'release_review_at=?, release_review_note=?, release_type=?, release_confirm_json=?, '
+                       'released_at=?, updated_at=? WHERE id=?'
+                       % _t(L_VERSIONS),
+                       ('已发布', '已通过', _my_name(), _now(), note, release_type, confirm_json,
+                        _now(), _now(), v['id']))
+            if rel:
+                db.execute('UPDATE %s SET status=?, content=?, rollback_plan=?, updated_at=? '
+                           'WHERE version_no=? AND COALESCE(product_code,"")=?'
+                           % _t(L_RELEASES), ('已发布', release_content, v.get('rollback_plan') or '',
+                                              _now(), no, v['product_code'] or ''))
+            else:
+                # 发布说明改为评审通过后由系统生成，评审前不再要求预填内容；
+                # 因此评审通过时必须自己补一条发布记录，不能只 UPDATE 一条不存在的行。
+                db.execute('INSERT INTO %s (version_no, product_code, content, status, rollback_plan, '
+                           'created_at, updated_at, finalized_by) VALUES (?,?,?,?,?,?,?,?)'
+                           % _t(L_RELEASES), (no, v['product_code'] or '', release_content, '已发布',
+                                              v.get('rollback_plan') or '', _now(), _now(), _my_name()))
+            # 先提交版本状态，资料包生成会另开连接读库，未提交会被判“还没发布”。
+            db.commit()
+            # 发布评审通过即自动关闭本版已验收需求；有条件发布只关已满足的，
+            # 未验收需求保留，后续验收通过会再次触发自动关闭。
+            auto_closed = _auto_close_released_demands(no, v['product_code'] or '', checked_demands, _my_name())
             try:
-                qcon = get_plugin_db('dept_testing')
-                for d in defects:
-                    if int(d['id']) in checked_defects and (d.get('status') or '') != '已关闭':
-                        qcon.execute('UPDATE qt_defects SET status=?, verified_by=?, verified_by_name=?, verified_at=?, updated_at=? '
-                                     'WHERE id=?', ('已关闭', _me(), _my_name(), _now(), _now(), int(d['id'])))
-                qcon.commit()
-            except Exception:
-                pass
-            finally:
+                from plugins.file_center.bundle import ensure_bundle
+                ensure_bundle(v['product_code'] or '', no, 'final', _my_name())
+            except Exception as e:
+                flash('版本已发布，但终稿资料包生成失败：%s；可到资料中心重新生成' % e, 'warning')
+            # 产品负责人勾选“缺陷已关闭”的，落库为已关闭；未勾选的保持原状态。
+            if defects:
                 try:
-                    qcon.close()
+                    qcon = get_plugin_db('dept_testing')
+                    for d in defects:
+                        if int(d['id']) in checked_defects and (d.get('status') or '') != '已关闭':
+                            qcon.execute('UPDATE qt_defects SET status=?, verified_by=?, verified_by_name=?, verified_at=?, updated_at=? '
+                                         'WHERE id=?', ('已关闭', _me(), _my_name(), _now(), _now(), int(d['id'])))
+                    qcon.commit()
                 except Exception:
                     pass
-        _log('version', no, '发布评审通过',
-             '%s；需求验收 %d/%d，缺陷关闭 %d/%d；自动关闭 %d 条已满足需求；评审人 %s'
-             % (release_type, len(checked_demands), len(demands),
-                len(checked_defects), len(defects), len(auto_closed), _my_name()))
-        flash('版本已发布：%s；需求验收 %d/%d，缺陷关闭 %d/%d；已自动关闭 %d 条已满足需求。'
-              '%s'
-              % (release_type, len(checked_demands), len(demands),
-                 len(checked_defects), len(defects), len(auto_closed),
-                 ('未验收需求保留在需求工单，完成验收后自动关闭。' if open_demands else '')), 'success')
-    else:
-        db.execute('UPDATE %s SET status=?, release_review_status=?, release_review_by=?, '
-                   'release_review_at=?, release_review_note=?, release_type="", release_confirm_json="", '
-                   'updated_at=? WHERE id=?'
-                   % _t(L_VERSIONS), ('测试中', '已驳回', _my_name(), _now(), note, _now(), v['id']))
-        db.execute('UPDATE %s SET status=?, updated_at=? WHERE version_no=? AND COALESCE(product_code,"")=?'
-                   % _t(L_RELEASES), ('草稿', _now(), no, v['product_code'] or ''))
-        _log('version', no, '发布评审驳回', '评审人 %s：%s' % (_my_name(), note))
-        flash('发布评审已驳回，版本回到「测试中」', 'success')
-    db.commit()
+                finally:
+                    try:
+                        qcon.close()
+                    except Exception:
+                        pass
+            _log('version', no, '发布评审通过',
+                 '%s；需求验收 %d/%d，缺陷关闭 %d/%d；自动关闭 %d 条已满足需求；评审人 %s'
+                 % (release_type, len(checked_demands), len(demands),
+                    len(checked_defects), len(defects), len(auto_closed), _my_name()))
+            flash('版本已发布：%s；需求验收 %d/%d，缺陷关闭 %d/%d；已自动关闭 %d 条已满足需求。'
+                  '%s'
+                  % (release_type, len(checked_demands), len(demands),
+                     len(checked_defects), len(defects), len(auto_closed),
+                     ('未验收需求保留在需求工单，完成验收后自动关闭。' if open_demands else '')), 'success')
+        else:
+            db.execute('UPDATE %s SET status=?, release_review_status=?, release_review_by=?, '
+                       'release_review_at=?, release_review_note=?, release_type="", release_confirm_json="", '
+                       'updated_at=? WHERE id=?'
+                       % _t(L_VERSIONS), ('测试中', '已驳回', _my_name(), _now(), note, _now(), v['id']))
+            db.execute('UPDATE %s SET status=?, updated_at=? WHERE version_no=? AND COALESCE(product_code,"")=?'
+                       % _t(L_RELEASES), ('草稿', _now(), no, v['product_code'] or ''))
+            _log('version', no, '发布评审驳回', '评审人 %s：%s' % (_my_name(), note))
+            flash('发布评审已驳回，版本回到「测试中」', 'success')
+        db.commit()
+    except Exception as exc:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        import traceback
+        traceback.print_exc()
+        try:
+            from flask import current_app
+            current_app.logger.exception('版本发布评审失败：%s %s', no, v.get('product_code') or '')
+        except Exception:
+            pass
+        # 提交可能已经成功，后续资料包/日志/自动关闭失败不能谎报“没有发布”。
+        try:
+            after = db.execute('SELECT status, release_review_status FROM %s WHERE id=?' % _t(L_VERSIONS),
+                               (v['id'],)).fetchone()
+            published = bool(after and (after['status'] or '') == '已发布')
+        except Exception:
+            published = False
+        if published:
+            flash('版本已发布，但发布后处理未全部完成：%s；请到资料中心检查终稿资料包，或重新生成' % exc, 'warning')
+        else:
+            flash('发布失败：%s；版本仍停在「待发布评审」，数据未写入，可修正后重试' % exc, 'error')
+        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
 
 

@@ -360,7 +360,7 @@ document.addEventListener('DOMContentLoaded',function(){
       <b>发布只看真实状态，不在这里替需求验收/关闭</b>
       <span style="margin-left:8px">需求是否验收通过取需求工单状态，缺陷是否关闭取部门测试状态。未验收的需求保留在需求工单，版本按「有条件发布」；已验收需求在评审通过时自动关闭，不再由提出人二次确认，版本页也不提供“勾选即关闭”。</span>
     </div>
-    <form method="post" action="{{ url_for('version_plan.version_release_review', no=v['version_no'], product=v['product_code']) }}">
+    <form method="post" action="{{ url_for('version_plan.version_release_review', no=v['version_no'], product=v['product_code']) }}" onsubmit="return lockReleaseReviewSubmit(this, event)">
       <div class="vp-card-hd" style="margin:6px 0 4px"><h3 style="margin:0;font-size:14px">版本关联需求 · {{ release_demands|length }} 条</h3></div>
       <div class="vp-table-wrap">
         <table class="vp-table">
@@ -424,6 +424,17 @@ function lockReleaseSubmit(form){
   form.dataset.submitting='1';
   var btn=document.getElementById('releaseSubmitBtn');
   if(btn){btn.disabled=true;btn.textContent='正在提交，锁定第一步…';}
+  return true;
+}
+function lockReleaseReviewSubmit(form, event){
+  if(form.dataset.submitting==='1') return false;
+  var submitter = event && event.submitter;
+  var action = submitter && submitter.value === 'reject' ? '驳回' : '确认发布';
+  if(!confirm(action + '后版本评审即生效；确认发布后版本进入已发布状态。确定提交？')) return false;
+  form.dataset.submitting='1';
+  var btns = form.querySelectorAll('button[type="submit"]');
+  for(var i=0;i<btns.length;i++){btns[i].style.pointerEvents='none';}
+  if(submitter){submitter.textContent='正在提交…';}
   return true;
 }
 document.addEventListener('DOMContentLoaded',function(){

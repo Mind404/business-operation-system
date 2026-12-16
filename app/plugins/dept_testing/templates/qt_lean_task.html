@@ -60,6 +60,16 @@
 .qt-att-list { display:flex; flex-direction:column; gap:4px; margin-bottom:5px; }
 .qt-att-list .qt-tag { max-width:150px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .qt-upload-mini { font-size:11px; width:150px; }
+.qt-plan-card { margin-top:12px; border:1px solid #dbe4ef; border-radius:12px; background:#fff; overflow:hidden; }
+.qt-plan-hd { display:flex; justify-content:space-between; gap:12px; align-items:flex-start; padding:11px 14px; background:#f8fbff; border-bottom:1px solid #e5edf7; }
+.qt-plan-hd > div:first-child { line-height:1.7; }
+.qt-plan-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1px; background:#e8eff7; }
+.qt-plan-grid > div { background:#fff; padding:10px 14px; min-height:64px; }
+.qt-plan-label { display:block; font-size:11.5px; font-weight:700; color:#66758a; margin-bottom:4px; letter-spacing:.3px; }
+.qt-plan-text { font-size:12.5px; line-height:1.7; color:#223247; white-space:pre-wrap; overflow-wrap:anywhere; }
+.qt-plan-cases td { vertical-align:top; }
+.qt-case-line { margin-top:5px; font-size:12px; line-height:1.65; color:#44556b; white-space:pre-wrap; }
+.qt-case-line span { display:inline-block; min-width:34px; margin-right:6px; color:#7a8aa0; font-weight:700; }
 .qt-scope-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:12px 0; align-items:start; }
 .qt-scope-grid form { border:1px solid #e3eaf3; border-radius:10px; padding:10px 12px; background:#fbfdff; }
 .qt-scope-grid form button { margin-top:8px; }
@@ -385,6 +395,38 @@
       {% endif %}
     </div>
 
+    {% if my_wf_task %}
+    <div class="qt-card" id="wf-approval" style="margin:12px 0;border-color:#f4c76b;background:#fffdf5">
+      <div class="qt-card-hd">
+        <h3>待我确认 · {{ my_wf_task.name or '研发影响面会签' }}</h3>
+        <span class="qt-sub">你正在审批的就是下面这张转测单；确认后直接回到本页，不用跳到独立审批页</span>
+      </div>
+      <div class="qt-note" style="border-color:#f4d58f;background:#fffaf0;margin-bottom:10px">
+        <b>审批对象</b><span>{{ camp.name }} · 版本 {{ version or '—' }} · 软件版本编号 {{ transfer.software_version_code or '未填' }}</span>
+      </div>
+      <div class="qt-table-wrap">
+        <table class="qt-table">
+          <tbody>
+            <tr><td class="qt-strong" style="width:150px">测试任务</td><td>{{ camp.name }}（{{ camp.product_code or '未指定产品' }}）</td></tr>
+            <tr><td class="qt-strong">版本 / 测试周期</td><td>{{ version or '—' }} · {{ round.start_date or '未填开始' }} ~ {{ round.end_date or '未填结束' }}</td></tr>
+            <tr><td class="qt-strong">被测文件</td><td>{% if bundle_primary %}{{ bundle_primary.file_name }}（{{ bundle_files|length }} 个文件）{% elif bundle and bundle.external_link %}<a href="{{ bundle.external_link }}" target="_blank">{{ bundle.external_link }}</a>{% else %}未上传{% endif %}</td></tr>
+            <tr><td class="qt-strong">范围</td><td>需求 {{ reqs|length }} 条 · 用例 {{ stats.case_total }} 条 · 研发会签人 {{ transfer_wf.approvers|length }} 人</td></tr>
+            <tr><td class="qt-strong">本迭代修改点</td><td>{{ round.description or '未填写' }}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <form method="post" action="{{ url_for('workflow.task_action', task_id=my_wf_task.id) }}" style="margin-top:10px" onsubmit="return lockWfApproval(this, event)">
+        <div class="qt-field"><label>审批意见 <span class="qt-muted">驳回时必填；同意时可选</span></label>
+          <textarea class="qt-input" name="comment" rows="2" placeholder="同意：影响面已确认；驳回：说明需要补充或修改的内容"></textarea></div>
+        <div class="qt-inline">
+          <button class="qt-btn qt-btn-primary" type="submit" name="decision" value="approve">同意并提交</button>
+          <button class="qt-btn" type="submit" name="decision" value="reject" style="border-color:#f0b4b4;color:#b42318">驳回，退回修改</button>
+          <a class="qt-btn qt-btn-sm" href="{{ url_for('workflow.instance', instance_id=transfer_wf.instance_id) }}" target="_blank">查看完整审批流</a>
+        </div>
+      </form>
+    </div>
+    {% endif %}
+
     {% if not can_edit_transfer and not can_dev and not can_accept and not round_done %}
     <div class="qt-reason">
       {% if confirm_status == '已接收' %}
@@ -405,7 +447,7 @@
       <b>本迭代修改点</b><span style="margin-left:8px">{{ round.description or '未填写；请在「编辑当前迭代」补充本次改什么' }}{% if fix_defects %}；修复/回归缺陷 {{ fix_defects|length }} 条：{% for d in fix_defects %}{{ '' if loop.first else '、' }}BUG-{{ '%04d'|format(d.id) }}{% endfor %}{% endif %}</span>
     </div>
     {% endif %}
-    <form method="post" action="{{ url_for('dept_testing.transfer_save', cid=camp.id) }}">
+    <form method="post" action="{{ url_for('dept_testing.transfer_save', cid=camp.id) }}" id="transferForm" onsubmit="return lockTransferSubmit(this)">
       <input type="hidden" name="round_id" value="{{ round.id }}">
       {% include '_qt_transfer_fields.html' %}
 
@@ -507,7 +549,7 @@
           })();
           </script>
           <div class="qt-actions" style="margin-top:10px">
-            <button class="qt-btn qt-btn-primary" type="submit" name="start_approval" value="1">提交研发会签</button>
+            <button class="qt-btn qt-btn-primary" type="submit" name="start_approval" value="1" id="startApprovalBtn">提交研发会签</button>
             <span class="qt-small qt-muted">提交前请先保存好版本号、被测文件和范围；提交后转测单锁定。</span>
           </div>
           {% else %}
@@ -575,29 +617,57 @@
   <div class="qt-card">
     <div class="qt-card-hd"><h3>测试范围</h3><span class="qt-sub">自动带出 + 人工确认；需求只引用需求工单，不在部门测试里二次管理</span></div>
     <div class="qt-note">
-      <b>版本范围</b><span>版本 {{ version or '—' }}；需求 {{ reqs|length }} 条；测试点 {{ stats.points }} 个；用例 {{ stats.case_total }} 条；未挂需求的公共用例 {{ base_cases|length }} 条。</span>
+      <b>范围口径</b><span>版本 {{ version or '—' }}；需求 {{ reqs|length }} 条；用例 {{ stats.case_total }} 条（其中未挂需求的公共用例 {{ base_cases|length }} 条）。下方按需求逐条展示需求工单已经定过的测试方案和转测带入的用例，部门测试不再二次维护。</span>
+      {% if transfer_scope.version_scope %}
+      <div class="qt-small qt-muted" style="margin-top:5px">转测冻结依据：版本构成 {{ transfer_scope.version_scope.hash[:8] }}{% if transfer_scope.version_scope.confirmed_at %} · {{ transfer_scope.version_scope.confirmed_at[:16] }}{% endif %}；需求方案为转测时快照。</div>
+      {% endif %}
     </div>
-    <div class="qt-table-wrap" style="margin-top:12px">
-      <table class="qt-table">
-        <thead><tr><th style="width:150px">需求单号</th><th style="width:17%">需求标题</th><th style="width:36%">实现方案 / 变更范围</th><th>验收标准</th><th style="width:60px">用例</th></tr></thead>
-        <tbody>
-        {% for item in reqs %}
-          <tr>
-            <td class="qt-strong" style="white-space:nowrap">{{ item.req.demand_no or item.req.code }}</td>
-            <td>{{ item.req.title }}
-              {% set src = scope_sources.get(item.req.id) %}
-              {% if src %}<span class="qt-tag {{ 't-blue' if src=='new_feature' else ('t-gray' if src=='baseline' else ('t-red' if src=='defect' else 't-green')) }}" style="margin-left:5px">{{ {'new_feature':'新增需求','baseline':'基线','defect':'回归缺陷','manual':'继承/人工'}.get(src, src) }}</span>{% endif %}
-              <div class="qt-small qt-muted">{{ item.req.module or '—' }}</div></td>
-            <td class="qt-small">{{ item.req.dev_plan or '—' }}{% if item.req.change_scope %}<br>{{ item.req.change_scope }}{% endif %}</td>
-            <td class="qt-small">{{ item.req.acceptance or '—' }}</td>
-            <td class="num">{{ item.cases|length }}</td>
-          </tr>
-        {% else %}
-          <tr><td colspan="5"><div class="qt-empty">当前迭代范围为空。先转测带入需求，或到需求工单锁定测试方案。</div></td></tr>
-        {% endfor %}
-        </tbody>
-      </table>
+
+    {% for item in reqs %}
+    <div class="qt-plan-card">
+      <div class="qt-plan-hd">
+        <div>
+          <b class="qt-strong">{{ item.req.demand_no or item.req.code }}</b>
+          <span style="margin-left:8px">{{ item.req.title }}</span>
+          {% set src = scope_sources.get(item.req.id) %}
+          {% if src %}<span class="qt-tag {{ 't-blue' if src=='new_feature' else ('t-gray' if src=='baseline' else ('t-red' if src=='defect' else 't-green')) }}" style="margin-left:6px">{{ {'new_feature':'新增需求','baseline':'基线','defect':'回归缺陷','manual':'继承/人工'}.get(src, src) }}</span>{% endif %}
+        </div>
+        <div class="qt-small qt-muted">{{ item.req.module or '未分模块' }} · 已带入 {{ item.cases|length }} 条用例{% if item.req.test_plan_snapshot_at %} · 方案快照 {{ item.req.test_plan_snapshot_at[:16] }}{% endif %}</div>
+      </div>
+      <div class="qt-plan-grid">
+        <div><label class="qt-plan-label">测试范围</label><div class="qt-plan-text">{{ item.req.test_scope or '需求工单未填写测试范围' }}</div></div>
+        <div><label class="qt-plan-label">测试要点</label><div class="qt-plan-text">{{ item.req.qa_test_points or '需求工单未填写测试要点' }}</div></div>
+        <div><label class="qt-plan-label">实现方案</label><div class="qt-plan-text">{{ item.req.dev_plan or '需求工单未填写实现方案' }}</div></div>
+        <div><label class="qt-plan-label">开发自测点</label><div class="qt-plan-text">{{ item.req.self_test_points or '需求工单未填写开发自测点' }}</div></div>
+        <div><label class="qt-plan-label">变更范围</label><div class="qt-plan-text">{{ item.req.change_scope or '—' }}</div></div>
+        <div><label class="qt-plan-label">验收标准</label><div class="qt-plan-text">{{ item.req.acceptance or '—' }}</div></div>
+      </div>
+      <div class="qt-table-wrap" style="margin-top:10px">
+        <table class="qt-table qt-plan-cases">
+          <thead><tr><th style="width:82px">用例编号</th><th>用例标题 / 步骤 / 预期</th><th style="width:58px">优先级</th><th style="width:70px">类型</th><th style="width:74px">环境</th><th style="width:110px">设计方法</th></tr></thead>
+          <tbody>
+          {% for c in item.cases %}
+            <tr>
+              <td class="qt-mono">{{ c.code }}</td>
+              <td><b>{{ c.title }}</b>
+                {% if c.steps %}<div class="qt-case-line"><span>步骤</span>{{ c.steps }}</div>{% endif %}
+                {% if c.expected %}<div class="qt-case-line"><span>预期</span>{{ c.expected }}</div>{% endif %}
+              </td>
+              <td>{{ c.priority or '—' }}</td>
+              <td>{{ c.case_type or '—' }}</td>
+              <td>{{ c.test_env or '—' }}</td>
+              <td class="qt-small">{{ c.design_method or '—' }}</td>
+            </tr>
+          {% else %}
+            <tr><td colspan="6"><div class="qt-empty">这条需求在转测时没有带入用例；请在下方新增需求用例，或让需求工单补齐测试方案后重新转测。</div></td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
     </div>
+    {% else %}
+    <div class="qt-empty" style="margin-top:12px">当前迭代范围为空。先转测带入需求，或到需求工单锁定测试方案。</div>
+    {% endfor %}
 
     <div class="qt-scope-grid">
       <form method="post" action="{{ url_for('dept_testing.scope_add_cases', cid=camp.id) }}" class="qt-field">
@@ -916,21 +986,37 @@
     {% endif %}
     {% if round and (round.status or '').strip() not in ('已完成','已归档','完成') %}
       {% if stats.notrun %}
-      <div class="qt-reason">还有 {{ stats.notrun }} 条用例未执行；完成本轮前需全部执行。可先补执行，或在下方「遗留风险说明」中写明阻塞原因。</div>
+      <div class="qt-reason">
+        <b>还有 {{ stats.notrun }} 条用例没有有效执行结果</b>
+        <span>完成本轮前需要逐条执行；先到「3 用例执行」补执行并点「保存本轮全部结果」。下方列出具体是哪几条，避免只看到数字。</span>
+      </div>
+      {% if notrun_cases %}
+      <div class="qt-table-wrap" style="margin-bottom:12px">
+        <table class="qt-table">
+          <thead><tr><th style="width:120px">未执行用例</th><th>标题</th><th style="width:130px">操作</th></tr></thead>
+          <tbody>
+          {% for c in notrun_cases %}
+            <tr><td class="qt-mono">{{ c.code or ('#' ~ c.id) }}</td><td>{{ c.title or '—' }}</td>
+              <td><a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='exec', rid=round.id) }}">去执行 →</a></td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
       {% endif %}
       {% if is_test_owner %}
-      <form method="post" action="{{ url_for('dept_testing.task_complete', cid=camp.id) }}" onsubmit="return confirm('完成后本轮冻结，未执行用例不能再补。确定？')">
+      <form method="post" action="{{ url_for('dept_testing.task_complete', cid=camp.id) }}" onsubmit="return checkRoundComplete(this)">
         <input type="hidden" name="round_id" value="{{ round.id }}">
-        {% if stats.fail or open_defects %}
-        <div class="qt-reason" style="margin-bottom:8px">
-          本轮还有 {% if stats.fail %}<b>{{ stats.fail }} 条用例不通过</b>{% endif %}{% if stats.fail and open_defects %}、{% endif %}{% if open_defects %}<b>{{ open_defects }} 条缺陷未关闭</b>{% endif %}。
-          可以带缺陷通过，但必须写明遗留风险说明；否则请改判「不通过」。
+        <div id="waiverWrap" data-force="{{ 1 if stats.fail or open_defects else 0 }}" style="margin-bottom:8px;{% if not stats.fail and not open_defects %}display:none{% endif %}">
+          <div class="qt-reason" style="margin-bottom:8px">
+            <b>遗留风险说明</b>
+            <span id="waiverHint">{% if stats.fail or open_defects %}本轮还有{% if stats.fail %} {{ stats.fail }} 条用例不通过{% endif %}{% if stats.fail and open_defects %}、{% endif %}{% if open_defects %} {{ open_defects }} 条缺陷未关闭{% endif %}；判「有条件通过」必须写明风险与后续计划。{% else %}你选择了「有条件通过」，必须写明遗留风险、影响范围、临时规避办法和后续责任人。{% endif %}</span>
+          </div>
+          <textarea class="qt-input" id="waiverNote" name="waiver" rows="3" style="width:100%"
+            placeholder="至少 10 个字：影响范围、临时规避办法、后续修复计划与责任人">{{ round.waiver_note or '' }}</textarea>
         </div>
-        <textarea class="qt-input" name="waiver" rows="3" style="width:100%;margin-bottom:8px"
-          placeholder="遗留风险说明（至少 10 个字）：影响范围、临时规避办法、后续修复计划与责任人">{{ round.waiver_note or '' }}</textarea>
-        {% endif %}
         <div class="qt-inline">
-          <select class="qt-input" name="conclusion" style="width:160px">
+          <select class="qt-input" name="conclusion" id="conclusionSelect" style="width:160px">
             <option value="">自动判定</option><option value="通过">通过</option><option value="有条件通过">有条件通过</option><option value="不通过">不通过</option>
           </select>
           <button class="qt-btn qt-btn-primary" type="submit" {% if stats.notrun %}disabled title="还有 {{ stats.notrun }} 条用例未执行"{% endif %}>完成本轮测试</button>
@@ -945,20 +1031,74 @@
 </div>
 
 <script>
+function lockTransferSubmit(form){
+  if (form.dataset.submitting === '1') return false;
+  if (!confirm('提交研发会签后转测单将锁定，等待所选确认人全部同意。确认提交？')) return false;
+  form.dataset.submitting = '1';
+  var btn = document.getElementById('startApprovalBtn');
+  if (btn) { btn.textContent = '提交中…'; btn.style.pointerEvents = 'none'; }
+  return true;
+}
+function checkRoundComplete(form){
+  var sel = form.querySelector('[name="conclusion"]');
+  var wrap = form.querySelector('#waiverWrap');
+  var note = form.querySelector('[name="waiver"]');
+  var conclusion = sel ? sel.value : '';
+  var force = wrap && wrap.dataset.force === '1';
+  if (conclusion === '有条件通过' || (force && conclusion !== '不通过' && conclusion !== '')) {
+    if (!note || note.value.trim().length < 10) {
+      alert('「有条件通过」必须填写至少 10 个字的遗留风险说明：影响范围、临时规避办法、后续计划与责任人。');
+      if (note) note.focus();
+      return false;
+    }
+  }
+  return confirm('完成后本轮冻结，未执行用例不能再补。确定？');
+}
+function lockWfApproval(form, event){
+  var submitter = event && event.submitter;
+  var decision = submitter ? submitter.value : '';
+  var comment = (form.querySelector('[name="comment"]') || {}).value || '';
+  if (decision === 'reject' && !comment.trim()) {
+    alert('驳回时请填写审批意见，说明需要补充或修改的内容。');
+    return false;
+  }
+  if (form.dataset.submitting === '1') return false;
+  form.dataset.submitting = '1';
+  var btns = form.querySelectorAll('button[type="submit"]');
+  for (var i=0; i<btns.length; i++) { btns[i].style.pointerEvents = 'none'; }
+  return true;
+}
+(function(){
+  var sel = document.getElementById('conclusionSelect');
+  var wrap = document.getElementById('waiverWrap');
+  if (!sel || !wrap) return;
+  function syncWaiver(){
+    var force = wrap.dataset.force === '1';
+    var conditional = sel.value === '有条件通过';
+    wrap.style.display = (force || conditional) ? '' : 'none';
+  }
+  sel.addEventListener('change', syncWaiver);
+  syncWaiver();
+})();
 (function(){
   var btn = document.getElementById('save-all-exec');
   if (!btn) return;
   btn.addEventListener('click', async function(){
     var forms = Array.prototype.slice.call(document.querySelectorAll('.qt-exec-form'));
     if (!forms.length) return;
+    function fieldValue(form, name){
+      var el = form.querySelector('[name="'+name+'"]');
+      return el ? el.value : '';
+    }
     var results = forms.map(function(f){
-      function v(n){ var el=f.querySelector('[name="'+n+'"]'); return el ? el.value : ''; }
-      return {case_id:v('case_id'), result:v('result'), actual:v('actual'), remark:v('remark'), bug_no:v('bug_no')};
+      return {case_id:fieldValue(f,'case_id'), result:fieldValue(f,'result'), actual:fieldValue(f,'actual'),
+              remark:fieldValue(f,'remark'), bug_no:fieldValue(f,'bug_no')};
     });
+    var roundId = '{{ round.id if round else 0 }}';
     btn.disabled = true; var old = btn.textContent; btn.textContent = '保存中…';
     try {
       var resp = await fetch('{{ url_for("dept_testing.task_exec_batch", cid=camp.id) }}', {
-        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({round_id:v('round_id'),results:results})
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({round_id:roundId,results:results})
       });
       var data = await resp.json();
       if (!resp.ok || !data.ok) throw new Error(data.message || '保存失败');

@@ -12,7 +12,7 @@ import shutil
 from datetime import datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from flask import flash, jsonify, redirect, render_template, request, send_file, url_for
+from flask import flash, jsonify, redirect, render_template, request, send_file, session, url_for
 
 from plugins.dept_testing import qt_db as D
 from plugins.dept_testing import qt_excel
@@ -838,6 +838,11 @@ def task_detail(cid):
     default_approvers = _default_transfer_approvers(camp, tr)
     if not (transfer_wf.get('approvers') or []):
         transfer_wf['approvers'] = default_approvers
+    my_wf_task = None
+    if tab == 'transfer' and transfer_wf.get('running'):
+        uid = str(session.get('user_id') or '')
+        my_wf_task = next((t for t in transfer_wf.get('tasks') or []
+                           if str(t.get('assignee_id') or '') == uid and t.get('status') == 'pending'), None)
     bundle, bundle_files, bundle_history, bundle_primary = _bundle_context(r['id'] if r and tab == 'transfer' else 0)
     accept_gate = _accept_gate(r, tr, bundle, bundle_files,
                                len(D.scope_requirement_ids(r['id'])) if r else 0,
@@ -869,7 +874,8 @@ def task_detail(cid):
                             for x in extra if isinstance(x, dict))
     changes = D.q('SELECT * FROM %s WHERE transfer_id=? ORDER BY id DESC LIMIT 12'
                   % D.t('qt_transfer_changes'), (int(tr.get('id') or 0),)) if tr else []
-    can_dev = bool(_is_product_owner(camp.get('product_code')) and st == CONFIRM_DEV)
+    can_dev = bool(_is_product_owner(camp.get('product_code')) and st == CONFIRM_DEV
+                   and not transfer_wf.get('running') and not transfer_wf.get('error'))
     can_accept = _is_test_owner(camp) and st == CONFIRM_TEST
     can_edit_transfer = bool((_is_test_owner(camp) or _is_product_owner(camp.get('product_code'))
                               or D.can_edit(camp)) and st == CONFIRM_DEV
@@ -881,6 +887,7 @@ def task_detail(cid):
     report_count = D.scalar('SELECT COUNT(*) FROM %s WHERE round_id=?' % D.t('qt_reports'), (r['id'],)) if r else 0
     report_rows = D.q('SELECT * FROM %s WHERE round_id=? ORDER BY id DESC LIMIT 8' % D.t('qt_reports'), (r['id'],)) if r else []
     has_report = bool(report_count)
+    notrun_cases = D.round_notrun_cases(r['id']) if (r and tab == 'report') else []
     product_label = (camp.get('product_code') or (camp.get('name') or '').split(' ')[0] or '—')
     if r and int(r.get('pure_regression') or 0):
         status_label = ('回归已完成' if round_done else
@@ -897,7 +904,7 @@ def task_detail(cid):
         fix_defects=fix_defects, fix_ids=fix_ids, regression_selected_ids=regression_selected_ids, transfer_pick_defects=transfer_pick_defects,
         selected_defect_rows=selected_defect_rows,
         transfer_reqs=transfer_reqs, new_req_ids=new_req_ids,
-        transfer_wf=transfer_wf, transfer_scope=transfer_scope, dev_users=_platform_users(),
+        transfer_wf=transfer_wf, my_wf_task=my_wf_task, transfer_scope=transfer_scope, dev_users=_platform_users(),
         default_dev_owner=transfer_wf.get('approvers') or [],
         scope_sources=D.scope_source_map(r['id']) if r else {},
         defect_severity=D.DEFECT_SEVERITY, defect_priority=D.DEFECT_PRIORITY, defect_type=D.DEFECT_TYPE,
@@ -905,7 +912,7 @@ def task_detail(cid):
         bundle=bundle, bundle_files=bundle_files, bundle_history=bundle_history, bundle_primary=bundle_primary,
         accept_gate=accept_gate,
         can_dev=can_dev, can_accept=can_accept, can_edit_transfer=can_edit_transfer, can_exec=can_exec,
-        can_scope=can_scope, can_manage_round=can_prepare, has_report=has_report, product_label=product_label,
+        can_scope=can_scope, can_manage_round=can_prepare, has_report=has_report, notrun_cases=notrun_cases, product_label=product_label,
         is_test_owner=_is_test_owner(camp), is_product_owner=_is_product_owner(camp.get('product_code'))))
 
 
@@ -948,7 +955,7 @@ def transfer_save(cid):
         flash('转测单已提交，修改关键字段请先退回研发确认', 'error')
         return redirect(_task_back(cid, 'transfer'))
     if tr and tr.get('wf_instance_id'):
-        flash('研发会签正在进行中，不能修改转测单；等全部确认或被驳回后再改', 'error')
+        flash('研发会签已提交，正在等待确认人处理；本次不需要重复提交，页面已锁定转测单', 'info')
         return redirect(_task_back(cid, 'transfer'))
     if not (_is_test_owner(camp) or _is_product_owner(camp.get('product_code')) or D.can_edit(camp)):
         flash('只有产品负责人、任务负责人或测试管理员可以填写转测单', 'error')
@@ -966,6 +973,22 @@ def transfer_save(cid):
         flash('软件版本编号「%s」已被转测单 %s 使用，全公司不能重复' % (code, owner.get('software_version') or owner.get('id')),
               'error')
         return redirect(_task_back(cid, 'transfer'))
+    approvers = _approver_names(' '.join(f.getlist('dev_approvers')))
+    start = bool(f.get('start_approval'))
+    # 发起会签的全部前置条件必须在任何落库之前校验完；否则第一次点击会先写草稿，
+    # 第二次再点就被 wf_instance_id 挡住，看起来像“第一次没反应”。
+    if start:
+        if not _is_product_owner(camp.get('product_code')):
+            flash('只有产品负责人可以发起研发会签', 'error')
+            return redirect(_task_back(cid, 'transfer'))
+        if len(approvers) < 2:
+            flash('发起会签前请至少选择 2 名研发确认人；本次未保存任何内容，请补选后再提交', 'error')
+            return redirect(_task_back(cid, 'transfer'))
+        labels = _wf_user_names()
+        bad = [x for x in approvers if x not in labels]
+        if bad:
+            flash('以下确认人不是有效账号：%s；本次未保存，请重新选择' % '、'.join(bad), 'error')
+            return redirect(_task_back(cid, 'transfer'))
     # 本迭代修复/回归缺陷：从台账多选，转成 BUG 编号存入转测单；范围推导直接复用。
     if f.get('regression_present'):
         defect_ids = []
@@ -997,7 +1020,6 @@ def transfer_save(cid):
     if regression_note:
         regression_text = (regression_text + '\n' if regression_text else '') + '说明：' + regression_note
 
-    approvers = _approver_names(' '.join(f.getlist('dev_approvers')))
     approvers_store = (','.join(approvers) if (_is_product_owner(camp.get('product_code'))
                         and f.getlist('dev_approvers')) else ((tr or {}).get('dev_approvers') or ''))
     fields = {
@@ -1032,14 +1054,7 @@ def transfer_save(cid):
         D.run('INSERT INTO %s(round_id, %s) VALUES (?, %s)' % (D.t('qt_transfers'), cols, marks),
               (int(r['id']),) + tuple(fields[k] for k in fields))
         tr = D.transfer_of(r['id'])
-    start = bool(f.get('start_approval'))
     if start:
-        if not _is_product_owner(camp.get('product_code')):
-            flash('只有产品负责人可以发起研发会签', 'error')
-            return redirect(_task_back(cid, 'transfer'))
-        if len(approvers) < 2:
-            flash('请至少选择 2 名研发确认人；全部同意后才会进入待测试接收', 'error')
-            return redirect(_task_back(cid, 'transfer'))
         try:
             _start_transfer_approval(camp, r, tr, approvers)
         except Exception as exc:

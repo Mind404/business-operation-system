@@ -308,6 +308,12 @@ def save_supplement(campaign_id, requirement_id, form, actor='', round_id=0):
 def scope_rows(rid):
     """执行页按需求聚合：需求 + 有效用例。"""
     reqs = []
+    try:
+        camp = Q.one('SELECT campaign_id FROM %s WHERE id=?' % Q.t('qt_rounds'), (int(rid),))
+        if camp:
+            Q.backfill_requirement_plans(int(camp.get('campaign_id') or 0))
+    except Exception:
+        pass
     for req_id in sorted(Q.scope_requirement_ids(rid)):
         req = Q.one('SELECT * FROM %s WHERE id=? AND deleted_at IS NULL' % Q.t('qt_requirements'), (req_id,))
         if not req:
