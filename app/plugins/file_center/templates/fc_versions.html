@@ -43,7 +43,17 @@
         <td>
           {% if v.final_bundle %}
             <a class="fc-btn sm" href="{{ url_for('file_center.bundle_detail', bid=v.final_bundle.id) }}">打开终稿</a>
-            <div class="fc-muted" style="font-size:11px;margin-top:3px">已冻结</div>
+            <div class="fc-muted" style="font-size:11px;margin-top:3px">已冻结{% if v.final_bundle.missing_json not in ['[]',''] %} · 不完整{% endif %}</div>
+            {% if v.final_bundle.missing_json not in ['[]',''] %}
+            <form method="post" action="{{ url_for('file_center.generate') }}" style="display:inline;margin-top:4px"
+                  onsubmit="return confirm('重建终稿并补齐缺失项？原终稿编号不变，包内文件会覆盖。')">
+              <input type="hidden" name="product" value="{{ v.product_code }}">
+              <input type="hidden" name="version" value="{{ v.version_no }}">
+              <input type="hidden" name="phase" value="final">
+              <input type="hidden" name="force" value="1">
+              <button class="fc-btn sm" type="submit">重建终稿</button>
+            </form>
+            {% endif %}
           {% else %}
             <span class="fc-muted">未生成</span>
           {% endif %}

@@ -136,6 +136,49 @@ def _notes_docx(report):
     return docx_builder.build('%s %s 版本说明' % (report['product_code'], report['version_no']), blocks)
 
 
+def _previous_bundle_dirs(product, version, current_no):
+    """已生成资料的稳定副本：终稿重建时，原始上传文件可能已被迁移/清理，
+    评审稿里已归档的同一份证据仍然是有效事实源，应优先复用。"""
+    try:
+        con = sqlite3.connect(rel('data/file_center.db'), timeout=10)
+        con.row_factory = sqlite3.Row
+        rows = con.execute(
+            "SELECT bundle_no FROM fc_bundles WHERE product_code=? AND version_no=? "
+            "AND bundle_no<>? AND status IN ('review','incomplete','frozen','stale') "
+            "ORDER BY CASE phase WHEN 'review' THEN 0 ELSE 1 END, id DESC",
+            (product or '', version or '', current_no or '')).fetchall()
+        con.close()
+    except Exception:
+        return []
+    out = []
+    for r in rows:
+        d = os.path.join(release_root(), _clean(product, 40), _clean(version, 40), r['bundle_no'])
+        if os.path.isdir(d):
+            out.append(d)
+    return out
+
+
+def _previous_file(dirs, subdir, names, occurrence=0):
+    """按原文件名（含同名 _2 序号）在历史资料包里找回已归档副本。"""
+    for d in dirs:
+        base = os.path.join(d, subdir)
+        if not os.path.isdir(base):
+            continue
+        for raw in names:
+            name = os.path.basename((raw or '').replace('\\', '/'))
+            if not name:
+                continue
+            variants = [name]
+            stem, ext = os.path.splitext(name)
+            if occurrence:
+                variants.insert(0, '%s_%d%s' % (stem, occurrence + 1, ext))
+            for v in variants:
+                p = os.path.join(base, v)
+                if os.path.isfile(p):
+                    return p
+    return ''
+
+
 def _dept_report_path(report_id):
     try:
         con = _ro(DEPT_DB)
@@ -283,9 +326,16 @@ def _ensure_bundle(product, version, phase='review', actor='system', force=False
             return existing
         # 重建一个已经成功生成的资料包时换新 key，避免 UNIQUE 冲突；
         # 旧包保留为历史（评审稿会在下面标 stale，终稿保持 frozen）。
-        if existing and force and existing.get('status') not in ('failed', 'stale'):
+        # 例外：已冻结终稿“资料不完整”的显式修复，复用同一编号原地补齐，
+        # 避免同一版本出现两个 frozen 终稿，用户不知道以哪个为准。
+        repair_final = bool(existing and force and phase == 'final'
+                            and existing.get('status') == 'frozen'
+                            and json_load(existing.get('missing_json'), []))
+        if existing and force and existing.get('status') not in ('failed', 'stale') and not repair_final:
             key = key + '|regen:' + secrets.token_hex(4)
             existing = None
+        if repair_final:
+            no = existing['bundle_no']
         # 评审重提：旧评审稿标 stale，不删除历史
         if phase == 'review':
             con.execute("UPDATE fc_bundles SET status='stale',updated_at=? WHERE product_code=? AND version_no=? "
@@ -296,9 +346,19 @@ def _ensure_bundle(product, version, phase='review', actor='system', force=False
                                    "AND status='frozen' LIMIT 1", (product, version)).fetchone()
             if old_final and not force:
                 return dict(con.execute('SELECT * FROM fc_bundles WHERE id=?', (old_final['id'],)).fetchone())
-        no = 'FC-%s-%s-%s-%s' % (_clean(product, 24), _clean(version, 24), phase,
-                                datetime.now().strftime('%Y%m%d%H%M%S') + secrets.token_hex(2))
-        if existing and existing.get('status') in ('failed', 'stale'):
+        if not repair_final:
+            no = 'FC-%s-%s-%s-%s' % (_clean(product, 24), _clean(version, 24), phase,
+                                    datetime.now().strftime('%Y%m%d%H%M%S') + secrets.token_hex(2))
+        if repair_final:
+            bid = existing['id']
+            con.execute('DELETE FROM fc_bundle_items WHERE bundle_id=?', (bid,))
+            con.execute('''UPDATE fc_bundles SET status='building',missing_json='[]',sha256='',size=0,
+                error='',review_status=?,review_submitted_by=?,review_submitted_at=?,review_note=?,
+                released_at=?,updated_at=? WHERE id=?''',
+                        (v.get('release_review_status') or '', v.get('release_review_submitted_by') or '',
+                         v.get('release_review_submitted_at') or '', v.get('release_review_note') or '',
+                         v.get('released_at') or '', now(), bid))
+        elif existing and existing.get('status') in ('failed', 'stale'):
             bid = existing['id']
             # 复用一个失败/失效资料包时先清空旧明细，避免重复条目。
             con.execute('DELETE FROM fc_bundle_items WHERE bundle_id=?', (bid,))
@@ -317,7 +377,11 @@ def _ensure_bundle(product, version, phase='review', actor='system', force=False
     try:
         report = build_data(product, version, phase)
         out_dir = os.path.join(release_root(), _clean(product, 40), _clean(version, 40), no)
+        if repair_final and os.path.isdir(out_dir):
+            # 原地补齐时先清掉旧的包内文件，避免历史版本号文件残留成 _2/_3 重复件。
+            shutil.rmtree(out_dir)
         os.makedirs(out_dir, exist_ok=True)
+        prev_dirs = _previous_bundle_dirs(product, version, no)
         items, missing = [], list(report.get('missing') or [])
 
         # 00 说明
@@ -358,6 +422,12 @@ def _ensure_bundle(product, version, phase='review', actor='system', force=False
 
         # 03 版本文件
         pkg_path, pkg_key = _version_package(report)
+        pkg_stored = (report.get('package') or {}).get('stored_name') or ''
+        if not (pkg_path and os.path.isfile(abspath(pkg_path))):
+            # 原上传目录可能因换机/恢复只带库未带文件；评审稿已经归档过同一版本包。
+            pkg_prev = _previous_file(prev_dirs, '03_版本文件', [pkg_stored, os.path.basename(pkg_path or '')])
+            if pkg_prev:
+                pkg_path = pkg_prev
         if pkg_path and os.path.isfile(abspath(pkg_path)):
             _copy(abspath(pkg_path), os.path.join(out_dir, '03_版本文件'),
                   os.path.basename(pkg_path), '版本文件', items, missing,
@@ -395,6 +465,9 @@ def _ensure_bundle(product, version, phase='review', actor='system', force=False
             ext = os.path.splitext(p)[1] or '.html'
             if not rname.lower().endswith(ext.lower()):
                 rname += ext
+            if not (p and os.path.isfile(abspath(p))):
+                stored = (r.get('url') or '').split('local:', 1)[-1]
+                p = _previous_file(prev_dirs, '04_测试证据/测试报告', [rname, stored]) or p
             _copy(abspath(p), os.path.join(out_dir, '04_测试证据', '测试报告'), rname,
                   '测试报告', items, missing, source_url='/dept_testing/reports/%s/file' % r.get('id'),
                   note='部门测试原始报告', required=False)
@@ -403,15 +476,25 @@ def _ensure_bundle(product, version, phase='review', actor='system', force=False
             if (report.get('package') or {}).get('id') == a.get('id'):
                 continue
             p = _dept_file(a.get('stored_name') or '', a.get('campaign_id'), a.get('round_id'))
+            if not (p and os.path.isfile(abspath(p))):
+                p = _previous_file(prev_dirs, '04_测试证据/测试产物',
+                                   [a.get('file_name') or '', a.get('stored_name') or ''])
             _copy(abspath(p), os.path.join(out_dir, '04_测试证据', '测试产物'),
                   a.get('file_name') or a.get('stored_name') or ('artifact-%s' % a.get('id')),
                   '测试产物', items, missing, source_url='/dept_testing/artifacts/%s/download' % a.get('id'),
                   note=a.get('category') or '测试产物', required=False)
-        # 执行附件
+        # 执行附件（同名附件在历史包里以 _2、_3 区分，按出现次序回取）
+        seen_att = {}
         for a in _round_attachments(rid):
             p = _dept_exec_file(a.get('stored_name') or '', a.get('round_id'), a.get('exec_id'))
+            aname = a.get('file_name') or a.get('stored_name') or ('attachment-%s' % a.get('id'))
+            if not (p and os.path.isfile(abspath(p))):
+                occ = seen_att.get(aname, 0)
+                p = _previous_file(prev_dirs, '04_测试证据/执行附件',
+                                   [aname, a.get('original_name') or ''], occurrence=occ)
+            seen_att[aname] = seen_att.get(aname, 0) + 1
             _copy(abspath(p), os.path.join(out_dir, '04_测试证据', '执行附件'),
-                  a.get('file_name') or a.get('stored_name') or ('attachment-%s' % a.get('id')),
+                  aname,
                   '执行附件', items, missing, source_url='/dept_testing/attachments/%s' % a.get('id'),
                   note='部门测试执行附件', required=False)
 

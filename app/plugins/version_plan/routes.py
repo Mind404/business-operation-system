@@ -371,8 +371,11 @@ def _me_aliases():
 
 
 def _product_row(code):
+    """产品主数据在版本插件库；工作台请求的 get_db() 是主库，
+    直接用它会把“产品负责人”查成空，发布提醒因此漏人。"""
     try:
-        row = get_db().execute('SELECT * FROM %s WHERE code=?' % _t(L_PRODUCTS), (code or '',)).fetchone()
+        con = get_plugin_db(PID) or get_db()
+        row = con.execute('SELECT * FROM %s WHERE code=?' % _t(L_PRODUCTS), (code or '',)).fetchone()
         return dict(row) if row else None
     except Exception:
         return None
@@ -3304,10 +3307,13 @@ def my_todos(db, username):
     if not u:
         return []
     aliases = {u}
+    is_admin = False
     try:
-        r = db.execute('SELECT display_name FROM users WHERE username=?', (u,)).fetchone()
-        if r and r['display_name']:
-            aliases.add(r['display_name'])
+        r = db.execute('SELECT display_name,role FROM users WHERE username=?', (u,)).fetchone()
+        if r:
+            if r['display_name']:
+                aliases.add(r['display_name'])
+            is_admin = (r['role'] or '') == 'platform_admin'
     except Exception:
         pass
     pdb = get_plugin_db(PID) or db
@@ -3316,11 +3322,18 @@ def my_todos(db, username):
     try:
         _ensure()
         marks = ','.join('?' * len(aliases))
-        rows = pdb.execute(
-            'SELECT version_no,product_code,status,release_date,release_reviewer '
-            'FROM %s WHERE release_review_status=? AND release_reviewer IN (%s) '
-            'ORDER BY release_date, id' % (_t(L_VERSIONS), marks),
-            ('待评审',) + tuple(aliases)).fetchall()
+        if is_admin:
+            # 平台管理员负责兜底发布评审；不能因为没有把名字写进 release_reviewer 就漏提醒。
+            rows = pdb.execute(
+                'SELECT version_no,product_code,status,release_date,release_reviewer '
+                'FROM %s WHERE release_review_status=? '
+                'ORDER BY release_date, id' % _t(L_VERSIONS), ('待评审',)).fetchall()
+        else:
+            rows = pdb.execute(
+                'SELECT version_no,product_code,status,release_date,release_reviewer '
+                'FROM %s WHERE release_review_status=? AND release_reviewer IN (%s) '
+                'ORDER BY release_date, id' % (_t(L_VERSIONS), marks),
+                ('待评审',) + tuple(aliases)).fetchall()
     except Exception:
         return []
     finally:
@@ -3331,6 +3344,7 @@ def my_todos(db, username):
                 pass
     out = []
     today = date.today()
+    seen = set()
     for v in rows:
         due = v['release_date'] or ''
         days = None
@@ -3353,6 +3367,74 @@ def my_todos(db, username):
             'level': level,
             'url': '/version_plan/versions/%s?product=%s' % (v['version_no'] or '', v['product_code'] or ''),
         })
+        seen.add(('%s|%s' % (v['product_code'] or '', v['version_no'] or '')).lower())
+
+    # 发布节点已到：测试阶段已到计划发布日期，但还没提交发布评审。
+    # 旧口径只提醒“待评审”，节点到期/逾期反而无人收到提示。
+    try:
+        due_rows = pdb2 = None
+        pdb2 = get_plugin_db(PID)
+        if pdb2:
+            due_rows = pdb2.execute(
+                'SELECT version_no,product_code,status,release_date,release_review_status '
+                'FROM %s WHERE status=? AND ('
+                '  COALESCE(release_review_status,"")=? OR ('
+                '    COALESCE(release_date,"")<>"" AND release_date<=? '
+                '    AND COALESCE(release_review_status,"") NOT IN (?,?)'
+                '  )'
+                ') ORDER BY release_date, id' % _t(L_VERSIONS),
+                ('测试中', '已驳回', today.strftime('%Y-%m-%d'), '待评审', '已通过')).fetchall()
+    except Exception:
+        due_rows = []
+    finally:
+        try:
+            if pdb2 and pdb2 is not db:
+                pdb2.close()
+        except Exception:
+            pass
+    for v in due_rows or []:
+        key = ('%s|%s' % (v['product_code'] or '', v['version_no'] or '')).lower()
+        if key in seen:
+            continue
+        try:
+            test_owner = _release_test_owner(dict(v))
+        except Exception:
+            test_owner = ''
+        owners = {x.strip() for x in test_owner.replace('、', ',').split(',') if x.strip()}
+        try:
+            owners.add((_product_owner_name(v['product_code'] or '') or '').strip())
+        except Exception:
+            pass
+        if not (is_admin or (aliases & owners)):
+            continue
+        rejected = (v['release_review_status'] or '') == '已驳回'
+        try:
+            days = (today - datetime.strptime((v['release_date'] or '')[:10], '%Y-%m-%d').date()).days
+        except Exception:
+            days = 0
+        if rejected:
+            title = '版本 %s 发布评审已驳回' % (v['version_no'] or '')
+            action = '修订并重新提交'
+            level, days_left = 'overdue', 0
+        else:
+            title = '版本 %s 发布节点%s' % (v['version_no'] or '', ('已逾期 %d 天' % days) if days > 0 else '今天到期')
+            action = '提交发布评审'
+            level, days_left = ('overdue' if days > 0 else 'soon'), -days
+        out.append({
+            'id': '%s|%s|due' % (v['product_code'] or '', v['version_no'] or ''),
+            'title': title,
+            'project': '版本规划%s' % ((' · ' + v['product_code']) if v['product_code'] else ''),
+            'code': v['version_no'] or '',
+            'action': action,
+            'status': v['status'] or '',
+            'todo': '发布节点',
+            'due': v['release_date'] or '',
+            'days_left': days_left,
+            'level': level,
+            'url': '/version_plan/versions/%s?product=%s' % (v['version_no'] or '', v['product_code'] or ''),
+        })
+    out.sort(key=lambda x: ({'overdue': 0, 'soon': 1, 'near': 2, 'later': 3, 'none': 4}.get(x.get('level'), 9),
+                            x.get('days_left') if x.get('days_left') is not None else 9999))
     return out
 
 

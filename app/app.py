@@ -1905,6 +1905,16 @@ def _upload_roots():
     ud_top = os.path.join(app_root, 'uploads')
     if os.path.isdir(ud_top):
         roots.append(('uploads', ud_top))
+    # v17.9.18.6：插件把上传/报告放在 data/<plugin>_uploads 时，旧逻辑只扫 plugins/*/uploads，
+    # 换机或整组恢复后库里有记录、磁盘却没文件。所有 *_uploads 一并纳入同一附件包。
+    data_dir = os.path.join(app_root, 'data')
+    if os.path.isdir(data_dir):
+        for d in sorted(os.listdir(data_dir)):
+            if not d.endswith('_uploads'):
+                continue
+            ud = os.path.join(data_dir, d)
+            if os.path.isdir(ud):
+                roots.append((os.path.join('data', d), ud))
     return roots
 
 
@@ -1999,7 +2009,8 @@ def _restore_files_pack(zip_path, overwrite=False):
             parts = name.split('/')
             if info.is_dir() or '..' in parts or name.startswith('/'):
                 continue
-            if not (name.startswith('plugins/') or name.startswith('uploads/')):
+            if not (name.startswith('plugins/') or name.startswith('uploads/')
+                    or (name.startswith('data/') and len(parts) > 2 and parts[1].endswith('_uploads'))):
                 continue
             dst = os.path.join(app_root, *parts)
             if os.path.exists(dst) and not overwrite:
@@ -2628,7 +2639,7 @@ def _admin_restore_group_body():
             files_note = f'附件文件包恢复失败：{e}，可单独还原 files_备份_{ts}.zip。'
     elif entries:
         files_note = ('这一组备份里没有附件文件包（旧版本生成的备份不含上传文件），'
-                      '任务附件需要单独复制 app/plugins/*/uploads/。')
+                      '任务附件需要单独复制 app/plugins/*/uploads/ 与 app/data/*_uploads/。')
 
     if not rows:
         flash('该备份组里没有可恢复的库：%s。这些库属于当前版本未安装的插件，'
