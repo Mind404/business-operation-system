@@ -1,3 +1,13 @@
+## v17.9.18.4 非标准操作对抗加固与终态证据冻结（2026-12-16）
+
+- **终态测试证据可被改写/删除（P1）**：已完成轮次仍可通过接口删除整个测试任务、删除迭代、彻底删除任务、删除报告；缺陷可继续编辑、改状态、转派、删除；轮次还可回退为“测试中”。页面虽不一定显示入口，但后端只校验“任务可编辑”，没有校验轮次终态。现统一加 `_terminal_round()` 与 `已完成/已归档` 门禁，覆盖 `task_delete`、`task_defect_delete`、`task_defect_edit`、`task_defect_add`、`defect_status`、`defect_assign`、`round_delete`、`campaign_delete`、`report_delete`、`round_update`、`round_status`。
+- **引导方式**：拦截文案不只报错，直接给出唯一正确下一步“在任务页新建迭代/回归轮登记”；任务页在已完成轮次隐藏“编辑当前迭代/删除迭代”，用“本轮已锁定为发布证据”说明原因，减少用户靠试错撞门禁。
+- **坏数字参数 500（P2）**：`case_id=abc`、`requirement_id=abc`、`round_id=abc`、`item_id=abc` 在缺陷编辑、缺陷登记、范围补充、执行保存、需求用例、版本遗留项等入口会抛 `ValueError`。现统一 `_as_int()` 安全解析，坏值按默认值进入业务校验并 flash 提示；覆盖 `qt_lean.py`、`dept_testing/routes.py`、`demand_order/routes.py`、`version_plan/routes.py`。
+- **未定义名称 500（P1）**：`qt_lean.defect_assign()` 缺陷不存在时调用未导入的 `abort(404)`，无权限分支调用不存在的 `_is_admin()`，两条路径都 500。现补 Flask `abort` 导入，管理员判断改用 `D.is_platform_admin()`。
+- **对抗验证**：`adversarial_probe.py` 24/24 通过（终态删除/编辑/改状态/转派、坏参数、访客越权、不存在对象、重复提审/发布、跨产品同名版本）；`workflow_skip_probe.py` 10/10 通过（测试未完成直接提审、直接完成、重复接测、直接改完成、脏数据待评审直接发布），业务数据零变化。
+- **回归**：干净 E2E 81/81（6.7s）；静态 949 请求 FAIL=0（p50 12ms/p95 24ms/max 73ms）；动态 767 请求 FAIL=0；规模 121 条需求页 P50 0.147s；30 并发 150 请求全部 200，P50 7.561s、P95 9.458s、最大 9.849s。
+- **版本**：`APP_VERSION=17.9.18.4`；无新增表、无表结构变更，旧库和整组备份可直接使用。
+
 ## v17.9.18.3 发布确认整数下标错误（2026-12-16）
 
 - **现象**：版本 `1.0.0 / JSKF1` 已有多条前置流程完成，点“确认发布”后页面提示“发布失败：'int' object is not subscriptable；版本仍停在待发布评审，数据未写入”。

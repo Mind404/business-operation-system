@@ -419,6 +419,14 @@ def _form(key, default=''):
     return (request.form.get(key) or default).strip()
 
 
+def _as_int(value, default=0):
+    """表单数字参数坏值不抛 500，按默认值交给后续业务校验。"""
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError, AttributeError):
+        return default
+
+
 def _log(obj_type, obj_no, action, detail=''):
     try:
         db = get_db()
@@ -2438,7 +2446,7 @@ def version_release_leftover_close(no):
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     kind = _form('kind')
     try:
-        item_id = int(_form('item_id') or 0)
+        item_id = _as_int(_form('item_id') or 0)
     except ValueError:
         item_id = 0
     if kind not in ('demand', 'defect') or item_id <= 0:

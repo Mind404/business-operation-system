@@ -229,6 +229,12 @@
       {% endif %}
     </div>
     {% if can_manage_round and round %}
+    {% if round.status in ('已完成', '已归档') %}
+    <div class="qt-note" style="border-color:#dbeafe;background:#f8fafc">
+      <b>本轮已锁定为发布证据</b>
+      <span>版本号、测试范围、执行结果、缺陷和报告都不能再改或删除。发布后发现问题，请点上方「+ 新建迭代」发起回归轮，把问题登记到新轮次。</span>
+    </div>
+    {% else %}
     <details class="qt-iter-manage">
       <summary>编辑当前迭代 · {{ round.version_no }} {{ round.name }} · 删除迭代</summary>
       <div class="qt-grid" style="grid-template-columns:1.2fr 1.2fr .8fr .8fr auto;gap:8px;align-items:end;margin-top:10px">
@@ -264,6 +270,7 @@
       </div>
       <div class="qt-small qt-muted" style="margin-top:6px">标记发布条件：本迭代用例全部执行，且至少有一份测试报告。当前未执行 {{ stats.notrun }} 条。</div>
     </details>
+    {% endif %}
     {% endif %}
   </div>
 
@@ -721,7 +728,7 @@
       {% endif %}
     </span></div>
     {% if round and round.status == '已完成' %}
-      <div class="qt-note" style="border-color:#86efac;background:#f0fdf4"><b>测试已完成，执行结果只读</b><span>本轮用例已执行完毕，结果用于发布结论与追溯；如需复测请新建迭代或回退本轮。</span></div>
+      <div class="qt-note" style="border-color:#86efac;background:#f0fdf4"><b>测试已完成，执行结果只读</b><span>本轮用例已执行完毕，结果用于发布结论与追溯，已锁定为发布证据。如需复测，请点页面上方「+ 新建迭代」发起回归轮；原轮次不能再回退为测试中。</span></div>
     {% elif confirm_status not in ('已接收', '已完成') %}
       <div class="qt-reason"><b>还不能填写执行结果</b><span> 转测单当前「{{ confirm_status }}」。可以先准备测试范围（从用例库增补、补充需求用例），完成研发确认和测试接测后再执行。</span></div>
     {% elif not can_exec %}

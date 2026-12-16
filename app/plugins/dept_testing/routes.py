@@ -35,6 +35,15 @@ blueprint = make_blueprint('dept_testing', __name__, url_prefix='/dept_testing')
 
 PID = 'dept_testing'
 
+def _as_int(value, default=0):
+    """表单/查询里的数字参数坏值不抛 500，统一按默认值进入业务校验。"""
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError, AttributeError):
+        return default
+
+
+
 ARTIFACT_CATEGORIES = ['发布版本包', '测试报告', '测试原始数据', '发布说明', '日志与截图', '其他']
 FEEDBACK_CATEGORIES = ['使用问题', '优化建议', '数据错误', '其他']
 FEEDBACK_STATUS = ['待处理', '已处理']
@@ -1282,8 +1291,10 @@ def round_update(rid):
     r = _round_or_404(rid)
     if not r:
         return redirect(url_for('dept_testing.index'))
-    if not D.can_edit_round(r) or r['status'] == '已归档':
-        return _deny()
+    if not D.can_edit_round(r) or r['status'] in ('已完成', '已归档'):
+        flash('这个迭代已经完成，版本号、日期和范围都已冻结为发布证据，不能再改。'
+              '发布后要补测或修正，请在任务页新建回归轮。', 'error')
+        return _next_url(url_for('dept_testing.task_detail', cid=r['campaign_id'], tab='exec', rid=rid))
     version_no = D.normalize_version(request.form.get('version_no') or '')
     if not version_no:
         flash('迭代版本号不能为空', 'error')
@@ -1367,6 +1378,10 @@ def round_status(rid):
     if target not in D.ROUND_STATUS:
         flash('状态不合法', 'error')
         return redirect(url_for('dept_testing.round_detail', rid=rid))
+    if r['status'] in ('已完成', '已归档') and target != r['status']:
+        flash('这个迭代已经完成，不能回退到「%s」改执行结果或缺陷。'
+              '发布后需要重测，请在任务页新建回归轮，原轮次保留发布证据。' % target, 'error')
+        return redirect(url_for('dept_testing.task_detail', cid=r['campaign_id'], tab='exec', rid=rid))
     if target in ('测试中', '已完成'):
         tr = D.transfer_of(rid) or {}
         if (tr.get('confirm_status') or '').strip() not in ('已接收', '已完成'):
@@ -1549,7 +1564,7 @@ def exec_save(rid):
     if (tr.get('confirm_status') or '').strip() not in ('已接收', '已完成'):
         return jsonify({'ok': False, 'msg': '转测单还没完成研发确认和测试接测，不能执行'}), 403
     f = request.form
-    case_id = int(f.get('case_id') or 0)
+    case_id = _as_int(f.get('case_id') or 0)
     case = D.one('SELECT * FROM %s WHERE id=? AND deleted_at IS NULL' % D.t('qt_cases'), (case_id,))
     if not case or case_id not in D.effective_case_ids(rid):
         return jsonify({'ok': False, 'msg': '用例不在本迭代测试范围内'}), 400
@@ -1739,7 +1754,7 @@ def attachment_upload(rid):
     r = _round_or_404(rid)
     if not r or not D.can_edit_round(r) or r['status'] in ('已完成', '已归档'):
         return _deny('迭代已完成或已归档，先改回「测试中」再上传附件')
-    case_id = int(request.form.get('case_id') or 0)
+    case_id = _as_int(request.form.get('case_id') or 0)
     files = [f for f in (request.files.getlist('file') + request.files.getlist('files')) if f and f.filename]
     if not files:
         flash('请选择文件', 'error')
@@ -1845,6 +1860,10 @@ def report_delete(rid, report_id):
     r = _round_or_404(rid)
     if not r or not D.can_edit_round(r):
         return _deny()
+    if (r.get('status') or '') in ('已完成', '已归档'):
+        flash('这个迭代已完成，测试报告是发布证据，不能删除。'
+              '如需修订，请在回归轮重新生成报告，原报告保留。', 'error')
+        return redirect(url_for('dept_testing.round_detail', rid=rid, tab='reports'))
     rp = D.one('SELECT * FROM %s WHERE id=? AND round_id=?' % D.t('qt_reports'), (report_id, rid))
     if rp and (rp.get('url') or '').startswith('local:'):
         path = os.path.join(_report_dir(), os.path.basename(rp['url'][6:]))
@@ -2104,7 +2123,7 @@ def point_new(cid):
     if not title:
         flash('测试点描述必填', 'error')
         return redirect(url_for('dept_testing.campaign_detail', cid=cid, tab='points'))
-    req_id = int(request.form.get('requirement_id') or 0)
+    req_id = _as_int(request.form.get('requirement_id') or 0)
     if req_id and req_id not in _task_req_ids(cid):
         flash('关联需求不在本任务范围内', 'error')
         return redirect(url_for('dept_testing.campaign_detail', cid=cid, tab='points'))
@@ -2131,7 +2150,7 @@ def point_update(cid, point_id):
     if not title:
         flash('测试点描述必填', 'error')
         return redirect(url_for('dept_testing.campaign_detail', cid=cid, tab='points'))
-    req_id = int(request.form.get('requirement_id') or 0)
+    req_id = _as_int(request.form.get('requirement_id') or 0)
     if req_id and req_id not in _task_req_ids(cid):
         flash('关联需求不在本任务范围内', 'error')
         return redirect(url_for('dept_testing.campaign_detail', cid=cid, tab='points'))
@@ -2153,8 +2172,8 @@ def case_new(cid):
     if not title:
         flash('用例标题必填', 'error')
         return redirect(url_for('dept_testing.campaign_detail', cid=cid, tab='cases'))
-    req_id = int(request.form.get('requirement_id') or 0)
-    point_id = int(request.form.get('point_id') or 0)
+    req_id = _as_int(request.form.get('requirement_id') or 0)
+    point_id = _as_int(request.form.get('point_id') or 0)
     if req_id and req_id not in _task_req_ids(cid):
         flash('关联需求不在本任务范围内', 'error')
         return redirect(url_for('dept_testing.campaign_detail', cid=cid, tab='cases'))
@@ -2187,8 +2206,8 @@ def case_update(cid, case_id):
     if not (f.get('title') or '').strip():
         flash('用例标题不能为空', 'error')
         return redirect(url_for('dept_testing.campaign_detail', cid=cid, tab='cases'))
-    req_id = int(f.get('requirement_id') or 0)
-    point_id = int(f.get('point_id') or 0)
+    req_id = _as_int(f.get('requirement_id') or 0)
+    point_id = _as_int(f.get('point_id') or 0)
     if req_id and req_id not in _task_req_ids(cid):
         return _deny('关联需求不在本任务范围内')
     point = D.one('SELECT * FROM %s WHERE id=? AND deleted_at IS NULL' % D.t('qt_points'), (point_id,)) if point_id else None
@@ -2746,7 +2765,7 @@ def bugs():
     q = (request.args.get('q') or '').strip()
     edit_id = request.args.get('edit') or ''
     try:
-        page = max(int(request.args.get('page') or 1), 1)
+        page = max(_as_int(request.args.get('page') or 1), 1)
     except (TypeError, ValueError):
         page = 1
     per = 50
@@ -2952,8 +2971,8 @@ def bug_new():
         flash('缺陷状态不合法', 'error')
         return redirect(url_for('dept_testing.bugs'))
     cid, rid, req_id, point_id, case_id, err = _validate_bug_links(
-        int(f.get('campaign_id') or 0), int(f.get('round_id') or 0), int(f.get('requirement_id') or 0),
-        int(f.get('test_point_id') or 0), int(f.get('case_id') or 0))
+        _as_int(f.get('campaign_id') or 0), _as_int(f.get('round_id') or 0), _as_int(f.get('requirement_id') or 0),
+        _as_int(f.get('test_point_id') or 0), _as_int(f.get('case_id') or 0))
     if err:
         flash(err, 'error')
         return redirect(url_for('dept_testing.bugs', campaign=cid or ''))
@@ -3001,11 +3020,11 @@ def bug_update(bid):
         flash('缺陷状态不合法', 'error')
         return redirect(url_for('dept_testing.bugs'))
     links_changed = any(k in f for k in ('campaign_id', 'round_id', 'requirement_id', 'point_id', 'case_id'))
-    cid = int(f.get('campaign_id') or b.get('campaign_id') or 0) if 'campaign_id' in f else (b.get('campaign_id') or 0)
-    rid = int(f.get('round_id') or 0) if 'round_id' in f else (b.get('round_id') or 0)
-    req_id = int(f.get('requirement_id') or 0) if 'requirement_id' in f else (b.get('requirement_id') or 0)
-    point_id = int(f.get('test_point_id') or f.get('point_id') or 0) if ('test_point_id' in f or 'point_id' in f) else (b.get('point_id') or 0)
-    case_id = int(f.get('case_id') or 0) if 'case_id' in f else (b.get('case_id') or 0)
+    cid = _as_int(f.get('campaign_id') or b.get('campaign_id') or 0) if 'campaign_id' in f else (b.get('campaign_id') or 0)
+    rid = _as_int(f.get('round_id') or 0) if 'round_id' in f else (b.get('round_id') or 0)
+    req_id = _as_int(f.get('requirement_id') or 0) if 'requirement_id' in f else (b.get('requirement_id') or 0)
+    point_id = _as_int(f.get('test_point_id') or f.get('point_id') or 0) if ('test_point_id' in f or 'point_id' in f) else (b.get('point_id') or 0)
+    case_id = _as_int(f.get('case_id') or 0) if 'case_id' in f else (b.get('case_id') or 0)
     desc = (f.get('description') or b['description']).strip()
     zentao = _safe_url(f.get('zentao_url')) if 'zentao_url' in f else (b.get('zentao_url') or '')
     err = _apply_bug_update(b, status, desc, zentao, cid, rid, req_id, point_id, case_id, links_changed)
@@ -3086,7 +3105,7 @@ def library():
         kind = 'requirements'
     cid, where, args = _library_where(kind)
     try:
-        page = max(int(request.args.get('page') or 1), 1)
+        page = max(_as_int(request.args.get('page') or 1), 1)
     except (TypeError, ValueError):
         page = 1
     per = 40
@@ -3246,7 +3265,7 @@ def library_new(kind):
         return redirect(url_for('dept_testing.library', kind='requirements', campaign='0'))
     if kind == 'point':
         title = (f.get('title') or '').strip()
-        req_id = int(f.get('requirement_id') or 0)
+        req_id = _as_int(f.get('requirement_id') or 0)
         if not title:
             flash('测试点描述必填', 'error')
             return redirect(url_for('dept_testing.library', kind='points'))
@@ -3262,8 +3281,8 @@ def library_new(kind):
         return redirect(url_for('dept_testing.library', kind='points', campaign='0'))
     if kind == 'case':
         title = (f.get('title') or '').strip()
-        req_id = int(f.get('requirement_id') or 0)
-        point_id = int(f.get('point_id') or 0)
+        req_id = _as_int(f.get('requirement_id') or 0)
+        point_id = _as_int(f.get('point_id') or 0)
         if not title:
             flash('用例标题必填', 'error')
             return redirect(url_for('dept_testing.library', kind='cases'))
@@ -3586,7 +3605,7 @@ def library_export():
 def library_trace():
     only_gap = request.args.get('gap', '1') != '0'
     try:
-        page = max(int(request.args.get('page') or 1), 1)
+        page = max(_as_int(request.args.get('page') or 1), 1)
     except (TypeError, ValueError):
         page = 1
     per_page = 6
@@ -3612,7 +3631,7 @@ def library_trace():
 def analytics():
     def _int_arg(name):
         try:
-            return max(int(request.args.get(name) or 0), 0)
+            return max(_as_int(request.args.get(name) or 0), 0)
         except (TypeError, ValueError):
             return 0
     cid = _int_arg('campaign')
@@ -3759,7 +3778,7 @@ def settings_module_save():
         _mid, msg = D.request_module(request.form, D.my_name())
         flash(msg or '模块申请已提交，等待管理员确认', 'error' if msg and '请勿' in msg else 'success')
         return redirect(url_for('dept_testing.settings'))
-    mid, msg = D.save_module(request.form, int(request.form.get('module_id') or 0), D.my_name())
+    mid, msg = D.save_module(request.form, _as_int(request.form.get('module_id') or 0), D.my_name())
     if msg:
         flash(msg, 'error')
     else:
@@ -3969,7 +3988,7 @@ def artifact_upload(cid):
         return _deny()
     files = [f for f in (request.files.getlist('file') + request.files.getlist('files')) if f and f.filename]
     try:
-        rid = int(request.form.get('round_id') or 0)
+        rid = _as_int(request.form.get('round_id') or 0)
     except (TypeError, ValueError):
         rid = 0
     if rid and not D.one('SELECT 1 FROM %s WHERE id=? AND campaign_id=?' % D.t('qt_rounds'), (rid, cid)):
@@ -4006,7 +4025,7 @@ def artifact_upload(cid):
         mode = (request.form.get('bundle_mode') or 'new').strip()
         if mode == 'append':
             try:
-                bid = int(request.form.get('bundle_id') or 0)
+                bid = _as_int(request.form.get('bundle_id') or 0)
             except (TypeError, ValueError):
                 bid = 0
             bundle = D.bundle_by_id(bid)
@@ -4286,7 +4305,7 @@ def campaign_trace(cid):
         flash('任务不存在', 'error')
         return redirect(url_for('dept_testing.campaigns'))
     try:
-        rid = int(request.args.get('round') or 0)
+        rid = _as_int(request.args.get('round') or 0)
     except (TypeError, ValueError):
         rid = 0
     only_gap = bool(request.args.get('gap'))
@@ -4302,7 +4321,7 @@ def trace_export(cid):
     if not c:
         return redirect(url_for('dept_testing.campaigns'))
     try:
-        rid = int(request.args.get('round') or 0)
+        rid = _as_int(request.args.get('round') or 0)
     except (TypeError, ValueError):
         rid = 0
     rows, _ = _trace_data(cid, rid, bool(request.args.get('gap')))
@@ -4557,6 +4576,10 @@ def round_delete(rid):
     c = r['campaign']
     if not c or not D.can_edit(c):
         return _deny()
+    if (r.get('status') or '') in ('已完成', '已归档'):
+        flash('这个迭代已有完成结论，执行记录、缺陷和报告是发布证据，不能删除。'
+              '发布后发现问题请在任务页新建回归轮；原轮次保留。', 'error')
+        return redirect(url_for('dept_testing.task_detail', cid=r['campaign_id'], tab='exec', rid=rid))
     cid = r['campaign_id']
     # 附件文件
     for e in D.q('SELECT id FROM %s WHERE round_id=?' % D.t('qt_executions'), (rid,)):
@@ -4614,6 +4637,12 @@ def campaign_delete(cid):
         return redirect(url_for('dept_testing.campaigns'))
     if not D.is_admin():
         return _deny('只有测试管理员可以彻底删除转测任务')
+    done_round = D.one("SELECT id FROM %s WHERE campaign_id=? AND status IN ('已完成','已归档') LIMIT 1"
+                       % D.t('qt_rounds'), (cid,))
+    if done_round:
+        flash('这个任务已经有完成的测试轮次，执行记录、缺陷和报告是发布证据，不能整任务删除。'
+              '发布后要补测，请新建回归轮；误建任务请先走数据纠错，不要直接删证据。', 'error')
+        return redirect(url_for('dept_testing.task_detail', cid=cid, tab='exec'))
     for r in D.q('SELECT id FROM %s WHERE campaign_id=?' % D.t('qt_rounds'), (cid,)):
         rid = r['id']
         folder = os.path.join(_upload_root(), str(rid))
@@ -5321,8 +5350,8 @@ def feedback_new():
     category = (request.form.get('category') or FEEDBACK_CATEGORIES[0]).strip()
     if category not in FEEDBACK_CATEGORIES:
         category = FEEDBACK_CATEGORIES[0]
-    cid = int(request.form.get('campaign_id') or 0)
-    rid = int(request.form.get('round_id') or 0)
+    cid = _as_int(request.form.get('campaign_id') or 0)
+    rid = _as_int(request.form.get('round_id') or 0)
     D.run('INSERT INTO %s(campaign_id, round_id, category, content, page_path, contact, status, created_by, created_at, updated_at) '
           'VALUES (?,?,?,?,?,?,"待处理",?,?,?)' % D.t('qt_feedbacks'),
           (cid, rid, category, content[:4000], (request.form.get('page_path') or '')[:200],
@@ -5446,8 +5475,8 @@ def openapi_rows():
     if logical not in allowed:
         return jsonify({'error': 'unknown table', 'tables': list(allowed)}), 400
     try:
-        limit = min(max(int(request.args.get('limit') or 200), 1), 1000)
-        offset = max(int(request.args.get('offset') or 0), 0)
+        limit = min(max(_as_int(request.args.get('limit') or 200), 1), 1000)
+        offset = max(_as_int(request.args.get('offset') or 0), 0)
     except ValueError:
         limit, offset = 200, 0
     table = D.t(logical)

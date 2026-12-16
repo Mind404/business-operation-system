@@ -4464,7 +4464,7 @@ def test_case_save(order_id):
     if not _can_test_design_edit(row):
         flash('测试方案已固定或当前账号无权限；如需修改请先提交「申请解除测试方案固定」并由管理员审批', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
-    case_id = int(_form('case_id') or 0)
+    case_id = _int('case_id')
     try:
         saved_id = test_design.save_case(dict(row), request.form, actor=_my_name(), case_id=case_id)
     except ValueError as exc:
@@ -4538,7 +4538,7 @@ def test_case_ref_add(order_id):
     if not _can_test_design_edit(row):
         flash('测试方案已固定或当前账号无权限；如需调整请先申请解除测试方案固定', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
-    case_id = int(_form('case_id') or 0)
+    case_id = _int('case_id')
     if not case_id:
         flash('请选择要引用的公共用例', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))

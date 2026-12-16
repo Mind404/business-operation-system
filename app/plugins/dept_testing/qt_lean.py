@@ -12,7 +12,7 @@ import shutil
 from datetime import datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from flask import flash, jsonify, redirect, render_template, request, send_file, session, url_for
+from flask import abort, flash, jsonify, redirect, render_template, request, send_file, session, url_for
 
 from plugins.dept_testing import qt_db as D
 from plugins.dept_testing import qt_excel
@@ -29,6 +29,20 @@ DEFECT_STATUS = ['待定位', '待修复', '修复中', '待验证', '已关闭'
 SWCODE_RE = re.compile(r'^[A-Za-z0-9._/\- ]{1,64}$')
 
 _TRANSFER_DEF_PREFIX = 'dept_transfer_c'
+
+
+def _as_int(value, default=0):
+    """网页/表单里的数字参数统一走这里：坏值不让请求 500，按默认值继续做业务校验。"""
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError, AttributeError):
+        return default
+
+
+def _terminal_round(rid):
+    """已完成/已归档轮次是发布证据，缺陷、执行结果和范围都不能再改。"""
+    row = D.one('SELECT status FROM %s WHERE id=?' % D.t('qt_rounds'), (_as_int(rid),))
+    return bool(row and (row.get('status') or '') in ('已完成', '已归档'))
 
 
 def _wf_main_db():
@@ -264,7 +278,7 @@ def _round(cid, rid=0):
 def _task_back(cid, tab):
     """回跳精简版任务页时保留当前迭代，避免错误/提示后跳回最新一轮。"""
     try:
-        rid = int(request.form.get('round_id') or request.args.get('rid') or 0)
+        rid = _as_int(request.form.get('round_id') or request.args.get('rid') or 0)
     except (TypeError, ValueError):
         rid = 0
     return url_for('dept_testing.task_detail', cid=cid, tab=tab, rid=rid or None)
@@ -273,7 +287,7 @@ def _task_back(cid, tab):
 def _round_for(cid):
     """POST 必须使用页面当前迭代，不能默认取最新一轮。"""
     try:
-        rid = int(request.form.get('round_id') or request.args.get('rid') or 0)
+        rid = _as_int(request.form.get('round_id') or request.args.get('rid') or 0)
     except (TypeError, ValueError):
         rid = 0
     return _round(cid, rid)
@@ -646,6 +660,13 @@ def task_delete(cid):
     if not camp:
         flash('测试任务不存在或已删除', 'error')
         return redirect(url_for('dept_testing.tasks'))
+    done_round = D.one("SELECT id FROM %s WHERE campaign_id=? AND status IN ('已完成','已归档') LIMIT 1"
+                       % D.t('qt_rounds'), (cid,))
+    if done_round:
+        flash('这个任务已经有完成的测试轮次，执行记录、缺陷和报告是发布证据，不能整任务删除。'
+              '如果发布后发现问题，请在任务页新建回归轮登记；误建的任务请先联系平台管理员走数据纠错。',
+              'error')
+        return redirect(url_for('dept_testing.task_detail', cid=cid, tab='exec'))
 
     con = D.db()
     try:
@@ -738,7 +759,7 @@ def task_detail(cid):
     if not camp:
         flash('测试任务不存在', 'error')
         return redirect(url_for('dept_testing.tasks'))
-    rid = int(request.args.get('rid') or 0)
+    rid = _as_int(request.args.get('rid') or 0)
     r = _round(cid, rid)
     if rid and not r:
         flash('迭代不存在或不属于当前任务', 'error')
@@ -776,7 +797,7 @@ def task_detail(cid):
     defect_open_total = len([d for d in defects_all if (d.get('status') or '') not in ('已关闭', '已解决')])
     # 缺陷台账每页 50 条；其他页签只取表头需要的计数和最近选择项，避免把百条缺陷全塞进转测页。
     try:
-        defect_page = max(1, int(request.args.get('dpage') or 1))
+        defect_page = max(1, _as_int(request.args.get('dpage') or 1, 1))
     except Exception:
         defect_page = 1
     defect_pages = max(1, (defect_total + 49) // 50)
@@ -1281,7 +1302,7 @@ def _sync_exec_bug_nos(exec_id):
 
 def _save_exec_one(camp, r, case_id, result, actual, remark, bug_no, cid):
     """保存一条执行结果；执行页单条保存和批量保存共用。返回 (case, error)。"""
-    case_id = int(case_id or 0)
+    case_id = _as_int(case_id or 0)
     if case_id not in D.effective_case_ids(r['id']):
         return None, '用例不在本任务测试范围内'
     case = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_cases'), (case_id,)) or {}
@@ -1456,7 +1477,7 @@ def scope_add_custom(cid):
     if r['status'] in ('已完成', '已归档'):
         flash('轮次已结束，不能再新增用例', 'error')
         return redirect(_task_back(cid, 'exec'))
-    req_id = int(request.form.get('requirement_id') or 0)
+    req_id = _as_int(request.form.get('requirement_id') or 0)
     if not req_id:
         flash('请选择这条用例对应的需求', 'error')
         return redirect(_task_back(cid, 'exec'))
@@ -1736,7 +1757,12 @@ def defect_assign(bid):
         abort(404)
     cid = int(row.get('campaign_id') or 0)
     camp = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (cid,)) if cid else None
-    allowed = bool(camp and D.can_edit(camp)) or _can_edit_defect(row) or _is_admin()
+    defect_round_id = _as_int(row.get('round_id') or 0)
+    if defect_round_id and _terminal_round(defect_round_id):
+        flash('这条缺陷所属的测试轮次已完成，处理人已经冻结为发布证据，不能再转派。'
+              '发布后复现的问题请在任务页新建回归轮登记。', 'error')
+        return redirect(url_for('dept_testing.defects'))
+    allowed = bool(camp and D.can_edit(camp)) or _can_edit_defect(row) or D.is_platform_admin()
     if not allowed:
         flash('只有任务负责人、缺陷登记人或测试管理员可以指派缺陷', 'error')
         return redirect(url_for('dept_testing.defects'))
@@ -1783,7 +1809,7 @@ def defect_new():
         if not desc:
             flash('缺陷描述必填', 'error')
         else:
-            cid = int(form['campaign_id'] or 0)
+            cid = _as_int(form['campaign_id'] or 0)
             camp = _task(cid) if cid else None
             if cid and (not camp or not D.can_edit(camp)):
                 flash('所选测试任务不存在，或你不是该任务负责人', 'error')
@@ -1858,7 +1884,12 @@ def task_defect_delete(cid, bid):
     if not D.can_edit(camp):
         flash('只有任务负责人或测试管理员可以删除缺陷', 'error')
         return redirect(_task_back(cid, 'defects'))
-    rid = int(d.get('round_id') or 0)
+    rid = _as_int(d.get('round_id') or 0)
+    if rid and _terminal_round(rid):
+        flash('这条缺陷属于已完成的测试轮次，缺陷记录和测试报告已经冻结，不能删除。'
+              '如果发布后要修正，请在任务页新建回归轮，把问题作为新缺陷登记；原轮次保留证据。',
+              'error')
+        return redirect(url_for('dept_testing.task_detail', cid=cid, tab='defects', rid=rid))
     D.run('DELETE FROM %s WHERE id=?' % D.t('qt_defects'), (bid,))
     if d.get('exec_id'):
         _sync_exec_bug_nos(int(d['exec_id']))
@@ -1949,6 +1980,12 @@ def defect_status(bid):
     if not row:
         flash('缺陷不存在', 'error')
         return redirect(url_for('dept_testing.defects'))
+    defect_round_id = _as_int(row.get('round_id') or 0)
+    if defect_round_id and _terminal_round(defect_round_id):
+        flash('这条缺陷所属的测试轮次已完成，状态不能再改。'
+              '发布后复现的问题请在任务页新建回归轮登记，并保留原轮次的关闭结论。',
+              'error')
+        return redirect(back)
     camp_id = int(row.get('campaign_id') or 0)
     if not D.is_admin():
         if camp_id:
@@ -1996,14 +2033,19 @@ def task_defect_add(cid):
     if not camp or not D.can_edit(camp):
         flash('无权新增缺陷', 'error')
         return redirect(_task_back(cid, 'defects'))
+    if r and _terminal_round(r['id']):
+        flash('当前迭代已经完成，不能往已完成的轮次里补缺陷。'
+              '请在任务页新建回归轮，把发布后发现的问题登记到新轮次。',
+              'error')
+        return redirect(_task_back(cid, 'defects'))
     f = request.form
     desc = (f.get('description') or '').strip()
     if not desc:
         flash('缺陷描述必填', 'error')
         return redirect(_task_back(cid, 'defects'))
-    req_id = int(f.get('requirement_id') or 0)
-    case_id = int(f.get('case_id') or 0)
-    point_id = int(f.get('point_id') or 0)
+    req_id = _as_int(f.get('requirement_id') or 0)
+    case_id = _as_int(f.get('case_id') or 0)
+    point_id = _as_int(f.get('point_id') or 0)
     if req_id and not D.one('SELECT 1 FROM %s WHERE id=? AND campaign_id=? AND deleted_at IS NULL'
                             % D.t('qt_requirements'), (req_id, cid)):
         flash('关联需求不属于当前任务', 'error')
@@ -2075,6 +2117,12 @@ def task_defect_edit(cid, bid):
         return redirect(return_url)
     if request.method == 'POST':
         f = request.form
+        defect_round_id = _as_int(d.get('round_id') or 0)
+        if defect_round_id and _terminal_round(defect_round_id):
+            flash('这条缺陷所属的测试轮次已完成，缺陷内容和结论已经冻结，不能再编辑。'
+                  '发布后需要修正的，请在任务页新建回归轮登记新缺陷。',
+                  'error')
+            return redirect(url_for('dept_testing.task_detail', cid=cid, tab='defects', rid=defect_round_id))
         desc = (f.get('description') or d.get('description') or '').strip()
         if not desc:
             flash('缺陷描述必填', 'error')
@@ -2100,9 +2148,9 @@ def task_defect_edit(cid, bid):
         defect_type = (f.get('defect_type') or '').strip()
         if defect_type not in D.DEFECT_TYPE:
             defect_type = d.get('defect_type') or '功能'
-        req_id = int(f.get('requirement_id') or 0)
-        point_id = int(f.get('point_id') or 0)
-        case_id = int(f.get('case_id') or 0)
+        req_id = _as_int(f.get('requirement_id') or 0)
+        point_id = _as_int(f.get('point_id') or 0)
+        case_id = _as_int(f.get('case_id') or 0)
         if req_id and not D.one('SELECT 1 FROM %s WHERE id=? AND campaign_id=? AND deleted_at IS NULL'
                                 % D.t('qt_requirements'), (req_id, cid)):
             flash('关联需求不属于当前任务', 'error')
@@ -2212,7 +2260,7 @@ def _asset_filters():
     product = (request.args.get('product') or '').strip()
     module_id = 0
     try:
-        module_id = int(request.args.get('module_id') or 0)
+        module_id = _as_int(request.args.get('module_id') or 0)
     except (TypeError, ValueError):
         module_id = 0
     demand = (request.args.get('demand') or '').strip()
@@ -2231,7 +2279,7 @@ def assets():
     keyword, product, module_id, demand = _asset_filters()
     rows = _asset_rows(keyword, product, module_id, demand)
     try:
-        page_no = max(1, int(request.args.get('page') or 1))
+        page_no = max(1, _as_int(request.args.get('page') or 1, 1))
     except (TypeError, ValueError):
         page_no = 1
     per_page = 25
@@ -2239,7 +2287,7 @@ def assets():
     pages = max(1, (total + per_page - 1) // per_page)
     page_no = min(page_no, pages)
     page_rows = rows[(page_no - 1) * per_page:page_no * per_page]
-    edit_id = int(request.args.get('edit') or 0)
+    edit_id = _as_int(request.args.get('edit') or 0)
     edit = next((b for b in page_rows if int(b['id']) == edit_id), None) if edit_id else None
     if edit and int(edit.get('requirement_id') or 0) > 0:
         edit = None
@@ -2447,7 +2495,7 @@ def asset_baseline_save():
     if D.role() not in ('admin', 'user'):
         flash('无权维护用例库', 'error')
         return redirect(url_for('dept_testing.assets'))
-    case_id = int(request.form.get('case_id') or 0)
+    case_id = _as_int(request.form.get('case_id') or 0)
     cid, msg = test_assets.save_library_case(request.form, case_id, D.my_name())
     if msg:
         flash(msg, 'error')
