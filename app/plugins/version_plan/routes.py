@@ -2317,6 +2317,7 @@ def version_release_review(no):
             # 需求是否验收通过取需求工单的真实状态；缺陷是否关闭取部门测试的真实状态。
             checked_demands = {int(d['id']) for d in demands if _demand_accept_state(d)[0]}
             checked_defects = {int(d['id']) for d in defects if (d.get('status') or '') == '已关闭'}
+            accepted_demands = [d for d in demands if int(d['id']) in checked_demands]
             open_demands = [d for d in demands if int(d['id']) not in checked_demands]
             open_defects = [d for d in defects if int(d['id']) not in checked_defects]
             release_type = '完整发布' if (not open_demands and not open_defects) else '有条件发布'
@@ -2327,7 +2328,7 @@ def version_release_review(no):
             confirm_json = json.dumps({
                 'demand_total': len(demands), 'demand_closed': len(demands) - len(open_demands),
                 'defect_total': len(defects), 'defect_closed': len(defects) - len(open_defects),
-                'satisfied_demand_ids': [d['id'] for d in checked_demands],
+                'satisfied_demand_ids': sorted(checked_demands),
                 'open_demand_ids': [d['id'] for d in open_demands],
                 'open_defect_ids': [d['id'] for d in open_defects],
             }, ensure_ascii=False)
@@ -2353,7 +2354,7 @@ def version_release_review(no):
             db.commit()
             # 发布评审通过即自动关闭本版已验收需求；有条件发布只关已满足的，
             # 未验收需求保留，后续验收通过会再次触发自动关闭。
-            auto_closed = _auto_close_released_demands(no, v['product_code'] or '', checked_demands, _my_name())
+            auto_closed = _auto_close_released_demands(no, v['product_code'] or '', accepted_demands, _my_name())
             try:
                 from plugins.file_center.bundle import ensure_bundle
                 ensure_bundle(v['product_code'] or '', no, 'final', _my_name())

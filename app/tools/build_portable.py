@@ -155,6 +155,25 @@ def remove_plugins(app_dir, plugin_ids):
 
 
 def readme(version, demo, excluded=()):
+    if version == '17.9.18.3':
+        return '\n'.join([
+            '业务高效运转系统 v' + version,
+            '=' * 56,
+            '',
+            '【启动】双击 启动系统.bat，浏览器访问 http://127.0.0.1:5000',
+            '【停止】双击 停止系统.bat',
+            '【默认账号】admin / admin123（首次登录后请改密）',
+            '',
+            '【本版变化 v' + version + '】',
+            '',
+            '1. 修复“确认发布”报 int object is not subscriptable：已验收需求编号被误当需求字典取值；现在发布确认与需求自动关闭一次完成。',
+            '2. 保留 v17.9.18.2 的七项修复：转测会签首次反馈、审批状态映射与页内确认、工作台接测通知、批量保存、测试范围方案回读、有条件通过风险说明、发布异常兜底。',
+            '3. 无表结构变更，旧库和整组备份可直接沿用。',
+            '',
+            '【数据】' + ('含脱敏演示数据，可直接登录体验。' if demo else '首次启动自动创建空库，不携带任何演示账号或业务数据。'),
+            '【备份】定期复制 app 下的 business.db 与 data 目录。',
+        ])
+
     if version == '17.9.18.2':
         return '\n'.join([
             '业务高效运转系统 v%s' % version,

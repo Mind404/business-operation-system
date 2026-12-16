@@ -1,3 +1,12 @@
+## v17.9.18.3 发布确认整数下标错误（2026-12-16）
+
+- **现象**：版本 `1.0.0 / JSKF1` 已有多条前置流程完成，点“确认发布”后页面提示“发布失败：'int' object is not subscriptable；版本仍停在待发布评审，数据未写入”。
+- **根因**：`version_release_review()` 组装 `release_confirm_json` 时，`checked_demands` 已经是 `{int}` 需求编号集合，却仍按 `[d['id'] for d in checked_demands]` 逐条当字典取值，第一轮序列化就抛 `TypeError`，事务尚未提交。
+- **连带问题**：即使跳过序列化，后面的 `_auto_close_released_demands()` 需要需求字典列表，传入编号集合会在 `d.get('status')` 处再次失败。只修第一处会变成“已发布但后处理异常”的半成功状态。
+- **修复**：新增 `accepted_demands = [d for d in demands if int(d['id']) in checked_demands]`；JSON 输出 `sorted(checked_demands)`；自动关闭显式传入 `accepted_demands`。
+- **真实数据验证**：用 `17.9.18.0` 整组备份复现原 500；修复后同一备份发布返回 302，`version_plan_versions.status=已发布`、`release_type=有条件发布`，`release_confirm_json` 中 `satisfied_demand_ids=[1]`、`open_defect_ids=[1]`，需求 `JSKF1-REQ-001` 关闭来源为 `release_auto`，缺陷保持待修复，发布说明正常生成。
+- **版本**：`APP_VERSION=17.9.18.3`；无表结构变更。
+
 ## v17.9.18.2 转测会签、接测通知与发布七个链路问题（2026-12-16）
 
 - **首次提交无反馈**：`transfer_save()` 原先先落草稿再校验确认人，首次点击写成 `wf_instance_id`，第二次就被“会签进行中”挡住。现在产品负责人、≥2 名确认人、账号有效性全部前移校验，不通过不写库；重复提交改为中性提示，转测表单加确认弹窗和提交锁。
