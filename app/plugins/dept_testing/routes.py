@@ -56,9 +56,9 @@ REQ_TYPES = ['功能', '性能']
 REQ_SOURCES = ['新增设计', '回归缺陷', '基线功能']
 REQ_SYSTEM_TYPES = ['移动通信', '物联网']
 REQ_MODULES = ['协议栈', '物理层', '平台']
-DESIGN_METHODS = ['等价类+边界值', '判定表+因果图', '正交试验法', '场景法', '错误推测', '探索性测试']
-CASE_TYPES = ['手动', '自动化']
-TEST_ENVS = ['内场', '外场']
+DESIGN_METHODS = D.DESIGN_METHOD_DEFAULTS
+CASE_TYPES = D.CASE_TYPE_DEFAULTS
+TEST_ENVS = D.TEST_ENV_DEFAULTS
 
 
 @blueprint.before_request

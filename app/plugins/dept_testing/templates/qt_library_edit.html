@@ -152,18 +152,12 @@
         </select>
       </div>
       <div class="qt-field">
-        <label>用例类型<b>*</b></label>
-        <select class="qt-select" name="case_type" required>
-          <option value="">请选择</option>
-          {% for x in case_types %}<option value="{{ x }}" {{ 'selected' if item.case_type == x }}>{{ x }}</option>{% endfor %}
-        </select>
+        <label>用例分类 <span class="qt-muted" style="font-weight:400">（可自由填写）</span></label>
+        <input class="qt-input" name="case_type" list="libEditCaseTypeOptions" value="{{ item.case_type or '' }}" placeholder="如：功能 / 接口 / 回归">
       </div>
       <div class="qt-field">
-        <label>测试环境<b>*</b></label>
-        <select class="qt-select" name="test_env" required>
-          <option value="">请选择</option>
-          {% for x in test_envs %}<option value="{{ x }}" {{ 'selected' if item.test_env == x }}>{{ x }}</option>{% endfor %}
-        </select>
+        <label>测试环境 <span class="qt-muted" style="font-weight:400">（可自由填写）</span></label>
+        <input class="qt-input" name="test_env" list="libEditTestEnvOptions" value="{{ item.test_env or '' }}" placeholder="如：内场 / 外场 / 客户环境">
       </div>
       <div class="qt-field full">
         <label>前置条件</label>
@@ -185,6 +179,8 @@
       <a class="qt-btn" href="{{ url_for('dept_testing.library', kind=kind ~ 's' if kind != 'requirement' else 'requirements', campaign='0' if shared else (campaign.id if campaign else '')) }}">取消</a>
     </div>
   </form>
+  <datalist id="libEditCaseTypeOptions">{% for x in case_types %}<option value="{{ x }}"></option>{% endfor %}{% if item.case_type and item.case_type not in case_types %}<option value="{{ item.case_type }}"></option>{% endif %}</datalist>
+  <datalist id="libEditTestEnvOptions">{% for x in test_envs %}<option value="{{ x }}"></option>{% endfor %}{% if item.test_env and item.test_env not in test_envs %}<option value="{{ item.test_env }}"></option>{% endif %}</datalist>
 </div>
 <script>
 function qtFilterPoints(){

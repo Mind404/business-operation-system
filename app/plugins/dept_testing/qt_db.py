@@ -22,6 +22,12 @@ PID = 'dept_testing'
 _T = {}
 
 RESULTS = ['pass', 'fail', 'blocked', 'notrun']
+# 用例分类 / 测试环境 / 测试方法允许测试人员自由填写；这些只是录入时的建议值，
+# 不再作为“只能从固定下拉里选”的硬枚举。筛选项仍从库内实际出现的值动态生成。
+CASE_TYPE_DEFAULTS = ['功能', '接口', '异常', '边界', '性能', '安全', '回归', '兼容性', '手动', '自动化']
+TEST_ENV_DEFAULTS = ['内场', '外场', '实验室', '模拟环境', '现网', '客户环境']
+DESIGN_METHOD_DEFAULTS = ['等价类', '边界值', '等价类+边界值', '判定表', '因果图', '场景法',
+                          '正交试验法', '错误推测', '探索性测试', '故障注入']
 RESULT_LABEL = {'pass': '通过', 'fail': '不通过', 'blocked': '阻塞', 'notrun': '未执行'}
 RESULT_TO_DT = {'pass': '通过', 'fail': '不通过', 'blocked': '阻塞', 'notrun': '待测试'}
 RESULT_FROM_DT = {'通过': 'pass', '不通过': 'fail', '阻塞': 'blocked', '待测试': 'notrun'}
@@ -1741,8 +1747,42 @@ def baseline_cases(product_code='', module='', keyword='', include_disabled=Fals
                          include_disabled=include_disabled)
 
 
+def option_values(field, defaults, limit=80):
+    """字段建议值：固定默认 + 库内已出现的自由填写值，去重保序。
+
+    用例分类、测试环境、测试方法不再限制为固定枚举；页面用 datalist 给建议，
+    数据库里真实出现过的值继续作为筛选项，保证既能自由填又能检索。
+    """
+    allowed = ('case_type', 'test_env', 'design_method')
+    if field not in allowed:
+        raise ValueError('不支持的用例字段：%s' % field)
+    values = [x for x in defaults if x]
+    try:
+        rows = q('SELECT DISTINCT %s AS v FROM %s WHERE campaign_id=0 AND deleted_at IS NULL '
+                 'AND COALESCE(%s,"")<>"" ORDER BY %s' % (field, t('qt_cases'), field, field))
+        for row in rows:
+            value = (row.get('v') or '').strip()
+            if value and value not in values:
+                values.append(value)
+    except Exception:
+        pass
+    return values[:limit]
+
+
+def case_type_options():
+    return option_values('case_type', CASE_TYPE_DEFAULTS)
+
+
+def test_env_options():
+    return option_values('test_env', TEST_ENV_DEFAULTS)
+
+
+def design_method_options():
+    return option_values('design_method', DESIGN_METHOD_DEFAULTS)
+
+
 def library_cases(product_code='', module='', keyword='', include_disabled=False, demand_filter='',
-                  module_id=0):
+                  module_id=0, case_type='', test_env=''):
     """公共用例总库：campaign_id=0 的全部有效用例，不区分基础/需求。"""
     sql = ('SELECT c.*, COALESCE(m.name, c.module, "") AS module_name, '
            'COALESCE(NULLIF(c.demand_no,""), r.demand_no, "") AS demand_no_show, '
@@ -1761,6 +1801,12 @@ def library_cases(product_code='', module='', keyword='', include_disabled=False
     elif module:
         sql += ' AND COALESCE(m.name, c.module, "")=?'
         args.append(module)
+    if case_type:
+        sql += ' AND COALESCE(c.case_type,"")=?'
+        args.append(case_type)
+    if test_env:
+        sql += ' AND COALESCE(c.test_env,"")=?'
+        args.append(test_env)
     if keyword:
         sql += (' AND (c.title LIKE ? OR c.code LIKE ? OR COALESCE(c.ref_code,"") LIKE ? '
                 'OR COALESCE(c.demand_no,"") LIKE ? OR COALESCE(r.title,"") LIKE ? '

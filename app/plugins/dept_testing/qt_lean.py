@@ -2266,18 +2266,21 @@ def _asset_filters():
     demand = (request.args.get('demand') or '').strip()
     if demand not in ('yes', 'no'):
         demand = ''
-    return keyword, product, module_id, demand
+    case_type = (request.args.get('case_type') or '').strip()
+    test_env = (request.args.get('test_env') or '').strip()
+    return keyword, product, module_id, demand, case_type, test_env
 
 
-def _asset_rows(keyword='', product='', module_id=0, demand=''):
+def _asset_rows(keyword='', product='', module_id=0, demand='', case_type='', test_env=''):
     return D.library_cases(product_code=product, module_id=module_id, keyword=keyword,
-                            include_disabled=True, demand_filter=demand)
+                            include_disabled=True, demand_filter=demand,
+                            case_type=case_type, test_env=test_env)
 
 
 @blueprint.route('/assets')
 def assets():
-    keyword, product, module_id, demand = _asset_filters()
-    rows = _asset_rows(keyword, product, module_id, demand)
+    keyword, product, module_id, demand, case_type, test_env = _asset_filters()
+    rows = _asset_rows(keyword, product, module_id, demand, case_type, test_env)
     try:
         page_no = max(1, _as_int(request.args.get('page') or 1, 1))
     except (TypeError, ValueError):
@@ -2307,8 +2310,10 @@ def assets():
     return render_template('qt_lean_assets.html', **_ctx(
         page='assets', cases=page_rows, total=total, page_no=page_no, pages=pages,
         per_page=per_page, keyword=keyword, product=product, module_id=module_id, demand=demand,
+        case_type=case_type, test_env=test_env,
         edit=edit, products=products, modules=modules,
-        case_types=['功能', '接口', '异常', '边界', '性能', '安全', '回归', '兼容性', '手动', '自动化']))
+        case_types=D.case_type_options(), test_envs=D.test_env_options(),
+        design_methods=D.design_method_options()))
 
 
 @blueprint.route('/assets/template.xlsx')
@@ -2338,8 +2343,8 @@ def asset_template():
 
 @blueprint.route('/assets/export.xlsx')
 def asset_export():
-    keyword, product, module_id, demand = _asset_filters()
-    rows = _asset_rows(keyword, product, module_id, demand)
+    keyword, product, module_id, demand, case_type, test_env = _asset_filters()
+    rows = _asset_rows(keyword, product, module_id, demand, case_type, test_env)
     data = []
     for c in rows:
         data.append([
@@ -2409,11 +2414,11 @@ def _import_one(item, stats):
         module = old.get('module') or ''
         if module_name:
             mr = D.module_by_name(module_name)
-            if not mr or (mr.get('status') or 'active') != 'active':
-                stats['skip'] += 1
-                stats['errors'].append('%s：模块「%s」未启用' % (code or title, module_name))
-                return
-            module_id, module = int(mr['id']), mr['name']
+            if mr and (mr.get('status') or 'active') == 'active':
+                module_id, module = int(mr['id']), mr['name']
+            else:
+                # 模块字典没有登记也允许保留自由文本；不再因为模块未启用整行失败。
+                module_id, module = 0, module_name
         D.run('UPDATE %s SET title=?, priority=?, case_type=?, test_env=?, design_method=?, precondition=?, '
               'steps=?, expected=?, product_code=?, module=?, module_id=?, maintainer=?, status=?, updated_at=? '
               'WHERE id=?' % D.t('qt_cases'),
@@ -2424,24 +2429,15 @@ def _import_one(item, stats):
         D.refresh_case_hash(int(row['id']))
         stats['update'] += 1
         return
-    # 新增：必须完整。
-    if (item.get('demand_no') or '').strip():
-        stats['error'] += 1
-        stats['errors'].append('%s：关联需求只读，需求用例请到需求工单新增' % (title or code or '第 %d 行' % stats['row']))
-        return
-    missing = [label for key, label in (
-        ('title', '用例标题'), ('product_code', '产品'), ('module', '模块'), ('priority', '优先级'),
-        ('case_type', '用例类型'), ('test_env', '测试环境'), ('precondition', '前置条件'),
-        ('steps', '操作步骤'), ('expected', '预期结果')) if not (item.get(key) or '').strip()]
-    if missing:
-        stats['error'] += 1
-        stats['errors'].append('%s：缺少 %s' % (title or code or '第 %d 行' % stats['row'], '、'.join(missing)))
-        return
-    mr = D.module_by_name(module_name)
-    if not mr or (mr.get('status') or 'active') != 'active':
-        stats['error'] += 1
-        stats['errors'].append('%s：模块「%s」未启用，先到设置添加' % (title, module_name))
-        return
+    # 新增：公共库允许先只填标题，分类/环境/步骤/预期都可以后补。
+    # 关联需求列在公共库导入时只作为来源信息，不建立需求关联，也不阻断导入。
+    module_id, module = 0, '未分模块'
+    if module_name:
+        mr = D.module_by_name(module_name)
+        if mr and (mr.get('status') or 'active') == 'active':
+            module_id, module = int(mr['id']), mr['name']
+        else:
+            module = module_name
     new_code = code or D.next_code('case')
     cid = D.run('INSERT INTO %s(campaign_id, code, ref_code, title, priority, case_type, test_env, '
                 'precondition, steps, expected, design_method, case_kind, product_code, module, module_id, '
@@ -2450,7 +2446,7 @@ def _import_one(item, stats):
                 (new_code, (item.get('ref_code') or '').strip(), title, priority, case_type, test_env,
                  (item.get('precondition') or '').strip(), (item.get('steps') or '').strip(),
                  (item.get('expected') or '').strip(), (item.get('design_method') or '').strip(),
-                 product, mr['name'], int(mr['id']), (item.get('maintainer') or '').strip() or D.my_name(),
+                 product, module, module_id, (item.get('maintainer') or '').strip() or D.my_name(),
                  (status or 'active'), _now(), _now()))
     D.refresh_case_hash(int(cid))
     stats['create'] += 1

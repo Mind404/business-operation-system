@@ -150,12 +150,20 @@
         storageDel(draftUrlKey(form));
     }
 
-    function addBanner(form, draft, submitted) {
+    function addBanner(form, draft, submitted, auto) {
         var banner = document.createElement('div');
         banner.className = 'form-draft-banner';
         var when = statusText(draft.ts, '').replace('草稿已自动保存 · ', '');
-        banner.innerHTML = '<span>' + (submitted ? '这是上次已提交的草稿' : '已恢复草稿') + '（' + when + '）。' +
-            '附件不会保存，需要重新选择。</span><button type="button" data-fd-clear>丢弃草稿</button>';
+        var label = submitted ? '这是上次已提交的草稿' : (auto ? '已恢复草稿' : '检测到本机草稿');
+        banner.innerHTML = '<span>' + label + '（' + when + '）。附件不会保存，需要重新选择。</span>' +
+            (auto ? '' : '<button type="button" data-fd-restore>恢复草稿</button>') +
+            '<button type="button" data-fd-clear>丢弃草稿</button>';
+        var restore = banner.querySelector('[data-fd-restore]');
+        if (restore) restore.addEventListener('click', function () {
+            apply(form, draft.data);
+            form.dispatchEvent(new CustomEvent('formdraft:restored', {bubbles: true}));
+            banner.remove();
+        });
         banner.querySelector('[data-fd-clear]').addEventListener('click', function () {
             if (!confirm('确定丢弃这份草稿？')) return;
             discard(form);
@@ -173,17 +181,26 @@
         var draft = null;
         try { draft = raw ? JSON.parse(raw) : null; } catch (e) { draft = null; }
         var submitted = !!(draft && draft.submitted);
+        var auto = form.getAttribute('data-draft-auto') !== '0';
         if (valid(draft)) {
-            // 自动恢复：新表单通常没有服务端回填；若是编辑页请勿加 data-draft-form。
-            apply(form, draft.data);
-            addBanner(form, draft, submitted);
-            form.dispatchEvent(new CustomEvent('formdraft:restored', {bubbles: true}));
+            if (auto) {
+                // 新表单默认自动恢复；编辑页/已有服务端内容用 data-draft-auto=0，先提示再恢复。
+                apply(form, draft.data);
+                form.dispatchEvent(new CustomEvent('formdraft:restored', {bubbles: true}));
+            }
+            addBanner(form, draft, submitted, auto);
         } else if (raw) {
             storageDel(key);
         }
-        var dock = makeDock(form);
+        // 编辑页用 data-draft-auto=0，页面本身已有“保存草稿”按钮；不再叠加右下角浮动条，
+        // 否则同一详情页的方案表单和用例表单会出现两条重叠的浮动栏。
+        var dock = auto ? makeDock(form) : null;
         current = {form: form, dock: dock};
-        form.querySelectorAll('[data-draft-save]').forEach(function (btn) {
+        // 按钮可能通过 form 属性关联到表单（方案表单是空 form + 外部输入），
+        // 不能只查 form 内部，否则“保存草稿”点了没反应。
+        Array.prototype.forEach.call(document.querySelectorAll('[data-draft-save]'), function (btn) {
+            var owner = btn.form || btn.closest('form');
+            if (owner !== form) return;
             btn.addEventListener('click', function (e) {
                 e.preventDefault();
                 save(form, '草稿已保存');
@@ -196,6 +213,13 @@
         }
         form.addEventListener('input', onChange);
         form.addEventListener('change', onChange);
+        // 方案表单的字段用 form="schemeForm" 关联在 form 外部，input/change 不会冒泡到 form，
+        // 必须逐个控件绑定，否则边填边自动存草稿不会生效。
+        Array.prototype.forEach.call(form.elements, function (el) {
+            if (el.form && el.form !== form) return;
+            el.addEventListener('input', onChange);
+            el.addEventListener('change', onChange);
+        });
         form.addEventListener('submit', function () {
             // 提交后如果成功跳到别的页面，由页面启动逻辑清掉草稿；失败留在本页则保留。
             var d = read(form);

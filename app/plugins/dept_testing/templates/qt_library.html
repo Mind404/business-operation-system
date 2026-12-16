@@ -206,8 +206,8 @@
           {% for p in shared_points %}<option value="{{ p.id }}">{{ p.code }} {{ p.title[:24] }}</option>{% endfor %}</select></div>
         <div class="qt-field"><label>优先级</label><select class="qt-select" name="priority"><option>中</option><option>高</option><option>低</option></select></div>
         <div class="qt-field"><label>第三方用例编号</label><input class="qt-input" name="ref_code" placeholder="可选，外部系统编号"></div>
-        <div class="qt-field"><label>用例类型</label><select class="qt-select" name="case_type"><option value="">请选择</option>{% for x in case_types %}<option>{{ x }}</option>{% endfor %}</select></div>
-        <div class="qt-field"><label>测试环境</label><select class="qt-select" name="test_env"><option value="">请选择</option>{% for x in test_envs %}<option>{{ x }}</option>{% endfor %}</select></div>
+        <div class="qt-field"><label>用例分类 <span class="qt-muted">（可自由填写）</span></label><input class="qt-input" name="case_type" list="libCaseTypeOptions" placeholder="如：功能 / 接口 / 回归"></div>
+        <div class="qt-field"><label>测试环境 <span class="qt-muted">（可自由填写）</span></label><input class="qt-input" name="test_env" list="libTestEnvOptions" placeholder="如：内场 / 外场 / 客户环境"></div>
         <div class="qt-field full"><label>前置条件</label><textarea class="qt-textarea" name="precondition"></textarea></div>
         <div class="qt-field full"><label>步骤</label><textarea class="qt-textarea" name="steps"></textarea></div>
         <div class="qt-field full"><label>预期</label><textarea class="qt-textarea" name="expected"></textarea></div>
@@ -510,4 +510,6 @@ document.addEventListener('DOMContentLoaded', function(){
   qtLibUpdateCount();
 });
 </script>
+  <datalist id="libCaseTypeOptions">{% for x in case_types %}<option value="{{ x }}"></option>{% endfor %}</datalist>
+  <datalist id="libTestEnvOptions">{% for x in test_envs %}<option value="{{ x }}"></option>{% endfor %}</datalist>
 {% endblock %}

@@ -75,7 +75,7 @@ LEVELS = [('L1', 'L1 模块内', '资源组自决议'),
           ('L3', 'L3 项目组', '组织专项会议')]
 LEVEL_MAP = {k: (label, decider) for k, label, decider in LEVELS}
 
-# 测试方案：用例类型/环境/优先级。与部门测试的用例库口径保持一致，避免转测后二次翻译。
+# 测试方案：用例分类/环境/优先级。分类、环境允许自由填写，建议值与部门测试用例库共用。
 TEST_CASE_PRIORITIES = ['高', '中', '低']
 TEST_CASE_TYPES = ['功能', '接口', '异常', '边界', '性能', '安全', '回归', '兼容性']
 TEST_ENVS = ['实验室', '模拟环境', '现网', '客户环境', '其他']
@@ -3747,7 +3747,9 @@ def detail(order_id):
                            baseline_cases=baseline_list, baseline_keyword=baseline_keyword,
                            case_modules=test_assets.Q.module_list(include_disabled=False),
                            edit_case=edit_case, edit_case_id=edit_case_id,
-                           test_case_types=TEST_CASE_TYPES, test_envs=TEST_ENVS,
+                           test_case_types=test_assets.Q.case_type_options(),
+                           test_envs=test_assets.Q.test_env_options(),
+                           test_design_methods=test_assets.Q.design_method_options(),
                            test_priorities=TEST_CASE_PRIORITIES,
                            confirmer_logs=[t for t in timeline if t['action'] == '转交需求确认人'],
                            next_action=NEXT_ACTION.get(row['status']), ADVANCE=ADVANCE,

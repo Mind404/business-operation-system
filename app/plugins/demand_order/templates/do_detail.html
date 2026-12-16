@@ -397,7 +397,8 @@
         <b>当前流程</b>
         <span>需求登记 → 需求确认人评审并指定方案制定人 → 方案制定人锁定方案并指定测试方案确认人 → 测试方案确认人编写/锁定测试用例 → 进入版本规划</span>
       </div>
-      <form id="schemeForm" method="post" action="{{ url_for('demand_order.scheme', order_id=row['id']) }}"></form>
+      <form id="schemeForm" method="post" action="{{ url_for('demand_order.scheme', order_id=row['id']) }}"
+            data-draft-form="demand_order:scheme:{{ row['id'] }}" data-draft-auto="0"></form>
 
       <div class="do-sec">
         <div class="do-sec-head"><span class="do-sec-no">1</span><div><b>方案定义</b><span>怎么做、什么时候做完；等级和实现方案是后续排版本的前提</span></div></div>
@@ -449,6 +450,7 @@
 
         {% if can_scheme_edit %}
         <div class="do-actions">
+          <button class="do-btn" type="button" form="schemeForm" data-draft-save title="只保存在本机浏览器，不占用方案锁定；附件需重新选择">保存草稿</button>
           <button class="do-btn" type="submit" form="schemeForm">保存方案</button>
           {% if row['status'] == '待方案' and not scheme_locked %}
           <button class="do-btn primary" type="button"
@@ -494,17 +496,17 @@
             <div class="do-field do-span2"><label class="do-label">测试方案确认人 <em class="do-req">*</em></label>
               {% if scheme_locked and current_test_owner %}
               <div class="do-readonly">{{ current_test_owner|disp }}</div>
-              <input type="hidden" name="test_plan_owner" form="schemeForm" value="{{ current_test_owner }}">
+              <input type="hidden" name="test_plan_owner" form="schemeForm" value="{{ current_test_owner }}" data-draft-ignore="1">
               {% else %}
-              <select class="do-select" name="test_plan_owner" form="schemeForm" data-searchable required>
+              <select class="do-select" name="test_plan_owner" form="schemeForm" data-searchable required data-draft-ignore="1">
                 <option value="">请选择测试方案确认人</option>
                 {% for u in assignable_users %}<option value="{{ u['username'] }}" {{ 'selected' if current_test_owner and current_test_owner == u['username'] }}>{{ u['display_name'] or u['username'] }}</option>{% endfor %}
               </select>
               {% endif %}
               <div class="do-muted" style="font-size:11px;margin-top:4px">不能与方案制定人、需求提出人、登记人相同，避免自审。</div>
             </div>
-            <div class="do-field"><label class="do-label">测试方案参与人</label><input class="do-input" name="test_plan_participants" form="schemeForm" value="{{ current_test_participants }}" placeholder="多人用逗号分隔"></div>
-            <div class="do-field"><label class="do-label">测试方案输出时间</label><input class="do-input" type="date" name="test_plan_output_date" form="schemeForm" value="{{ current_test_output_date }}"></div>
+            <div class="do-field"><label class="do-label">测试方案参与人</label><input class="do-input" name="test_plan_participants" form="schemeForm" value="{{ current_test_participants }}" placeholder="多人用逗号分隔" data-draft-ignore="1"></div>
+            <div class="do-field"><label class="do-label">测试方案输出时间</label><input class="do-input" type="date" name="test_plan_output_date" form="schemeForm" value="{{ current_test_output_date }}" data-draft-ignore="1"></div>
           </div>
           <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:18px">
             <button class="do-btn" type="button" onclick="this.closest('dialog').close()">取消</button>
@@ -677,14 +679,18 @@
       {% if test_design_form_editable and baseline_cases %}
       <div style="margin-top:10px;padding:12px;border:1px dashed #cbd5e1;border-radius:8px;background:#f8fafc">
         <form method="post" action="{{ url_for('demand_order.test_case_ref_add', order_id=row['id']) }}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <select class="do-select" id="caseTypeFilter" name="case_type_filter" style="max-width:130px">
-            <option value="">用例类型：全部</option>
+          <select class="do-select" id="caseTypeFilter" style="max-width:140px">
+            <option value="">用例分类：全部</option>
             {% for t in test_case_types %}<option value="{{ t }}">{{ t }}</option>{% endfor %}
+          </select>
+          <select class="do-select" id="caseEnvFilter" style="max-width:140px">
+            <option value="">测试环境：全部</option>
+            {% for e in test_envs %}<option value="{{ e }}">{{ e }}</option>{% endfor %}
           </select>
           <select class="do-select" id="casePick" name="case_id" required data-searchable style="flex:1;min-width:320px">
             <option value="">输入编号 / 标题 / 模块 / 需求搜索公共用例</option>
             {% for b in baseline_cases[:300] %}
-            <option value="{{ b['id'] }}" data-case-type="{{ b['case_type'] or '' }}">{{ b['code'] }} · {{ b['title'] }} · {{ b['case_type'] or '未分类' }} · {{ b['module_name'] or b['module'] or '未分模块' }}{% if b['demand_no_show'] %} · {{ b['demand_no_show'] }}{% endif %}</option>
+            <option value="{{ b['id'] }}" data-case-type="{{ b['case_type'] or '' }}" data-test-env="{{ b['test_env'] or '' }}">{{ b['code'] }} · {{ b['title'] }} · {{ b['case_type'] or '未分类' }} · {{ b['module_name'] or b['module'] or '未分模块' }}{% if b['demand_no_show'] %} · {{ b['demand_no_show'] }}{% endif %}</option>
             {% endfor %}
           </select>
           <button class="do-btn" type="submit">引用到本需求</button>
@@ -693,20 +699,25 @@
         <script>
         (function () {
           var typeSel = document.getElementById('caseTypeFilter');
+          var envSel = document.getElementById('caseEnvFilter');
           var pick = document.getElementById('casePick');
           if (!typeSel || !pick) return;
           function applyType() {
             var t = typeSel.value;
+            var e = envSel ? envSel.value : '';
             var chosenHidden = false;
             Array.prototype.forEach.call(pick.options, function (o) {
               if (!o.value) return;
-              var on = !t || (o.getAttribute('data-case-type') || '') === t;
+              var onType = !t || (o.getAttribute('data-case-type') || '') === t;
+              var onEnv = !e || (o.getAttribute('data-test-env') || '') === e;
+              var on = onType && onEnv;
               o.hidden = !on;
               if (!on && o.selected) chosenHidden = true;
             });
             if (chosenHidden) { pick.value = ''; pick.dispatchEvent(new Event('change', {bubbles: true})); }
           }
           typeSel.addEventListener('change', applyType);
+          if (envSel) envSel.addEventListener('change', applyType);
         })();
         </script>
       </div>
@@ -716,34 +727,39 @@
     {% if test_design_form_editable %}
     <div class="do-card" id="case-form">
       <h2>{{ '编辑测试用例' if edit_case else '新增测试用例' }} <span class="do-muted" style="font-weight:400">用例编号保存后自动生成</span></h2>
-      <form method="post" action="{{ url_for('demand_order.test_case_save', order_id=row['id']) }}" class="do-case-form">
+      <form method="post" action="{{ url_for('demand_order.test_case_save', order_id=row['id']) }}" class="do-case-form"
+            id="caseForm" data-draft-form="demand_order:test-case:{{ row['id'] }}:{{ edit_case['id'] if edit_case else 'new' }}" data-draft-auto="0">
         <input type="hidden" name="case_id" value="{{ edit_case['id'] if edit_case else '' }}">
         <div class="do-grid">
           <div class="do-field do-span2"><label class="do-label">用例标题 *</label><input class="do-input" name="title" value="{{ edit_case['title'] if edit_case else '' }}" placeholder="例如：远程控制响应超时后自动重连" required></div>
-          <div class="do-field"><label class="do-label">所属模块 *</label><select class="do-select" name="module" required data-searchable>
-            <option value="">请选择</option>
+          <div class="do-field"><label class="do-label">所属模块 <span class="do-muted">（可选，默认跟随需求模块）</span></label><select class="do-select" name="module" data-searchable>
+            <option value="">跟随需求模块（不填）</option>
             {% for m in case_modules %}<option value="{{ m.name }}" {{ 'selected' if edit_case and edit_case['module']==m.name }}>{{ m.name }}</option>{% endfor %}
             {% if edit_case and edit_case['module'] and edit_case['module'] not in case_modules|map(attribute='name')|list %}<option value="{{ edit_case['module'] }}" selected>{{ edit_case['module'] }}</option>{% endif %}
           </select></div>
-          <div class="do-field do-span2"><label class="do-label">测试方法 <span class="do-muted">（锁定前补齐）</span></label><input class="do-input" name="design_method" value="{{ edit_case['design_method'] if edit_case else '' }}" placeholder="等价类 / 边界值 / 故障注入 / 回归"></div>
+          <div class="do-field"><label class="do-label">用例分类 <span class="do-muted">（可自由填写）</span></label><input class="do-input" name="case_type" list="doCaseTypeOptions" value="{{ edit_case['case_type'] if edit_case else '' }}" placeholder="如：功能 / 接口 / 回归"></div>
+          <div class="do-field"><label class="do-label">测试环境 <span class="do-muted">（可自由填写）</span></label><input class="do-input" name="test_env" list="doTestEnvOptions" value="{{ edit_case['test_env'] if edit_case else '' }}" placeholder="如：内场 / 外场 / 客户环境"></div>
           <div class="do-field"><label class="do-label">优先级</label><select class="do-select" name="priority">{% for p in test_priorities %}<option value="{{ p }}" {{ 'selected' if (edit_case and edit_case['priority']==p) or (not edit_case and p=='中') }}>{{ p }}</option>{% endfor %}</select></div>
-          <div class="do-field"><label class="do-label">用例分类</label><select class="do-select" name="case_type"><option value="">请选择</option>{% for t in test_case_types %}<option value="{{ t }}" {{ 'selected' if edit_case and edit_case['case_type']==t }}>{{ t }}</option>{% endfor %}<option value="手动" {{ 'selected' if edit_case and edit_case['case_type']=='手动' }}>手动</option><option value="自动化" {{ 'selected' if edit_case and edit_case['case_type']=='自动化' }}>自动化</option></select></div>
-          <div class="do-field"><label class="do-label">测试环境</label><select class="do-select" name="test_env"><option value="">请选择</option>{% for e in test_envs %}<option value="{{ e }}" {{ 'selected' if edit_case and edit_case['test_env']==e }}>{{ e }}</option>{% endfor %}</select></div>
+          <div class="do-field do-span3"><label class="do-label">测试方法 <span class="do-muted">（可自由填写，锁定前补齐）</span></label><input class="do-input" name="design_method" list="doDesignMethodOptions" value="{{ edit_case['design_method'] if edit_case else '' }}" placeholder="等价类 / 边界值 / 故障注入 / 回归"></div>
           <div class="do-field do-span3"><label class="do-label">前置条件</label><textarea class="do-textarea" name="precondition" style="min-height:54px" placeholder="账号、设备、网络、数据准备等">{{ edit_case['precondition'] if edit_case else '' }}</textarea></div>
           <div class="do-field do-span2"><label class="do-label">操作步骤 <span class="do-muted">（锁定前补齐）</span></label><textarea class="do-textarea" name="steps" style="min-height:120px" placeholder="一行一步，建议写清操作对象和判断点">{{ edit_case['steps'] if edit_case else '' }}</textarea></div>
           <div class="do-field"><label class="do-label">预期结果 <span class="do-muted">（锁定前补齐）</span></label><textarea class="do-textarea" name="expected" style="min-height:120px" placeholder="可观察、可判定的结果">{{ edit_case['expected'] if edit_case else '' }}</textarea></div>
         </div>
         <div class="do-actions">
+          <button class="do-btn" type="button" data-draft-save title="只保存在本机浏览器，不占用测试方案锁定；附件需重新选择">保存草稿</button>
           <button class="do-btn primary" type="submit">{{ '保存修改' if edit_case else '保存用例' }}</button>
           {% if edit_case %}<a class="do-btn" href="?tab=test_design">取消编辑</a>{% endif %}
         </div>
       </form>
+      <datalist id="doCaseTypeOptions">{% for t in test_case_types %}<option value="{{ t }}"></option>{% endfor %}{% if edit_case and edit_case['case_type'] and edit_case['case_type'] not in test_case_types %}<option value="{{ edit_case['case_type'] }}"></option>{% endif %}</datalist>
+      <datalist id="doTestEnvOptions">{% for e in test_envs %}<option value="{{ e }}"></option>{% endfor %}{% if edit_case and edit_case['test_env'] and edit_case['test_env'] not in test_envs %}<option value="{{ edit_case['test_env'] }}"></option>{% endif %}</datalist>
+      <datalist id="doDesignMethodOptions">{% for m in test_design_methods %}<option value="{{ m }}"></option>{% endfor %}{% if edit_case and edit_case['design_method'] and edit_case['design_method'] not in test_design_methods %}<option value="{{ edit_case['design_method'] }}"></option>{% endif %}</datalist>
     </div>
 
     {% if can_test_design_edit and (row['status'] == '待测试方案' or test_unlock.grant) %}
     <div class="do-card" style="border-color:#bbf7d0;background:#f7fffb">
       <h2>{{ '重新固定测试方案' if test_unlock.grant else '固定测试方案' }} <span class="do-muted" style="font-weight:400">{{ '改完立即收回修改窗口' if test_unlock.grant else '固定后需求才进入版本规划候选' }}</span></h2>
-      <p class="do-muted" style="margin:-4px 0 10px">固定前请确认：至少 1 条用例；每条用例都有标题、优先级、类型、环境、模块、操作步骤、预期结果；前置条件可空。固定后部门测试转测会直接带出这批判例；普通用户如需再改，必须走管理员审批。</p>
+      <p class="do-muted" style="margin:-4px 0 10px">固定前请确认：至少 1 条用例；每条用例都有标题、优先级、操作步骤、预期结果；用例分类、测试环境、所属模块可后补，前置条件可空。固定后部门测试转测会直接带出这批判例；普通用户如需再改，必须走管理员审批。</p>
       <form method="post" action="{{ url_for('demand_order.test_design_lock', order_id=row['id']) }}" onsubmit="return confirm('固定测试方案后用例只读，普通用户需管理员审批才能再改，确定？')">
         <button class="do-btn primary" type="submit" {{ 'disabled' if not test_summary.case_total }}>{{ '重新固定测试方案' if test_unlock.grant else '固定测试方案' }}（共 {{ test_summary.custom_count }} 条）</button>
         {% if not test_summary.case_total %}<span class="do-muted" style="margin-left:8px">先保存至少一条需求用例</span>{% endif %}

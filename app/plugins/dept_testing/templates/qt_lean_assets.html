@@ -12,7 +12,7 @@
     <div class="qt-head-actions">
       <button type="button" class="qt-btn qt-btn-primary" onclick="document.getElementById('case-dialog').showModal()">＋ 新增用例</button>
       <button type="button" class="qt-btn" onclick="document.getElementById('import-dialog').showModal()">导入</button>
-      <a class="qt-btn" href="{{ url_for('dept_testing.asset_export', q=keyword, product=product, module_id=module_id, demand=demand) }}">导出</a>
+      <a class="qt-btn" href="{{ url_for('dept_testing.asset_export', q=keyword, product=product, module_id=module_id, demand=demand, case_type=case_type, test_env=test_env) }}">导出</a>
       <a class="qt-btn" href="{{ url_for('dept_testing.asset_template') }}">下载模板</a>
     </div>
   </div>
@@ -28,10 +28,18 @@
         <option value="">全部模块</option>
         {% for m in modules %}<option value="{{ m.id }}" {{ 'selected' if m.id==module_id }}>{{ m.name }}{{ '（停用）' if m.status!='active' }}</option>{% endfor %}
       </select>
-      <select class="qt-input" name="demand" style="max-width:160px">
+      <select class="qt-input" name="demand" style="max-width:150px">
         <option value="">全部用例</option>
         <option value="yes" {{ 'selected' if demand=='yes' }}>已挂需求</option>
         <option value="no" {{ 'selected' if demand=='no' }}>未挂需求</option>
+      </select>
+      <select class="qt-input" name="case_type" style="max-width:150px">
+        <option value="">全部用例分类</option>
+        {% for x in case_types %}<option value="{{ x }}" {{ 'selected' if case_type==x }}>{{ x }}</option>{% endfor %}
+      </select>
+      <select class="qt-input" name="test_env" style="max-width:150px">
+        <option value="">全部测试环境</option>
+        {% for x in test_envs %}<option value="{{ x }}" {{ 'selected' if test_env==x }}>{{ x }}</option>{% endfor %}
       </select>
       <button class="qt-btn">筛选</button>
       <a class="qt-btn qt-btn-plain" href="{{ url_for('dept_testing.assets') }}">清空</a>
@@ -46,8 +54,8 @@
             <th>产品 / 模块</th>
             <th>关联需求</th>
             <th>优先级</th>
-            <th>类型</th>
-            <th>环境</th>
+            <th>用例分类</th>
+            <th>测试环境</th>
             <th>负责人</th>
             <th>状态</th>
             <th></th>
@@ -116,22 +124,22 @@
         <input type="hidden" name="case_id" value="{{ edit.id if edit else 0 }}">
         <div class="qt-grid" style="grid-template-columns:repeat(3,minmax(0,1fr))">
           <div class="qt-field" style="grid-column:span 2"><label>用例标题 *</label><input class="qt-input" name="title" value="{{ edit.title if edit else '' }}" required></div>
-          <div class="qt-field"><label>优先级 *</label><select class="qt-input" name="priority">{% for p in ['高','中','低'] %}<option value="{{ p }}" {{ 'selected' if edit and edit.priority==p or (not edit and p=='中') }}>{{ p }}</option>{% endfor %}</select></div>
-          <div class="qt-field"><label>产品 *</label><select class="qt-input" name="product_code" required>
-            <option value="">请选择</option>
-            {% for p in products %}<option value="{{ p }}" {{ 'selected' if edit and edit.product_code==p or (not edit and p==product) }}>{{ p }}</option>{% endfor %}
-            {% if edit and edit.product_code and edit.product_code not in products %}<option value="{{ edit.product_code }}" selected>{{ edit.product_code }}</option>{% endif %}
-          </select></div>
-          <div class="qt-field"><label>模块 *</label><select class="qt-input" name="module_id" required data-searchable>
-            <option value="">请选择</option>
+          <div class="qt-field"><label>所属模块 <span class="qt-muted">（可选，用于筛选）</span></label><select class="qt-input" name="module_id" data-searchable>
+            <option value="">未分模块</option>
             {% for m in modules %}<option value="{{ m.id }}" {{ 'selected' if edit and edit.module_id==m.id }} {{ 'disabled' if m.status!='active' and (not edit or edit.module_id!=m.id) }}>{{ m.name }}{{ '（停用）' if m.status!='active' }}</option>{% endfor %}
             {% if edit and edit.module_id and edit.module_id not in modules|map(attribute='id')|list %}<option value="{{ edit.module_id }}" selected>{{ edit.module_name or edit.module }}</option>{% endif %}
           </select></div>
-          <div class="qt-field"><label>负责人</label><input class="qt-input" name="maintainer" value="{{ edit.maintainer if edit else '' }}"></div>
-          <div class="qt-field"><label>用例类型 *</label><select class="qt-input" name="case_type">{% for t in case_types %}<option value="{{ t }}" {{ 'selected' if edit and edit.case_type==t or (not edit and t=='手动') }}>{{ t }}</option>{% endfor %}{% if edit and edit.case_type and edit.case_type not in case_types %}<option value="{{ edit.case_type }}" selected>{{ edit.case_type }}</option>{% endif %}</select></div>
-          <div class="qt-field"><label>测试环境 *</label><select class="qt-input" name="test_env">{% for e in ['内场','外场'] %}<option value="{{ e }}" {{ 'selected' if edit and edit.test_env==e or (not edit and e=='内场') }}>{{ e }}</option>{% endfor %}</select></div>
+          <div class="qt-field"><label>用例分类 <span class="qt-muted">（可自由填写）</span></label><input class="qt-input" name="case_type" list="assetCaseTypeOptions" value="{{ edit.case_type if edit else '' }}" placeholder="如：功能 / 接口 / 回归"></div>
+          <div class="qt-field"><label>测试环境 <span class="qt-muted">（可自由填写）</span></label><input class="qt-input" name="test_env" list="assetTestEnvOptions" value="{{ edit.test_env if edit else '' }}" placeholder="如：内场 / 外场 / 客户环境"></div>
+          <div class="qt-field"><label>优先级</label><select class="qt-input" name="priority">{% for p in ['高','中','低'] %}<option value="{{ p }}" {{ 'selected' if edit and edit.priority==p or (not edit and p=='中') }}>{{ p }}</option>{% endfor %}</select></div>
+          <div class="qt-field" style="grid-column:span 2"><label>测试方法 <span class="qt-muted">（可自由填写）</span></label><input class="qt-input" name="design_method" list="assetDesignMethodOptions" value="{{ edit.design_method if edit else '' }}" placeholder="等价类 / 边界值 / 故障注入"></div>
           <div class="qt-field"><label>状态</label><select class="qt-input" name="status"><option value="active" {{ 'selected' if not edit or edit.status=='active' }}>启用</option><option value="disabled" {{ 'selected' if edit and edit.status=='disabled' }}>停用</option></select></div>
-          <div class="qt-field" style="grid-column:span 3"><label>测试方法</label><input class="qt-input" name="design_method" value="{{ edit.design_method if edit else '' }}" placeholder="等价类 / 边界值 / 故障注入"></div>
+          <div class="qt-field"><label>产品</label><select class="qt-input" name="product_code">
+            <option value="">未指定</option>
+            {% for p in products %}<option value="{{ p }}" {{ 'selected' if edit and edit.product_code==p or (not edit and p==product) }}>{{ p }}</option>{% endfor %}
+            {% if edit and edit.product_code and edit.product_code not in products %}<option value="{{ edit.product_code }}" selected>{{ edit.product_code }}</option>{% endif %}
+          </select></div>
+          <div class="qt-field"><label>负责人</label><input class="qt-input" name="maintainer" value="{{ edit.maintainer if edit else '' }}"></div>
           <div class="qt-field" style="grid-column:span 3"><label>前置条件</label><textarea class="qt-input" name="precondition" rows="2" placeholder="可先空着，锁定/转测前再补">{{ edit.precondition if edit else '' }}</textarea></div>
           <div class="qt-field" style="grid-column:span 2"><label>操作步骤</label><textarea class="qt-input" name="steps" rows="5" placeholder="允许先存草稿">{{ edit.steps if edit else '' }}</textarea></div>
           <div class="qt-field"><label>预期结果</label><textarea class="qt-input" name="expected" rows="5" placeholder="允许先存草稿">{{ edit.expected if edit else '' }}</textarea></div>
@@ -144,6 +152,9 @@
       </form>
     </div>
   </dialog>
+  <datalist id="assetCaseTypeOptions">{% for t in case_types %}<option value="{{ t }}"></option>{% endfor %}</datalist>
+  <datalist id="assetTestEnvOptions">{% for e in test_envs %}<option value="{{ e }}"></option>{% endfor %}</datalist>
+  <datalist id="assetDesignMethodOptions">{% for m in design_methods %}<option value="{{ m }}"></option>{% endfor %}</datalist>
   {% if edit %}
   <script>document.addEventListener('DOMContentLoaded',function(){var d=document.getElementById('case-dialog'); d&&d.showModal();});</script>
   {% endif %}
@@ -154,7 +165,7 @@
       <button type="button" class="qt-dialog-close" onclick="this.closest('dialog').close()">×</button>
     </div>
     <div class="qt-dialog-body">
-      <p class="qt-small qt-muted" style="margin:0 0 12px">建议先下载模板。新增行必须填完整；更新行可只填要改的字段，空值保持原值，填 <b>[清空]</b> 才清空。需求用例、已有执行记录的用例会跳过。</p>
+      <p class="qt-small qt-muted" style="margin:0 0 12px">建议先下载模板。新增行至少填「用例标题」，用例分类、测试环境、所属模块、步骤、预期都可后补；更新行只填要改的字段，空值保持原值，填 <b>[清空]</b> 才清空。公共库导入会忽略「关联需求」列；需求用例请到需求工单新增，已有执行记录的用例会跳过。</p>
       <form method="post" action="{{ url_for('dept_testing.asset_import') }}" enctype="multipart/form-data">
         <div class="qt-field"><label>Excel 文件 *</label><input class="qt-input" type="file" name="file" accept=".xlsx" required></div>
         <div class="qt-actions" style="margin-top:12px">

@@ -691,9 +691,11 @@
         <input class="qt-input" name="title" placeholder="用例标题 *">
         <div class="qt-inline" style="display:grid;grid-template-columns:1fr 1fr">
           <select class="qt-input" name="priority"><option>高</option><option selected>中</option><option>低</option></select>
-          <select class="qt-input" name="case_type"><option selected>手动</option><option>自动化</option><option>功能</option><option>异常</option><option>边界</option><option>性能</option></select>
+          <input class="qt-input" name="case_type" list="qtTaskCaseTypeOptions" value="手动" placeholder="用例分类（可自由填写）">
         </div>
-        <input class="qt-input" name="test_env" value="内场" placeholder="测试环境">
+        <input class="qt-input" name="test_env" list="qtTaskTestEnvOptions" value="内场" placeholder="测试环境（可自由填写）">
+        <datalist id="qtTaskCaseTypeOptions"><option value="功能"></option><option value="接口"></option><option value="异常"></option><option value="边界"></option><option value="性能"></option><option value="安全"></option><option value="回归"></option><option value="兼容性"></option><option value="手动"></option><option value="自动化"></option></datalist>
+        <datalist id="qtTaskTestEnvOptions"><option value="内场"></option><option value="外场"></option><option value="实验室"></option><option value="模拟环境"></option><option value="现网"></option><option value="客户环境"></option></datalist>
         <textarea class="qt-input" name="steps" rows="3" placeholder="操作步骤 *"></textarea>
         <textarea class="qt-input" name="expected" rows="3" placeholder="预期结果 *"></textarea>
         <button class="qt-btn" {{ 'disabled' if not can_scope }}>新增并回写</button>

@@ -12,8 +12,9 @@ from datetime import datetime
 
 from plugins.dept_testing import qt_db as Q
 
-LIBRARY_REQUIRED = ('title', 'product_code', 'priority', 'case_type', 'test_env')
-LOCK_REQUIRED = ('title', 'priority', 'case_type', 'test_env', 'steps', 'expected')
+LIBRARY_REQUIRED = ('title',)
+# 分类/环境/模块允许先留空；锁定只卡标题、优先级、步骤和预期，避免录草稿时被硬拦。
+LOCK_REQUIRED = ('title', 'priority', 'steps', 'expected')
 
 
 def now():
@@ -47,11 +48,13 @@ def _module_for_form(form, actor=''):
         return 0, '', '模块不存在或已停用，请到设置里选择'
     name = _v(form, 'module') or _v(form, 'module_name')
     if not name:
-        return 0, '', '模块必填'
+        # 模块只用于筛选/统计，不是录入门槛；不填归入未分模块。
+        return 0, '未分模块', ''
     row = Q.module_by_name(name)
     if row and (row.get('status') or 'active') == 'active':
         return int(row['id']), row.get('name') or name, ''
-    return 0, name, '模块未启用，请先到设置里由管理员添加'
+    # 自由填写的模块名先原样保留；模块字典没登记时仍可保存，后续由管理员归档。
+    return 0, name, ''
 
 
 def save_library_case(form, case_id=0, actor=''):
@@ -60,15 +63,9 @@ def save_library_case(form, case_id=0, actor=''):
     if not title:
         return 0, '用例标题必填'
     product_code = _v(form, 'product_code')[:80]
-    if not product_code:
-        return 0, '产品必填'
     priority = _v(form, 'priority', '中') or '中'
     case_type = _v(form, 'case_type')
     test_env = _v(form, 'test_env')
-    if not case_type:
-        return 0, '用例类型必填'
-    if not test_env:
-        return 0, '测试环境必填'
     module_id, module_name, msg = _module_for_form(form, actor)
     if msg:
         return 0, msg
@@ -207,10 +204,8 @@ def lock_plan(order, actor=''):
         return False, '至少要有一条测试用例'
     for c in s['custom_cases']:
         if not all((c.get(k) or '').strip() for k in LOCK_REQUIRED):
-            return False, '用例「%s」缺少标题/优先级/类型/环境/步骤/预期，不能锁定' % (
+            return False, '用例「%s」缺少标题/优先级/步骤/预期，不能锁定' % (
                 c.get('code') or c.get('title') or '')
-        if not int(c.get('module_id') or 0):
-            return False, '用例「%s」缺少模块，不能锁定' % (c.get('code') or c.get('title') or '')
     import test_design
     test_design.lock_cases(order)
     return True, ''
@@ -244,8 +239,8 @@ def save_supplement(campaign_id, requirement_id, form, actor='', round_id=0):
             return 0, '%s必填' % label
     payload = dict(
         title=title, priority=_v(form, 'priority', '中') or '中',
-        case_type=_v(form, 'case_type', '手动') or '手动',
-        test_env=_v(form, 'test_env', '内场') or '内场',
+        case_type=_v(form, 'case_type'),
+        test_env=_v(form, 'test_env'),
         precondition=_v(form, 'precondition'), steps=_v(form, 'steps'),
         expected=_v(form, 'expected'), design_method=_v(form, 'design_method'),
         demand_no=req.get('demand_no') or '', demand_id=int(req.get('demand_id') or 0))

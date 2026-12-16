@@ -476,11 +476,11 @@
                 </div>
                 <div class="qt-form-row three">
                   <div class="qt-field"><label>第三方用例编号</label><input class="qt-input" name="ref_code" value="{{ cs.ref_code }}" placeholder="外部系统编号，可选"></div>
-                  <div class="qt-field"><label>优先级 *</label><select class="qt-select" name="priority" required>{% for x in req_priorities %}<option value="{{ x }}" {{ 'selected' if cs.priority == x }}>{{ x }}</option>{% endfor %}</select></div>
-                  <div class="qt-field"><label>用例类型 *</label><select class="qt-select" name="case_type" required><option value="">请选择</option>{% for x in case_types %}<option value="{{ x }}" {{ 'selected' if cs.case_type == x }}>{{ x }}</option>{% endfor %}</select></div>
+                  <div class="qt-field"><label>优先级</label><select class="qt-select" name="priority">{% for x in req_priorities %}<option value="{{ x }}" {{ 'selected' if cs.priority == x }}>{{ x }}</option>{% endfor %}</select></div>
+                  <div class="qt-field"><label>用例分类 <span class="qt-muted" style="font-weight:400">（可自由填写）</span></label><input class="qt-input" name="case_type" list="qtCampCaseTypeOptions" value="{{ cs.case_type or '' }}" placeholder="如：功能 / 接口 / 回归"></div>
                 </div>
                 <div class="qt-form-row three">
-                  <div class="qt-field"><label>测试环境 *</label><select class="qt-select" name="test_env" required><option value="">请选择</option>{% for x in test_envs %}<option value="{{ x }}" {{ 'selected' if cs.test_env == x }}>{{ x }}</option>{% endfor %}</select></div>
+                  <div class="qt-field"><label>测试环境 <span class="qt-muted" style="font-weight:400">（可自由填写）</span></label><input class="qt-input" name="test_env" list="qtCampTestEnvOptions" value="{{ cs.test_env or '' }}" placeholder="如：内场 / 外场 / 客户环境"></div>
                   <div class="qt-field" style="grid-column:span 2"><label>前置条件</label><input class="qt-input" name="precondition" value="{{ cs.precondition }}"></div>
                 </div>
                 <div class="qt-field"><label>步骤</label><textarea class="qt-textarea" name="steps">{{ cs.steps }}</textarea></div>
@@ -516,11 +516,11 @@
       </div>
       <div class="qt-form-row three">
         <div class="qt-field"><label>第三方用例编号</label><input class="qt-input" name="ref_code" placeholder="外部系统编号，可选"></div>
-        <div class="qt-field"><label>优先级 *</label><select class="qt-select" name="priority" required>{% for x in req_priorities %}<option value="{{ x }}" {{ 'selected' if x == '中' }}>{{ x }}</option>{% endfor %}</select></div>
-        <div class="qt-field"><label>用例类型 *</label><select class="qt-select" name="case_type" required><option value="">请选择</option>{% for x in case_types %}<option>{{ x }}</option>{% endfor %}</select></div>
+        <div class="qt-field"><label>优先级</label><select class="qt-select" name="priority">{% for x in req_priorities %}<option value="{{ x }}" {{ 'selected' if x == '中' }}>{{ x }}</option>{% endfor %}</select></div>
+        <div class="qt-field"><label>用例分类 <span class="qt-muted" style="font-weight:400">（可自由填写）</span></label><input class="qt-input" name="case_type" list="qtCampCaseTypeOptions" placeholder="如：功能 / 接口 / 回归"></div>
       </div>
       <div class="qt-form-row three">
-        <div class="qt-field"><label>测试环境 *</label><select class="qt-select" name="test_env" required><option value="">请选择</option>{% for x in test_envs %}<option>{{ x }}</option>{% endfor %}</select></div>
+        <div class="qt-field"><label>测试环境 <span class="qt-muted" style="font-weight:400">（可自由填写）</span></label><input class="qt-input" name="test_env" list="qtCampTestEnvOptions" placeholder="如：内场 / 外场 / 客户环境"></div>
         <div class="qt-field" style="grid-column:span 2"><label>前置条件</label><input class="qt-input" name="precondition" placeholder="可选"></div>
       </div>
       <div class="qt-field"><label>步骤</label><textarea class="qt-textarea" name="steps" placeholder="1. ...&#10;2. ..."></textarea></div>
@@ -755,4 +755,6 @@ function qtFilterNewCasePoints(){
 }
 document.addEventListener('DOMContentLoaded', qtFilterNewCasePoints);
 </script>
+  <datalist id="qtCampCaseTypeOptions">{% for x in case_types %}<option value="{{ x }}"></option>{% endfor %}</datalist>
+  <datalist id="qtCampTestEnvOptions">{% for x in test_envs %}<option value="{{ x }}"></option>{% endfor %}</datalist>
 {% endblock %}

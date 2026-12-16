@@ -222,10 +222,7 @@ def save_case(order, form, actor='', case_id=0):
     priority = _clean(form, 'priority', 20) or '中'
     case_type = _clean(form, 'case_type', 40)
     test_env = _clean(form, 'test_env', 80)
-    if not case_type:
-        raise ValueError('用例类型必填')
-    if not test_env:
-        raise ValueError('测试环境必填')
+    # 用例分类、测试环境允许自由填写，也允许先留空；固定测试方案时再按需要补。
     module_id, module_name = _case_module(order, req, form)
     product_code = (_order_value(order, 'product_code', '') or '').strip()
     maintainer = (_order_value(order, 'test_plan_owner', '') or actor or '').strip()
