@@ -1,4 +1,4 @@
-/* 表单草稿（v17.9.7.0）
+/* 表单草稿（v17.9.18.8）
  * 目的：长表单可以“保存草稿”后离开，回来继续填；提交仍走原流程。
  * 约束：不新增后端字段/表，不创建半成品业务记录；草稿只存在当前浏览器本机。
  */
@@ -8,11 +8,9 @@
     var SUBMIT_MARK = '__bos_form_submit:';
     var MAX_AGE = 30 * 24 * 60 * 60 * 1000;
     var USER = '';
-    var current = null;
-    var timer = 0;
 
     function storageGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
-    function storageSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* 隐私模式静默失败 */ } }
+    function storageSet(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }
     function storageDel(k) { try { localStorage.removeItem(k); } catch (e) {} }
     function sessionGet(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }
     function sessionDel(k) { try { sessionStorage.removeItem(k); } catch (e) {} }
@@ -101,7 +99,9 @@
             '.form-draft-dock button.primary{background:#2563eb;border-color:#2563eb;color:#fff}',
             '.form-draft-banner{margin:0 0 12px;padding:9px 12px;border:1px solid #bfdbfe;background:#eff6ff;color:#1e40af;border-radius:8px;font-size:12.5px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}',
             '.form-draft-banner b{font-weight:600}.form-draft-banner button{border:1px solid #93c5fd;background:#fff;color:#1d4ed8;border-radius:5px;padding:3px 8px;font-size:12px;cursor:pointer}',
-            '@media(max-width:640px){.form-draft-dock{left:10px;right:10px;bottom:10px;justify-content:space-between}.form-draft-dock .fd-status{overflow:hidden;text-overflow:ellipsis}}'
+            '@media(max-width:640px){.form-draft-dock{left:10px;right:10px;bottom:10px;justify-content:space-between}.form-draft-dock .fd-status{overflow:hidden;text-overflow:ellipsis}}',
+            '.form-draft-toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:2500;max-width:calc(100vw - 32px);padding:9px 14px;border-radius:8px;background:#0f172a;color:#fff;font:12.5px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;box-shadow:0 8px 24px rgba(15,23,42,.22);text-align:center}',
+            '.form-draft-toast.error{background:#b91c1c}'
         ].join('');
         document.head.appendChild(s);
     }
@@ -113,16 +113,26 @@
             '<button type="button" data-fd-save class="primary">保存草稿</button>' +
             '<button type="button" data-fd-discard>丢弃</button>';
         dock.querySelector('[data-fd-save]').addEventListener('click', function () {
-            save(form, '草稿已保存');
-            flash(dock, '已保存');
+            if (save(form, '草稿已保存')) flash(dock, '已保存');
         });
         dock.querySelector('[data-fd-discard]').addEventListener('click', function () {
             if (!confirm('确定丢弃当前表单的本机草稿？已提交到系统的内容不受影响。')) return;
             discard(form);
             status(dock, '草稿已丢弃');
+            notify('草稿已丢弃；本页继续输入时可重新自动保存');
         });
         document.body.appendChild(dock);
         return dock;
+    }
+
+    function notify(msg, isError) {
+        ensureStyle();
+        var t = document.createElement('div');
+        t.className = 'form-draft-toast' + (isError ? ' error' : '');
+        t.setAttribute('role', 'status');
+        t.textContent = msg;
+        document.body.appendChild(t);
+        setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 2600);
     }
 
     function status(dock, msg) {
@@ -131,6 +141,7 @@
         if (el) el.textContent = msg;
     }
     function flash(dock, msg) {
+        if (!dock) { notify(msg); return; }
         status(dock, msg);
         clearTimeout(dock.__fdTimer);
         dock.__fdTimer = setTimeout(function () { status(dock, '草稿自动保存在本机浏览器'); }, 3200);
@@ -139,15 +150,26 @@
     function save(form, label) {
         if (!form) return;
         var draft = {v: 1, ts: Date.now(), data: read(form), url: location.href, title: document.title};
-        storageSet(formKey(form), JSON.stringify(draft));
-        storageSet(draftUrlKey(form), location.href);
-        if (current && current.form === form) status(current.dock, statusText(draft.ts, label || '草稿已自动保存'));
+        var key = formKey(form);
+        var saved = storageSet(key, JSON.stringify(draft));
+        if (saved) storageSet(draftUrlKey(form), location.href);
+        if (!saved) {
+            notify('草稿保存失败：浏览器存储不可用或空间已满，请清理本机存储后重试', true);
+            return null;
+        }
+        form.__fdDiscarded = false;
+        form.__fdDirty = true;
+        if (form.__fdDock) status(form.__fdDock, statusText(draft.ts, label || '草稿已自动保存'));
         return draft;
     }
 
     function discard(form) {
+        if (!form) return;
         storageDel(formKey(form));
         storageDel(draftUrlKey(form));
+        form.__fdDiscarded = true;
+        form.__fdDirty = false;
+        clearTimeout(form.__fdTimer);
     }
 
     function addBanner(form, draft, submitted, auto) {
@@ -161,12 +183,14 @@
         var restore = banner.querySelector('[data-fd-restore]');
         if (restore) restore.addEventListener('click', function () {
             apply(form, draft.data);
+            form.__fdDiscarded = false;
             form.dispatchEvent(new CustomEvent('formdraft:restored', {bubbles: true}));
             banner.remove();
         });
         banner.querySelector('[data-fd-clear]').addEventListener('click', function () {
             if (!confirm('确定丢弃这份草稿？')) return;
             discard(form);
+            notify('草稿已丢弃；本页继续输入时可重新自动保存');
             banner.remove();
         });
         form.parentNode.insertBefore(banner, form);
@@ -195,7 +219,7 @@
         // 编辑页用 data-draft-auto=0，页面本身已有“保存草稿”按钮；不再叠加右下角浮动条，
         // 否则同一详情页的方案表单和用例表单会出现两条重叠的浮动栏。
         var dock = auto ? makeDock(form) : null;
-        current = {form: form, dock: dock};
+        form.__fdDock = dock;
         // 按钮可能通过 form 属性关联到表单（方案表单是空 form + 外部输入），
         // 不能只查 form 内部，否则“保存草稿”点了没反应。
         Array.prototype.forEach.call(document.querySelectorAll('[data-draft-save]'), function (btn) {
@@ -203,13 +227,14 @@
             if (owner !== form) return;
             btn.addEventListener('click', function (e) {
                 e.preventDefault();
-                save(form, '草稿已保存');
-                flash(dock, '草稿已保存');
+                if (save(form, '草稿已保存')) flash(form.__fdDock, '草稿已保存');
             });
         });
         function onChange() {
-            clearTimeout(timer);
-            timer = setTimeout(function () { save(form); }, 900);
+            if (form.__fdDiscarded) form.__fdDiscarded = false;
+            form.__fdDirty = true;
+            clearTimeout(form.__fdTimer);
+            form.__fdTimer = setTimeout(function () { save(form); }, 900);
         }
         form.addEventListener('input', onChange);
         form.addEventListener('change', onChange);
@@ -221,6 +246,7 @@
             el.addEventListener('change', onChange);
         });
         form.addEventListener('submit', function () {
+            form.__fdDirty = true;
             // 提交后如果成功跳到别的页面，由页面启动逻辑清掉草稿；失败留在本页则保留。
             var d = read(form);
             var prev = null;
@@ -233,7 +259,14 @@
             storageSet(key, JSON.stringify(draft));
             try { sessionStorage.setItem(SUBMIT_MARK, key + '|' + location.pathname); } catch (e) {}
         });
-        window.addEventListener('pagehide', function () { save(form); });
+        function saveOnExit() {
+            // 只有用户实际改过才在离开时补存，避免“打开详情页什么也没填”也生成空草稿。
+            if (!form.__fdDiscarded && form.__fdDirty) save(form);
+        }
+        window.addEventListener('pagehide', saveOnExit);
+        document.addEventListener('visibilitychange', function () {
+            if (document.visibilityState === 'hidden') saveOnExit();
+        });
     }
 
     function clearSubmittedIfNavigated() {

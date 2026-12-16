@@ -58,7 +58,7 @@
     </script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     <script defer src="{{ url_for('static', filename='js/page-state.js') }}?v=17.9.2.0"></script>
-    <script defer src="{{ url_for('static', filename='js/form-draft.js') }}?v=17.9.18.7"></script>
+    <script defer src="{{ url_for('static', filename='js/form-draft.js') }}?v=17.9.18.8"></script>
     {% block styles %}{% endblock %}
 </head>
 <body data-draft-user="{{ session.get('username') or current_user or 'anon' }}"{% if request.args.get("embed") == "1" %} class="embed-mode"{% endif %}>
