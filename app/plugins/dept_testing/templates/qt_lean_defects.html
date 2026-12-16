@@ -5,15 +5,15 @@
 {% include 'qt_nav.html' %}
 <style>
   /* v17.8.28.6：按测试任务归集缺陷；列表字段对齐经典版，状态在行内直接流转。 */
-  .bug-sev { display:inline-block;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:700; }
+  .bug-sev { display:inline-block;border-radius:999px;padding:2px 9px;font-size:13px;font-weight:700; }
   .bug-sev.致命 { background:#fde8e8;color:#b42318; }
   .bug-sev.严重 { background:#ffedd5;color:#9a3412; }
   .bug-sev.一般 { background:#eef4ff;color:#24529a; }
   .bug-sev.提示 { background:#f1f5f9;color:#52637a; }
   .bug-meta { display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:6px; }
   .bug-meta .qt-tag { font-weight:600; }
-  .bug-meta .bug-owner { color:#64748b;font-size:12px; }
-  .qt-defect-table { table-layout:fixed; width:100%; min-width:860px; font-size:13px; }
+  .bug-meta .bug-owner { color:#52637a;font-size:13px; }
+  .qt-defect-table { table-layout:fixed; width:100%; min-width:860px; font-size:13.5px; }
   .qt-defect-table th { white-space:nowrap; text-align:left !important; }
   .qt-defect-table th, .qt-defect-table td { padding:9px 5px; }
   .qt-defect-table td { vertical-align:middle; }
@@ -23,13 +23,13 @@
   @keyframes bugReturnFlash { 0%,100% { background:#fff6d8; } 50% { background:#ffe3a3; } }
   .qt-defect-table .desc { line-height:1.55; overflow-wrap:anywhere; color:#0f1b2d; font-weight:600; }
   .bug-no-cell { min-width:0; }
-  .bug-no-cell .bug-id { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12px; line-height:1.45; font-weight:650; color:#0f1b2d; white-space:normal; overflow-wrap:anywhere; }
+  .bug-no-cell .bug-id { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:13px; line-height:1.45; font-weight:650; color:#0f1b2d; white-space:normal; overflow-wrap:anywhere; }
   .bug-link-cell { min-width:0; }
   .bug-link-cell .bug-main { overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#0f1b2d;font-weight:600; }
-  .bug-link-cell .bug-sub { overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#64748b;font-size:12px;margin-top:2px; }
-  .bug-version { font-size:12px;color:#0f1b2d;font-weight:600;white-space:nowrap; }
-  .bug-version-camp { font-size:11px;color:#64748b;line-height:1.35;margin-top:3px;overflow-wrap:anywhere; }
-  .bug-status { display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap; }
+  .bug-link-cell .bug-sub { overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#52637a;font-size:13px;margin-top:2px; }
+  .bug-version { font-size:13px;color:#0f1b2d;font-weight:600;white-space:nowrap; }
+  .bug-version-camp { font-size:12.5px;color:#52637a;line-height:1.35;margin-top:3px;overflow-wrap:anywhere; }
+  .bug-status { display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;font-size:13px;font-weight:700;white-space:nowrap; }
   .bug-status::before { content:"";width:7px;height:7px;border-radius:50%;background:currentColor; }
   .bug-status.s-todo { background:#fef2f2;color:#b42318; }
   .bug-status.s-fixing { background:#fff7ed;color:#c2410c; }
@@ -38,15 +38,15 @@
   .bug-status.s-reopen { background:#fdf2f8;color:#be185d; }
   .bug-status.s-hold { background:#f1f5f9;color:#52637a; }
   .bug-status-form { width:100%;display:grid;grid-template-columns:minmax(0,1fr) 24px;align-items:center;gap:4px;margin-top:6px; }
-  .bug-status-form select { width:100%;min-width:0;height:26px;padding:1px 3px;border:1px solid #d6deea;border-radius:7px;background:#fff;font-size:11px;color:#334155; }
-  .bug-status-form button { width:24px;height:24px;padding:0;border:1px solid #d6deea;border-radius:7px;background:#f8fafc;color:#334155;font-size:11px;cursor:pointer; }
+  .bug-status-form select { width:100%;min-width:0;height:26px;padding:1px 3px;border:1px solid #d6deea;border-radius:7px;background:#fff;font-size:12.5px;color:#334155; }
+  .bug-status-form button { width:24px;height:24px;padding:0;border:1px solid #d6deea;border-radius:7px;background:#f8fafc;color:#334155;font-size:12.5px;cursor:pointer; }
   .bug-status-form button:hover { border-color:#93b4f4;color:#1d4ed8;background:#eff6ff; }
   .bug-detail td { background:#fbfcfe;border-top:1px dashed #dfe6f1;padding:14px 16px 16px 150px; cursor:default; }
   .bug-detail-grid { display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:12px 24px; }
-  .bug-detail-grid dt { font-size:12px;font-weight:700;color:#5d6d84;margin-bottom:3px; }
-  .bug-detail-grid dd { font-size:13px;color:#0f1b2d;line-height:1.6;white-space:pre-wrap;word-break:break-word; }
+  .bug-detail-grid dt { font-size:13px;font-weight:700;color:#5d6d84;margin-bottom:3px; }
+  .bug-detail-grid dd { font-size:13.5px;color:#0f1b2d;line-height:1.6;white-space:pre-wrap;word-break:break-word; }
   .bug-toggle { display:flex; gap:4px; flex-wrap:wrap; align-items:flex-start; }
-  @media(max-width:1280px){ .qt-defect-table{font-size:12px} .qt-defect-table th,.qt-defect-table td{padding:8px 4px} .qt-defect-table .c-ops .qt-btn-sm{padding:4px 5px;font-size:11px} }
+  @media(max-width:1280px){ .qt-defect-table{font-size:13px} .qt-defect-table th,.qt-defect-table td{padding:8px 4px} .qt-defect-table .c-ops .qt-btn-sm{padding:4px 5px;font-size:12.5px} }
   @media(max-width:1100px){ .bug-detail td{padding-left:16px} .bug-detail-grid{grid-template-columns:1fr 1fr} }
 </style>
 <div class="qt-wrap">
@@ -59,7 +59,7 @@
   </div>
   {% if ref_order %}
   <div class="qt-card" style="margin-bottom:12px;padding:11px 14px;border-color:#c7d9ff;background:#f7faff">
-    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:#334155">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13.5px;color:#334155">
       <span class="qt-tag t-blue">来源需求</span>
       <a href="{{ url_for('demand_order.detail', order_id=ref_order.id, return_to=request.full_path) }}" style="font-weight:700;color:#1d4ed8;text-decoration:none">{{ ref_order.no or ('需求 #' ~ ref_order.id) }}</a>
       <span style="color:#52637a">{{ ref_order.title or '' }}</span>

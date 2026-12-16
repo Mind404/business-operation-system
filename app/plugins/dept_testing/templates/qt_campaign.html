@@ -206,7 +206,7 @@
           <tr>
             {% if can_edit and not r.is_shared %}<td><input type="checkbox" class="qt-chk chk-req" name="ids" value="{{ r.id }}" form="bulk-req"></td>{% elif can_edit %}<td></td>{% endif %}
             <td class="qt-mono">{{ r.code }}</td>
-            <td><div class="qt-strong">{{ r.title }}{% if r.is_shared %} <span class="qt-tag t-green" style="font-size:10px">引用公共资产</span>{% endif %}</div>
+            <td><div class="qt-strong">{{ r.title }}{% if r.is_shared %} <span class="qt-tag t-green" style="font-size:12px">引用公共资产</span>{% endif %}</div>
               {% if r.is_shared %}<div class="qt-small qt-muted">资产归属公共资产库，编辑请到「测试资产」；此处只移出本任务，不影响公共资产</div>{% endif %}
               {% if r.dev_plan %}<div class="qt-small qt-muted">实现：{{ r.dev_plan[:60] }}{% if r.dev_plan|length > 60 %}…{% endif %}</div>{% endif %}
               {% if r.change_scope %}<div class="qt-small qt-muted">变更：{{ r.change_scope[:50] }}{% if r.change_scope|length > 50 %}…{% endif %}</div>{% endif %}
@@ -316,7 +316,7 @@
           <tr>
             {% if can_edit and p.campaign_id %}<td><input type="checkbox" class="qt-chk chk-point" name="ids" value="{{ p.id }}" form="bulk-point"></td>{% elif can_edit %}<td></td>{% endif %}
             <td class="qt-mono">{{ p.code }}</td>
-            <td class="qt-strong">{{ p.title }}{% if not p.campaign_id %} <span class="qt-tag t-green" style="font-size:10px">引用公共资产</span>{% endif %}</td>
+            <td class="qt-strong">{{ p.title }}{% if not p.campaign_id %} <span class="qt-tag t-green" style="font-size:12px">引用公共资产</span>{% endif %}</td>
             <td>{{ p.req_code or '-' }} {{ p.req_title or '' }}</td>
             <td>{{ p.design_method or '-' }}</td>
             <td class="qt-small">{{ (p.expected or '-')[:40] }}</td>
@@ -431,7 +431,7 @@
           <tr>
             {% if can_edit and cs.campaign_id %}<td><input type="checkbox" class="qt-chk chk-case" name="ids" value="{{ cs.id }}" form="bulk-case"></td>{% elif can_edit %}<td></td>{% endif %}
             <td class="qt-mono">{{ cs.code }}{% if cs.ref_code %}<div class="qt-small qt-muted">{{ cs.ref_code }}</div>{% endif %}</td>
-            <td><div class="qt-strong">{{ cs.title }}{% if not cs.campaign_id %} <span class="qt-tag t-green" style="font-size:10px">引用公共资产</span>{% endif %}</div>
+            <td><div class="qt-strong">{{ cs.title }}{% if not cs.campaign_id %} <span class="qt-tag t-green" style="font-size:12px">引用公共资产</span>{% endif %}</div>
               {% if cs.steps %}<div class="qt-small qt-muted">步骤：{{ cs.steps[:48] }}{% if cs.steps|length > 48 %}…{% endif %}</div>{% endif %}</td>
             <td>{{ cs.req_code or '-' }}</td>
             <td>{{ cs.priority }}</td>
@@ -560,7 +560,7 @@
                                    ('test-cases','③ 用例','关联需求/测试点按名称匹配')] %}
       <form method="post" action="{{ url_for('dept_testing.import_file', cid=c.id, kind=kind) }}" enctype="multipart/form-data" class="qt-mb">
         <div class="qt-field"><label>{{ label }} · {{ hint }}</label>
-          <div class="qt-inline"><input type="file" name="file" accept=".xlsx" required style="font-size:12px">
+          <div class="qt-inline"><input type="file" name="file" accept=".xlsx" required style="font-size:13px">
           <button class="qt-btn qt-btn-sm">导入</button></div>
         </div>
       </form>
@@ -688,7 +688,7 @@
       <h3>＋ 归档产物</h3>
       {% if can_edit %}
       <form method="post" action="{{ url_for('dept_testing.artifact_upload', cid=c.id) }}" enctype="multipart/form-data">
-        <div class="qt-field"><label>文件（可多选）</label><input type="file" name="files" multiple required style="font-size:12px"></div>
+        <div class="qt-field"><label>文件（可多选）</label><input type="file" name="files" multiple required style="font-size:13px"></div>
         <div class="qt-form-row three">
           <div class="qt-field"><label>类别</label>
             <select class="qt-select" name="category">{% for x in artifact_categories %}{% if x != '发布版本包' %}<option>{{ x }}</option>{% endif %}{% endfor %}</select>
@@ -718,7 +718,7 @@
       {% endif %}
     </div>
     {% for kind, label, rows in [('requirement','需求', trashed.requirements), ('point','测试点', trashed.points), ('case','用例', trashed.cases)] %}
-      <h3 style="font-size:13px;margin-top:14px">{{ label }}（{{ rows|length }}）</h3>
+      <h3 style="font-size:13.5px;margin-top:14px">{{ label }}（{{ rows|length }}）</h3>
       {% if rows %}
       <table class="qt-table">
         <thead><tr><th>编号</th><th>标题</th><th>删除时间</th><th>操作人</th><th></th></tr></thead>

@@ -4,60 +4,60 @@
 <style>
 .rule-edit{max-width:1080px;margin:0 auto;}
 .re-top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;}
-.re-top .btn{display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 14px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-size:13px;text-decoration:none;cursor:pointer;}
+.re-top .btn{display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 14px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-size:13.5px;text-decoration:none;cursor:pointer;}
 .re-layout{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(300px,.8fr);gap:18px;align-items:start;}
 .re-card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:22px 24px;margin-bottom:16px;}
 .re-card h2{margin:0 0 4px;font-size:17px;color:#0f172a;}
-.re-card p.sub{margin:0 0 18px;color:#64748b;font-size:13px;line-height:1.6;}
+.re-card p.sub{margin:0 0 18px;color:#52637a;font-size:13.5px;line-height:1.6;}
 .re-step{display:flex;align-items:center;gap:9px;margin:0 0 14px;}
-.re-step .num{width:24px;height:24px;border-radius:50%;background:#dbeafe;color:#1d4ed8;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;}
+.re-step .num{width:24px;height:24px;border-radius:50%;background:#dbeafe;color:#1d4ed8;font-size:13px;font-weight:700;display:flex;align-items:center;justify-content:center;}
 .re-step h3{margin:0;font-size:14px;color:#0f172a;}
-.re-step span{font-size:12px;color:#64748b;}
+.re-step span{font-size:13px;color:#52637a;}
 .re-field{margin-bottom:14px;}
-.re-field label{display:block;font-size:13px;color:#334155;font-weight:500;margin-bottom:6px;}
+.re-field label{display:block;font-size:13.5px;color:#334155;font-weight:500;margin-bottom:6px;}
 .re-field input[type=text],.re-field select{width:100%;box-sizing:border-box;padding:9px 11px;border:1px solid #cbd5e1;border-radius:6px;font-size:14px;background:#fff;}
-.re-note{background:#f8fafc;border:1px dashed #cbd5e1;border-radius:8px;padding:10px 12px;font-size:12px;color:#64748b;line-height:1.7;}
-.re-alert{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:8px;padding:10px 12px;font-size:13px;margin-bottom:14px;}
+.re-note{background:#f8fafc;border:1px dashed #cbd5e1;border-radius:8px;padding:10px 12px;font-size:13px;color:#52637a;line-height:1.7;}
+.re-alert{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:8px;padding:10px 12px;font-size:13.5px;margin-bottom:14px;}
 .scope-cards{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;}
 .scope-card{position:relative;border:1px solid #cbd5e1;border-radius:9px;padding:11px 12px;cursor:pointer;background:#fff;}
 .scope-card input{position:absolute;opacity:0;pointer-events:none;}
-.scope-card b{display:block;font-size:13px;color:#0f172a;margin-bottom:3px;}
-.scope-card small{display:block;font-size:11px;color:#64748b;line-height:1.5;}
+.scope-card b{display:block;font-size:13.5px;color:#0f172a;margin-bottom:3px;}
+.scope-card small{display:block;font-size:12.5px;color:#52637a;line-height:1.5;}
 .scope-card.selected{border-color:#2563eb;background:#eff6ff;box-shadow:0 0 0 2px rgba(37,99,235,.08);}
 .scope-value{margin-top:9px;}
-.step-head{font-size:12px;color:#64748b;margin:6px 0 6px;}
+.step-head{font-size:13px;color:#52637a;margin:6px 0 6px;}
  .step-row{margin-bottom:10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:9px;padding:9px;}
 .step-line{display:grid;grid-template-columns:1.2fr 110px 1.2fr 34px;gap:7px;align-items:center;margin-bottom:7px;}
-.step-options{grid-template-columns:1.2fr 90px 100px 100px;font-size:12px;color:#475569;}
+.step-options{grid-template-columns:1.2fr 90px 100px 100px;font-size:13px;color:#475569;}
 .step-options label{display:flex;align-items:center;gap:4px;white-space:nowrap;}
-.step-row textarea{width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #cbd5e1;border-radius:5px;font-size:12px;background:#fff;font-family:inherit;}
-.step-row input{width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #cbd5e1;border-radius:5px;font-size:13px;background:#fff;}
+.step-row textarea{width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #cbd5e1;border-radius:5px;font-size:13px;background:#fff;font-family:inherit;}
+.step-row input{width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #cbd5e1;border-radius:5px;font-size:13.5px;background:#fff;}
 .step-row .actor-box{position:relative;}
-.step-row .actor-label{display:block;font-size:11px;color:#64748b;margin:3px 0 0 2px;min-height:14px;}
-.btn{display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 14px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-size:13px;text-decoration:none;cursor:pointer;}
+.step-row .actor-label{display:block;font-size:12.5px;color:#52637a;margin:3px 0 0 2px;min-height:14px;}
+.btn{display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 14px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-size:13.5px;text-decoration:none;cursor:pointer;}
 .btn-primary{background:#2563eb;border-color:#2563eb;color:#fff;}
 .btn:hover{background:#f1f5f9;}
 .btn-primary:hover{background:#1d4ed8;}
 .btn-danger{color:#b91c1c;border-color:#fecaca;}
 .preview-card{position:sticky;top:16px;background:#fff;border:1px solid #dbeafe;border-radius:12px;padding:18px 18px 16px;box-shadow:0 6px 20px rgba(15,43,70,.06);}
 .preview-card h3{margin:0 0 4px;font-size:14px;color:#0f2b46;}
-.preview-card .hint{margin:0 0 12px;font-size:11px;color:#64748b;line-height:1.5;}
-.preview-summary{background:#f8fafc;border:1px solid #e2e8f0;border-radius:9px;padding:11px 12px;font-size:12px;color:#334155;line-height:1.75;margin-bottom:12px;}
+.preview-card .hint{margin:0 0 12px;font-size:12.5px;color:#52637a;line-height:1.5;}
+.preview-summary{background:#f8fafc;border:1px solid #e2e8f0;border-radius:9px;padding:11px 12px;font-size:13px;color:#334155;line-height:1.75;margin-bottom:12px;}
 .preview-chain{display:flex;flex-direction:column;gap:0;}
 .preview-node{display:flex;align-items:flex-start;gap:9px;padding:8px 0;}
-.preview-dot{width:25px;height:25px;border-radius:50%;background:#eff6ff;color:#1d4ed8;display:flex;align-items:center;justify-content:center;font-size:11px;flex:0 0 auto;}
-.preview-node b{display:block;font-size:12px;color:#0f172a;}
-.preview-node small{display:block;font-size:11px;color:#64748b;line-height:1.5;}
+.preview-dot{width:25px;height:25px;border-radius:50%;background:#eff6ff;color:#1d4ed8;display:flex;align-items:center;justify-content:center;font-size:12.5px;flex:0 0 auto;}
+.preview-node b{display:block;font-size:13px;color:#0f172a;}
+.preview-node small{display:block;font-size:12.5px;color:#52637a;line-height:1.5;}
 .preview-line{border-left:1px dashed #bfdbfe;margin-left:12px;height:7px;}
 .preview-node.end .preview-dot{background:#ecfdf5;color:#047857;}
-.preview-tip{margin-top:12px;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:9px 10px;font-size:11px;color:#92400e;line-height:1.6;}
-.muted{color:#64748b;}
+.preview-tip{margin-top:12px;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:9px 10px;font-size:12.5px;color:#92400e;line-height:1.6;}
+.muted{color:#52637a;}
 @media (max-width:900px){.re-layout{grid-template-columns:1fr;}.preview-card{position:static;}.scope-cards{grid-template-columns:1fr;}}
 </style>
 <div class="rule-edit">
     <div class="re-top">
         <a class="btn" href="{{ url_for('workflow.admin_rules') }}">← 返回流程配置</a>
-        <span class="muted" style="font-size:12px;">{{ plugin_id }} · {{ event_key }}</span>
+        <span class="muted" style="font-size:13px;">{{ plugin_id }} · {{ event_key }}</span>
     </div>
     {% if error %}<div class="re-alert">{{ error }}</div>{% endif %}
     <div class="re-layout">
@@ -78,7 +78,7 @@
                             <option value="{{ k }}" {% if cur_mode==k %}selected{% endif %}>{{ v }}</option>
                             {% endfor %}
                         </select>
-                        <div class="muted" style="font-size:12px;margin-top:4px;">推荐“自动发起”：业务提交后直接进入审批；人工确认会在工作台留一条待发起。</div>
+                        <div class="muted" style="font-size:13px;margin-top:4px;">推荐“自动发起”：业务提交后直接进入审批；人工确认会在工作台留一条待发起。</div>
                     </div>
                 </div>
 
@@ -121,7 +121,7 @@
                     <div id="conds"></div>
                     <div style="display:flex;align-items:center;gap:10px;margin-top:8px;">
                         <button class="btn" type="button" onclick="addCond()">+ 添加条件</button>
-                        <span class="muted" style="font-size:12px;">多个条件之间是“且”的关系</span>
+                        <span class="muted" style="font-size:13px;">多个条件之间是“且”的关系</span>
                     </div>
                     <div class="re-field" style="margin-top:12px;margin-bottom:0;">
                         <label>优先级（数字越大越优先，同条件冲突时兜底）</label>

@@ -220,7 +220,7 @@
 .vp-dialog-mask{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:1000;display:flex;align-items:center;justify-content:center;padding:24px}
 .vp-dialog{width:min(620px,100%);max-height:88vh;overflow:auto;background:#fff;border-radius:14px;box-shadow:0 24px 70px rgba(15,23,42,.25);padding:18px 20px}
 .vp-dialog-hd{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;margin-bottom:14px}
-.vp-dialog-x{border:0;background:transparent;font-size:26px;line-height:1;color:#64748b;cursor:pointer;padding:0 4px}
+.vp-dialog-x{border:0;background:transparent;font-size:26px;line-height:1;color:#52637a;cursor:pointer;padding:0 4px}
 .vp-dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:16px;padding-top:14px;border-top:1px solid #e5eaf2}
 </style>
 <script>
@@ -293,13 +293,13 @@ document.addEventListener('DOMContentLoaded',function(){
   </div>
 
   {% if release_package %}
-  <div style="padding:10px 14px;border:1px solid #bbf7d0;background:#f0fdf4;border-radius:8px;margin-bottom:12px;font-size:13px;color:#166534;line-height:1.8">
+  <div style="padding:10px 14px;border:1px solid #bbf7d0;background:#f0fdf4;border-radius:8px;margin-bottom:12px;font-size:13.5px;color:#166534;line-height:1.8">
     <b>发布版本包（来自测试迭代，不重复上传）</b>
     <div style="margin-top:4px">
       {{ release_package.bundle.bundle_no or '-' }} · {{ release_package.file_name or '未命名文件' }}
       {% if release_package.version_no %}（{{ release_package.version_no }}）{% endif %}
     </div>
-    <div style="margin-top:2px;font-family:ui-monospace,monospace;font-size:12px;word-break:break-all">
+    <div style="margin-top:2px;font-family:ui-monospace,monospace;font-size:13px;word-break:break-all">
       SHA256：{{ release_package.sha256 or '未登记' }}
     </div>
     <div style="margin-top:6px">
@@ -309,7 +309,7 @@ document.addEventListener('DOMContentLoaded',function(){
     </div>
   </div>
   {% else %}
-  <div style="padding:10px 14px;border:1px solid #fed7aa;background:#fff7ed;border-radius:8px;margin-bottom:12px;font-size:13px;color:#9a3412">
+  <div style="padding:10px 14px;border:1px solid #fed7aa;background:#fff7ed;border-radius:8px;margin-bottom:12px;font-size:13.5px;color:#9a3412">
     还没有可复用的发布版本包。请到部门测试的迭代里上传被测版本包；发布页不再单独上传。
   </div>
   {% endif %}
@@ -317,7 +317,7 @@ document.addEventListener('DOMContentLoaded',function(){
   {% if release_blockers %}
   <div style="padding:10px 14px;border:1px solid #fecaca;background:#fff7f7;border-radius:8px;margin-bottom:12px">
     <b style="color:#b91c1c">提交/通过前还有未闭环项</b>
-    <ul style="margin:8px 0 0 18px;color:#7f1d1d;font-size:13px;line-height:1.8">
+    <ul style="margin:8px 0 0 18px;color:#7f1d1d;font-size:13.5px;line-height:1.8">
       {% for b in release_blockers %}<li>{{ b }}</li>{% endfor %}
     </ul>
   </div>
@@ -331,7 +331,7 @@ document.addEventListener('DOMContentLoaded',function(){
     </div>
     <div style="border:1px solid #dbe4ef;background:#fff;border-radius:8px;padding:10px 12px;margin-bottom:12px">
       <div style="font-weight:700;color:#1e3a5f;margin-bottom:6px">提交前检查（缺项可在本卡直接补）</div>
-      <div style="font-size:12.5px;line-height:1.9">
+      <div style="font-size:13px;line-height:1.9">
         <div>{% if release_package %}<span class="vp-ok">✓</span> 发布包：{{ release_package.bundle.bundle_no or '-' }} / {{ release_package.file_name or '未命名' }}{% else %}<span class="vp-missing">✗ 缺少发布包</span>，先到部门测试上传{% endif %}</div>
         <div>{% if chain and chain.test_state.test_complete %}<span class="vp-ok">✓</span> 测试批次：{{ chain.test_state.done }}/{{ chain.test_state.total }} 完成{% else %}<span class="vp-missing">✗ 测试尚未全部完成</span>（{{ chain.test_state.done if chain else 0 }}/{{ chain.test_state.total if chain else 0 }}）{% endif %}</div>
         <div>{% if release_open_demands %}<span class="vp-missing">!</span> 需求：{{ release_demands|length }} 条，{{ release_open_demands|length }} 条未验收，将按有条件发布{% else %}<span class="vp-ok">✓</span> 需求：{{ release_demands|length }} 条，均已验收{% endif %}</div>
@@ -346,7 +346,7 @@ document.addEventListener('DOMContentLoaded',function(){
     {% endif %}
     <div class="vp-field"><label class="vp-label">测试情况确认 *</label>
       <textarea class="vp-textarea" name="note" required style="min-height:80px" placeholder="如：本版 6 条需求已完成测试，部门测试批次 DT-20261202-001 完成；遗留 2 条缺陷转下版，建议有条件发布"></textarea>
-      <div class="vp-muted" style="font-size:12px;margin-top:5px">测试负责人确认测试范围、执行结论和遗留风险后，再转产品负责人审批。</div>
+      <div class="vp-muted" style="font-size:13px;margin-top:5px">测试负责人确认测试范围、执行结论和遗留风险后，再转产品负责人审批。</div>
     </div>
     <div class="vp-actions"><button class="vp-btn vp-btn-primary" type="submit" id="releaseSubmitBtn">提交版本发布审批 → 产品负责人确认</button></div>
   </form>
@@ -373,7 +373,7 @@ document.addEventListener('DOMContentLoaded',function(){
               <td>{{ dm.title }}</td>
               <td>
                 <span class="vp-tag {{ 't-done' if dm.status in ORDER_DONE else ('t-wait' if not dm.accept_ok else '') }}">{{ dm.status }}</span>
-                {% if not dm.accept_ok %}<div class="vp-muted" style="font-size:12px;margin-top:3px">未验收，不能勾</div>{% endif %}
+                {% if not dm.accept_ok %}<div class="vp-muted" style="font-size:13px;margin-top:3px">未验收，不能勾</div>{% endif %}
               </td>
             </tr>
           {% else %}
@@ -403,7 +403,7 @@ document.addEventListener('DOMContentLoaded',function(){
       </div>
       <div class="vp-field" style="margin-top:14px"><label class="vp-label">版本说明（按真实验收/关闭状态自动生成，可微调）</label>
         <textarea class="vp-textarea" name="release_content" id="releaseContent" style="min-height:150px" placeholder="系统会按需求/缺陷勾选结果自动生成闭环摘要">{{ release_draft }}</textarea>
-        <div class="vp-muted" style="font-size:12px;margin-top:5px">块内「系统自动生成·闭环摘要」会随勾选自动更新；产品负责人可在块外补充发布范围、客户影响和风险说明。</div>
+        <div class="vp-muted" style="font-size:13px;margin-top:5px">块内「系统自动生成·闭环摘要」会随勾选自动更新；产品负责人可在块外补充发布范围、客户影响和风险说明。</div>
       </div>
       <div class="vp-field" style="margin-top:10px"><label class="vp-label">产品负责人确认意见 *</label>
         <textarea class="vp-textarea" name="note" style="min-height:70px" required placeholder="如：3 条需求已验收并自动关闭，1 条缺陷转下版，按有条件发布"></textarea>
@@ -485,7 +485,7 @@ document.addEventListener('DOMContentLoaded',function(){
 <div class="vp-card" id="test-batches">
   <div class="vp-card-hd">
     <h3 style="margin:0">🧪 部门测试概览</h3>
-    <span class="vp-muted" style="font-size:12px">发布前测试与发布后回归分开统计；用例、执行明细、批次结论统一到部门测试查看</span>
+    <span class="vp-muted" style="font-size:13px">发布前测试与发布后回归分开统计；用例、执行明细、批次结论统一到部门测试查看</span>
   </div>
   <table class="vp-test-split">
     <thead><tr><th>阶段</th><th>批次</th><th>用例执行</th><th>通过 / 失败 / 阻塞</th><th>说明</th></tr></thead>
@@ -553,7 +553,7 @@ document.addEventListener('DOMContentLoaded',function(){
           <td>
             {% if d.dev_plan %}<div class="vp-pool-summary" title="{{ d.dev_plan }}">方案：{{ d.dev_plan[:46] }}{% if d.dev_plan|length > 46 %}…{% endif %}</div>{% else %}<div class="vp-muted">方案：未同步</div>{% endif %}
             <div class="vp-muted" style="margin-top:3px">用例 {{ d.test_case_count }} 条{% if d.test_case_locked %} · <span class="vp-ok">已锁定</span>{% endif %}</div>
-            <a class="vp-code" href="{{ url_for('demand_order.detail', order_id=d['id'], tab='test_design', return_to=request.full_path) }}" data-vp-return="1" style="font-size:11px">查看测试方案</a>
+            <a class="vp-code" href="{{ url_for('demand_order.detail', order_id=d['id'], tab='test_design', return_to=request.full_path) }}" data-vp-return="1" style="font-size:12.5px">查看测试方案</a>
           </td>
           <td>{{ d['priority'] or '-' }}</td>
           <td><span class="vp-tag {{ 't-done' if d['status'] in ORDER_DONE else '' }}">{{ d['status'] }}</span>{% if d.get('hard_missing') %}<div class="vp-missing" style="margin-top:3px">缺 {{ d['hard_missing']|join('、') }}（会挡排期）</div>{% elif d['missing'] %}<div class="vp-muted" style="margin-top:3px">建议补 {{ d['missing']|join('、') }}</div>{% else %}<div class="vp-ok" style="margin-top:3px">✓ 资料齐</div>{% endif %}</td>
@@ -622,7 +622,7 @@ document.addEventListener('DOMContentLoaded',function(){
     {% endif %}
   </form>
   {% elif v['status'] == '规划中' %}
-  <p class="vp-muted" style="margin:14px 0 0;font-size:12px">只有产品负责人可以往本版本拉需求。</p>
+  <p class="vp-muted" style="margin:14px 0 0;font-size:13px">只有产品负责人可以往本版本拉需求。</p>
   {% endif %}
 </div>
 

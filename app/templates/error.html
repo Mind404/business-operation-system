@@ -42,7 +42,7 @@
         }
         .error-message {
             font-size: 15px;
-            color: #6b7280;
+            color: #52637a;
             line-height: 1.6;
             margin-bottom: 32px;
             padding: 16px;
@@ -70,6 +70,7 @@
         }
         .btn-secondary:hover { background: #e5e7eb; }
     </style>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/readability.css') }}?v={{ app_version }}">
 </head>
 <body>
     <div class="error-box">

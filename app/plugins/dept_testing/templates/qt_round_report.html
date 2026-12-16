@@ -13,12 +13,13 @@
   th{background:#eef2f8;font-weight:600}
   .kv td:first-child{background:#f7f8fa;font-weight:600;width:22%}
   .pass{color:#1a7f37;font-weight:600}.fail{color:#c0392b;font-weight:600}.blocked{color:#b26a00;font-weight:600}
-  .detail th,.detail td{padding:6px 10px;font-size:13px;line-height:1.6}
+  .detail th,.detail td{padding:6px 10px;font-size:13.5px;line-height:1.6}
   .sign{display:flex;justify-content:space-between;margin-top:44px;width:100%}
   .sign div{flex:1}.sign div:first-child{text-align:left}.sign div:nth-child(2){text-align:center}.sign div:last-child{text-align:right}
-  .foot{margin-top:44px;color:#888;font-size:13px;text-align:center}
+  .foot{margin-top:44px;color:#52637a;font-size:13.5px;text-align:center}
   @media print{body{margin:0;max-width:none;padding:0 12mm}.no-print{display:none}}
 </style>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/readability.css') }}?v={{ app_version }}">
 </head>
 <body>
 <h1>{{ form.report_title or ((r.version_no or r.name) ~ ' 测试报告') }}</h1>
@@ -52,7 +53,7 @@
     <td>{{ row.executor }}</td><td>{{ row.exec_date }}</td><td>{{ row.actual or '—' }}</td>
   </tr>
   {% else %}
-  <tr><td colspan="8" style="text-align:center;color:#888">无</td></tr>
+  <tr><td colspan="8" style="text-align:center;color:#52637a">无</td></tr>
   {% endfor %}
 </table>
 
@@ -69,7 +70,7 @@
   {% for d in defects %}
   <tr><td>BUG-{{ '%04d'|format(d.id) }}</td><td>{{ d.description }}</td><td>{{ d.status }}</td><td>{{ d.created_by }}</td></tr>
   {% else %}
-  <tr><td colspan="4" style="text-align:center;color:#888">无</td></tr>
+  <tr><td colspan="4" style="text-align:center;color:#52637a">无</td></tr>
   {% endfor %}
 </table>
 

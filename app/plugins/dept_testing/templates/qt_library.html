@@ -4,53 +4,53 @@
 {% block styles %}
 <style>
 .qt-lib-hero{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
-.qt-lib-note{font-size:12px;color:#6b7280;margin-top:4px}
+.qt-lib-note{font-size:13px;color:#52637a;margin-top:4px}
 .qt-filter-panel{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;align-items:end}
 .qt-filter-panel .qt-field{display:flex;flex-direction:column;gap:4px;min-width:0}
-.qt-filter-panel label{font-size:12px;color:#6b7280}
-.qt-filter-panel .qt-input,.qt-filter-panel .qt-select{width:100%;padding:6px 8px!important;font-size:12px!important}
+.qt-filter-panel label{font-size:13px;color:#52637a}
+.qt-filter-panel .qt-input,.qt-filter-panel .qt-select{width:100%;padding:6px 8px!important;font-size:13px!important}
 .qt-filter-actions{display:flex;gap:6px;align-items:center;grid-column:span 2}
 .qt-bulk-details{margin:10px 0}
-.qt-bulk-details>summary{cursor:pointer;display:flex;align-items:center;gap:10px;padding:8px 11px;background:#f8fafc;border:1px dashed #dbe2ea;border-radius:8px;font-size:13px;color:#334155;list-style:none}
+.qt-bulk-details>summary{cursor:pointer;display:flex;align-items:center;gap:10px;padding:8px 11px;background:#f8fafc;border:1px dashed #dbe2ea;border-radius:8px;font-size:13.5px;color:#334155;list-style:none}
 .qt-bulk-details>summary::-webkit-details-marker{display:none}
-.qt-bulk-details>summary:before{content:"▸";color:#64748b}
+.qt-bulk-details>summary:before{content:"▸";color:#52637a}
 .qt-bulk-details[open]>summary:before{content:"▾"}
-.qt-bulk-details>summary .qt-bulk-count{margin-left:auto;color:#64748b;font-size:12px}
+.qt-bulk-details>summary .qt-bulk-count{margin-left:auto;color:#52637a;font-size:13px}
 .qt-lib-bulk{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px;background:#f8fafc;border:1px dashed #dbe2ea;border-radius:8px;margin-top:6px}
-.qt-lib-bulk .qt-select,.qt-lib-bulk .qt-input{padding:5px 8px!important;font-size:12px!important}
+.qt-lib-bulk .qt-select,.qt-lib-bulk .qt-input{padding:5px 8px!important;font-size:13px!important}
 .qt-lib-bulk .qt-input{max-width:120px}
 .qt-req-list{display:flex;flex-direction:column;gap:8px}
 .qt-req-row{border:1px solid #e5e7eb;border-left:3px solid #409eff;border-radius:8px;background:#fff;padding:9px 12px}
 .qt-req-row.is-shared{border-left-color:#16a34a;background:#fbfefc}
 .qt-req-head{display:flex;align-items:flex-start;gap:10px;position:relative}
 .qt-req-main{flex:1;min-width:0}
-.qt-req-title{font-size:13px;font-weight:600;color:#1f2937;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.qt-req-desc{font-size:12px;color:#6b7280;margin-top:3px;line-height:18px}
+.qt-req-title{font-size:13.5px;font-weight:600;color:#1f2937;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.qt-req-desc{font-size:13px;color:#52637a;margin-top:3px;line-height:18px}
 .qt-req-meta{display:flex;gap:5px;flex-wrap:wrap;margin-top:5px}
-.qt-mini{display:inline-flex;align-items:center;gap:3px;font-size:11px;color:#6b7280;background:#f3f4f6;border-radius:4px;padding:1px 6px;line-height:17px}
+.qt-mini{display:inline-flex;align-items:center;gap:3px;font-size:12.5px;color:#52637a;background:#f3f4f6;border-radius:4px;padding:1px 6px;line-height:17px}
 .qt-mini b{color:#374151;font-weight:600}
-.qt-shared-badge{font-size:11px;color:#15803d;background:#dcfce7;border-radius:4px;padding:1px 6px}
+.qt-shared-badge{font-size:12.5px;color:#15803d;background:#dcfce7;border-radius:4px;padding:1px 6px}
 .qt-req-actions{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;flex:none;position:relative}
 .qt-req-detail{margin-top:8px;border-top:1px dashed #e5e7eb;padding-top:7px}
-.qt-req-detail>summary{cursor:pointer;font-size:12px;color:#2563eb;user-select:none}
-.qt-req-actions .qt-req-detail>summary{list-style:none;padding:4px 8px;border:1px solid #dcdfe6;border-radius:5px;background:#fff;color:#374151;font-size:12px}
+.qt-req-detail>summary{cursor:pointer;font-size:13px;color:#2563eb;user-select:none}
+.qt-req-actions .qt-req-detail>summary{list-style:none;padding:4px 8px;border:1px solid #dcdfe6;border-radius:5px;background:#fff;color:#374151;font-size:13px}
 .qt-req-actions .qt-req-detail>summary::-webkit-details-marker{display:none}
 .qt-edit-pop{position:absolute;z-index:80;right:0;top:30px;width:520px;max-width:calc(100vw - 80px);background:#fff;border:1px solid #dcdfe6;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.14);padding:12px}
 .qt-subtable{margin-top:7px}
-.qt-subtable table{width:100%;border-collapse:collapse;font-size:12px}
+.qt-subtable table{width:100%;border-collapse:collapse;font-size:13px}
 .qt-subtable th,.qt-subtable td{border-bottom:1px solid #eef0f3;padding:4px 6px;text-align:left;vertical-align:top}
-.qt-subtable th{background:#f8fafc;color:#6b7280;font-weight:500}
-.qt-subtable .sec{font-size:11px;font-weight:600;color:#374151;margin:6px 0 3px}
+.qt-subtable th{background:#f8fafc;color:#52637a;font-weight:500}
+.qt-subtable .sec{font-size:12.5px;font-weight:600;color:#374151;margin:6px 0 3px}
 .qt-table .qt-row-check{width:28px}
 .qt-new-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .qt-new-grid .qt-field{display:flex;flex-direction:column;gap:4px}
-.qt-new-grid label{font-size:12px;color:#6b7280}
+.qt-new-grid label{font-size:13px;color:#52637a}
 .qt-new-grid .full{grid-column:span 2}
 .qt-new-grid textarea{min-height:52px}
 .qt-lib-new{margin-top:10px;border:1px solid #e5e7eb;border-radius:8px;background:#fcfdff;padding:10px 12px}
-.qt-lib-new summary{cursor:pointer;font-size:13px;font-weight:600;color:#374151}
+.qt-lib-new summary{cursor:pointer;font-size:13.5px;font-weight:600;color:#374151}
 .qt-lib-new[open] summary{margin-bottom:9px}
-.qt-lib-tabcount{font-size:11px;color:#64748b;margin-left:4px}
+.qt-lib-tabcount{font-size:12.5px;color:#52637a;margin-left:4px}
 @media(max-width:1200px){.qt-filter-panel{grid-template-columns:repeat(3,minmax(0,1fr))}.qt-new-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:720px){.qt-filter-panel{grid-template-columns:repeat(2,minmax(0,1fr))}.qt-new-grid{grid-template-columns:1fr}.qt-domain-grid{grid-template-columns:1fr}}
 </style>

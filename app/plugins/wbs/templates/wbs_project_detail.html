@@ -20,16 +20,16 @@
     .prog-auto{display:inline-flex;align-items:center;gap:6px;vertical-align:middle;}
     .prog-auto .track{display:inline-block;width:90px;height:8px;border-radius:4px;background:#d0d7e5;overflow:hidden;}
     .prog-auto .fill{display:block;height:100%;background:#2563eb;border-radius:4px;transition:width .2s;}
-    .prog-auto .pct{font-size:11px;color:#2563eb;min-width:34px;display:inline-block;text-align:left;}
+    .prog-auto .pct{font-size:12.5px;color:#2563eb;min-width:34px;display:inline-block;text-align:left;}
 </style>
 <div style="margin-bottom:14px;display:flex;gap:8px;flex-wrap:wrap;">
-    <a href="{{ url_for('wbs.wbs_projects') }}" style="display:inline-flex;align-items:center;height:30px;padding:0 13px;font-size:13px;border:1px solid #ccd2e0;border-radius:6px;background:#fff;color:#33415c;text-decoration:none;transition:background .12s,border-color .12s;" onmouseover="this.style.background='#f3f6fb'" onmouseout="this.style.background='#fff'">← 返回项目列表</a>
-    <a href="{{ url_for('wbs.version_delivery') }}" style="display:inline-flex;align-items:center;height:30px;padding:0 13px;font-size:13px;border:1px solid #ccd2e0;border-radius:6px;background:#f8fafc;color:#33415c;text-decoration:none;">版本交付任务 →</a>
+    <a href="{{ url_for('wbs.wbs_projects') }}" style="display:inline-flex;align-items:center;height:30px;padding:0 13px;font-size:13.5px;border:1px solid #ccd2e0;border-radius:6px;background:#fff;color:#33415c;text-decoration:none;transition:background .12s,border-color .12s;" onmouseover="this.style.background='#f3f6fb'" onmouseout="this.style.background='#fff'">← 返回项目列表</a>
+    <a href="{{ url_for('wbs.version_delivery') }}" style="display:inline-flex;align-items:center;height:30px;padding:0 13px;font-size:13.5px;border:1px solid #ccd2e0;border-radius:6px;background:#f8fafc;color:#33415c;text-decoration:none;">版本交付任务 →</a>
 </div>
 
 <div style="margin-bottom:10px;">
     <h1 style="margin:0;font-size:22px;">🗓️ {{ p.name }}</h1>
-    <p style="color:#666;font-size:13px;margin:6px 0 0;">
+    <p style="color:#666;font-size:13.5px;margin:6px 0 0;">
         负责人：{{ p.owner_disp or '-' }} · 参与人：{{ p.participants_disp or '-' }} · {{ p.start_date or '' }} ~ {{ p.end_date or '' }}
         · 版本口径：<b style="color:#3730a3;">按具体任务关联</b>
         {% if p.description %}<br>{{ p.description }}{% endif %}
@@ -43,10 +43,10 @@
 .wbs-tb-group{display:flex;align-items:center;gap:4px;flex-wrap:wrap;}
 .wbs-tb-sep{width:1px;height:22px;background:#e5e7eb;margin:0 2px;flex:none;}
 .wbs-tb-btn{display:inline-flex;align-items:center;height:30px;padding:0 10px;background:#eef2f7;
-    border:1px solid #ccd;border-radius:6px;color:#333;font-size:13px;line-height:1;text-decoration:none;
+    border:1px solid #ccd;border-radius:6px;color:#333;font-size:13.5px;line-height:1;text-decoration:none;
     cursor:pointer;white-space:nowrap;box-sizing:border-box;}
 .wbs-tb-btn:hover{background:#e3eaf4;}
-.wbs-month-select{height:30px;padding:0 26px 0 8px;border:1px solid #c7d2e5;border-radius:6px;background:#fff;color:#33415c;font-size:12px;max-width:168px;cursor:pointer;}
+.wbs-month-select{height:30px;padding:0 26px 0 8px;border:1px solid #c7d2e5;border-radius:6px;background:#fff;color:#33415c;font-size:13px;max-width:168px;cursor:pointer;}
 .wbs-month-select:focus{outline:none;border-color:#2563eb;box-shadow:0 0 0 2px #dbeafe;}
 </style>
 
@@ -61,17 +61,17 @@
         {% endif %}
         <a class="wbs-tb-btn" href="{{ url_for('wbs.wbs_template') }}">下载模板</a>
         <a class="wbs-tb-btn" href="{{ url_for('wbs.wbs_export', pid=p.id) }}">导出Excel</a>
-        <span style="font-size:12px;color:#888;white-space:nowrap;"
+        <span style="font-size:13px;color:#52637a;white-space:nowrap;"
               title="系统所有WBS附件占用的磁盘空间（单文件上限50MB，单任务最多10个附件）">📎 {{ attach_count }} · {{ attach_mb }}MB</span>
         {% if current_role in ('admin','platform_admin') %}
-        <span style="font-size:12px;color:#6b7280;white-space:nowrap;cursor:help;border-bottom:1px dashed #cbd5e1;"
+        <span style="font-size:13px;color:#52637a;white-space:nowrap;cursor:help;border-bottom:1px dashed #cbd5e1;"
               title="模板含状态/进度列；已存在的WBS编号会同步更新，新编号自动新增并自动排序归类。计划开始/结束支持 2026-11-05、2026/11/05、2026.11.05、2026年11月5日 等格式；格式无法识别时整表不导入并提示行号。">ⓘ</span>
         {% endif %}
         {% if current_role in ('admin','platform_admin') and pending_count > 0 %}
-        <button type="button" onclick="batchApprove('approve')" style="height:30px;padding:0 12px;background:#28a745;border:1px solid #28a745;border-radius:6px;cursor:pointer;font-size:13px;color:#fff;white-space:nowrap;">
+        <button type="button" onclick="batchApprove('approve')" style="height:30px;padding:0 12px;background:#28a745;border:1px solid #28a745;border-radius:6px;cursor:pointer;font-size:13.5px;color:#fff;white-space:nowrap;">
             ✓ 通过
         </button>
-        <button type="button" onclick="batchApprove('reject')" style="height:30px;padding:0 12px;background:#dc3545;border:1px solid #dc3545;border-radius:6px;cursor:pointer;font-size:13px;color:#fff;white-space:nowrap;">
+        <button type="button" onclick="batchApprove('reject')" style="height:30px;padding:0 12px;background:#dc3545;border:1px solid #dc3545;border-radius:6px;cursor:pointer;font-size:13.5px;color:#fff;white-space:nowrap;">
             ✗ 驳回
         </button>
         {% endif %}
@@ -79,20 +79,20 @@
     <span class="wbs-tb-sep"></span>
     <div class="wbs-tb-group" id="wbsCollapseBar" title="按状态筛选，可多选">
         <button type="button" id="btnCollapseDone" onclick="wbsToggleDone()"
-                style="height:30px;padding:0 10px;font-size:12px;border:1px solid #c7d2e5;background:#fff;color:#2b579a;border-radius:6px;cursor:pointer;white-space:nowrap;">
+                style="height:30px;padding:0 10px;font-size:13px;border:1px solid #c7d2e5;background:#fff;color:#2b579a;border-radius:6px;cursor:pointer;white-space:nowrap;">
             ⊟ 折叠完成
         </button>
         <button type="button" onclick="wbsExpandAll()"
-                style="height:30px;padding:0 10px;font-size:12px;border:1px solid #c7d2e5;background:#fff;color:#2b579a;border-radius:6px;cursor:pointer;white-space:nowrap;">
+                style="height:30px;padding:0 10px;font-size:13px;border:1px solid #c7d2e5;background:#fff;color:#2b579a;border-radius:6px;cursor:pointer;white-space:nowrap;">
             ⊞ 展开全部
         </button>
         <span style="width:1px;height:22px;background:#dfe6f1;"></span>
-        <label for="wbsMonthFilter" style="font-size:12px;color:#64748b;white-space:nowrap;">结束月份</label>
+        <label for="wbsMonthFilter" style="font-size:13px;color:#52637a;white-space:nowrap;">结束月份</label>
         <select id="wbsMonthFilter" class="wbs-month-select" onchange="wbsMonthChange(this.value)" title="按任务结束日期所属月份筛选">
             <option value="">全部月份</option>
         </select>
         <button type="button" id="btnClearMonth" onclick="wbsClearMonth()" title="清除月份筛选"
-                style="display:none;height:30px;padding:0 8px;font-size:12px;border:1px solid #fecaca;background:#fff;color:#dc2626;border-radius:6px;cursor:pointer;white-space:nowrap;">
+                style="display:none;height:30px;padding:0 8px;font-size:13px;border:1px solid #fecaca;background:#fff;color:#dc2626;border-radius:6px;cursor:pointer;white-space:nowrap;">
             ✕
         </button>
         <button type="button" class="wbs-st-btn" data-st="进行中" onclick="wbsToggleStatus('进行中')">进行中 <b class="wbs-st-n">0</b></button>
@@ -100,24 +100,24 @@
         <button type="button" class="wbs-st-btn" data-st="阻塞" onclick="wbsToggleStatus('阻塞')">阻塞 <b class="wbs-st-n">0</b></button>
         <button type="button" class="wbs-st-btn" data-st="已完成" onclick="wbsToggleStatus('已完成')">已完成 <b class="wbs-st-n">0</b></button>
         <button type="button" id="btnClearStatus" onclick="wbsClearStatus()" title="清除状态筛选"
-                style="display:none;height:30px;padding:0 8px;font-size:12px;border:1px solid #fecaca;background:#fff;color:#dc2626;border-radius:6px;cursor:pointer;white-space:nowrap;">
+                style="display:none;height:30px;padding:0 8px;font-size:13px;border:1px solid #fecaca;background:#fff;color:#dc2626;border-radius:6px;cursor:pointer;white-space:nowrap;">
             ✕
         </button>
-        <span id="wbsCollapseInfo" style="font-size:12px;color:#6b7280;white-space:nowrap;"></span>
+        <span id="wbsCollapseInfo" style="font-size:13px;color:#52637a;white-space:nowrap;"></span>
     </div>
     <span class="wbs-tb-sep"></span>
     <div class="wbs-tb-group" style="display:flex;gap:0;margin-left:auto;border:1px solid #ccd;border-radius:6px;overflow:hidden;">
-        <button type="button" onclick="setZoom(1)" id="zoom100" style="padding:0 7px;height:28px;background:#2563eb;color:#fff;border:none;cursor:pointer;font-size:12px;">100%</button>
-        <button type="button" onclick="setZoom(1.25)" id="zoom125" style="padding:0 7px;height:28px;background:#eef2f7;color:#333;border:none;border-left:1px solid #ccd;cursor:pointer;font-size:12px;">125%</button>
-        <button type="button" onclick="setZoom(1.5)" id="zoom150" style="padding:0 7px;height:28px;background:#eef2f7;color:#333;border:none;border-left:1px solid #ccd;cursor:pointer;font-size:12px;">150%</button>
-        <button type="button" onclick="setZoom(2)" id="zoom200" style="padding:0 7px;height:28px;background:#eef2f7;color:#333;border:none;border-left:1px solid #ccd;cursor:pointer;font-size:12px;">200%</button>
+        <button type="button" onclick="setZoom(1)" id="zoom100" style="padding:0 7px;height:28px;background:#2563eb;color:#fff;border:none;cursor:pointer;font-size:13px;">100%</button>
+        <button type="button" onclick="setZoom(1.25)" id="zoom125" style="padding:0 7px;height:28px;background:#eef2f7;color:#333;border:none;border-left:1px solid #ccd;cursor:pointer;font-size:13px;">125%</button>
+        <button type="button" onclick="setZoom(1.5)" id="zoom150" style="padding:0 7px;height:28px;background:#eef2f7;color:#333;border:none;border-left:1px solid #ccd;cursor:pointer;font-size:13px;">150%</button>
+        <button type="button" onclick="setZoom(2)" id="zoom200" style="padding:0 7px;height:28px;background:#eef2f7;color:#333;border:none;border-left:1px solid #ccd;cursor:pointer;font-size:13px;">200%</button>
     </div>
 </div>
 
 {% if pending_count > 0 %}
 <div style="padding:12px 16px;margin:8px 0;background:#fff8e6;border:1px solid #ffd591;border-radius:6px;display:flex;align-items:center;gap:10px;">
     <span style="font-size:16px;">⚠️</span>
-    <span style="font-size:13px;color:#856404;">
+    <span style="font-size:13.5px;color:#856404;">
         本项目有 <b>{{ pending_count }}</b> 条任务正在等待审批，审批通过后才能编辑状态、进度、进展和产出物。
     </span>
 </div>
@@ -126,25 +126,25 @@
 {% if rejected_count > 0 and current_role not in ('admin','platform_admin') and can_resubmit_tasks %}
 <div style="padding:12px 16px;margin:8px 0;background:#fde6e6;border:1px solid #f5b5b5;border-radius:6px;display:flex;align-items:center;gap:10px;">
     <span style="font-size:16px;">⛔</span>
-    <span style="font-size:13px;color:#a33;">
+    <span style="font-size:13.5px;color:#a33;">
         本项目的任务未通过审批，重新提交后由管理员整体审批。
     </span>
-    <button type="button" onclick="resubmitTasks()" style="padding:6px 14px;background:#2563eb;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:13px;">重新提交审批</button>
+    <button type="button" onclick="resubmitTasks()" style="padding:6px 14px;background:#2563eb;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:13.5px;">重新提交审批</button>
 </div>
 {% endif %}
 
 {% if p.approval_status == '已驳回' and current_role not in ('admin','platform_admin') and can_resubmit_project %}
 <div style="padding:12px 16px;margin:8px 0;background:#fde6e6;border:1px solid #f5b5b5;border-radius:6px;display:flex;align-items:center;gap:10px;">
     <span style="font-size:16px;">⛔</span>
-    <span style="font-size:13px;color:#a33;">该项目已被管理员驳回，需重新提交审批，通过后才能导入任务。</span>
-    <button type="button" onclick="resubmitProject()" style="padding:6px 14px;background:#2563eb;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:13px;">重新提交审批</button>
+    <span style="font-size:13.5px;color:#a33;">该项目已被管理员驳回，需重新提交审批，通过后才能导入任务。</span>
+    <button type="button" onclick="resubmitProject()" style="padding:6px 14px;background:#2563eb;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:13.5px;">重新提交审批</button>
 </div>
 {% endif %}
 
 {% if code_gap_count > 0 %}
 <div style="padding:12px 16px;margin:8px 0;background:#f6f8ff;border:1px solid #c7d2fe;border-radius:6px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
     <span style="font-size:16px;">ℹ️</span>
-    <span style="font-size:13px;color:#3730a3;line-height:1.7;">
+    <span style="font-size:13.5px;color:#3730a3;line-height:1.7;">
         检测到 WBS 编号或父子关系需要整理：
         {% for g in code_gaps[:3] %}<b>{{ g.label }}</b>{% if not loop.last %}、{% endif %}{% endfor %}{% if code_gaps|length > 3 %} 等 {{ code_gaps|length }} 处{% endif %}。
         编号会影响页面缩进和阅读顺序，任务内容不受影响。
@@ -152,7 +152,7 @@
     {% if can_quickadd %}
     <form method="post" action="{{ url_for('wbs.wbs_compact_codes', pid=p.id) }}" style="margin:0;"
           onsubmit="return confirm('按当前父子关系重排全部 WBS 编号？任务、负责人、进度和附件都不变，只改编号。');">
-        <button type="submit" style="padding:6px 14px;background:#4338ca;color:#fff;border:none;border-radius:5px;cursor:pointer;font-size:13px;">整理编号</button>
+        <button type="submit" style="padding:6px 14px;background:#4338ca;color:#fff;border:none;border-radius:5px;cursor:pointer;font-size:13.5px;">整理编号</button>
     </form>
     {% endif %}
 </div>
@@ -169,14 +169,14 @@
     <div style="background:#fff;border-radius:12px;width:720px;max-width:94vw;max-height:86vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.3);">
         <div style="padding:15px 20px;border-bottom:1px solid #e5e7eb;">
             <div style="font-size:15px;font-weight:600;color:#111827;">导入前确认</div>
-            <div style="font-size:12px;color:#6b7280;margin-top:3px;word-break:break-all;">文件：<span id="importPreviewFile">—</span></div>
+            <div style="font-size:13px;color:#52637a;margin-top:3px;word-break:break-all;">文件：<span id="importPreviewFile">—</span></div>
         </div>
-        <div id="importPreviewBody" style="padding:14px 20px;overflow:auto;font-size:13px;line-height:1.75;color:#334155;"></div>
+        <div id="importPreviewBody" style="padding:14px 20px;overflow:auto;font-size:13.5px;line-height:1.75;color:#334155;"></div>
         <div style="padding:12px 20px;border-top:1px solid #e5e7eb;display:flex;justify-content:flex-end;gap:10px;">
             <button type="button" onclick="closeImportPreview()"
-                style="padding:8px 16px;background:#eef2f7;border:1px solid #ccd;border-radius:6px;cursor:pointer;font-size:13px;">取消</button>
+                style="padding:8px 16px;background:#eef2f7;border:1px solid #ccd;border-radius:6px;cursor:pointer;font-size:13.5px;">取消</button>
             <button type="button" id="importConfirmBtn" onclick="doImportNow()"
-                style="padding:8px 18px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;">确认导入</button>
+                style="padding:8px 18px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13.5px;">确认导入</button>
         </div>
     </div>
 </div>
@@ -186,7 +186,7 @@
      style="display:none;position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:9200;align-items:center;justify-content:center;">
     <div style="background:#fff;border-radius:12px;padding:20px 24px;width:560px;max-width:92vw;box-shadow:0 20px 60px rgba(0,0,0,.28);">
         <div style="font-size:16px;font-weight:600;color:#111827;margin-bottom:8px;">已开始下载当前计划快照</div>
-        <div style="font-size:13px;color:#475569;line-height:1.8;">
+        <div style="font-size:13.5px;color:#475569;line-height:1.8;">
             文件：<b id="importSnapName" style="color:#2563eb;word-break:break-all;">—</b><br>
             1）先打开刚下载的快照，在它上面改任务（改数量、改负责人、改时间）；<b>编号列请勿修改</b>，要调编号请在系统表格里行内改。<br>
             2）保存后直接导入这份文件；系统按 WBS 编号匹配：已有编号更新、新编号新增，不会重复建任务。<br>
@@ -194,15 +194,15 @@
         </div>
         <div style="margin-top:16px;display:flex;justify-content:flex-end;gap:10px;">
             <button type="button" onclick="importTipClose()"
-                style="padding:8px 16px;background:#eef2f7;border:1px solid #ccd;border-radius:6px;cursor:pointer;font-size:13px;">取消</button>
+                style="padding:8px 16px;background:#eef2f7;border:1px solid #ccd;border-radius:6px;cursor:pointer;font-size:13.5px;">取消</button>
             <button type="button" onclick="importTipContinue()"
-                style="padding:8px 18px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;">选择改好的文件导入</button>
+                style="padding:8px 18px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13.5px;">选择改好的文件导入</button>
         </div>
     </div>
 </div>
 
 <style>
-.wbs-st-btn{padding:5px 9px;font-size:12px;border:1px solid #c7d2e5;background:#fff;color:#2b579a;border-radius:6px;cursor:pointer;transition:background .12s,color .12s;}
+.wbs-st-btn{padding:5px 9px;font-size:13px;border:1px solid #c7d2e5;background:#fff;color:#2b579a;border-radius:6px;cursor:pointer;transition:background .12s,color .12s;}
 .wbs-st-btn:hover{background:#eef3fb;}
 .wbs-st-btn.on{background:#2b579a;color:#fff;border-color:#2b579a;}
 .wbs-st-btn.on .wbs-st-n{background:rgba(255,255,255,.28);color:#fff;}
@@ -252,19 +252,19 @@
                 <span class="cell" data-field="name" data-tid="{{ t.id }}">{{ t.name }}</span>
                 {% else %}{{ t.name }}{% endif %}
                 {% if t.orphan %}
-                <span title="编号带父级前缀，但对应父任务不存在，当前挂在根级" style="margin-left:5px;font-size:10.5px;color:#b45309;background:#fff7e6;border:1px solid #fcd9a0;border-radius:4px;padding:0 4px;">父任务缺失</span>
+                <span title="编号带父级前缀，但对应父任务不存在，当前挂在根级" style="margin-left:5px;font-size:12px;color:#b45309;background:#fff7e6;border:1px solid #fcd9a0;border-radius:4px;padding:0 4px;">父任务缺失</span>
                 {% endif %}
                 {% if t.task_type or t.version_no_display or t.demand_no %}
-                <div style="margin-top:3px;font-size:11px;color:#64748b;">
+                <div style="margin-top:3px;font-size:12.5px;color:#52637a;">
                   {% if t.task_type %}<span style="background:#eef2ff;color:#3730a3;padding:1px 6px;border-radius:4px;">{{ t.task_type }}</span>{% endif %}
                   {% if t.demand_no %}<a href="{{ url_for('demand_order.detail_by_no', no=t.demand_no, return_to=request.full_path) }}" style="margin-left:4px;color:#1d4ed8;text-decoration:none;">{{ t.demand_no }}</a>{% endif %}
                 </div>
                 {% endif %}
             </td>
-            <td style="padding:7px 6px;border:1px solid #d0d7e5;font-size:12px;">
+            <td style="padding:7px 6px;border:1px solid #d0d7e5;font-size:13px;">
                 {% if t.version_no_display %}
                 <div style="color:#3730a3;font-weight:500;">{{ t.version_product_display or '未指定产品' }} · {{ t.version_no_display }}</div>
-                <div style="color:#64748b;font-size:11px;margin-top:2px;">{% if t.version_inherited %}跟随需求{% else %}任务指定{% endif %}</div>
+                <div style="color:#52637a;font-size:12.5px;margin-top:2px;">{% if t.version_inherited %}跟随需求{% else %}任务指定{% endif %}</div>
                 {% elif t.version_mode == 'none' %}
                 <span style="color:#b45309;">不关联</span>
                 {% else %}
@@ -309,7 +309,7 @@
                     <option value="{{ s }}" {% if t.status==s %}selected{% endif %}>{{ s }}</option>
                     {% endfor %}
                 </select>
-                {% else %}<span style="font-size:13px;">{{ t.status }}</span>{% endif %}
+                {% else %}<span style="font-size:13.5px;">{{ t.status }}</span>{% endif %}
             </td>
             <td style="padding:7px 4px;border:1px solid #d0d7e5;text-align:center;" title="{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后才能调整进度{% endif %}">
                 {% if t.has_kids %}
@@ -319,8 +319,8 @@
                 </span>
                 {% elif t.can_exec %}
                 <input type="range" class="prog-range{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %} locked{% endif %}" data-tid="{{ t.id }}" min="0" max="100" value="{{ t.progress }}" style="--fill:{{ t.progress }}%;" {% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}data-lock="1"{% endif %}>
-                <span class="prog-val" data-tid="{{ t.id }}" {% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}data-lock="1"{% endif %} style="font-size:11px;{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}color:#bbb;{% endif %}">{{ t.progress }}%</span>
-                {% else %}<span style="font-size:13px;">{{ t.progress }}%</span>{% endif %}
+                <span class="prog-val" data-tid="{{ t.id }}" {% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}data-lock="1"{% endif %} style="font-size:12.5px;{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}color:#bbb;{% endif %}">{{ t.progress }}%</span>
+                {% else %}<span style="font-size:13.5px;">{{ t.progress }}%</span>{% endif %}
             </td>
             <td style="padding:7px 4px;border:1px solid #d0d7e5;text-align:center;">
                 {% set notes_count = (t.notes|from_json|length) if t.notes else 0 %}
@@ -328,10 +328,10 @@
                 <button type="button" onclick="{% if current_role in ('admin','platform_admin') or t.approval_status=='已通过' %}showNotes({{ t.id }}, this){% else %}alert('任务审批通过后才能登记进展');{% endif %}" title="{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后才能登记进展{% else %}查看/登记进展{% endif %}" style="background:{% if current_role in ('admin','platform_admin') or t.approval_status=='已通过' %}#e8f0fe;border:1px solid #b8d4fe;{% else %}#f5f5f5;{% endif %}border-radius:6px;cursor:{% if current_role in ('admin','platform_admin') or t.approval_status=='已通过' %}pointer;{% else %}default;{% endif %}font-size:16px;padding:2px 6px;position:relative;line-height:1;{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}opacity:0.4;{% endif %}">
                     📝
                     {% if notes_count > 0 %}
-                    <span style="position:absolute;top:-6px;right:-8px;background:#c0392b;color:#fff;font-size:10px;border-radius:8px;padding:0 4px;">{{ notes_count }}</span>
+                    <span style="position:absolute;top:-6px;right:-8px;background:#c0392b;color:#fff;font-size:12px;border-radius:8px;padding:0 4px;">{{ notes_count }}</span>
                     {% endif %}
                 </button>
-                {% else %}<span title="仅项目负责人、任务负责人或任务协作人可登记进展" style="font-size:11px;color:#64748b;">📝{{ ' ' ~ notes_count if notes_count > 0 }}</span>{% endif %}
+                {% else %}<span title="仅项目负责人、任务负责人或任务协作人可登记进展" style="font-size:12.5px;color:#52637a;">📝{{ ' ' ~ notes_count if notes_count > 0 }}</span>{% endif %}
             </td>
             <td style="padding:7px 4px;border:1px solid #d0d7e5;text-align:center;">
                 {% set files = (t.attachment_path or '').split(';') if t.attachment_path else [] %}
@@ -340,15 +340,15 @@
                 {% set show_name = fname[15:] if (fname|length >= 15 and fname[:14].isdigit() and fname[14:15] == '_') else fname %}
                 <div style="display:flex;align-items:center;justify-content:center;gap:3px;">
                     {% if t.can_download %}
-                    <a href="{{ url_for('wbs.wbs_download', filename=f) }}" download="{{ show_name }}" title="{{ show_name }}" style="display:block;font-size:11px;color:#2563eb;max-width:72px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📎{{ show_name }}</a>
+                    <a href="{{ url_for('wbs.wbs_download', filename=f) }}" download="{{ show_name }}" title="{{ show_name }}" style="display:block;font-size:12.5px;color:#2563eb;max-width:72px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📎{{ show_name }}</a>
                     {% if t.can_del_attach %}
-                    <button type="button" onclick="delFile({{ t.id }}, {{ f|tojson }}, {{ show_name|tojson }})" style="background:none;border:none;color:#c0392b;cursor:pointer;font-size:12px;line-height:1;padding:0 1px;" title="删除">✕</button>
+                    <button type="button" onclick="delFile({{ t.id }}, {{ f|tojson }}, {{ show_name|tojson }})" style="background:none;border:none;color:#c0392b;cursor:pointer;font-size:13px;line-height:1;padding:0 1px;" title="删除">✕</button>
                     {% endif %}
-                    {% else %}<span title="{{ show_name }}" style="font-size:11px;color:#64748b;max-width:72px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📎{{ show_name }}</span>{% endif %}
+                    {% else %}<span title="{{ show_name }}" style="font-size:12.5px;color:#52637a;max-width:72px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📎{{ show_name }}</span>{% endif %}
                 </div>
                 {% endfor %}
                 {% if t.can_attach %}
-                <label style="display:inline-block;cursor:pointer;font-size:11px;color:#2563eb;margin-top:2px;">
+                <label style="display:inline-block;cursor:pointer;font-size:12.5px;color:#2563eb;margin-top:2px;">
                     +上传
                     <input type="file" class="file-input" data-tid="{{ t.id }}" style="display:none;">
                 </label>
@@ -357,12 +357,12 @@
             <td style="padding:7px 6px;border:1px solid #d0d7e5;" title="{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后可编辑备注{% endif %}">
                 {% if t.can_exec %}
                 <span class="cell" data-field="remark" data-tid="{{ t.id }}" data-remark="1">{{ t.remark or '' }}</span>
-                {% else %}<span style="font-size:12px;color:#6b7280;">{{ t.remark or '' }}</span>{% endif %}
+                {% else %}<span style="font-size:13px;color:#52637a;">{{ t.remark or '' }}</span>{% endif %}
             </td>
             {% if can_delete_tasks %}
             <td style="padding:7px 4px;border:1px solid #d0d7e5;text-align:center;">
                 <form method="post" action="{{ url_for('wbs.wbs_task_delete', tid=t.id) }}" style="display:inline;" onsubmit="return confirm('确认删除？')">
-                    <button type="submit" style="background:none;border:none;color:#c0392b;cursor:pointer;font-size:12px;">删</button>
+                    <button type="submit" style="background:none;border:none;color:#c0392b;cursor:pointer;font-size:13px;">删</button>
                 </form>
             </td>
             {% endif %}
@@ -389,48 +389,48 @@
         <div style="padding:16px 20px;border-bottom:1px solid #e5e9f0;display:flex;align-items:center;justify-content:space-between;">
             <div>
                 <h3 id="newTaskTitle" style="margin:0;font-size:16px;">新建任务</h3>
-                <div style="margin-top:4px;font-size:12px;color:#64748b;">编号填 1 为阶段，填 1.1 会自动挂到 1 下面</div>
+                <div style="margin-top:4px;font-size:13px;color:#52637a;">编号填 1 为阶段，填 1.1 会自动挂到 1 下面</div>
                 {% if current_role not in ('admin','platform_admin') %}
-                <div style="margin-top:4px;font-size:12px;color:#b45309;">提交后进入「待审批」，管理员通过后才能编辑状态、进度和产出物</div>
+                <div style="margin-top:4px;font-size:13px;color:#b45309;">提交后进入「待审批」，管理员通过后才能编辑状态、进度和产出物</div>
                 {% endif %}
             </div>
             <button type="button" onclick="closeNewTaskDrawer()" title="关闭"
-                style="border:none;background:transparent;font-size:22px;line-height:1;color:#64748b;cursor:pointer;">×</button>
+                style="border:none;background:transparent;font-size:22px;line-height:1;color:#52637a;cursor:pointer;">×</button>
         </div>
         <div style="padding:16px 20px;overflow-y:auto;flex:1;">
             <div style="display:flex;gap:12px;">
                 <div style="flex:0 0 110px;">
-                    <label style="font-size:12px;color:#475569;">WBS 编号 *</label>
+                    <label style="font-size:13px;color:#475569;">WBS 编号 *</label>
                     <input id="nt_wbs" placeholder="如 2.3" autocomplete="off"
-                        style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;">
+                        style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;box-sizing:border-box;">
                 </div>
                 <div style="flex:1;">
-                    <label style="font-size:12px;color:#475569;">任务名称 *</label>
+                    <label style="font-size:13px;color:#475569;">任务名称 *</label>
                     <input id="nt_name" placeholder="一句话说清要做什么" autocomplete="off"
-                        style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;">
+                        style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;box-sizing:border-box;">
                 </div>
             </div>
             <div style="margin-top:12px;">
-                <label style="font-size:12px;color:#475569;">工作内容</label>
+                <label style="font-size:13px;color:#475569;">工作内容</label>
                 <textarea id="nt_work" rows="3" placeholder="具体做什么、交付到哪一步"
-                    style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;resize:vertical;"></textarea>
+                    style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;box-sizing:border-box;resize:vertical;"></textarea>
             </div>
             <div style="display:flex;gap:12px;margin-top:12px;">
                 <div style="flex:1;">
-                    <label style="font-size:12px;color:#475569;">负责人</label>
+                    <label style="font-size:13px;color:#475569;">负责人</label>
                     <input id="nt_owner" placeholder="可搜索姓名" autocomplete="off"
-                        style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;">
+                        style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;box-sizing:border-box;">
                 </div>
                 <div style="flex:1;">
-                    <label style="font-size:12px;color:#475569;">协作/支撑</label>
+                    <label style="font-size:13px;color:#475569;">协作/支撑</label>
                     <input id="nt_collab" placeholder="多人用、分隔" autocomplete="off"
-                        style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;">
+                        style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;box-sizing:border-box;">
                 </div>
             </div>
             <div style="display:flex;gap:12px;margin-top:12px;">
                 <div style="flex:1;">
-                    <label style="font-size:12px;color:#475569;">任务类型</label>
-                    <select id="nt_task_type" style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;background:#fff;">
+                    <label style="font-size:13px;color:#475569;">任务类型</label>
+                    <select id="nt_task_type" style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;box-sizing:border-box;background:#fff;">
                         <option value="">普通任务</option>
                         <option value="需求交付">需求交付</option>
                         <option value="方案确认">方案确认</option>
@@ -441,53 +441,53 @@
                     </select>
                 </div>
                 <div style="flex:1;">
-                    <label style="font-size:12px;color:#475569;">关联版本</label>
-                    <select id="nt_version" data-searchable style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;background:#fff;">
+                    <label style="font-size:13px;color:#475569;">关联版本</label>
+                    <select id="nt_version" data-searchable style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;box-sizing:border-box;background:#fff;">
                         <option value="" data-mode="demand" selected>跟随来源需求（填了需求单号自动取版本）</option>
                         <option value="__none__" data-mode="none">不关联版本（管理/支持类任务）</option>
                         {% for v in versions %}
                         <option value="{{ v.version_no }}" data-product="{{ v.product_code }}" data-mode="explicit" {{ 'disabled' if v.readonly }}>{{ v.product_code or '未指定产品' }} · {{ v.version_no }}（{{ v.status }}{{ ' · 只读' if v.readonly }}）</option>
                         {% endfor %}
                     </select>
-                    <div style="font-size:11px;color:#64748b;margin-top:3px;">默认跟随需求工单上的版本；没有来源需求、又确实属于某个版本时，再手动指定。</div>
+                    <div style="font-size:12.5px;color:#52637a;margin-top:3px;">默认跟随需求工单上的版本；没有来源需求、又确实属于某个版本时，再手动指定。</div>
                 </div>
             </div>
             <div style="margin-top:12px;">
-                <label style="font-size:12px;color:#475569;">关联需求单号</label>
+                <label style="font-size:13px;color:#475569;">关联需求单号</label>
                 <input id="nt_demand" placeholder="如 DO-20261202-018，可不填"
-                    style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;">
+                    style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;box-sizing:border-box;">
             </div>
             <div style="display:flex;gap:12px;margin-top:12px;">
                 <div style="flex:1;">
-                    <label style="font-size:12px;color:#475569;">计划开始</label>
+                    <label style="font-size:13px;color:#475569;">计划开始</label>
                     <input type="date" id="nt_start"
-                        style="width:100%;margin-top:4px;padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;">
+                        style="width:100%;margin-top:4px;padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;box-sizing:border-box;">
                 </div>
                 <div style="flex:1;">
-                    <label style="font-size:12px;color:#475569;">计划结束</label>
+                    <label style="font-size:13px;color:#475569;">计划结束</label>
                     <input type="date" id="nt_end"
-                        style="width:100%;margin-top:4px;padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;">
+                        style="width:100%;margin-top:4px;padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;box-sizing:border-box;">
                 </div>
             </div>
             <div style="margin-top:12px;">
-                <label style="font-size:12px;color:#475569;">交付物/判定标准</label>
+                <label style="font-size:13px;color:#475569;">交付物/判定标准</label>
                 <input id="nt_deliv" placeholder="验收时看什么"
-                    style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;">
+                    style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;box-sizing:border-box;">
             </div>
             <div style="margin-top:12px;">
-                <label style="font-size:12px;color:#475569;">备注</label>
+                <label style="font-size:13px;color:#475569;">备注</label>
                 <textarea id="nt_remark" rows="3" placeholder="风险、依赖、前置条件等"
-                    style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;box-sizing:border-box;resize:vertical;"></textarea>
+                    style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;box-sizing:border-box;resize:vertical;"></textarea>
             </div>
-            <div id="nt_msg" style="margin-top:10px;font-size:12px;color:#c0392b;display:none;"></div>
+            <div id="nt_msg" style="margin-top:10px;font-size:13px;color:#c0392b;display:none;"></div>
         </div>
         <div style="padding:12px 20px;border-top:1px solid #e5e9f0;display:flex;gap:10px;justify-content:flex-end;">
             <button type="button" onclick="closeNewTaskDrawer()"
-                style="padding:8px 16px;background:#eef2f7;border:1px solid #ccd;border-radius:6px;cursor:pointer;font-size:13px;">取消</button>
+                style="padding:8px 16px;background:#eef2f7;border:1px solid #ccd;border-radius:6px;cursor:pointer;font-size:13.5px;">取消</button>
             <button type="button" onclick="saveNewTaskDraft()"
-                style="padding:8px 16px;background:#fff;border:1px solid #93c5fd;color:#1d4ed8;border-radius:6px;cursor:pointer;font-size:13px;" title="只保存在本机浏览器，不创建任务">保存草稿</button>
+                style="padding:8px 16px;background:#fff;border:1px solid #93c5fd;color:#1d4ed8;border-radius:6px;cursor:pointer;font-size:13.5px;" title="只保存在本机浏览器，不创建任务">保存草稿</button>
             <button type="button" id="nt_submit" onclick="submitNewTask()"
-                style="padding:8px 18px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;">创建任务</button>
+                style="padding:8px 18px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13.5px;">创建任务</button>
         </div>
     </div>
 </div>
@@ -497,11 +497,11 @@
 <div id="noteModal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.4);z-index:9999;" onclick="if(event.target===this)closeNotes()">
     <div style="background:#fff;max-width:520px;margin:60px auto;border-radius:10px;padding:20px;max-height:70vh;overflow-y:auto;">
         <h3 style="margin:0 0 12px;font-size:16px;">进展流水</h3>
-        <div id="noteList" style="margin-bottom:12px;font-size:13px;"></div>
-        <textarea id="noteInput" rows="2" placeholder="写一句今天的进展..." style="width:100%;padding:8px;border:1px solid #ccd;border-radius:6px;font-size:13px;box-sizing:border-box;"></textarea>
+        <div id="noteList" style="margin-bottom:12px;font-size:13.5px;"></div>
+        <textarea id="noteInput" rows="2" placeholder="写一句今天的进展..." style="width:100%;padding:8px;border:1px solid #ccd;border-radius:6px;font-size:13.5px;box-sizing:border-box;"></textarea>
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;">
-            <button type="button" onclick="closeNotes()" style="padding:7px 14px;background:#eef2f7;border:1px solid #ccd;border-radius:6px;cursor:pointer;font-size:13px;">关闭</button>
-            <button type="button" onclick="submitNote()" style="padding:7px 14px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;">提交</button>
+            <button type="button" onclick="closeNotes()" style="padding:7px 14px;background:#eef2f7;border:1px solid #ccd;border-radius:6px;cursor:pointer;font-size:13.5px;">关闭</button>
+            <button type="button" onclick="submitNote()" style="padding:7px 14px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13.5px;">提交</button>
         </div>
     </div>
 </div>
@@ -521,7 +521,7 @@ let currentTid = null;
         const bar = document.createElement('div');
         bar.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);top:14px;z-index:9500;'
             + 'background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;padding:10px 14px;border-radius:8px;'
-            + 'box-shadow:0 6px 20px rgba(0,0,0,.12);font-size:13px;display:flex;gap:12px;align-items:center;max-width:92vw;';
+            + 'box-shadow:0 6px 20px rgba(0,0,0,.12);font-size:13.5px;display:flex;gap:12px;align-items:center;max-width:92vw;';
         const txt = document.createElement('span');
         txt.textContent = '导入前的计划已自动备份：' + snap;
         const dl = document.createElement('a');
@@ -530,7 +530,7 @@ let currentTid = null;
         dl.style.cssText = 'color:#047857;font-weight:600;text-decoration:underline;white-space:nowrap;';
         const x = document.createElement('span');
         x.textContent = '×';
-        x.style.cssText = 'cursor:pointer;color:#6b7280;font-size:16px;line-height:1;';
+        x.style.cssText = 'cursor:pointer;color:#52637a;font-size:16px;line-height:1;';
         x.onclick = function(){ bar.remove(); };
         bar.appendChild(txt); bar.appendChild(dl); bar.appendChild(x);
         document.body.appendChild(bar);
@@ -545,7 +545,7 @@ let currentTid = null;
         const t = document.createElement('div');
         t.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);top:' + (hasSnap ? '70px' : '14px') + ';z-index:9500;'
             + 'background:#fffbeb;border:1px solid #fde68a;color:#92400e;padding:10px 16px;border-radius:8px;'
-            + 'box-shadow:0 6px 20px rgba(0,0,0,.12);font-size:13px;';
+            + 'box-shadow:0 6px 20px rgba(0,0,0,.12);font-size:13.5px;';
         t.textContent = '任务已创建，等待管理员审批通过后才能编辑状态、进度和产出物';
         t.title = '鼠标悬停暂停，移开后继续计时';
         document.body.appendChild(t);
@@ -726,16 +726,16 @@ function renderImportPreview(res, fname) {
         if (res.update && res.update.length) {
             html += '<div style="margin:12px 0 4px;font-weight:600;color:#b45309;">更新（按编号覆盖这些任务的内容）</div>';
             html += res.update.map(u => '<div style="padding:4px 0;border-bottom:1px dashed #eef2f7;">· ' + u.code + '　' + u.name
-                 + (u.warn && u.warn.length ? '<div style="color:#92400e;font-size:12px;padding-left:12px;">⚠ ' + u.warn.join('；') + '</div>' : '')
+                 + (u.warn && u.warn.length ? '<div style="color:#92400e;font-size:13px;padding-left:12px;">⚠ ' + u.warn.join('；') + '</div>' : '')
                  + '</div>').join('');
         }
         if (res.missing && res.missing.length) {
             html += '<div style="margin:12px 0 4px;font-weight:600;color:#475569;">文件里没有、系统里保留（导入不会删除任务）</div>';
-            html += res.missing.map(m => '<div style="padding:3px 0;border-bottom:1px dashed #eef2f7;color:#64748b;">· ' + m.code + '　' + m.name
+            html += res.missing.map(m => '<div style="padding:3px 0;border-bottom:1px dashed #eef2f7;color:#52637a;">· ' + m.code + '　' + m.name
                  + (m.has_att ? '　（有产出物，会继续保留）' : '') + '</div>').join('');
         }
         if (!res.add.length && !res.update.length) {
-            html += '<div style="color:#64748b;">这份文件和系统里的计划没有差异。</div>';
+            html += '<div style="color:#52637a;">这份文件和系统里的计划没有差异。</div>';
         }
     }
     body.innerHTML = html;
@@ -816,18 +816,18 @@ function openRemarkEditor(el, tid, old) {
     box.style.cssText = 'background:#fff;border-radius:12px;padding:20px 22px;width:600px;max-width:92vw;box-shadow:0 20px 60px rgba(0,0,0,.3);box-sizing:border-box;';
     const h = document.createElement('div');
     h.style.cssText = 'font-size:15px;font-weight:600;color:#111827;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;';
-    h.innerHTML = '<span>编辑备注</span><span style="font-size:12px;color:#64748b;font-weight:400;">支持多行文本，Ctrl+Enter 或点保存提交</span>';
+    h.innerHTML = '<span>编辑备注</span><span style="font-size:13px;color:#52637a;font-weight:400;">支持多行文本，Ctrl+Enter 或点保存提交</span>';
     const ta = document.createElement('textarea');
-    ta.style.cssText = 'width:100%;height:260px;box-sizing:border-box;border:1px solid #d1d5db;border-radius:8px;padding:10px 12px;font-size:13px;line-height:1.7;resize:vertical;outline:none;font-family:inherit;';
+    ta.style.cssText = 'width:100%;height:260px;box-sizing:border-box;border:1px solid #d1d5db;border-radius:8px;padding:10px 12px;font-size:13.5px;line-height:1.7;resize:vertical;outline:none;font-family:inherit;';
     ta.value = old;
     const btns = document.createElement('div');
     btns.style.cssText = 'margin-top:14px;text-align:right;';
     const cancel = document.createElement('button');
     cancel.textContent = '取消';
-    cancel.style.cssText = 'padding:8px 20px;border:1px solid #d1d5db;background:#fff;border-radius:8px;font-size:13px;cursor:pointer;margin-right:10px;color:#374151;';
+    cancel.style.cssText = 'padding:8px 20px;border:1px solid #d1d5db;background:#fff;border-radius:8px;font-size:13.5px;cursor:pointer;margin-right:10px;color:#374151;';
     const save = document.createElement('button');
     save.textContent = '保存';
-    save.style.cssText = 'padding:8px 24px;border:none;background:#2563eb;color:#fff;border-radius:8px;font-size:13px;cursor:pointer;';
+    save.style.cssText = 'padding:8px 24px;border:none;background:#2563eb;color:#fff;border-radius:8px;font-size:13.5px;cursor:pointer;';
     btns.appendChild(cancel); btns.appendChild(save);
     box.appendChild(h); box.appendChild(ta); box.appendChild(btns);
     mask.appendChild(box); document.body.appendChild(mask);
@@ -898,10 +898,10 @@ function attachPicker(input, onPick, multi) {
         }).slice(0, 20);
         list.innerHTML = items.length
             ? items.map((u, i) => '<li data-i="' + i + '" style="display:flex;justify-content:space-between;gap:10px;'
-                + 'padding:6px 10px;cursor:pointer;font-size:13px;">'
+                + 'padding:6px 10px;cursor:pointer;font-size:13.5px;">'
                 + '<span>' + pickEsc(u.display_name || u.username) + '</span>'
-                + '<span style="color:#64748b;font-size:11px;">' + pickEsc(u.username) + '</span></li>').join('')
-            : '<li style="padding:6px 10px;color:#64748b;font-size:12px;">无匹配人员（可直接保留原文）</li>';
+                + '<span style="color:#52637a;font-size:12.5px;">' + pickEsc(u.username) + '</span></li>').join('')
+            : '<li style="padding:6px 10px;color:#52637a;font-size:13px;">无匹配人员（可直接保留原文）</li>';
         list.style.display = 'block';
         active = -1;
     }
@@ -1089,7 +1089,7 @@ document.querySelectorAll('.cell').forEach(el => {
         if (el.dataset.remark) { openRemarkEditor(el, tid, old); return; }
         const input = document.createElement('input');
         input.value = old;
-        input.style.cssText = 'width:100%;padding:4px;border:1px solid #2563eb;border-radius:4px;font-size:13px;box-sizing:border-box;';
+        input.style.cssText = 'width:100%;padding:4px;border:1px solid #2563eb;border-radius:4px;font-size:13.5px;box-sizing:border-box;';
         let pickedDisplay = '';
         // v16.0.8.2：先把 input 挂进单元格，再初始化选人控件。
         // 之前 owner 分支先 attachPicker 再挂载，input.parentNode 为 null，
@@ -1229,7 +1229,7 @@ document.querySelectorAll('.prog-val').forEach(el => {
         input.type = 'number';
         input.min = 0; input.max = 100;
         input.value = old.replace('%','');
-        input.style.cssText = 'width:52px;padding:2px 4px;border:1px solid #2563eb;border-radius:4px;font-size:12px;text-align:center;';
+        input.style.cssText = 'width:52px;padding:2px 4px;border:1px solid #2563eb;border-radius:4px;font-size:13px;text-align:center;';
         el.innerHTML = ''; el.appendChild(input);
         el.dataset.editing = '1'; input.focus();
         input.onblur = () => {
@@ -1288,14 +1288,14 @@ function showNotes(tid, btn) {
             return;
         }
         if (!data.notes || data.notes.length===0) {
-            list.innerHTML = '<div style="color:#64748b;">暂无进展记录</div>';
+            list.innerHTML = '<div style="color:#52637a;">暂无进展记录</div>';
             return;
         }
         list.innerHTML = data.notes.map((n, i) =>
             `<div style="padding:8px;border-bottom:1px solid #eef;margin-bottom:6px;" id="note-item-${i}">
                 <div style="display:flex;justify-content:space-between;align-items:center;">
-                    <div style="color:#888;font-size:11px;">${n.date} · ${n.author}</div>
-                    ${n.can_edit ? `<button type="button" onclick="editNote(${currentTid}, ${i}, this)" title="编辑" style="border:none;background:#eef2f7;border-radius:4px;cursor:pointer;font-size:12px;padding:2px 8px;">✏️ 编辑</button>` : ''}
+                    <div style="color:#888;font-size:12.5px;">${n.date} · ${n.author}</div>
+                    ${n.can_edit ? `<button type="button" onclick="editNote(${currentTid}, ${i}, this)" title="编辑" style="border:none;background:#eef2f7;border-radius:4px;cursor:pointer;font-size:13px;padding:2px 8px;">✏️ 编辑</button>` : ''}
                 </div>
                 <div style="margin-top:2px;">${n.content}</div>
             </div>`).join('');
@@ -1308,10 +1308,10 @@ function editNote(tid, idx, btn) {
     const item = document.getElementById('note-item-' + idx);
     const contentDiv = item.querySelectorAll('div')[2];
     const oldText = contentDiv.textContent.trim();
-    contentDiv.innerHTML = `<textarea id="note-edit-${idx}" rows="2" style="width:100%;padding:8px;border:1px solid #ccd;border-radius:6px;font-size:13px;box-sizing:border-box;">${oldText.replace(/</g, '&lt;')}</textarea>
+    contentDiv.innerHTML = `<textarea id="note-edit-${idx}" rows="2" style="width:100%;padding:8px;border:1px solid #ccd;border-radius:6px;font-size:13.5px;box-sizing:border-box;">${oldText.replace(/</g, '&lt;')}</textarea>
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;">
-            <button type="button" onclick="cancelEdit(${idx}, '${oldText.replace(/'/g, "\\'").replace(/</g, '&lt;')}')" style="padding:4px 10px;background:#eef2f7;border:1px solid #ccd;border-radius:6px;cursor:pointer;font-size:12px;">取消</button>
-            <button type="button" onclick="saveNote(${tid}, ${idx})" style="padding:4px 10px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;">保存</button>
+            <button type="button" onclick="cancelEdit(${idx}, '${oldText.replace(/'/g, "\\'").replace(/</g, '&lt;')}')" style="padding:4px 10px;background:#eef2f7;border:1px solid #ccd;border-radius:6px;cursor:pointer;font-size:13px;">取消</button>
+            <button type="button" onclick="saveNote(${tid}, ${idx})" style="padding:4px 10px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;">保存</button>
         </div>`;
     btn.style.display = 'none';
     document.getElementById('note-edit-' + idx).focus();
@@ -1354,7 +1354,7 @@ function bumpNoteBadge() {
     let badge = btn.querySelector('span');
     if (!badge) {
         badge = document.createElement('span');
-        badge.style.cssText = 'position:absolute;top:-6px;right:-8px;background:#c0392b;color:#fff;font-size:10px;border-radius:8px;padding:0 4px;';
+        badge.style.cssText = 'position:absolute;top:-6px;right:-8px;background:#c0392b;color:#fff;font-size:12px;border-radius:8px;padding:0 4px;';
         btn.style.position = 'relative';
         btn.appendChild(badge);
     }
@@ -1590,7 +1590,7 @@ function setZoom(z) {
         btn.className = 'wbs-toggle';
         btn.textContent = '▼';
         btn.title = '收起子任务';
-        btn.style.cssText = 'border:none;background:transparent;cursor:pointer;color:#2b579a;font-size:12px;padding:0 3px;line-height:1;';
+        btn.style.cssText = 'border:none;background:transparent;cursor:pointer;color:#2b579a;font-size:13px;padding:0 3px;line-height:1;';
         btn.onclick = function (e) {
             e.stopPropagation();
             if (collapsed[code]) delete collapsed[code]; else collapsed[code] = true;

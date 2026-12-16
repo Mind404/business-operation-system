@@ -54,7 +54,7 @@
         <tr>
           <td>{{ it.role }}</td>
           <td>{% if it.file_id %}<a href="{{ url_for('file_center.file_detail', fid=it.file_id) }}">{{ it.rel_path.split('/')[-1] }}</a>{% else %}{{ it.rel_path.split('/')[-1] }}{% endif %}
-            {% if it.note %}<br><span class="fc-muted" style="font-size:11px">{{ it.note }}</span>{% endif %}</td>
+            {% if it.note %}<br><span class="fc-muted" style="font-size:12.5px">{{ it.note }}</span>{% endif %}</td>
           <td class="fc-code">{{ it.rel_path or '—' }}</td>
           <td>{% if it.status == 'ok' %}<span class="fc-chip green">已归档</span>{% else %}<span class="fc-chip amber">缺失</span>{% endif %}</td>
           <td>{{ it.size }}</td>
@@ -65,7 +65,7 @@
       {% endfor %}
       </tbody>
     </table>
-    <p class="fc-muted" style="font-size:12px">ZIP 为整套下载入口；单个文件也可从上方在线预览/Word 下载。资料包目录在平台备份范围内。</p>
+    <p class="fc-muted" style="font-size:13px">ZIP 为整套下载入口；单个文件也可从上方在线预览/Word 下载。资料包目录在平台备份范围内。</p>
   </div>
 
   <div class="fc-panel">

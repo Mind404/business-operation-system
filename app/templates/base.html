@@ -58,7 +58,7 @@
     </script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     <script defer src="{{ url_for('static', filename='js/page-state.js') }}?v=17.9.2.0"></script>
-    <script defer src="{{ url_for('static', filename='js/form-draft.js') }}?v=17.9.18.8"></script>
+    <script defer src="{{ url_for('static', filename='js/form-draft.js') }}?v={{ app_version }}"></script>
     {% block styles %}{% endblock %}
 </head>
 <body data-draft-user="{{ session.get('username') or current_user or 'anon' }}"{% if request.args.get("embed") == "1" %} class="embed-mode"{% endif %}>
@@ -119,14 +119,14 @@
                 <div style="padding:6px 12px 10px;">
                     {% if session.get('user_role') == 'platform_admin' %}
                     <button type="button" id="navEditBtn" onclick="toggleNavEdit()"
-                            style="width:100%;padding:6px 8px;font-size:12px;color:#93a4c4;background:transparent;border:1px dashed rgba(255,255,255,.18);border-radius:6px;cursor:pointer;">
+                            style="width:100%;padding:6px 8px;font-size:13px;color:#93a4c4;background:transparent;border:1px dashed rgba(255,255,255,.18);border-radius:6px;cursor:pointer;">
                         ✥ 调整导航顺序
                     </button>
-                    <div id="navEditHint" style="display:none;font-size:11px;color:#9fb0cc;line-height:1.5;margin-top:6px;">
+                    <div id="navEditHint" style="display:none;font-size:12.5px;color:#9fb0cc;line-height:1.5;margin-top:6px;">
                         拖动左侧项目到目标位置，完成后点上方按钮保存。顺序对所有用户生效。
                     </div>
                     <button type="button" id="navResetBtn" onclick="resetNavOrder()"
-                            style="width:100%;padding:5px 8px;font-size:12px;color:#93a4c4;background:transparent;border:1px solid rgba(255,255,255,.12);border-radius:6px;cursor:pointer;margin-top:6px;">
+                            style="width:100%;padding:5px 8px;font-size:13px;color:#93a4c4;background:transparent;border:1px solid rgba(255,255,255,.12);border-radius:6px;cursor:pointer;margin-top:6px;">
                         ↺ 恢复默认顺序
                     </button>
                     {% endif %}
@@ -149,7 +149,7 @@
                     <span class="dot dot-blue"></span> WBS计划 → 任务执行 → 交付物
                     <span class="dot dot-orange"></span> 数据闭环反哺
                 </div>
-                <div style="font-size:11px;color:#7f92b5;margin-top:6px;letter-spacing:.2px;">v{{ app_version }}</div>
+                <div style="font-size:12.5px;color:#7f92b5;margin-top:6px;letter-spacing:.2px;">v{{ app_version }}</div>
             </div>
         </aside>
 
@@ -197,6 +197,8 @@
             </div>
         </main>
     </div>
+    <!-- v17.9.18.9：最后加载，统一收敛各插件页面的字号与灰色体系 -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/readability.css') }}?v={{ app_version }}">
     <script src="{{ url_for('static', filename='js/app.js') }}"></script>
 <script>
     // v13.0.1：iframe 内翻页自动带 embed=1，避免翻页后回退成双层导航
@@ -584,14 +586,14 @@
                                 html += '</div>';
                             });
                             if (groups[type].length > 5) {
-                                html += '<div class="search-result-item" style="color:#6b7280; font-size:12px;">还有 ' + (groups[type].length - 5) + ' 条结果...</div>';
+                                html += '<div class="search-result-item" style="color:#52637a; font-size:13px;">还有 ' + (groups[type].length - 5) + ' 条结果...</div>';
                             }
                             html += '</div>';
                         }
                         resultsDiv.innerHTML = html;
                         resultsDiv.classList.add('show');
                     } else {
-                        resultsDiv.innerHTML = '<div class="search-result-group"><div class="search-result-item" style="color:#64748b;">未找到相关结果</div></div>';
+                        resultsDiv.innerHTML = '<div class="search-result-group"><div class="search-result-item" style="color:#52637a;">未找到相关结果</div></div>';
                         resultsDiv.classList.add('show');
                     }
                 })
@@ -797,7 +799,7 @@
                     filter.className = 'global-searchable-input';
                     filter.placeholder = '输入关键词筛选（编号 / 标题 / 模块）';
                     filter.autocomplete = 'off';
-                    filter.style.cssText = 'width:100%;padding:7px 10px;border:1px solid #cbd5e1;border-radius:7px;font-size:12px;background:#fff;';
+                    filter.style.cssText = 'width:100%;padding:7px 10px;border:1px solid #cbd5e1;border-radius:7px;font-size:13px;background:#fff;';
                     wrap.insertBefore(filter, sel);
                     filter.addEventListener('input', function () {
                         var q = filter.value.trim().toLowerCase();
@@ -819,11 +821,11 @@
                 input.type = 'text';
                 input.className = 'global-searchable-input';
                 input.autocomplete = 'off';
-                input.style.cssText = 'width:100%;padding:8px 28px 8px 10px;border:1px solid #cbd5e1;border-radius:7px;font-size:13px;background:#fff;cursor:pointer;';
+                input.style.cssText = 'width:100%;padding:8px 28px 8px 10px;border:1px solid #cbd5e1;border-radius:7px;font-size:13.5px;background:#fff;cursor:pointer;';
                 if (originalWidth) input.style.maxWidth = originalWidth;
                 var caret = document.createElement('span');
                 caret.textContent = '▾';
-                caret.style.cssText = 'position:absolute;right:10px;top:50%;transform:translateY(-50%);color:#64748b;font-size:12px;pointer-events:none;';
+                caret.style.cssText = 'position:absolute;right:10px;top:50%;transform:translateY(-50%);color:#52637a;font-size:13px;pointer-events:none;';
                 var menu = document.createElement('div');
                 menu.style.cssText = 'display:none;position:absolute;left:0;right:0;top:100%;z-index:3000;max-height:260px;overflow:auto;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 8px 24px rgba(15,23,42,.14);margin-top:4px;';
                 wrap.appendChild(input);
@@ -892,7 +894,7 @@
                     if (!hits.length) {
                         var empty = document.createElement('div');
                         empty.textContent = q ? '没有匹配的候选，换个姓名/账号关键词试试' : '暂无可选项';
-                        empty.style.cssText = 'padding:10px 12px;color:#94a3b8;font-size:12px;line-height:1.6;';
+                        empty.style.cssText = 'padding:10px 12px;color:#52637a;font-size:13px;line-height:1.6;';
                         menu.appendChild(empty);
                         menu.style.display = 'block';
                         return;
@@ -901,7 +903,7 @@
                         var item = document.createElement('div');
                         var txt = (o.textContent || '').trim();
                         item.textContent = txt + (o.value && txt.indexOf(o.value) < 0 ? '（' + o.value + '）' : '');
-                        item.style.cssText = 'padding:8px 12px;font-size:13px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+                        item.style.cssText = 'padding:8px 12px;font-size:13.5px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
                         if (o.value === sel.value) item.style.fontWeight = '600';
                         item.addEventListener('mouseenter', function () { activeIdx = idx; paintActive(); });
                         item.addEventListener('mousedown', function (e) {
@@ -914,7 +916,7 @@
                     if (matched.length > hits.length) {
                         var more = document.createElement('div');
                         more.textContent = '仅显示前 ' + hits.length + ' 条（共 ' + matched.length + ' 条），继续输入可缩小范围';
-                        more.style.cssText = 'padding:7px 12px;color:#94a3b8;font-size:11px;border-top:1px solid #f1f5f9;background:#fafafa;';
+                        more.style.cssText = 'padding:7px 12px;color:#52637a;font-size:12.5px;border-top:1px solid #f1f5f9;background:#fafafa;';
                         menu.appendChild(more);
                     }
                     activeIdx = Math.max(0, hits.findIndex(function (o) { return o.value === sel.value; }));
@@ -1071,7 +1073,7 @@
                 if (!hits.length) {
                     var empty = document.createElement('div');
                     empty.textContent = all.length ? '没有匹配的候选，换个姓名/账号关键词试试' : '暂无可选项';
-                    empty.style.cssText = 'padding:10px 12px;color:#94a3b8;font-size:12px;line-height:1.6;';
+                    empty.style.cssText = 'padding:10px 12px;color:#52637a;font-size:13px;line-height:1.6;';
                     menu.appendChild(empty);
                     menu.style.display = 'block';
                     return;
@@ -1079,7 +1081,7 @@
                 hits.forEach(function (o, idx) {
                     var item = document.createElement('div');
                     item.textContent = o.label + (o.v && o.v !== o.label ? '（' + o.v + '）' : '');
-                    item.style.cssText = 'padding:8px 12px;font-size:13px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+                    item.style.cssText = 'padding:8px 12px;font-size:13.5px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
                     if (o.v === input.value) item.style.fontWeight = '600';
                     item.addEventListener('mouseenter', function () { activeIdx = idx; paintActive(); });
                     item.addEventListener('mousedown', function (e) {
@@ -1092,7 +1094,7 @@
                 if (matched.length > hits.length) {
                     var more = document.createElement('div');
                     more.textContent = '仅显示前 ' + hits.length + ' 条（共 ' + matched.length + ' 条），继续输入可缩小范围';
-                    more.style.cssText = 'padding:7px 12px;color:#94a3b8;font-size:11px;border-top:1px solid #f1f5f9;background:#fafafa;';
+                    more.style.cssText = 'padding:7px 12px;color:#52637a;font-size:12.5px;border-top:1px solid #f1f5f9;background:#fafafa;';
                     menu.appendChild(more);
                 }
                 activeIdx = Math.max(0, hits.findIndex(function (o) { return o.v === input.value; }));

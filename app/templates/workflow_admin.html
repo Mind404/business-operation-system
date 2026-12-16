@@ -14,15 +14,15 @@
 .wf-admin-stats { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:12px; margin-bottom:18px; }
 .wf-admin-stat { background:#fff; border:1px solid #e6ebf2; border-radius:10px; padding:14px 16px; }
 .wf-admin-stat b { display:block; font-size:22px; color:#0f172a; }
-.wf-admin-stat span { font-size:12px; color:#64748b; }
+.wf-admin-stat span { font-size:13px; color:#52637a; }
 .wf-admin-block { background:#fff; border:1px solid #e6ebf2; border-radius:10px; margin-bottom:18px; overflow:hidden; }
 .wf-admin-block-head { padding:15px 18px; border-bottom:1px solid #edf1f6; display:flex; justify-content:space-between; align-items:center; }
 .wf-admin-block-head h3 { margin:0; font-size:15px; color:#0f172a; }
-.wf-admin-block-head span { font-size:12px; color:#64748b; }
-.wf-status { font-size:12px; font-weight:600; }
+.wf-admin-block-head span { font-size:13px; color:#52637a; }
+.wf-status { font-size:13px; font-weight:600; }
 .wf-status-running { color:#1d4ed8; } .wf-status-completed { color:#047857; }
 .wf-status-rejected { color:#b91c1c; } .wf-status-error { color:#c2410c; }
-.wf-status-cancelled { color:#64748b; }
+.wf-status-cancelled { color:#52637a; }
 </style>
 <div class="wf-admin-stats">
     <div class="wf-admin-stat"><b>{{ stats.definitions }}</b><span>流程模板</span></div>
@@ -40,7 +40,7 @@
         {% for d in definitions %}
         <tr>
             <td><code>{{ d.def_key }}</code></td>
-            <td><strong>{{ d.name }}</strong><div style="font-size:12px;color:#64748b;">{{ d.description }}</div></td>
+            <td><strong>{{ d.name }}</strong><div style="font-size:13px;color:#52637a;">{{ d.description }}</div></td>
             <td>{{ d.category }}</td>
             <td>v{{ d.current_version }}</td>
             <td>{{ d.instance_count }}</td>
@@ -59,8 +59,8 @@
         <tbody>
         {% for i in instances %}
         <tr>
-            <td><strong>{{ i.title or i.business_key or i.id[:8] }}</strong><div style="font-size:12px;color:#64748b;">{{ i.id[:12] }} · {{ i.business_key or '—' }}</div></td>
-            <td>{{ i.def_key }} <span style="color:#64748b;">v{{ i.def_version }}</span></td>
+            <td><strong>{{ i.title or i.business_key or i.id[:8] }}</strong><div style="font-size:13px;color:#52637a;">{{ i.id[:12] }} · {{ i.business_key or '—' }}</div></td>
+            <td>{{ i.def_key }} <span style="color:#52637a;">v{{ i.def_version }}</span></td>
             <td><span class="wf-status wf-status-{{ i.status }}">{{ {'running':'审批中','waiting':'等待中','completed':'已完成','rejected':'已驳回','returned':'已退回','cancelled':'已取消','error':'异常'}.get(i.status, i.status) }}</span></td>
             <td>{{ i.current_node or '—' }}</td>
             <td>{{ i.initiator_name or '—' }}</td>
@@ -76,11 +76,11 @@
     <div class="wf-admin-block-head"><h3>事件订阅</h3><span>流程完成时按 event_type 投递到插件动作，由发件箱异步执行</span></div>
     <div style="padding:14px 18px;border-bottom:1px solid #edf1f6;">
         <form method="post" action="{{ url_for('workflow.admin_subscription_add') }}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-            <input name="plugin_id" placeholder="插件 ID，如 wbs" style="padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;width:160px;">
-            <input name="event_type" placeholder="事件，如 workflow.completed" value="workflow.completed" style="padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;width:220px;">
-            <input name="action" placeholder="动作名，如 wbs.on_workflow_completed" style="padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;width:260px;">
+            <input name="plugin_id" placeholder="插件 ID，如 wbs" style="padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;width:160px;">
+            <input name="event_type" placeholder="事件，如 workflow.completed" value="workflow.completed" style="padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;width:220px;">
+            <input name="action" placeholder="动作名，如 wbs.on_workflow_completed" style="padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;width:260px;">
             <button class="btn btn-primary btn-sm" type="submit">添加订阅</button>
-            <span style="font-size:12px;color:#64748b;">插件需实现 workflow_action(ctx) 或同名动作函数。</span>
+            <span style="font-size:13px;color:#52637a;">插件需实现 workflow_action(ctx) 或同名动作函数。</span>
         </form>
     </div>
     {% if subscriptions %}
@@ -94,7 +94,7 @@
         </tbody>
     </table>
     {% else %}
-    <div style="padding:22px;text-align:center;color:#64748b;font-size:13px;">暂无订阅。默认流程动作已内置，订阅用于把完成事件再广播给其他插件。</div>
+    <div style="padding:22px;text-align:center;color:#52637a;font-size:13.5px;">暂无订阅。默认流程动作已内置，订阅用于把完成事件再广播给其他插件。</div>
     {% endif %}
 </div>
 
@@ -118,7 +118,7 @@
         </tbody>
     </table>
     {% else %}
-    <div style="padding:28px;text-align:center;color:#64748b;font-size:13px;">暂无发件箱事件。审批完成时若插件订阅了 workflow.completed 事件，会在这里生成投递记录。</div>
+    <div style="padding:28px;text-align:center;color:#52637a;font-size:13.5px;">暂无发件箱事件。审批完成时若插件订阅了 workflow.completed 事件，会在这里生成投递记录。</div>
     {% endif %}
 </div>
 {% endblock %}

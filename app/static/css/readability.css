@@ -1,0 +1,215 @@
+/* ==========================================================================
+   v17.9.18.9 全站可读性校准层
+   目标：低分辨率显示器上正文、标签、说明、按钮和输入边界都清楚可辨。
+   原则：字号与语义色统一，不用无差别加粗，不破坏现有布局和业务交互。
+   本文件必须最后加载（base.html 末尾），用于收敛各插件自己的字号/灰色体系。
+   ========================================================================== */
+:root {
+  --read-ink: #111827;
+  --read-ink-2: #1f2937;
+  --read-ink-3: #334155;
+  --read-meta: #475569;
+  --read-meta-2: #52637a;
+  --read-line: #c7d3e2;
+  --read-line-strong: #b3c2d4;
+  --read-focus: #2563eb;
+  --read-bg: #f4f7fb;
+}
+
+/* ---------- 基础正文与层级 ---------- */
+body {
+  font-size: 15px;
+  color: var(--read-ink-2);
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+.page-header h2 { color: var(--read-ink); font-size: 21px; font-weight: 800; }
+.page-header .page-desc { color: var(--read-meta); font-size: 14px !important; line-height: 1.6; }
+.content-body { color: var(--read-ink-2); }
+small, .text-sm { font-size: 13px; line-height: 1.55; }
+.text-muted, .muted, .text-secondary { color: var(--read-meta-2) !important; }
+
+/* ---------- 侧边栏：分组标题、子菜单、页脚不再发灰 ---------- */
+.sidebar .nav-group-title,
+.sidebar .nav-subgroup-title {
+  color: #e8f0ff !important;
+  opacity: 1 !important;
+  font-size: 12.5px !important;
+  font-weight: 700 !important;
+  letter-spacing: .35px;
+}
+.sidebar .nav-item { color: #edf3ff !important; font-size: 14px; }
+.sidebar .nav-subgroup .nav-item { color: #e3ecfb !important; font-size: 13.5px; }
+.sidebar .nav-item:hover { color: #fff !important; }
+.sidebar .nav-item.active { color: #fff !important; font-weight: 700; }
+.sidebar .logo-text span { color: #dbe7ff !important; opacity: 1 !important; font-size: 12px !important; }
+.sidebar .sidebar-footer { color: #e3ecfb !important; font-size: 12.5px !important; }
+.sidebar .data-flow-hint { opacity: 1 !important; color: #dce8fb !important; }
+.sidebar > div > div[style*="font-size"] { color: #cbd9ef !important; }
+
+/* ---------- 页头、卡片、分区标题 ---------- */
+.panel-header h3 { font-size: 16px; color: var(--read-ink); }
+.panel-tip .tip-content { color: var(--read-ink-3); }
+h1, h2, h3, h4 { color: var(--read-ink); }
+.do-card h2, .qt-card h3, .vp-card h3, .fc-panel h2, .fc-panel h3 {
+  color: var(--read-ink) !important;
+  font-size: 15.5px;
+}
+
+/* ---------- 通用按钮、标签、状态 ---------- */
+.btn { min-height: 38px; font-size: 14px; font-weight: 600; }
+.btn-sm { min-height: 34px; font-size: 13px; }
+.module-tab { font-size: 14px; color: var(--read-meta); }
+.status-tag, .priority, .tag, .link-req {
+  font-size: 12.5px;
+  line-height: 1.45;
+  font-weight: 600;
+}
+.do-pill, .qt-tag, .fc-chip, .vp-tag, .wvd-tag, .vimp-tag {
+  font-size: 12px !important;
+  line-height: 1.5;
+  font-weight: 600;
+}
+
+/* ---------- 表格：保留密度，但表头与正文达到可读尺寸 ---------- */
+.data-table { font-size: 14px; }
+.data-table th {
+  color: #31435c !important;
+  font-size: 13px;
+  font-weight: 700 !important;
+  letter-spacing: .1px;
+}
+.data-table td { color: #24344d; font-size: 14px; line-height: 1.55; }
+.fc-table, .do-table, .dq-table, .ov2-table { font-size: 13.5px; }
+.fc-table th, .do-table th, .dq-table th, .ov2-table th {
+  color: #33465f !important;
+  font-size: 13px;
+  font-weight: 700;
+}
+.fc-table td, .do-table td, .dq-table td, .ov2-table td { color: #24344d; line-height: 1.55; }
+.qt-table { font-size: 13.5px; }
+.qt-table th { color: #33465f; font-size: 13px; font-weight: 700; }
+.qt-table td { color: #24344d; line-height: 1.55; }
+
+/* ---------- 表单：标签、输入值、占位符、边框和焦点 ---------- */
+.form-group label, .do-label, .do-formgrid label, .qt-field label,
+.vp-field label, .fc-field label {
+  color: var(--read-ink-3) !important;
+  font-size: 13.5px !important;
+  font-weight: 700;
+  line-height: 1.5;
+}
+.form-group input[type="text"], .form-group input[type="number"],
+.form-group input[type="date"], .form-group input[type="password"],
+.form-group input[type="email"], .form-group select, .form-group textarea,
+.do-input, .do-select, .do-textarea, .qt-input, .qt-select, .qt-textarea,
+.vp-input, .vp-select, .vp-textarea, .fc-input, .fc-select {
+  font-size: 14px !important;
+  color: var(--read-ink) !important;
+  border-color: var(--read-line-strong) !important;
+  background: #fff;
+}
+.form-group input::placeholder, .form-group textarea::placeholder,
+.do-input::placeholder, .do-textarea::placeholder,
+.qt-input::placeholder, .qt-textarea::placeholder,
+.fc-input::placeholder, .vp-input::placeholder {
+  color: #5f7086 !important;
+  opacity: 1 !important;
+}
+.form-group input:focus, .form-group select:focus, .form-group textarea:focus,
+.do-input:focus, .do-select:focus, .do-textarea:focus,
+.qt-input:focus, .qt-select:focus, .qt-textarea:focus,
+.fc-input:focus, .fc-select:focus, .vp-input:focus, .vp-select:focus {
+  border-color: var(--read-focus) !important;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, .18) !important;
+  outline: none !important;
+}
+.input-sm { min-height: 36px !important; font-size: 13.5px !important; }
+
+/* ---------- 需求工单：说明、表头、字段标签统一 ---------- */
+.do-wrap { font-size: 15px; }
+.do-muted, .dq-muted, .dov-muted, .my-sub span {
+  color: var(--read-meta-2) !important;
+  font-size: 12.5px !important;
+  line-height: 1.55;
+}
+.do-head p, .dq-flow-top p, .dq-detail-title small, .dov-section-head p {
+  color: var(--read-meta) !important;
+  font-size: 13.5px !important;
+}
+.do-kv div, .do-readonly { font-size: 13.5px; }
+.do-kv b { font-size: 14px; }
+.dq-next-title, .dq-stage-label, .dq-count-label, .dq-table-note { color: var(--read-meta) !important; }
+.dq-table th { font-size: 13px !important; }
+.dq-muted { font-size: 12.5px !important; }
+
+/* ---------- 部门测试：整体正文从 13.5 提到 15，辅助文字不低于 12.5 ---------- */
+.qt-wrap { font-size: 15px; color: var(--read-ink-2); }
+.qt-head p, .qt-card-hd .qt-sub, .qt-kpi .lab, .qt-kpi .hint, .qt-help, .qt-note,
+.qt-empty, .qt-list .meta, .qt-bar-sub { color: var(--read-meta) !important; }
+.qt-head p { font-size: 13.5px; }
+.qt-card-hd .qt-sub, .qt-kpi .lab { font-size: 13px; }
+.qt-kpi .hint, .qt-help, .qt-list .meta, .qt-bar-sub { font-size: 12.5px; }
+.qt-empty, .qt-note, .qt-check, .qt-legend li { font-size: 13.5px; }
+.qt-btn { font-size: 13.5px; font-weight: 600; }
+.qt-btn-sm { font-size: 12.5px; }
+.qt-code, .qt-mono { font-size: 12.5px; }
+
+/* ---------- 版本规划 ---------- */
+.vp-page-head p { color: var(--read-meta) !important; font-size: 13.5px !important; }
+.vp-btn { font-size: 13.5px; font-weight: 600; }
+.vp-btn-sm { font-size: 12.5px; }
+.vp-muted, .vp-sub, .vp-help { color: var(--read-meta-2) !important; font-size: 13px !important; }
+
+/* ---------- 资料中心 ---------- */
+.fc-page { font-size: 15px; color: var(--read-ink-2); }
+.fc-head p, .fc-muted, .fc-empty, .fc-pager, .fc-event, .fc-source-more, .fc-source-tabs .split {
+  color: var(--read-meta-2) !important;
+}
+.fc-muted, .fc-pager, .fc-event, .fc-source-more { font-size: 13px !important; }
+.fc-btn { font-size: 13.5px; font-weight: 600; }
+.fc-btn.sm { font-size: 12.5px; }
+.fc-nav a, .fc-source-tabs a { font-size: 13.5px; }
+.fc-code { font-size: 12.5px; }
+
+/* ---------- 兜底：历史页面内联的极小字号 ---------- */
+[style*="font-size:9px"], [style*="font-size: 9px"],
+[style*="font-size:9.5px"], [style*="font-size: 9.5px"],
+[style*="font-size:10px"], [style*="font-size: 10px"],
+[style*="font-size:10.5px"], [style*="font-size: 10.5px"] { font-size: 12px !important; }
+[style*="font-size:11px"], [style*="font-size: 11px"] { font-size: 12.5px !important; }
+
+/* 1366×768 等低高度屏幕：字号放大后压缩导航纵向留白，确保最后一项不被页脚挡住 */
+@media (max-height: 840px) {
+  .sidebar-header { padding: 15px 14px !important; }
+  .sidebar .nav-menu { padding: 8px 0; }
+  .sidebar .nav-group { margin-bottom: 4px; }
+  .sidebar .nav-group-title { padding: 7px 20px 3px !important; }
+  .sidebar .nav-subgroup-title { padding-top: 6px !important; margin-top: 2px !important; }
+  .sidebar .nav-item { padding: 9px 20px !important; }
+  .sidebar .nav-subgroup .nav-item { padding-left: 28px !important; }
+  .sidebar .sidebar-footer { padding: 12px 16px !important; }
+}
+
+/* 顶栏全局搜索：输入值与边界也按同一套可读性标准 */
+.global-search-input {
+  font-size: 14px;
+  color: var(--read-ink-2);
+  border-color: var(--read-line);
+  background: #fff;
+}
+.global-search-input::placeholder { color: #5f7086; opacity: 1; }
+.global-search-input:focus {
+  border-color: var(--read-focus);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, .18);
+}
+
+/* 登录/注册卡片保留原有更大的输入字号，不被通用表单规则缩小 */
+.login-container .form-control {
+  font-size: 15px !important;
+  border-color: var(--read-line-strong) !important;
+}
+.login-container .form-group label { font-size: 14px !important; }
+
+.fc-btn, .vp-btn, .qt-btn, .do-btn { white-space: nowrap; }

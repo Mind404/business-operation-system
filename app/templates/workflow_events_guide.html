@@ -10,30 +10,30 @@
 .guide-wrap { max-width:1180px; }
 .guide-intro { background:#f0f9ff; border:1px solid #dbeafe; border-radius:10px; padding:16px 18px; margin-bottom:16px; }
 .guide-intro h3 { margin:0 0 8px; font-size:15px; color:#0f4c81; }
-.guide-intro p { margin:0; font-size:13px; color:#475569; line-height:1.8; }
-.guide-legend { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:16px; font-size:12.5px; }
+.guide-intro p { margin:0; font-size:13.5px; color:#475569; line-height:1.8; }
+.guide-legend { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:16px; font-size:13px; }
 .guide-legend span { background:#fff; border:1px solid #e6ebf2; border-radius:999px; padding:5px 10px; color:#475569; }
 .guide-plugin { background:#fff; border:1px solid #e6ebf2; border-radius:10px; margin-bottom:16px; overflow:hidden; }
 .guide-head { display:flex; align-items:center; gap:10px; padding:12px 16px; background:#f8fafc; border-bottom:1px solid #eef2f7; }
 .guide-head b { font-size:14px; color:#0f172a; }
-.guide-head span { font-size:12px; color:#64748b; }
-.guide-table { width:100%; border-collapse:collapse; font-size:13px; }
-.guide-table th { text-align:left; padding:9px 14px; background:#fbfdff; color:#475569; font-size:12.5px; font-weight:600; border-bottom:1px solid #eef2f7; }
+.guide-head span { font-size:13px; color:#52637a; }
+.guide-table { width:100%; border-collapse:collapse; font-size:13.5px; }
+.guide-table th { text-align:left; padding:9px 14px; background:#fbfdff; color:#475569; font-size:13px; font-weight:600; border-bottom:1px solid #eef2f7; }
 .guide-table td { padding:12px 14px; border-bottom:1px solid #f1f5f9; vertical-align:top; color:#334155; line-height:1.65; }
 .guide-table tr:last-child td { border-bottom:none; }
 .guide-name { font-weight:600; color:#0f172a; }
-.guide-key { font-size:11.5px; color:#64748b; font-family:Consolas,Monaco,monospace; margin-top:2px; }
-.guide-muted { color:#64748b; }
-.guide-chip { display:inline-block; font-size:11.5px; padding:2px 8px; border-radius:999px; border:1px solid #dbe4ee; background:#fff; color:#475569; }
+.guide-key { font-size:12.5px; color:#52637a; font-family:Consolas,Monaco,monospace; margin-top:2px; }
+.guide-muted { color:#52637a; }
+.guide-chip { display:inline-block; font-size:12.5px; padding:2px 8px; border-radius:999px; border:1px solid #dbe4ee; background:#fff; color:#475569; }
 .guide-chip.ok { border-color:#bbf7d0; background:#f0fdf4; color:#15803d; }
 .guide-chip.wait { border-color:#fde68a; background:#fffbeb; color:#b45309; }
-.guide-flow { font-size:12.5px; color:#334155; }
+.guide-flow { font-size:13px; color:#334155; }
 .guide-manual { background:#fff; border:1px solid #e6ebf2; border-radius:10px; padding:16px 18px; margin-top:6px; }
 .guide-manual h3 { margin:0 0 10px; font-size:15px; color:#0f172a; }
-.guide-manual ol { margin:0 0 12px 18px; padding:0; font-size:13px; color:#334155; line-height:2; }
+.guide-manual ol { margin:0 0 12px 18px; padding:0; font-size:13.5px; color:#334155; line-height:2; }
 .guide-faq { margin-top:14px; }
-.guide-faq dt { font-size:13px; font-weight:600; color:#0f172a; margin-top:10px; }
-.guide-faq dd { margin:4px 0 0; font-size:12.5px; color:#64748b; line-height:1.8; }
+.guide-faq dt { font-size:13.5px; font-weight:600; color:#0f172a; margin-top:10px; }
+.guide-faq dd { margin:4px 0 0; font-size:13px; color:#52637a; line-height:1.8; }
 </style>
 <div class="guide-wrap">
     <div class="guide-intro">
@@ -79,7 +79,7 @@
                         <span class="guide-chip">{{ modes.get(e.trigger.mode, e.trigger.mode) }}</span></div>
                     {% else %}
                         <div style="margin-top:6px;"><span class="guide-chip wait">未接入</span>
-                        <a href="{{ url_for('workflow.admin_events') }}" style="font-size:12px;margin-left:6px;">去绑定 →</a></div>
+                        <a href="{{ url_for('workflow.admin_events') }}" style="font-size:13px;margin-left:6px;">去绑定 →</a></div>
                     {% endif %}
                 </td>
             </tr>
@@ -88,7 +88,7 @@
         </table>
     </div>
     {% else %}
-    <div class="guide-plugin"><div style="padding:26px;text-align:center;color:#64748b;">还没有插件上报状态变更节点</div></div>
+    <div class="guide-plugin"><div style="padding:26px;text-align:center;color:#52637a;">还没有插件上报状态变更节点</div></div>
     {% endfor %}
 
     <div class="guide-manual">

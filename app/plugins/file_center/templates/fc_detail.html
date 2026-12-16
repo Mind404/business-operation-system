@@ -50,7 +50,7 @@
       {% for l in links %}
       <div style="margin-bottom:14px">
         <div><b>{{ l.relation or '来源' }}</b> <span class="fc-chip blue">{{ fc_source_label(l.plugin) }}</span> <span class="fc-chip">{{ l.entity_type }}</span></div>
-        <div class="fc-muted" style="font-size:12px;margin-top:3px">{{ l.business_no or '' }} {% if l.page_url %}<a href="{{ l.page_url }}">打开页面</a>{% endif %}</div>
+        <div class="fc-muted" style="font-size:13px;margin-top:3px">{{ l.business_no or '' }} {% if l.page_url %}<a href="{{ l.page_url }}">打开页面</a>{% endif %}</div>
         {% if l.detail %}
         <table class="fc-table" style="margin-top:7px">
           <tbody>
@@ -76,7 +76,7 @@
       {% else %}
       <div class="fc-muted">暂无事件。</div>
       {% endfor %}
-      <p class="fc-muted" style="font-size:12px;margin-top:10px">事件由资料中心记录：首次索引、缺失、恢复、内容变化、下载、资料包生成/冻结。旧插件的历史操作不在这里复制。</p>
+      <p class="fc-muted" style="font-size:13px;margin-top:10px">事件由资料中心记录：首次索引、缺失、恢复、内容变化、下载、资料包生成/冻结。旧插件的历史操作不在这里复制。</p>
     </div>
   </div>
 

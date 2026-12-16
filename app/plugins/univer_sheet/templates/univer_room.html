@@ -56,32 +56,33 @@ console.log('[polyfill] toSorted supported:', typeof Array.prototype.toSorted);
     background: #1f2937; color: #e5e7eb; padding: 8px 16px;
     display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-    font-size: 12px; position: relative; z-index: 20; height: 36px; box-sizing: border-box;
+    font-size: 13px; position: relative; z-index: 20; height: 36px; box-sizing: border-box;
   }
   #uv-header a { color: #93c5fd; text-decoration: none; }
   #uv-header a:hover { text-decoration: underline; }
   #uv-title { font-size: 14px; font-weight: 600; color: #fff; }
-  #uv-status { margin-left: auto; color: #9ca3af; }
+  #uv-status { margin-left: auto; color: #52637a; }
   #uv-status .ok { color: #4ade80; }
   #uv-status .warn { color: #fbbf24; }
   #uv-sync { background: #2563eb; color: #fff; border: none; border-radius: 5px;
-             padding: 4px 12px; font-size: 12px; cursor: pointer; }
+             padding: 4px 12px; font-size: 13px; cursor: pointer; }
   #uv-sync:hover { background: #1d4ed8; }
   #uv-save { background: #059669; color: #fff; border: none; border-radius: 5px;
-             padding: 4px 12px; font-size: 12px; cursor: pointer; }
+             padding: 4px 12px; font-size: 13px; cursor: pointer; }
   #uv-save:hover { background: #047857; }
   #uv-save:disabled { background: #6b7280; cursor: not-allowed; }
-  #uv-hint { color: #6b7280; font-size: 11px; }
+  #uv-hint { color: #52637a; font-size: 12.5px; }
   /* Univer 容器占满剩余高度 */
   #univer-container { position: fixed; top: 36px; left: 0; right: 0; bottom: 0; background:#fff; }
   #uv-loading-box { position:absolute; inset:0; z-index:99; background:#fff;
     display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px;
-    color:#64748b; font-size:14px; }
+    color:#52637a; font-size:14px; }
   #uv-loading-box .uv-spinner { width:26px; height:26px; border:3px solid #e5e7eb; border-top-color:#2563eb;
     border-radius:50%; animation:uvspin .8s linear infinite; }
   @keyframes uvspin { to { transform:rotate(360deg); } }
 </style>
 <style>@view-transition { navigation: none; }</style>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/readability.css') }}?v={{ app_version }}">
 </head>
 <body>
 <div id="uv-header">
@@ -90,11 +91,11 @@ console.log('[polyfill] toSorted supported:', typeof Array.prototype.toSorted);
   {% if can_write %}<button id="uv-save" type="button">💾 保存</button>{% endif %}
   <button id="uv-sync" type="button">⟳ 同步</button>
   <a id="uv-export" href="{{ url_for('univer_sheet.export_room', rid=room.id, fmt='xlsx') }}"
-     style="background:#059669;color:#fff;border:none;border-radius:5px;padding:4px 12px;font-size:12px;text-decoration:none;cursor:pointer;">⬇ 导出 Excel</a>
+     style="background:#059669;color:#fff;border:none;border-radius:5px;padding:4px 12px;font-size:13px;text-decoration:none;cursor:pointer;">⬇ 导出 Excel</a>
   <span id="uv-status">加载中…</span>
   <span id="uv-hint">👤 {{ room.created_by|disp }} 创建 · 全员可编辑 · 5 秒轮询同步</span>
 </div>
-<div id="univer-container"><div id="uv-loading-box"><div class="uv-spinner"></div><div>正在加载表格引擎与数据…</div><div style="font-size:12px;color:#9ca3af">首次打开约 5–10 秒，请稍候</div></div></div>
+<div id="univer-container"><div id="uv-loading-box"><div class="uv-spinner"></div><div>正在加载表格引擎与数据…</div><div style="font-size:13px;color:#52637a">首次打开约 5–10 秒，请稍候</div></div></div>
 
 <script>
 /* v12.6.9 诊断：window.__uvDiag 实时记录加载状态 */
@@ -147,7 +148,7 @@ window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0,
     if (loadingBox && !loadingBox.dataset.dead) {
       loadingBox.dataset.dead = '1';
       window.__uvFatalShown = true;
-      loadingBox.innerHTML = '<div style="max-width:600px;padding:20px;border:1px solid #fca5a5;background:#fef2f2;border-radius:8px;color:#991b1b;font-size:13px;line-height:1.7;">' + msg + '</div>';
+      loadingBox.innerHTML = '<div style="max-width:600px;padding:20px;border:1px solid #fca5a5;background:#fef2f2;border-radius:8px;color:#991b1b;font-size:13.5px;line-height:1.7;">' + msg + '</div>';
     }
   }
   /* 旧浏览器不支持 import map（Chrome 89+ 才有）：直接走静态直发，省去 15MB 下载后白失败 */
@@ -215,7 +216,7 @@ window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0,
     if (window.__uvFatal) { window.__uvFatal(msg); return; }
     if (loadingBox && !loadingBox.dataset.dead) {
       loadingBox.dataset.dead = '1';
-      loadingBox.innerHTML = '<div style="max-width:600px;padding:20px;border:1px solid #fca5a5;background:#fef2f2;border-radius:8px;color:#991b1b;font-size:13px;line-height:1.7;">' + msg + '</div>';
+      loadingBox.innerHTML = '<div style="max-width:600px;padding:20px;border:1px solid #fca5a5;background:#fef2f2;border-radius:8px;color:#991b1b;font-size:13.5px;line-height:1.7;">' + msg + '</div>';
     }
   }
   window.__uvDiag.manifestLoading = true;
@@ -266,7 +267,7 @@ window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0,
     var diag = window.__uvDiag || {};
     var diagHtml = '';
     if (diag.bytes || diag.httpStatus) {
-      diagHtml = '<div style="margin-top:10px;padding:8px;background:#fff;border:1px solid #fecaca;border-radius:4px;font-size:11px;color:#7f1d1d;word-break:break-all;">'
+      diagHtml = '<div style="margin-top:10px;padding:8px;background:#fff;border:1px solid #fecaca;border-radius:4px;font-size:12.5px;color:#7f1d1d;word-break:break-all;">'
         + '<b>自检信息：</b><br>'
         + '协议: ' + (location.protocol.replace(':', '')) + '<br>'
         + '静态script探测: ' + (window.__staticProbeOK ? 'YES ✓（静态JS未被净化，静态直发方案可行）' : 'FAIL ✗（普通script也被净化/拦截）') + '<br>'
@@ -275,7 +276,7 @@ window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0,
         + '前200字符: <code>' + (diag.head || '(空)').replace(/</g,'&lt;') + '</code>'
         + '</div>';
     }
-    box.innerHTML = '<div style="max-width:680px;padding:20px;border:1px solid #fca5a5;background:#fef2f2;border-radius:8px;color:#991b1b;font-size:13px;line-height:1.7;">'
+    box.innerHTML = '<div style="max-width:680px;padding:20px;border:1px solid #fca5a5;background:#fef2f2;border-radius:8px;color:#991b1b;font-size:13.5px;line-height:1.7;">'
       + '<b>表格引擎未能启动：</b><br><span style="word-break:break-all;">' + msg + '</span>'
       + diagHtml + '<br>'
       + '<a href="javascript:location.reload()" style="color:#2563eb;">点此强制刷新重试</a>（如仍失败，请把上面「自检信息」整段截图发开发人员）'

@@ -6,29 +6,29 @@
 {% macro scheme_attachment(key, label, files, order_id, editable, hint) %}
 <div style="margin-top:8px;padding:10px 12px;border:1px solid #dce8f7;border-left:3px solid #7aa7e0;border-radius:8px;background:#f8fbff">
   <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
-    <span style="font-size:13px;font-weight:600;color:#1f3b63">补充附件到「{{ label }}」</span>
-    <span style="font-size:11px;color:#475467;background:#fff;border:1px solid #e4e7ec;border-radius:10px;padding:0 7px;line-height:18px">可选</span>
-    <span class="do-muted" style="font-size:11px">已有 {{ files|length }} 个</span>
+    <span style="font-size:13.5px;font-weight:600;color:#1f3b63">补充附件到「{{ label }}」</span>
+    <span style="font-size:12.5px;color:#475467;background:#fff;border:1px solid #e4e7ec;border-radius:10px;padding:0 7px;line-height:18px">可选</span>
+    <span class="do-muted" style="font-size:12.5px">已有 {{ files|length }} 个</span>
   </div>
-  <div style="font-size:12px;color:#667085;line-height:1.5;margin-bottom:8px">{{ hint }}</div>
+  <div style="font-size:13px;color:#667085;line-height:1.5;margin-bottom:8px">{{ hint }}</div>
   {% for f in files %}
   <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0">
-    <a href="{{ url_for('demand_order.scheme_file', order_id=order_id, file_id=f['id']) }}" style="font-size:12.5px">{{ f['original_name'] }}</a>
-    <span class="do-muted" style="font-size:11px">{{ (f['size'] / 1024)|round(1) }} KB · {{ f['uploaded_by'] }} · {{ f['uploaded_at'] }}</span>
+    <a href="{{ url_for('demand_order.scheme_file', order_id=order_id, file_id=f['id']) }}" style="font-size:13px">{{ f['original_name'] }}</a>
+    <span class="do-muted" style="font-size:12.5px">{{ (f['size'] / 1024)|round(1) }} KB · {{ f['uploaded_by'] }} · {{ f['uploaded_at'] }}</span>
     {% if editable %}
     <form method="post" action="{{ url_for('demand_order.scheme_file_delete', order_id=order_id, file_id=f['id']) }}" onsubmit="return confirm('删除这个附件？')" style="display:inline">
-      <button class="do-btn" type="submit" style="padding:2px 8px;font-size:11px">删除</button>
+      <button class="do-btn" type="submit" style="padding:2px 8px;font-size:12.5px">删除</button>
     </form>
     {% endif %}
   </div>
   {% else %}
-  <div class="do-muted" style="font-size:12px;margin:2px 0 4px">暂无附件</div>
+  <div class="do-muted" style="font-size:13px;margin:2px 0 4px">暂无附件</div>
   {% endfor %}
   {% if editable %}
   <form method="post" enctype="multipart/form-data" action="{{ url_for('demand_order.scheme_upload', order_id=order_id) }}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px">
     <input type="hidden" name="field" value="{{ key }}">
-    <input type="file" name="files" multiple style="font-size:12px;max-width:190px">
-    <button class="do-btn" type="submit" style="font-size:12px">上传到「{{ label }}」</button>
+    <input type="file" name="files" multiple style="font-size:13px;max-width:190px">
+    <button class="do-btn" type="submit" style="font-size:13px">上传到「{{ label }}」</button>
   </form>
   {% endif %}
 </div>
@@ -36,10 +36,10 @@
 <div class="do-wrap">
   <div class="do-head">
     <div>
-      <h1 style="font-size:17px;color:#64748b;margin-bottom:4px">
-        <a href="{{ back_url }}" style="color:#64748b;text-decoration:none">{{ back_label }}</a>
+      <h1 style="font-size:17px;color:#52637a;margin-bottom:4px">
+        <a href="{{ back_url }}" style="color:#52637a;text-decoration:none">{{ back_label }}</a>
       </h1>
-      <div style="font-size:11px;color:#98a2b3;margin-bottom:8px">{{ back_breadcrumb }} / {{ row['no'] or '未编号' }}</div>
+      <div style="font-size:12.5px;color:#52637a;margin-bottom:8px">{{ back_breadcrumb }} / {{ row['no'] or '未编号' }}</div>
       <h1>{{ row['title'] }}</h1>
       <p><span class="do-no">{{ row['no'] or '未编号（评审通过后生成）' }}</span>
         <span class="do-pill s-{{ row['status'] }}" style="margin-left:8px">{{ STATUS_LABELS.get(row['status'], row['status']) }}</span>
@@ -132,7 +132,7 @@
     <div>版本<b>{% if row['version_product'] %}{{ row['version_product'] }} · {% endif %}{{ row['version_no'] or '—' }}</b></div>
     <div>评审结论<b>{% if row['review_result'] in ('passed', '做') %}要做（通过）{% elif row['review_result'] in ('rejected', '不做') %}不做（关闭）{% else %}—{% endif %}</b></div>
     <div>当前卡点<b>{{ current_node.label }} · {{ current_node.owner or '未指定' }}{% if current_node.role %}<span class="do-muted" style="font-weight:400">（{{ current_node.role }}）</span>{% endif %}</b>
-      <div class="do-muted" style="font-size:11px;font-weight:400;margin-top:2px">{{ current_node.action }}</div>
+      <div class="do-muted" style="font-size:12.5px;font-weight:400;margin-top:2px">{{ current_node.action }}</div>
     </div>
     {% if row['status'] == STATUS_CLOSED and row['close_source'] %}
     <div>关闭来源<b>{{ close_source_labels.get(row['close_source'], row['close_source']) }}</b></div>
@@ -174,7 +174,7 @@
           <label class="do-label">优先级</label>
           {% if can_edit and not can_review %}<select class="do-select" name="priority">
             {% for p in PRIORITIES %}<option value="{{ p }}" {{ 'selected' if row['priority']==p }}>{{ p }}</option>{% endfor %}
-          </select>{% else %}<div class="do-readonly">{{ row['priority'] }}{% if can_review %}<span class="do-muted" style="font-size:11px;margin-left:6px">本轮由评审区调整</span>{% endif %}</div>{% endif %}
+          </select>{% else %}<div class="do-readonly">{{ row['priority'] }}{% if can_review %}<span class="do-muted" style="font-size:12.5px;margin-left:6px">本轮由评审区调整</span>{% endif %}</div>{% endif %}
         </div>
         <div class="do-field">
           <label class="do-label">来源</label>
@@ -333,7 +333,7 @@
       {% endif %}
       {% if confirmer_logs %}
       <div style="margin-top:14px;border-top:1px dashed #e2e8f0;padding-top:10px">
-        <h3 style="margin:0 0 6px;font-size:13px">确认人流转记录</h3>
+        <h3 style="margin:0 0 6px;font-size:13.5px">确认人流转记录</h3>
         {% for log in confirmer_logs %}
         <div class="do-muted" style="margin:2px 0">{{ log['created_at'] }} · {{ log['operator'] }}：{{ log['detail'] }}</div>
         {% endfor %}
@@ -436,9 +436,9 @@
             {% if current_test_owner %}
             <div class="do-readonly">{{ current_test_owner|disp }}</div>
             {% else %}
-            <div class="do-readonly" style="color:#94a3b8">方案固定时选择</div>
+            <div class="do-readonly" style="color:#52637a">方案固定时选择</div>
             {% endif %}
-            <div class="do-muted" style="font-size:11px;margin-top:4px">只在点「固定方案」时指定；不能与方案制定人、需求提出人、登记人相同。</div>
+            <div class="do-muted" style="font-size:12.5px;margin-top:4px">只在点「固定方案」时指定；不能与方案制定人、需求提出人、登记人相同。</div>
           </div>
           <div class="do-field"><label class="do-label">测试方案参与人</label><div class="do-readonly">{{ current_test_participants or '—' }}</div></div>
           <div class="do-field"><label class="do-label">测试方案输出时间</label><div class="do-readonly">{{ current_test_output_date or '—' }}</div></div>
@@ -503,7 +503,7 @@
                 {% for u in assignable_users %}<option value="{{ u['username'] }}" {{ 'selected' if current_test_owner and current_test_owner == u['username'] }}>{{ u['display_name'] or u['username'] }}</option>{% endfor %}
               </select>
               {% endif %}
-              <div class="do-muted" style="font-size:11px;margin-top:4px">不能与方案制定人、需求提出人、登记人相同，避免自审。</div>
+              <div class="do-muted" style="font-size:12.5px;margin-top:4px">不能与方案制定人、需求提出人、登记人相同，避免自审。</div>
             </div>
             <div class="do-field"><label class="do-label">测试方案参与人</label><input class="do-input" name="test_plan_participants" form="schemeForm" value="{{ current_test_participants }}" placeholder="多人用逗号分隔" data-draft-ignore="1"></div>
             <div class="do-field"><label class="do-label">测试方案输出时间</label><input class="do-input" type="date" name="test_plan_output_date" form="schemeForm" value="{{ current_test_output_date }}" data-draft-ignore="1"></div>
@@ -653,12 +653,12 @@
               <td><div class="do-case-actions">
                 {% if c.get('is_linked') %}
                 <form method="post" action="{{ url_for('demand_order.test_case_ref_remove', order_id=row['id'], case_id=c['id']) }}" onsubmit="return confirm('移除这条引用？公共用例库中的原用例不会删除。')" style="display:inline">
-                  <button class="do-btn" type="submit" style="padding:3px 8px;font-size:11px">移除引用</button>
+                  <button class="do-btn" type="submit" style="padding:3px 8px;font-size:12.5px">移除引用</button>
                 </form>
                 {% elif c['design_status'] != 'locked' %}
-                <a class="do-btn" style="padding:3px 8px;font-size:11px" href="?tab=test_design&edit_case={{ c['id'] }}#case-form">编辑</a>
+                <a class="do-btn" style="padding:3px 8px;font-size:12.5px" href="?tab=test_design&edit_case={{ c['id'] }}#case-form">编辑</a>
                 <form method="post" action="{{ url_for('demand_order.test_case_delete', order_id=row['id'], case_id=c['id']) }}" onsubmit="return confirm('删除这条用例？')" style="display:inline">
-                  <button class="do-btn danger" type="submit" style="padding:3px 8px;font-size:11px">删除</button>
+                  <button class="do-btn danger" type="submit" style="padding:3px 8px;font-size:12.5px">删除</button>
                 </form>
                 {% else %}<span class="do-muted">只读</span>{% endif %}
               </div></td>
@@ -695,7 +695,7 @@
           </select>
           <button class="do-btn" type="submit">引用到本需求</button>
         </form>
-        <div class="do-muted" style="font-size:12px;margin-top:6px">搜索和选择在同一个框内；先用左侧「用例类型」缩小范围，再输入编号、标题、模块或需求定位。引用不生成副本，默认最多展示 300 条。</div>
+        <div class="do-muted" style="font-size:13px;margin-top:6px">搜索和选择在同一个框内；先用左侧「用例类型」缩小范围，再输入编号、标题、模块或需求定位。引用不生成副本，默认最多展示 300 条。</div>
         <script>
         (function () {
           var typeSel = document.getElementById('caseTypeFilter');
@@ -1047,7 +1047,7 @@
     </div>
 
     <div class="do-card">
-      <h2>原始时间线 <a class="do-btn" style="margin-left:auto;padding:5px 11px;font-size:12.5px" href="{{ url_for('demand_order.timeline_html', order_id=row['id']) }}" target="_blank" rel="noopener">导出流转记录 HTML</a></h2>
+      <h2>原始时间线 <a class="do-btn" style="margin-left:auto;padding:5px 11px;font-size:13px" href="{{ url_for('demand_order.timeline_html', order_id=row['id']) }}" target="_blank" rel="noopener">导出流转记录 HTML</a></h2>
       <ul class="do-tl">
         {% for t in timeline %}
         <li><span class="dot"></span><b>{{ t['action'] }}</b><span>{{ t['created_at'] }} · {{ t['operator'] }}</span>

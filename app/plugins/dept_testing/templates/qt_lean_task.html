@@ -5,36 +5,36 @@
 {% include 'qt_nav.html' %}
 <style>
 .qt-timeline { display:block; list-style:none; margin:0; padding:0; }
-.qt-timeline li { display:block; padding:7px 0; border-bottom:1px dashed #e6ebf2; line-height:1.7; font-size:13px; }
+.qt-timeline li { display:block; padding:7px 0; border-bottom:1px dashed #e6ebf2; line-height:1.7; font-size:13.5px; }
 .qt-timeline li:last-child { border-bottom:0; }
 .qt-iter-panel { margin:14px 0 16px; }
 .qt-iter-head { display:flex; align-items:flex-start; justify-content:space-between; gap:14px; flex-wrap:wrap; }
 .qt-iter-head h3 { margin:0; font-size:18px; }
-.qt-iter-head p { margin:4px 0 0; color:#66758a; font-size:12.5px; line-height:1.6; }
+.qt-iter-head p { margin:4px 0 0; color:#66758a; font-size:13px; line-height:1.6; }
 .qt-iter-strip { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:10px; margin-top:12px; align-items:start; }
 .qt-iter-card { display:block; position:relative; border:1px solid #dbe4ef; border-radius:12px; padding:12px 13px; background:#fff; color:#223247; text-decoration:none; transition:.16s; }
 .qt-iter-card:hover { border-color:#8fb7ee; box-shadow:0 6px 18px rgba(38,93,164,.10); transform:translateY(-1px); }
 .qt-iter-card.active { border-color:#2563eb; background:linear-gradient(180deg,#f5f9ff,#fff); box-shadow:0 0 0 3px rgba(37,99,235,.08); }
 .qt-iter-card .ver { font-size:17px; font-weight:800; letter-spacing:.2px; }
-.qt-iter-card .goal { margin-top:3px; font-size:12px; color:#5b6b80; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.qt-iter-card .nums { margin-top:10px; display:flex; gap:12px; font-size:12px; color:#44556b; }
+.qt-iter-card .goal { margin-top:3px; font-size:13px; color:#5b6b80; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.qt-iter-card .nums { margin-top:10px; display:flex; gap:12px; font-size:13px; color:#44556b; }
 .qt-iter-card .nums b { font-size:15px; color:#1e3a5f; }
 .qt-iter-card .foot { margin-top:8px; display:flex; align-items:center; justify-content:space-between; gap:6px; }
 .qt-iter-new { border:1px dashed #a9bdd7; border-radius:12px; padding:12px; background:#fbfdff; }
-.qt-iter-new summary { cursor:pointer; font-weight:700; color:#245e9c; font-size:13px; }
+.qt-iter-new summary { cursor:pointer; font-weight:700; color:#245e9c; font-size:13.5px; }
 .qt-iter-new .qt-field { margin-bottom:8px; }
 .qt-iter-new .qt-field label { display:block; margin-bottom:4px; line-height:1.4; }
-.qt-iter-new .qt-input { padding:7px 9px; min-height:32px; font-size:12px; }
+.qt-iter-new .qt-input { padding:7px 9px; min-height:32px; font-size:13px; }
 .qt-iter-new .qt-small { line-height:1.45; }
 .qt-note > b { margin-right:8px; }
 .qt-iter-manage { margin-top:10px; }
-.qt-iter-manage summary { cursor:pointer; color:#5a6b80; font-size:12.5px; }
+.qt-iter-manage summary { cursor:pointer; color:#5a6b80; font-size:13px; }
 .qt-file-grid { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr); gap:14px; }
 .qt-file-list { border:1px solid #e0e8f2; border-radius:10px; overflow:hidden; }
-.qt-file-row { display:grid; grid-template-columns:74px minmax(0,1fr) 78px 104px; gap:8px; align-items:center; padding:9px 11px; border-bottom:1px solid #edf2f8; font-size:12.5px; }
+.qt-file-row { display:grid; grid-template-columns:74px minmax(0,1fr) 78px 104px; gap:8px; align-items:center; padding:9px 11px; border-bottom:1px solid #edf2f8; font-size:13px; }
 .qt-file-row:last-child { border-bottom:0; }
 .qt-file-row .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.qt-file-row .sha { font-family:Consolas,monospace; font-size:11px; color:#6b7a8f; overflow:hidden; text-overflow:ellipsis; }
+.qt-file-row .sha { font-family:Consolas,monospace; font-size:12.5px; color:#6b7a8f; overflow:hidden; text-overflow:ellipsis; }
 .qt-file-actions { display:flex; gap:7px; flex-wrap:wrap; align-items:center; }
 .qt-defect-form { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; align-items:start; }
 .qt-defect-form .wide { grid-column:span 2; }
@@ -42,33 +42,33 @@
 .qt-defect-table td { vertical-align:top; }
 .qt-defect-table th { text-align:left; white-space:normal; line-height:1.45; }
 .task-defect-table th.c-zentao { white-space:nowrap; }
-.task-defect-table .c-case b, .task-defect-table .c-req b { white-space:nowrap; font-size:11.5px; }
+.task-defect-table .c-case b, .task-defect-table .c-req b { white-space:nowrap; font-size:12.5px; }
 .qt-defect-table .desc { line-height:1.55; overflow-wrap:anywhere; }
 .qt-defect-table .bug-no-cell { min-width:0; }
-.qt-defect-table .bug-no-cell .bug-id { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12px; line-height:1.45; font-weight:650; white-space:normal; overflow-wrap:anywhere; }
+.qt-defect-table .bug-no-cell .bug-id { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:13px; line-height:1.45; font-weight:650; white-space:normal; overflow-wrap:anywhere; }
 .qt-defect-table .task-status-form { width:100%;display:grid;grid-template-columns:minmax(0,1fr) 24px;gap:4px;margin-top:6px;align-items:center; }
-.qt-defect-table .task-status-form select { width:100%;min-width:0;font-size:11px;padding:2px 3px;height:26px; }
-.qt-defect-table .task-status-form button { width:24px;height:24px;padding:0;font-size:11px; }
-.qt-context { font-size:11.5px; color:#66758a; line-height:1.55; }
+.qt-defect-table .task-status-form select { width:100%;min-width:0;font-size:12.5px;padding:2px 3px;height:26px; }
+.qt-defect-table .task-status-form button { width:24px;height:24px;padding:0;font-size:12.5px; }
+.qt-context { font-size:12.5px; color:#66758a; line-height:1.55; }
 .qt-context b { color:#2b4058; }
-.qt-sev { display:inline-flex; align-items:center; border-radius:999px; padding:2px 8px; font-size:11px; font-weight:700; }
+.qt-sev { display:inline-flex; align-items:center; border-radius:999px; padding:2px 8px; font-size:12.5px; font-weight:700; }
 .qt-sev.sev-致命 { background:#fde8e8; color:#b42318; }
 .qt-sev.sev-严重 { background:#fff0e5; color:#b54708; }
 .qt-sev.sev-一般 { background:#eef4ff; color:#24529a; }
 .qt-sev.sev-提示 { background:#f1f5f9; color:#52637a; }
-.qt-reason { margin:8px 0 12px; padding:9px 12px; border-radius:9px; background:#fff8e8; border:1px solid #f2d08a; color:#7a5410; font-size:12.5px; line-height:1.6; }
+.qt-reason { margin:8px 0 12px; padding:9px 12px; border-radius:9px; background:#fff8e8; border:1px solid #f2d08a; color:#7a5410; font-size:13px; line-height:1.6; }
 .qt-att-list { display:flex; flex-direction:column; gap:4px; margin-bottom:5px; }
 .qt-att-list .qt-tag { max-width:150px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.qt-upload-mini { font-size:11px; width:150px; }
+.qt-upload-mini { font-size:12.5px; width:150px; }
 .qt-plan-card { margin-top:12px; border:1px solid #dbe4ef; border-radius:12px; background:#fff; overflow:hidden; }
 .qt-plan-hd { display:flex; justify-content:space-between; gap:12px; align-items:flex-start; padding:11px 14px; background:#f8fbff; border-bottom:1px solid #e5edf7; }
 .qt-plan-hd > div:first-child { line-height:1.7; }
 .qt-plan-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1px; background:#e8eff7; }
 .qt-plan-grid > div { background:#fff; padding:10px 14px; min-height:64px; }
-.qt-plan-label { display:block; font-size:11.5px; font-weight:700; color:#66758a; margin-bottom:4px; letter-spacing:.3px; }
-.qt-plan-text { font-size:12.5px; line-height:1.7; color:#223247; white-space:pre-wrap; overflow-wrap:anywhere; }
+.qt-plan-label { display:block; font-size:12.5px; font-weight:700; color:#66758a; margin-bottom:4px; letter-spacing:.3px; }
+.qt-plan-text { font-size:13px; line-height:1.7; color:#223247; white-space:pre-wrap; overflow-wrap:anywhere; }
 .qt-plan-cases td { vertical-align:top; }
-.qt-case-line { margin-top:5px; font-size:12px; line-height:1.65; color:#44556b; white-space:pre-wrap; }
+.qt-case-line { margin-top:5px; font-size:13px; line-height:1.65; color:#44556b; white-space:pre-wrap; }
 .qt-case-line span { display:inline-block; min-width:34px; margin-right:6px; color:#7a8aa0; font-weight:700; }
 .qt-scope-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:12px 0; align-items:start; }
 .qt-scope-grid form { border:1px solid #e3eaf3; border-radius:10px; padding:10px 12px; background:#fbfdff; }
@@ -351,7 +351,7 @@
           <input type="hidden" name="bundle_mode" value="{{ 'append' if bundle and bundle.status == '有效' else 'new' }}">
           <input type="hidden" name="bundle_id" value="{{ bundle.id if bundle and bundle.status == '有效' else 0 }}">
           <input type="hidden" name="next" value="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='transfer', rid=round.id) }}">
-          <div class="qt-field"><label>{{ '追加配套文件' if bundle and bundle.status == '有效' else '上传被测文件（可多选）' }}</label><input type="file" name="files" multiple style="font-size:12px"></div>
+          <div class="qt-field"><label>{{ '追加配套文件' if bundle and bundle.status == '有效' else '上传被测文件（可多选）' }}</label><input type="file" name="files" multiple style="font-size:13px"></div>
           <div class="qt-field"><label>外部获取链接 <span class="qt-muted">可选</span></label><input class="qt-input" name="external_link" placeholder="https://..."></div>
           <div class="qt-field"><label>说明</label><input class="qt-input" name="note" placeholder="如 4.2.0 首轮主包"></div>
           <button class="qt-btn qt-btn-primary">{{ '追加到当前转测包' if bundle and bundle.status == '有效' else '上传并生成转测包' }}</button>
@@ -384,7 +384,7 @@
       <b>已接测，直接进入执行</b><span style="margin-left:8px">不再经过“接收并执行”页；执行结果、缺陷和证据都在「3 用例执行」和「5 缺陷台账」。</span>
     </div>
     {% endif %}
-    <div class="qt-sub" style="margin:-4px 0 12px;color:#5f7087;font-size:12.5px">本单变更 {{ transfer.change_version or 0 }} 次 · 变更只追加不覆盖</div>
+    <div class="qt-sub" style="margin:-4px 0 12px;color:#5f7087;font-size:13px">本单变更 {{ transfer.change_version or 0 }} 次 · 变更只追加不覆盖</div>
 
     <div class="qt-note">
       <b>自动带出（只读）</b>
@@ -591,7 +591,7 @@
         {% if not accept_gate.ok %}
         <div class="qt-reason" style="border-color:#fecaca;background:#fff7f7;color:#b42318">还有 {{ accept_gate.missing|length }} 项没补齐：{{ accept_gate.missing|join('、') }}。补齐后才能接测。</div>
         {% endif %}
-        <label class="qt-inline" style="gap:7px;font-size:13px;color:#334155;margin-top:8px">
+        <label class="qt-inline" style="gap:7px;font-size:13.5px;color:#334155;margin-top:8px">
           <input type="checkbox" name="accept_check" value="1" required {{ 'disabled' if not accept_gate.ok }}>
           我已核对版本改动点、被测文件、测试周期、版本规划需求与用例范围
         </label>
@@ -753,7 +753,7 @@
           {% set e = exec_map.get(c.id) %}
           {% set atts = exec_atts.get(c.id, []) %}
           <tr class="qt-case-row">
-            <td>{% if c.origin_case_id and c.ref_code %}<span class="qt-mono qt-strong">{{ c.ref_code }}</span>{% else %}<span class="qt-mono qt-strong">{{ c.code }}</span>{% endif %} · {{ c.title }}{% if c.origin_case_id and c.ref_code %}<br><span class="qt-muted" style="font-size:11px">任务内编号 {{ c.code }}</span>{% endif %}</td>
+            <td>{% if c.origin_case_id and c.ref_code %}<span class="qt-mono qt-strong">{{ c.ref_code }}</span>{% else %}<span class="qt-mono qt-strong">{{ c.code }}</span>{% endif %} · {{ c.title }}{% if c.origin_case_id and c.ref_code %}<br><span class="qt-muted" style="font-size:12.5px">任务内编号 {{ c.code }}</span>{% endif %}</td>
             <td>{{ c.priority }}</td>
             <td class="qt-small" style="white-space:nowrap">{{ c.case_type or '—' }}{% if c.case_type and c.test_env %} · {% endif %}{{ c.test_env or '' }}</td>
             <td>

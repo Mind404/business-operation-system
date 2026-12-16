@@ -10,16 +10,16 @@
   body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.75 "Microsoft YaHei","PingFang SC",Arial,sans-serif}
   .page{max-width:1080px;margin:0 auto;background:var(--card);padding:46px 54px 64px}
   h1{font-size:30px;line-height:1.35;margin:0 0 8px}
-  .sub{color:var(--muted);font-size:13px;margin-bottom:28px}
+  .sub{color:var(--muted);font-size:13.5px;margin-bottom:28px}
   .hero{border-left:6px solid var(--blue);background:#f8faff;padding:18px 22px;margin:18px 0 30px}
-  .badges span{display:inline-block;border:1px solid var(--line);background:#fff;border-radius:999px;padding:2px 10px;margin:3px 6px 3px 0;font-size:12px;color:var(--muted)}
+  .badges span{display:inline-block;border:1px solid var(--line);background:#fff;border-radius:999px;padding:2px 10px;margin:3px 6px 3px 0;font-size:13px;color:var(--muted)}
   h2{font-size:19px;margin:34px 0 12px;padding-bottom:7px;border-bottom:1px solid var(--line)}
   h3{font-size:15px;margin:18px 0 8px;color:var(--blue)}
   .kv{display:grid;grid-template-columns:150px 1fr 150px 1fr;border:1px solid var(--line);border-radius:10px;overflow:hidden}
   .kv div{padding:9px 12px;border-bottom:1px solid var(--line);min-height:38px}
   .kv .k{background:#f7f9fe;color:var(--muted);font-weight:600}
   .kv .v{background:#fff}
-  table{width:100%;border-collapse:collapse;margin:8px 0 18px;font-size:13px}
+  table{width:100%;border-collapse:collapse;margin:8px 0 18px;font-size:13.5px}
   th,td{border:1px solid var(--line);padding:8px 9px;vertical-align:top;text-align:left}
   th{background:#f6f8fd;color:#34415c;font-weight:700;white-space:nowrap}
   td{word-break:break-word}
@@ -29,12 +29,13 @@
   .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
   .stat{border:1px solid var(--line);border-radius:10px;padding:12px 15px;background:#fbfcff}
   .stat b{font-size:24px;color:var(--blue)}
-  .small{font-size:12px;color:var(--muted)}
+  .small{font-size:13px;color:var(--muted)}
   ul{margin:8px 0 16px 22px}
   li{margin:5px 0}
-  .foot{margin-top:34px;padding-top:14px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
+  .foot{margin-top:34px;padding-top:14px;border-top:1px solid var(--line);color:var(--muted);font-size:13px}
   @media print{body{background:#fff}.page{max-width:none;padding:0 10mm}.hero{background:#fff}}
 </style>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/readability.css') }}?v={{ app_version }}">
 </head>
 <body>
 <div class="page">

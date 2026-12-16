@@ -2,7 +2,7 @@
   <div class="qt-field"><label>软件版本编号 * <span class="qt-muted">默认规划版本，可改成构建号；全公司唯一</span></label>
     <input class="qt-input" name="software_version_code" value="{{ transfer.software_version_code or '' }}" data-auto-value="{{ transfer.software_version_code or '' }}" maxlength="64" {{ 'disabled' if not can_edit_transfer }} required></div>
   <div class="qt-field"><label>转测包（自动带出）</label>
-    <div class="qt-note" style="margin:0;padding:7px 9px;font-size:12px">
+    <div class="qt-note" style="margin:0;padding:7px 9px;font-size:13px">
       {% if bundle and bundle_files %}
       <b>{{ bundle.bundle_no }}</b> · {{ bundle_files[0].file_name }}{% if bundle_files[0].sha256 %}<div class="qt-small qt-muted">SHA256 {{ bundle_files[0].sha256[:24] }}…</div>{% endif %}
       {% elif new_task_mode %}<span class="qt-muted">创建后自动生成包号与 SHA256，不需要在这里再选一次文件</span>
@@ -11,7 +11,7 @@
   </div>
   <div class="qt-field"><label>下载地址 <span class="qt-muted">构建产物 / 外部链接</span></label>
     {% if new_task_mode %}
-    <div class="qt-note" style="margin:0;padding:7px 9px;font-size:12px">
+    <div class="qt-note" style="margin:0;padding:7px 9px;font-size:13px">
       <span id="transfer-download-preview">{% if external_link_value %}{{ external_link_value }}{% else %}<span class="qt-muted">同第 2 段「文件获取方式 / 下载地址」；未填可创建后在任务详情补充</span>{% endif %}</span>
     </div>
     {% else %}<input class="qt-input" name="download_url" value="{{ transfer.download_url or (bundle.external_link if bundle else '') }}" data-auto-value="{{ transfer.download_url or (bundle.external_link if bundle else '') }}" placeholder="版本规划未维护构建地址，请填构建产物链接" {{ 'disabled' if not can_edit_transfer }}>{% endif %}
@@ -19,7 +19,7 @@
   <div class="qt-field"><label>产品负责人 <span class="qt-muted">对版本负责</span></label><input class="qt-input" name="product_manager" value="{{ transfer.product_manager or '' }}" data-auto-value="{{ transfer.product_manager or '' }}" {{ 'disabled' if not can_edit_transfer }}></div>
   <div class="qt-field"><label>测试负责人 / 接测人</label>
     {% if new_task_mode %}
-    <div class="qt-note" style="margin:0;padding:7px 9px;font-size:12px">
+    <div class="qt-note" style="margin:0;padding:7px 9px;font-size:13px">
       {{ owner_value or transfer.test_manager or '未填写' }}
       <div class="qt-small qt-muted">同第 1 段「测试负责人（接测人）」，保存后自动带入转测单</div>
     </div>
@@ -43,7 +43,7 @@
   <div class="qt-field">
     <label>新增设计 <span class="qt-muted">需求范围在第 3 段确认一次</span></label>
     {% if new_task_mode %}
-    <div class="qt-note" style="margin:0;padding:7px 9px;font-size:12px">
+    <div class="qt-note" style="margin:0;padding:7px 9px;font-size:13px">
       已纳入 <b>{{ new_feature_codes|length }}</b> 条需求
       <div class="qt-small qt-muted">需要排除某条需求，回第 3 段取消勾选即可；这里只写临时新增或例外情况，不再重复列一遍需求。</div>
     </div>
@@ -58,7 +58,7 @@
         <span class="code">{{ r.code }}</span>
         <span class="desc">{{ r.title }}
           {% if r.module %}<span class="qt-tag t-gray">{{ r.module }}</span>{% endif %}
-          <span class="qt-muted" style="display:block;font-size:11px;margin-top:2px">{{ version }} · {{ r.source or '版本规划' }}{% if r.demand_no %} · 需求单 {{ r.demand_no }}{% endif %}{% if r.change_scope %} · 修改范围：{{ r.change_scope[:46] }}{% if r.change_scope|length > 46 %}…{% endif %}{% endif %}</span>
+          <span class="qt-muted" style="display:block;font-size:12.5px;margin-top:2px">{{ version }} · {{ r.source or '版本规划' }}{% if r.demand_no %} · 需求单 {{ r.demand_no }}{% endif %}{% if r.change_scope %} · 修改范围：{{ r.change_scope[:46] }}{% if r.change_scope|length > 46 %}…{% endif %}{% endif %}</span>
         </span>
       </label>
       {% else %}<div class="qt-pick-empty">当前版本规划里还没有需求；可在下方“临时新增/说明”记录例外情况。</div>{% endfor %}
@@ -134,7 +134,7 @@
           x.type = 'button';
           x.textContent = '×';
           x.title = '取消选择';
-          x.style.cssText = 'border:0;background:transparent;color:#245e9c;cursor:pointer;font-size:13px;padding:0;line-height:1';
+          x.style.cssText = 'border:0;background:transparent;color:#245e9c;cursor:pointer;font-size:13.5px;padding:0;line-height:1';
           x.addEventListener('click', function () {
             selected.delete(String(d.id));
             var cb = list.querySelector('input[name="regression_defect_ids"][value="' + d.id + '"]');

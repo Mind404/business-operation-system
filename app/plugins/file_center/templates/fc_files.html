@@ -51,11 +51,11 @@
         <td class="break">
           <a href="{{ url_for('file_center.file_detail', fid=f.id) }}"><b>{{ f.title or f.original_name }}</b></a><br>
           <span class="fc-muted">{{ f.original_name }}</span>
-          {% if f.note %}<br><span class="fc-muted" style="font-size:11px">{{ f.note }}</span>{% endif %}
+          {% if f.note %}<br><span class="fc-muted" style="font-size:12.5px">{{ f.note }}</span>{% endif %}
         </td>
-        <td><span class="fc-chip blue">{{ fc_source_label(f.source_plugin) }}</span><br><span class="fc-muted" style="font-size:11px">{{ f.source_type or '' }}{% if f.category and f.category != f.source_type %} · {{ f.category }}{% endif %}</span></td>
+        <td><span class="fc-chip blue">{{ fc_source_label(f.source_plugin) }}</span><br><span class="fc-muted" style="font-size:12.5px">{{ f.source_type or '' }}{% if f.category and f.category != f.source_type %} · {{ f.category }}{% endif %}</span></td>
         <td>{{ f.product_code or '' }} {{ f.version_no or '' }}<br><span class="fc-muted">{{ f.business_no or '' }}</span></td>
-        <td>{{ f.owner or '未指定' }}{% if f.participants %}<br><span class="fc-muted" style="font-size:11px">参与：{{ f.participants }}</span>{% endif %}<br><span class="fc-muted" style="font-size:11px">上传：{{ f.uploader or '—' }}</span></td>
+        <td>{{ f.owner or '未指定' }}{% if f.participants %}<br><span class="fc-muted" style="font-size:12.5px">参与：{{ f.participants }}</span>{% endif %}<br><span class="fc-muted" style="font-size:12.5px">上传：{{ f.uploader or '—' }}</span></td>
         <td class="fc-muted">{{ f.source_time or f.first_seen or '' }}</td>
         <td>{% if f.status == 'active' %}<span class="fc-chip green">在库</span>{% else %}<span class="fc-chip red">缺失</span>{% endif %}</td>
         <td>

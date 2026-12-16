@@ -10,11 +10,11 @@
     padding: 0 0 14px; margin-bottom: 4px; border-bottom: 1px solid #edf2f8;
   }
   .defect-edit-form .form-lead h3 { margin: 0; }
-  .defect-edit-form .form-lead p { margin: 4px 0 0; color: #64748b; font-size: 12.5px; line-height: 1.6; }
+  .defect-edit-form .form-lead p { margin: 4px 0 0; color: #52637a; font-size: 13px; line-height: 1.6; }
   .defect-edit-form .form-section { margin-top: 18px; padding-top: 2px; }
   .defect-edit-form .form-section-title {
     display: flex; align-items: center; gap: 8px;
-    font-size: 13px; font-weight: 700; color: #334155; margin: 0 0 10px;
+    font-size: 13.5px; font-weight: 700; color: #334155; margin: 0 0 10px;
   }
   .defect-edit-form .form-section-title::before {
     content: ""; width: 3px; height: 14px; border-radius: 2px; background: #2563eb;
@@ -27,7 +27,7 @@
   .defect-edit-form .standalone-note {
     margin-top: 6px; padding: 9px 11px; border-radius: 9px;
     background: #f7faff; border: 1px dashed #d7e4f7; color: #52637a;
-    font-size: 12px; line-height: 1.65;
+    font-size: 13px; line-height: 1.65;
   }
 </style>
 <div class="qt-wrap">
@@ -47,7 +47,7 @@
   </div>
   {% if linked_demands %}
   <div class="qt-card" style="margin-bottom:12px;padding:11px 14px;border-color:#c7d9ff;background:#f7faff">
-    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:#334155">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13.5px;color:#334155">
       <span class="qt-tag t-blue">关联需求</span>
       {% for dm in linked_demands %}
       <a href="{{ url_for('demand_order.detail', order_id=dm.id) }}" style="font-weight:700;color:#1d4ed8;text-decoration:none">{{ dm.no or ('需求 #' ~ dm.id) }}</a>

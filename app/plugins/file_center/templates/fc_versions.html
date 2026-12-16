@@ -31,11 +31,11 @@
       <tr>
         <td><b>{{ v.version_no }}</b><br><span class="fc-muted">{{ v.product_name }}（{{ v.product_code }}） · {{ v.vtype or '' }}</span></td>
         <td>{{ v.status }}</td>
-        <td>{{ v.release_review_status or '未提交' }}<br><span class="fc-muted" style="font-size:11px">{{ v.release_review_submitted_at or '' }}</span></td>
+        <td>{{ v.release_review_status or '未提交' }}<br><span class="fc-muted" style="font-size:12.5px">{{ v.release_review_submitted_at or '' }}</span></td>
         <td>
           {% if v.review_bundle %}
             <a class="fc-btn sm" href="{{ url_for('file_center.bundle_detail', bid=v.review_bundle.id) }}">打开评审稿</a>
-            <div class="fc-muted" style="font-size:11px;margin-top:3px">{{ v.review_bundle.status }}{% if v.review_bundle.missing_json not in ['[]',''] %} · 不完整{% endif %}</div>
+            <div class="fc-muted" style="font-size:12.5px;margin-top:3px">{{ v.review_bundle.status }}{% if v.review_bundle.missing_json not in ['[]',''] %} · 不完整{% endif %}</div>
           {% else %}
             <span class="fc-muted">未生成</span>
           {% endif %}
@@ -43,7 +43,7 @@
         <td>
           {% if v.final_bundle %}
             <a class="fc-btn sm" href="{{ url_for('file_center.bundle_detail', bid=v.final_bundle.id) }}">打开终稿</a>
-            <div class="fc-muted" style="font-size:11px;margin-top:3px">已冻结{% if v.final_bundle.missing_json not in ['[]',''] %} · 不完整{% endif %}</div>
+            <div class="fc-muted" style="font-size:12.5px;margin-top:3px">已冻结{% if v.final_bundle.missing_json not in ['[]',''] %} · 不完整{% endif %}</div>
             {% if v.final_bundle.missing_json not in ['[]',''] %}
             <form method="post" action="{{ url_for('file_center.generate') }}" style="display:inline;margin-top:4px"
                   onsubmit="return confirm('重建终稿并补齐缺失项？原终稿编号不变，包内文件会覆盖。')">

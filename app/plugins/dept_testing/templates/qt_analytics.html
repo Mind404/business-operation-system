@@ -65,7 +65,7 @@
     <div class="qt-grid qt-grid-2">
       {% for d in dims %}
       <div>
-        <h3 style="font-size:13px">{{ d.label }} <span class="qt-muted" style="font-weight:400">· 用例 {{ d.total }} · 已执行 {{ d.executed }}</span></h3>
+        <h3 style="font-size:13.5px">{{ d.label }} <span class="qt-muted" style="font-weight:400">· 用例 {{ d.total }} · 已执行 {{ d.executed }}</span></h3>
         {% if d.rows %}
         <div class="qt-chart">{{ d.bars|safe }}</div>
         <table class="qt-table">

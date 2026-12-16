@@ -12,10 +12,11 @@
   th,td{border:1px solid #999;padding:8px 12px;text-align:left;vertical-align:top}
   th{background:#eef2f8;font-weight:600;width:22%}
   .data th{width:auto}.data td{white-space:pre-wrap}
-  .muted{color:#888}
-  .foot{margin-top:42px;color:#888;font-size:13px;text-align:center}
+  .muted{color:#52637a}
+  .foot{margin-top:42px;color:#52637a;font-size:13.5px;text-align:center}
   @media print{body{margin:0;max-width:none;padding:0 12mm}}
 </style>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/readability.css') }}?v={{ app_version }}">
 </head>
 <body>
 <h1>{{ title }}</h1>

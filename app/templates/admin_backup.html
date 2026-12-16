@@ -5,7 +5,7 @@
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
         <div>
             <h2 style="margin:0;font-size:20px;color:#111827;">数据备份</h2>
-            <div style="font-size:12px;color:#6b7280;margin-top:4px;">一次备份 = 一套（主库 + 各插件库 + 插件包），下面按「备份组」呈现，一组一张卡</div>
+            <div style="font-size:13px;color:#52637a;margin-top:4px;">一次备份 = 一套（主库 + 各插件库 + 插件包），下面按「备份组」呈现，一组一张卡</div>
         </div>
         <form method="post" action="{{ url_for('admin_backup_run') }}" style="margin:0;">
             <button id="btn-backup-now" type="submit" style="background:#2563eb;color:#fff;border:none;padding:9px 18px;border-radius:8px;font-size:14px;cursor:pointer;">立即备份全部数据</button>
@@ -24,33 +24,33 @@
         </form>
     </div>
 
-    <div style="display:flex;gap:10px;flex-wrap:wrap;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px 16px;margin-bottom:14px;font-size:13px;color:#334155;">
+    <div style="display:flex;gap:10px;flex-wrap:wrap;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px 16px;margin-bottom:14px;font-size:13.5px;color:#334155;">
         <div style="flex:1 1 240px;min-width:0;">
-            <div style="color:#64748b;font-size:12px;">最近一次备份</div>
+            <div style="color:#52637a;font-size:13px;">最近一次备份</div>
             <div style="font-weight:600;margin-top:2px;">{{ stats.latest or '暂无' }}</div>
-            {% if stats.latest %}<div style="color:#64748b;font-size:12px;margin-top:2px;">这一套含 {{ stats.latest_n }} 个文件</div>{% endif %}
+            {% if stats.latest %}<div style="color:#52637a;font-size:13px;margin-top:2px;">这一套含 {{ stats.latest_n }} 个文件</div>{% endif %}
         </div>
         <div style="flex:0 0 120px;">
-            <div style="color:#64748b;font-size:12px;">备份组数</div>
+            <div style="color:#52637a;font-size:13px;">备份组数</div>
             <div style="font-weight:600;margin-top:2px;">{{ stats.count }} 组</div>
         </div>
         <div style="flex:0 0 140px;">
-            <div style="color:#64748b;font-size:12px;">全部备份占用</div>
+            <div style="color:#52637a;font-size:13px;">全部备份占用</div>
             <div style="font-weight:600;margin-top:2px;">{{ '%.1f'|format(stats.size / 1024) }} KB</div>
         </div>
         <div style="flex:0 0 150px;">
-            <div style="color:#64748b;font-size:12px;">当前主库</div>
-            <div style="font-weight:600;margin-top:2px;font-family:monospace;font-size:12px;">{{ current_db }}</div>
+            <div style="color:#52637a;font-size:13px;">当前主库</div>
+            <div style="font-weight:600;margin-top:2px;font-family:monospace;font-size:13px;">{{ current_db }}</div>
         </div>
         <div style="flex:0 0 110px;">
-            <div style="color:#64748b;font-size:12px;">平台版本</div>
+            <div style="color:#52637a;font-size:13px;">平台版本</div>
             <div style="font-weight:600;margin-top:2px;">v{{ app_version }}</div>
         </div>
     </div>
 
     <details style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:10px 16px;margin-bottom:14px;">
-        <summary style="cursor:pointer;font-size:13px;color:#1e40af;font-weight:600;">备份规则与恢复说明（点开查看）</summary>
-        <div style="font-size:13px;color:#1e40af;margin-top:8px;line-height:1.9;">
+        <summary style="cursor:pointer;font-size:13.5px;color:#1e40af;font-weight:600;">备份规则与恢复说明（点开查看）</summary>
+        <div style="font-size:13.5px;color:#1e40af;margin-top:8px;line-height:1.9;">
             · 备份范围：主库 <code style="background:#e0e7ff;padding:1px 6px;border-radius:4px;">{{ current_db }}</code> ＋ 全部上传插件的独立库（<code>app/data/</code>）＋ 插件包代码快照（<code>pluginpack_*.zip</code>）；<br>
             · 插件数据必须独立存放，所以一套备份是<b>多个文件</b>，但同一次备份的这批文件时间戳一致，视为<b>一组</b>；<br>
             · 附件随备份一起走：备份 = 各数据库 + 插件包 + <b>附件文件包</b>（<code>files_备份_*.zip</code>，收 <code>app/plugins/*/uploads/</code> 下的任务附件、导入快照等上传文件）。整组恢复会把同组附件一起补回；为避免用旧备份覆盖线上正在用的文件，<b>只补缺失文件，已存在的跳过</b>；<br>
@@ -68,9 +68,9 @@
               style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0;">
             <b style="font-size:14px;color:#854d0e;">导入备份文件</b>
             <input type="file" name="backup_file" accept=".db,.zip" required
-                   style="border:1px solid #d1d5db;border-radius:8px;padding:6px 10px;font-size:13px;background:#fff;">
+                   style="border:1px solid #d1d5db;border-radius:8px;padding:6px 10px;font-size:13.5px;background:#fff;">
             <button type="submit" style="background:#d97706;color:#fff;border:none;padding:8px 16px;border-radius:8px;font-size:14px;cursor:pointer;">导入</button>
-            <span style="font-size:12px;color:#92400e;">支持 <code>business_备份_*.db</code>、<code>&lt;插件id&gt;_备份_*.db</code>、旧版「整组备份」<code>business-backup-group-*.zip</code>、<code>pluginpack_备份_*.zip</code>；整组包导入后到下方点「整组恢复」，只恢复数据不动表结构</span>
+            <span style="font-size:13px;color:#92400e;">支持 <code>business_备份_*.db</code>、<code>&lt;插件id&gt;_备份_*.db</code>、旧版「整组备份」<code>business-backup-group-*.zip</code>、<code>pluginpack_备份_*.zip</code>；整组包导入后到下方点「整组恢复」，只恢复数据不动表结构</span>
         </form>
     </div>
 
@@ -78,7 +78,7 @@
     {% if groups|length > 5 %}
     <div style="margin-bottom:10px;text-align:right;">
         <button type="button" id="bk-toggle" data-open="0"
-                style="background:#fff;border:1px solid #cbd5e1;color:#334155;font-size:13px;padding:7px 14px;border-radius:8px;cursor:pointer;">
+                style="background:#fff;border:1px solid #cbd5e1;color:#334155;font-size:13.5px;padding:7px 14px;border-radius:8px;cursor:pointer;">
             展开全部备份（{{ groups|length }} 套，默认显示最近 5 套）
         </button>
     </div>
@@ -91,10 +91,10 @@
                     <div style="font-size:15px;font-weight:600;color:#111827;font-family:monospace;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                         {{ grp.when }}
                         {% if grp.empty_plugin_group %}
-                        <span style="background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;padding:2px 8px;border-radius:99px;font-size:11px;font-weight:600;">仅初始化 · 插件 0 行</span>
+                        <span style="background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;padding:2px 8px;border-radius:99px;font-size:12.5px;font-weight:600;">仅初始化 · 插件 0 行</span>
                         {% endif %}
                     </div>
-                    <div style="font-size:12px;color:#6b7280;margin-top:3px;">
+                    <div style="font-size:13px;color:#52637a;margin-top:3px;">
                         一整套 · {{ grp['items']|length }} 个文件 ·
                         {% if grp.main %}主库{% endif %}
                         {% if grp.plugins %}{% if grp.main %} + {% endif %}{{ grp.plugins|length }} 个插件库（{{ grp.plugins|join('、') }}）{% endif %}
@@ -102,7 +102,7 @@
                         {% if grp.files %}{% if grp.main or grp.plugins or grp.pack %} + {% endif %}附件文件{% endif %}
                         · {{ '%.1f'|format(grp.size / 1024) }} KB
                     </div>
-                    <div style="font-size:12px;color:#64748b;margin-top:3px;">
+                    <div style="font-size:13px;color:#52637a;margin-top:3px;">
                         数据量：主库 {{ grp.main_rows }} 行 · 插件库 {{ grp.plugin_rows }} 行
                         {% if grp.empty_plugin_group and current_plugin_rows > 0 %}
                         <span style="color:#b91c1c;margin-left:6px;">当前插件库已有 {{ current_plugin_rows }} 行，恢复这组会清空业务数据</span>
@@ -111,33 +111,33 @@
                 </div>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
                     <a href="{{ url_for('admin_backup_download_group', ts=grp.ts) }}"
-                       style="background:#fff;border:1px solid #cbd5e1;color:#334155;font-size:13px;padding:7px 14px;border-radius:8px;text-decoration:none;">整组下载 zip</a>
+                       style="background:#fff;border:1px solid #cbd5e1;color:#334155;font-size:13.5px;padding:7px 14px;border-radius:8px;text-decoration:none;">整组下载 zip</a>
                     {% if grp.empty_plugin_group and current_plugin_rows > 0 %}
                     <button type="button" disabled
                             title="该组插件库全部为 0 行，当前插件库已有业务数据。整组恢复会把需求、版本、测试、资料清空；如只需恢复主库，请在下方单库恢复里选择主库。"
-                            style="background:#e5e7eb;color:#9ca3af;border:none;font-size:13px;padding:8px 14px;border-radius:8px;cursor:not-allowed;">空数据组 · 已禁用整组恢复</button>
+                            style="background:#e5e7eb;color:#52637a;border:none;font-size:13.5px;padding:8px 14px;border-radius:8px;cursor:not-allowed;">空数据组 · 已禁用整组恢复</button>
                     {% else %}
                     <form method="post" action="{{ url_for('admin_backup_restore_group') }}" style="margin:0;">
                         <input type="hidden" name="group_ts" value="{{ grp.ts }}">
                         <button type="submit"
                                 onclick="return confirm('整组恢复 {{ grp.when }} 这一套备份？\n\n该组数据量：主库 {{ grp.main_rows }} 行，插件库 {{ grp.plugin_rows }} 行。\n\n将按「插件库 → 主库」的顺序恢复该组里的数据库，只搬业务数据：表结构、插件登记、模型配置都不动，插件代码不会被覆盖。\n\n恢复前会为每个库自动留一份保护档；任一库失败立即中止。只恢复数据，账号与在线会话保持当前状态，不会被踢下线。同组的附件文件包会一起恢复：只补回缺失的附件，已存在的文件不覆盖。')"
-                                style="background:#0f766e;color:#fff;border:none;font-size:13px;padding:8px 14px;border-radius:8px;cursor:pointer;">整组恢复</button>
+                                style="background:#0f766e;color:#fff;border:none;font-size:13.5px;padding:8px 14px;border-radius:8px;cursor:pointer;">整组恢复</button>
                     </form>
                     {% endif %}
                 </div>
             </div>
-            <table style="width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed;">
+            <table style="width:100%;border-collapse:collapse;font-size:13.5px;table-layout:fixed;">
                 <colgroup><col style="width:52%"><col style="width:20%"><col style="width:14%"><col style="width:14%"></colgroup>
                 <tbody>
                 {% for it in grp['items'] %}
                     <tr style="border-bottom:1px solid #f6f7f9;">
-                        <td style="padding:9px 16px;font-family:monospace;font-size:12px;word-break:break-all;">{{ it.name }}</td>
+                        <td style="padding:9px 16px;font-family:monospace;font-size:13px;word-break:break-all;">{{ it.name }}</td>
                         <td style="padding:9px 10px;">
-                            <span style="background:{{ '#dbeafe;color:#1d4ed8' if it.lib == 'main' else ('#dcfce7;color:#166534' if it.lib == 'pack' else ('#fef3c7;color:#92400e' if it.lib == 'files' else '#f3e8ff;color:#7e22ce')) }};padding:2px 8px;border-radius:99px;font-size:12px;">
+                            <span style="background:{{ '#dbeafe;color:#1d4ed8' if it.lib == 'main' else ('#dcfce7;color:#166534' if it.lib == 'pack' else ('#fef3c7;color:#92400e' if it.lib == 'files' else '#f3e8ff;color:#7e22ce')) }};padding:2px 8px;border-radius:99px;font-size:13px;">
                                 {{ '主库' if it.lib == 'main' else ('插件包' if it.lib == 'pack' else ('附件文件' if it.lib == 'files' else '插件库 ' ~ it.pre)) }}
                             </span>
                         </td>
-                        <td style="padding:9px 10px;color:#6b7280;">{{ '%.1f'|format(it.size / 1024) }} KB</td>
+                        <td style="padding:9px 10px;color:#52637a;">{{ '%.1f'|format(it.size / 1024) }} KB</td>
                         <td style="padding:9px 16px;">
                             <a href="{{ url_for('admin_backup_download', fname=it.name) }}" style="color:#2563eb;text-decoration:none;">下载</a>
                         </td>
@@ -146,33 +146,33 @@
                 </tbody>
             </table>
             <details style="padding:8px 16px 12px;">
-                <summary style="cursor:pointer;font-size:12px;color:#64748b;">单库恢复 / 标准恢复（高级，仅在需要单独回退某个库时使用）</summary>
-                <div style="margin-top:8px;font-size:12px;color:#6b7280;line-height:1.9;">
+                <summary style="cursor:pointer;font-size:13px;color:#52637a;">单库恢复 / 标准恢复（高级，仅在需要单独回退某个库时使用）</summary>
+                <div style="margin-top:8px;font-size:13px;color:#52637a;line-height:1.9;">
                 {% for it in grp['items'] %}
                     <div style="padding:4px 0;border-bottom:1px dashed #f1f5f9;">
                         <span style="font-family:monospace;">{{ it.name }}</span> ·
                         {% if it.lib == 'files' %}
                         <form method="post" action="{{ url_for('admin_backup_restore') }}" style="display:inline;margin:0;">
                             <input type="hidden" name="backup_file" value="{{ it.name }}">
-                            <button type="submit" onclick="return confirm('还原这一包的附件文件？\n\n只补回缺失的文件，已存在的文件不会被覆盖。')" style="background:none;border:none;color:#92400e;font-size:12px;cursor:pointer;text-decoration:underline;">还原附件文件</button>
+                            <button type="submit" onclick="return confirm('还原这一包的附件文件？\n\n只补回缺失的文件，已存在的文件不会被覆盖。')" style="background:none;border:none;color:#92400e;font-size:13px;cursor:pointer;text-decoration:underline;">还原附件文件</button>
                         </form>
                         {% elif it.lib == 'pack' %}
                         <form method="post" action="{{ url_for('admin_backup_restore') }}" style="display:inline;margin:0;">
                             <input type="hidden" name="backup_file" value="{{ it.name }}">
                             <input type="hidden" name="mode" value="full">
-                            <button type="submit" onclick="return confirm('确定用这个插件包还原代码吗？\n\n只会补回缺失的插件，不用旧代码覆盖已存在的插件。')" style="background:none;border:none;color:#dc2626;font-size:12px;cursor:pointer;text-decoration:underline;">还原插件包</button>
+                            <button type="submit" onclick="return confirm('确定用这个插件包还原代码吗？\n\n只会补回缺失的插件，不用旧代码覆盖已存在的插件。')" style="background:none;border:none;color:#dc2626;font-size:13px;cursor:pointer;text-decoration:underline;">还原插件包</button>
                         </form>
                         {% else %}
                         <form method="post" action="{{ url_for('admin_backup_restore') }}" style="display:inline;margin:0;">
                             <input type="hidden" name="backup_file" value="{{ it.name }}">
                             <input type="hidden" name="mode" value="data">
-                            <button type="submit" onclick="this.form.mode.value='data';return confirm('用这一份单独恢复 {{ it.pre }}？\n\n只搬业务数据，表结构保持当前版本。')" style="background:none;border:none;color:#0f766e;font-size:12px;cursor:pointer;text-decoration:underline;">只恢复数据</button>
-                            <button type="submit" onclick="this.form.mode.value='full';return confirm('整库覆盖 {{ it.pre }}？\n\n会把库结构一起退回备份时刻，只在确实要让该库退回旧版本时才用。')" style="background:none;border:none;color:#64748b;font-size:12px;cursor:pointer;text-decoration:underline;margin-left:10px;">整库覆盖</button>
+                            <button type="submit" onclick="this.form.mode.value='data';return confirm('用这一份单独恢复 {{ it.pre }}？\n\n只搬业务数据，表结构保持当前版本。')" style="background:none;border:none;color:#0f766e;font-size:13px;cursor:pointer;text-decoration:underline;">只恢复数据</button>
+                            <button type="submit" onclick="this.form.mode.value='full';return confirm('整库覆盖 {{ it.pre }}？\n\n会把库结构一起退回备份时刻，只在确实要让该库退回旧版本时才用。')" style="background:none;border:none;color:#52637a;font-size:13px;cursor:pointer;text-decoration:underline;margin-left:10px;">整库覆盖</button>
                         </form>
                         {% endif %}
                         <form method="post" action="{{ url_for('admin_backup_delete') }}" style="display:inline;margin:0 0 0 10px;" onsubmit="return confirm('确定删除这一个备份文件吗？仅删 backups/ 里的副本，正在使用的数据不受影响。')">
                             <input type="hidden" name="backup_file" value="{{ it.name }}">
-                            <button type="submit" style="background:none;border:none;color:#64748b;font-size:12px;cursor:pointer;text-decoration:underline;">删除</button>
+                            <button type="submit" style="background:none;border:none;color:#52637a;font-size:13px;cursor:pointer;text-decoration:underline;">删除</button>
                         </form>
                     </div>
                 {% endfor %}
@@ -194,23 +194,23 @@
     })();
     </script>
     {% else %}
-    <div style="background:#fff;border:1px dashed #d1d5db;border-radius:10px;padding:40px;text-align:center;color:#64748b;font-size:14px;">
+    <div style="background:#fff;border:1px dashed #d1d5db;border-radius:10px;padding:40px;text-align:center;color:#52637a;font-size:14px;">
         还没有备份文件。<br>点右上角「立即备份全部数据」生成第一套，或重启系统时也会自动备份。
     </div>
     {% endif %}
 
     {% if protects %}
     <details style="margin-top:18px;background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:10px 16px;">
-        <summary style="cursor:pointer;font-size:13px;color:#475569;">恢复前留档（系统每次恢复前自动生成，共 {{ protects|length }} 组，仅作留档、不参与恢复）</summary>
+        <summary style="cursor:pointer;font-size:13.5px;color:#475569;">恢复前留档（系统每次恢复前自动生成，共 {{ protects|length }} 组，仅作留档、不参与恢复）</summary>
         <div style="margin-top:8px;">
             {% for p in protects %}
-            <div style="font-size:12px;color:#64748b;padding:6px 0;border-bottom:1px dashed #f1f5f9;">
+            <div style="font-size:13px;color:#52637a;padding:6px 0;border-bottom:1px dashed #f1f5f9;">
                 <span style="font-family:monospace;">{{ p.when }}</span> · {{ p['items']|length }} 个文件 · {{ '%.1f'|format(p.size / 1024) }} KB
                 {% for it in p['items'] %}
                 <a href="{{ url_for('admin_backup_download', fname=it.name) }}" style="color:#2563eb;text-decoration:none;margin-left:10px;">下载 {{ it.pre }}</a>
                 <form method="post" action="{{ url_for('admin_backup_delete') }}" style="display:inline;margin:0 0 0 8px;" onsubmit="return confirm('确定删除这份留档吗？')">
                     <input type="hidden" name="backup_file" value="{{ it.name }}">
-                    <button type="submit" style="background:none;border:none;color:#64748b;font-size:12px;cursor:pointer;text-decoration:underline;">删除</button>
+                    <button type="submit" style="background:none;border:none;color:#52637a;font-size:13px;cursor:pointer;text-decoration:underline;">删除</button>
                 </form>
                 {% endfor %}
             </div>
@@ -219,7 +219,7 @@
     </details>
     {% endif %}
 
-    <div style="margin-top:16px;font-size:12px;color:#64748b;">
+    <div style="margin-top:16px;font-size:13px;color:#52637a;">
         共 {{ stats.count }} 个备份组 · 文件目录：app/backups/ ｜ 命名规则 <code>&lt;库名&gt;_备份_&lt;年月日_时分秒&gt;.db</code>，同一时间戳即同一组
     </div>
 </div>

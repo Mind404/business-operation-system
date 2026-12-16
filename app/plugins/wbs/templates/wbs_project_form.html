@@ -2,7 +2,7 @@
 {% block title %}{{ '编辑' if p else '新建' }}WBS项目 - 业务高效运转系统{% endblock %}
 {% block content %}
 <style>
-.wbs-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:30px;padding:0 14px;font-size:13px;border:1px solid #ccd2e0;border-radius:6px;background:#fff;color:#33415c;cursor:pointer;text-decoration:none;white-space:nowrap;transition:background .12s,border-color .12s}
+.wbs-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:30px;padding:0 14px;font-size:13.5px;border:1px solid #ccd2e0;border-radius:6px;background:#fff;color:#33415c;cursor:pointer;text-decoration:none;white-space:nowrap;transition:background .12s,border-color .12s}
 .wbs-btn:hover{background:#f3f6fb;border-color:#b9c5da}
 .wbs-btn-primary{background:#2563eb;border-color:#2563eb;color:#fff}
 .wbs-btn-primary:hover{background:#1d4fd7;border-color:#1d4fd7}
@@ -12,78 +12,78 @@
 </div>
 <div class="page-header">
     <h1>{% if p %}✏️ 编辑项目{% else %}➕ 新建WBS项目{% endif %}</h1>
-    <p style="color:#666;font-size:13px;margin-top:6px;">填写项目基本信息，创建后可进入项目拆解阶段和子任务</p>
+    <p style="color:#666;font-size:13.5px;margin-top:6px;">填写项目基本信息，创建后可进入项目拆解阶段和子任务</p>
 </div>
 
 <form method="post"{% if not p %} data-draft-form="wbs-project-new"{% endif %} style="max-width:1100px;margin:0 auto;background:#fff;padding:36px 40px;border-radius:10px;border:1px solid #e6e9ef;box-shadow:0 1px 3px rgba(0,0,0,0.04);">
     <!-- 项目名称：整行 -->
     <div style="margin-bottom:20px;">
-        <label style="display:block;font-size:13px;color:#444;margin-bottom:6px;font-weight:500;">项目名称 <span style="color:#c0392b;">*</span></label>
+        <label style="display:block;font-size:13.5px;color:#444;margin-bottom:6px;font-weight:500;">项目名称 <span style="color:#c0392b;">*</span></label>
         <input type="text" name="name" value="{{ p.name if p else '' }}" required placeholder="如：SAM302模组·窄带切换性能优化"
                style="width:100%;padding:10px 12px;border:1px solid #d0d5dd;border-radius:6px;font-size:14px;box-sizing:border-box;">
     </div>
 
     <!-- 项目简介：整行 -->
     <div style="margin-bottom:20px;">
-        <label style="display:block;font-size:13px;color:#444;margin-bottom:6px;font-weight:500;">项目简介</label>
+        <label style="display:block;font-size:13.5px;color:#444;margin-bottom:6px;font-weight:500;">项目简介</label>
         <textarea name="description" rows="3" placeholder="简要说明项目目标、范围和预期成果"
                   style="width:100%;padding:10px 12px;border:1px solid #d0d5dd;border-radius:6px;font-size:14px;box-sizing:border-box;resize:vertical;">{{ p.description if p else '' }}</textarea>
     </div>
 
     <!-- v17.8.7：计划不再绑定默认版本，版本在具体任务上关联 -->
     <div style="margin-bottom:20px;padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;">
-        <div style="font-size:13px;color:#334155;font-weight:600;">版本口径：按具体任务关联</div>
-        <div style="font-size:12px;color:#64748b;margin-top:4px;">计划只负责分工和时间；任务可以“跟随来源需求 / 指定版本 / 不关联”。版本规划里的需求可以批量导入本项目，生成需求交付父任务。</div>
+        <div style="font-size:13.5px;color:#334155;font-weight:600;">版本口径：按具体任务关联</div>
+        <div style="font-size:13px;color:#52637a;margin-top:4px;">计划只负责分工和时间；任务可以“跟随来源需求 / 指定版本 / 不关联”。版本规划里的需求可以批量导入本项目，生成需求交付父任务。</div>
     </div>
 
     <!-- 负责人 + 参与人：两列 -->
     <div style="display:grid;grid-template-columns:1fr 1.5fr;gap:16px;margin-bottom:20px;">
         <div>
-            <label style="display:block;font-size:13px;color:#444;margin-bottom:6px;font-weight:500;">项目负责人</label>
+            <label style="display:block;font-size:13.5px;color:#444;margin-bottom:6px;font-weight:500;">项目负责人</label>
             {% if can_change_owner %}
             <div style="border:1px solid #d0d5dd;border-radius:6px;padding:8px 10px;background:#fff;">
-                <input type="text" class="member-search" placeholder="🔍 输入姓名或账号快速筛选" style="width:100%;box-sizing:border-box;padding:6px 10px;border:1px solid #e2e8f0;border-radius:5px;font-size:13px;outline:none;margin-bottom:6px;">
+                <input type="text" class="member-search" placeholder="🔍 输入姓名或账号快速筛选" style="width:100%;box-sizing:border-box;padding:6px 10px;border:1px solid #e2e8f0;border-radius:5px;font-size:13.5px;outline:none;margin-bottom:6px;">
                 <div class="member-list" style="max-height:160px;overflow-y:auto;">
                     {% for u in users %}
-                    <label class="member-item" style="display:block;padding:5px 4px;font-size:13px;cursor:pointer;">
+                    <label class="member-item" style="display:block;padding:5px 4px;font-size:13.5px;cursor:pointer;">
                         <input type="checkbox" name="owner" value="{{ u.username }}"
                                {% if u.username in owner_sel %}checked{% endif %} style="margin-right:6px;vertical-align:middle;">
                         {{ u.display_name or u.username }}{% if u.username != (u.display_name or '') %}（{{ u.username }}）{% endif %}
                     </label>
                     {% endfor %}
-                    {% if not users %}<div style="color:#64748b;font-size:12px;">暂无启用用户</div>{% endif %}
+                    {% if not users %}<div style="color:#52637a;font-size:13px;">暂无启用用户</div>{% endif %}
                 </div>
             </div>
-            <div style="font-size:12px;color:#888;margin-top:4px;">可多选；负责人管理项目信息、成员和任务结构</div>
+            <div style="font-size:13px;color:#52637a;margin-top:4px;">可多选；负责人管理项目信息、成员和任务结构</div>
             {% else %}
-            <div style="border:1px solid #e5e7eb;border-radius:6px;padding:8px 10px;background:#f9fafb;font-size:13px;color:#374151;min-height:38px;">
-                {% for n in owner_sel %}<span style="background:#eef2ff;border-radius:4px;padding:2px 8px;margin:2px;">{{ n }}</span>{% else %}<span style="color:#64748b;">未设置</span>{% endfor %}
+            <div style="border:1px solid #e5e7eb;border-radius:6px;padding:8px 10px;background:#f9fafb;font-size:13.5px;color:#374151;min-height:38px;">
+                {% for n in owner_sel %}<span style="background:#eef2ff;border-radius:4px;padding:2px 8px;margin:2px;">{{ n }}</span>{% else %}<span style="color:#52637a;">未设置</span>{% endfor %}
             </div>
-            <div style="font-size:12px;color:#b45309;margin-top:4px;">🔒 负责人变更仅管理员可调整</div>
+            <div style="font-size:13px;color:#b45309;margin-top:4px;">🔒 负责人变更仅管理员可调整</div>
             {% endif %}
         </div>
         <div>
-            <label style="display:block;font-size:13px;color:#444;margin-bottom:6px;font-weight:500;">项目参与人员</label>
+            <label style="display:block;font-size:13.5px;color:#444;margin-bottom:6px;font-weight:500;">项目参与人员</label>
             {% if can_change_participants %}
             <div style="border:1px solid #d0d5dd;border-radius:6px;padding:8px 10px;background:#fff;">
-                <input type="text" class="member-search" placeholder="🔍 输入姓名或账号快速筛选" style="width:100%;box-sizing:border-box;padding:6px 10px;border:1px solid #e2e8f0;border-radius:5px;font-size:13px;outline:none;margin-bottom:6px;">
+                <input type="text" class="member-search" placeholder="🔍 输入姓名或账号快速筛选" style="width:100%;box-sizing:border-box;padding:6px 10px;border:1px solid #e2e8f0;border-radius:5px;font-size:13.5px;outline:none;margin-bottom:6px;">
                 <div class="member-list" style="max-height:160px;overflow-y:auto;">
                     {% for u in users %}
-                    <label class="member-item" style="display:block;padding:5px 4px;font-size:13px;cursor:pointer;">
+                    <label class="member-item" style="display:block;padding:5px 4px;font-size:13.5px;cursor:pointer;">
                         <input type="checkbox" name="participants" value="{{ u.username }}"
                                {% if u.username in part_sel %}checked{% endif %} style="margin-right:6px;vertical-align:middle;">
                         {{ u.display_name or u.username }}{% if u.username != (u.display_name or '') %}（{{ u.username }}）{% endif %}
                     </label>
                     {% endfor %}
-                    {% if not users %}<div style="color:#64748b;font-size:12px;">暂无启用用户</div>{% endif %}
+                    {% if not users %}<div style="color:#52637a;font-size:13px;">暂无启用用户</div>{% endif %}
                 </div>
             </div>
-            <div style="font-size:12px;color:#888;margin-top:4px;">可多选；参与人员只读，需设为任务负责人或协作人才能改任务</div>
+            <div style="font-size:13px;color:#52637a;margin-top:4px;">可多选；参与人员只读，需设为任务负责人或协作人才能改任务</div>
             {% else %}
-            <div style="border:1px solid #e5e7eb;border-radius:6px;padding:8px 10px;background:#f9fafb;font-size:13px;color:#374151;min-height:38px;">
-                {% for n in part_sel %}<span style="background:#eef2ff;border-radius:4px;padding:2px 8px;margin:2px;">{{ n }}</span>{% else %}<span style="color:#64748b;">未设置</span>{% endfor %}
+            <div style="border:1px solid #e5e7eb;border-radius:6px;padding:8px 10px;background:#f9fafb;font-size:13.5px;color:#374151;min-height:38px;">
+                {% for n in part_sel %}<span style="background:#eef2ff;border-radius:4px;padding:2px 8px;margin:2px;">{{ n }}</span>{% else %}<span style="color:#52637a;">未设置</span>{% endfor %}
             </div>
-            <div style="font-size:12px;color:#b45309;margin-top:4px;">🔒 参与人员名单仅项目负责人或管理员可调整</div>
+            <div style="font-size:13px;color:#b45309;margin-top:4px;">🔒 参与人员名单仅项目负责人或管理员可调整</div>
             {% endif %}
         </div>
     </div>
@@ -91,12 +91,12 @@
     <!-- 开始 + 结束时间：两列 -->
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:28px;">
         <div>
-            <label style="display:block;font-size:13px;color:#444;margin-bottom:6px;font-weight:500;">项目开始时间</label>
+            <label style="display:block;font-size:13.5px;color:#444;margin-bottom:6px;font-weight:500;">项目开始时间</label>
             <input type="date" name="start_date" value="{{ p.start_date if p else '' }}"
                    style="width:100%;padding:10px 12px;border:1px solid #d0d5dd;border-radius:6px;font-size:14px;box-sizing:border-box;">
         </div>
         <div>
-            <label style="display:block;font-size:13px;color:#444;margin-bottom:6px;font-weight:500;">项目结束时间</label>
+            <label style="display:block;font-size:13.5px;color:#444;margin-bottom:6px;font-weight:500;">项目结束时间</label>
             <input type="date" name="end_date" value="{{ p.end_date if p else '' }}"
                    style="width:100%;padding:10px 12px;border:1px solid #d0d5dd;border-radius:6px;font-size:14px;box-sizing:border-box;">
         </div>
@@ -104,7 +104,7 @@
 
     {% if not p and current_role not in ('admin','platform_admin') %}
     <div style="margin-bottom:20px;padding:14px;background:#fff8e6;border:1px solid #ffe0a0;border-radius:6px;">
-        <label style="display:block;font-size:13px;color:#856404;margin-bottom:8px;font-weight:500;">
+        <label style="display:block;font-size:13.5px;color:#856404;margin-bottom:8px;font-weight:500;">
             ⚠️ 普通用户创建项目需管理员审批。审批通过后才能导入WBS任务。请选择审批人：
         </label>
         <select name="approver" required style="width:100%;padding:10px 12px;border:1px solid #d0d5dd;border-radius:6px;font-size:14px;box-sizing:border-box;">
@@ -169,7 +169,7 @@ document.querySelectorAll('.member-search').forEach(inp => {
             if (!emptyTip) {
                 emptyTip = document.createElement('div');
                 emptyTip.className = 'member-empty-tip';
-                emptyTip.style.cssText = 'color:#64748b;font-size:12px;padding:6px 4px;';
+                emptyTip.style.cssText = 'color:#64748b;font-size:13px;padding:6px 4px;';
                 list.appendChild(emptyTip);
             }
             emptyTip.textContent = '未找到匹配的人员';

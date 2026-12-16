@@ -24,14 +24,14 @@
 
   {% if bug_context %}
   <div class="do-card" style="margin-bottom:12px;padding:12px 14px;border-color:#c7d9ff;background:#f7faff">
-    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:#334155">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13.5px;color:#334155">
       <span class="do-pill" style="background:#eef4ff;color:#1d4ed8;border-color:#c7d9ff">来源缺陷</span>
       <b>{{ bug_context.bug_no }}</b>
       <span class="do-pill">{{ bug_context.status or '待定位' }}</span>
       <span>{{ bug_context.severity or '一般' }} · {{ bug_context.priority or 'P2' }}</span>
       <a href="{{ url_for('dept_testing.defects', highlight=bug_context.id) }}" style="margin-left:auto;color:#1d4ed8;text-decoration:none">查看缺陷 →</a>
     </div>
-    <div style="margin-top:6px;color:#52637a;font-size:12.5px;line-height:1.65">{{ bug_context.description or '—' }}</div>
+    <div style="margin-top:6px;color:#52637a;font-size:13px;line-height:1.65">{{ bug_context.description or '—' }}</div>
     <div class="do-muted" style="margin-top:5px">需求标题、描述、验收标准和来源已按缺陷内容预填，你只需要补产品、确认人和排期判断；提交后两边自动关联。</div>
   </div>
   {% if linked_demands %}
@@ -112,7 +112,7 @@
       </div>
       <div class="do-field">
         <label class="do-label">版本排期</label>
-        <div class="do-readonly" style="background:#f8fafc;color:#64748b">登记时不填版本；评审后由版本规划统一排期。</div>
+        <div class="do-readonly" style="background:#f8fafc;color:#52637a">登记时不填版本；评审后由版本规划统一排期。</div>
       </div>
       <div class="do-field">
         <label class="do-label">方案等级初判</label>

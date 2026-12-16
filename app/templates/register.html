@@ -23,7 +23,7 @@
             margin: 0 auto 14px; font-size: 28px;
         }
         .register-title { font-size: 21px; font-weight: 700; color: #111827; margin-bottom: 6px; }
-        .register-subtitle { font-size: 13px; color: #6b7280; }
+        .register-subtitle { font-size: 13.5px; color: #52637a; }
         .form-group { margin-bottom: 16px; }
         .form-group label { display: block; font-size: 14px; font-weight: 500; color: #374151; margin-bottom: 7px; }
         .form-control {
@@ -31,7 +31,7 @@
             font-size: 15px; transition: all 0.2s;
         }
         .form-control:focus { outline: none; border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59,130,246,0.1); }
-        .hint { font-size: 12px; color: #9ca3af; margin-top: 5px; }
+        .hint { font-size: 13px; color: #52637a; margin-top: 5px; }
         .btn-submit {
             width: 100%; padding: 12px; margin-top: 4px;
             background: linear-gradient(135deg, #3b82f6, #1d4ed8); color: white; border: none;
@@ -46,13 +46,14 @@
         .btn-back:hover { background: #f1f5f9; }
         .error-box {
             background: #fef2f2; border: 1px solid #fecaca; color: #991b1b;
-            padding: 11px 14px; border-radius: 8px; font-size: 13.5px; margin-bottom: 18px;
+            padding: 11px 14px; border-radius: 8px; font-size: 14px; margin-bottom: 18px;
         }
         .notice {
             background: #eff6ff; border: 1px solid #bfdbfe; color: #1e3a8a;
-            padding: 10px 13px; border-radius: 8px; font-size: 13px; line-height: 1.7; margin-bottom: 18px;
+            padding: 10px 13px; border-radius: 8px; font-size: 13.5px; line-height: 1.7; margin-bottom: 18px;
         }
     </style>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/readability.css') }}?v={{ app_version }}">
 </head>
 <body>
 <div class="register-container">
@@ -67,7 +68,7 @@
     {% if msgs %}
     <div style="margin:0 0 14px;">
       {% for cat, m in msgs %}
-      <div style="padding:10px 12px;border-radius:6px;font-size:13px;line-height:1.6;margin-bottom:6px;
+      <div style="padding:10px 12px;border-radius:6px;font-size:13.5px;line-height:1.6;margin-bottom:6px;
                   background:{{ '#fffbeb' if cat == 'warning' else '#fef2f2' if cat == 'error' else '#ecfdf5' }};
                   color:{{ '#92400e' if cat == 'warning' else '#991b1b' if cat == 'error' else '#065f46' }};
                   border:1px solid {{ '#fcd34d' if cat == 'warning' else '#fca5a5' if cat == 'error' else '#a7f3d0' }};">{{ m }}</div>

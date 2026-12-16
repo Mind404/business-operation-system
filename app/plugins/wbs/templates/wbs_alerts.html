@@ -3,10 +3,10 @@
 {% block content %}
 <style>
 .alerts-table td, .alerts-table th { vertical-align: top; }
-.cell-sub { font-size:12px; color:#666; line-height:1.4; max-width:260px; word-break:break-all; }
+.cell-sub { font-size:13px; color:#666; line-height:1.4; max-width:260px; word-break:break-all; }
 .task-jump { color:#1d4ed8; text-decoration:none; }
 .task-jump:hover { text-decoration:underline; }
-.wbs-btn{display:inline-flex;align-items:center;justify-content:center;height:30px;padding:0 14px;font-size:13px;border:1px solid #ccd2e0;border-radius:6px;background:#fff;color:#33415c;cursor:pointer;text-decoration:none;white-space:nowrap;transition:background .12s,border-color .12s;}
+.wbs-btn{display:inline-flex;align-items:center;justify-content:center;height:30px;padding:0 14px;font-size:13.5px;border:1px solid #ccd2e0;border-radius:6px;background:#fff;color:#33415c;cursor:pointer;text-decoration:none;white-space:nowrap;transition:background .12s,border-color .12s;}
 .wbs-btn:hover{background:#f3f6fb;border-color:#b9c5da;}
 </style>
 <div class="page-header">
@@ -19,15 +19,15 @@
     <span style="width:1px;height:18px;background:#e2e8f0"></span>
     <a class="wbs-btn {{ 'wbs-btn-primary' if scope == 'mine' else '' }}" href="{{ url_for('wbs.wbs_alerts', scope='mine') }}">我的逾期</a>
     <a class="wbs-btn {{ 'wbs-btn-primary' if scope == 'global' else '' }}" href="{{ url_for('wbs.wbs_alerts', scope='global') }}">全系统</a>
-    <span style="margin-left:8px;color:#64748b;font-size:12px">当前范围：{{ '我的任务（' ~ me_name ~ '）' if scope == 'mine' else '全系统（所有负责人）' }}</span>
+    <span style="margin-left:8px;color:#52637a;font-size:13px">当前范围：{{ '我的任务（' ~ me_name ~ '）' if scope == 'mine' else '全系统（所有负责人）' }}</span>
 </div>
 
 <!-- 逾期 -->
 {% if overdue %}
 <div style="margin-bottom:20px;">
     <h3 style="color:#dc3545;margin:0 0 2px;">🔴 已逾期（{{ overdue|length }}个任务）</h3>
-    <div style="color:#888;font-size:12px;margin-bottom:10px;">统计口径：仅审批通过的具体任务，不含阶段节点、未审批/已驳回任务</div>
-    <table class="alerts-table" style="width:100%;border-collapse:collapse;font-size:13px;background:#fff;">
+    <div style="color:#888;font-size:13px;margin-bottom:10px;">统计口径：仅审批通过的具体任务，不含阶段节点、未审批/已驳回任务</div>
+    <table class="alerts-table" style="width:100%;border-collapse:collapse;font-size:13.5px;background:#fff;">
         <thead><tr style="background:#f8d7da;">
             <th style="padding:8px;border:1px solid #f5c6cb;text-align:left;">任务</th>
             <th style="padding:8px;border:1px solid #f5c6cb;text-align:left;">工作内容</th>
@@ -60,7 +60,7 @@
 {% if due3 %}
 <div style="margin-bottom:20px;">
     <h3 style="color:#fd7e14;margin:0 0 10px;">🟠 三天内到期（{{ due3|length }}个任务）</h3>
-    <table class="alerts-table" style="width:100%;border-collapse:collapse;font-size:13px;background:#fff;">
+    <table class="alerts-table" style="width:100%;border-collapse:collapse;font-size:13.5px;background:#fff;">
         <thead><tr style="background:#ffe5d0;">
             <th style="padding:8px;border:1px solid #ffd0a8;text-align:left;">任务</th>
             <th style="padding:8px;border:1px solid #ffd0a8;text-align:left;">工作内容</th>
@@ -91,7 +91,7 @@
 {% if due7 %}
 <div style="margin-bottom:20px;">
     <h3 style="color:#0d6efd;margin:0 0 10px;">🔵 七天内到期（{{ due7|length }}个任务）</h3>
-    <table class="alerts-table" style="width:100%;border-collapse:collapse;font-size:13px;background:#fff;">
+    <table class="alerts-table" style="width:100%;border-collapse:collapse;font-size:13.5px;background:#fff;">
         <thead><tr style="background:#dce9ff;">
             <th style="padding:8px;border:1px solid #b8d4fe;text-align:left;">任务</th>
             <th style="padding:8px;border:1px solid #b8d4fe;text-align:left;">工作内容</th>
@@ -119,7 +119,7 @@
 {% endif %}
 
 {% if not overdue and not due3 and not due7 %}
-<div style="text-align:center;padding:60px 20px;color:#64748b;">
+<div style="text-align:center;padding:60px 20px;color:#52637a;">
     <div style="font-size:48px;margin-bottom:16px;">✅</div>
     <p>未来7天内没有需要预警的任务节点</p>
 </div>

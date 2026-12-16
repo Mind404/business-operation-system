@@ -6,19 +6,19 @@
   .oa-wrap { max-width: 1180px; }
   .oa-head { margin-bottom: 18px; }
   .oa-head h1 { font-size: 24px; margin: 0 0 6px; letter-spacing: -.2px; }
-  .oa-head p { margin: 0; color: #5d6d84; font-size: 13.5px; line-height: 1.7; }
+  .oa-head p { margin: 0; color: #5d6d84; font-size: 14px; line-height: 1.7; }
   .oa-card { background: #fff; border: 1px solid #e3eaf5; border-radius: 14px; padding: 20px 22px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(20,40,80,.05); }
   .oa-card h2 { font-size: 17px; margin: 0 0 4px; display: flex; align-items: center; gap: 8px; }
-  .oa-card .sub { color: #5d6d84; font-size: 12.5px; margin: 0 0 14px; }
+  .oa-card .sub { color: #5d6d84; font-size: 13px; margin: 0 0 14px; }
   .oa-key { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: #f7faff; border: 1px dashed #cfe0ff; border-radius: 10px; padding: 12px 14px; }
-  .oa-key code { font-size: 13px; color: #17335c; word-break: break-all; background: #fff; border: 1px solid #e3eaf5; border-radius: 7px; padding: 7px 10px; }
-  .oa-btn { display: inline-flex; align-items: center; height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid #cfdcf0; background: #fff; color: #2455d6; font-size: 13px; cursor: pointer; text-decoration: none; }
-  .oa-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  .oa-key code { font-size: 13.5px; color: #17335c; word-break: break-all; background: #fff; border: 1px solid #e3eaf5; border-radius: 7px; padding: 7px 10px; }
+  .oa-btn { display: inline-flex; align-items: center; height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid #cfdcf0; background: #fff; color: #2455d6; font-size: 13.5px; cursor: pointer; text-decoration: none; }
+  .oa-table { width: 100%; border-collapse: collapse; font-size: 14px; }
   .oa-table th { background: #f7faff; color: #43536b; text-align: left; padding: 10px 12px; border-bottom: 1px solid #e3eaf5; font-weight: 700; }
   .oa-table td { padding: 10px 12px; border-bottom: 1px solid #eef3f9; vertical-align: top; }
-  .oa-table td code { background: #f5f8fe; border-radius: 5px; padding: 2px 6px; font-size: 12.5px; }
-  .oa-tip { background: #fff9ea; border: 1px solid #f2d08a; color: #7a5410; border-radius: 10px; padding: 10px 13px; font-size: 12.5px; line-height: 1.7; margin-top: 12px; }
-  .oa-pre { background: #0f1b2d; color: #dbe7ff; border-radius: 10px; padding: 12px 14px; font-size: 12.5px; line-height: 1.7; overflow-x: auto; white-space: pre-wrap; }
+  .oa-table td code { background: #f5f8fe; border-radius: 5px; padding: 2px 6px; font-size: 13px; }
+  .oa-tip { background: #fff9ea; border: 1px solid #f2d08a; color: #7a5410; border-radius: 10px; padding: 10px 13px; font-size: 13px; line-height: 1.7; margin-top: 12px; }
+  .oa-pre { background: #0f1b2d; color: #dbe7ff; border-radius: 10px; padding: 12px 14px; font-size: 13px; line-height: 1.7; overflow-x: auto; white-space: pre-wrap; }
 </style>
 <div class="oa-wrap">
   <div class="oa-head">
@@ -30,7 +30,7 @@
     <h2>访问凭证</h2>
     <p class="sub">浏览器里已登录可直接调用；脚本或 AI 工具用请求头携带 Key。Key 只在本机文件里，重置后旧 Key 立即失效。</p>
     <div class="oa-key">
-      <span style="font-size:13px;color:#5d6d84">当前 Key</span>
+      <span style="font-size:13.5px;color:#5d6d84">当前 Key</span>
       <code id="oaKey">{{ key }}</code>
       <button class="oa-btn" type="button" onclick="oaCopy()">复制</button>
       <form method="post" action="{{ url_for('admin_open_api_regenerate') }}" onsubmit="return confirm('重置后旧 Key 立即失效，确认？')" style="display:inline">
@@ -65,7 +65,7 @@
           <td><b>{{ p.name }}</b><div class="sub" style="margin:2px 0 0">{{ p.id }}</div></td>
           <td>{% if p.install_type == 'builtin' %}平台内置{% else %}外部接入{% endif %}</td>
           <td><code>{{ p.datasets_url }}</code><br><code>{{ p.rows_url }}?table=&amp;limit=&amp;offset=</code></td>
-          <td>{% if p.exempt %}<span style="color:#6b7280">不适用 · 参考镜像</span>{% elif p.supported %}<span style="color:#166534">已实现 · {{ p.count }} 个数据集</span>{% else %}<span style="color:#92400e">未实现</span>{% endif %}</td>
+          <td>{% if p.exempt %}<span style="color:#52637a">不适用 · 参考镜像</span>{% elif p.supported %}<span style="color:#166534">已实现 · {{ p.count }} 个数据集</span>{% else %}<span style="color:#92400e">未实现</span>{% endif %}</td>
         </tr>
       {% endfor %}
       </tbody>
