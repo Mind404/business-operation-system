@@ -2745,6 +2745,9 @@ def admin_backup_upload():
                             attachment_names.append(base)
                         seen.add(base)
                 if db_names:
+                    # Windows 上 ZipFile 仍持有 tmp 句柄，先关闭再删除；
+                    # 否则会报 WinError 32（另一个程序正在使用此文件），Linux 下不会暴露。
+                    z.close()
                     os.remove(tmp)
                     _ver = (man.get('app_version') or '未知版本') if isinstance(man, dict) else '未知版本'
                     _ts = (man.get('group_ts') or '') if isinstance(man, dict) else ''
@@ -2758,15 +2761,18 @@ def admin_backup_upload():
                              _ts or '对应组'), 'success')
                     return redirect(url_for('admin_backup'))
                 if pack_names or attachment_names:
+                    z.close()
                     os.remove(tmp)
                     flash('✅ 已导入%s。插件包/附件包只作留档，不参与整组恢复；'
                           '要恢复业务数据，请再导入同组的 *_备份_*.db 或整组 zip。'
                           % '、'.join(pack_names + attachment_names), 'success')
                     return redirect(url_for('admin_backup'))
                 if any(n.startswith('plugins/') or n.startswith('uploads/') for n in names):
+                    z.close()
                     os.replace(tmp, dst)
                     flash('✅ 已导入附件/插件文件包：%s。该包只参与文件补齐，不用于数据库恢复。' % fname, 'success')
                     return redirect(url_for('admin_backup'))
+            z.close()
             os.remove(tmp)
             flash('压缩包里没有找到 manifest.json、*_备份_*.db、pluginpack_备份_*.zip 或 plugins/、uploads/ 目录，'
                   '不是本系统的备份包。请选择「整组下载 zip」得到的那一个文件，不要选解压后的数据库。', 'error')

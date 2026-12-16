@@ -796,7 +796,11 @@ def _can_scheme_edit(row):
     if row['status'] == STATUS_CLOSED:
         return False
     if _is_admin():
-        return True
+        # v17.9.18.1：管理员也不能在方案固定后直接改。要么处于待方案，
+        # 要么先显式开启修改窗口，避免“锁定后还能顺手改下一步”的越权。
+        if row['status'] == '待方案' and not _scheme_is_locked(row):
+            return True
+        return bool(_unlock_grant(row['id'], 'scheme'))
     if not _can_scheme_role(row):
         return False
     if row['status'] == '待方案':
@@ -819,7 +823,9 @@ def _can_test_design_edit(row):
     if row['status'] == STATUS_CLOSED:
         return False
     if _is_admin():
-        return True
+        # v17.9.18.1：测试方案固定后，管理员也必须先开启修改窗口，
+        # 不能靠超级权限在已固定阶段直接加/删用例或重新锁定。
+        return bool(row['status'] == STATUS_TEST_PLAN or _unlock_grant(row['id'], 'test_plan'))
     if not _can_test_design_role(row):
         return False
     if row['status'] == STATUS_TEST_PLAN:
@@ -862,30 +868,42 @@ def request_unlock(order_id):
     if scope not in UNLOCK_SCOPES:
         flash('解除范围不合法', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id))
+    if row['status'] == STATUS_CLOSED:
+        flash('工单已关闭，不能再开启修改窗口', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id))
     info = UNLOCK_SCOPES[scope]
-    if _is_admin():
-        flash('系统管理员可直接修改，无需提交解除申请', 'info')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab=info['tab']))
     if scope == 'scheme':
-        if not _can_scheme_role(row):
+        if not _is_admin() and not _can_scheme_role(row):
             flash('只有方案负责人/参与人可以申请解除方案固定', 'error')
             return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
         if not _scheme_is_locked(row):
             flash('方案尚未固定，可以直接修改', 'error')
             return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
     else:
-        if not _can_test_design_role(row):
+        if not _is_admin() and not _can_test_design_role(row):
             flash('只有测试方案确认人/参与人可以申请解除测试方案固定', 'error')
             return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
         if not (row['test_plan_locked_at'] or '').strip():
             flash('测试方案尚未固定，可以直接修改', 'error')
             return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
     if _unlock_grant(order_id, scope):
-        flash('当前已在管理员批准的修改窗口内，可以直接修改；改完请重新固定', 'info')
+        flash('当前已在修改窗口内，可以直接修改；改完请重新固定', 'info')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab=info['tab']))
     reason = _form('reason')
     if len(reason) < 5:
-        flash('请写清解除固定的原因（至少 5 个字），方便管理员判断影响范围', 'error')
+        flash('请写清解除固定的原因（至少 5 个字），方便追溯影响范围', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab=info['tab']))
+    if _is_admin():
+        # v17.9.18.1：管理员从“随时可改”改为“显式开窗”。仍保留兜底能力，
+        # 但必须写原因、留时间线，窗口到期或重新固定后自动收回。
+        expires = _grant_until()
+        _insert_grant(order_id, scope, 0, _my_name(), reason, expires)
+        _tl(order_id, '管理员开启%s修改窗口' % info['label'],
+            '原因：%s；窗口至 %s' % (reason, expires))
+        log_operation('demand_order', 'unlock_admin_grant',
+                      '工单 #%s 管理员开启%s修改窗口至 %s' % (order_id, info['label'], expires),
+                      operator=_my_name())
+        flash('已开启%s修改窗口至 %s；改完请重新固定，窗口立即收回' % (info['label'], expires), 'warning')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab=info['tab']))
     tab_url = url_for('demand_order.detail', order_id=order_id, tab=info['tab'])
     ok, msg, req_id = lock_service.submit_request(
@@ -3655,6 +3673,15 @@ def detail(order_id):
     test_unlock = _unlock_view(order_id, 'test_plan')
     test_design_editable = _can_test_design_edit(row)
     test_locked = bool((row['test_plan_locked_at'] or '').strip())
+    current_test_owner = ((scheme['test_plan_owner'] if scheme else '') or row['test_plan_owner'] or '').strip()
+    current_test_participants = ((scheme['test_plan_participants'] if scheme else '')
+                                 or row['test_plan_participants'] or '').strip()
+    current_test_output_date = ((scheme['test_plan_output_date'] if scheme else '')
+                                or row['test_plan_output_date'] or '').strip()
+    forbidden_actors = [row['scheme_owner'], row['proposer'], row['created_by']]
+    assignable_users = [u for u in _users()
+                        if _same_user(u['username'], current_test_owner)
+                        or not any(_same_user(u['username'], x) for x in forbidden_actors if (x or '').strip())]
     # 方案已固定后不再展示新增/编辑用例窗口；只有管理员批准的限时解除窗口才重新开放。
     test_design_form_editable = bool(test_design_editable and (not test_locked or test_unlock.get('grant')))
     test_cases = test_design.cases_for(dict(row))
@@ -3708,6 +3735,10 @@ def detail(order_id):
                            scheme_status_locked=bool(scheme_role_ok and not scheme_editable),
                            scheme_locked=scheme_locked, scheme_unlock=scheme_unlock,
                            test_unlock=test_unlock, test_locked=test_locked,
+                           current_test_owner=current_test_owner,
+                           current_test_participants=current_test_participants,
+                           current_test_output_date=current_test_output_date,
+                           assignable_users=assignable_users,
                            scheme_files=_scheme_files(order_id),
                            can_test_design_edit=test_design_editable,
                            test_design_form_editable=test_design_form_editable,
@@ -4272,23 +4303,37 @@ def scheme(order_id):
         flash('只有方案负责人、参与人或管理员可以修改方案；方案锁定后请先提交解除锁定申请', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
     if row['status'] not in ('待方案', STATUS_TEST_PLAN, '方案已定', STATUS_CLOSED) \
-            and not _is_admin() and not grant:
+            and not grant:
         flash('当前状态「%s」不能修改方案' % row['status'], 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
-    if not _is_admin() and row['status'] != '待方案' and not grant:
-        flash('方案已锁定；如需修改请提交「申请解除方案锁定」，管理员审批通过后再改', 'error')
+    if row['status'] != '待方案' and not grant:
+        flash('方案已固定；如需修改请先申请解除固定，审批通过后再改', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
-    if _form('lock') and row['status'] != '待方案' and not grant and not _is_admin():
-        flash('当前工单已进入「%s」，不能重复锁定方案' % row['status'], 'error')
+    lock = _form('lock') == '1'
+    scheme_was_locked = _scheme_is_locked(row)
+    if lock and scheme_was_locked and not grant:
+        flash('方案已固定，不能重复锁定；如需调整请先申请解除固定', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
     level = _form('level')
     if level and level not in LEVEL_MAP:
         flash('方案等级只能是 L1/L2/L3', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
-    lock = _form('lock') == '1'
-    test_plan_owner = _known_username(_form('test_plan_owner'))
-    test_plan_participants = _form('test_plan_participants')
-    test_plan_output_date = _form('test_plan_output_date')
+    current_test_owner = (row['test_plan_owner'] or '').strip()
+    if lock:
+        raw_owner = _form('test_plan_owner').strip()
+        test_plan_owner = _known_username(raw_owner) if raw_owner else current_test_owner
+        # 下一步交接字段只在“固定方案”这一刻写入；普通保存不提前落库，
+        # 避免方案还没定就把测试确认人挂到工单上。
+        test_plan_participants = (_form('test_plan_participants')
+                                  if 'test_plan_participants' in request.form
+                                  else (row['test_plan_participants'] or ''))
+        test_plan_output_date = (_form('test_plan_output_date')
+                                 if 'test_plan_output_date' in request.form
+                                 else (row['test_plan_output_date'] or ''))
+    else:
+        test_plan_owner = current_test_owner
+        test_plan_participants = row['test_plan_participants'] or ''
+        test_plan_output_date = row['test_plan_output_date'] or ''
     if lock and not (row['product_code'] or '').strip():
         flash('锁定方案前必须指定产品；请先在「基本信息」里补产品，否则版本候选永远看不到这条需求', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
@@ -4304,11 +4349,15 @@ def scheme(order_id):
     if lock and not (_form('acceptance') or row['acceptance'] or '').strip():
         flash('锁定方案前必须写清验收标准（需求人按这个标准确认）', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
-    if lock and not _form('test_plan_owner'):
+    if lock and not current_test_owner and not _form('test_plan_owner'):
         flash('锁定方案前必须指定「测试方案确认人」，由其继续编写测试用例和测试方法', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
     if lock and not test_plan_owner:
         flash('测试方案确认人不在人员档案中，请从下拉名单选择', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+    if lock and scheme_was_locked and current_test_owner \
+            and not _same_user(test_plan_owner, current_test_owner):
+        flash('方案已固定，重新固定不能顺带更换测试方案确认人；如需换人，请在重新固定后走「转派测试方案确认人」并写明原因', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
     if lock and test_plan_owner:
         forbidden = [row['scheme_owner'], row['proposer'], row['created_by']]
