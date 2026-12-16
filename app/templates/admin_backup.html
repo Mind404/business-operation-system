@@ -88,7 +88,12 @@
         <div class="bk-group" data-extra="{{ '1' if loop.index > 5 else '0' }}" style="{% if loop.index > 5 %}display:none;{% endif %}background:#fff;border:1px solid #e5e7eb;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,.06);overflow:hidden;">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 16px;background:#fafafa;border-bottom:1px solid #f1f5f9;">
                 <div style="min-width:0;">
-                    <div style="font-size:15px;font-weight:600;color:#111827;font-family:monospace;">{{ grp.when }}</div>
+                    <div style="font-size:15px;font-weight:600;color:#111827;font-family:monospace;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        {{ grp.when }}
+                        {% if grp.empty_plugin_group %}
+                        <span style="background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;padding:2px 8px;border-radius:99px;font-size:11px;font-weight:600;">仅初始化 · 插件 0 行</span>
+                        {% endif %}
+                    </div>
                     <div style="font-size:12px;color:#6b7280;margin-top:3px;">
                         一整套 · {{ grp['items']|length }} 个文件 ·
                         {% if grp.main %}主库{% endif %}
@@ -97,16 +102,28 @@
                         {% if grp.files %}{% if grp.main or grp.plugins or grp.pack %} + {% endif %}附件文件{% endif %}
                         · {{ '%.1f'|format(grp.size / 1024) }} KB
                     </div>
+                    <div style="font-size:12px;color:#64748b;margin-top:3px;">
+                        数据量：主库 {{ grp.main_rows }} 行 · 插件库 {{ grp.plugin_rows }} 行
+                        {% if grp.empty_plugin_group and current_plugin_rows > 0 %}
+                        <span style="color:#b91c1c;margin-left:6px;">当前插件库已有 {{ current_plugin_rows }} 行，恢复这组会清空业务数据</span>
+                        {% endif %}
+                    </div>
                 </div>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
                     <a href="{{ url_for('admin_backup_download_group', ts=grp.ts) }}"
                        style="background:#fff;border:1px solid #cbd5e1;color:#334155;font-size:13px;padding:7px 14px;border-radius:8px;text-decoration:none;">整组下载 zip</a>
+                    {% if grp.empty_plugin_group and current_plugin_rows > 0 %}
+                    <button type="button" disabled
+                            title="该组插件库全部为 0 行，当前插件库已有业务数据。整组恢复会把需求、版本、测试、资料清空；如只需恢复主库，请在下方单库恢复里选择主库。"
+                            style="background:#e5e7eb;color:#9ca3af;border:none;font-size:13px;padding:8px 14px;border-radius:8px;cursor:not-allowed;">空数据组 · 已禁用整组恢复</button>
+                    {% else %}
                     <form method="post" action="{{ url_for('admin_backup_restore_group') }}" style="margin:0;">
                         <input type="hidden" name="group_ts" value="{{ grp.ts }}">
                         <button type="submit"
-                                onclick="return confirm('整组恢复 {{ grp.when }} 这一套备份？\n\n将按「插件库 → 主库」的顺序恢复该组里的数据库，只搬业务数据：表结构、插件登记、模型配置都不动，插件代码不会被覆盖。\n\n恢复前会为每个库自动留一份保护档；任一库失败立即中止。只恢复数据，账号与在线会话保持当前状态，不会被踢下线。同组的附件文件包会一起恢复：只补回缺失的附件，已存在的文件不覆盖。')"
+                                onclick="return confirm('整组恢复 {{ grp.when }} 这一套备份？\n\n该组数据量：主库 {{ grp.main_rows }} 行，插件库 {{ grp.plugin_rows }} 行。\n\n将按「插件库 → 主库」的顺序恢复该组里的数据库，只搬业务数据：表结构、插件登记、模型配置都不动，插件代码不会被覆盖。\n\n恢复前会为每个库自动留一份保护档；任一库失败立即中止。只恢复数据，账号与在线会话保持当前状态，不会被踢下线。同组的附件文件包会一起恢复：只补回缺失的附件，已存在的文件不覆盖。')"
                                 style="background:#0f766e;color:#fff;border:none;font-size:13px;padding:8px 14px;border-radius:8px;cursor:pointer;">整组恢复</button>
                     </form>
+                    {% endif %}
                 </div>
             </div>
             <table style="width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed;">

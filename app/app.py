@@ -1733,6 +1733,39 @@ def _db_rowcount(path):
         return -1
 
 
+def _plugin_rows_total():
+    """统计 app/data/*.db 里所有插件库的总行数；空库或读取失败按 0 处理。"""
+    total = 0
+    try:
+        data_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+        if os.path.isdir(data_dir):
+            for f in os.listdir(data_dir):
+                if f.endswith('.db'):
+                    total += max(0, _db_rowcount(os.path.join(data_dir, f)))
+    except Exception:
+        pass
+    return total
+
+
+def _startup_backup_worthwhile():
+    """启动自动备份前判断这套数据值不值得留档。
+
+    v17.9.18.5：全新安装/刚迁移完的空库，启动时也会生成一套「备份」；
+    插件库全是 0 行，但主库有 30-90 行账号、角色、插件登记等平台种子数据，
+    页面看起来和真实备份一模一样，而且时间戳最新。用户迁移旧数据后如果选错这一组，
+    整组恢复就会把已经恢复好的插件业务数据再清空一次。
+    这里把「没有任何插件业务数据、主库也不到 120 行」视为初始化空库，不生成自动备份；
+    用户正式录入数据后，插件库先有行，或主库超过阈值，再开始每日自动留档。
+    """
+    try:
+        db = app.config.get('DATABASE')
+        if not db or not os.path.exists(db):
+            return False
+        return _plugin_rows_total() > 0 or _db_rowcount(db) > 120
+    except Exception:
+        return True
+
+
 def _backup_groups():
     """v13.0.0.11：把备份文件按「同一时间戳的一套」归堆。
 
@@ -1776,8 +1809,10 @@ def _backup_groups():
             lib, label = 'main', '主库'
         else:
             lib, label = 'plugin', '插件库'
+        rows = _db_rowcount(fp) if ext == 'db' else 0
         item = {'name': f, 'size': size, 'lib': lib, 'label': label,
-                'pre': pre, 'ts': ts, 'when': when, 'is_pack': ext == 'zip'}
+                'pre': pre, 'ts': ts, 'when': when, 'is_pack': ext == 'zip',
+                'rows': rows}
         bucket = protects if tag == '保护' else groups
         g = bucket.setdefault(ts, {'ts': ts, 'when': when, 'items': [],
                                    'size': 0, 'plugins': [], 'main': None, 'pack': None,
@@ -1786,13 +1821,20 @@ def _backup_groups():
         g['size'] += size
         if lib == 'plugin':
             g['plugins'].append(pre)
+            g['plugin_rows'] = g.get('plugin_rows', 0) + rows
         elif lib == 'main':
             g['main'] = item
+            g['main_rows'] = rows
         elif lib == 'files':
             g['files'] = item
         else:
             g['pack'] = item
 
+    for g in list(groups.values()) + list(protects.values()):
+        g.setdefault('main_rows', 0)
+        g.setdefault('plugin_rows', 0)
+        g['total_rows'] = g['main_rows'] + g['plugin_rows']
+        g['empty_plugin_group'] = bool(g['plugins']) and g['plugin_rows'] == 0
     for g in groups.values():
         g['items'].sort(key=lambda x: ({'main': 0, 'plugin': 1, 'pack': 2, 'files': 3}[x['lib']], x['pre']))
     for g in protects.values():
@@ -2031,7 +2073,7 @@ def admin_backup():
         APP_VERSION = '13.0.0.11'
     return render_template('admin_backup.html', files=_backup_list(),
                            groups=grouped['groups'], protects=grouped['protects'],
-                           stats=grouped['stats'],
+                           stats=grouped['stats'], current_plugin_rows=_plugin_rows_total(),
                            current_db=os.path.basename(app.config['DATABASE']),
                            app_version=APP_VERSION)
 
@@ -2492,6 +2534,17 @@ def _admin_restore_group_body():
             entries.append((m.group(1), os.path.join(bdir, f), f))
     if not entries:
         flash('该备份组里没有可恢复的数据库文件', 'error')
+        return redirect(url_for('admin_backup'))
+    # v17.9.18.5：空插件组防误恢复。全新安装生成的启动备份，主库有平台种子数据、
+    # 插件库却全是 0 行；若当前插件库已有业务数据，整组恢复会把需求/版本/测试/资料清空。
+    plugin_entries = [e for e in entries if e[0] != 'business']
+    src_plugin_rows = sum(max(0, _db_rowcount(e[1])) for e in plugin_entries)
+    cur_plugin_rows = _plugin_rows_total()
+    if plugin_entries and src_plugin_rows == 0 and cur_plugin_rows > 0:
+        flash('已阻止整组恢复：备份组 %s 的插件库全部是 0 行（初始化空库），'
+              '当前插件库还有 %d 行业务数据。继续恢复会把需求、版本、部门测试和资料中心清空。'
+              '请选择带业务数据的备份组；如果只想恢复主库账号/配置，请用该组主库的单库「只恢复数据」。'
+              % (ts, cur_plugin_rows), 'error')
         return redirect(url_for('admin_backup'))
     # 先恢复插件库、最后恢复主库：主库恢复会替换会话表把当前登录踢掉，
     # 放最后才能保证前面几个库在同一请求里顺利恢复完。
@@ -4068,9 +4121,12 @@ if __name__ == '__main__':
     # ============================================================
     print('[启动] 正在做数据库启动备份（通常 1 秒内）；插件包/附件与自检将在登录页出现后后台执行...', flush=True)
     try:
-        ok, msg, _ = perform_backup('启动', heavy=False)
-        if ok:
-            print(f'[数据防护] 数据库启动备份完成：{msg}', flush=True)
+        if _startup_backup_worthwhile():
+            ok, msg, _ = perform_backup('启动', heavy=False)
+            if ok:
+                print(f'[数据防护] 数据库启动备份完成：{msg}', flush=True)
+        else:
+            print('[数据防护] 当前还没有插件业务数据，跳过启动备份，避免生成会被误选的空备份组', flush=True)
     except Exception as e:
         print(f'[数据防护] 数据库启动备份失败（不影响启动）: {e}', flush=True)
     _startup_stage('数据库启动备份')
@@ -4234,6 +4290,9 @@ if __name__ == '__main__':
                 print(f'[插件表校验] 执行异常（不影响启动）: {e}', flush=True)
             _time.sleep(18)
             bdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'backups')
+            if not _startup_backup_worthwhile():
+                print('[数据防护] 当前还没有插件业务数据，跳过完整备份，避免生成空备份组', flush=True)
+                return
             if not _heavy_backup_due(bdir):
                 print('[数据防护] 今天已完成完整备份，本次跳过插件包/附件打包。', flush=True)
                 return
