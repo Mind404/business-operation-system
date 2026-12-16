@@ -30,6 +30,27 @@
 {% set active = 'versions' %}
 {% include 'vp_nav.html' with context %}
 
+{% if unaccepted_demands and (v['status'] == '待发布评审' or (v['status'] in ('已发布', '已归档') and v['release_type'] == '有条件发布')) %}
+<div class="vp-card" style="border-color:#fde68a;background:#fffdf5;padding:13px 16px">
+  <div style="display:flex;gap:14px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap">
+    <div style="min-width:0">
+      <b style="color:#92400e">未验收 {{ unaccepted_demands|length }} 条 · 不阻断发布，验收后自动关闭</b>
+      <div class="vp-muted" style="margin-top:5px;line-height:1.8">
+        {% if v['status'] == '待发布评审' %}发布评审会按当前验收状态判定为「有条件发布」；{% else %}版本已按「有条件发布」发布；{% endif %}
+        已验收需求由发布评审自动关闭，未验收需求保留在需求工单，产品验收通过后再自动关闭，不需要提出人二次确认。
+      </div>
+      <div style="margin-top:7px;display:flex;gap:6px;flex-wrap:wrap">
+        {% for d in unaccepted_demands[:8] %}
+        <a class="vp-tag t-wait" style="text-decoration:none" href="#demand-{{ d['id'] }}">{{ d['no'] or ('#' ~ d['id']) }}</a>
+        {% endfor %}
+        {% if unaccepted_demands|length > 8 %}<span class="vp-muted">等 {{ unaccepted_demands|length }} 条</span>{% endif %}
+      </div>
+    </div>
+    <a class="vp-btn" href="#demand-{{ unaccepted_demands[0]['id'] }}">查看未验收需求 →</a>
+  </div>
+</div>
+{% endif %}
+
 {% if not chain %}
 <div class="vp-card">
   <div class="vp-card-hd"><h3 style="margin:0">🚦 当前阶段</h3><span class="vp-muted">系统自动推进</span></div>
@@ -248,6 +269,9 @@ document.addEventListener('DOMContentLoaded',function(){
       {% else %}测试完成后由测试负责人提交，产品负责人确认{% endif %}
     </span>
   </div>
+  <div class="vp-note" style="border-color:#e2e8f0;background:#fff;color:#475569;margin-bottom:12px">
+    <b>发布与关闭口径</b><span style="margin-left:8px">已验收需求在发布评审通过时自动关闭；未验收需求不阻断发布，保留在需求工单，产品验收通过后再自动关闭，不需要提出人二次确认。发布说明、遗留需求清单、验收关闭快照共用这一口径。</span>
+  </div>
   {% set need_submit = v['status'] == '测试中' or (v['status'] == '待发布评审' and (v['release_review_status'] or '') not in ('待评审', '已通过')) %}
   {% set review_submitted = (v['release_review_status'] or '') in ('待评审', '已通过') %}
   <div class="vp-review-flow">
@@ -447,47 +471,53 @@ document.addEventListener('DOMContentLoaded',function(){
 </div>
 {% endif %}
 
-{% set ns_batch = namespace(pre=0, post=0, passed=0, failed=0, blocked=0, executed=0, total=0, bad=0) %}
-{% for b in test_batches %}
-  {% if '-REG' in (b['version_no'] or '') %}{% set ns_batch.post = ns_batch.post + 1 %}{% else %}{% set ns_batch.pre = ns_batch.pre + 1 %}{% endif %}
-  {% set ns_batch.passed = ns_batch.passed + (b['case_pass'] or 0) %}
-  {% set ns_batch.failed = ns_batch.failed + (b['case_fail'] or 0) %}
-  {% set ns_batch.blocked = ns_batch.blocked + (b['case_block'] or 0) %}
-  {% set ns_batch.executed = ns_batch.executed + (b['case_executed'] or 0) %}
-  {% set ns_batch.total = ns_batch.total + (b['case_total'] or 0) %}
-  {% if (b['case_fail'] or 0) > 0 or (b['case_block'] or 0) > 0 or b['status'] != '测试完成' %}{% set ns_batch.bad = ns_batch.bad + 1 %}{% endif %}
-{% endfor %}
 <div class="vp-card" id="test-batches">
   <div class="vp-card-hd">
     <h3 style="margin:0">🧪 部门测试概览</h3>
-    <span class="vp-muted" style="font-size:12px">这里只看汇总与异常；用例、执行明细、批次结论统一到部门测试查看</span>
+    <span class="vp-muted" style="font-size:12px">发布前测试与发布后回归分开统计；用例、执行明细、批次结论统一到部门测试查看</span>
   </div>
-  <div class="vp-comp-stats">
-    <div><b>{{ test_batches|length }}</b><span>测试批次</span></div>
-    <div><b>{{ ns_batch.passed }}</b><span>通过用例</span></div>
-    <div><b class="{{ 'vp-missing' if ns_batch.failed else '' }}">{{ ns_batch.failed }}</b><span>失败用例</span></div>
-    <div><b class="{{ 'vp-missing' if ns_batch.blocked else '' }}">{{ ns_batch.blocked }}</b><span>阻塞用例</span></div>
-  </div>
+  <table class="vp-test-split">
+    <thead><tr><th>阶段</th><th>批次</th><th>用例执行</th><th>通过 / 失败 / 阻塞</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><b>发布前测试</b></td>
+        <td>{{ test_split.pre.done }}/{{ test_split.pre.batches }}</td>
+        <td><b>{{ test_split.pre.case_executed }}/{{ test_split.pre.case_total }}</b></td>
+        <td>{{ test_split.pre.case_pass }} / <span class="{{ 'vp-missing' if test_split.pre.case_fail else '' }}">{{ test_split.pre.case_fail }}</span> / {{ test_split.pre.case_block }}</td>
+        <td class="vp-muted">{% if test_split.pre.batches %}转测批次与主测试轮{% else %}尚未发起转测{% endif %}</td>
+      </tr>
+      <tr>
+        <td><b>发布后回归</b></td>
+        <td>{{ test_split.post.done }}/{{ test_split.post.batches }}</td>
+        <td><b>{{ test_split.post.case_executed }}/{{ test_split.post.case_total }}</b></td>
+        <td>{{ test_split.post.case_pass }} / <span class="{{ 'vp-missing' if test_split.post.case_fail else '' }}">{{ test_split.post.case_fail }}</span> / {{ test_split.post.case_block }}</td>
+        <td class="vp-muted">{% if test_split.post.batches %}{{ '已单独完成' if test_split.post.done == test_split.post.batches else '回归进行中，不改发布状态' }}{% else %}尚未发起回归{% endif %}</td>
+      </tr>
+    </tbody>
+  </table>
   <div class="vp-test-summary">
     <div>
-      <b>发布前 {{ ns_batch.pre }} 轮 · 发布后回归 {{ ns_batch.post }} 轮</b>
-      <div class="vp-muted">{% if test_batches %}{% set latest = test_batches[0] %}用例执行 {{ ns_batch.executed }}/{{ ns_batch.total }} · 最近批次 {{ latest['batch_no'] }} · {{ latest['status'] }}{% if latest['conclusion'] %} · {{ latest['conclusion'] }}{% endif %}{% else %}还没有测试批次。版本到测试中后，去部门测试选版本建批次。{% endif %}</div>
+      <b>{% if test_batches %}最近批次 {{ test_batches[0]['batch_no'] }} · {{ test_batches[0]['status'] }}{% else %}还没有测试批次{% endif %}</b>
+      <div class="vp-muted">{% if test_batches %}本次查看的是最近创建的批次；发布前与回归分阶段计数，不把两轮合成一个通过率。{% else %}版本到测试中后，去部门测试选版本建批次。{% endif %}</div>
     </div>
     <div class="vp-test-summary-actions">
       {% if chain and chain.test_state.latest and chain.test_state.latest.campaign_id %}
-      <a class="vp-btn" href="{{ url_for('dept_testing.task_detail', cid=chain.test_state.latest.campaign_id, tab='exec') }}">查看用例执行 →</a>
+      <a class="vp-btn" href="{{ url_for('dept_testing.task_detail', cid=chain.test_state.latest.campaign_id, tab='exec', rid=chain.test_state.latest.round_id) }}" title="打开最近批次对应的迭代；其他迭代可在任务页切换">查看当前迭代执行（{{ chain.test_state.latest.version_no or '最近轮次' }}）→</a>
       {% endif %}
       <a class="vp-btn" href="{{ url_for('dept_testing.tasks') }}">打开部门测试 →</a>
     </div>
   </div>
-  {% if ns_batch.bad %}
-  <div class="vp-test-bad">
-    <b>待完成或异常批次 · {{ ns_batch.bad }} 个</b>
+  {% set bad_batches = test_batches|selectattr('case_fail', 'greaterthan', 0)|list + test_batches|selectattr('case_block', 'greaterthan', 0)|list %}
+  {% set unfinished_batches = test_batches|rejectattr('status', 'equalto', '测试完成')|list %}
+  {% if bad_batches or unfinished_batches %}
+  <div class="{{ 'vp-test-bad' if unfinished_batches else 'vp-test-risk' }}">
+    <b>{{ '含未完成批次' if unfinished_batches else '含遗留风险批次' }}</b>
     <div>
     {% for b in test_batches if (b['case_fail'] or 0) > 0 or (b['case_block'] or 0) > 0 or b['status'] != '测试完成' %}
       <a href="{{ url_for('dept_testing.batch_detail', bid=b['id']) }}">{{ b['batch_no'] }} · {{ b['status'] }}{% if b['case_fail'] %} · 失败 {{ b['case_fail'] }}{% endif %}{% if b['case_block'] %} · 阻塞 {{ b['case_block'] }}{% endif %} →</a>
     {% endfor %}
     </div>
+    <div class="vp-muted" style="margin-top:4px;color:inherit;opacity:.85">失败/阻塞是遗留风险，不等于批次异常；条件通过批次仍可作为发布依据，风险写在发布说明和回归结论里。</div>
   </div>
   {% elif test_batches %}
   <p class="vp-ok" style="margin:10px 0 0">✓ 当前批次无失败、无阻塞，均已测试完成。</p>
@@ -505,7 +535,7 @@ document.addEventListener('DOMContentLoaded',function(){
       <thead><tr><th style="width:120px">工单</th><th>需求标题 + 摘要</th><th style="width:150px">产品 / 来源</th><th style="width:190px">实现方案 / 测试用例</th><th style="width:58px">优先级</th><th style="width:130px">状态 / 资料</th><th style="width:90px">负责人</th><th style="width:116px">期望 / 承诺</th>{% if v['status'] == '规划中' and can_manage %}<th style="width:62px"></th>{% endif %}</tr></thead>
       <tbody>
       {% for d in demands %}
-        <tr>
+        <tr id="demand-{{ d['id'] }}">
           <td><a class="vp-code" href="{{ url_for('demand_order.detail', order_id=d['id'], return_to=request.full_path) }}" data-vp-return="1">{{ d['no'] or ('#' ~ d['id']) }}</a>{% if d.plan_state %}<div class="vp-muted" style="margin-top:3px">{{ d.plan_state }}</div>{% endif %}</td>
           <td><b>{{ d['title'] }}</b>{% if d['level'] %} <span class="vp-tag">{{ d['level'] }}</span>{% endif %}{% if d['description'] %}<div class="vp-pool-summary" title="{{ d['description'] }}">{{ d['description'] }}</div>{% endif %}</td>
           <td>{{ d['product_code'] or '-' }}<div class="vp-muted">{{ d['customer_name'] or d['source_ref'] or d['source'] or '-' }}</div></td>

@@ -146,17 +146,6 @@
     <div class="qt-card qt-kpi {{ progress_tone }}"><div class="lab">执行率</div><div class="val">{{ stats.progress }}<small>%</small></div><div class="hint">当前迭代 · 已执行 / 用例范围</div></div>
     <div class="qt-card qt-kpi {{ rate_tone }}"><div class="lab">通过率</div><div class="val">{{ stats.rate }}<small>%</small></div><div class="hint">当前迭代 · 阻塞 {{ stats.blocked }}</div></div>
   </div>
-  {% if round %}
-  <div class="qt-current-strip">
-    <span>任务累计 <b>{{ task_stats.iterations_total }}</b> 个迭代</span>
-    <span>需求 <b>{{ task_stats.requirement_count }}</b></span>
-    <span>用例 <b>{{ task_stats.case_total }}</b></span>
-    <span>已执行 <b>{{ task_stats.executed_case_count }}</b> / 执行率 <b>{{ task_stats.exec_rate }}%</b></span>
-    <span>通过率 <b>{{ task_stats.pass_rate }}%</b></span>
-    <a href="#iter-panel">切换迭代 ↓</a>
-  </div>
-  {% endif %}
-
   <div class="qt-card qt-iter-panel" id="iter-panel">
     <div class="qt-iter-head">
       <div>
@@ -284,6 +273,12 @@
   {% endif %}
 
   {% if tab == 'transfer' %}
+  {% if round %}
+  <div class="qt-small qt-muted" style="margin:0 0 10px;line-height:1.7">
+    任务累计 · {{ task_stats.iterations_total }} 个迭代 · 需求 {{ task_stats.requirement_count }} · 用例 {{ task_stats.case_total }} · 已执行 {{ task_stats.executed_case_count }}（{{ task_stats.exec_rate }}%）· 通过率 {{ task_stats.pass_rate }}%
+    <a href="#iter-panel" style="margin-left:6px">切换迭代 ↓</a>
+  </div>
+  {% endif %}
   <div class="qt-card" style="margin-bottom:14px">
     <div class="qt-card-hd">
       <h3>被测文件 / 转测包</h3>
@@ -648,7 +643,9 @@
 
   {% elif tab == 'exec' %}
   <div class="qt-card">
-    <div class="qt-card-hd"><h3>用例执行</h3><span class="qt-sub">{{ round.name if round else '无轮次' }} · {{ round.status if round else '' }} · <a href="?tab=defects{% if round %}&rid={{ round.id }}{% endif %}">本任务缺陷 {{ defect_total }} →</a>
+    <div class="qt-card-hd"><h3>用例执行
+      {% if round and (round.pure_regression or '-REG' in (round.version_no or '')) %}<span class="qt-tag t-blue" style="vertical-align:2px;margin-left:6px">发布后回归 · 不改发布状态</span>{% endif %}
+    </h3><span class="qt-sub">{{ round.name if round else '无轮次' }} · {{ round.status if round else '' }} · <a href="?tab=defects{% if round %}&rid={{ round.id }}{% endif %}">本任务缺陷 {{ defect_total }} →</a>
       {% if can_exec and round and (round.status or '') not in ('已完成','已归档','完成') %}
       <button class="qt-btn qt-btn-primary" type="button" id="save-all-exec" style="margin-left:12px">保存本轮全部结果</button>
       {% endif %}

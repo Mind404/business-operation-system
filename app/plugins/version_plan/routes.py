@@ -15,6 +15,8 @@ import json
 import os
 import re
 import sqlite3
+import threading
+import time
 from datetime import date, datetime
 
 from flask import (Response, abort, flash, jsonify, redirect, render_template, request, send_file, session, url_for)
@@ -31,6 +33,36 @@ from demand_status import (CLOSE_SOURCE_LABELS, CLOSE_SOURCE_RELEASE_AUTO, CLOSE
 from version_chain import reconcile_version_status, version_snapshot, wbs_summary
 
 blueprint = make_blueprint('version_plan', __name__)
+
+# 版本详情是读多写少的长页面：需求分组、测试汇总、WBS 汇总每次刷新都会跨插件查库。
+# 这里只缓存 45 秒的聚合结果，任何 POST 主动失效，避免写操作后仍展示旧数据。
+_DETAIL_READ_CACHE = {}
+_DETAIL_READ_LOCK = threading.RLock()
+
+
+def _detail_cached(key, builder, ttl=45.0):
+    now = time.monotonic()
+    with _DETAIL_READ_LOCK:
+        hit = _DETAIL_READ_CACHE.get(key)
+        if hit and hit[0] > now:
+            return hit[1]
+        value = builder()
+        _DETAIL_READ_CACHE[key] = (now + ttl, value)
+        return value
+
+
+def clear_version_detail_cache():
+    with _DETAIL_READ_LOCK:
+        _DETAIL_READ_CACHE.clear()
+
+
+@blueprint.before_app_request
+def _invalidate_version_detail_on_write():
+    # 版本详情的数据来自需求工单、WBS、部门测试等多个插件；任一写请求都可能改变
+    # 需求状态、批次或 WBS 汇总，统一清空比逐入口埋点更不容易漏。
+    if request.method == 'POST':
+        clear_version_detail_cache()
+
 
 PID = 'version_plan'
 
@@ -1529,6 +1561,49 @@ def version_expand_wbs(no):
                             expand_wbs=1, wbs_project_id=pid))
 
 
+def _version_demands_detail(no, product, version_status):
+    """版本详情的需求行：方案/用例摘要只在读页面时补齐，并按 45 秒缓存。"""
+    demands = _orders_of_version(no, product)
+    try:
+        import test_design
+        for d in demands:
+            summary = test_design.summary_for(d)
+            d['dev_plan'] = summary.get('dev_plan') or ''
+            d['test_case_count'] = summary.get('case_count') or 0
+            d['test_case_locked'] = summary.get('locked')
+    except Exception:
+        for d in demands:
+            d.setdefault('dev_plan', '')
+            d.setdefault('test_case_count', 0)
+            d.setdefault('test_case_locked', False)
+    for d in demands:
+        d['missing'] = _demand_gate(d)
+        d['hard_missing'] = blocking_plan_fields(d)
+        d['plan_state'] = plan_bucket_info(d, version_status=version_status,
+                                           missing=d['missing']).get('bucket') or '已排期'
+    return demands
+
+
+def _test_batch_split(batches):
+    """把批次拆成「发布前测试」和「发布后回归」两行，避免合计掩盖回归未执行。"""
+    out = {}
+    for phase in ('pre', 'post'):
+        out[phase] = {'batches': 0, 'done': 0, 'case_total': 0, 'case_executed': 0,
+                      'case_pass': 0, 'case_fail': 0, 'case_block': 0}
+    for b in batches:
+        phase = 'post' if '-REG' in (b.get('version_no') or '') else 'pre'
+        row = out[phase]
+        row['batches'] += 1
+        if (b.get('status') or '') in ('测试完成', '已完成'):
+            row['done'] += 1
+        row['case_total'] += int(b.get('case_total') or 0)
+        row['case_executed'] += int(b.get('case_executed') or 0)
+        row['case_pass'] += int(b.get('case_pass') or 0)
+        row['case_fail'] += int(b.get('case_fail') or 0)
+        row['case_block'] += int(b.get('case_block') or 0)
+    return out
+
+
 @blueprint.route('/version_plan/versions/<no>', methods=['GET', 'POST'])
 def version_detail(no):
     _ensure()
@@ -1566,24 +1641,8 @@ def version_detail(no):
             _log('version', no, '更新版本风险补充', '产品 %s' % (v['product_code'] or '未填'))
             flash('已保存', 'success')
         return redirect(url_for('version_plan.version_detail', no=no, product=product))
-    demands = _orders_of_version(no, product)
-    try:
-        import test_design
-        for d in demands:
-            summary = test_design.summary_for(d)
-            d['dev_plan'] = summary.get('dev_plan') or ''
-            d['test_case_count'] = summary.get('case_count') or 0
-            d['test_case_locked'] = summary.get('locked')
-    except Exception:
-        for d in demands:
-            d.setdefault('dev_plan', '')
-            d.setdefault('test_case_count', 0)
-            d.setdefault('test_case_locked', False)
-    for d in demands:
-        d['missing'] = _demand_gate(d)
-        d['hard_missing'] = blocking_plan_fields(d)
-        d['plan_state'] = plan_bucket_info(d, version_status=v['status'],
-                                           missing=d['missing']).get('bucket') or '已排期'
+    demands = _detail_cached(('demands', no, product, v['status']),
+                             lambda: _version_demands_detail(no, product, v['status']))
     # 已发布不等于需求已完成：有条件发布时，未验收需求仍要留在“当前进行”，
     # 否则会被折叠进“已完成”，和发布说明里的开放需求矛盾。
     done_demands = [d for d in demands if d['status'] in ORDER_DONE]
@@ -1591,7 +1650,12 @@ def version_detail(no):
     release = _release_of(no, product)
     unplanned = _version_candidates(product)
     risk_count = sum(1 for d in unplanned if d.get('risk'))
-    test_batches = _test_batches(no, product)
+    test_batches = _detail_cached(('test_batches', no, product),
+                                  lambda: _test_batches(no, product))
+    test_split = _test_batch_split(test_batches)
+    # 顶部提示按当前真实验收状态算；发布前只提示将按有条件发布，发布后提示验收后自动关闭。
+    unaccepted_demands = [d for d in demands
+                          if (d.get('status') or '') != '已关闭' and not _demand_accept_state(d)[0]]
     release_blockers = _release_blockers(v)[0] if v['status'] in ('测试中', '待发布评审') else []
     release_package = _release_test_package(no, product) if v['status'] in ('测试中', '待发布评审') else {}
     release_demands, release_defects = ([], [])
@@ -1608,7 +1672,8 @@ def version_detail(no):
     release_open_demands = [d for d in release_demands if not d.get('accept_ok')]
     release_open_defects = [d for d in release_defects if (d.get('status') or '') != '已关闭']
     leftover_demands, leftover_defects = _release_leftover(v, release) if release else ([], [])
-    chain = version_snapshot(no, product)
+    chain = _detail_cached(('chain', no, product),
+                           lambda: version_snapshot(no, product))
     wbs_projects = []
     try:
         from plugins.wbs.routes import wbs_version_project_options
@@ -1624,6 +1689,7 @@ def version_detail(no):
                            STATUS_TAG=STATUS_TAG, VERSION_FLOW=VERSION_FLOW, VERSION_TYPE=VERSION_TYPE,
                            ORDER_DONE=ORDER_DONE, risk_count=risk_count,
                            is_admin=_is_admin(), is_platform_admin=_is_platform_admin(), test_batches=test_batches,
+                           test_split=test_split, unaccepted_demands=unaccepted_demands,
                            release_blockers=release_blockers, release_package=release_package,
                            review_users=_review_users(),
                            release_demands=release_demands, release_defects=release_defects,
