@@ -53,12 +53,12 @@
         {% else %}<span class="do-btn ghost" style="cursor:default" title="{{ review_blocked_reason or '等待当前需求确认人评审' }}">待 {{ reviewer_label }} 评审</span>{% endif %}
       {% endif %}
       {% if can_report_defect %}
-      <a class="do-btn defect" href="{{ url_for('dept_testing.defect_new', ref=row['id'], origin='demand') }}" title="发现这条需求相关的问题？直接登记到部门测试缺陷库">报缺陷</a>
+      <a class="do-btn defect" href="{{ url_for('dept_testing.defect_new', ref=row['id'], origin='demand') }}" title="发现这条需求相关的问题？直接登记到部门测试缺陷库">＋ 缺陷登记</a>
       {% else %}
       <details class="do-more">
         <summary class="do-btn ghost" title="更多低频操作">更多操作 ▾</summary>
         <div class="do-more-panel">
-          <a href="{{ url_for('dept_testing.defect_new', ref=row['id'], origin='demand') }}">报缺陷</a>
+          <a href="{{ url_for('dept_testing.defect_new', ref=row['id'], origin='demand') }}">缺陷登记</a>
           <p>只登记到部门测试缺陷库，不新建需求。测试、研发日常可直接使用。</p>
         </div>
       </details>
@@ -397,8 +397,7 @@
         <b>当前流程</b>
         <span>需求登记 → 需求确认人评审并指定方案制定人 → 方案制定人锁定方案并指定测试方案确认人 → 测试方案确认人编写/锁定测试用例 → 进入版本规划</span>
       </div>
-      <form id="schemeForm" method="post" action="{{ url_for('demand_order.scheme', order_id=row['id']) }}"
-            data-draft-form="demand_order:scheme:{{ row['id'] }}" data-draft-auto="0"></form>
+      <form id="schemeForm" method="post" action="{{ url_for('demand_order.scheme', order_id=row['id']) }}"></form>
 
       <div class="do-sec">
         <div class="do-sec-head"><span class="do-sec-no">1</span><div><b>方案定义</b><span>怎么做、什么时候做完；等级和实现方案是后续排版本的前提</span></div></div>
@@ -430,18 +429,35 @@
         </div>
       </div>
       <div class="do-sec">
-        <div class="do-sec-head"><span class="do-sec-no">3</span><div><b>测试方案交接</b><span>{% if scheme_locked %}方案已固定，交接人只读；换人走转派{% else %}方案固定时一次性指定，未固定前不占用下一步{% endif %}</span></div></div>
+        <div class="do-sec-head"><span class="do-sec-no">3</span><div><b>测试方案交接</b><span>{% if scheme_locked %}方案已固定，交接人只读；换人走转派{% elif can_scheme_edit %}固定方案时在此指定，未固定前不占用下一步{% else %}方案固定时一次性指定，未固定前不占用下一步{% endif %}</span></div></div>
         <div class="do-grid">
           <div class="do-field"><label class="do-label">测试方案确认人</label>
-            {% if current_test_owner %}
+            {% if can_scheme_edit and not scheme_locked %}
+            <select class="do-select" name="test_plan_owner" form="schemeForm" data-searchable data-draft-ignore="1">
+              <option value="">请选择测试方案确认人</option>
+              {% for u in assignable_users %}<option value="{{ u['username'] }}" {{ 'selected' if current_test_owner and current_test_owner == u['username'] }}>{{ u['display_name'] or u['username'] }}</option>{% endfor %}
+            </select>
+            {% elif current_test_owner %}
             <div class="do-readonly">{{ current_test_owner|disp }}</div>
             {% else %}
             <div class="do-readonly" style="color:#52637a">方案固定时选择</div>
             {% endif %}
-            <div class="do-muted" style="font-size:12.5px;margin-top:4px">只在点「固定方案」时指定；不能与方案制定人、需求提出人、登记人相同。</div>
+            <div class="do-muted" style="font-size:12.5px;margin-top:4px">点「固定方案并交接」时才生效；不能与方案制定人、需求提出人、登记人相同。</div>
           </div>
-          <div class="do-field"><label class="do-label">测试方案参与人</label><div class="do-readonly">{{ current_test_participants or '—' }}</div></div>
-          <div class="do-field"><label class="do-label">测试方案输出时间</label><div class="do-readonly">{{ current_test_output_date or '—' }}</div></div>
+          <div class="do-field"><label class="do-label">测试方案参与人</label>
+            {% if can_scheme_edit and not scheme_locked %}
+            <input class="do-input" name="test_plan_participants" form="schemeForm" value="{{ current_test_participants }}" placeholder="多人用逗号分隔" data-draft-ignore="1">
+            {% else %}
+            <div class="do-readonly">{{ current_test_participants or '—' }}</div>
+            {% endif %}
+          </div>
+          <div class="do-field"><label class="do-label">测试方案输出时间</label>
+            {% if can_scheme_edit and not scheme_locked %}
+            <input class="do-input" type="date" name="test_plan_output_date" form="schemeForm" value="{{ current_test_output_date }}" data-draft-ignore="1">
+            {% else %}
+            <div class="do-readonly">{{ current_test_output_date or '—' }}</div>
+            {% endif %}
+          </div>
         </div>
         {% if scheme_locked %}
         <p class="do-muted" style="margin:8px 0 0">方案固定后不能再从本页更换测试方案确认人；如需换人，请在「待测试方案」阶段使用下方「测试方案负责人转派」并写明原因。</p>
@@ -450,15 +466,13 @@
 
         {% if can_scheme_edit %}
         <div class="do-actions">
-          <button class="do-btn" type="button" form="schemeForm" data-draft-save title="只保存在本机浏览器，不占用方案锁定；附件需重新选择">保存草稿</button>
-          <button class="do-btn" type="submit" form="schemeForm">保存方案</button>
+          <button class="do-btn" type="submit" form="schemeForm" name="lock" value="">保存方案（不固定）</button>
           {% if row['status'] == '待方案' and not scheme_locked %}
-          <button class="do-btn primary" type="button"
-                  onclick="document.getElementById('lockSchemeDialog').showModal()">固定方案并指派测试方案确认人</button>
+          <button class="do-btn primary" type="submit" form="schemeForm" name="lock" value="1">固定方案并交接</button>
           {% elif scheme_unlock.grant %}
-          <button class="do-btn primary" type="button"
-                  onclick="document.getElementById('lockSchemeDialog').showModal()">重新固定方案（收回修改窗口）</button>
+          <button class="do-btn primary" type="submit" form="schemeForm" name="lock" value="1">重新固定方案（收回修改窗口）</button>
           {% endif %}
+          <span class="do-muted" style="font-size:12.5px;align-self:center">「保存方案」只保存内容，不改变阶段；点「固定方案并交接」才锁定并交给测试方案确认人。</span>
         </div>
         {% elif scheme_locked and row['status'] != '已关闭' and (scheme_role_ok or is_admin) %}
         <div class="do-actions" style="align-items:flex-start">
@@ -487,34 +501,6 @@
         </div>
         {% endif %}
       </form>
-      {% if can_scheme_edit and (row['status'] == '待方案' or scheme_unlock.grant) %}
-      <dialog id="lockSchemeDialog" style="position:fixed;inset:0;margin:auto;max-height:calc(100vh - 32px);overflow:auto;border:0;border-radius:12px;padding:0;max-width:660px;width:calc(100% - 32px);box-shadow:0 20px 60px rgba(15,23,42,.28)">
-        <div style="padding:20px 22px">
-          <h2 style="margin:0 0 6px;font-size:17px">{% if scheme_locked %}重新固定方案{% else %}固定方案并指派测试方案确认人{% endif %}</h2>
-          <p class="do-muted" style="margin:0 0 14px">这是测试方案交接的唯一入口。{% if scheme_locked %}重新固定后修改窗口立即收回，测试方案要按新方案重新编写并锁定；为保持责任连续，确认人仍为当前人员，需换人请在固定后走转派。{% else %}固定后方案与验收标准生效，测试方案确认人从此刻起只读；未固定前不会提前占用下一步人员。{% endif %}</p>
-          <div class="do-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">
-            <div class="do-field do-span2"><label class="do-label">测试方案确认人 <em class="do-req">*</em></label>
-              {% if scheme_locked and current_test_owner %}
-              <div class="do-readonly">{{ current_test_owner|disp }}</div>
-              <input type="hidden" name="test_plan_owner" form="schemeForm" value="{{ current_test_owner }}" data-draft-ignore="1">
-              {% else %}
-              <select class="do-select" name="test_plan_owner" form="schemeForm" data-searchable required data-draft-ignore="1">
-                <option value="">请选择测试方案确认人</option>
-                {% for u in assignable_users %}<option value="{{ u['username'] }}" {{ 'selected' if current_test_owner and current_test_owner == u['username'] }}>{{ u['display_name'] or u['username'] }}</option>{% endfor %}
-              </select>
-              {% endif %}
-              <div class="do-muted" style="font-size:12.5px;margin-top:4px">不能与方案制定人、需求提出人、登记人相同，避免自审。</div>
-            </div>
-            <div class="do-field"><label class="do-label">测试方案参与人</label><input class="do-input" name="test_plan_participants" form="schemeForm" value="{{ current_test_participants }}" placeholder="多人用逗号分隔" data-draft-ignore="1"></div>
-            <div class="do-field"><label class="do-label">测试方案输出时间</label><input class="do-input" type="date" name="test_plan_output_date" form="schemeForm" value="{{ current_test_output_date }}" data-draft-ignore="1"></div>
-          </div>
-          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:18px">
-            <button class="do-btn" type="button" onclick="this.closest('dialog').close()">取消</button>
-            <button class="do-btn primary" type="submit" form="schemeForm" name="lock" value="1">{% if scheme_locked %}确认重新固定{% else %}确认固定并交接{% endif %}</button>
-          </div>
-        </div>
-      </dialog>
-      {% endif %}
       {% if scheme %}<p class="do-muted" style="margin-top:12px">当前方案：{{ (scheme['level'] or row['level'])|default('未定', true) }}{% if scheme['locked_at'] %} · 由 {{ scheme['locked_by']|disp }} 于 {{ scheme['locked_at'] }} 锁定{% else %} · 未锁定{% endif %}</p>{% endif %}
     </div>
 
@@ -636,7 +622,7 @@
       {% if test_cases %}
       <div style="overflow-x:auto">
         <table class="do-case-table">
-          <thead><tr><th style="width:110px">编号</th><th>用例标题</th><th style="width:54px">优先级</th><th style="width:64px">类型</th><th style="width:76px">环境</th><th style="width:92px">步骤 / 预期</th><th style="width:72px">状态</th>{% if test_design_form_editable %}<th style="width:104px">操作</th>{% endif %}</tr></thead>
+          <thead><tr><th style="width:110px">编号</th><th>用例标题</th><th style="width:54px">优先级</th><th style="width:64px">类型</th><th style="width:76px">环境</th><th style="width:92px">步骤 / 预期</th>{% if test_design_form_editable %}<th style="width:104px">操作</th>{% endif %}</tr></thead>
           <tbody>
           {% for c in test_cases %}
             <tr>
@@ -648,7 +634,6 @@
               <td><details><summary>查看</summary><div class="do-pre">{{ c['steps'] }}{% if c['expected'] %}
 
 预期：{{ c['expected'] }}{% endif %}</div></details></td>
-              <td>{% if c.get('is_linked') %}<span class="do-case-status locked">引用</span>{% else %}<span class="do-case-status {{ 'locked' if c['design_status']=='locked' }}">{{ '已锁定' if c['design_status']=='locked' else '草稿' }}</span>{% endif %}</td>
               {% if test_design_form_editable %}
               <td><div class="do-case-actions">
                 {% if c.get('is_linked') %}
@@ -733,7 +718,7 @@
       {% endif %}
       <h2>{{ '编辑测试用例' if edit_case else '新增测试用例' }} <span class="do-muted" style="font-weight:400">用例编号保存后自动生成</span></h2>
       <form method="post" action="{{ url_for('demand_order.test_case_save', order_id=row['id']) }}" class="do-case-form"
-            id="caseForm" data-draft-form="demand_order:test-case:{{ row['id'] }}:{{ edit_case['id'] if edit_case else 'new' }}" data-draft-auto="0">
+            id="caseForm">
         <input type="hidden" name="case_id" value="{{ edit_case['id'] if edit_case else '' }}">
         <div class="do-grid">
           <div class="do-field do-span3"><label class="do-label">用例标题 *</label><input class="do-input" name="title" value="{{ edit_case['title'] if edit_case else '' }}" placeholder="例如：远程控制响应超时后自动重连" required></div>
@@ -745,7 +730,6 @@
           <div class="do-field"><label class="do-label">预期结果 <span class="do-muted">（锁定前补齐）</span></label><textarea class="do-textarea" name="expected" style="min-height:120px" placeholder="可观察、可判定的结果">{{ edit_case['expected'] if edit_case else '' }}</textarea></div>
         </div>
         <div class="do-actions">
-          <button class="do-btn" type="button" data-draft-save title="只保存在本机浏览器，不占用测试方案锁定；附件需重新选择">保存草稿</button>
           <button class="do-btn primary" type="submit">{{ '保存修改' if edit_case else '保存用例' }}</button>
           {% if edit_case %}<a class="do-btn" href="?tab=test_design">取消编辑</a>{% endif %}
         </div>

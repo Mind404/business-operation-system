@@ -16,7 +16,7 @@
     <div>
       <div style="font-size:12.5px;letter-spacing:.08em;color:#52637a;font-weight:600;margin-bottom:4px">DEMAND PORTFOLIO · 需求总览</div>
       <h1>需求总览</h1>
-      <p>默认先看全平台卡点；「我的待办」「我的需求」已合并到本页，可随时切换，不因个人数据为空而占住首屏。<span class="do-muted" style="display:inline-block;margin-left:4px">「报缺陷」只登记到部门测试缺陷库，不新建需求。</span></p>
+      <p>默认先看全平台卡点；「我的待办」「我的需求」已合并到本页，可随时切换，不因个人数据为空而占住首屏。<span class="do-muted" style="display:inline-block;margin-left:4px">「缺陷登记」只登记到部门测试缺陷库，不新建需求。</span></p>
     </div>
     <div class="dq-head-actions" style="flex-wrap:wrap;justify-content:flex-end">
       <div class="dq-view-switch">
@@ -24,8 +24,7 @@
         <a href="{{ url_for('demand_order.index', view='stage') }}">业务阶段</a>
         <a href="{{ url_for('demand_order.index', view='plan') }}">规划视角</a>
       </div>
-      <a class="do-btn ghost" href="{{ url_for('demand_order.index', queue='all') }}">查看全部工单</a>
-      <a class="do-btn defect" href="{{ url_for('dept_testing.defect_new', origin='demand') }}" title="发现线上、现场或巡检问题？直接登记到部门测试缺陷库">报缺陷</a>
+      <a class="do-btn defect" href="{{ url_for('dept_testing.defect_new', origin='demand') }}" title="发现线上、现场或巡检问题？直接登记到部门测试缺陷库">＋ 缺陷登记</a>
       <a class="do-btn primary" href="{{ url_for('demand_order.new') }}">＋ 登记需求</a>
     </div>
   </div>
@@ -64,7 +63,6 @@
         <div class="ov2-head-desc">只显示与当前视图相关的工单；点页签或上方状态卡切换，列表与卡片保持同一口径。</div>
       </div>
       <div class="ov2-head-actions">
-        <a class="ov2-link" href="{{ url_for('demand_order.index', queue='all') }}">查看全部工单 →</a>
       </div>
     </div>
 

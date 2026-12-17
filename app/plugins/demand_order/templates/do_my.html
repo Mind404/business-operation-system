@@ -14,7 +14,7 @@
     <div>
       <div style="font-size:12px;letter-spacing:.08em;color:#52637a;font-weight:600;margin-bottom:4px">DEMAND VIEW · 我的需求</div>
       <h1>我的需求</h1>
-      <p>只显示与你有关、需要你动手的需求。待办与「我的工作台」同一套口径，不再单独计算。<span class="do-muted" style="display:inline-block;margin-left:4px">「报缺陷」只登记到部门测试缺陷库，不新建需求。</span></p>
+      <p>只显示与你有关、需要你动手的需求。待办与「我的工作台」同一套口径，不再单独计算。<span class="do-muted" style="display:inline-block;margin-left:4px">「缺陷登记」只登记到部门测试缺陷库，不新建需求。</span></p>
     </div>
     <div class="dq-head-actions">
       <div class="dq-view-switch" style="display:inline-flex;padding:3px;border:1px solid #e2e8f0;background:#f1f5f9;border-radius:9px;align-items:center">
@@ -23,7 +23,7 @@
         <a href="{{ url_for('demand_order.index', view='stage') }}" style="padding:5px 12px;border-radius:7px;color:#52637a;text-decoration:none;font-size:13px">业务阶段</a>
         <a href="{{ url_for('demand_order.index', view='plan') }}" style="padding:5px 12px;border-radius:7px;color:#52637a;text-decoration:none;font-size:13px">规划视角</a>
       </div>
-      <a class="do-btn defect" href="{{ url_for('dept_testing.defect_new', origin='demand') }}" title="发现线上、现场或巡检问题？直接登记到部门测试缺陷库">报缺陷</a>
+      <a class="do-btn defect" href="{{ url_for('dept_testing.defect_new', origin='demand') }}" title="发现线上、现场或巡检问题？直接登记到部门测试缺陷库">＋ 缺陷登记</a>
       <a class="do-btn primary" href="{{ url_for('demand_order.new') }}">＋ 登记需求</a>
     </div>
   </div>
