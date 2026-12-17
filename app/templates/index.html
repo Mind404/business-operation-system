@@ -4,6 +4,19 @@
 
 {% block content %}
 <div class="dashboard-v2">
+    {% if storage_warnings %}
+    <div class="dash-panel" style="border-left:4px solid #dc2626;background:#fef2f2;padding:14px 18px;margin-bottom:14px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <b style="color:#991b1b;font-size:15px;">存储空间提醒</b>
+            <a href="{{ url_for('admin_backup') }}" style="font-size:13px;color:#991b1b;">打开备份管理 →</a>
+        </div>
+        {% for w in storage_warnings %}
+        <div style="margin-top:8px;color:#7f1d1d;font-size:13.5px;line-height:1.65;">
+            <b>{{ w.title }}</b><br>{{ w.detail }}
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
     <!-- v12.7.10.22：WBS 插件停用时不渲染它的入口，避免点进去被拦 -->
     {% if wbs_on %}
     <!-- 顶部：一句话欢迎 + 今日焦点（点击跳转 WBS 插件页） -->

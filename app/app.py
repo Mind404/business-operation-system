@@ -53,9 +53,17 @@ sqlite3.connect = _tracked_sqlite_connect
 app = Flask(__name__)
 
 try:
-    from config import APP_VERSION
+    from config import (APP_VERSION, BACKUP_DB_KEEP, BACKUP_FILES_KEEP,
+                        BACKUP_MANUAL_FILES_KEEP, HEAVY_BACKUP_INTERVAL_HOURS,
+                        STORAGE_C_FREE_MIN_GB, STORAGE_DATA_USED_MAX_PCT)
 except Exception:
     APP_VERSION = '13.0.0.11'
+    BACKUP_DB_KEEP = 7
+    BACKUP_FILES_KEEP = 2
+    BACKUP_MANUAL_FILES_KEEP = 7
+    HEAVY_BACKUP_INTERVAL_HOURS = 168
+    STORAGE_C_FREE_MIN_GB = 20
+    STORAGE_DATA_USED_MAX_PCT = 80
 
 import lock_service  # v17.8.28.0：锁定变更审批（需求方案/测试方案/版本范围）
 import email_service  # v17.9.13.0：工作台新待办的一次性邮件入口提醒
@@ -3645,8 +3653,70 @@ def index():
                            todo_groups=todo_groups, todo_total=todo_total, todo_overdue=todo_overdue,
                            todo_stats=todo_stats, my_wbs_overdue=my_wbs_overdue,
                            admin_approvals=admin_approvals,
+                           storage_warnings=(_storage_warnings() if is_admin else []),
                            now_day=now.day, now_month=now.month, now_week=week_map[now.weekday()],
                            now_date=now.strftime('%Y-%m-%d'), wbs_on=wbs_on)
+
+_STORAGE_ALERT_CACHE = {'ts': 0.0, 'items': []}
+
+
+def _storage_warnings():
+    """管理员工作台存储告警（v17.9.24.0）。
+
+    - C 盘剩余低于 STORAGE_C_FREE_MIN_GB 时告警；
+    - 数据盘（Windows 下为非 C 固定盘，Linux 下为程序所在盘）使用率超过
+      STORAGE_DATA_USED_MAX_PCT 时告警。
+    结果缓存 60 秒，避免每次打开工作台都枚举磁盘。
+    """
+    now = time.time()
+    if now - _STORAGE_ALERT_CACHE['ts'] < 60:
+        return _STORAGE_ALERT_CACHE['items']
+    import shutil as _sh
+    items = []
+
+    def probe(path, label, check_c=False):
+        try:
+            total, used, free = _sh.disk_usage(path)
+        except Exception:
+            return
+        if not total:
+            return
+        free_gb = free / (1024 ** 3)
+        used_pct = used * 100.0 / total
+        if check_c:
+            if free_gb < STORAGE_C_FREE_MIN_GB:
+                items.append({
+                    'level': 'danger',
+                    'title': '%s 剩余 %.1fGB，低于 %dGB 安全线' % (label, free_gb, STORAGE_C_FREE_MIN_GB),
+                    'detail': '请清理系统盘临时文件、旧备份，或把 app/backups 迁到其他盘。C 盘写满会影响登录、备份和文件上传。'
+                })
+        elif used_pct >= STORAGE_DATA_USED_MAX_PCT:
+            items.append({
+                'level': 'warning',
+                'title': '%s 已使用 %.0f%%，超过 %d%% 告警线' % (label, used_pct, STORAGE_DATA_USED_MAX_PCT),
+                'detail': '建议归档历史附件和旧备份，或扩容数据盘。剩余 %.1fGB。' % free_gb
+            })
+
+    try:
+        if os.name == 'nt':
+            probe('C:\\', 'C 盘', check_c=True)
+            app_drive = os.path.splitdrive(os.path.abspath(__file__))[0]
+            for letter in 'DEFGHIJKLMNOPQRSTUVWXYZ':
+                root = letter + ':\\'
+                if not os.path.isdir(root):
+                    continue
+                if app_drive and root.upper().startswith(app_drive.upper()):
+                    probe(root, letter + ' 盘（数据盘）')
+                else:
+                    probe(root, letter + ' 盘')
+        else:
+            probe(os.path.abspath(os.path.dirname(__file__)), '数据盘')
+    except Exception:
+        pass
+    _STORAGE_ALERT_CACHE['ts'] = now
+    _STORAGE_ALERT_CACHE['items'] = items
+    return items
+
 
 # ============================================================
 # 启动
@@ -3947,8 +4017,10 @@ def _save_db_backup(src, bdir, prefix, tag, ts, made, skipped, force=False):
     return dst
 
 
-def _heavy_backup_due(bdir, interval_hours=24):
-    """后台完整备份（插件包+附件）每天最多跑一次，避免每次双击都扫 1400+ 文件。"""
+def _heavy_backup_due(bdir, interval_hours=None):
+    """后台完整备份（插件包+附件）默认每周一次，避免每天重复打包附件。"""
+    if interval_hours is None:
+        interval_hours = HEAVY_BACKUP_INTERVAL_HOURS
     marker = os.path.join(bdir, '.heavy.done')
     try:
         return (time.time() - os.path.getmtime(marker)) >= interval_hours * 3600
@@ -3962,6 +4034,105 @@ def _mark_heavy_backup_done(bdir):
             f.write(time.strftime('%Y-%m-%d %H:%M:%S'))
     except Exception:
         pass
+
+
+_MANUAL_FILES_MARKER = '.manual.files'
+
+
+def _manual_files_ts(bdir):
+    """手动完整备份生成的附件包时间戳集合；用于和自动包分开计算保留份数。"""
+    path = os.path.join(bdir, _MANUAL_FILES_MARKER)
+    try:
+        with open(path, encoding='utf-8') as f:
+            return {line.strip() for line in f if line.strip()}
+    except OSError:
+        return set()
+
+
+def _mark_manual_files(bdir, ts):
+    try:
+        vals = _manual_files_ts(bdir)
+        vals.add(ts)
+        # 只留最近 60 个标记，避免标记文件无限增长
+        with open(os.path.join(bdir, _MANUAL_FILES_MARKER), 'w', encoding='utf-8') as f:
+            f.write('\n'.join(sorted(vals)[-60:]) + '\n')
+    except Exception:
+        pass
+
+
+def _prune_backups(bdir):
+    """按类型清理备份，返回删除数量。
+
+    数据库/插件包保留 BACKUP_DB_KEEP 份；附件全量包默认只保留
+    BACKUP_FILES_KEEP 份，手动完整备份生成的附件包单独保留
+    BACKUP_MANUAL_FILES_KEEP 份。刚生成 60 秒内的文件不动。
+    """
+    import re as _re
+    groups = {}
+    for f in os.listdir(bdir):
+        if not (f.endswith('.db') or f.endswith('.zip')):
+            continue
+        if '_备份_' not in f and '_保护_' not in f:
+            continue
+        pre = _re.split(r'_备份_|_保护_', f)[0]
+        kind = '保护' if '_保护_' in f else '备份'
+        groups.setdefault((pre, kind), []).append(f)
+    # v17.9.24.0 首次升级：旧版本不区分手动/自动附件包。为避免升级即删掉
+    # 可能是手动完整备份的历史包，首次清理把最近 7 个附件包登记为“历史手动包”，
+    # 之后再按自动 2 / 手动 7 的规则滚动。
+    marker_path = os.path.join(bdir, _MANUAL_FILES_MARKER)
+    if not os.path.exists(marker_path):
+        legacy = []
+        for f in os.listdir(bdir):
+            if f.startswith('files_备份_') and f.endswith('.zip'):
+                m = _re.search(r'_(\d{8}_\d{6})\.zip$', f)
+                if m:
+                    legacy.append((os.path.getmtime(os.path.join(bdir, f)), m.group(1)))
+        for _mt, ts in sorted(legacy, reverse=True)[:BACKUP_MANUAL_FILES_KEEP]:
+            _mark_manual_files(bdir, ts)
+    manual = _manual_files_ts(bdir)
+    removed = 0
+
+    def _drop(fl, keep):
+        nonlocal removed
+        items = []
+        for f in fl:
+            fp = os.path.join(bdir, f)
+            try:
+                items.append((os.path.getmtime(fp), f))
+            except OSError:
+                items.append((0, f))
+        items.sort(reverse=True)
+        for _mt, f in items[keep:]:
+            try:
+                if time.time() - _mt < 60:
+                    continue
+                os.remove(os.path.join(bdir, f))
+                removed += 1
+            except OSError:
+                pass
+
+    for (pre, kind), fl in groups.items():
+        if pre != 'files':
+            _drop(fl, BACKUP_DB_KEEP)
+            continue
+        manual_fl, auto_fl = [], []
+        for f in fl:
+            m = _re.search(r'_(\d{8}_\d{6})\.zip$', f)
+            (manual_fl if (m and m.group(1) in manual) else auto_fl).append(f)
+        _drop(manual_fl, BACKUP_MANUAL_FILES_KEEP)
+        _drop(auto_fl, BACKUP_FILES_KEEP)
+    # 清掉已不存在的标记，避免标记文件越积越多
+    try:
+        if manual:
+            alive = {m.group(1) for f in os.listdir(bdir)
+                     for m in [_re.search(r'_(\d{8}_\d{6})\.zip$', f)] if m}
+            keep = sorted(manual & alive)[-60:]
+            with open(os.path.join(bdir, _MANUAL_FILES_MARKER), 'w', encoding='utf-8') as mf:
+                mf.write('\n'.join(keep) + ('\n' if keep else ''))
+    except OSError:
+        pass
+    return removed
 
 
 def perform_backup(label='启动', only=None, heavy=True, complete=False):
@@ -4126,7 +4297,9 @@ def perform_backup(label='启动', only=None, heavy=True, complete=False):
     # 文件签名没变化时跳过，避免每次启动都重新打包。
     if heavy and only is None:
         try:
-            _make_files_pack(bdir, ts, tag, made, skipped, force=complete)
+            _fp = _make_files_pack(bdir, ts, tag, made, skipped, force=complete)
+            if _fp and label == '手动' and complete:
+                _mark_manual_files(bdir, ts)
         except Exception as e:
             print(f'[数据防护] 附件文件包生成失败（不影响库备份）: {e}')
     # v12.7.10.15：清掉备份目录里被顺带打开的 -wal/-shm（0 字节残留，易被误当成"空备份"）
@@ -4139,34 +4312,8 @@ def perform_backup(label='启动', only=None, heavy=True, complete=False):
                     pass
     except Exception:
         pass
-    # 每个库的「备份」与「保护」分别保留最近 7 份（v13.0.0.9：按类别分组，
-    # 保护备份不会再挤掉用户手动备份的名额；排序按真实生成时间，最近 10 分钟内的不动）
-    groups = {}
-    import re as _re
-    for f in os.listdir(bdir):
-        if not (f.endswith('.db') or f.endswith('.zip')):
-            continue
-        if '_备份_' not in f and '_保护_' not in f:
-            continue
-        pre = _re.split(r'_备份_|_保护_', f)[0]
-        kind = '保护' if '_保护_' in f else '备份'
-        groups.setdefault((pre, kind), []).append(f)
-    for (_pre, _kind), fl in groups.items():
-        items = []
-        for f in fl:
-            fp = os.path.join(bdir, f)
-            try:
-                items.append((os.path.getmtime(fp), f))
-            except Exception:
-                items.append((0, f))
-        items.sort(reverse=True)
-        for _mt, f in items[7:]:
-            try:
-                if time.time() - _mt < 60:
-                    continue   # 刚生成/正在恢复的文件不删（1 分钟窗口，保证上限及时生效）
-                os.remove(os.path.join(bdir, f))
-            except Exception:
-                pass
+    # v17.9.24.0：数据库/插件包保留 7 份；附件全量包自动只保留 2 份，手动完整备份单独 7 份。
+    _prune_backups(bdir)
     if not made:
         why = '、'.join(skipped) if skipped else '无变化'
         return True, f'数据与最近一份备份完全一致，未重复生成新备份（{why}）', []
@@ -4185,7 +4332,7 @@ def perform_backup(label='启动', only=None, heavy=True, complete=False):
         msg += '，另含 ' + '、'.join(detail)
     if skipped:
         msg += f'；内容未变化的 {len(skipped)} 项已跳过'
-    msg += '（每个库各保留最近 7 份）'
+    msg += '（数据库/插件包保留 7 份，自动附件包保留 %d 份）' % BACKUP_FILES_KEEP
     return True, msg, made
 
 
@@ -4354,7 +4501,7 @@ if __name__ == '__main__':
         threading.Thread(target=_open_browser_when_ready, daemon=True).start()
 
         # v17.8.3.0：服务真的能连上之后再做维护，避免和登录页抢磁盘/CPU。
-        # 1) 表一致性校验（只读诊断，不再挡启动）；2) 完整备份每天最多一次。
+        # 1) 表一致性校验（只读诊断，不再挡启动）；2) 完整备份默认每周最多一次。
         def _background_startup_tasks():
             _server_ready.wait(timeout=120)
             _time.sleep(2)
@@ -4377,7 +4524,7 @@ if __name__ == '__main__':
                 print('[数据防护] 当前还没有插件业务数据，跳过完整备份，避免生成空备份组', flush=True)
                 return
             if not _heavy_backup_due(bdir):
-                print('[数据防护] 今天已完成完整备份，本次跳过插件包/附件打包。', flush=True)
+                print('[数据防护] 本周已完成完整备份，本次跳过插件包/附件打包。', flush=True)
                 return
             try:
                 ok, msg, _ = perform_backup('启动', heavy=True)

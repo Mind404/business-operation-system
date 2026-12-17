@@ -552,6 +552,7 @@ def _save_bundle_files(cid, rid, bundle, files, note=''):
         path = os.path.join(folder, stored)
         fs.save(path)
         sha = _sha256_path(path)
+        _dedupe_artifact_file(path, sha)
         has_primary = D.scalar('SELECT COUNT(*) FROM %s WHERE bundle_id=? AND is_primary=1'
                                % D.t('qt_artifacts'), (bundle['id'],))
         is_primary = 0 if has_primary else 1
@@ -4013,6 +4014,45 @@ def _sha256_path(path):
     return h.hexdigest()
 
 
+def _dedupe_artifact_file(path, sha):
+    """相同 SHA256 的测试包只保留一份物理内容。
+
+    用硬链接保留每个业务路径：数据库里的 stored_name 不变，下载、删除、
+    备份恢复仍按原路径工作；同一内容只占一份磁盘。跨盘或文件系统不支持
+    硬链接时静默保留副本，不影响业务。
+    """
+    if not sha or not os.path.isfile(path):
+        return False
+    try:
+        rows = D.q('SELECT * FROM %s WHERE sha256=? ORDER BY id DESC LIMIT 50' % D.t('qt_artifacts'), (sha,))
+        for a in rows:
+            src = _artifact_path(a)
+            if not os.path.isfile(src):
+                continue
+            try:
+                if os.path.samefile(src, path) or os.path.getsize(src) != os.path.getsize(path):
+                    continue
+            except OSError:
+                continue
+            tmp = path + '.dedupe-link'
+            try:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+                os.link(src, tmp)
+                os.replace(tmp, path)
+                return True
+            except OSError:
+                try:
+                    if os.path.exists(tmp):
+                        os.remove(tmp)
+                except OSError:
+                    pass
+                return False
+    except Exception:
+        return False
+    return False
+
+
 def _bind_transfer_bundle(rid, bid):
     """转测单已存在时立即跟随新包，避免上传后还要手动回填。"""
     if D.transfer_of(rid):
@@ -4176,6 +4216,7 @@ def artifact_upload(cid):
         path = os.path.join(folder, stored)
         fs.save(path)
         sha = _sha256_path(path)
+        _dedupe_artifact_file(path, sha)
         if bundle:
             has_primary = D.scalar('SELECT COUNT(*) FROM %s WHERE bundle_id=? AND is_primary=1'
                                    % D.t('qt_artifacts'), (bundle['id'],))
@@ -4191,9 +4232,9 @@ def artifact_upload(cid):
                       (aid, bundle['id']))
             _bind_transfer_bundle(rid, bundle['id'])
         else:
-            D.run('INSERT INTO %s(campaign_id, round_id, category, title, file_name, stored_name, size, note, uploaded_by, uploaded_at) '
-                  'VALUES (?,?,?,?,?,?,?,?,?,?)' % D.t('qt_artifacts'),
-                  (cid, rid, category, fs.filename, fs.filename, stored, os.path.getsize(path), note, D.my_name(), D.now()))
+            D.run('INSERT INTO %s(campaign_id, round_id, category, title, file_name, stored_name, size, sha256, note, uploaded_by, uploaded_at) '
+                  'VALUES (?,?,?,?,?,?,?,?,?,?,?)' % D.t('qt_artifacts'),
+                  (cid, rid, category, fs.filename, fs.filename, stored, os.path.getsize(path), sha, note, D.my_name(), D.now()))
         saved += 1
 
     if bundle:
