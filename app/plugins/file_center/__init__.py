@@ -16,6 +16,7 @@ from flask import (abort, current_app, flash, jsonify, redirect, render_template
 from plugin_system import log_operation
 from plugins.base import make_blueprint
 from . import bundle as bundle_mod
+from . import integrity as integrity_mod
 from . import trace as trace_mod
 from .db import abspath, app_root, connect, ensure_schema, event, json_load, now, rel
 from .sources import health, scan_all
@@ -29,7 +30,7 @@ manifest = {
     'icon': '🗂️',
     'group': '业务插件',
     'core': False,
-    'version': '17.9.18.2',
+    'version': '17.9.22.0',
     'min_role': 'user',
     'description': '全平台业务文件索引、版本测试报告与发布资料包；按版本汇总版本说明、测试报告、版本文件与闭环证据，支持来源与关键节点追溯',
     'endpoint': 'file_center.index',
@@ -37,20 +38,21 @@ manifest = {
     'source': 'builtin',
     'bundled': True,
     'data': {'mode': 'own_db'},
-    'tables': ['fc_files', 'fc_links', 'fc_events', 'fc_bundles', 'fc_bundle_items', 'fc_traces', 'fc_scan_state'],
+    'tables': ['fc_files', 'fc_links', 'fc_events', 'fc_bundles', 'fc_bundle_items', 'fc_traces', 'fc_scan_state', 'fc_checks'],
     'menu': [
         {'name': '总览', 'endpoint': 'file_center.index', 'icon': '🏠'},
         {'name': '全部资料', 'endpoint': 'file_center.files', 'icon': '🗂️'},
         {'name': '版本与资料包', 'endpoint': 'file_center.versions', 'icon': '📦'},
         {'name': '发布资料包', 'endpoint': 'file_center.bundles', 'icon': '🧾'},
         {'name': '数据源健康', 'endpoint': 'file_center.health', 'icon': '🩺'},
+        {'name': '审计与完整性', 'endpoint': 'file_center.audit', 'icon': '🛡️'},
     ],
     'openapi': 1,
     'data_open': {
         'ai_readable': True,
         'tables': ['fc_files', 'fc_bundles', 'fc_events'],
         'description': ('fc_files 一行=一个被索引的文件（source_plugin 来源插件，source_type 来源类型，category 分类，'
-                        'title 展示名，business_no 业务单号，product_code/version_no 归属，status active/missing，'
+                        'title 展示名，business_no 业务单号，product_code/version_no 归属，status active/missing（动态报告只存下载链接，不参与物理文件核验），'
                         'source_url 原插件下载入口，context_json 业务上下文）；'
                         'fc_bundles 一行=一个版本资料包（phase review/final，status review/frozen/stale/incomplete/failed，'
                         'bundle_no 资料包编号，sha256/size 包文件，missing_json 缺失项）；'
@@ -537,6 +539,34 @@ def sync():
 def health_page():
     _ready()
     return render_template('fc_health.html', h=health())
+
+
+@blueprint.route('/audit')
+def audit():
+    if session.get('user_role') not in ('platform_admin', 'admin'):
+        flash('审计与完整性核验仅系统管理员可查看', 'error')
+        return redirect(url_for('file_center.index'))
+    _ready()
+    return render_template('fc_audit.html', a=integrity_mod.summary(), active='audit')
+
+
+@blueprint.route('/audit/run', methods=['POST'])
+def audit_run():
+    if session.get('user_role') not in ('platform_admin', 'admin'):
+        flash('只有系统管理员可以执行完整性核验', 'error')
+        return redirect(url_for('file_center.audit'))
+    limit = request.form.get('limit') or 2000
+    try:
+        limit = max(1, min(int(limit), 20000))
+    except ValueError:
+        limit = 2000
+    try:
+        stats = integrity_mod.run_integrity(limit=limit, actor=session.get('username') or 'admin')
+        flash('核验完成：文件 %(file)s、资料包 %(bundle)s、履历 %(trace)s；通过 %(ok)s，缺失 %(missing)s，不一致 %(mismatch)s。' % stats,
+              'ok' if not (stats.get('missing') or stats.get('mismatch') or stats.get('error')) else 'warn')
+    except Exception as e:
+        flash('完整性核验失败：%s' % e, 'error')
+    return redirect(url_for('file_center.audit'))
 
 
 # --------------------------------------------------------------------------

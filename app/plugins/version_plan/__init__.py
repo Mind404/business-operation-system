@@ -39,11 +39,10 @@ manifest = {
                'version_plan_releases', 'version_plan_logs', 'version_plan_pool'],
     'menu': [
         {'name': '工作台', 'endpoint': 'version_plan.index', 'icon': '🏠'},
-        {'name': '需求池', 'endpoint': 'version_plan.pool', 'icon': '📋'},
         {'name': '版本与排期', 'endpoint': 'version_plan.versions', 'icon': '🗓️'},
+        {'name': '需求池', 'endpoint': 'version_plan.pool', 'icon': '📋'},
         {'name': '产品', 'endpoint': 'version_plan.products', 'icon': '📦'},
         {'name': '客户', 'endpoint': 'version_plan.customers', 'icon': '🏢'},
-        {'name': '报表', 'endpoint': 'version_plan.report', 'icon': '📊'},
         {'name': '历史归档', 'endpoint': 'version_plan.archive', 'icon': '🗄️'},
     ],
     'openapi': 1,

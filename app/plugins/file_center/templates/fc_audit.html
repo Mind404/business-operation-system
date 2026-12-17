@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}审计与完整性 · 资料中心{% endblock %}
+{% block page_title %}资料中心 · 审计与完整性{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('file_center.static', filename='fc.css') }}">
+<div class="fc-page">
+  <div class="fc-head">
+    <div>
+      <h1>🛡️ 审计与完整性</h1>
+      <p>资料中心作为受控凭证来源时，必须能回答“这份文件还是不是当初那份”。本页按 SHA256、大小、存在性核验文件、资料包和履历快照，并保留每一次业务事件。</p>
+    </div>
+    <div class="fc-actions">
+      <form method="post" action="{{ url_for('file_center.audit_run') }}" style="display:inline-flex;gap:8px;align-items:center">
+        <input class="fc-input" name="limit" value="2000" style="width:90px;min-width:0" title="单次最多核验对象数">
+        <button class="fc-btn primary" onclick="return confirm('立即核验全部资料、资料包和履历快照？文件较多时需要一点时间。')">立即核验</button>
+      </form>
+    </div>
+  </div>
+  {% set active = 'audit' %}{% include 'fc_nav.html' %}
+
+  <div class="fc-grid">
+    <div class="fc-card"><div class="n">{{ a.counts.get('ok', 0) }}</div><div class="l">通过</div></div>
+    <div class="fc-card {{ 'bad' if a.counts.get('missing', 0) else '' }}"><div class="n">{{ a.counts.get('missing', 0) }}</div><div class="l">缺失</div></div>
+    <div class="fc-card {{ 'bad' if a.counts.get('mismatch', 0) else '' }}"><div class="n">{{ a.counts.get('mismatch', 0) }}</div><div class="l">内容不一致</div></div>
+    <div class="fc-card {{ 'warn' if a.counts.get('error', 0) else '' }}"><div class="n">{{ a.counts.get('error', 0) }}</div><div class="l">核验异常</div></div>
+  </div>
+
+  <div class="{{ 'fc-ok' if a.last and not (a.counts.get('missing') or a.counts.get('mismatch') or a.counts.get('error')) else 'fc-warn' }}" style="margin:0 0 14px">
+    <b>最近一次核验：</b>{{ a.last.scanned_at if a.last else '尚未执行' }}
+    {% if a.last %}<span class="fc-muted">（{{ {'ok':'通过','warn':'有异常','error':'失败'}.get(a.last.status, a.last.status) }}）</span>{% endif %}
+    <div class="fc-muted" style="font-size:12.5px;margin-top:4px">口径：文件比对索引 SHA256 与大小；资料包比对 ZIP SHA256 与大小；履历只校验 HTML 存在且非空（正文摘要哈希不能直接与文件字节比较）。</div>
+  </div>
+
+  <div class="fc-panel">
+    <h2>异常对象</h2>
+    <div class="fc-muted" style="font-size:12.5px;margin-bottom:8px">缺失、被替换、被改动或无法读取，最多 200 条。</div>
+    <div style="max-height:46vh;overflow:auto">
+      <table class="fc-table">
+        <thead><tr><th style="width:80px">类型</th><th style="width:190px">对象</th><th>路径</th><th style="width:90px">状态</th><th style="width:160px">核验时间</th></tr></thead>
+        <tbody>
+        {% for x in a.failures %}
+          <tr>
+            <td>{{ {'file':'文件','bundle':'资料包','trace':'履历'}.get(x.object_type, x.object_type) }}</td>
+            <td class="fc-code">{{ x.object_key }}<div class="fc-muted">#{{ x.object_id }}</div></td>
+            <td><div class="fc-code">{{ x.path }}</div><div class="fc-muted" style="font-size:12.5px">{{ x.detail }}</div></td>
+            <td><span class="fc-chip {{ 'red' if x.status in ('missing','mismatch') else 'amber' }}">{{ {'missing':'缺失','mismatch':'不一致','error':'异常'}.get(x.status, x.status) }}</span></td>
+            <td class="fc-muted" style="font-size:12.5px">{{ x.checked_at }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="5"><div class="fc-empty">没有异常。执行一次核验后，这里会列出缺失、哈希不一致和读取失败的对象。</div></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="fc-panel">
+    <h2>最近业务事件</h2>
+    <div class="fc-muted" style="font-size:12.5px;margin-bottom:8px">索引、缺失、恢复、内容变化、资料包生成/冻结、下载，最近 40 条。</div>
+    <div style="max-height:46vh;overflow:auto">
+      <table class="fc-table">
+        <thead><tr><th style="width:155px">时间</th><th style="width:130px">事件</th><th style="width:120px">操作人</th><th>对象 / 说明</th></tr></thead>
+        <tbody>
+        {% for e in a.events %}
+          <tr>
+            <td class="fc-muted">{{ e.at }}</td>
+            <td><span class="fc-chip">{{ {'indexed':'索引','missing':'缺失','recovered':'恢复','content_changed':'内容变化','bundle_created':'资料包生成','bundle_frozen':'资料包冻结','download':'下载','integrity_run':'完整性核验'}.get(e.event_type, e.event_type) }}</span></td>
+            <td>{{ e.actor or '—' }}</td>
+            <td style="font-size:12.5px">文件 #{{ e.file_id or 0 }} · 资料包 #{{ e.bundle_id or 0 }}<div class="fc-code" style="max-height:70px;overflow:auto">{{ e.detail_json }}</div></td>
+          </tr>
+        {% else %}
+          <tr><td colspan="4"><div class="fc-empty">还没有业务事件。</div></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

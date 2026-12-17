@@ -62,11 +62,12 @@
     <div>
       <h1>测试资产</h1>
       <p>跨任务公共资产库：需求、测试点、用例在此统一维护；任务只引用，不复制。选“公共资产库”可维护未挂任务的公共资产。</p>
-      <div class="qt-lib-note">编辑权限：管理员/研发可跨任务编辑；访客只读。删除、批量复制、彻底删除仅管理员。</div>
+      <div class="qt-lib-note">编辑权限：系统管理员，或在「设置 → 用例库维护授权」中被明确授权的人员；未授权账号只读。删除、复制、编辑均留痕，彻底删除仅管理员。</div>
     </div>
     <div class="qt-head-actions">
       <a class="qt-btn" href="{{ url_for('dept_testing.library_export', kind=kind, campaign=cid, q=q) }}">导出当前 CSV</a>
       <a class="qt-btn" href="{{ url_for('dept_testing.library_trace') }}">跨任务追溯</a>
+      {% if library_editable %}<a class="qt-btn" href="{{ url_for('dept_testing.library_audit') }}">操作留痕</a>{% endif %}
       <a class="qt-btn" href="{{ url_for('dept_testing.library_trash') }}">回收站</a>
     </div>
   </div>
@@ -232,7 +233,7 @@
       <label class="qt-small"><input type="checkbox" onclick="qtLibCheckAll(this)"> 全选本页</label>
       <select class="qt-select" name="action" id="libBulkAction" onchange="qtLibBulkAction(this)">
         <option value="update">批量修改字段</option>
-        {% if library_admin %}<option value="delete">移入回收站</option><option value="copy">批量复制</option>{% endif %}
+        {% if library_manage %}<option value="delete">移入回收站</option><option value="copy">批量复制</option>{% endif %}
         {% if kind == 'cases' %}<option value="submit_review">批量提交会签评审</option>{% endif %}
       </select>
       <span id="libBulkUpdate" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
@@ -317,7 +318,7 @@
                     </div>
                   </form>
                   <div style="display:flex;gap:6px;margin-top:6px">
-                    {% if library_admin %}
+                    {% if library_manage %}
                     <form method="post" action="{{ url_for('dept_testing.library_item_delete', kind='requirement', item_id=x.id) }}" onsubmit="return confirm('移入回收站？其下公共测试点/用例一并移入。')"><button class="qt-btn qt-btn-sm qt-btn-danger">删除</button></form>
                     {% endif %}
                     <a class="qt-btn qt-btn-sm qt-btn-ghost" href="{{ url_for('dept_testing.library', kind='points', campaign=x.campaign_id) }}">看测试点</a>
@@ -356,7 +357,7 @@
               {% if x.campaign_id %}
               <a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.campaign_detail', cid=x.campaign_id, tab='points') }}#point-{{ x.id }}">打开任务</a>
               {% endif %}
-              {% if library_admin %}
+              {% if library_manage %}
               <form method="post" action="{{ url_for('dept_testing.library_item_delete', kind='point', item_id=x.id) }}" style="display:inline" onsubmit="return confirm('移入回收站？其下用例一并移入。')"><button class="qt-btn qt-btn-sm qt-btn-danger">删除</button></form>
               {% endif %}
             </td>
@@ -391,7 +392,7 @@
               {% if x.campaign_id %}
               <a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.case_review_page', cid=x.campaign_id, case_id=x.id) }}">评审</a>
               {% endif %}
-              {% if library_admin %}
+              {% if library_manage %}
               <form method="post" action="{{ url_for('dept_testing.library_item_delete', kind='case', item_id=x.id) }}" style="display:inline" onsubmit="return confirm('移入回收站？')"><button class="qt-btn qt-btn-sm qt-btn-danger">删除</button></form>
               {% endif %}
             </td>

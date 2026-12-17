@@ -3,7 +3,7 @@
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('version_plan.vp_css') }}">
 <div class="vp-page-head">
-  <div><h1>🗄️ 发布归档</h1><p>按版本回看已发布版本的需求、缺陷和资料包；往下是 v13 旧版需求只读记录，不再参与流程。</p></div>
+  <div><h1>🗄️ 发布归档</h1><p>按版本回看已发布版本的需求、缺陷和资料包；旧版需求不再进入本页。</p></div>
 </div>
 {% set active = 'archive' %}
 {% include 'vp_nav.html' with context %}
@@ -33,29 +33,4 @@
   {% else %}<div class="vp-empty">还没有已发布版本。</div>{% endif %}
 </div>
 
-<div class="vp-card">
-  <h2 style="margin:0 0 8px">v13 旧版需求</h2>
-  {% if not available %}
-    <div class="vp-empty">本实例没有旧版需求表（干净安装），无需迁移。</div>
-  {% elif rows %}
-  <div class="vp-table-wrap" style="max-height:64vh">
-    <table class="vp-table">
-      <thead><tr><th>编号</th><th>描述</th><th>客户</th><th>当年过滤结论</th><th>旧状态</th><th>旧版本号</th><th>登记时间</th></tr></thead>
-      <tbody>
-      {% for r in rows %}
-        <tr>
-          <td>{{ r['code'] }}</td>
-          <td>{{ r['description'] }}</td>
-          <td>{{ r['customer_name'] or '-' }}</td>
-          <td>{{ r['filter_result'] or '-' }}</td>
-          <td>{{ r['status'] }}</td>
-          <td>{{ r['version_no'] or '-' }}</td>
-          <td>{{ r['created_at'] or '-' }}</td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {% else %}<div class="vp-empty">旧版需求表为空。</div>{% endif %}
-</div>
 {% endblock %}

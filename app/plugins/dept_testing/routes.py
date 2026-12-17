@@ -2100,7 +2100,7 @@ def item_restore(cid, kind, item_id):
         return redirect(url_for('dept_testing.library_trash'))
     if cid == 0:
         if not D.can_edit_library():
-            return _deny('访客只能查看公共资产库')
+            return _deny('只有被授权的用例库维护人可以操作')
         D.run('UPDATE %s SET deleted_at=NULL, deleted_by="" WHERE id=? AND campaign_id=0' % D.t(table), (item_id,))
         flash('共享资产已恢复', 'success')
         return redirect(url_for('dept_testing.library_trash', campaign='0'))
@@ -2184,7 +2184,7 @@ def case_new(cid):
     if point and req_id and point.get('requirement_id') and int(point['requirement_id']) != req_id:
         flash('测试点不属于所选需求，请让两者保持一致', 'error')
         return redirect(url_for('dept_testing.campaign_detail', cid=cid, tab='cases'))
-    D.run('INSERT INTO %s(campaign_id, code, ref_code, title, requirement_id, point_id, priority, case_type, test_env, '
+    new_id = D.run('INSERT INTO %s(campaign_id, code, ref_code, title, requirement_id, point_id, priority, case_type, test_env, '
           'precondition, steps, expected, review_status, created_at, updated_at) '
           'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,"draft",?,?)' % D.t('qt_cases'),
           (cid, D.next_code('case'), (request.form.get('ref_code') or '').strip(), title, req_id,
@@ -2192,6 +2192,8 @@ def case_new(cid):
            (request.form.get('case_type') or '').strip(), (request.form.get('test_env') or '').strip(),
            (request.form.get('precondition') or '').strip(), (request.form.get('steps') or '').strip(),
            (request.form.get('expected') or '').strip(), D.now(), D.now()))
+    D.audit_library('case', new_id, 'create', after=D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_cases'), (new_id,)),
+                    reason='任务用例新增')
     _sync_campaign(cid)
     flash('用例已新增', 'success')
     return redirect(url_for('dept_testing.campaign_detail', cid=cid, tab='cases'))
@@ -2215,12 +2217,16 @@ def case_update(cid, case_id):
         return _deny('关联测试点不在本任务范围内')
     if point and req_id and point.get('requirement_id') and int(point['requirement_id']) != req_id:
         return _deny('测试点不属于所选需求，请让两者保持一致')
+    before = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=?' % D.t('qt_cases'), (case_id, cid))
     D.run('UPDATE %s SET title=?, ref_code=?, requirement_id=?, point_id=?, priority=?, case_type=?, test_env=?, '
           'precondition=?, steps=?, expected=?, updated_at=? WHERE id=? AND campaign_id=?' % D.t('qt_cases'),
           ((f.get('title') or '').strip(), (f.get('ref_code') or '').strip(), req_id,
            point_id, (f.get('priority') or '中').strip(), (f.get('case_type') or '').strip(),
            (f.get('test_env') or '').strip(), (f.get('precondition') or '').strip(), (f.get('steps') or '').strip(),
            (f.get('expected') or '').strip(), D.now(), case_id, cid))
+    D.audit_library('case', case_id, 'update', before=before,
+                    after=D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_cases'), (case_id,)),
+                    reason='任务用例编辑')
     _sync_campaign(cid)
     flash('用例已更新', 'success')
     return redirect(url_for('dept_testing.campaign_detail', cid=cid, tab='cases'))
@@ -3199,6 +3205,7 @@ def library():
                                                     cur=page, pages=pages, total=total,
                                                     filter_options=filter_options,
                                                     library_editable=D.can_edit_library(),
+                                                    library_manage=D.can_edit_library(),
                                                     library_admin=D.is_admin(),
                                                     shared_reqs=D.q('SELECT id, code, title FROM %s WHERE campaign_id=0 AND deleted_at IS NULL ORDER BY id DESC LIMIT 500' % D.t('qt_requirements')),
                                                     shared_points=D.q('SELECT p.id, p.code, p.title, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code FROM %s p LEFT JOIN %s r ON r.id=p.requirement_id WHERE p.campaign_id=0 AND p.deleted_at IS NULL ORDER BY p.id DESC LIMIT 500' % (D.t('qt_points'), D.t('qt_requirements'))),
@@ -3238,14 +3245,14 @@ def library_trash():
         sections.append({'kind': kind, 'label': label, 'rows': rows})
     camps = D.q('SELECT id, name, product_code, target_version FROM %s ORDER BY id DESC' % D.t('qt_campaigns'))
     return render_template('qt_library_trash.html', **_ctx(page='library', sections=sections, cid=cid, camps=camps,
-                                                          library_admin=D.is_admin(),
+                                                          library_manage=D.can_edit_library(), library_admin=D.is_admin(),
                                                           library_editable=D.can_edit_library()))
 
 
 @blueprint.route('/library/new/<kind>', methods=['POST'])
 def library_new(kind):
     if not D.can_edit_library():
-        return _deny('访客只能查看公共资产库')
+        return _deny('只有被授权的用例库维护人可以操作')
     f = request.form
     if kind == 'requirement':
         title = (f.get('title') or '').strip()
@@ -3300,13 +3307,16 @@ def library_new(kind):
             return redirect(url_for('dept_testing.library', kind='cases'))
         if point and not req_id:
             req_id = int(point.get('requirement_id') or 0)
-        D.run('INSERT INTO %s(campaign_id, code, ref_code, title, requirement_id, point_id, priority, case_type, '
+        new_id = D.run('INSERT INTO %s(campaign_id, code, ref_code, title, requirement_id, point_id, priority, case_type, '
               'test_env, precondition, steps, expected, review_status, created_at, updated_at) '
               'VALUES (0,?,?,?,?,?,?,?,?,?,?,?,"draft",?,?)' % D.t('qt_cases'),
               (D.next_code('case'), (f.get('ref_code') or '').strip(), title,
                req_id, point_id, (f.get('priority') or '中').strip(), (f.get('case_type') or '').strip(),
                (f.get('test_env') or '').strip(), (f.get('precondition') or '').strip(),
                (f.get('steps') or '').strip(), (f.get('expected') or '').strip(), D.now(), D.now()))
+        D.audit_library('case', new_id, 'create', before=None,
+                        after=D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_cases'), (new_id,)),
+                        reason='公共用例库新增')
         flash('共享用例已新增', 'success')
         return redirect(url_for('dept_testing.library', kind='cases', campaign='0'))
     flash('资产类型不合法', 'error')
@@ -3316,7 +3326,7 @@ def library_new(kind):
 @blueprint.route('/library/import/<kind>', methods=['POST'])
 def library_import(kind):
     if not D.can_edit_library():
-        return _deny('访客只能查看公共资产库')
+        return _deny('只有被授权的用例库维护人可以操作')
     fs = request.files.get('file')
     if not fs or not fs.filename:
         flash('请选择 Excel 文件', 'error')
@@ -3349,7 +3359,7 @@ def library_import(kind):
 @blueprint.route('/library/bulk/<kind>', methods=['POST'])
 def library_bulk(kind):
     if not D.can_edit_library():
-        return _deny('访客只能查看公共资产库')
+        return _deny('只有被授权的用例库维护人可以操作')
     table = {'requirement': 'qt_requirements', 'point': 'qt_points', 'case': 'qt_cases'}.get(kind)
     if not table:
         flash('批量对象类型不合法', 'error')
@@ -3370,16 +3380,19 @@ def library_bulk(kind):
             for row in rows:
                 D.run('UPDATE %s SET %s WHERE id=?' % (D.t(table), sets),
                       tuple((request.form.get(f) or '').strip() for f in fields) + (D.now(), row['id']))
+                D.audit_library(kind, row['id'], 'bulk_update', before=row,
+                                after=D.one('SELECT * FROM %s WHERE id=?' % D.t(table), (row['id'],)),
+                                reason='测试资产批量修改')
             flash('已批量更新 %d 条' % len(rows), 'success')
     elif action == 'delete':
         if not D.is_admin():
-            return _deny('只有测试管理员可以删除资产')
+            return _deny('只有被授权的用例库维护人可以删除资产')
         for row in rows:
             _soft_delete(row['campaign_id'], kind, row['id'])
         flash('已把 %d 条移入回收站' % len(rows), 'success')
     elif action == 'copy':
         if not D.is_admin():
-            return _deny('只有测试管理员可以批量复制资产')
+            return _deny('只有被授权的用例库维护人可以批量复制资产')
         n = 0
         for row in rows:
             cid = row.get('campaign_id') or 0
@@ -3392,13 +3405,16 @@ def library_bulk(kind):
                        row.get('design_method') or '', row.get('expected') or '', D.now(), D.now()))
                 n += 1
             else:
-                D.run('INSERT INTO %s(campaign_id, code, ref_code, title, requirement_id, point_id, priority, case_type, '
+                new_id = D.run('INSERT INTO %s(campaign_id, code, ref_code, title, requirement_id, point_id, priority, case_type, '
                       'test_env, precondition, steps, expected, review_status, created_at, updated_at) '
                       'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,"draft",?,?)' % D.t('qt_cases'),
                       (cid, _new_code('case'), row.get('ref_code') or '', '%s（副本）' % row['title'],
                        row.get('requirement_id') or 0, row.get('point_id') or 0, row.get('priority') or '中',
                        row.get('case_type') or '', row.get('test_env') or '', row.get('precondition') or '',
                        row.get('steps') or '', row.get('expected') or '', D.now(), D.now()))
+                D.audit_library('case', new_id, 'copy', before=row,
+                                after=D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_cases'), (new_id,)),
+                                reason='用例库批量复制')
                 n += 1
         flash('已复制 %d 条，副本编号自动重排' % n, 'success')
     elif action == 'submit_review' and kind == 'case':
@@ -3427,7 +3443,7 @@ def library_bulk(kind):
 @blueprint.route('/library/<kind>/<int:item_id>/delete', methods=['POST'])
 def library_item_delete(kind, item_id):
     if not D.is_admin():
-        return _deny('只有测试管理员可以删除资产')
+        return _deny('只有被授权的用例库维护人可以删除资产')
     table = {'requirement': 'qt_requirements', 'point': 'qt_points', 'case': 'qt_cases'}.get(kind)
     if not table:
         return redirect(url_for('dept_testing.library'))
@@ -3443,7 +3459,7 @@ def library_item_delete(kind, item_id):
 @blueprint.route('/library/<kind>/<int:item_id>/update', methods=['POST'])
 def library_item_update(kind, item_id):
     if not D.can_edit_library():
-        return _deny('访客只能查看公共资产库')
+        return _deny('只有被授权的用例库维护人可以操作')
     table = {'requirement': 'qt_requirements', 'point': 'qt_points', 'case': 'qt_cases'}.get(kind)
     if not table:
         flash('资产类型不合法', 'error')
@@ -3494,6 +3510,9 @@ def library_item_update(kind, item_id):
     sets = ', '.join('%s=?' % x for x in payload) + ', updated_at=?'
     D.run('UPDATE %s SET %s WHERE id=? AND deleted_at IS NULL' % (D.t(table), sets),
           tuple(payload[x] for x in payload) + (D.now(), item_id))
+    D.audit_library(kind, item_id, 'update', before=row,
+                    after=D.one('SELECT * FROM %s WHERE id=?' % D.t(table), (item_id,)),
+                    reason='测试资产编辑')
     if cid:
         _sync_campaign(cid)
     flash('已保存', 'success')
@@ -3506,7 +3525,7 @@ def library_item_update(kind, item_id):
 @blueprint.route('/library/<kind>/<int:item_id>/edit', methods=['GET', 'POST'])
 def library_item_edit(kind, item_id):
     if not D.can_edit_library():
-        return _deny('访客只能查看公共资产库')
+        return _deny('只有被授权的用例库维护人可以操作')
     table = {'requirement': 'qt_requirements', 'point': 'qt_points', 'case': 'qt_cases'}.get(kind)
     if not table:
         flash('资产类型不合法', 'error')
@@ -3528,11 +3547,16 @@ def library_item_edit(kind, item_id):
 @blueprint.route('/library/<kind>/<int:item_id>/restore', methods=['POST'])
 def library_item_restore(kind, item_id):
     if not D.can_edit_library():
-        return _deny('访客只能查看公共资产库')
+        return _deny('只有被授权的用例库维护人可以操作')
     table = {'requirement': 'qt_requirements', 'point': 'qt_points', 'case': 'qt_cases'}.get(kind)
     if not table:
         return redirect(url_for('dept_testing.library'))
+    before = D.one('SELECT * FROM %s WHERE id=?' % D.t(table), (item_id,))
     D.run('UPDATE %s SET deleted_at=NULL, deleted_by="" WHERE id=?' % D.t(table), (item_id,))
+    if before:
+        D.audit_library(kind, item_id, 'restore', before=before,
+                        after=D.one('SELECT * FROM %s WHERE id=?' % D.t(table), (item_id,)),
+                        reason='测试资产恢复')
     flash('已恢复', 'success')
     return redirect(request.referrer or url_for('dept_testing.library_trash'))
 
@@ -3736,6 +3760,35 @@ def analytics():
                                                        dims=dims))
 
 
+@blueprint.route('/library/audit')
+def library_audit():
+    if not D.is_admin() and not D.can_edit_library():
+        return _deny('只有管理员或被授权的用例库维护人可以查看操作留痕')
+    item_type = (request.args.get('type') or '').strip()
+    operator = (request.args.get('operator') or '').strip()
+    rows = D.library_audit_logs(limit=300, item_type=item_type, operator=operator)
+    users = D.q('SELECT username, display_name FROM %s ORDER BY username' % D.t('qt_members'))
+    return render_template('qt_library_audit.html', **_ctx(page='library', rows=rows,
+                                                          item_type=item_type, operator=operator,
+                                                          users=users, verify=None))
+
+
+@blueprint.route('/library/audit/verify', methods=['POST'])
+def library_audit_verify():
+    if not D.is_admin() and not D.can_edit_library():
+        return _deny('只有管理员或被授权的用例库维护人可以校验留痕')
+    ok, checked, bad_id, detail = D.verify_library_audit()
+    D.audit_library('audit', 0, 'verify', before=None, after={'ok': ok, 'checked': checked},
+                    reason='人工校验用例库留痕哈希链')
+    rows = D.library_audit_logs(limit=300)
+    users = D.q('SELECT username, display_name FROM %s ORDER BY username' % D.t('qt_members'))
+    return render_template('qt_library_audit.html', **_ctx(page='library', rows=rows,
+                                                          item_type='', operator='',
+                                                          users=users,
+                                                          verify={'ok': ok, 'checked': checked,
+                                                                  'bad_id': bad_id, 'detail': detail}))
+
+
 # ==================== 设置 ====================
 @blueprint.route('/settings')
 def settings():
@@ -3752,6 +3805,7 @@ def settings():
         for u in users:
             u['qt_role'] = (mem.get(u['username']) or {}).get('qt_role') or ('admin' if u['role'] in ('admin', 'platform_admin') else 'user')
             u['qt_display'] = (mem.get(u['username']) or {}).get('display_name') or u['display_name']
+            u['library_editor'] = 1 if u['role'] in ('admin', 'platform_admin') else int((mem.get(u['username']) or {}).get('library_editor') or 0)
     migrations = D.q('SELECT * FROM %s ORDER BY id DESC LIMIT 20' % D.t('qt_migrations'))
     stats = {
         'campaigns': D.scalar('SELECT COUNT(*) FROM %s' % D.t('qt_campaigns')),
@@ -3765,9 +3819,12 @@ def settings():
     products = sorted({r['product_code'] for r in D.q(
         'SELECT DISTINCT product_code FROM %s WHERE COALESCE(product_code,"")<>""' % D.t('qt_cases'))
         if r['product_code']})
+    stats['library_editors'] = sum(1 for u in users if u.get('library_editor'))
+    stats['library_audit'] = D.scalar('SELECT COUNT(*) FROM %s' % D.t('qt_library_audit'))
     return render_template('qt_settings.html', **_ctx(page='settings', users=users, migrations=migrations,
                                                        stats=stats, products=products,
-                                                       modules=D.module_list(include_disabled=True)))
+                                                       modules=D.module_list(include_disabled=True),
+                                                       audit_rows=(D.library_audit_logs(limit=8) if (D.is_admin() or D.can_edit_library()) else [])))
 
 
 @blueprint.route('/settings/modules/save', methods=['POST'])
@@ -3814,6 +3871,32 @@ def settings_members():
             role = 'user'
         D.upsert_member(name, request.form.get('display_' + name) or '', role)
     flash('成员角色已保存（平台管理员始终拥有测试管理员权限）', 'success')
+    return redirect(url_for('dept_testing.settings'))
+
+
+@blueprint.route('/settings/library-editors', methods=['POST'])
+def settings_library_editors():
+    if not D.is_admin():
+        return _deny('只有系统管理员可以授权用例库维护人')
+    from app import get_db as main_db
+    users = {dict(r)['username']: dict(r) for r in main_db().execute(
+        'SELECT username, display_name, role FROM users WHERE COALESCE(deleted,0)=0').fetchall()}
+    for name in request.form.getlist('username'):
+        u = users.get(name)
+        if not u:
+            continue
+        if u.get('role') in ('admin', 'platform_admin'):
+            continue
+        mem = D.one('SELECT * FROM %s WHERE username=?' % D.t('qt_members'), (name,)) or {}
+        before = {'library_editor': int(mem.get('library_editor') or 0)}
+        granted = 1 if request.form.get('lib_' + name) else 0
+        role = (mem.get('qt_role') or ('user' if u.get('role') == 'user' else 'guest'))
+        D.upsert_member(name, mem.get('display_name') or u.get('display_name') or '', role, granted)
+        if before['library_editor'] != granted:
+            D.audit_library('permission', 0, 'grant' if granted else 'revoke',
+                            before=before, after={'library_editor': granted},
+                            reason='系统管理员在部门测试设置页调整用例库维护权')
+    flash('用例库维护授权已保存；被授权人可编辑、删除、复制用例，所有动作写入留痕', 'success')
     return redirect(url_for('dept_testing.settings'))
 
 
@@ -4409,6 +4492,9 @@ def bulk_items(cid, kind):
             for row in rows:
                 D.run('UPDATE %s SET %s WHERE id=?' % (D.t(table), sets),
                       tuple((request.form.get(f) or '').strip() for f in fields) + (D.now(), row['id']))
+                D.audit_library(kind, row['id'], 'bulk_update', before=row,
+                                after=D.one('SELECT * FROM %s WHERE id=?' % D.t(table), (row['id'],)),
+                                reason='测试资产批量修改')
             flash('已批量更新 %d 条' % len(rows), 'success')
     elif action == 'delete':
         for row in rows:
@@ -4458,13 +4544,16 @@ def bulk_items(cid, kind):
                            cs.get('expected') or '', D.now(), D.now()))
                     n += 1
             else:
-                D.run('INSERT INTO %s(campaign_id, code, ref_code, title, requirement_id, point_id, priority, case_type, '
+                new_id = D.run('INSERT INTO %s(campaign_id, code, ref_code, title, requirement_id, point_id, priority, case_type, '
                       'test_env, precondition, steps, expected, review_status, created_at, updated_at) '
                       'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,"draft",?,?)' % D.t('qt_cases'),
                       (cid, _new_code('case'), row.get('ref_code') or '', '%s（副本）' % row['title'],
                        row.get('requirement_id') or 0, row.get('point_id') or 0, row.get('priority') or '中',
                        row.get('case_type') or '', row.get('test_env') or '', row.get('precondition') or '',
                        row.get('steps') or '', row.get('expected') or '', D.now(), D.now()))
+                D.audit_library('case', new_id, 'copy', before=row,
+                                after=D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_cases'), (new_id,)),
+                                reason='用例库批量复制')
                 n += 1
         flash('已复制 %d 条（副本为草稿状态，编号自动重排）' % n, 'success')
     else:
@@ -4476,8 +4565,14 @@ def bulk_items(cid, kind):
 
 def _soft_delete(cid, kind, item_id):
     table = {'requirement': 'qt_requirements', 'point': 'qt_points', 'case': 'qt_cases'}[kind]
+    before = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=?' % D.t(table), (item_id, cid))
     D.run('UPDATE %s SET deleted_at=?, deleted_by=? WHERE id=? AND campaign_id=?' % D.t(table),
           (D.now(), D.me(), item_id, cid))
+    if kind == 'case' and before:
+        after = dict(before)
+        after['deleted_at'] = D.now()
+        after['deleted_by'] = D.me()
+        D.audit_library('case', item_id, 'delete', before=before, after=after, reason='用例移入回收站')
     if kind == 'requirement':
         for child in ('qt_points', 'qt_cases'):
             D.run('UPDATE %s SET deleted_at=?, deleted_by=? WHERE requirement_id=? AND campaign_id=? AND deleted_at IS NULL'
@@ -4489,6 +4584,7 @@ def _soft_delete(cid, kind, item_id):
 
 # ==================== 彻底删除 / 回收站清空 ====================
 def _purge_case(cid, case_id):
+    before = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_cases'), (case_id,))
     execs = D.q('SELECT id FROM %s WHERE case_id=?' % D.t('qt_executions'), (case_id,))
     for e in execs:
         for a in D.q('SELECT * FROM %s WHERE exec_id=?' % D.t('qt_exec_attachments'), (e['id'],)):
@@ -4511,6 +4607,9 @@ def _purge_case(cid, case_id):
     D.run('DELETE FROM %s WHERE case_id=?' % D.t('qt_case_review_logs'), (case_id,))
     D.run('DELETE FROM %s WHERE case_id=?' % D.t('qt_case_reviewers'), (case_id,))
     D.run('DELETE FROM %s WHERE id=?' % D.t('qt_cases'), (case_id,))
+    if before:
+        D.audit_library('case', case_id, 'purge', before=before, after={'purged': True},
+                        reason='用例彻底删除')
 
 
 def _purge_item(cid, kind, item_id):

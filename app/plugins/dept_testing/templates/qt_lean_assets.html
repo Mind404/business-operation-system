@@ -8,10 +8,14 @@
     <div>
       <h1>用例库</h1>
       <p>需求工单测试方案自动归集 + 手工新增，统一管理；关联需求只读展示，不在这里另造需求。</p>
+      <div class="qt-small qt-muted" style="margin-top:5px">编辑权限：系统管理员，或在「设置 → 用例库维护授权」中被明确授权的人员；未授权账号只读。编辑、删除、导入、启停都会写入哈希链留痕。</div>
     </div>
     <div class="qt-head-actions">
+      {% if library_editable %}
       <button type="button" class="qt-btn qt-btn-primary" onclick="document.getElementById('case-dialog').showModal()">＋ 新增用例</button>
       <button type="button" class="qt-btn" onclick="document.getElementById('import-dialog').showModal()">导入</button>
+      {% endif %}
+      {% if library_editable %}<a class="qt-btn" href="{{ url_for('dept_testing.library_audit') }}">操作留痕</a>{% endif %}
       <a class="qt-btn" href="{{ url_for('dept_testing.asset_export', q=keyword, product=product, module_id=module_id, demand=demand, case_type=case_type, test_env=test_env) }}">导出</a>
       <a class="qt-btn" href="{{ url_for('dept_testing.asset_template') }}">下载模板</a>
     </div>
@@ -85,15 +89,19 @@
             <td>{{ c.maintainer|disp or '—' }}</td>
             <td><span class="qt-tag {{ 't-green' if c.status == 'active' else 't-gray' }}">{{ '启用' if c.status == 'active' else '停用' }}</span></td>
             <td class="qt-right" style="white-space:nowrap">
-              {% if is_demand and not qt_admin %}
+              {% if is_demand and not library_editable %}
                 {% if c.demand_id %}<a class="qt-btn qt-btn-sm" href="{{ url_for('demand_order.detail', order_id=c.demand_id, tab='test_design') }}">去需求</a>{% endif %}
-              {% else %}
+              {% elif library_editable %}
                 <a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.assets', page=page_no, q=keyword, product=product, module_id=module_id, demand=demand, case_type=case_type, test_env=test_env, edit=c.id) }}#case-dialog">编辑</a>
+                <form method="post" action="{{ url_for('dept_testing.asset_baseline_copy', case_id=c.id) }}" style="display:inline" onsubmit="return confirm('复制用例 {{ c.code }} 为公共用例？')">
+                  <input type="hidden" name="next" value="{{ request.full_path }}">
+                  <button class="qt-btn qt-btn-sm">复制</button>
+                </form>
                 <form method="post" action="{{ url_for('dept_testing.asset_baseline_toggle', case_id=c.id) }}" style="display:inline">
                   <input type="hidden" name="next" value="{{ request.full_path }}">
                   <button class="qt-btn qt-btn-sm">{{ '停用' if c.status == 'active' else '启用' }}</button>
                 </form>
-                {% if qt_admin %}
+                {% if library_editable %}
                 <form method="post" action="{{ url_for('dept_testing.asset_baseline_delete', case_id=c.id) }}" style="display:inline" onsubmit="return confirm('确认删除用例 {{ c.code }}？删除后保留历史执行记录，操作会记入日志。')">
                   <input type="hidden" name="next" value="{{ request.full_path }}">
                   <button class="qt-btn qt-btn-sm qt-btn-danger">删除</button>

@@ -53,6 +53,8 @@ def connect():
 
 
 def rel(path):
+    if not path:
+        return ''
     try:
         return os.path.relpath(os.path.abspath(path), app_root()).replace('\\', '/')
     except Exception:
@@ -202,6 +204,21 @@ SCHEMA = [
         scanned_at TEXT DEFAULT '',
         updated_at TEXT DEFAULT ''
     )''',
+    '''CREATE TABLE IF NOT EXISTS fc_checks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        object_type TEXT NOT NULL,
+        object_id INTEGER NOT NULL,
+        object_key TEXT DEFAULT '',
+        path TEXT DEFAULT '',
+        expected_sha TEXT DEFAULT '',
+        actual_sha TEXT DEFAULT '',
+        expected_size INTEGER DEFAULT 0,
+        actual_size INTEGER DEFAULT 0,
+        status TEXT DEFAULT '',
+        detail TEXT DEFAULT '',
+        checked_at TEXT DEFAULT '',
+        UNIQUE(object_type, object_id)
+    )''',
     'CREATE INDEX IF NOT EXISTS idx_fc_files_plugin ON fc_files(source_plugin, category)',
     'CREATE INDEX IF NOT EXISTS idx_fc_files_plugin_status ON fc_files(source_plugin, status)',
     'CREATE INDEX IF NOT EXISTS idx_fc_files_version ON fc_files(product_code, version_no)',
@@ -211,6 +228,8 @@ SCHEMA = [
     'CREATE INDEX IF NOT EXISTS idx_fc_bundle_version ON fc_bundles(product_code, version_no, phase)',
     'CREATE INDEX IF NOT EXISTS idx_fc_traces_version ON fc_traces(product_code, version_no, kind)',
     'CREATE INDEX IF NOT EXISTS idx_fc_traces_demand ON fc_traces(demand_no)',
+    'CREATE INDEX IF NOT EXISTS idx_fc_checks_status ON fc_checks(status)',
+    'CREATE INDEX IF NOT EXISTS idx_fc_checks_time ON fc_checks(checked_at)',
 ]
 
 

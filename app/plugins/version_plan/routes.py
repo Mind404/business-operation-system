@@ -71,7 +71,6 @@ L_VERSIONS = 'version_plan_versions'
 L_CUSTOMERS = 'version_plan_customers'
 L_RELEASES = 'version_plan_releases'
 L_LOGS = 'version_plan_logs'
-L_OLD_DEMANDS = 'version_plan_demands'
 L_POOL = 'version_plan_pool'
 
 _T = {}
@@ -3067,75 +3066,10 @@ def customer_delete(name):
     return redirect(url_for('version_plan.customers'))
 
 
-# ---------------------------------------------------------------- 报表
-def _report_rows(include_release=True):
-    """版本报告批量口径：需求只读一次、发布记录只读一次，按版本分组后再汇总。
-    原来每个版本都调用 _orders_of_version/_release_of，400 个版本会重复扫 400 次
-    需求库；数据量上去后报告页会变成 O(版本×需求)。"""
-    db = get_db()
-    versions = [dict(r) for r in db.execute(
-        'SELECT * FROM %s ORDER BY COALESCE(release_date,"9999"), version_no' % _t(L_VERSIONS)).fetchall()]
-    by_version = {}
-    for d in _orders():
-        by_version.setdefault(d.get('version_no') or '', []).append(d)
-    releases = {}
-    if include_release:
-        try:
-            for r in db.execute('SELECT * FROM %s' % _t(L_RELEASES)).fetchall():
-                releases[(r['version_no'] or '', r['product_code'] or '')] = dict(r)
-        except Exception:
-            releases = {}
-    for v in versions:
-        vp = v.get('product_code') or ''
-        ds = by_version.get(v['version_no'] or '', [])
-        if vp:
-            ds = [d for d in ds if not (d.get('version_product') or '') or d.get('version_product') == vp]
-        v['demand_total'] = len(ds)
-        v['demand_done'] = sum(1 for d in ds if d['status'] in ORDER_DONE)
-        v['demand_open'] = sum(1 for d in ds if d['status'] in ORDER_OPEN)
-        v['rate'] = int(v['demand_done'] * 100 / v['demand_total']) if v['demand_total'] else 0
-        if include_release:
-            v['release'] = releases.get((v['version_no'] or '', vp))
-    return versions
-
-
-@blueprint.route('/version_plan/report')
-def report():
-    _ensure()
-    rows = _report_rows()
-    unplanned = _unplanned()
-    return render_template('vp_report.html', active='report', rows=rows, unplanned=unplanned,
-                           STATUS_TAG=STATUS_TAG, NOW=_now())
-
-
-@blueprint.route('/version_plan/report.csv')
-def report_csv():
-    _ensure()
-    rows = _report_rows(include_release=False)
-    buf = io.StringIO()
-    w = csv.writer(buf)
-    w.writerow(['产品', '版本', '类型', '状态', '需求总数', '已完成', '进行中', '完成率%', '冻结日', '提测日', '发布日'])
-    for v in rows:
-        done = v['demand_done']
-        w.writerow([v.get('product_code', ''), v['version_no'], v['vtype'], v['status'],
-                    v['demand_total'], done, v['demand_total'] - done, v['rate'],
-                    v.get('freeze_date', ''), v.get('test_date', ''), v.get('release_date', '')])
-    return Response(buf.getvalue(), mimetype='text/csv; charset=utf-8',
-                    headers={'Content-Disposition': 'attachment; filename="version_report.csv"'})
-
-
-# ---------------------------------------------------------------- 历史归档（旧版需求表只读）
+# ---------------------------------------------------------------- 历史归档
 @blueprint.route('/version_plan/archive')
 def archive():
     _ensure()
-    db = get_db()
-    try:
-        rows = [dict(r) for r in db.execute(
-            'SELECT code, description, customer_name, filter_result, status, version_no, created_at '
-            'FROM %s ORDER BY id DESC' % _t(L_OLD_DEMANDS)).fetchall()]
-        available = True
-    except Exception:
-        rows, available = [], False
     released = []
     try:
         vdb = get_plugin_db('version_plan')
@@ -3162,8 +3096,7 @@ def archive():
             released.append(item)
     except Exception:
         released = []
-    return render_template('vp_archive.html', active='archive', rows=rows, available=available,
-                           released=released)
+    return render_template('vp_archive.html', active='archive', released=released)
 
 
 # ---------------------------------------------------------------- 过程包

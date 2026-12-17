@@ -15,6 +15,71 @@
   </div>
 
   <div class="qt-card" style="margin-top:14px">
+    <div class="qt-card-hd"><h3>用例库维护授权</h3><span class="qt-sub">当前已授权 {{ stats.library_editors }} 人；仅系统管理员可调整</span></div>
+    {% if qt_admin %}
+    <form method="post" action="{{ url_for('dept_testing.settings_library_editors') }}">
+      <div class="qt-table-wrap">
+        <table class="qt-table">
+          <thead><tr><th>账号</th><th>姓名</th><th>部门</th><th>测试角色</th><th style="width:160px">可维护用例库</th></tr></thead>
+          <tbody>
+          {% for u in users %}
+            <tr>
+              <td class="qt-mono">{{ u.username }}</td>
+              <td>{{ u.qt_display or u.display_name }}</td>
+              <td class="qt-small">{{ u.department or '—' }}</td>
+              <td>{{ '系统管理员' if u.qt_role == 'admin' else ('测试员' if u.qt_role == 'user' else '访客') }}</td>
+              <td>
+                <input type="hidden" name="username" value="{{ u.username }}">
+                {% if u.role in ('admin', 'platform_admin') %}
+                <input type="checkbox" checked disabled> <span class="qt-small qt-muted">管理员默认拥有</span>
+                {% else %}
+                <label class="qt-small"><input type="checkbox" name="lib_{{ u.username }}" {{ 'checked' if u.library_editor }}> 允许编辑/删除/复制用例</label>
+                {% endif %}
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="5"><div class="qt-empty">没有可授权账号。</div></td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="qt-inline" style="margin-top:10px;align-items:center">
+        <button class="qt-btn qt-btn-primary" onclick="return confirm('保存用例库维护授权？')">保存授权</button>
+        <a class="qt-btn" href="{{ url_for('dept_testing.library_audit') }}">查看操作留痕</a>
+        <span class="qt-small qt-muted">未授权账号只能查看用例库；授权后新增、编辑、删除、复制、恢复都会写入哈希链留痕。</span>
+      </div>
+    </form>
+    {% else %}
+    <div class="qt-note">只有系统管理员可以授权用例库维护人。需要编辑权限请联系系统管理员。</div>
+    {% endif %}
+  </div>
+
+  <div class="qt-card" style="margin-top:14px">
+    <div class="qt-card-hd"><h3>最近用例库操作</h3><span class="qt-sub">共 {{ stats.library_audit }} 条，显示最近 8 条</span></div>
+    <div class="qt-table-wrap">
+      <table class="qt-table">
+        <thead><tr><th style="width:155px">时间</th><th style="width:100px">动作</th><th style="width:110px">对象</th><th style="width:130px">操作人</th><th>说明</th></tr></thead>
+        <tbody>
+        {% for x in audit_rows %}
+          <tr>
+            <td class="qt-muted">{{ x.created_at }}</td>
+            <td>{{ {'create':'新增','update':'编辑','bulk_update':'批量修改','bulk_import':'Excel导入','copy':'复制','toggle':'启停切换','delete':'移入回收站','restore':'恢复','purge':'彻底删除','grant':'授权','revoke':'取消授权','permission':'授权变更','audit':'留痕校验'}.get(x.action, x.action) }}</td>
+            <td class="qt-small">{{ {'case':'用例','requirement':'需求','point':'测试点','permission':'权限','audit':'留痕'}.get(x.item_type, x.item_type) }}{% if x.item_id %} #{{ x.item_id }}{% endif %}</td>
+            <td>{{ x.operator_name or x.operator or '—' }}</td>
+            <td class="qt-small">{{ x.reason or '—' }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="5"><div class="qt-empty">还没有留痕。</div></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="qt-inline" style="margin-top:10px">
+      <a class="qt-btn" href="{{ url_for('dept_testing.library_audit') }}">查看全部留痕并校验完整性</a>
+    </div>
+  </div>
+
+  <div class="qt-card" style="margin-top:14px">
     <div class="qt-card-hd"><h3>用例模块</h3><span class="qt-sub">管理员可直接新增；普通成员可提交申请，管理员确认后启用</span></div>
     <div class="qt-table-wrap">
       <table class="qt-table">

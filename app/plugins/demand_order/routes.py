@@ -9,7 +9,6 @@
    上报失败不影响业务落地，只写 warning。
 5. 质量测试不再内嵌：本插件止于「发起转测」，转测之后由外部质量系统承接。
 """
-import csv
 import io
 import os
 import json
@@ -533,7 +532,7 @@ def _plan_meta(row, version_status_map=None):
 def _demand_table_view(row, product_names=None):
     """需求工单列表的 11 列口径：把内部状态翻译成业务表能直接看懂的列。
 
-    不改库存字段，只在展示层做映射，保证旧数据、导出 CSV 和列表口径一致。
+    不改库存字段，只在展示层做映射，保证旧数据、导出 Excel 和列表口径一致。
     """
     product_names = product_names or {}
     code = (row['product_code'] or '').strip()
@@ -5410,28 +5409,6 @@ body{margin:0;background:#f4f7fb;color:#172033;font:15px/1.65 "微软雅黑","Mi
 def my():
     """旧“我的需求”入口：v17.9.9.0 起合并到需求总览，保留跳转兼容旧链接。"""
     return redirect(url_for('demand_order.overview', tab='my'))
-
-
-@blueprint.route('/export.csv')
-def export_csv():
-    _ensure_tables()
-    rows = get_db().execute('SELECT * FROM %s ORDER BY id DESC' % _t(L_ORDERS)).fetchall()
-    _product_names = {p['code']: p['name'] for p in _product_options(active_only=False)}
-    buf = io.StringIO()
-    buf.write('\ufeff')
-    w = csv.writer(buf)
-    w.writerow(['需求序号', '需求名称', '产品名称', '需求内容', '预计需求时间', '需求单位/科室',
-                '需求联络人', '需求是否采纳', '版本响应情况', '需求是否闭环', '备注'])
-    for r in rows:
-        c = _demand_table_view(r, _product_names)
-        _pname = c['product_name'] + ('（%s）' % r['product_code'] if r['product_code'] and c['product_name'] != r['product_code'] else '')
-        w.writerow([r['no'] or '待编号', r['title'], _pname,
-                    (r['description'] or '').replace('\n', ' '), r['expected_date'] or '',
-                    r['customer_name'] or '', c['contact_name'], c['adopted_label'],
-                    c['response_main'] + ('（%s）' % c['response_sub'] if c['response_sub'] else ''),
-                    c['closed_label'], c['remark_text'] if c['remark_text'] != '—' else ''])
-    return Response(buf.getvalue(), mimetype='text/csv',
-                    headers={'Content-Disposition': 'attachment; filename=demand_orders.csv'})
 
 
 # ---------------------------------------------------------------- 工作台待办契约

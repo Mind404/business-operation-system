@@ -2316,7 +2316,7 @@ def assets():
     edit_id = _as_int(request.args.get('edit') or 0)
     edit = D.case_by_id(edit_id) if edit_id else None
     # 管理员可代维挂需求用例；普通用户仍按原口径去需求工单维护。
-    if edit and (int(edit.get('requirement_id') or 0) > 0 or (edit.get('demand_no') or '').strip()) and not D.is_admin():
+    if edit and not D.can_edit_library():
         edit = None
     products = [x.get('product_code') for x in D.q(
         'SELECT DISTINCT product_code FROM %s WHERE campaign_id=0 AND COALESCE(product_code,"")<>"" '
@@ -2337,7 +2337,7 @@ def assets():
         case_type=case_type, test_env=test_env,
         edit=edit, products=products, modules=modules,
         case_types=D.case_type_options(), test_envs=D.test_env_options(),
-        design_methods=D.design_method_options()))
+        design_methods=D.design_method_options(), library_editable=D.can_edit_library()))
 
 
 @blueprint.route('/assets/template.xlsx')
@@ -2475,8 +2475,8 @@ def _import_one(item, stats):
 
 @blueprint.route('/assets/import', methods=['POST'])
 def asset_import():
-    if D.role() not in ('admin', 'user'):
-        flash('无权导入用例', 'error')
+    if not D.can_edit_library():
+        flash('只有被授权的用例库维护人可以导入用例', 'error')
         return redirect(url_for('dept_testing.assets'))
     f = request.files.get('file')
     if not f or not f.filename:
@@ -2501,6 +2501,7 @@ def asset_import():
             stats['errors'].append('第 %d 行：%s' % (stats['row'] + 1, exc))
     msg = '导入完成：新增 %d，更新 %d，跳过 %d，错误 %d' % (
         stats['create'], stats['update'], stats['skip'], stats['error'])
+    D.audit_library('case', 0, 'bulk_import', after=stats, reason='用例库Excel导入')
     flash(msg, 'success' if not stats['error'] else 'error')
     if stats['errors']:
         flash('；'.join(stats['errors'][:6]), 'error')
@@ -2509,23 +2510,26 @@ def asset_import():
 
 @blueprint.route('/assets/case/save', methods=['POST'])
 def asset_baseline_save():
-    if D.role() not in ('admin', 'user'):
-        flash('无权维护用例库', 'error')
+    if not D.can_edit_library():
+        flash('只有被授权的用例库维护人可以维护用例', 'error')
         return redirect(url_for('dept_testing.assets'))
     case_id = _as_int(request.form.get('case_id') or 0)
-    admin = D.is_admin()
+    manager = D.can_edit_library()
     before = D.case_by_id(case_id) if case_id else None
     linked = bool(before and (int(before.get('requirement_id') or 0) > 0 or (before.get('demand_no') or '').strip()))
-    cid, msg = test_assets.save_library_case(request.form, case_id, D.my_name(), admin=admin)
+    cid, msg = test_assets.save_library_case(request.form, case_id, D.my_name(), admin=manager)
     if msg:
         flash(msg, 'error')
     else:
-        if admin and linked:
+        after = D.case_by_id(int(cid)) if cid else None
+        D.audit_library('case', int(cid or 0), 'update' if case_id else 'create',
+                        before=before, after=after, reason='用例库编辑' if case_id else '用例库新增')
+        if manager and linked:
             from plugin_system import log_operation
-            log_operation('dept_testing', 'admin_case_edit',
-                          '管理员代维需求用例 #%s %s（%s）' % (cid, before.get('code') or '', before.get('demand_no') or ''),
+            log_operation('dept_testing', 'library_case_edit',
+                          '用例库维护人编辑需求用例 #%s %s（%s）' % (cid, before.get('code') or '', before.get('demand_no') or ''),
                           operator=D.my_name())
-            flash('用例已保存：%s（管理员代维，已记录操作日志）' % cid, 'warning')
+            flash('用例已保存：%s（已记录操作日志）' % cid, 'warning')
         else:
             flash('用例已保存：%s' % cid, 'success')
     return redirect(_asset_back())
@@ -2533,33 +2537,66 @@ def asset_baseline_save():
 
 @blueprint.route('/assets/case/<int:case_id>/toggle', methods=['POST'])
 def asset_baseline_toggle(case_id):
-    if D.role() not in ('admin', 'user'):
-        flash('无权操作', 'error')
+    if not D.can_edit_library():
+        flash('只有被授权的用例库维护人可以操作用例', 'error')
         return redirect(url_for('dept_testing.assets'))
-    admin = D.is_admin()
+    manager = D.can_edit_library()
     before = D.case_by_id(case_id)
     linked = bool(before and (int(before.get('requirement_id') or 0) > 0 or (before.get('demand_no') or '').strip()))
-    ok, msg = test_assets.toggle_library_case(case_id, D.my_name(), admin=admin)
-    if ok and admin and linked:
+    ok, msg = test_assets.toggle_library_case(case_id, D.my_name(), admin=manager)
+    if ok:
+        D.audit_library('case', case_id, 'toggle', before=before, after=D.case_by_id(case_id),
+                        reason='用例启停切换')
+    if ok and manager and linked:
         from plugin_system import log_operation
-        log_operation('dept_testing', 'admin_case_toggle',
-                      '管理员切换需求用例 #%s %s（%s）启停' % (case_id, before.get('code') or '', before.get('demand_no') or ''),
+        log_operation('dept_testing', 'library_case_toggle',
+                      '用例库维护人切换需求用例 #%s %s（%s）启停' % (case_id, before.get('code') or '', before.get('demand_no') or ''),
                       operator=D.my_name())
     flash(msg or '已切换启停状态', 'success' if ok else 'error')
     return redirect(_asset_back())
 
 
+@blueprint.route('/assets/case/<int:case_id>/copy', methods=['POST'])
+def asset_baseline_copy(case_id):
+    if not D.can_edit_library():
+        flash('只有被授权的用例库维护人可以复制用例', 'error')
+        return redirect(url_for('dept_testing.assets'))
+    row = D.case_by_id(case_id)
+    if not row:
+        flash('用例不存在', 'error')
+        return redirect(url_for('dept_testing.assets'))
+    new_code = D.next_code('case')
+    new_id = D.run('''INSERT INTO %s(campaign_id, code, ref_code, title, requirement_id, point_id, priority,
+        case_type, test_env, precondition, steps, expected, design_method, case_kind, product_code, module,
+        module_id, maintainer, status, origin, design_status, review_status, created_at, updated_at)
+        SELECT 0, ?, ref_code, ?, 0, 0, priority, case_type, test_env, precondition, steps, expected,
+        design_method, case_kind, product_code, module, module_id, ?, 'active', 'library', 'draft',
+        'draft', ?, ? FROM %s WHERE id=?''' % (D.t('qt_cases'), D.t('qt_cases')),
+        (new_code, '%s（副本）' % (row.get('title') or ''), D.my_name(), _now(), _now(), case_id))
+    try:
+        D.refresh_case_hash(int(new_id))
+    except Exception:
+        pass
+    D.audit_library('case', int(new_id), 'copy', before=row, after=D.case_by_id(int(new_id)),
+                    reason='用例库复制')
+    flash('已复制为 %s（公共用例，不带走原需求关联）' % new_code, 'success')
+    return redirect(_asset_back())
+
+
 @blueprint.route('/assets/case/<int:case_id>/delete', methods=['POST'])
 def asset_baseline_delete(case_id):
-    if not D.is_admin():
-        flash('只有管理员可以删除用例', 'error')
+    if not D.can_edit_library():
+        flash('只有被授权的用例库维护人可以删除用例', 'error')
         return redirect(_asset_back())
     row = D.case_by_id(case_id)
-    ok, msg = test_assets.delete_library_case(case_id, D.my_name(), admin=True)
+    manager = D.can_edit_library()
+    ok, msg = test_assets.delete_library_case(case_id, D.my_name(), admin=manager)
     if ok:
+        D.audit_library('case', case_id, 'delete', before=row, after=D.case_by_id(case_id),
+                        reason='用例库删除')
         from plugin_system import log_operation
-        log_operation('dept_testing', 'admin_case_delete',
-                      '管理员删除用例 #%s %s（%s）' % (case_id, (row or {}).get('code') or '', (row or {}).get('demand_no') or ''),
+        log_operation('dept_testing', 'library_case_delete',
+                      '用例库维护人删除用例 #%s %s（%s）' % (case_id, (row or {}).get('code') or '', (row or {}).get('demand_no') or ''),
                       operator=D.my_name())
         flash('用例已删除（已保留历史记录，操作已记日志）', 'warning')
     else:

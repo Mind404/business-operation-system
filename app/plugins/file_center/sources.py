@@ -107,7 +107,16 @@ def _item(**kw):
         context_json={}, note='',
     )
     base.update(kw)
-    p = abspath(base.get('stored_path') or '')
+    raw_path = base.get('stored_path') or ''
+    if not raw_path:
+        # 动态报告等只有下载路由、没有实体文件的索引，stored_path 必须保持为空；
+        # 不能 abspath('') 得到站点根目录 '.'，否则会被当成实体文件去核验。
+        base['stored_path'] = ''
+        p = ''
+    else:
+        p = abspath(raw_path)
+        # 数据库存相对 app 根的路径，跨机器/跨版本迁移才不会带死绝对路径
+        base['stored_path'] = raw_path
     if p and os.path.isfile(p):
         size, mtime = _stat(p)
         base['size'] = base.get('size') or size
@@ -431,6 +440,11 @@ def collect_dept():
         url = r.get('url') or ''
         stored = url.split('local:', 1)[1] if url.startswith('local:') else url.rsplit('/', 1)[-1]
         path = _dept_report_file(r)
+        # 历史/演示数据只有报告路由（/dept_testing/rounds/<rid>/report.html），
+        # 没有实体文件。这类报告按“动态报告”建链接索引，不参与物理文件完整性核验。
+        link_only = bool(path) and not os.path.isfile(rel_path(path)) and not url.startswith('local:')
+        if link_only:
+            path = ''
         orig = _name(stored)
         if not orig or orig.lower() in ('report.html', 'file'):
             orig = os.path.basename(path)
@@ -439,7 +453,7 @@ def collect_dept():
             source_plugin='dept_testing', source_type='测试报告', category='测试报告',
             source_id=str(r.get('id')), source_url='/dept_testing/reports/%s/file' % r.get('id'),
             page_url='/dept_testing/rounds/%s' % r.get('round_id') if r.get('round_id') else '/dept_testing/campaigns/%s' % r.get('campaign_id'),
-            stored_path=path, original_name=orig or (r.get('title') or '测试报告') + '.html',
+            stored_path=path, status='active', original_name=orig or (r.get('title') or '测试报告') + '.html',
             title=r.get('title') or '测试报告', business_no=b.get('batch_no') or '',
             product_code=b.get('product_code') or c.get('product_code') or '',
             version_no=b.get('version_no') or c.get('version_no') or '',

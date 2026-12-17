@@ -7,6 +7,7 @@
   批次由「迭代版本」自动派生，不再人工建批次。
 - 权限：平台管理员=测试管理员；其余账号=测试员（可看全部、只改自己创建的任务）；guest 只读。
 """
+import hashlib
 import json
 import os
 import re
@@ -359,7 +360,23 @@ TABLES = [
         username TEXT PRIMARY KEY,
         display_name TEXT DEFAULT '',
         qt_role TEXT DEFAULT 'user',
+        library_editor INTEGER DEFAULT 0,
         updated_at TEXT)'''),
+    ('qt_library_audit', '''CREATE TABLE IF NOT EXISTS qt_library_audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        item_type TEXT DEFAULT '',
+        item_id INTEGER DEFAULT 0,
+        action TEXT DEFAULT '',
+        before_json TEXT DEFAULT '',
+        after_json TEXT DEFAULT '',
+        operator TEXT DEFAULT '',
+        operator_name TEXT DEFAULT '',
+        ip TEXT DEFAULT '',
+        reason TEXT DEFAULT '',
+        prev_hash TEXT DEFAULT '',
+        record_hash TEXT DEFAULT '',
+        created_at TEXT,
+        UNIQUE(record_hash))'''),
     ('qt_settings', '''CREATE TABLE IF NOT EXISTS qt_settings (
         key TEXT PRIMARY KEY,
         value TEXT DEFAULT '')'''),
@@ -566,7 +583,9 @@ def ensure():
             ('idx_qt_feedbacks_status', 'qt_feedbacks', 'status, campaign_id'),
             ('idx_qt_campaign_reports', 'qt_campaign_reports', 'campaign_id'),
             ('idx_qt_release_notes', 'qt_release_notes', 'campaign_id'),
-            ('idx_qt_legacy_map', 'qt_legacy_map', 'source_db, source_table, legacy_id')):
+            ('idx_qt_legacy_map', 'qt_legacy_map', 'source_db, source_table, legacy_id'),
+            ('idx_qt_lib_audit_time', 'qt_library_audit', 'created_at'),
+            ('idx_qt_lib_audit_item', 'qt_library_audit', 'item_type, item_id')):
         try:
             con.execute('CREATE INDEX IF NOT EXISTS %s ON %s(%s)' % (name, _T[table], cols))
         except Exception:
@@ -579,6 +598,15 @@ def ensure():
                     con.execute('ALTER TABLE %s ADD COLUMN %s %s' % (_T[logical], name, ddl))
                 except Exception:
                     pass
+    # v17.9.22.0：用例库编辑权改为按人授权。升级时历史成员默认保留编辑权，
+    # 避免已在使用的人突然失去入口；新成员默认 0，必须由系统管理员在设置页授权。
+    have = {r[1] for r in con.execute('PRAGMA table_info(%s)' % _T['qt_members'])}
+    if 'library_editor' not in have:
+        try:
+            con.execute('ALTER TABLE %s ADD COLUMN library_editor INTEGER DEFAULT 0' % _T['qt_members'])
+            con.execute('UPDATE %s SET library_editor=1 WHERE qt_role!="guest"' % _T['qt_members'])
+        except Exception:
+            pass
     # v17.8.3.2：缺陷记录拆分 bug_no 与人类可读描述。历史自动缺陷把编号存在 description，
     # 这里一次性迁到 bug_no，description 留给真正的现象/复现步骤。
     try:
@@ -776,9 +804,19 @@ def can_view():
     return bool(me()) and role() in ('admin', 'user', 'guest')
 
 
+def library_editor():
+    """用例库维护权：管理员始终有；普通成员需在设置页被明确授权。"""
+    if is_admin():
+        return True
+    row = one('SELECT qt_role, library_editor FROM %s WHERE username=?' % t('qt_members'), (me(),))
+    if not row:
+        return False
+    return (row.get('qt_role') or '') == 'user' and int(row.get('library_editor') or 0) == 1
+
+
 def can_edit_library():
-    """共享资产库编辑权：管理员/研发可编辑，访客只读（与经典版 require_library 一致）。"""
-    return role() in ('admin', 'user')
+    """共享资产库编辑权：管理员，或被授权的用例库维护人；访客只读。"""
+    return library_editor()
 
 
 def can_edit(campaign=None, round_row=None):
@@ -859,11 +897,88 @@ def members():
     return out
 
 
-def upsert_member(username, display_name, qt_role):
-    run('INSERT INTO %s(username, display_name, qt_role, updated_at) VALUES (?,?,?,?) '
+def upsert_member(username, display_name, qt_role, library_editor=None):
+    row = one('SELECT * FROM %s WHERE username=?' % t('qt_members'), (username,))
+    if library_editor is None:
+        library_editor = 1 if (qt_role == 'admin') else int((row or {}).get('library_editor') or 0)
+    run('INSERT INTO %s(username, display_name, qt_role, library_editor, updated_at) VALUES (?,?,?,?,?) '
         'ON CONFLICT(username) DO UPDATE SET display_name=excluded.display_name, '
-        'qt_role=excluded.qt_role, updated_at=excluded.updated_at' % t('qt_members'),
-        (username, display_name or '', qt_role, now()))
+        'qt_role=excluded.qt_role, library_editor=excluded.library_editor, updated_at=excluded.updated_at' % t('qt_members'),
+        (username, display_name or '', qt_role, int(library_editor or 0), now()))
+
+
+# ---------------- 用例库操作留痕 ----------------
+_AUDIT_LOCK = threading.Lock()
+
+
+def _audit_json(value):
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+    return value or ''
+
+
+def _audit_payload(prev_hash, item_type, item_id, action, before_json, after_json,
+                   operator, operator_name, ip, reason, created_at):
+    raw = '\n'.join([
+        prev_hash or '', item_type or '', str(int(item_id or 0)), action or '',
+        before_json or '', after_json or '', operator or '', operator_name or '',
+        ip or '', reason or '', created_at or '',
+    ])
+    return hashlib.sha256(raw.encode('utf-8')).hexdigest()
+
+
+def audit_library(item_type, item_id, action, before=None, after=None, reason=''):
+    """写入一条不可篡改的用例库操作留痕，返回 record_hash。
+
+    每条记录包含前一条的哈希，形成链；修改任何历史记录都会导致后续校验失败。
+    """
+    from flask import has_request_context, request
+    ip = ''
+    if has_request_context():
+        ip = (request.headers.get('X-Forwarded-For') or request.remote_addr or '').split(',')[0].strip()
+    with _AUDIT_LOCK:
+        prev = one('SELECT record_hash FROM %s ORDER BY id DESC LIMIT 1' % t('qt_library_audit')) or {}
+        prev_hash = (prev or {}).get('record_hash') or ''
+        created_at = now()
+        before_json = _audit_json(before)
+        after_json = _audit_json(after)
+        record_hash = _audit_payload(prev_hash, item_type, item_id, action, before_json, after_json,
+                                     me(), my_name(), ip, reason, created_at)
+        run('INSERT INTO %s(item_type,item_id,action,before_json,after_json,operator,operator_name,ip,reason,'
+            'prev_hash,record_hash,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)' % t('qt_library_audit'),
+            (item_type or '', int(item_id or 0), action or '', before_json, after_json,
+             me(), my_name(), ip, reason or '', prev_hash, record_hash, created_at))
+        return record_hash
+
+
+def library_audit_logs(limit=200, item_type='', operator=''):
+    where, args = [], []
+    if item_type:
+        where.append('item_type=?')
+        args.append(item_type)
+    if operator:
+        where.append('operator=?')
+        args.append(operator)
+    sql = 'SELECT * FROM %s' % t('qt_library_audit')
+    if where:
+        sql += ' WHERE ' + ' AND '.join(where)
+    sql += ' ORDER BY id DESC LIMIT ?'
+    args.append(max(1, min(int(limit or 200), 1000)))
+    return q(sql, tuple(args))
+
+
+def verify_library_audit():
+    """校验留痕哈希链；返回 (ok, checked, first_bad_id, detail)。"""
+    rows = q('SELECT * FROM %s ORDER BY id' % t('qt_library_audit'))
+    prev = ''
+    for r in rows:
+        expect = _audit_payload(prev, r.get('item_type'), r.get('item_id'), r.get('action'),
+                                r.get('before_json'), r.get('after_json'), r.get('operator'),
+                                r.get('operator_name'), r.get('ip'), r.get('reason'), r.get('created_at'))
+        if (r.get('prev_hash') or '') != prev or (r.get('record_hash') or '') != expect:
+            return False, len(rows), r.get('id'), '第 %s 条记录哈希不匹配，留痕链可能被改动' % r.get('id')
+        prev = r.get('record_hash') or ''
+    return True, len(rows), 0, '全部 %d 条留痕校验通过' % len(rows)
 
 
 # ---------------- 缺陷删除墓碑 ----------------
