@@ -2101,13 +2101,25 @@ def item_restore(cid, kind, item_id):
     if cid == 0:
         if not D.can_edit_library():
             return _deny('只有被授权的用例库维护人可以操作')
+        before = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=0' % D.t(table), (item_id,))
         D.run('UPDATE %s SET deleted_at=NULL, deleted_by="" WHERE id=? AND campaign_id=0' % D.t(table), (item_id,))
+        if kind == 'case':
+            D.run('UPDATE %s SET status="active", updated_at=? WHERE id=? AND campaign_id=0' % D.t(table), (D.now(), item_id))
+        after = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=0' % D.t(table), (item_id,))
+        D.audit_library(kind, item_id, 'restore', before=before, after=after,
+                        reason='回收站恢复公共用例资产')
         flash('共享资产已恢复', 'success')
         return redirect(url_for('dept_testing.library_trash', campaign='0'))
     c = _campaign_or_404(cid)
     if not c or not D.can_edit(c):
         return _deny()
+    before = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=?' % D.t(table), (item_id, cid))
     D.run('UPDATE %s SET deleted_at=NULL, deleted_by="" WHERE id=? AND campaign_id=?' % D.t(table), (item_id, cid))
+    if kind == 'case':
+        D.run('UPDATE %s SET status="active", updated_at=? WHERE id=? AND campaign_id=?' % D.t(table), (D.now(), item_id, cid))
+    after = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=?' % D.t(table), (item_id, cid))
+    D.audit_library(kind, item_id, 'restore', before=before, after=after,
+                    reason='回收站恢复任务内测试资产')
     for r in D.q('SELECT id FROM %s WHERE campaign_id=?' % D.t('qt_rounds'), (cid,)):
         D.sync_round(r['id'])
     flash('已恢复；如果它原来关联了测试点或用例，需要到回收站逐个恢复', 'success')

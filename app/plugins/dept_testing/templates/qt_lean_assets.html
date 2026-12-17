@@ -16,6 +16,11 @@
       <button type="button" class="qt-btn" onclick="document.getElementById('import-dialog').showModal()">导入</button>
       {% endif %}
       {% if library_editable %}<a class="qt-btn" href="{{ url_for('dept_testing.library_audit') }}">操作留痕</a>{% endif %}
+      {% if qt_admin %}
+      <a class="qt-btn" href="{{ url_for('dept_testing.library_trash') }}">回收站</a>
+      {% elif library_editable %}
+      <a class="qt-btn" href="{{ url_for('dept_testing.library_trash', campaign=0) }}">公共回收站</a>
+      {% endif %}
       <a class="qt-btn" href="{{ url_for('dept_testing.asset_export', q=keyword, product=product, module_id=module_id, demand=demand, case_type=case_type, test_env=test_env) }}">导出</a>
       <a class="qt-btn" href="{{ url_for('dept_testing.asset_template') }}">下载模板</a>
     </div>
