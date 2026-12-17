@@ -157,18 +157,22 @@ def collect_demand():
             path = os.path.join(DEMAND_ROOT, 'demand_order', str(a.get('order_id') or ''), stored)
         original = a.get('original_name') or os.path.basename(stored) or stored
         no = o.get('no') or ('REQ-%s' % a.get('order_id'))
+        field = (a.get('field') or '').strip()
+        field_label = {'dev_plan': '实现方案附件', 'self_test_points': '开发自测点附件',
+                       'qa_test_points': '测试要点附件', 'test_plan': '测试方案附件'}.get(field, '需求附件')
         items.append(_item(
             source_key='demand_order:attachment:%s' % a.get('id'),
-            source_plugin='demand_order', source_type='需求附件', category='需求附件',
+            source_plugin='demand_order', source_type=field_label, category=field_label,
             source_id=str(a.get('id')), source_url='/demand_orders/%s/scheme/file/%s' % (a.get('order_id'), a.get('id')),
             page_url='/demand_orders/%s' % a.get('order_id'),
             stored_path=path, original_name=original,
-            title='%s · %s' % (no, original),
+            title='%s · %s · %s' % (no, field_label, original),
             business_no=no, product_code=o.get('product_code') or '', version_no=o.get('version_no') or '',
             owner=o.get('owner') or o.get('scheme_owner') or '',
             uploader=a.get('uploaded_by') or '', source_time=a.get('uploaded_at') or '',
             context_json={
                 '需求单号': no, '需求标题': o.get('title') or '', '需求状态': o.get('status') or '',
+                '附件类型': field_label,
                 '产品': o.get('product_code') or '', '版本': o.get('version_no') or '',
                 '负责人': o.get('owner') or '', '方案负责人': o.get('scheme_owner') or '',
                 '来源': o.get('source') or '', '优先级': o.get('priority') or '',

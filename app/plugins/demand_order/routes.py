@@ -723,19 +723,17 @@ def _consume_grant(order_id, scope):
 def _can_review(row):
     """当前需求确认人可以评审；系统管理员是显式超级权限，可代评审。
 
-    业务上管理员默认不担任确认人；一旦管理员代评审，必须由路由写操作日志和时间线，
-    保留“谁在什么时间替谁做了决定”的痕迹。只有需求提出人不能自审；一人多岗下，
-    计划岗代他人登记后再作为确认人评审是正常业务，登记人不再被当作自审拦截。
+    v17.9.23.0：组织内一人多岗是常态，取消“提出人/登记人不能评审自己”的硬限制。
+    同一人兼任登记、提出、确认、审批时按正常评审放行，但路由必须写清“本人评审”
+    的时间线和操作日志，保留谁在什么时间做了决定的痕迹。
     """
     me = _me()
     if _is_admin():
         return True
-    if _same_user(me, row['proposer']):
-        return False
     confirmer = (row['confirmer'] or row['owner'] or '').strip()
     if confirmer:
         return _same_user(me, confirmer)
-    return False
+    return _same_user(me, row['owner'])
 
 
 def _can_transfer(row):
@@ -1107,10 +1105,9 @@ def _todo_sql_condition():
             "(status='待验收确认' AND %s)" % person_in('confirmer', 'owner'),
         ]
     else:
-        # 普通用户待评审：确认人（或回退的负责人）必须是本人，且提出人不能自审。
+        # v17.9.23.0：一人多岗，确认人是本人（哪怕同时也是提出人/登记人）也进待办。
         conds = [
-            "(status='待评审' AND %s AND NOT %s)"
-            % (person_expr(review_assignee), person_in('proposer')),
+            "(status='待评审' AND %s)" % person_expr(review_assignee),
             "(status='待方案' AND (%s OR %s))" % (
                 person_in('scheme_owner'), participants_in('scheme_participants')),
             "(status='待测试方案' AND (%s OR %s))" % (
@@ -1291,6 +1288,8 @@ def _current_scheme(order_id):
 
 
 SCHEME_FILE_FIELDS = {'dev_plan': '实现方案', 'self_test_points': '开发自测点', 'qa_test_points': '测试要点'}
+TEST_PLAN_FIELD = 'test_plan'
+TEST_PLAN_LABEL = '测试方案'
 
 
 def _safe_original_name(name):
@@ -1309,6 +1308,21 @@ def _scheme_files(order_id):
     for r in rows:
         out.setdefault(r['field'], []).append(r)
     return out
+
+
+def _test_plan_files(order_id):
+    """测试方案阶段单独上传的附件；与方案附件共用表，但只认 test_plan 字段。"""
+    return get_db().execute('SELECT * FROM %s WHERE order_id=? AND field=? ORDER BY id DESC' % _t(L_FILES),
+                            (order_id, TEST_PLAN_FIELD)).fetchall()
+
+
+def _current_test_plan_note(row, scheme=None):
+    """测试方案正文：优先读当前方案版本，老数据回退工单快照字段。"""
+    scheme = scheme if scheme is not None else _current_scheme(row['id'])
+    value = (scheme['test_plan_note'] if scheme else '') or ''
+    if not value and 'test_plan_note' in row.keys():
+        value = row['test_plan_note'] or ''
+    return value.strip()
 
 
 def _timeline(order_id):
@@ -3151,14 +3165,11 @@ def new():
         mode = _form('review_mode') or ('紧急需求' if priority == '紧急' else '普通需求')
         proposer = _form('proposer') or _my_name()
         confirmer = _known_username(_form('confirmer'))
+        # v17.9.23.0：不强制独立确认人；不选时默认登记人本人，一人多岗可直接自评。
         if not _form('confirmer'):
-            flash('必须指定需求确认人，不能默认由登记人自己确认', 'error')
-            return _render_new_form(request.form, bug_context, linked_demands)
+            confirmer = _known_username(proposer) or _my_name()
         if not confirmer:
             flash('需求确认人不在人员档案中，请从下拉名单选择', 'error')
-            return _render_new_form(request.form, bug_context, linked_demands)
-        if _same_user(confirmer, proposer) or _same_user(confirmer, _me()):
-            flash('需求确认人不能是提出人/登记人本人（禁止自审），请指定其他人', 'error')
             return _render_new_form(request.form, bug_context, linked_demands)
         source_ref = _form('source_ref')
         if bug_context and bug_no:
@@ -3679,10 +3690,11 @@ def detail(order_id):
                                  or row['test_plan_participants'] or '').strip()
     current_test_output_date = ((scheme['test_plan_output_date'] if scheme else '')
                                 or row['test_plan_output_date'] or '').strip()
-    forbidden_actors = [row['scheme_owner'], row['proposer'], row['created_by']]
-    assignable_users = [u for u in _users()
-                        if _same_user(u['username'], current_test_owner)
-                        or not any(_same_user(u['username'], x) for x in forbidden_actors if (x or '').strip())]
+    current_test_plan_note = ((scheme['test_plan_note'] if scheme else '')
+                              or (row['test_plan_note'] if 'test_plan_note' in row.keys() else '')
+                              or '').strip()
+    # v17.9.23.0：一人多岗，测试方案确认人允许与方案制定人、提出人、登记人重复，不再过滤候选人。
+    assignable_users = list(_users())
     # 方案已固定后不再展示新增/编辑用例窗口；只有管理员批准的限时解除窗口才重新开放。
     test_design_form_editable = bool(test_design_editable and (not test_locked or test_unlock.get('grant') or _is_admin()))
     test_cases = test_design.cases_for(dict(row))
@@ -3705,19 +3717,13 @@ def detail(order_id):
     confirmer_raw = (row['confirmer'] or '').strip()
     effective_confirmer = confirmer_raw or (row['owner'] or '').strip()
     reviewer_label = _display_name(effective_confirmer) or '未指定确认人'
-    self_review = bool(effective_confirmer) and _same_user(effective_confirmer, row['proposer'])
     admin_override_review = bool(_is_admin() and row['status'] == STATUS_NEW
                                  and effective_confirmer and not _same_user(_me(), effective_confirmer))
     review_blocked_reason = ''
-    if row['status'] == STATUS_NEW and not can_review and self_review:
-        review_blocked_reason = ('当前确认人是需求提出人，不能评审自己的需求；请转交其他确认人'
-                                  if confirmer_raw else '未指定独立确认人，当前兜底确认人是需求提出人，不能自审')
-    elif row['status'] == STATUS_NEW and not can_review and not effective_confirmer:
+    if row['status'] == STATUS_NEW and not can_review and not effective_confirmer:
         review_blocked_reason = '未指定需求确认人，无法评审'
     transfer_users = [u for u in _users()
-                      if not _same_user(u['username'], row['proposer'])
-                      and not _same_user(u['username'], row['created_by'])
-                      and not _same_user(u['username'], effective_confirmer)]
+                      if not _same_user(u['username'], effective_confirmer)]
     back_ctx = _return_context(request.args.get('return_to'), highlight_id=row['id'])
     plan_meta = _plan_meta(dict(row), _version_status_lookup())
     return render_template('do_detail.html', row=row, tab=tab, default_tab=default_tab, scheme=scheme,
@@ -3741,6 +3747,8 @@ def detail(order_id):
                            current_test_output_date=current_test_output_date,
                            assignable_users=assignable_users,
                            scheme_files=_scheme_files(order_id),
+                           test_plan_text=current_test_plan_note,
+                           test_plan_files=_test_plan_files(order_id),
                            can_test_design_edit=test_design_editable,
                            test_design_form_editable=test_design_form_editable,
                            test_design_admin_override=bool(_is_admin() and test_locked and (row['status'] == STATUS_CLOSED or test_locked)),
@@ -3984,9 +3992,6 @@ def transfer_confirmer(order_id):
     if _same_user(new_confirmer, current):
         flash('转交对象不能是当前确认人', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='overview'))
-    if _same_user(new_confirmer, row['proposer']) or _same_user(new_confirmer, row['created_by']):
-        flash('提出人/登记人不能担任需求确认人（禁止自审），请选择其他人', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='overview'))
     db = get_db()
     db.execute('UPDATE %s SET confirmer=?, updated_at=? WHERE id=?' % _t(L_ORDERS),
                (new_confirmer, _now(), order_id))
@@ -4009,23 +4014,22 @@ def review(order_id):
     _ensure_tables()
     row = _get(order_id)
     if not _can_review(row):
-        if _same_user(_me(), row['proposer']):
-            flash('提出人不能评审自己的需求，请先转交给其他确认人', 'error')
-        else:
-            flash('只有当前需求确认人可以评审这张需求；如需更换确认人，请先转交', 'error')
+        flash('只有当前需求确认人可以评审这张需求；如需更换确认人，请先转交', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id))
     if row['status'] != STATUS_NEW and not _is_admin():
         flash('只有「待评审」的需求可以评审，当前状态：%s' % row['status'], 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id))
     confirmer = (row['confirmer'] or row['owner'] or '').strip()
     admin_override = bool(_is_admin() and not _same_user(_me(), confirmer))
-    admin_self_review = bool(_is_admin() and (
-        _same_user(_me(), row['proposer']) or _same_user(_me(), row['created_by'])))
+    # v17.9.23.0：允许同一人兼任登记/提出/确认/审批；自评不再拦截，只把事实写进时间线。
+    self_review = bool(
+        confirmer and _same_user(_me(), confirmer)
+        and (_same_user(_me(), row['proposer']) or _same_user(_me(), row['created_by'])))
     override_note = ''
     if admin_override:
         override_note = '；系统管理员代评审，原确认人 %s' % (_display_name(confirmer) or confirmer or '未指定')
-    elif admin_self_review:
-        override_note = '；系统管理员自审（单管理员兜底，已留审计记录）'
+    elif self_review:
+        override_note = '；本人评审（一人多岗：登记/提出/确认为同一人，已留审计记录）'
     # 审批后台化：若平台给「需求登记」配了审批，评审必须等审批实例完成，不能绕过。
     allowed, reason, review_gate, _ = _wf_gate('demand_order.review', row, 'demand_order.registered')
     if not allowed:
@@ -4231,6 +4235,88 @@ def scheme_file_delete(order_id, file_id):
     return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
 
 
+# ---------------------------------------------------------------- 测试方案正文 + 附件
+@blueprint.route('/<int:order_id>/test-plan', methods=['POST'])
+def test_plan_save(order_id):
+    """测试方案确认人在「测试方案」页编写方案正文并上传可选附件。
+
+    v17.9.23.0：正文写入当前方案版本，附件落到 demand_order_attachments(field=test_plan)，
+    资料中心会按需求附件来源统一建索引、核 SHA256，可参与审计回溯。
+    """
+    _ensure_tables()
+    row = _get(order_id)
+    if not _can_test_design_edit(row):
+        flash('测试方案已固定或当前账号无权限；如需修改请先申请解除测试方案固定', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    note = _form('test_plan_note')
+    if not note:
+        flash('测试方案正文必填；请写清测试范围、策略、环境和出口标准', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design') + '#test-plan-card')
+    files = request.files.getlist('files')
+    db = get_db()
+    saved = 0
+    for f in files:
+        if not f or not f.filename:
+            continue
+        if f.content_length and f.content_length > 20 * 1024 * 1024:
+            flash('附件「%s」超过 20MB，已跳过' % f.filename, 'error')
+            continue
+        ext = os.path.splitext(f.filename)[1].lower()
+        ext = ext if re.fullmatch(r'\.[a-z0-9]{1,8}', ext or '') else ''
+        subdir = str(order_id)
+        os.makedirs(os.path.join(UPLOAD_ROOT, 'demand_order', subdir), exist_ok=True)
+        stored = uuid.uuid4().hex + ext
+        rel = os.path.join('demand_order', subdir, stored).replace('\\', '/')
+        f.save(os.path.join(UPLOAD_ROOT, rel))
+        size = os.path.getsize(os.path.join(UPLOAD_ROOT, rel))
+        if size > 20 * 1024 * 1024 or size == 0:
+            try:
+                os.remove(os.path.join(UPLOAD_ROOT, rel))
+            except OSError:
+                pass
+            flash('附件「%s」%s，已跳过' % (f.filename, '超过 20MB' if size > 20 * 1024 * 1024 else '是空文件'), 'error')
+            continue
+        db.execute('INSERT INTO %s (order_id, field, filename, original_name, size, uploaded_by, uploaded_at) '
+                   'VALUES (?,?,?,?,?,?,?)' % _t(L_FILES),
+                   (order_id, TEST_PLAN_FIELD, rel, _safe_original_name(f.filename), size, _my_name(), _now()))
+        saved += 1
+    db.execute('UPDATE %s SET test_plan_note=? WHERE order_id=? AND is_current=1' % _t(L_SCHEMES), (note, order_id))
+    db.commit()
+    _tl(order_id, '保存测试方案', '正文 %d 字；新增附件 %d 个' % (len(note), saved))
+    log_operation('demand_order', 'test_plan_save',
+                  '需求 #%s 保存测试方案，正文 %d 字，附件 %d 个' % (order_id, len(note), saved),
+                  operator=_my_name())
+    flash('测试方案已保存%s' % ('，并上传 %d 个附件' % saved if saved else ''), 'success')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design') + '#test-plan-card')
+
+
+@blueprint.route('/<int:order_id>/test-plan/file/<int:file_id>/delete', methods=['POST'])
+def test_plan_file_delete(order_id, file_id):
+    _ensure_tables()
+    row = _get(order_id)
+    if not _can_test_design_edit(row):
+        flash('测试方案已固定或当前账号无权限；如需删改请先申请解除测试方案固定', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    db = get_db()
+    f = db.execute('SELECT * FROM %s WHERE id=? AND order_id=? AND field=?' % _t(L_FILES),
+                   (file_id, order_id, TEST_PLAN_FIELD)).fetchone()
+    if not f:
+        abort(404)
+    path = os.path.join(UPLOAD_ROOT, f['filename'])
+    if os.path.isfile(path):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    db.execute('DELETE FROM %s WHERE id=?' % _t(L_FILES), (file_id,))
+    db.commit()
+    _tl(order_id, '删除测试方案附件', f['original_name'])
+    log_operation('demand_order', 'test_plan_file_delete',
+                  '需求 #%s 删除测试方案附件 %s' % (order_id, f['original_name']), operator=_my_name())
+    flash('测试方案附件已删除', 'success')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design') + '#test-plan-card')
+
+
 # ---------------------------------------------------------------- 方案锁定 + 指派测试方案确认人
 @blueprint.route('/<int:order_id>/assign_plan', methods=['POST'])
 def assign_plan(order_id):
@@ -4361,11 +4447,7 @@ def scheme(order_id):
             and not _same_user(test_plan_owner, current_test_owner):
         flash('方案已固定，重新固定不能顺带更换测试方案确认人；如需换人，请在重新固定后走「转派测试方案确认人」并写明原因', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
-    if lock and test_plan_owner:
-        forbidden = [row['scheme_owner'], row['proposer'], row['created_by']]
-        if any(_same_user(test_plan_owner, x) for x in forbidden if (x or '').strip()):
-            flash('测试方案确认人不能是方案制定人、需求提出人或登记人，请选择独立的确认人', 'error')
-            return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+    # v17.9.23.0：一人多岗，测试方案确认人允许由方案制定人/提出人/登记人本人兼任，不再拦截。
     scheme_gate = ''
     if lock:
         allowed, reason, scheme_gate, _ = _wf_gate('demand_order.scheme.lock', row, 'demand_order.review.passed')
@@ -4380,10 +4462,14 @@ def scheme(order_id):
                  or (old['scheme_output_date'] if old else '') or (row['expected_date'] or ''))
     scope_vals = request.form.getlist('test_scope') or []
     scope = ','.join([s for s in scope_vals if s in ('新增设计', '基线功能', '回归缺陷')])
+    # 测试方案正文由「测试方案」页独立维护；方案页没有该字段时沿用当前版本，避免保存方案把正文清空。
+    scheme_test_plan_note = _form('test_plan_note')
+    if 'test_plan_note' not in request.form:
+        scheme_test_plan_note = (old['test_plan_note'] if old else '') or ''
     data = (level, LEVEL_MAP.get(level, ('', ''))[1],
             _form('dev_plan'), _form('change_scope'), _form('self_test_points'), _form('qa_test_points'),
             plan_date, _form('dev_done_date'), _form('test_date'),
-            scope, _form('test_plan_note'), test_plan_owner, test_plan_participants,
+            scope, scheme_test_plan_note, test_plan_owner, test_plan_participants,
             test_plan_output_date, _form('note'))
     if old and not lock:
         db.execute('UPDATE %s SET level=?, decider=?, dev_plan=?, change_scope=?, self_test_points=?, '
@@ -4505,6 +4591,11 @@ def test_design_lock(order_id):
     if not _can_test_design_edit(row):
         flash('只有测试方案确认人/参与人，或已获管理员批准的修改窗口，才能锁定测试方案', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    scheme_now = _current_scheme(order_id)
+    plan_note = _current_test_plan_note(row, scheme_now)
+    if not plan_note:
+        flash('锁定测试方案前必须填写「测试方案」正文（测试范围、策略、环境与出口标准）', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design') + '#test-plan-card')
     summary = test_assets.plan_summary(dict(row))
     ok, msg = test_assets.lock_plan(dict(row), _my_name())
     if not ok:
@@ -4521,7 +4612,8 @@ def test_design_lock(order_id):
                % _t(L_SCHEMES), (_my_name(), _now(), order_id))
     db.commit()
     _close_unlock_window(order_id, 'test_plan')
-    _tl(order_id, '测试方案锁定', '共 %d 条测试用例；锁定人 %s' % (locked, _my_name()))
+    _tl(order_id, '测试方案锁定', '测试方案正文 %d 字、方案附件 %d 个、测试用例 %d 条；锁定人 %s'
+        % (len(plan_note), len(_test_plan_files(order_id)), locked, _my_name()))
     log_operation('demand_order', 'test_design_lock',
                   '工单 %s 测试方案锁定，用例 %d 条' % (row['no'] or order_id, locked),
                   operator=_my_name())

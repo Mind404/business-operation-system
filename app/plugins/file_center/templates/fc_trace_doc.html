@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{{ data.title }}</title>
 <style>{{ css|safe }}</style>
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/readability.css') }}?v={{ app_version }}">
+    <link rel="stylesheet" href="{{ static_url|default('/static') }}/css/readability.css?v={{ app_version|default('') }}">
 </head>
 <body style="margin:0;background:#f4f7fb;">
 {% include "_trace_body.html" %}

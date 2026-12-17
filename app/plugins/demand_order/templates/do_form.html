@@ -133,12 +133,12 @@
         <div class="do-muted" style="margin-top:4px">评审页只读，不再允许改评审口径。</div>
       </div>
       <div class="do-field">
-        <label class="do-label">需求确认人 *</label>
-        <select class="do-input" name="confirmer" data-searchable required>
-          <option value="">请选择需求确认人</option>
+        <label class="do-label">需求确认人 <span class="do-hint">可不选，默认登记人本人</span></label>
+        <select class="do-input" name="confirmer" data-searchable>
+          <option value="">不选则默认登记人本人</option>
           {% for u in users %}<option value="{{ u.username }}" {{ 'selected' if data.get('confirmer', data.get('owner',''))==u.username }}>{{ u.display_name or u.username }}（{{ u.username }}）</option>{% endfor %}
         </select>
-        <div class="do-muted" style="margin-top:4px">由他判断做/不做、方案等级；判断不了可转交其他确认人。</div>
+        <div class="do-muted" style="margin-top:4px">由他判断做/不做、方案等级；一人多岗可选中本人，评审会留“本人评审”记录。</div>
       </div>
       <div class="do-field"></div>
     </div>

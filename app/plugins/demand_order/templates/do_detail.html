@@ -442,7 +442,7 @@
             {% else %}
             <div class="do-readonly" style="color:#52637a">方案固定时选择</div>
             {% endif %}
-            <div class="do-muted" style="font-size:12.5px;margin-top:4px">点「固定方案并交接」时才生效；不能与方案制定人、需求提出人、登记人相同。</div>
+            <div class="do-muted" style="font-size:12.5px;margin-top:4px">点「固定方案并交接」时才生效；一人多岗时可与方案制定人、需求提出人、登记人相同（会留操作记录）。</div>
           </div>
           <div class="do-field"><label class="do-label">测试方案参与人</label>
             {% if can_scheme_edit and not scheme_locked %}
@@ -603,6 +603,61 @@
       <p class="do-muted" style="margin:10px 0 0">这里是方案页的只读副本；需要修改时回「方案与验收」，由方案负责人按解除审批流程处理。</p>
       {% else %}
       <p class="do-muted" style="margin:0">方案还没生成，暂时没有可对照的变更点和验收信息。</p>
+      {% endif %}
+    </div>
+
+    <div class="do-card" id="test-plan-card" style="border-color:#dbeafe;background:#f8fbff">
+      <h2>测试方案 <span class="do-muted" style="font-weight:400">测试方案确认人编写 · 正文必填，附件可选</span></h2>
+      <div class="do-flow-note">
+        <b>锁定前必须完成</b>
+        <span>写清测试范围、测试策略、环境与数据准备、准入/准出标准；锁定测试方案前正文不能为空。附件会同步进入资料中心审计索引，可追溯上传人和时间。</span>
+      </div>
+      {% if test_design_form_editable %}
+      <form method="post" enctype="multipart/form-data" action="{{ url_for('demand_order.test_plan_save', order_id=row['id']) }}">
+        <div class="do-field">
+          <label class="do-label">测试方案正文 <em class="do-req">*</em><span class="do-hint">锁定测试方案前必填</span></label>
+          <textarea class="do-textarea" name="test_plan_note" required style="min-height:150px" placeholder="示例：1. 测试范围：…；2. 测试策略：…；3. 环境与数据：…；4. 准入/准出标准：…">{{ test_plan_text }}</textarea>
+        </div>
+        <div style="margin-top:10px;padding:10px 12px;border:1px solid #dce8f7;border-left:3px solid #7aa7e0;border-radius:8px;background:#fff">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+            <span style="font-size:13.5px;font-weight:600;color:#1f3b63">补充附件到「测试方案」</span>
+            <span style="font-size:12.5px;color:#475467;background:#f8fafc;border:1px solid #e4e7ec;border-radius:10px;padding:0 7px;line-height:18px">可选</span>
+            <span class="do-muted" style="font-size:12.5px">已有 {{ test_plan_files|length }} 个</span>
+          </div>
+          <div class="do-muted" style="font-size:13px;margin-bottom:6px">可上传：测试方案文档、测试数据说明、环境拓扑、脚本清单；单个文件不超过 20MB。</div>
+          {% for f in test_plan_files %}
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0">
+            <a href="{{ url_for('demand_order.scheme_file', order_id=row['id'], file_id=f['id']) }}" style="font-size:13px">{{ f['original_name'] }}</a>
+            <span class="do-muted" style="font-size:12.5px">{{ (f['size'] / 1024)|round(1) }} KB · {{ f['uploaded_by'] }} · {{ f['uploaded_at'] }}</span>
+            <form method="post" action="{{ url_for('demand_order.test_plan_file_delete', order_id=row['id'], file_id=f['id']) }}" onsubmit="return confirm('删除这个测试方案附件？')" style="display:inline">
+              <button class="do-btn" type="submit" style="padding:2px 8px;font-size:12.5px">删除</button>
+            </form>
+          </div>
+          {% else %}
+          <div class="do-muted" style="font-size:13px;margin:2px 0 4px">暂无附件</div>
+          {% endfor %}
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
+            <input type="file" name="files" multiple style="font-size:13px;max-width:220px">
+            <button class="do-btn" type="submit">保存测试方案</button>
+            <span class="do-muted" style="font-size:12.5px">正文和附件一起保存；保存后仍可在锁定前继续修改。</span>
+          </div>
+        </div>
+      </form>
+      {% else %}
+      <div class="do-label">测试方案正文</div>
+      <div class="do-readonly" style="white-space:pre-wrap;line-height:1.7;min-height:64px">{{ test_plan_text or '未填写测试方案正文' }}</div>
+      <div style="margin-top:10px;padding:10px 12px;border:1px solid #e4e7ec;border-radius:8px;background:#fff">
+        <div style="font-size:13.5px;font-weight:600;color:#1f3b63;margin-bottom:6px">测试方案附件（{{ test_plan_files|length }} 个）</div>
+        {% for f in test_plan_files %}
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0">
+          <a href="{{ url_for('demand_order.scheme_file', order_id=row['id'], file_id=f['id']) }}" style="font-size:13px">{{ f['original_name'] }}</a>
+          <span class="do-muted" style="font-size:12.5px">{{ (f['size'] / 1024)|round(1) }} KB · {{ f['uploaded_by'] }} · {{ f['uploaded_at'] }}</span>
+        </div>
+        {% else %}
+        <div class="do-muted" style="font-size:13px">暂无附件</div>
+        {% endfor %}
+        <p class="do-muted" style="margin:8px 0 0;font-size:12.5px">测试方案已固定，正文和附件只读；需要修改请走「申请解除测试方案固定」。</p>
+      </div>
       {% endif %}
     </div>
 
