@@ -17,6 +17,9 @@ from datetime import datetime
 from plugin_system import create_plugin_table, get_plugin_db, _plugin_db_path
 
 PID = 'dept_testing'
+_CODE_LOCK = threading.Lock()
+_ENSURE_LOCK = threading.Lock()
+_ENSURE_DONE = False
 
 # 逻辑表名 → 实际表名缓存
 _T = {}
@@ -114,6 +117,9 @@ TABLES = [
         deleted_by TEXT DEFAULT '',
         created_at TEXT,
         updated_at TEXT)'''),
+    ('qt_code_sequences', '''CREATE TABLE IF NOT EXISTS qt_code_sequences (
+        kind TEXT PRIMARY KEY,
+        value INTEGER DEFAULT 0)'''),
     ('qt_cases', '''CREATE TABLE IF NOT EXISTS qt_cases (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         campaign_id INTEGER NOT NULL,
@@ -522,14 +528,28 @@ def db():
 
 
 def ensure():
-    """幂等建表：新表走平台统一入口，dt_* 保持原有契约并补列。"""
-    if _T:
+    """幂等建表：新表走平台统一入口，dt_* 保持原有契约并补列。
+
+    首次请求可能有多个线程同时触发建表；用锁串行化并只在全部表登记完成后
+    才置 _ENSURE_DONE，避免部分线程拿到半成品 _T 后在新建表上查询报
+    “no such table”。建表失败时清空缓存，允许下一次请求重新自愈。
+    """
+    global _ENSURE_DONE
+    if _ENSURE_DONE:
         return _T
-    for logical, ddl in TABLES:
-        actual = create_plugin_table(PID, logical, ddl)
-        _T[logical] = actual
-    _T['dt_batches'] = create_plugin_table(PID, 'dt_batches', DT_BATCHES_DDL)
-    _T['dt_items'] = create_plugin_table(PID, 'dt_items', DT_ITEMS_DDL)
+    with _ENSURE_LOCK:
+        if _ENSURE_DONE:
+            return _T
+        try:
+            for logical, ddl in TABLES:
+                actual = create_plugin_table(PID, logical, ddl)
+                _T[logical] = actual
+            _T['dt_batches'] = create_plugin_table(PID, 'dt_batches', DT_BATCHES_DDL)
+            _T['dt_items'] = create_plugin_table(PID, 'dt_items', DT_ITEMS_DDL)
+            _ENSURE_DONE = True
+        except Exception:
+            _T.clear()
+            raise
     con = db()
     for name, table, cols in (
             ('idx_qt_rounds_campaign', 'qt_rounds', 'campaign_id'),
@@ -686,16 +706,33 @@ def tname(kind):
 
 
 def next_code(kind):
-    """全库递增业务编号：REQ-001 / TP-001 / TC-001 / BC-001。"""
+    """全库递增业务编号：REQ-001 / TP-001 / TC-001 / BC-001。
+
+    通过独立序列表 + 进程内锁分配编号，杜绝并发新增时 select max 后同时插入
+    导致重复编号。序列表首次使用时从现有最大编号初始化，已有重复编号不会
+    影响后续新编号的唯一性。
+    """
     prefix = {'requirement': 'REQ', 'point': 'TP', 'case': 'TC', 'baseline': 'BC'}[kind]
+    ensure()
+    seq_table = t('qt_code_sequences')
     table = tname(kind)
-    rows = db().execute('SELECT code FROM %s WHERE code LIKE ?' % t(table), (prefix + '-%',)).fetchall()
-    mx = 0
-    for (c,) in rows:
-        tail = (c or '')[len(prefix) + 1:]
-        if tail.isdigit():
-            mx = max(mx, int(tail))
-    return '%s-%03d' % (prefix, mx + 1)
+    with _CODE_LOCK:
+        con = db()
+        row = con.execute('SELECT value FROM %s WHERE kind=?' % seq_table, (kind,)).fetchone()
+        if row is None:
+            mx = 0
+            rows = con.execute('SELECT code FROM %s WHERE code LIKE ?' % table, (prefix + '-%',)).fetchall()
+            for (c,) in rows:
+                tail = (c or '')[len(prefix) + 1:]
+                if tail.isdigit():
+                    mx = max(mx, int(tail))
+            value = mx + 1
+            con.execute('INSERT OR REPLACE INTO %s(kind,value) VALUES (?,?)' % seq_table, (kind, value))
+        else:
+            value = int(row[0] or 0) + 1
+            con.execute('UPDATE %s SET value=? WHERE kind=?' % seq_table, (value, kind))
+        con.commit()
+    return '%s-%03d' % (prefix, value)
 
 
 def normalize_version(v):
