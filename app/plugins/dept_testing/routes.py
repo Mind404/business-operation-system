@@ -3690,7 +3690,7 @@ def analytics():
         round_rows.append(st)
     rate = round(agg.get('pass', 0) * 100.0 / total, 1) if total else 0
 
-    # 五类维度报表：需求类型 / 需求模块 / 测试方法 / 用例类型 / 测试环境
+    # 四类维度报表：需求类型 / 需求模块 / 用例类型 / 测试环境（测试方法已从界面移除）
     case_cid = cid
     if rid and not case_cid:
         rr = D.one('SELECT campaign_id FROM %s WHERE id=?' % D.t('qt_rounds'), (rid,))
@@ -3705,8 +3705,7 @@ def analytics():
     dims = []
     for key, label, expr in (
             ('req_type', '需求类型', 'q.req_type'), ('module', '需求模块', 'q.module'),
-            ('method', '测试方法', 'p.design_method'), ('case_type', '用例类型', 'cs.case_type'),
-            ('env', '测试环境', 'cs.test_env')):
+            ('case_type', '用例类型', 'cs.case_type'), ('env', '测试环境', 'cs.test_env')):
         sql = ('SELECT COALESCE(NULLIF(%s, ""), "未填写") label, COUNT(*) total, '
                'SUM(CASE WHEN x.result="pass" THEN 1 ELSE 0 END) pass, '
                'SUM(CASE WHEN x.result="fail" THEN 1 ELSE 0 END) fail, '

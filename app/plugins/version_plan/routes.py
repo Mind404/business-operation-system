@@ -1728,7 +1728,7 @@ def version_add_demand(no):
     if not _can_manage_version(v):
         flash('你不是产品「%s」的负责人，不能往这个版本里拉需求' % (v['product_code'] or '未指定'), 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
-    if v['status'] != '规划中':
+    if v['status'] != '规划中' and not _is_admin():
         flash('只有「规划中」的版本可以挂需求，当前：%s（需求构成已锁定）' % v['status'], 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     ids = _parse_order_ids()
@@ -2248,7 +2248,7 @@ def version_release_submit(no):
     if not _release_submitter_allowed(v):
         flash('只有这个版本的测试负责人、产品负责人或平台管理员可以提交发布评审', 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
-    if v['status'] not in ('测试中', '待发布评审'):
+    if v['status'] not in ('测试中', '待发布评审') and not _is_admin():
         flash('只有测试阶段或待发布评审的版本可以提交发布评审，当前：%s' % v['status'], 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     if (v.get('release_review_status') or '') == '待评审':

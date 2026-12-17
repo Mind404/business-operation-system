@@ -651,7 +651,7 @@
       </div>
       <div class="qt-table-wrap" style="margin-top:10px">
         <table class="qt-table qt-plan-cases">
-          <thead><tr><th style="width:82px">用例编号</th><th>用例标题 / 步骤 / 预期</th><th style="width:58px">优先级</th><th style="width:70px">类型</th><th style="width:74px">环境</th><th style="width:110px">设计方法</th></tr></thead>
+          <thead><tr><th style="width:82px">用例编号</th><th>用例标题 / 步骤 / 预期</th><th style="width:58px">优先级</th><th style="width:70px">类型</th><th style="width:74px">环境</th></tr></thead>
           <tbody>
           {% for c in item.cases %}
             <tr>
@@ -663,10 +663,9 @@
               <td>{{ c.priority or '—' }}</td>
               <td>{{ c.case_type or '—' }}</td>
               <td>{{ c.test_env or '—' }}</td>
-              <td class="qt-small">{{ c.design_method or '—' }}</td>
             </tr>
           {% else %}
-            <tr><td colspan="6"><div class="qt-empty">这条需求在转测时没有带入用例；请在下方新增需求用例，或让需求工单补齐测试方案后重新转测。</div></td></tr>
+            <tr><td colspan="5"><div class="qt-empty">这条需求在转测时没有带入用例；请在下方新增需求用例，或让需求工单补齐测试方案后重新转测。</div></td></tr>
           {% endfor %}
           </tbody>
         </table>
@@ -680,7 +679,7 @@
       <form method="post" action="{{ url_for('dept_testing.scope_add_cases', cid=camp.id) }}" class="qt-field">
         <input type="hidden" name="round_id" value="{{ round.id if round else 0 }}">
         <label>从用例库增补（未挂需求）</label>
-        <div class="qt-inline"><select class="qt-input" name="case_ids" multiple size="6" data-searchable>{% for b in baseline %}<option value="{{ b.id }}">{{ b.code }} · {{ b.title }} · {{ b.module_name or b.module or '未分模块' }}{% if b.demand_no_show %} · {{ b.demand_no_show }}{% endif %}</option>{% endfor %}</select>
+        <div class="qt-inline"><select class="qt-input" name="case_ids" multiple size="6" data-searchable>{% for b in baseline %}<option value="{{ b.id }}">{{ b.code }} · {{ b.title }}{% if b.demand_no_show %} · {{ b.demand_no_show }}{% endif %}</option>{% endfor %}</select>
         <button class="qt-btn" {{ 'disabled' if not can_scope }}>增补</button></div>
         <div class="qt-small qt-muted">{% if not baseline %}公共用例库还没有用例，先到用例库新增。{% else %}列出当前产品全部公共用例，支持输入编号/标题筛选，按住 Ctrl 可多选。{% endif %}</div>
       </form>
@@ -708,12 +707,12 @@
     <div class="qt-card-hd"><h3>公共用例（未挂需求）</h3><span class="qt-sub">不挂需求，跨版本复用；有需求的用例已归到上方需求分组</span></div>
     <div class="qt-table-wrap">
       <table class="qt-table">
-        <thead><tr><th>编号</th><th>标题</th><th>优先级</th><th>类型</th><th>模块</th><th>设计状态</th></tr></thead>
+        <thead><tr><th>编号</th><th>标题</th><th>优先级</th><th>类型</th><th>设计状态</th></tr></thead>
         <tbody>
         {% for c in base_cases %}
-          <tr><td class="qt-mono">{{ c.code }}</td><td>{{ c.title }}</td><td>{{ c.priority }}</td><td>{{ c.case_type or '—' }}</td><td>{{ c.module or '—' }}</td><td><span class="qt-tag t-gray">{{ c.design_status or 'draft' }}</span></td></tr>
+          <tr><td class="qt-mono">{{ c.code }}</td><td>{{ c.title }}</td><td>{{ c.priority }}</td><td>{{ c.case_type or '—' }}</td><td><span class="qt-tag t-gray">{{ c.design_status or 'draft' }}</span></td></tr>
         {% else %}
-          <tr><td colspan="6"><div class="qt-empty">本轮还没有未挂需求的公共用例。可从上方增补，或到用例库新增。</div></td></tr>
+          <tr><td colspan="5"><div class="qt-empty">本轮还没有未挂需求的公共用例。可从上方增补，或到用例库新增。</div></td></tr>
         {% endfor %}
         </tbody>
       </table>

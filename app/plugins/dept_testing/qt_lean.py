@@ -1392,7 +1392,7 @@ def task_exec_save(cid):
     if _status_of_transfer(_transfer(cid, r['id'])) not in (CONFIRM_OK, '已完成'):
         flash('转测单还没完成双确认，不能执行', 'error')
         return redirect(_task_back(cid, 'transfer'))
-    if r['status'] in ('已完成', '已归档'):
+    if r['status'] in ('已完成', '已归档') and not D.is_admin():
         flash('轮次已完成，不能修改执行结果', 'error')
         return redirect(_task_back(cid, 'exec'))
     if not _is_test_owner(camp):
@@ -1418,7 +1418,7 @@ def task_exec_batch(cid):
         return jsonify(ok=False, message='任务或轮次不存在'), 404
     if _status_of_transfer(_transfer(cid, r['id'])) not in (CONFIRM_OK, '已完成'):
         return jsonify(ok=False, message='转测单还没完成双确认，不能执行'), 400
-    if r['status'] in ('已完成', '已归档'):
+    if r['status'] in ('已完成', '已归档') and not D.is_admin():
         return jsonify(ok=False, message='轮次已完成，不能修改执行结果'), 400
     if not _is_test_owner(camp):
         return jsonify(ok=False, message='只有这个版本的测试负责人或测试管理员可以填写执行结果'), 403
@@ -1981,7 +1981,8 @@ def defect_status(bid):
         flash('缺陷不存在', 'error')
         return redirect(url_for('dept_testing.defects'))
     defect_round_id = _as_int(row.get('round_id') or 0)
-    if defect_round_id and _terminal_round(defect_round_id):
+    terminal_override = bool(defect_round_id and _terminal_round(defect_round_id) and D.is_admin())
+    if defect_round_id and _terminal_round(defect_round_id) and not D.is_admin():
         flash('这条缺陷所属的测试轮次已完成，状态不能再改。'
               '发布后复现的问题请在任务页新建回归轮登记，并保留原轮次的关闭结论。',
               'error')
@@ -2022,7 +2023,14 @@ def defect_status(bid):
               % D.t('qt_executions'), (status, _now(), int(row['exec_id'])))
     if row.get('round_id'):
         D.sync_round(int(row['round_id']))
-    flash('缺陷状态已更新为「%s」' % status, 'success')
+    if terminal_override:
+        from plugin_system import log_operation
+        log_operation('dept_testing', 'admin_defect_override',
+                      '管理员强制修改已完成轮次缺陷 #%s 状态：%s → %s' % (bid, old_status, status),
+                      operator=D.my_name())
+        flash('缺陷状态已更新为「%s」（管理员越过已完成轮次限制，已记日志）' % status, 'warning')
+    else:
+        flash('缺陷状态已更新为「%s」' % status, 'success')
     return redirect(back)
 
 
@@ -2272,9 +2280,24 @@ def _asset_filters():
 
 
 def _asset_rows(keyword='', product='', module_id=0, demand='', case_type='', test_env=''):
-    return D.library_cases(product_code=product, module_id=module_id, keyword=keyword,
-                            include_disabled=True, demand_filter=demand,
-                            case_type=case_type, test_env=test_env)
+    rows = D.library_cases(product_code=product, module_id=module_id, keyword=keyword,
+                           include_disabled=True, demand_filter=demand,
+                           case_type=case_type, test_env=test_env)
+    # 用例库首屏按最近新增/修改优先，避免新建用例因为模块排序落到最后一页、看起来“不见了”。
+    rows.sort(key=lambda x: int(x.get('id') or 0), reverse=True)
+    return rows
+
+
+def _asset_back(default=None):
+    """动作完成后回到原筛选页；只接受本站 /dept_testing/assets 路径，防开放跳转。"""
+    raw = (request.form.get('next') or '').strip()
+    if raw.startswith('/dept_testing/assets'):
+        parts = urlsplit(raw)
+        if not parts.scheme and not parts.netloc:
+            # 保存/启停/删除后关闭编辑弹窗，但保留 q、page、test_env 等筛选条件。
+            kept = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != 'edit']
+            return urlunsplit(('', '', parts.path, urlencode(kept), ''))
+    return default or url_for('dept_testing.assets')
 
 
 @blueprint.route('/assets')
@@ -2291,8 +2314,9 @@ def assets():
     page_no = min(page_no, pages)
     page_rows = rows[(page_no - 1) * per_page:page_no * per_page]
     edit_id = _as_int(request.args.get('edit') or 0)
-    edit = next((b for b in page_rows if int(b['id']) == edit_id), None) if edit_id else None
-    if edit and int(edit.get('requirement_id') or 0) > 0:
+    edit = D.case_by_id(edit_id) if edit_id else None
+    # 管理员可代维挂需求用例；普通用户仍按原口径去需求工单维护。
+    if edit and (int(edit.get('requirement_id') or 0) > 0 or (edit.get('demand_no') or '').strip()) and not D.is_admin():
         edit = None
     products = [x.get('product_code') for x in D.q(
         'SELECT DISTINCT product_code FROM %s WHERE campaign_id=0 AND COALESCE(product_code,"")<>"" '
@@ -2318,7 +2342,6 @@ def assets():
 
 @blueprint.route('/assets/template.xlsx')
 def asset_template():
-    first_module = (D.module_list() or [{'name': '未分模块'}])[0]['name']
     # 模板样例必须用系统里真实存在的产品代码，否则照着模板填也会导不进来。
     first_product = ''
     try:
@@ -2333,8 +2356,8 @@ def asset_template():
             first_product = (rows[0].get('product_code') or '') if rows else ''
         except Exception:
             first_product = ''
-    sample = ['', '示例：断电后重连成功', first_product or '请填写产品代码', first_module, '', '中', '手动', '内场',
-              '边界值', '设备已升级到上一版本', '断开网络后等待 60 秒', '设备自动重连且业务恢复', '', '启用']
+    sample = ['', '示例：断电后重连成功', first_product or '请填写产品代码', '', '中', '手动', '内场',
+              '设备已升级到上一版本', '断开网络后等待 60 秒', '设备自动重连且业务恢复', '', '启用']
     data = qt_excel.build_sheet(qt_excel.LIBRARY_COLUMNS, [sample], '用例导入模板')
     return send_file(io.BytesIO(data), as_attachment=True,
                      download_name='用例库导入模板.xlsx',
@@ -2351,12 +2374,10 @@ def asset_export():
             c.get('code') or '',
             c.get('title') or '',
             c.get('product_code') or '',
-            c.get('module_name') or '',
             (c.get('demand_no_show') or '') + ((' · ' + c.get('demand_title')) if c.get('demand_title') else ''),
             c.get('priority') or '',
             c.get('case_type') or '',
             c.get('test_env') or '',
-            c.get('design_method') or '',
             c.get('precondition') or '',
             c.get('steps') or '',
             c.get('expected') or '',
@@ -2492,12 +2513,22 @@ def asset_baseline_save():
         flash('无权维护用例库', 'error')
         return redirect(url_for('dept_testing.assets'))
     case_id = _as_int(request.form.get('case_id') or 0)
-    cid, msg = test_assets.save_library_case(request.form, case_id, D.my_name())
+    admin = D.is_admin()
+    before = D.case_by_id(case_id) if case_id else None
+    linked = bool(before and (int(before.get('requirement_id') or 0) > 0 or (before.get('demand_no') or '').strip()))
+    cid, msg = test_assets.save_library_case(request.form, case_id, D.my_name(), admin=admin)
     if msg:
         flash(msg, 'error')
     else:
-        flash('用例已保存：%s' % cid, 'success')
-    return redirect(url_for('dept_testing.assets'))
+        if admin and linked:
+            from plugin_system import log_operation
+            log_operation('dept_testing', 'admin_case_edit',
+                          '管理员代维需求用例 #%s %s（%s）' % (cid, before.get('code') or '', before.get('demand_no') or ''),
+                          operator=D.my_name())
+            flash('用例已保存：%s（管理员代维，已记录操作日志）' % cid, 'warning')
+        else:
+            flash('用例已保存：%s' % cid, 'success')
+    return redirect(_asset_back())
 
 
 @blueprint.route('/assets/case/<int:case_id>/toggle', methods=['POST'])
@@ -2505,8 +2536,34 @@ def asset_baseline_toggle(case_id):
     if D.role() not in ('admin', 'user'):
         flash('无权操作', 'error')
         return redirect(url_for('dept_testing.assets'))
-    ok, msg = test_assets.toggle_library_case(case_id, D.my_name())
+    admin = D.is_admin()
+    before = D.case_by_id(case_id)
+    linked = bool(before and (int(before.get('requirement_id') or 0) > 0 or (before.get('demand_no') or '').strip()))
+    ok, msg = test_assets.toggle_library_case(case_id, D.my_name(), admin=admin)
+    if ok and admin and linked:
+        from plugin_system import log_operation
+        log_operation('dept_testing', 'admin_case_toggle',
+                      '管理员切换需求用例 #%s %s（%s）启停' % (case_id, before.get('code') or '', before.get('demand_no') or ''),
+                      operator=D.my_name())
     flash(msg or '已切换启停状态', 'success' if ok else 'error')
-    return redirect(url_for('dept_testing.assets'))
+    return redirect(_asset_back())
+
+
+@blueprint.route('/assets/case/<int:case_id>/delete', methods=['POST'])
+def asset_baseline_delete(case_id):
+    if not D.is_admin():
+        flash('只有管理员可以删除用例', 'error')
+        return redirect(_asset_back())
+    row = D.case_by_id(case_id)
+    ok, msg = test_assets.delete_library_case(case_id, D.my_name(), admin=True)
+    if ok:
+        from plugin_system import log_operation
+        log_operation('dept_testing', 'admin_case_delete',
+                      '管理员删除用例 #%s %s（%s）' % (case_id, (row or {}).get('code') or '', (row or {}).get('demand_no') or ''),
+                      operator=D.my_name())
+        flash('用例已删除（已保留历史记录，操作已记日志）', 'warning')
+    else:
+        flash(msg, 'error')
+    return redirect(_asset_back())
 
 

@@ -793,14 +793,11 @@ def _can_scheme_edit(row):
     管理员审批通过后产生一条限时授权（demand_order_unlock_grants），在窗口内可改，
     改完重新锁定即收回窗口。系统管理员保留超级权限。
     """
+    # v17.9.20.0：管理员保留最终代维权限，所有状态可直接改，路由负责写时间线和操作日志。
+    if _is_admin():
+        return True
     if row['status'] == STATUS_CLOSED:
         return False
-    if _is_admin():
-        # v17.9.18.1：管理员也不能在方案固定后直接改。要么处于待方案，
-        # 要么先显式开启修改窗口，避免“锁定后还能顺手改下一步”的越权。
-        if row['status'] == '待方案' and not _scheme_is_locked(row):
-            return True
-        return bool(_unlock_grant(row['id'], 'scheme'))
     if not _can_scheme_role(row):
         return False
     if row['status'] == '待方案':
@@ -820,12 +817,11 @@ def _can_test_design_edit(row):
     v17.8.28.0：锁定后如需修改，先申请解除锁定，管理员审批通过后在限时窗口内可改，
     改完必须重新锁定；管理员保留超级权限。
     """
+    # v17.9.20.0：管理员保留最终代维权限，固定/已完成状态也可直接改并留痕。
+    if _is_admin():
+        return True
     if row['status'] == STATUS_CLOSED:
         return False
-    if _is_admin():
-        # v17.9.18.1：测试方案固定后，管理员也必须先开启修改窗口，
-        # 不能靠超级权限在已固定阶段直接加/删用例或重新锁定。
-        return bool(row['status'] == STATUS_TEST_PLAN or _unlock_grant(row['id'], 'test_plan'))
     if not _can_test_design_role(row):
         return False
     if row['status'] == STATUS_TEST_PLAN:
@@ -3689,7 +3685,7 @@ def detail(order_id):
                         if _same_user(u['username'], current_test_owner)
                         or not any(_same_user(u['username'], x) for x in forbidden_actors if (x or '').strip())]
     # 方案已固定后不再展示新增/编辑用例窗口；只有管理员批准的限时解除窗口才重新开放。
-    test_design_form_editable = bool(test_design_editable and (not test_locked or test_unlock.get('grant')))
+    test_design_form_editable = bool(test_design_editable and (not test_locked or test_unlock.get('grant') or _is_admin()))
     test_cases = test_design.cases_for(dict(row))
     test_summary = test_design.summary_for(dict(row))
     edit_case_id = int(request.args.get('edit_case') or 0) if test_design_form_editable else 0
@@ -3748,14 +3744,13 @@ def detail(order_id):
                            scheme_files=_scheme_files(order_id),
                            can_test_design_edit=test_design_editable,
                            test_design_form_editable=test_design_form_editable,
+                           test_design_admin_override=bool(_is_admin() and test_locked and (row['status'] == STATUS_CLOSED or test_locked)),
                            test_design_role_ok=_can_test_design_role(row),
                            test_cases=test_cases, test_summary=test_summary,
                            baseline_cases=baseline_list, baseline_keyword=baseline_keyword,
-                           case_modules=test_assets.Q.module_list(include_disabled=False),
                            edit_case=edit_case, edit_case_id=edit_case_id,
                            test_case_types=test_assets.Q.case_type_options(),
                            test_envs=test_assets.Q.test_env_options(),
-                           test_design_methods=test_assets.Q.design_method_options(),
                            test_priorities=TEST_CASE_PRIORITIES,
                            confirmer_logs=[t for t in timeline if t['action'] == '转交需求确认人'],
                            next_action=NEXT_ACTION.get(row['status']), ADVANCE=ADVANCE,
@@ -4020,7 +4015,7 @@ def review(order_id):
         else:
             flash('只有当前需求确认人可以评审这张需求；如需更换确认人，请先转交', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id))
-    if row['status'] != STATUS_NEW:
+    if row['status'] != STATUS_NEW and not _is_admin():
         flash('只有「待评审」的需求可以评审，当前状态：%s' % row['status'], 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id))
     confirmer = (row['confirmer'] or row['owner'] or '').strip()
@@ -4474,7 +4469,7 @@ def test_case_save(order_id):
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
     case_id = _int('case_id')
     try:
-        saved_id = test_design.save_case(dict(row), request.form, actor=_my_name(), case_id=case_id)
+        saved_id = test_design.save_case(dict(row), request.form, actor=_my_name(), case_id=case_id, allow_locked=_is_admin())
     except ValueError as exc:
         flash(str(exc), 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
@@ -4495,7 +4490,7 @@ def test_case_delete(order_id, case_id):
         flash('测试方案已固定或当前账号无权限；如需删除请先申请解除测试方案固定', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
     try:
-        test_design.delete_case(dict(row), case_id)
+        test_design.delete_case(dict(row), case_id, allow_locked=_is_admin())
     except ValueError as exc:
         flash(str(exc), 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
@@ -4951,7 +4946,7 @@ def accept(order_id):
     """产品验收：判「有条件通过」时由产品负责人明确接受/不接受风险。"""
     _ensure_tables()
     row = _get(order_id)
-    if row['status'] != '待验收确认':
+    if row['status'] != '待验收确认' and not _is_admin():
         flash('只有「待验收确认」的工单能做产品验收（当前：%s）' % row['status'], 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
     if not _can_accept_order(row):

@@ -57,8 +57,8 @@ def _module_for_form(form, actor=''):
     return 0, name, ''
 
 
-def save_library_case(form, case_id=0, actor=''):
-    """新增/编辑公共用例。需求用例只能在需求工单维护。"""
+def save_library_case(form, case_id=0, actor='', admin=False):
+    """新增/编辑公共用例。管理员可代维挂需求用例并留操作日志。"""
     title = _v(form, 'title')[:300]
     if not title:
         return 0, '用例标题必填'
@@ -89,8 +89,15 @@ def save_library_case(form, case_id=0, actor=''):
         row = Q.case_by_id(cid)
         if not row:
             return 0, '用例不存在'
-        if int(row.get('requirement_id') or 0) > 0 or (row.get('demand_no') or '').strip():
+        linked = int(row.get('requirement_id') or 0) > 0 or (row.get('demand_no') or '').strip()
+        if linked and not admin:
             return 0, '这条用例关联了需求，请到需求工单测试方案里编辑'
+        # 页面已隐藏模块/测试方法：编辑时如果表单没有这两个字段，保留原值，不把历史数据清空。
+        if not any(k in form for k in ('module', 'module_id', 'module_name')):
+            payload['module'] = row.get('module') or '未分模块'
+            payload['module_id'] = int(row.get('module_id') or 0)
+        if 'design_method' not in form:
+            payload['design_method'] = row.get('design_method') or ''
         Q.run('UPDATE %s SET title=?, priority=?, case_type=?, test_env=?, precondition=?, steps=?, '
               'expected=?, design_method=?, product_code=?, module=?, module_id=?, maintainer=?, status=?, '
               'updated_at=? WHERE id=? AND campaign_id=0' % Q.t('qt_cases'),
@@ -117,9 +124,11 @@ def save_baseline(form, case_id=0, actor=''):
     return save_library_case(form, case_id, actor)
 
 
-def toggle_library_case(case_id, actor=''):
+def toggle_library_case(case_id, actor='', admin=False):
     row = Q.case_by_id(case_id)
-    if not row or int(row.get('requirement_id') or 0) > 0 or (row.get('demand_no') or '').strip():
+    if not row:
+        return False, '用例不存在'
+    if not admin and (int(row.get('requirement_id') or 0) > 0 or (row.get('demand_no') or '').strip()):
         return False, '需求用例请在需求工单维护'
     status = 'disabled' if (row.get('status') or 'active') == 'active' else 'active'
     Q.run('UPDATE %s SET status=?, maintainer=COALESCE(NULLIF(maintainer,""),?), updated_at=? WHERE id=?'
@@ -129,6 +138,18 @@ def toggle_library_case(case_id, actor=''):
 
 def toggle_baseline(case_id, actor=''):
     return toggle_library_case(case_id, actor)
+
+
+def delete_library_case(case_id, actor='', admin=False):
+    """管理员软删除用例：保留历史执行/关联记录，不物理删库。"""
+    row = Q.case_by_id(case_id)
+    if not row:
+        return False, '用例不存在'
+    if not admin:
+        return False, '只有管理员可以删除用例'
+    Q.run('UPDATE %s SET deleted_at=?, status="disabled", updated_at=? WHERE id=? AND campaign_id=0'
+          % Q.t('qt_cases'), (now(), now(), int(case_id)))
+    return True, ''
 
 
 # ---------------- 回归套件 ----------------

@@ -211,8 +211,8 @@ def _case_module(order, req, form):
     return int(m['id']), m['name']
 
 
-def save_case(order, form, actor='', case_id=0):
-    """新增或更新一条需求用例；只允许在测试方案未锁定时调用（调用方校验状态）。"""
+def save_case(order, form, actor='', case_id=0, allow_locked=False):
+    """新增或更新一条需求用例；管理员可强制修改已锁定方案并留痕。"""
     ensure()
     req_id = sync_demand_requirement(order)
     req = Q.one('SELECT * FROM %s WHERE id=?' % Q.t('qt_requirements'), (req_id,))
@@ -223,12 +223,25 @@ def save_case(order, form, actor='', case_id=0):
     case_type = _clean(form, 'case_type', 40)
     test_env = _clean(form, 'test_env', 80)
     # 用例分类、测试环境允许自由填写，也允许先留空；固定测试方案时再按需要补。
-    module_id, module_name = _case_module(order, req, form)
+    old_row = None
+    if case_id:
+        old_row = Q.one('SELECT * FROM %s WHERE id=? AND requirement_id=? AND campaign_id=0 AND deleted_at IS NULL'
+                        % Q.t('qt_cases'), (int(case_id), req_id))
+        if not old_row:
+            raise ValueError('用例不存在或不属于当前需求')
+    if old_row and 'module' not in form:
+        # 页面已移除所属模块；编辑时保留原模块，不因隐藏字段被改回未分模块。
+        module_id, module_name = int(old_row.get('module_id') or 0), old_row.get('module') or '未分模块'
+    else:
+        module_id, module_name = _case_module(order, req, form)
+    design_method = _clean(form, 'design_method', 300)
+    if 'design_method' not in form and old_row:
+        design_method = old_row.get('design_method') or ''
     product_code = (_order_value(order, 'product_code', '') or '').strip()
     maintainer = (_order_value(order, 'test_plan_owner', '') or actor or '').strip()
     fields = (
         title,
-        _clean(form, 'design_method', 300),
+        design_method,
         priority,
         case_type,
         test_env,
@@ -239,12 +252,9 @@ def save_case(order, form, actor='', case_id=0):
     demand_no = (_order_value(order, 'no', '') or '').strip()
     order_id = int(_order_value(order, 'id', 0) or 0)
     if case_id:
-        row = Q.one('SELECT * FROM %s WHERE id=? AND requirement_id=? AND campaign_id=0 AND deleted_at IS NULL'
-                    % Q.t('qt_cases'), (int(case_id), req_id))
-        if not row:
-            raise ValueError('用例不存在或不属于当前需求')
-        if (row.get('design_status') or '') == 'locked':
-            raise ValueError('测试方案已锁定，不能修改用例')
+        row = old_row
+        if (row.get('design_status') or '') == 'locked' and not allow_locked:
+            raise ValueError('测试方案已锁定，不能修改用例；管理员可使用强制修改')
         Q.run('UPDATE %s SET title=?, design_method=?, priority=?, case_type=?, test_env=?, precondition=?, '
               'steps=?, expected=?, demand_no=?, demand_id=?, product_code=?, module=?, module_id=?, '
               'maintainer=COALESCE(NULLIF(maintainer,""),?), updated_at=? WHERE id=?'
@@ -321,7 +331,7 @@ def unlink_library_case(order, case_id, actor=''):
     return True
 
 
-def delete_case(order, case_id):
+def delete_case(order, case_id, allow_locked=False):
     ensure()
     req = requirement_for(order)
     if not req:
@@ -330,8 +340,8 @@ def delete_case(order, case_id):
                 % Q.t('qt_cases'), (int(case_id), req['id']))
     if not row:
         raise ValueError('用例不存在或不属于当前需求')
-    if (row.get('design_status') or '') == 'locked':
-        raise ValueError('测试方案已锁定，不能删除用例')
+    if (row.get('design_status') or '') == 'locked' and not allow_locked:
+        raise ValueError('测试方案已锁定，不能删除用例；管理员可使用强制删除')
     Q.run('UPDATE %s SET deleted_at=?, deleted_by=? WHERE id=?' % Q.t('qt_cases'),
           (now(), actor or '', int(case_id)))
 
