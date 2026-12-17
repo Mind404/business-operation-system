@@ -2918,9 +2918,9 @@ def overview():
     }
 
     # 工单卡：页签 + 当前页，每页 5 条；产品矩阵每页 5 个产品。
-    queue_tab = (request.args.get('tab') or 'my').strip()
+    queue_tab = (request.args.get('tab') or 'global').strip()
     if queue_tab not in ('my', 'submitted', 'global'):
-        queue_tab = 'my'
+        queue_tab = 'global'
     if queue_tab == 'my':
         queue_filters = [
             {'key': 'all', 'label': '全部待办', 'count': my_stats['todo']},
