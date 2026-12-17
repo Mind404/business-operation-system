@@ -2093,6 +2093,24 @@ def item_delete(cid, kind, item_id):
                             tab={'requirement': 'reqs', 'point': 'points', 'case': 'cases'}[kind]))
 
 
+def _reassign_case_code_if_conflict(cid, item_id):
+    """恢复用例前校验编号；若同编号已被在用用例占用，自动重新授予编号。"""
+    row = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_cases'), (item_id,))
+    if not row:
+        return ''
+    old_code = (row.get('code') or '').strip()
+    if not old_code:
+        return ''
+    dup = D.one('SELECT id,code,title FROM %s WHERE code=? AND id<>? AND deleted_at IS NULL AND status="active"' % D.t('qt_cases'),
+                (old_code, int(item_id)))
+    if not dup:
+        return ''
+    new_code = D.next_code('case')
+    D.run('UPDATE %s SET code=?, updated_at=? WHERE id=?' % D.t('qt_cases'), (new_code, D.now(), int(item_id)))
+    flash('原编号 %s 已被其他用例占用，恢复时自动重新授予为 %s' % (old_code, new_code), 'warning')
+    return new_code
+
+
 @blueprint.route('/campaigns/<int:cid>/<kind>/<int:item_id>/restore', methods=['POST'])
 def item_restore(cid, kind, item_id):
     table = {'requirement': 'qt_requirements', 'point': 'qt_points', 'case': 'qt_cases'}.get(kind)
@@ -2104,6 +2122,7 @@ def item_restore(cid, kind, item_id):
         before = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=0' % D.t(table), (item_id,))
         D.run('UPDATE %s SET deleted_at=NULL, deleted_by="" WHERE id=? AND campaign_id=0' % D.t(table), (item_id,))
         if kind == 'case':
+            _reassign_case_code_if_conflict(0, item_id)
             D.run('UPDATE %s SET status="active", updated_at=? WHERE id=? AND campaign_id=0' % D.t(table), (D.now(), item_id))
         after = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=0' % D.t(table), (item_id,))
         D.audit_library(kind, item_id, 'restore', before=before, after=after,
@@ -2111,11 +2130,12 @@ def item_restore(cid, kind, item_id):
         flash('共享资产已恢复', 'success')
         return redirect(url_for('dept_testing.library_trash', campaign='0'))
     c = _campaign_or_404(cid)
-    if not c or not D.can_edit(c):
+    if not c or not (D.can_edit(c) or D.can_edit_library()):
         return _deny()
     before = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=?' % D.t(table), (item_id, cid))
     D.run('UPDATE %s SET deleted_at=NULL, deleted_by="" WHERE id=? AND campaign_id=?' % D.t(table), (item_id, cid))
     if kind == 'case':
+        _reassign_case_code_if_conflict(cid, item_id)
         D.run('UPDATE %s SET status="active", updated_at=? WHERE id=? AND campaign_id=?' % D.t(table), (D.now(), item_id, cid))
     after = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=?' % D.t(table), (item_id, cid))
     D.audit_library(kind, item_id, 'restore', before=before, after=after,
