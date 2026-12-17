@@ -101,6 +101,9 @@
 .runtime-stat{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:13px 15px;}
 .runtime-stat b{display:block;font-size:22px;color:#0f2b46;}
 .runtime-stat span{font-size:13px;color:#52637a;}
+.runtime-stat.is-zero{border-style:dashed;border-color:#d5dde8;background:#fbfcfe;}
+.runtime-stat.is-zero b{color:#64748b;font-weight:500;}
+.runtime-stat.is-zero span{color:#7b8798;}
 .runtime-table{width:100%;border-collapse:collapse;font-size:13px;}
 .runtime-table th,.runtime-table td{padding:10px 8px;border-bottom:1px solid #eef2f7;text-align:left;}
 .runtime-table th{background:#f8fafc;color:#52637a;font-weight:500;}
@@ -421,10 +424,10 @@
     {% elif tab=='runtime' %}
     <div class="runtime-stats">
         <div class="runtime-stat"><b>{{ stats.definitions }}</b><span>流程模板</span></div>
-        <div class="runtime-stat"><b>{{ stats.running }}</b><span>运行中实例</span></div>
-        <div class="runtime-stat"><b>{{ stats.pending_tasks }}</b><span>待审批任务</span></div>
-        <div class="runtime-stat"><b class="{% if stats.error %}status-bad{% endif %}">{{ stats.error }}</b><span>异常实例</span></div>
-        <div class="runtime-stat"><b class="{% if stats.dead_outbox %}status-bad{% endif %}">{{ stats.dead_outbox }}</b><span>死信事件</span></div>
+        <div class="runtime-stat{% if not stats.running %} is-zero{% endif %}"><b>{{ stats.running }}</b><span>运行中实例</span></div>
+        <div class="runtime-stat{% if not stats.pending_tasks %} is-zero{% endif %}"><b>{{ stats.pending_tasks }}</b><span>待审批任务</span></div>
+        <div class="runtime-stat{% if not stats.error %} is-zero{% endif %}"><b class="{% if stats.error %}status-bad{% endif %}">{{ stats.error }}</b><span>异常实例</span></div>
+        <div class="runtime-stat{% if not stats.dead_outbox %} is-zero{% endif %}"><b class="{% if stats.dead_outbox %}status-bad{% endif %}">{{ stats.dead_outbox }}</b><span>死信事件</span></div>
     </div>
     {% if stats.error or stats.dead_outbox %}
     <div class="rules-alert">有异常需要处理：{{ stats.error }} 个异常实例，{{ stats.dead_outbox }} 个死信事件。可在下方查看，或进入完整运行记录处理。</div>

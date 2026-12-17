@@ -31,7 +31,7 @@
   </div>
 
   <div class="ov2-kpis ov2-kpis-2">
-    <div class="ov2-kpi b">
+    <div class="ov2-kpi b{% if not submitted_stats.total %} is-zero{% endif %}">
       <div class="ov2-kpi-top">
         <span class="ov2-kpi-label">我的需求</span>
         <span class="ov2-kpi-hint">我提出的 {{ submitted_stats.total }} 条</span>

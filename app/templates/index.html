@@ -22,7 +22,14 @@
 
     {% if current_role == 'platform_admin' and lock_counts is defined %}
     <!-- v17.8.28.1：锁定变更审批并入工作台，不再单独占左侧导航 -->
-    <div class="dash-panel lock-panel" id="lock-approval">
+    {% set lock_total = lock_counts.values() | sum %}
+    <div class="dash-panel lock-panel{% if lock_total == 0 %} is-empty{% endif %}" id="lock-approval">
+        {% if lock_total == 0 %}
+        <div class="lock-zero-line">
+            <span class="lock-zero-main">🔒 <b>变更审批</b><em>当前没有待审批申请</em></span>
+            <a class="lock-zero-link" href="{{ url_for('index', lock_status='已通过', _anchor='lock-approval') }}">查看已审批记录 →</a>
+        </div>
+        {% else %}
         <div class="panel-head">
             <h3 class="panel-title">🔒 变更审批</h3>
             <span class="lock-sum">待审批 <b>{{ lock_counts.get('待审批', 0) }}</b> 条</span>
@@ -69,6 +76,7 @@
             {% endfor %}
         </div>
         <div class="lock-note">修改窗口默认 72 小时（LOCK_UNLOCK_HOURS）。窗口内可改，改完在业务页重新固定；重新固定后窗口立即失效。</div>
+        {% endif %}
     </div>
     {% endif %}
 
@@ -80,9 +88,12 @@
             <span class="approval-sum">共 <b>{{ admin_approvals.total }}</b> 项待审批</span>
         </div>
         <p class="panel-sub">按插件和平台表汇总，只做“有多少、去哪里处理”；总览数字独立统计，不叠加到下方「我的待办」总数。平台注册/锁定变更只放在这里，不再混入下方「我的待办」，避免重复计数；总览不发邮件。</p>
+        {% set ap = namespace(nonzero=0) %}
+        {% for c in admin_approvals.cards %}{% if c.count > 0 %}{% set ap.nonzero = ap.nonzero + 1 %}{% endif %}{% endfor %}
+        {% if ap.nonzero %}
         <div class="approval-grid">
-            {% for c in admin_approvals.cards %}
-            <a class="approval-card {{ 'is-zero' if c.count == 0 else '' }}" href="{{ c.url }}">
+            {% for c in admin_approvals.cards %}{% if c.count > 0 %}
+            <a class="approval-card" href="{{ c.url }}">
                 <span class="approval-icon">{{ c.icon }}</span>
                 <span class="approval-main">
                     <strong>{{ c.name }}</strong>
@@ -90,8 +101,14 @@
                 </span>
                 <span class="approval-count">{{ c.count }}</span>
             </a>
-            {% endfor %}
+            {% endif %}{% endfor %}
         </div>
+        {% if admin_approvals.cards|length > ap.nonzero %}
+        <div class="approval-zero-note">其余 {{ admin_approvals.cards|length - ap.nonzero }} 类当前无待审批，需要时从左侧导航进入。</div>
+        {% endif %}
+        {% else %}
+        <div class="approval-zero-line">当前没有待审批事项。</div>
+        {% endif %}
         <div class="approval-note">口径说明：只统计“等待审批/评审/确认”的单据；任务执行、普通待办、已驳回和已完成不计入。总览只给平台管理员看统计和入口，具体批准/驳回仍在各插件页按原有权限执行，不是越权入口。</div>
     </div>
     {% endif %}
@@ -124,11 +141,11 @@
                     <span class="tf-num">{{ g.stats.overdue }}</span>
                     <span class="tf-label">已逾期</span>
                 </button>
-                <button type="button" class="todo-filter f-soon" onclick="todoFilter(this,'soon')">
+                <button type="button" class="todo-filter f-soon{% if not g.stats.soon %} is-zero{% endif %}" onclick="todoFilter(this,'soon')">
                     <span class="tf-num">{{ g.stats.soon }}</span>
                     <span class="tf-label">三天内到期</span>
                 </button>
-                <button type="button" class="todo-filter f-near" onclick="todoFilter(this,'within7')">
+                <button type="button" class="todo-filter f-near{% if not g.stats.within7 %} is-zero{% endif %}" onclick="todoFilter(this,'within7')">
                     <span class="tf-num">{{ g.stats.within7 }}</span>
                     <span class="tf-label" title="含三天内到期的任务">七天内到期</span>
                 </button>
@@ -398,6 +415,9 @@
 .todo-filter.f-soon .tf-num { color: #b45309; }
 .todo-filter.f-soon.is-active { background: #fffbeb; border-color: #fcd34d; box-shadow: inset 0 0 0 1px #fcd34d; }
 .todo-filter.f-near { border-left-color: #2563eb; }
+.todo-filter.is-zero { border-left-color: #d5dde8 !important; background: #fbfcfe; }
+.todo-filter.is-zero .tf-num { color: #64748b !important; font-weight: 500; font-size: 22px; }
+.todo-filter.is-zero .tf-label { color: #7b8798; }
 .todo-filter.f-near .tf-num { color: #1d4ed8; }
 .todo-filter.f-near.is-active { background: #eff6ff; border-color: #93c5fd; box-shadow: inset 0 0 0 1px #93c5fd; }
 .todo-filter.f-all.is-active { background: #f7f9fc; border-color: #64748b; box-shadow: inset 0 0 0 1px #94a3b8; }
@@ -574,6 +594,14 @@
 .lock-empty { padding: 30px 20px; text-align: center; color: #7b8aa3; font-size: 13px; }
 .lock-note { margin-top: 9px; padding: 8px 11px; border: 1px solid #dfe7f2; border-radius: 8px;
              background: #f7faff; color: #43536b; font-size: 13px; line-height: 1.65; }
+.lock-zero-line { display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; }
+.lock-zero-main { display:flex; align-items:center; gap:10px; font-size:15px; color:#334155; }
+.lock-zero-main b { font-size:16px; color:#111827; }
+.lock-zero-main em { font-style:normal; font-size:13.5px; color:#52637a; }
+.lock-zero-link { font-size:13.5px; font-weight:600; color:#1d4ed8; text-decoration:none; white-space:nowrap; }
+.lock-zero-link:hover { text-decoration:underline; }
+.approval-zero-note { margin-top:10px; font-size:13px; color:#52637a; line-height:1.6; }
+.approval-zero-line { padding:18px 0 4px; text-align:center; font-size:13.5px; color:#52637a; }
 </style>
 <script>
 // v13.0.0.18 我的待办：四个统计块即四个筛选，点击展开对应清单；再点同一块收起

@@ -41,8 +41,8 @@
     <div class="qt-card-hd"><h3>任务进展</h3><span class="qt-sub">一个版本一个测试任务</span></div>
     {% if tasks %}
     <div class="qt-table-wrap">
-      <table class="qt-table">
-        <thead><tr><th>任务 / 产品</th><th>当前迭代</th><th>软件版本编号</th><th>确认状态</th><th>执行进度</th><th>通过 / 失败 / 阻塞</th><th></th></tr></thead>
+      <table class="qt-table qt-task-table">
+        <thead><tr><th>任务 / 产品</th><th>当前迭代</th><th>软件版本编号</th><th>确认状态</th><th>执行进度</th><th>通过 / 失败 / 阻塞</th><th class="qt-ops"></th></tr></thead>
         <tbody>
         {% for x in tasks %}
           <tr>
@@ -57,7 +57,7 @@
               </div>
             </td>
             <td class="num"><span class="res-pass">{{ x.stats.pass }}</span> / <span class="res-fail">{{ x.stats.fail }}</span> / <span class="res-blocked">{{ x.stats.blocked }}</span></td>
-            <td class="qt-right"><a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.task_detail', cid=x.camp.id) }}">打开</a></td>
+            <td class="qt-right qt-ops"><a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.task_detail', cid=x.camp.id) }}">打开</a></td>
           </tr>
         {% endfor %}
         </tbody>

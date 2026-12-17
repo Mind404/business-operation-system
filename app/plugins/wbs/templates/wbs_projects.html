@@ -50,6 +50,19 @@
 .wbs-month-filter select{height:30px;padding:0 28px 0 9px;border:1px solid #ccd2e0;border-radius:6px;background:#fff;color:#1f2d45;font-size:13.5px;cursor:pointer}
 .wbs-month-badge{display:inline-block;margin-top:3px;padding:1px 7px;border-radius:9px;background:#f1f5fb;border:1px solid #dbe4f0;color:#52637a;font-size:12.5px;font-weight:600}
 .wbs-tag-group{display:inline-block;padding:1px 8px;border-radius:10px;background:#eef2ff;color:#3730a3;font-size:13px;border:1px solid #dbe2f5;white-space:nowrap}
+.wbs-table-wrap{overflow-x:auto;overflow-y:hidden;width:100%;border-radius:10px;scrollbar-width:thin}
+.wbs-list{min-width:1040px;table-layout:fixed}
+.wbs-list th:nth-child(1){width:27%}
+.wbs-list th:nth-child(2){width:8%}
+.wbs-list th:nth-child(3){width:17%}
+.wbs-list th:nth-child(4){width:13%}
+.wbs-list th:nth-child(5){width:7%}
+.wbs-list th:nth-child(6){width:8%}
+.wbs-list th:nth-child(7),.wbs-list td.wbs-actions{width:180px}
+.wbs-name{font-size:15px;line-height:1.45;overflow-wrap:anywhere}
+.wbs-list td{padding:12px 10px}
+.wbs-list th{padding:12px 10px;font-size:13.5px}
+.wbs-row .wbs-actions{white-space:nowrap}
 </style>
 <script>
 document.addEventListener('click', function (e) {
@@ -101,17 +114,17 @@ document.addEventListener('click', function (e) {
 </div>
 {% endif %}
 
+<div class="wbs-table-wrap">
 <table class="wbs-list">
     <thead>
         <tr>
             <th>项目名称</th>
-            <th>产品</th>
             <th>负责人</th>
             <th>时间范围</th>
-            <th style="width:190px">完成进度</th>
+            <th>完成进度</th>
             <th>任务数</th>
             <th>状态</th>
-            <th style="width:210px">操作</th>
+            <th class="wbs-col-ops">操作</th>
         </tr>
     </thead>
     <tbody>
@@ -119,7 +132,7 @@ document.addEventListener('click', function (e) {
     {% for r in rows %}
         {% set prod = r.product_disp or '未关联产品' %}
         {% if prod != ns.last %}
-        <tr class="wbs-group"><td colspan="8">{{ prod }}</td></tr>
+        <tr class="wbs-group"><td colspan="7">{{ prod }}</td></tr>
         {% set ns.last = prod %}
         {% endif %}
         <tr class="wbs-row{% if r.approval_status == '待审批' %} is-pending{% elif r.approval_status == '已驳回' %} is-rejected{% endif %}">
@@ -127,6 +140,7 @@ document.addEventListener('click', function (e) {
                 <a class="wbs-name" href="{{ url_for('wbs.wbs_project_detail', pid=r.id) }}">{{ r.name }}</a>
                 {% if r.approval_status == '待审批' %}<span class="wbs-flag pending">待审批</span>
                 {% elif r.approval_status == '已驳回' %}<span class="wbs-flag rejected">已驳回</span>{% endif %}
+                <a class="wbs-inline-open" href="{{ url_for('wbs.wbs_project_detail', pid=r.id) }}">进入</a>
             </td>
             <td>{{ r.owner_disp or '' }}</td>
             <td class="wbs-dates">{{ r.start_date or '' }} ~ {{ r.end_date or '' }}
@@ -167,8 +181,9 @@ document.addEventListener('click', function (e) {
             </td>
         </tr>
     {% else %}
-        <tr><td colspan="8" style="padding:30px;text-align:center;color:#5d6d84;">暂无项目，点击「新建项目」开始</td></tr>
+        <tr><td colspan="7" style="padding:30px;text-align:center;color:#5d6d84;">暂无项目，点击「新建项目」开始</td></tr>
     {% endfor %}
     </tbody>
 </table>
+</div>
 {% endblock %}

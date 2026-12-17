@@ -109,7 +109,8 @@
 <!-- 用户列表 -->
 <div style="background:#fff;padding:20px;border-radius:10px;border:1px solid #e0e4ea;">
     <h3 style="margin:0 0 14px;font-size:15px;color:#111827;">用户列表（{{ users|length }} 人）</h3>
-    <table style="width:100%;border-collapse:collapse;font-size:13.5px;">
+    <div class="admin-table-scroll">
+    <table class="admin-users-table" style="width:100%;border-collapse:collapse;font-size:13.5px;">
         <thead>
             <tr style="background:#f9fafb;color:#52637a;text-align:left;">
                 <th style="padding:9px 10px;border-bottom:1px solid #e5e7eb;">ID</th>
@@ -223,10 +224,11 @@
                 </td>
             </tr>
             {% else %}
-            <tr><td colspan="8" style="padding:20px;text-align:center;color:#52637a;">暂无用户</td></tr>
+            <tr><td colspan="9" style="padding:20px;text-align:center;color:#52637a;">暂无用户</td></tr>
             {% endfor %}
         </tbody>
     </table>
+    </div>
 </div>
 
 <script>

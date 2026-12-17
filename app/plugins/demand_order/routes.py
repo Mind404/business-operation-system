@@ -2443,6 +2443,12 @@ def index():
         rows = [dict(r) for r in rows]
         for r in rows:
             r.update(_plan_meta(r, vstatus))
+            node = _workflow_node(r, maps)
+            r['node_key'] = node['key']
+            r['node_label'] = node['label']
+            r['node_owner'] = node['owner']
+            r['node_role'] = node['role']
+            r['node_action'] = node['action']
         plan_counts = {s: 0 for s in PLAN_BUCKETS}
         plan_history_rows, plan_excluded_rows = [], []
 

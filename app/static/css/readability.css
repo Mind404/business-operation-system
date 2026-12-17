@@ -213,3 +213,224 @@ h1, h2, h3, h4 { color: var(--read-ink); }
 .login-container .form-group label { font-size: 14px !important; }
 
 .fc-btn, .vp-btn, .qt-btn, .do-btn { white-space: nowrap; }
+
+/* ==========================================================================
+   v17.9.19.0 第一眼可读性：品牌名、侧栏操作、表格字号、语义色与窄屏表格
+   针对 1920/1600/1366/1280/1024 以及 Windows 125%/150% 缩放复核后补强。
+   ========================================================================== */
+
+/* 侧栏品牌：深蓝底上必须白字，避免被全局 h1 颜色覆盖 */
+.sidebar .logo-text h1 { color: #ffffff !important; }
+
+/* 侧栏底部操作：原来 #93a4c4 在深蓝上对比度约 3:1，且被内联样式锁死 */
+.sidebar #navEditBtn,
+.sidebar #navResetBtn {
+  color: #dbe7ff !important;
+  background: rgba(255, 255, 255, .06) !important;
+  border-color: rgba(255, 255, 255, .38) !important;
+}
+.sidebar #navEditBtn:hover,
+.sidebar #navResetBtn:hover {
+  color: #ffffff !important;
+  background: rgba(255, 255, 255, .12) !important;
+}
+.sidebar #navEditHint { color: #cbd9ef !important; }
+.sidebar-footer > div[style*="font-size"] { color: #cbd9ef !important; }
+
+/* 窄屏侧栏不再让“交付物”断成单字 */
+@media (max-width: 1100px) {
+  .sidebar .data-flow-hint { display: none; }
+}
+
+/* 页面主标题：统一到 24px，版本/测试/资料/需求/WBS 不再忽大忽小 */
+.page-header h1,
+.dq-head h1,
+.qt-head h1,
+.vp-page-head h1,
+.fc-head h1 { font-size: 24px !important; line-height: 1.35 !important; letter-spacing: -.02em; }
+
+/* 页头说明文字统一 14px，避免“正文 15、说明 12.5”的断层 */
+.dq-head p,
+.qt-head p,
+.vp-page-head p,
+.fc-head p { font-size: 14px !important; line-height: 1.65 !important; }
+
+/* 表格正文从 13.5 提到 14.5；表头 13.5，保持密度但不再“淡而小” */
+.data-table,
+.dq-table,
+.qt-table,
+.fc-table,
+.do-table,
+.ov2-table,
+.vp-table { font-size: 14.5px; }
+.data-table th,
+.dq-table th,
+.qt-table th,
+.fc-table th,
+.do-table th,
+.ov2-table th,
+.vp-table th { font-size: 13.5px; }
+.data-table td,
+.dq-table td,
+.qt-table td,
+.fc-table td,
+.do-table td,
+.ov2-table td,
+.vp-table td { font-size: 14.5px; line-height: 1.6; }
+
+/* 需求标题、WBS 项目名是行内第一视觉点，单独再提一级 */
+.dq-name,
+.wbs-name { font-size: 15.5px !important; line-height: 1.5 !important; }
+.vp-table td b { font-size: 14.5px; }
+
+/* 状态标签统一 12.5，不再出现 12px 的“小字色块” */
+.do-pill, .qt-tag, .fc-chip, .vp-tag, .wvd-tag, .vimp-tag { font-size: 12.5px !important; }
+
+/* 语义色对比度补强：原绿 3.5:1、琥珀 3.2:1、归档灰 3.9:1，均低于正文 4.5:1 */
+.res-pass { color: #0b7a5f !important; }
+.res-blocked { color: #a85400 !important; }
+.vp-tag.t-no { background: #eef2f7 !important; color: #475569 !important; }
+.vp-tag.t-wait { background: #fff1dc !important; color: #8a4b08 !important; }
+
+/* “不做 0”这类零值桶降权，避免和有待办的桶抢视觉焦点 */
+.vp-pool-state.is-zero { background: #f8fafc; border-color: #e8edf5; }
+.vp-pool-state.is-zero .s-num { color: #64748b; }
+.vp-pool-state.is-zero .s-sub { color: #64748b; }
+
+/* 工作台待办表在 1024 下允许横向滚动，来源列不再把文字挤成竖排 */
+.todo-list.open { overflow-x: auto; }
+.todo-table { min-width: 760px; }
+
+/* 部门测试表：1024 下保持 7 列可读，操作列吸附右侧 */
+.qt-table { min-width: 980px; }
+.qt-table .qt-ops { min-width: 120px; }
+
+/* 需求工单：1024 下整表横向滚动，不再把标题压成 3–5 字一行的窄柱 */
+.dq-sheet { min-width: 980px; }
+
+/* 小屏表格滚动条统一可见，避免用户不知道右侧还有列 */
+.dq-table-wrap, .qt-table-wrap, .vp-table-wrap, .wbs-table-wrap {
+  scrollbar-width: thin;
+  scrollbar-color: #c7d2e4 #eef3fb;
+}
+
+/* 1366/1024：审批总览只保留“标题 + 有待审批的入口”，把首屏让给「我的待办」 */
+@media (max-width: 1400px) {
+  .admin-approval-panel .panel-sub,
+  .admin-approval-panel .approval-note { display: none; }
+}
+
+@media (max-width: 1400px) {
+  #my-todos .panel-sub,
+  .approval-zero-note { display: none; }
+}
+@media (max-width: 1100px) {
+  .hero-focus { display: none; }
+}
+
+.wbs-inline-open { display: none; }
+
+@media (max-width: 1100px) {
+  #my-todos .todo-table { min-width: 100%; }
+  .qt-table { border-collapse: separate; border-spacing: 0; }
+  .qt-table .qt-ops { width: 104px; min-width: 104px; }
+  /* 1024 部门测试任务表：藏“当前迭代/软件版本”，把确认、进度、通过失败、打开放同屏 */
+  .qt-task-table { min-width: 100% !important; }
+  .qt-task-table th:nth-child(2), .qt-task-table td:nth-child(2),
+  .qt-task-table th:nth-child(3), .qt-task-table td:nth-child(3) { display: none; }
+  .qt-task-table th:nth-child(1) { width: 32%; }
+  .qt-task-table th:nth-child(4) { width: 15%; }
+  .qt-task-table th:nth-child(5) { width: 21%; }
+  .qt-task-table th:nth-child(6) { width: 16%; }
+  .qt-task-table .qt-ops { position: static !important; box-shadow: none !important; }
+  /* WBS：1024 下藏“负责人/任务数/操作列”，改用项目名旁的“进入”，保证状态同屏 */
+  .wbs-list { min-width: 100% !important; }
+  .wbs-list th:nth-child(2), .wbs-list td:nth-child(2),
+  .wbs-list th:nth-child(5), .wbs-list td:nth-child(5),
+  .wbs-list th:nth-child(7), .wbs-list td:nth-child(7) { display: none; }
+  .wbs-list th:nth-child(1) { width: 33%; }
+  .wbs-list th:nth-child(3) { width: 29%; }
+  .wbs-list th:nth-child(4) { width: 18%; }
+  .wbs-list th:nth-child(6) { width: 20%; }
+  .wbs-inline-open { display: inline-block; margin-left: 8px; font-size: 13px; font-weight: 600; color: #1d4ed8; white-space: nowrap; }
+  .wbs-name { display: inline; }
+  .wbs-dates { white-space: normal !important; font-size: 12.5px; }
+  .wbs-month-badge { font-size: 12px; padding: 1px 5px; }
+}
+
+/* 版本需求池：0 值桶降到“占位信息”，不与有值桶抢视觉权重 */
+.vp-pool-state.is-zero {
+  background: transparent;
+  border-style: dashed;
+  box-shadow: none;
+  opacity: .72;
+}
+.vp-pool-state.is-zero .s-num { font-size: 20px; }
+
+/* 768 高度：侧栏压缩行距，让“数据开放接口”等末项也在首屏可见 */
+@media (max-height: 820px) {
+  .sidebar-header { padding: 12px 16px; }
+  .nav-menu { padding: 6px 0; }
+  .nav-item { padding-top: 6px; padding-bottom: 6px; line-height: 1.25; }
+  .nav-group { margin-bottom: 2px; }
+  .nav-group-title { padding-top: 5px; padding-bottom: 1px; }
+  .sidebar-footer { padding: 8px 16px; }
+  .nav-admin-tools { display: none; }
+  .data-flow-hint { display: none; }
+}
+
+/* 需求工单 1024：保留“需求 / 版本响应 / 当前节点 / 预计时间”，首屏直接看到逾期 */
+@media (max-width: 1100px) {
+  .dq-sheet { min-width: 100% !important; }
+  .dq-sheet th[data-col="source"], .dq-sheet td[data-col="source"],
+  .dq-sheet th[data-col="adopted"], .dq-sheet td[data-col="adopted"],
+  .dq-sheet th[data-col="closed"], .dq-sheet td[data-col="closed"] { display: none; }
+  .dq-sheet th[data-col="demand"] { width: 48% !important; }
+  .dq-sheet th[data-col="response"] { width: 15% !important; }
+  .dq-sheet th[data-col="node"] { width: 25% !important; }
+  .dq-sheet th[data-col="expected"] { width: 12% !important; }
+}
+
+/* 需求总览 1024：藏产品/负责人/协同动作，保留编号、标题、阶段、时效、下一步 */
+@media (max-width: 1100px) {
+  .ov2-queue-table { min-width: 100% !important; }
+  .ov2-queue-table th:nth-child(3), .ov2-queue-table td:nth-child(3),
+  .ov2-queue-table th:nth-child(7), .ov2-queue-table td:nth-child(7),
+  .ov2-queue-table th:nth-child(8), .ov2-queue-table td:nth-child(8) { display: none; }
+  .ov2-queue-table th:nth-child(1) { width: 12% !important; }
+  .ov2-queue-table th:nth-child(2) { width: 36% !important; }
+  .ov2-queue-table th:nth-child(4) { width: 15% !important; }
+  .ov2-queue-table th:nth-child(5) { width: 16% !important; }
+  .ov2-queue-table th:nth-child(6) { width: 21% !important; }
+}
+
+/* 需求总览：工单编号不折行，窄屏给编号留够 10 位字符 */
+.ov2-queue-table th:nth-child(1) { width: 11% !important; }
+.ov2-code { white-space: nowrap; }
+@media (max-width: 1100px) {
+  .ov2-queue-table th:nth-child(1) { width: 15% !important; }
+  .ov2-queue-table th:nth-child(2) { width: 33% !important; }
+}
+
+/* 用户管理：表格横向滚动，窄屏不把表头挤成竖排单字 */
+.admin-table-scroll { width: 100%; max-width: 100%; overflow-x: auto; }
+.admin-users-table { min-width: 980px; }
+.admin-users-table th { white-space: nowrap; }
+.admin-users-table td:nth-child(6) { white-space: nowrap; }
+.admin-users-table th:nth-child(9) { width: 260px !important; }
+.admin-users-table td:nth-child(9) button { padding: 2px 5px !important; font-size: 12px !important; margin: 1px 0; }
+@media (max-width: 1100px) {
+  .admin-users-table { min-width: 760px; }
+  .admin-users-table th:nth-child(1), .admin-users-table td:nth-child(1),
+  .admin-users-table th:nth-child(5), .admin-users-table td:nth-child(5),
+  .admin-users-table th:nth-child(8), .admin-users-table td:nth-child(8) { display: none; }
+  .admin-users-table th:nth-child(2) { width: 13% !important; }
+  .admin-users-table th:nth-child(3) { width: 13% !important; }
+  .admin-users-table th:nth-child(4) { width: 13% !important; }
+  .admin-users-table th:nth-child(6) { width: 18% !important; }
+  .admin-users-table th:nth-child(7) { width: 9% !important; }
+  .admin-users-table th:nth-child(9) { width: 34% !important; }
+  .admin-users-table td:nth-child(4) span { font-size: 12px !important; padding: 2px 5px !important; }
+  .admin-users-table th:nth-child(9) { width: 260px !important; }
+.admin-users-table td:nth-child(9) button { padding: 2px 5px !important; font-size: 12px !important; margin: 1px 0; }
+}

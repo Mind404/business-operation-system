@@ -93,7 +93,7 @@
 .dq-head{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin-bottom:12px;}
 .dq-head h1{font-size:24px;margin:0 0 5px;color:#0f172a;letter-spacing:-.02em;}
 .dq-head p{margin:0;color:#667085;font-size:13.5px;line-height:1.6;}
-.dq-head-actions{display:flex;gap:8px;flex-shrink:0;}
+.dq-head-actions{display:flex;gap:8px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end;}
 .dq-view-switch{display:inline-flex;padding:3px;border:1px solid #e2e8f0;background:#f1f5f9;border-radius:9px;align-items:center}
 .dq-view-switch a{padding:5px 12px;border-radius:7px;color:#52637a;text-decoration:none;font-size:13px;white-space:nowrap}
 .dq-view-switch a.on{background:#fff;color:#0f172a;font-weight:700;box-shadow:0 1px 3px rgba(15,23,42,.08)}
@@ -212,6 +212,13 @@
   .dq-closed{flex:0 0 86px;padding:9px 8px;}
   .dq-detail{grid-template-columns:1fr;}
   .dq-detail-right{max-width:420px;}
+}
+/* 1366/1280/1024 及 125%/150% 缩放下，标题和说明不再被动作按钮挤成窄柱 */
+@media (max-width:1400px){
+  .dq-head{flex-direction:column;align-items:stretch;gap:10px;}
+  .dq-head h1{max-width:none;}
+  .dq-head p{max-width:none;}
+  .dq-head-actions{width:100%;justify-content:flex-start;}
 }
 @media (max-width:760px){
   .dq-head{flex-direction:column;align-items:flex-start;}

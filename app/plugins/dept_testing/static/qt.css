@@ -91,7 +91,7 @@
 
 /* 表格 */
 .qt-table-wrap { overflow: auto; border-radius: 10px; }
-.qt-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13.5px; }
+.qt-table { width: 100%; min-width: 980px; border-collapse: separate; border-spacing: 0; font-size: 14.5px; }
 .qt-table th { text-align: left; font-weight: 650; color: var(--qt-ink-3); background: #fafcff; padding: 9px 10px; border-bottom: 1px solid var(--qt-line); position: sticky; top: 0; z-index: 1; white-space: nowrap; }
 .qt-table td { padding: 9px 10px; border-bottom: 1px solid var(--qt-line-2); vertical-align: middle; color: var(--qt-ink-2); }
 .qt-table tbody tr:hover td { background: #fafdff; }
@@ -246,7 +246,7 @@
 
 
 /* v17.8.3.2 迭代列表窄屏：操作列吸右，避免 1366 下“进入/标记发布”被裁 */
-.qt-table .qt-ops { position: sticky; right: 0; z-index: 2; background: #fff;
+.qt-table .qt-ops { position: sticky; right: 0; z-index: 2; background: #fff; min-width: 120px;
   box-shadow: -9px 0 10px -9px rgba(15, 23, 42, .28); }
 .qt-table thead .qt-ops { z-index: 3; background: #fafcff; }
 .qt-table tbody tr:hover .qt-ops { background: #fafdff; }

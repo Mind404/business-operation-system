@@ -147,4 +147,8 @@
   .ov2-tabs{overflow-x:auto}
   .ov2-pager{flex-direction:column;align-items:flex-start}
 }
+
+/* 我的需求为 0 时降权，不和待处理抢第一眼 */
+.ov2-kpi.is-zero { background:#fbfcfe; border-left-color:#d5dde8 !important; }
+.ov2-kpi.is-zero .ov2-kpi-num a { color:#64748b !important; font-weight:500 !important; }
 </style>

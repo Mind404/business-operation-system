@@ -15,6 +15,9 @@
 .wf-admin-stat { background:#fff; border:1px solid #e6ebf2; border-radius:10px; padding:14px 16px; }
 .wf-admin-stat b { display:block; font-size:22px; color:#0f172a; }
 .wf-admin-stat span { font-size:13px; color:#52637a; }
+.wf-admin-stat.is-zero { border-style:dashed; border-color:#d5dde8; background:#fbfcfe; }
+.wf-admin-stat.is-zero b { color:#64748b; font-weight:500; }
+.wf-admin-stat.is-zero span { color:#7b8798; }
 .wf-admin-block { background:#fff; border:1px solid #e6ebf2; border-radius:10px; margin-bottom:18px; overflow:hidden; }
 .wf-admin-block-head { padding:15px 18px; border-bottom:1px solid #edf1f6; display:flex; justify-content:space-between; align-items:center; }
 .wf-admin-block-head h3 { margin:0; font-size:15px; color:#0f172a; }
@@ -26,10 +29,10 @@
 </style>
 <div class="wf-admin-stats">
     <div class="wf-admin-stat"><b>{{ stats.definitions }}</b><span>流程模板</span></div>
-    <div class="wf-admin-stat"><b>{{ stats.running }}</b><span>运行中实例</span></div>
-    <div class="wf-admin-stat"><b>{{ stats.pending_tasks }}</b><span>待审批任务</span></div>
-    <div class="wf-admin-stat"><b>{{ stats.error }}</b><span>异常实例</span></div>
-    <div class="wf-admin-stat"><b>{{ stats.dead_outbox }}</b><span>死信事件</span></div>
+    <div class="wf-admin-stat{% if not stats.running %} is-zero{% endif %}"><b>{{ stats.running }}</b><span>运行中实例</span></div>
+    <div class="wf-admin-stat{% if not stats.pending_tasks %} is-zero{% endif %}"><b>{{ stats.pending_tasks }}</b><span>待审批任务</span></div>
+    <div class="wf-admin-stat{% if not stats.error %} is-zero{% endif %}"><b>{{ stats.error }}</b><span>异常实例</span></div>
+    <div class="wf-admin-stat{% if not stats.dead_outbox %} is-zero{% endif %}"><b>{{ stats.dead_outbox }}</b><span>死信事件</span></div>
 </div>
 
 <div class="wf-admin-block">
