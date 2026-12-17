@@ -93,6 +93,9 @@
                         {% if grp.empty_plugin_group %}
                         <span style="background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;padding:2px 8px;border-radius:99px;font-size:12.5px;font-weight:600;">仅初始化 · 插件 0 行</span>
                         {% endif %}
+                        {% if grp.missing_plugins %}
+                        <span style="background:#fffbeb;color:#a16207;border:1px solid #fde68a;padding:2px 8px;border-radius:99px;font-size:12.5px;font-weight:600;" title="该组未包含：{{ grp.missing_plugins|join('、') }}。同版本回滚可保留现状；跨版本迁移请用完整组。">缺 {{ grp.missing_plugins|length }} 个插件库 · 迁移前请核对</span>
+                        {% endif %}
                     </div>
                     <div style="font-size:13px;color:#52637a;margin-top:3px;">
                         一整套 · {{ grp['items']|length }} 个文件 ·

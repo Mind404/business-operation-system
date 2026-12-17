@@ -62,6 +62,51 @@
     {% block styles %}{% endblock %}
 </head>
 <body data-draft-user="{{ session.get('username') or current_user or 'anon' }}"{% if request.args.get("embed") == "1" %} class="embed-mode"{% endif %}>
+<script>
+// v17.9.21.0：全局 fetch 兜底。会话被挤下线/恢复数据/账号停用后，
+// 后端对 AJAX 返回 401 JSON；这里统一提示并回登录页，避免按钮“点了没反应”。
+(function () {
+    if (!window.fetch) { return; }
+    var originalFetch = window.fetch;
+    var loginShown = false;
+    function showLoginExpired(msg) {
+        if (loginShown) { return; }
+        loginShown = true;
+        var text = msg || '登录已失效，请重新登录';
+        try { alert(text); } catch (e) {}
+        var next = encodeURIComponent(location.pathname + location.search);
+        location.href = '/login?next=' + next;
+    }
+    window.fetch = function (input, init) {
+        init = init || {};
+        try {
+            var headers = new Headers(init.headers || {});
+            if (!headers.has('X-Requested-With')) {
+                headers.set('X-Requested-With', 'XMLHttpRequest');
+            }
+            init.headers = headers;
+        } catch (e) {}
+        return originalFetch.call(this, input, init).then(function (resp) {
+            var redirectedToLogin = resp.redirected && /\/login(?:[?#]|$)/.test(resp.url || '');
+            if (resp.status === 401) {
+                return resp.clone().json().then(function (data) {
+                    if (data && (data.need_login || data.code === 'NEED_LOGIN')) {
+                        showLoginExpired(data.error || data.msg);
+                    }
+                    return resp;
+                }).catch(function () {
+                    showLoginExpired('登录已失效，请重新登录');
+                    return resp;
+                });
+            }
+            if (redirectedToLogin) {
+                showLoginExpired('登录已失效，请重新登录');
+            }
+            return resp;
+        });
+    };
+})();
+</script>
     <div class="app-layout">
         <!-- 侧边导航 -->
         <aside class="sidebar">

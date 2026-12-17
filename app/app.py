@@ -608,6 +608,31 @@ def _handle_403(e):
             '<p>%s</p></div></html>') % (title, reason, action, links), 403
 
 
+def _request_wants_json():
+    """AJAX/JSON 请求在登录失效时必须返回 401 JSON，而不是 302 到登录页。
+
+    背景：会话被同账号的另一台设备挤掉、或管理员恢复数据后世代号变化时，
+    原先统一 redirect('/login')。浏览器 fetch 会自动跟随 302，拿到登录页 HTML，
+    前端 response.json() 解析失败，用户看到的就是“按钮点了没反应”。
+    """
+    path = (request.path or '')
+    if path.startswith(('/api/', '/workflow/api/')):
+        return True
+    if (request.headers.get('X-Requested-With') or '').lower() == 'xmlhttprequest':
+        return True
+    if request.is_json:
+        return True
+    accept = (request.headers.get('Accept') or '').lower()
+    return 'application/json' in accept and 'text/html' not in accept
+
+
+def _login_required_response(message='登录已失效，请重新登录'):
+    if _request_wants_json():
+        return jsonify(ok=False, success=False, need_login=True,
+                       code='NEED_LOGIN', error=message, msg=message), 401
+    return None
+
+
 @app.before_request
 def require_login():
     """所有页面需要登录，除了登录页和静态资源（含插件静态资源）"""
@@ -622,14 +647,23 @@ def require_login():
     if ep in ('login', 'register', 'static', 'healthz') or ep.endswith('.static'):
         return None
     if 'user_id' not in session:
+        _j = _login_required_response()
+        if _j is not None:
+            return _j
         return redirect(url_for('login', next=request.path))
     # v12.7.10.10 单账号单设备：令牌不一致 = 该账号已在别处登录，本会话作废
     if not _session_is_current():
         _epoch_out = session.get('sess_epoch', 0) != _session_epoch()
         session.clear()
         if _epoch_out:
+            _j = _login_required_response('系统数据已被管理员恢复，登录状态已失效，请重新登录')
+            if _j is not None:
+                return _j
             flash('系统数据已被管理员恢复，所有登录状态已统一失效，请重新登录。', 'warning')
             return redirect(url_for('login'))
+        _j = _login_required_response('该账号已在其他设备登录，当前会话已失效，请重新登录')
+        if _j is not None:
+            return _j
         return redirect(url_for('login', kicked=1))
     # v12.7.10.18 安全修复：账号被停用/删除后，已登录的会话必须立即失效（原来只校验令牌）
     try:
@@ -640,10 +674,16 @@ def require_login():
     if _u != 'skip':
         if _u is None:
             session.clear()
+            _j = _login_required_response('登录信息已失效（账号不存在），请重新登录')
+            if _j is not None:
+                return _j
             flash('登录信息已失效（账号不存在），请重新登录', 'error')
             return redirect(url_for('login'))
         if not _u['is_active'] or _u['d']:
             session.clear()
+            _j = _login_required_response('该账号已被停用，请联系平台管理员')
+            if _j is not None:
+                return _j
             flash('该账号已被停用，请联系平台管理员', 'error')
             return redirect(url_for('login', disabled=1))
     # 权限校验：检查当前角色是否有权限访问该模块
@@ -1946,7 +1986,7 @@ def _files_pack_sig():
     return hashlib.md5('\n'.join(sorted(parts)).encode('utf-8')).hexdigest()
 
 
-def _make_files_pack(bdir, ts, tag='备份', made=None, skipped=None):
+def _make_files_pack(bdir, ts, tag='备份', made=None, skipped=None, force=False):
     """v13.0.0.34：把上传文件打成一个 files_<tag>_<ts>.zip，和数据库同属一个备份组。
     文件没变化且已有同类别压缩包时跳过，避免每次启动都复制一份。"""
     import zipfile
@@ -1966,7 +2006,7 @@ def _make_files_pack(bdir, ts, tag='备份', made=None, skipped=None):
         prev = ''
     import glob as _glob
     has_zip = bool(_glob.glob(os.path.join(bdir, 'files_%s_*.zip' % tag)))
-    if prev == sig and has_zip:
+    if prev == sig and has_zip and not force:
         skipped.append('files')
         return None
     pz = os.path.join(bdir, 'files_%s_%s.zip' % (tag, ts))
@@ -2078,6 +2118,18 @@ def admin_backup():
         flash('无权限', 'error')
         return redirect(url_for('index'))
     grouped = _backup_groups()
+    # v17.9.21.0：标记“这一组是否包含当前所有插件库”。手动备份已强制完整；
+    # 旧版本/自动备份可能只含变化的库，跨版本迁移时要在卡片上明确提示。
+    try:
+        _dd = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+        _cp = sorted(f[:-3] for f in os.listdir(_dd)
+                     if f.endswith('.db') and os.path.getsize(os.path.join(_dd, f)) > 0)
+        for _g in grouped['groups']:
+            _g['current_plugins'] = _cp
+            _g['missing_plugins'] = [x for x in _cp if x not in _g.get('plugins', [])]
+            _g['complete_group'] = not _g['missing_plugins']
+    except Exception:
+        pass
     try:
         from config import APP_VERSION
     except Exception:
@@ -2105,7 +2157,7 @@ def admin_backup_run():
         return redirect(url_for('admin_backup'))
     _LAST_MANUAL_BACKUP['ts'] = _now
     try:
-        ok, msg, made = perform_backup('手动')
+        ok, msg, made = perform_backup('手动', complete=True)
         flash(f'💾 备份成功：{msg}' if ok else f'备份未执行：{msg}', 'success' if ok else 'error')
     except Exception as e:
         flash(f'备份失败：{e}', 'error')
@@ -2546,6 +2598,25 @@ def _admin_restore_group_body():
     if not entries:
         flash('该备份组里没有可恢复的数据库文件', 'error')
         return redirect(url_for('admin_backup'))
+    # v17.9.21.0：备份组可能只含“本次有变化的库”，其它未变化的库不在组里。
+    # 同版本回滚时这些库保留现状是合理的；但跨版本迁移时，未包含的插件数据不会跟过来。
+    # 这里明确提示，避免“恢复成功”被误认为“全部数据都迁过来了”。
+    try:
+        _data_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+        _cur_plugins = sorted(
+            f[:-3] for f in os.listdir(_data_dir)
+            if f.endswith('.db') and os.path.getsize(os.path.join(_data_dir, f)) > 0
+        )
+        _grp_plugins = sorted(e[0] for e in entries if e[0] != 'business')
+        _missing = [p for p in _cur_plugins if p not in _grp_plugins]
+        if _missing:
+            flash('注意：该备份组只含 %d 个插件库（%s），未包含 %s。'
+                  '同版本回滚时未包含的库会保留当前数据；如果是跨版本迁移，请改用完整备份组，'
+                  '否则这些插件的历史数据不会跟到新版本。'
+                  % (len(_grp_plugins), '、'.join(_grp_plugins) or '无', '、'.join(_missing)),
+                  'warning')
+    except Exception:
+        pass
     # v17.9.18.5：空插件组防误恢复。全新安装生成的启动备份，主库有平台种子数据、
     # 插件库却全是 0 行；若当前插件库已有业务数据，整组恢复会把需求/版本/测试/资料清空。
     plugin_entries = [e for e in entries if e[0] != 'business']
@@ -3893,13 +3964,14 @@ def _mark_heavy_backup_done(bdir):
         pass
 
 
-def perform_backup(label='启动', only=None, heavy=True):
+def perform_backup(label='启动', only=None, heavy=True, complete=False):
     """数据备份核心（v12.1.2 启动自动备份 / v12.7.1 管理页手动备份共用）：
     主库 + 全部插件独立库（v12.7.0 方案B）→ backups/，各库各保留最近 7 份。
 
     only：None=全量；'business'=只主库；'<插件id>'=只该插件库；'pluginpack'=只插件包快照。
          恢复某个库之前的"保护现场"只备份被覆盖的那一个库，不再把全部库都复制一遍。
     heavy：True=同时备份插件包与附件；False=只备份数据库（启动阶段用，避免大包阻塞启动）。
+    complete：True=本次手动/迁移备份必须包含全部数据库与插件包，不能因为内容未变化而跳过；
     返回 (ok, msg, [本次生成的备份文件名])"""
     import shutil
     src = app.config['DATABASE']
@@ -3936,7 +4008,7 @@ def perform_backup(label='启动', only=None, heavy=True):
     skipped = []
     # ---- 主库 ----
     if only in (None, 'business'):
-        _save_db_backup(src, bdir, 'business', tag, ts, made, skipped, force=files_changed)
+        _save_db_backup(src, bdir, 'business', tag, ts, made, skipped, force=(files_changed or complete))
     # ---- 上传插件的独立库 ----
     data_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
     if os.path.isdir(data_dir) and (only is None or only not in ('business', 'pluginpack')):
@@ -3959,7 +4031,7 @@ def perform_backup(label='启动', only=None, heavy=True):
             except Exception:
                 pass
             try:
-                _save_db_backup(src_db, bdir, f[:-3], tag, ts, made, skipped, force=files_changed)
+                _save_db_backup(src_db, bdir, f[:-3], tag, ts, made, skipped, force=(files_changed or complete))
             except Exception as _e:
                 print(f'[数据防护] 插件库备份失败 {f}: {_e}')
     # ---- 插件包本体快照 ----
@@ -4016,7 +4088,7 @@ def perform_backup(label='启动', only=None, heavy=True):
                     prev_sig = ''
                 import glob as _glob
                 has_zip = bool(_glob.glob(os.path.join(bdir, 'pluginpack_%s_*.zip' % tag)))
-                if prev_sig == sig and has_zip and not files_changed:
+                if prev_sig == sig and has_zip and not files_changed and not complete:
                     skipped.append('pluginpack')
                 else:
                     pz = os.path.join(bdir, f'pluginpack_{tag}_{ts}.zip')
@@ -4054,7 +4126,7 @@ def perform_backup(label='启动', only=None, heavy=True):
     # 文件签名没变化时跳过，避免每次启动都重新打包。
     if heavy and only is None:
         try:
-            _make_files_pack(bdir, ts, tag, made, skipped)
+            _make_files_pack(bdir, ts, tag, made, skipped, force=complete)
         except Exception as e:
             print(f'[数据防护] 附件文件包生成失败（不影响库备份）: {e}')
     # v12.7.10.15：清掉备份目录里被顺带打开的 -wal/-shm（0 字节残留，易被误当成"空备份"）
