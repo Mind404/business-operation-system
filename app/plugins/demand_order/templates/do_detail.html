@@ -719,57 +719,60 @@
       {% if test_design_form_editable %}
       <form method="get" action="{{ url_for('demand_order.detail', order_id=row['id']) }}" style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <input type="hidden" name="tab" value="test_design">
-        <input class="do-input" name="baseline_q" value="{{ baseline_keyword }}" placeholder="先用关键字缩小候选：编号 / 标题 / 模块 / 需求" style="flex:1;min-width:260px">
+        <input class="do-input" name="baseline_q" value="{{ baseline_keyword }}" placeholder="在全部公共用例中搜索：编号 / 标题 / 模块 / 需求" style="flex:1;min-width:260px">
+        <select class="do-select" name="baseline_type" style="max-width:150px">
+          <option value="">用例分类：全部</option>
+          {% for t in test_case_types %}<option value="{{ t }}" {{ 'selected' if baseline_type==t }}>{{ t }}</option>{% endfor %}
+        </select>
+        <select class="do-select" name="baseline_env" style="max-width:150px">
+          <option value="">测试环境：全部</option>
+          {% for e in test_envs %}<option value="{{ e }}" {{ 'selected' if baseline_env==e }}>{{ e }}</option>{% endfor %}
+        </select>
         <button class="do-btn" type="submit">搜索用例</button>
-        {% if baseline_keyword %}<a class="do-btn" href="{{ url_for('demand_order.detail', order_id=row['id'], tab='test_design') }}">清除</a>{% endif %}
-        <span class="do-muted" style="font-size:13px">候选 {{ baseline_total }} 条{% if baseline_total > 300 %}，列表只展示前 300 条，请用关键字缩小范围{% endif %}</span>
+        {% if baseline_keyword or baseline_type or baseline_env %}<a class="do-btn" href="{{ url_for('demand_order.detail', order_id=row['id'], tab='test_design') }}">清除</a>{% endif %}
+        <span class="do-muted" style="font-size:13px">共 {{ baseline_total }} 条匹配，第 {{ baseline_page }} / {{ baseline_pages }} 页</span>
       </form>
       {% endif %}
       {% if test_design_form_editable and baseline_cases %}
       <div style="margin-top:10px;padding:12px;border:1px dashed #cbd5e1;border-radius:8px;background:#f8fafc">
-        <form method="post" action="{{ url_for('demand_order.test_case_ref_add', order_id=row['id']) }}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <select class="do-select" id="caseTypeFilter" style="max-width:140px">
-            <option value="">用例分类：全部</option>
-            {% for t in test_case_types %}<option value="{{ t }}">{{ t }}</option>{% endfor %}
-          </select>
-          <select class="do-select" id="caseEnvFilter" style="max-width:140px">
-            <option value="">测试环境：全部</option>
-            {% for e in test_envs %}<option value="{{ e }}">{{ e }}</option>{% endfor %}
-          </select>
-          <select class="do-select" id="casePick" name="case_id" required data-searchable style="flex:1;min-width:320px">
-            <option value="">输入编号 / 标题 / 模块 / 需求搜索公共用例</option>
-            {% for b in baseline_cases[:300] %}
-            <option value="{{ b['id'] }}" data-case-type="{{ b['case_type'] or '' }}" data-test-env="{{ b['test_env'] or '' }}">{{ b['code'] }} · {{ b['title'] }} · {{ b['case_type'] or '未分类' }} · {{ b['module_name'] or b['module'] or '未分模块' }}{% if b['demand_no_show'] %} · {{ b['demand_no_show'] }}{% endif %}</option>
-            {% endfor %}
-          </select>
-          <button class="do-btn" type="submit">引用到本需求</button>
-        </form>
-        <div class="do-muted" style="font-size:13px;margin-top:6px">搜索和选择在同一个框内；先用上方关键字缩小候选，再用左侧「用例类型 / 测试环境」过滤。引用不生成副本；候选超过 300 条时只展示前 300 条。</div>
-        <script>
-        (function () {
-          var typeSel = document.getElementById('caseTypeFilter');
-          var envSel = document.getElementById('caseEnvFilter');
-          var pick = document.getElementById('casePick');
-          if (!typeSel || !pick) return;
-          function applyType() {
-            var t = typeSel.value;
-            var e = envSel ? envSel.value : '';
-            var chosenHidden = false;
-            Array.prototype.forEach.call(pick.options, function (o) {
-              if (!o.value) return;
-              var onType = !t || (o.getAttribute('data-case-type') || '') === t;
-              var onEnv = !e || (o.getAttribute('data-test-env') || '') === e;
-              var on = onType && onEnv;
-              o.hidden = !on;
-              if (!on && o.selected) chosenHidden = true;
-            });
-            if (chosenHidden) { pick.value = ''; pick.dispatchEvent(new Event('change', {bubbles: true})); }
-          }
-          typeSel.addEventListener('change', applyType);
-          if (envSel) envSel.addEventListener('change', applyType);
-        })();
-        </script>
+        <div style="overflow:auto">
+        <table class="do-table" style="width:100%;min-width:760px">
+          <thead><tr><th style="width:145px">编号</th><th>标题</th><th style="width:90px">分类</th><th style="width:90px">环境</th><th style="width:110px">模块</th><th style="width:120px">关联需求</th><th style="width:60px"></th></tr></thead>
+          <tbody>
+          {% for b in baseline_cases %}
+            <tr>
+              <td><b>{{ b.code }}</b></td>
+              <td>{{ b.title }}</td>
+              <td>{{ b.case_type or '—' }}</td>
+              <td>{{ b.test_env or '—' }}</td>
+              <td>{{ b.module_name or b.module or '—' }}</td>
+              <td>{{ b.demand_no_show or '—' }}</td>
+              <td>
+                <form method="post" action="{{ url_for('demand_order.test_case_ref_add', order_id=row['id']) }}" style="display:inline">
+                  <input type="hidden" name="case_id" value="{{ b.id }}">
+                  <button class="do-btn" type="submit" style="padding:3px 8px;font-size:12.5px">引用</button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap">
+          <div class="do-muted" style="font-size:13px">搜索覆盖全部公共用例；结果按页展示，不是只查前几百条。</div>
+          <div style="display:flex;gap:8px;align-items:center">
+            {% if baseline_page > 1 %}
+            <a class="do-btn" href="{{ url_for('demand_order.detail', order_id=row['id'], tab='test_design', baseline_q=baseline_keyword, baseline_type=baseline_type, baseline_env=baseline_env, baseline_page=baseline_page-1) }}">上一页</a>
+            {% endif %}
+            <span class="do-muted" style="font-size:13px">{{ baseline_page }} / {{ baseline_pages }}</span>
+            {% if baseline_page < baseline_pages %}
+            <a class="do-btn" href="{{ url_for('demand_order.detail', order_id=row['id'], tab='test_design', baseline_q=baseline_keyword, baseline_type=baseline_type, baseline_env=baseline_env, baseline_page=baseline_page+1) }}">下一页</a>
+            {% endif %}
+          </div>
+        </div>
       </div>
+      {% elif test_design_form_editable %}
+      <div class="do-empty" style="padding:18px;margin-top:10px">没有匹配的公共用例。换个编号 / 标题关键词，或清除分类和环境筛选。</div>
       {% endif %}
     </div>
 

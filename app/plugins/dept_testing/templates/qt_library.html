@@ -185,7 +185,7 @@
       {% elif kind == 'points' %}
       <form method="post" action="{{ url_for('dept_testing.library_new', kind='point') }}" class="qt-new-grid">
         <div class="qt-field full"><label>测试点描述 *</label><input class="qt-input" name="title" required></div>
-        <div class="qt-field"><label>所属需求</label><select class="qt-select" name="requirement_id"><option value="0">不挂需求</option>
+        <div class="qt-field"><label>所属需求</label><select class="qt-select" name="requirement_id" data-searchable><option value="0">不挂需求</option>
           {% for r in shared_reqs %}<option value="{{ r.id }}">{{ r.code }} {{ r.title[:30] }}</option>{% endfor %}</select></div>
         <div class="qt-field"><label>设计方法</label><select class="qt-select" name="design_method"><option value="">请选择</option>{% for x in design_methods %}<option>{{ x }}</option>{% endfor %}</select></div>
         <div class="qt-field"><label>预期结果</label><input class="qt-input" name="expected"></div>
@@ -201,9 +201,9 @@
       {% else %}
       <form method="post" action="{{ url_for('dept_testing.library_new', kind='case') }}" class="qt-new-grid">
         <div class="qt-field full"><label>用例标题 *</label><input class="qt-input" name="title" required></div>
-        <div class="qt-field"><label>关联需求</label><select class="qt-select" name="requirement_id"><option value="0">不关联需求</option>
+        <div class="qt-field"><label>关联需求</label><select class="qt-select" name="requirement_id" data-searchable><option value="0">不关联需求</option>
           {% for r in shared_reqs %}<option value="{{ r.id }}">{{ r.code }} {{ r.title[:30] }}</option>{% endfor %}</select></div>
-        <div class="qt-field"><label>关联测试点</label><select class="qt-select" name="point_id"><option value="0">不关联测试点</option>
+        <div class="qt-field"><label>关联测试点</label><select class="qt-select" name="point_id" data-searchable><option value="0">不关联测试点</option>
           {% for p in shared_points %}<option value="{{ p.id }}">{{ p.code }} {{ p.title[:24] }}</option>{% endfor %}</select></div>
         <div class="qt-field"><label>优先级</label><select class="qt-select" name="priority"><option>中</option><option>高</option><option>低</option></select></div>
         <div class="qt-field"><label>第三方用例编号</label><input class="qt-input" name="ref_code" placeholder="可选，外部系统编号"></div>

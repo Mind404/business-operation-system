@@ -1904,7 +1904,7 @@ def baseline_cases(product_code='', module='', keyword='', include_disabled=Fals
                          include_disabled=include_disabled)
 
 
-def option_values(field, defaults, limit=80):
+def option_values(field, defaults, limit=None):
     """字段建议值：固定默认 + 库内已出现的自由填写值，去重保序。
 
     用例分类、测试环境、测试方法不再限制为固定枚举；页面用 datalist 给建议，
@@ -1923,7 +1923,7 @@ def option_values(field, defaults, limit=80):
                 values.append(value)
     except Exception:
         pass
-    return values[:limit]
+    return values if limit is None else values[:limit]
 
 
 def case_type_options():
@@ -1965,8 +1965,9 @@ def _library_case_where(product_code='', module='', keyword='', include_disabled
     if keyword:
         where.append('(c.title LIKE ? OR c.code LIKE ? OR COALESCE(c.ref_code,"") LIKE ? '
                      'OR COALESCE(c.demand_no,"") LIKE ? OR COALESCE(r.title,"") LIKE ? '
-                     'OR COALESCE(m.name,c.module,"") LIKE ?)')
-        args += ['%%%s%%' % keyword] * 6
+                     'OR COALESCE(m.name,c.module,"") LIKE ? OR COALESCE(c.steps,"") LIKE ? '
+                     'OR COALESCE(c.expected,"") LIKE ? OR COALESCE(c.precondition,"") LIKE ?)')
+        args += ['%%%s%%' % keyword] * 9
     if demand_filter == 'yes':
         where.append('(c.requirement_id>0 OR COALESCE(c.demand_no,"")<>"")')
     elif demand_filter == 'no':

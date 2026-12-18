@@ -74,6 +74,8 @@
 .qt-scope-grid form { border:1px solid #e3eaf3; border-radius:10px; padding:10px 12px; background:#fbfdff; }
 .qt-scope-grid form button { margin-top:8px; }
 .qt-scope-grid form .qt-inline { flex-direction:column; align-items:stretch; }
+.scope-pager{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.scope-pager .qt-btn{margin-top:0;width:auto}
 @media (max-width:1100px) {
   .qt-file-grid, .qt-defect-form { grid-template-columns:1fr 1fr; }
 }
@@ -679,17 +681,57 @@
       <form method="get" action="{{ url_for('dept_testing.task_detail', cid=camp.id) }}" class="qt-inline" style="grid-column:1/-1;margin-bottom:8px">
         <input type="hidden" name="tab" value="scope">
         <input type="hidden" name="rid" value="{{ round.id if round else 0 }}">
-        <input class="qt-input" name="baseline_q" value="{{ baseline_q }}" placeholder="先搜用例编号 / 标题 / 模块 / 需求" style="flex:1;max-width:420px">
+        <input class="qt-input" name="baseline_q" value="{{ baseline_q }}" placeholder="在全部公共用例中搜索：编号 / 标题 / 模块 / 需求" style="flex:1;max-width:420px">
+        <select class="qt-input" name="baseline_type" style="max-width:150px">
+          <option value="">用例分类：全部</option>
+          {% for t in case_types %}<option value="{{ t }}" {{ 'selected' if baseline_type==t }}>{{ t }}</option>{% endfor %}
+        </select>
+        <select class="qt-input" name="baseline_env" style="max-width:150px">
+          <option value="">测试环境：全部</option>
+          {% for e in test_envs %}<option value="{{ e }}" {{ 'selected' if baseline_env==e }}>{{ e }}</option>{% endfor %}
+        </select>
         <button class="qt-btn qt-btn-plain">搜索候选</button>
-        {% if baseline_q %}<a class="qt-btn qt-btn-plain" href="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='scope', rid=round.id if round else 0) }}">清空</a>{% endif %}
+        {% if baseline_q or baseline_type or baseline_env %}<a class="qt-btn qt-btn-plain" href="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='scope', rid=round.id if round else 0) }}">清空</a>{% endif %}
+        <span class="qt-small qt-muted">共 {{ baseline_total }} 条匹配，第 {{ baseline_page }} / {{ baseline_pages }} 页</span>
       </form>
-      <form method="post" action="{{ url_for('dept_testing.scope_add_cases', cid=camp.id) }}" class="qt-field">
+      <form method="post" action="{{ url_for('dept_testing.scope_add_cases', cid=camp.id) }}" class="qt-field" style="grid-column:1/-1">
         <input type="hidden" name="round_id" value="{{ round.id if round else 0 }}">
         <label>从用例库增补（未挂需求）</label>
-        <div class="qt-small qt-muted" style="margin:-2px 0 6px">候选 {{ baseline_total }} 条{% if baseline_total > 300 %}，列表只展示前 300 条，请先搜索缩小范围{% endif %}</div>
-        <div class="qt-inline"><select class="qt-input" name="case_ids" multiple size="6" data-searchable>{% for b in baseline %}<option value="{{ b.id }}">{{ b.code }} · {{ b.title }}{% if b.demand_no_show %} · {{ b.demand_no_show }}{% endif %}</option>{% endfor %}</select>
-        <button class="qt-btn" {{ 'disabled' if not can_scope }}>增补</button></div>
-        <div class="qt-small qt-muted">{% if not baseline %}没有匹配的用例。{% if baseline_q %}换个关键词，或清空搜索。{% else %}公共用例库还没有用例，先到用例库新增。{% endif %}{% else %}支持输入编号/标题筛选，按住 Ctrl 可多选。{% endif %}</div>
+        <div class="qt-small qt-muted" style="margin:-2px 0 6px">搜索覆盖全部公共用例，结果按页展示；本页 {{ baseline|length }} 条，不会只查前几百条。</div>
+        {% if baseline %}
+        <div class="qt-table-wrap" style="max-height:340px;overflow:auto;border:1px solid #e5e7eb;border-radius:8px">
+          <table class="qt-table">
+            <thead><tr><th style="width:32px"><input type="checkbox" title="全选本页" onclick="document.querySelectorAll('.scope-case-check').forEach(function(x){x.checked=this.checked},this)"></th><th style="width:145px">编号</th><th>标题</th><th style="width:90px">分类</th><th style="width:90px">环境</th><th style="width:110px">模块</th><th style="width:120px">关联需求</th></tr></thead>
+            <tbody>
+            {% for b in baseline %}
+              <tr>
+                <td><input class="qt-chk scope-case-check" type="checkbox" name="case_ids" value="{{ b.id }}" {{ 'disabled' if not can_scope }}></td>
+                <td class="qt-mono">{{ b.code }}</td>
+                <td>{{ b.title }}</td>
+                <td>{{ b.case_type or '—' }}</td>
+                <td>{{ b.test_env or '—' }}</td>
+                <td>{{ b.module_name or b.module or '—' }}</td>
+                <td>{{ b.demand_no_show or '—' }}</td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <div class="scope-pager" style="margin-top:8px">
+          <div class="scope-pager">
+            {% if baseline_page > 1 %}
+            <a class="qt-btn qt-btn-plain qt-btn-sm" href="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='scope', rid=round.id if round else 0, baseline_q=baseline_q, baseline_type=baseline_type, baseline_env=baseline_env, baseline_page=baseline_page-1) }}">上一页</a>
+            {% endif %}
+            <span class="qt-small qt-muted">{{ baseline_page }} / {{ baseline_pages }}</span>
+            {% if baseline_page < baseline_pages %}
+            <a class="qt-btn qt-btn-plain qt-btn-sm" href="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='scope', rid=round.id if round else 0, baseline_q=baseline_q, baseline_type=baseline_type, baseline_env=baseline_env, baseline_page=baseline_page+1) }}">下一页</a>
+            {% endif %}
+          </div>
+          <button class="qt-btn" {{ 'disabled' if not can_scope }}>增补选中</button>
+        </div>
+        {% else %}
+        <div class="qt-small qt-muted">没有匹配的用例。{% if baseline_q or baseline_type or baseline_env %}换个关键词或清除筛选。{% else %}公共用例库还没有用例，先到用例库新增。{% endif %}</div>
+        {% endif %}
       </form>
       <form method="post" action="{{ url_for('dept_testing.scope_add_custom', cid=camp.id) }}" class="qt-field">
         <input type="hidden" name="round_id" value="{{ round.id if round else 0 }}">

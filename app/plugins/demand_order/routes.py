@@ -3702,10 +3702,22 @@ def detail(order_id):
     edit_case_id = int(request.args.get('edit_case') or 0) if test_design_form_editable else 0
     edit_case = next((c for c in test_cases if int(c['id']) == edit_case_id), None)
     baseline_keyword = (request.args.get('baseline_q') or '').strip()
-    baseline_total = test_assets.Q.library_case_stats(keyword=baseline_keyword,
-                                                      include_disabled=False)['total']
-    baseline_list = test_assets.Q.library_cases(keyword=baseline_keyword, include_disabled=False,
-                                                limit=300)
+    baseline_type = (request.args.get('baseline_type') or '').strip()
+    baseline_env = (request.args.get('baseline_env') or '').strip()
+    try:
+        baseline_page = max(1, int(request.args.get('baseline_page') or 1))
+    except (TypeError, ValueError):
+        baseline_page = 1
+    baseline_per = 20
+    baseline_total = test_assets.Q.library_case_stats(
+        keyword=baseline_keyword, case_type=baseline_type, test_env=baseline_env,
+        include_disabled=False)['total']
+    baseline_pages = max(1, (baseline_total + baseline_per - 1) // baseline_per)
+    baseline_page = min(baseline_page, baseline_pages)
+    baseline_list = test_assets.Q.library_cases(
+        keyword=baseline_keyword, case_type=baseline_type, test_env=baseline_env,
+        include_disabled=False, limit=baseline_per,
+        offset=(baseline_page - 1) * baseline_per)
     can_review = _can_review(row)
     # “报缺陷”默认只给直接参与测试/研发的人；管理者、提出人折叠到“更多操作”，减少误触。
     def _assigned_to_me(*values):
@@ -3758,6 +3770,8 @@ def detail(order_id):
                            test_design_role_ok=_can_test_design_role(row),
                            test_cases=test_cases, test_summary=test_summary,
                            baseline_cases=baseline_list, baseline_keyword=baseline_keyword, baseline_total=baseline_total,
+                           baseline_pages=baseline_pages, baseline_page=baseline_page,
+                           baseline_type=baseline_type, baseline_env=baseline_env,
                            edit_case=edit_case, edit_case_id=edit_case_id,
                            test_case_types=test_assets.Q.case_type_options(),
                            test_envs=test_assets.Q.test_env_options(),

@@ -87,7 +87,7 @@
     <div id="assetBulkBar" class="qt-inline" style="display:none;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;margin:0 0 10px;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px">
       <span>已选 <b id="assetSelCount">0</b> 条</span>
       <button type="submit" form="assetBatchForm" class="qt-btn qt-btn-sm qt-btn-danger" id="assetBulkDeleteBtn">批量删除</button>
-      <select class="qt-input" name="requirement_id" form="assetBatchForm" id="assetLinkRequirement" style="max-width:260px;min-width:180px">
+      <select class="qt-input" name="requirement_id" form="assetBatchForm" id="assetLinkRequirement" data-searchable style="max-width:300px;min-width:200px">
         <option value="">选择要关联的需求</option>
         {% for r in requirements %}
         <option value="{{ r.id }}">{{ r.demand_no or r.code or ('需求 #' ~ r.id) }} · {{ r.title }}</option>
@@ -95,7 +95,7 @@
       </select>
       <button type="submit" form="assetBatchForm" formaction="{{ url_for('dept_testing.asset_cases_batch_link') }}" class="qt-btn qt-btn-sm" id="assetBulkLinkBtn">关联需求</button>
       <button type="button" class="qt-btn qt-btn-sm qt-btn-plain" id="assetClearSel">取消选择</button>
-      <span class="qt-small qt-muted">删除为软删除，可在回收站恢复，历史执行记录保留；关联需求只处理未挂需求的用例，已挂/锁定会跳过。</span>
+      <span class="qt-small qt-muted">删除为软删除，可在回收站恢复，历史执行记录保留；关联需求只处理未挂需求的用例，已挂/锁定会跳过。需求下拉共 {{ requirements|length }} 个，支持输入需求单号 / 标题搜索。</span>
     </div>
     {% endif %}
 

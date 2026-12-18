@@ -886,13 +886,23 @@ def task_detail(cid):
             case_options.append({'id': cs['id'], 'label': '%s · %s（公共）' % (cs.get('code') or '', cs.get('title') or ''),
                                  'req_id': 0})
     baseline_q = (request.args.get('baseline_q') or '').strip()
+    baseline_type = (request.args.get('baseline_type') or '').strip()
+    baseline_env = (request.args.get('baseline_env') or '').strip()
+    baseline_page = max(1, _as_int(request.args.get('baseline_page') or 1))
+    baseline_per = 20
     baseline_total = 0
+    baseline_pages = 1
     baseline = []
     if tab == 'scope':
         baseline_total = D.library_case_stats(product_code=camp.get('product_code') or '',
-                                              keyword=baseline_q, demand_filter='no')['total']
+                                              keyword=baseline_q, case_type=baseline_type,
+                                              test_env=baseline_env, demand_filter='no')['total']
+        baseline_pages = max(1, (baseline_total + baseline_per - 1) // baseline_per)
+        baseline_page = min(baseline_page, baseline_pages)
         baseline = D.library_cases(product_code=camp.get('product_code') or '', keyword=baseline_q,
-                                   demand_filter='no', limit=300)
+                                   case_type=baseline_type, test_env=baseline_env,
+                                   demand_filter='no', limit=baseline_per,
+                                   offset=(baseline_page - 1) * baseline_per)
     extra = []
     try:
         extra = json.loads(tr.get('sections_json') or '[]')
@@ -936,7 +946,11 @@ def task_detail(cid):
         default_dev_owner=transfer_wf.get('approvers') or [],
         scope_sources=D.scope_source_map(r['id']) if r else {},
         defect_severity=D.DEFECT_SEVERITY, defect_priority=D.DEFECT_PRIORITY, defect_type=D.DEFECT_TYPE,
-        suites=[], baseline=baseline, baseline_q=baseline_q, baseline_total=baseline_total, changes=changes, extra_text=extra_text, points=points, case_options=case_options,
+        suites=[], baseline=baseline, baseline_q=baseline_q, baseline_total=baseline_total,
+        baseline_page=baseline_page, baseline_pages=baseline_pages,
+        baseline_type=baseline_type, baseline_env=baseline_env,
+        case_types=D.case_type_options(), test_envs=D.test_env_options(),
+        changes=changes, extra_text=extra_text, points=points, case_options=case_options,
         bundle=bundle, bundle_files=bundle_files, bundle_history=bundle_history, bundle_primary=bundle_primary,
         accept_gate=accept_gate,
         can_dev=can_dev, can_accept=can_accept, can_edit_transfer=can_edit_transfer, can_exec=can_exec,
@@ -2400,7 +2414,7 @@ def assets():
     requirements = D.q(
         'SELECT id, code, title, demand_no, demand_id FROM %s '
         'WHERE campaign_id=0 AND deleted_at IS NULL AND (COALESCE(demand_no,"")<>"" OR COALESCE(code,"")<>"") '
-        'ORDER BY id DESC LIMIT 300' % D.t('qt_requirements'))
+        'ORDER BY id DESC' % D.t('qt_requirements'))
     return render_template('qt_lean_assets.html', **_ctx(
         page='assets', cases=page_rows, total=total, page_no=page_no, pages=pages,
         per_page=per_page, keyword=keyword, product=product, module_id=module_id, demand=demand,

@@ -335,7 +335,7 @@ def _version_options(product_code=''):
         if (product_code or '').strip():
             sql += ' AND product_code=?'
             args.append(product_code.strip())
-        sql += ' ORDER BY id DESC LIMIT 200'
+        sql += ' ORDER BY id DESC'
         return [dict(x) for x in con.execute(sql, tuple(args)).fetchall()]
     except Exception:
         return []
@@ -3240,8 +3240,8 @@ def library():
                                                     library_editable=D.can_edit_library(),
                                                     library_manage=D.can_edit_library(),
                                                     library_admin=D.is_admin(),
-                                                    shared_reqs=D.q('SELECT id, code, title FROM %s WHERE campaign_id=0 AND deleted_at IS NULL ORDER BY id DESC LIMIT 500' % D.t('qt_requirements')),
-                                                    shared_points=D.q('SELECT p.id, p.code, p.title, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code FROM %s p LEFT JOIN %s r ON r.id=p.requirement_id WHERE p.campaign_id=0 AND p.deleted_at IS NULL ORDER BY p.id DESC LIMIT 500' % (D.t('qt_points'), D.t('qt_requirements'))),
+                                                    shared_reqs=D.q('SELECT id, code, title FROM %s WHERE campaign_id=0 AND deleted_at IS NULL ORDER BY id DESC' % D.t('qt_requirements')),
+                                                    shared_points=D.q('SELECT p.id, p.code, p.title, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code FROM %s p LEFT JOIN %s r ON r.id=p.requirement_id WHERE p.campaign_id=0 AND p.deleted_at IS NULL ORDER BY p.id DESC' % (D.t('qt_points'), D.t('qt_requirements'))),
                                                     users=_platform_users()))
 
 

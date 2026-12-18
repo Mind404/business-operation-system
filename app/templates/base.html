@@ -933,7 +933,7 @@
                         return !q || (o.textContent || '').toLowerCase().indexOf(q) >= 0
                             || (o.value || '').toLowerCase().indexOf(q) >= 0;
                     });
-                    hits = matched.slice(0, 300);
+                    hits = matched;
                     menu.innerHTML = '';
                     menuItems = [];
                     if (!hits.length) {
@@ -958,17 +958,11 @@
                         menu.appendChild(item);
                         menuItems.push(item);
                     });
-                    if (matched.length > hits.length) {
-                        var more = document.createElement('div');
-                        more.textContent = '仅显示前 ' + hits.length + ' 条（共 ' + matched.length + ' 条），继续输入可缩小范围';
-                        more.style.cssText = 'padding:7px 12px;color:#52637a;font-size:12.5px;border-top:1px solid #f1f5f9;background:#fafafa;';
-                        menu.appendChild(more);
-                    }
                     activeIdx = Math.max(0, hits.findIndex(function (o) { return o.value === sel.value; }));
                     paintActive();
                     menu.style.display = 'block';
                 }
-                input.title = '输入姓名或账号搜索；↑↓ 选择，Enter 确认';
+                input.title = sel.getAttribute('data-search-title') || '输入关键词搜索；↑↓ 选择，Enter 确认';
                 input.addEventListener('focus', function () {
                     // 空值时把“请选择…”占位文字清掉，否则用户直接输入会把占位文字带上，搜不到人。
                     if (!sel.value) input.value = '';
@@ -1112,7 +1106,7 @@
                 var matched = all.filter(function (o) {
                     return !q || o.label.toLowerCase().indexOf(q) >= 0 || o.v.toLowerCase().indexOf(q) >= 0;
                 });
-                hits = matched.slice(0, 300);
+                hits = matched;
                 menu.innerHTML = '';
                 menuItems = [];
                 if (!hits.length) {
@@ -1136,12 +1130,6 @@
                     menu.appendChild(item);
                     menuItems.push(item);
                 });
-                if (matched.length > hits.length) {
-                    var more = document.createElement('div');
-                    more.textContent = '仅显示前 ' + hits.length + ' 条（共 ' + matched.length + ' 条），继续输入可缩小范围';
-                    more.style.cssText = 'padding:7px 12px;color:#52637a;font-size:12.5px;border-top:1px solid #f1f5f9;background:#fafafa;';
-                    menu.appendChild(more);
-                }
                 activeIdx = Math.max(0, hits.findIndex(function (o) { return o.v === input.value; }));
                 paintActive();
                 menu.style.display = 'block';

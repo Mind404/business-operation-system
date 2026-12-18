@@ -1702,7 +1702,7 @@ def _version_options():
         con = get_plugin_db('version_plan')
         rows = con.execute(
             "SELECT version_no, product_code, status FROM version_plan_versions "
-            "ORDER BY CASE WHEN status IN ('已发布','已归档') THEN 1 ELSE 0 END, id DESC LIMIT 200").fetchall()
+            "ORDER BY CASE WHEN status IN ('已发布','已归档') THEN 1 ELSE 0 END, id DESC").fetchall()
         return [{'version_no': r['version_no'], 'product_code': r['product_code'] or '',
                  'status': r['status'],
                  'readonly': (r['status'] or '') in ('已发布', '已归档')} for r in rows]
