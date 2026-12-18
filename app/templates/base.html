@@ -991,7 +991,17 @@
                         && input.value && input.value === selectedText()) {
                         input.value = '';
                     }
-                    if (e.key === 'Escape') { menu.style.display = 'none'; syncText(); return; }
+                    if (e.key === 'Escape') {
+                        // 候选菜单打开时，Esc 只关候选，不关闭外层弹窗/抽屉。
+                        // 否则用户想收起候选项，整个编辑框会一起消失。
+                        if (menu.style.display !== 'none') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                        }
+                        menu.style.display = 'none';
+                        syncText();
+                        return;
+                    }
                     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                         if (menu.style.display !== 'block') openMenu(input.value);
                         if (menuItems.length) {
@@ -1070,6 +1080,7 @@
             input.autocomplete = 'off';
             input.title = '输入姓名/账号/关键词过滤；↑↓ 选择，Enter 确认';
             var wrap = document.createElement('div');
+            wrap.className = 'global-datalist';
             wrap.style.cssText = 'position:relative;display:block;min-width:0;';
             input.parentNode.insertBefore(wrap, input);
             wrap.appendChild(input);
@@ -1173,7 +1184,15 @@
                     && liveOptions().some(function (o) { return o.v === input.value || o.label === input.value; })) {
                     input.value = '';
                 }
-                if (e.key === 'Escape') { menu.style.display = 'none'; return; }
+                if (e.key === 'Escape') {
+                    // 候选菜单打开时只收起候选，保留外层弹窗/抽屉。
+                    if (menu.style.display !== 'none') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                    }
+                    menu.style.display = 'none';
+                    return;
+                }
                 if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                     if (menu.style.display !== 'block') render(input.value);
                     if (menuItems.length) {

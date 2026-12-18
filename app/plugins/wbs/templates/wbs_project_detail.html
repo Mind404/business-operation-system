@@ -1001,7 +1001,6 @@ function attachPicker(input, onPick, multi) {
     input.parentNode.insertBefore(wrap, input);
     wrap.appendChild(input);
     input.autocomplete = 'off';
-
     const list = document.createElement('ul');
     list.style.cssText = 'position:absolute;z-index:9999;left:0;right:0;top:100%;max-height:220px;overflow:auto;'
         + 'background:#fff;border:1px solid #cbd5e1;border-radius:6px;box-shadow:0 6px 16px rgba(0,0,0,.12);'
@@ -1081,8 +1080,19 @@ function attachPicker(input, onPick, multi) {
         if (list.style.display === 'none') { if (e.key === 'ArrowDown') render(input.value); return; }
         if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(active + 1, items.length - 1); }
         else if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(active - 1, 0); }
-        else if (e.key === 'Enter') { if (active >= 0) { e.preventDefault(); choose(active); } }
-        else if (e.key === 'Escape') { close(); }
+        else if (e.key === 'Enter') {
+            // 候选打开时 Enter 只负责选人；没有高亮项也不要让外层表单抢去提交。
+            if (list.style.display !== 'none') e.preventDefault();
+            if (active >= 0) choose(active);
+        }
+        else if (e.key === 'Escape') {
+            // 候选打开时 Esc 只收候选，不关闭新建任务抽屉。
+            if (list.style.display !== 'none') {
+                e.preventDefault();
+                e.stopPropagation();
+                close();
+            }
+        }
         Array.from(list.children).forEach((li, i) => { li.style.background = (i === active) ? '#eff6ff' : ''; });
     });
     list.addEventListener('mousedown', e => {

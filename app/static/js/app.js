@@ -62,6 +62,50 @@ window.addEventListener('load', function() {
 
 
 // ---------------------------------------------------------------------------
+// v17.9.30.0：弹窗/抽屉内的输入保护
+// 1) 在弹窗、抽屉里按 Enter，不再触发表单隐式提交（避免输入时页面跳走、弹窗消失）。
+// 2) 只拦默认提交，不阻止组件自己的 keydown 逻辑，搜索候选仍可正常回车选中。
+// ---------------------------------------------------------------------------
+(function () {
+    var OVERLAY = [
+        'dialog[open]',
+        '[role="dialog"][aria-modal="true"]',
+        '.vp-modal', '.vp-dialog-mask', '.modal', '.modal-mask',
+        '.drawer', '.drawer-mask', '.fv-drawer',
+        '#newTaskMask', '#noteModal', '#wbsLogDrawer'
+    ].join(',');
+    var pressTarget = null;
+    document.addEventListener('pointerdown', function (e) {
+        pressTarget = e.target;
+        window.__uiLastPointerDown = e.target;
+    }, true);
+    // 鼠标从弹窗内部开始拖选文字、在遮罩上松开时，浏览器也会判定为“点了遮罩”。
+    // 这里只在按下与抬起都发生在遮罩本身时才允许关闭，避免选字时弹窗被误关。
+    document.addEventListener('click', function (e) {
+        var t = e.target;
+        if (!t || !t.matches || !t.matches(OVERLAY)) return;
+        if (pressTarget && pressTarget !== t && t.contains(pressTarget)) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            return;
+        }
+        pressTarget = null;
+    }, true);
+
+    document.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter' || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+        var t = e.target;
+        if (!t || t.tagName !== 'INPUT') return;
+        var type = (t.getAttribute('type') || 'text').toLowerCase();
+        if (['button', 'submit', 'reset', 'checkbox', 'radio', 'file', 'range', 'color'].indexOf(type) >= 0) return;
+        if (!t.closest || !t.closest(OVERLAY)) return;
+        // 中文输入法正在组合时不打断；组合结束后再按 Enter 才拦隐式提交。
+        if (e.isComposing || e.keyCode === 229) return;
+        e.preventDefault();
+    }, true);
+})();
+
+// ---------------------------------------------------------------------------
 // v17.9.13.0：交互稳定性补丁 + 邮件/审批入口
 // 1) 同一页面内筛选/页签切换后保留滚动位置，避免点击后“跳回顶部”。
 // 2) 返回列表高亮时，只在该行不在可视区时才滚动，避免当前页“跳一下”。
@@ -149,6 +193,9 @@ window.addEventListener('load', function() {
         document.addEventListener('click', function (e) {
             var d = e.target;
             if (!d || d.tagName !== 'DIALOG' || !d.open) return;
+            // 从弹窗内部开始拖选文字、在遮罩上松开时，不把这次 click 当成“点遮罩”。
+            if (window.__uiLastPointerDown && window.__uiLastPointerDown !== d
+                && d.contains(window.__uiLastPointerDown)) return;
             var r = d.getBoundingClientRect();
             if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close();
         });
