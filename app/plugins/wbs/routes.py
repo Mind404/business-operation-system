@@ -1401,6 +1401,173 @@ def wbs_import_version(pid):
                            existing_count=len(existing))
 
 
+# ============ v17.9.26 直接导入需求（不要求需求已排版本） ============
+
+_DIRECT_IMPORT_STATUSES = ('方案已定', '交付中')
+
+
+def _direct_demand_rows(product='', q='', ids=None):
+    """可提前开工的需求：已定方案、还没有版本号。
+
+    这里只做候选与校验，不替业务改版本、不改需求状态。
+    任务仍然按“跟随来源需求”建，等这条需求以后被纳入版本，
+    WBS 的生效版本会自动跟着变，不需要重新挂一次。
+    """
+    try:
+        con = get_plugin_db('demand_order')
+    except Exception:
+        return []
+    sql = ("SELECT id, no, title, status, priority, product_code, dev_owner, scheme_owner, owner, "
+           "expected_date, description, acceptance, COALESCE(version_no,'') AS version_no "
+           "FROM demand_order_orders "
+           "WHERE COALESCE(version_no,'')='' "
+           "AND status IN (%s) "
+           "AND COALESCE(review_result,'') NOT IN ('不做','不通过','驳回','已拒绝')"
+           % ','.join("'%s'" % x for x in _DIRECT_IMPORT_STATUSES))
+    params = []
+    if (product or '').strip():
+        sql += " AND COALESCE(product_code,'')=?"
+        params.append(product.strip())
+    if (q or '').strip():
+        like = '%%%s%%' % q.strip()
+        sql += " AND (COALESCE(no,'') LIKE ? OR COALESCE(title,'') LIKE ?)"
+        params.extend([like, like])
+    ids = [int(x) for x in (ids or []) if str(x).strip().isdigit()]
+    if ids:
+        sql += " AND id IN (%s)" % ','.join('?' * len(ids))
+        params.extend(ids)
+    sql += (" ORDER BY CASE priority WHEN '紧急' THEN 1 WHEN '高' THEN 2 "
+            "WHEN '中' THEN 3 ELSE 4 END, id DESC")
+    try:
+        return [dict(r) for r in con.execute(sql, tuple(params)).fetchall()]
+    except Exception:
+        return []
+
+
+def _direct_demand_products():
+    try:
+        con = get_plugin_db('demand_order')
+        rows = con.execute(
+            "SELECT DISTINCT COALESCE(product_code,'') AS product_code "
+            "FROM demand_order_orders WHERE COALESCE(version_no,'')='' "
+            "AND status IN ('方案已定','交付中') "
+            "AND COALESCE(review_result,'') NOT IN ('不做','不通过','驳回','已拒绝') "
+            "ORDER BY product_code").fetchall()
+        return [r['product_code'] for r in rows if (r['product_code'] or '').strip()]
+    except Exception:
+        return []
+
+
+def wbs_import_demands_direct(pid, demand_ids):
+    """把未排版本的需求直接展开成 WBS 父任务。
+
+    与“从版本导入”的差别只有入口：任务仍写 version_mode='demand'，
+    版本号留空。需求以后被版本规划纳入时，任务生效版本自动跟随。
+    """
+    db = get_db()
+    p = db.execute('SELECT * FROM wbs_projects WHERE id=?', (pid,)).fetchone()
+    if not p:
+        return {'created': [], 'skipped': [], 'error': 'WBS 项目不存在'}
+    if not _wbs_is_project_owner(db, pid):
+        return {'created': [], 'skipped': [], 'error': '只有项目负责人或管理员可以导入需求'}
+    okp, msgp = _wbs_project_approved(db, pid)
+    if not okp:
+        return {'created': [], 'skipped': [], 'error': msgp}
+    demands = _direct_demand_rows(ids=demand_ids)
+    if not demands:
+        return {'created': [], 'skipped': [],
+                'error': '没有可导入的需求：只支持“方案已定/交付中”且尚未排版本的需求'}
+    existing = {(r['demand_no'] or '').strip() for r in
+                db.execute("SELECT demand_no FROM wbs_tasks WHERE project_id=? AND COALESCE(demand_no,'')<>''",
+                           (pid,)).fetchall()}
+    used = {(r['wbs_code'] or '').strip() for r in
+            db.execute('SELECT wbs_code FROM wbs_tasks WHERE project_id=?', (pid,)).fetchall()}
+    next_num = 1
+    approval = '已通过' if _wbs_is_admin() else '待审批'
+    created, skipped = [], []
+    try:
+        for d in demands:
+            demand_no = (d.get('no') or '').strip()
+            if not demand_no or demand_no in existing:
+                skipped.append(demand_no or (d.get('title') or ''))
+                continue
+            while str(next_num) in used:
+                next_num += 1
+            code = str(next_num)
+            next_num += 1
+            used.add(code)
+            content = (d.get('description') or '').strip()
+            acceptance = (d.get('acceptance') or '').strip()
+            if acceptance:
+                content = (content + '\n\n验收口径：' + acceptance).strip()
+            db.execute('''INSERT INTO wbs_tasks
+                (project_id, wbs_code, parent_id, name, work_content, owner, collaborators,
+                 plan_start, plan_end, deliverable, priority, status, progress, approval_status,
+                 version_no, version_product, version_mode, task_type, demand_no, dates_auto)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)''',
+                (pid, code, 0, '需求交付 · %s' % (d.get('title') or demand_no), content,
+                 _to_username(d.get('dev_owner') or d.get('scheme_owner') or d.get('owner') or ''), '',
+                 (p['start_date'] or ''), (d.get('expected_date') or p['end_date'] or ''),
+                 '需求交付：%s' % demand_no, 'P2中', '未开始', 0, approval,
+                 '', '', 'demand', '需求交付', demand_no))
+            existing.add(demand_no)
+            created.append('%s %s' % (demand_no, d.get('title') or ''))
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        return {'created': [], 'skipped': [], 'error': '导入失败，已回滚：%s' % exc}
+    log_operation('WBS', '直接导入需求',
+                  'P%s 直接导入：新增 %s，跳过 %s' % (pid, len(created), len(skipped)),
+                  session.get('username', ''))
+    return {'created': created, 'skipped': skipped, 'error': ''}
+
+
+@blueprint.route('/wbs/<int:pid>/import-demand', methods=['GET', 'POST'])
+def wbs_import_demand(pid):
+    """从“未排版本”的需求池直接挑需求提前开工（v17.9.26）。"""
+    db = get_db()
+    p = db.execute('SELECT * FROM wbs_projects WHERE id=?', (pid,)).fetchone()
+    if not p:
+        return redirect(url_for('wbs.wbs_projects'))
+    if not _wbs_is_project_owner(db, pid):
+        flash('只有项目负责人或管理员可以直接导入需求', 'error')
+        return redirect(url_for('wbs.wbs_project_detail', pid=pid))
+    okp, msgp = _wbs_project_approved(db, pid)
+    if not okp:
+        flash(msgp, 'error')
+        return redirect(url_for('wbs.wbs_project_detail', pid=pid))
+
+    if request.method == 'POST':
+        ids = request.form.getlist('demand_ids')
+        if not ids:
+            flash('请至少勾选一条需求', 'error')
+            return redirect(url_for('wbs.wbs_import_demand', pid=pid))
+        result = wbs_import_demands_direct(pid, ids)
+        if result['error']:
+            flash(result['error'], 'error')
+        else:
+            flash('已直接导入 %d 条需求父任务%s。需求以后纳入版本时，任务会自动跟随版本。'
+                  % (len(result['created']),
+                     ('，跳过已存在的 %d 条' % len(result['skipped'])) if result['skipped'] else ''),
+                  'success')
+        return redirect(url_for('wbs.wbs_project_detail', pid=pid))
+
+    products = _direct_demand_products()
+    product_arg = request.args.get('product')
+    selected_product = ((p['product_code'] or '') if product_arg is None else product_arg).strip()
+    q = (request.args.get('q') or '').strip()
+    candidates = _direct_demand_rows(selected_product, q)
+    existing = {(r['demand_no'] or '').strip() for r in
+                db.execute("SELECT demand_no FROM wbs_tasks WHERE project_id=? AND COALESCE(demand_no,'')<>''",
+                           (pid,)).fetchall()}
+    for d in candidates:
+        d['already'] = (d.get('no') or '') in existing
+    return render_template('wbs_import_demand.html', active='wbs', p=p,
+                           products=products, selected_product=selected_product,
+                           q=q, candidates=candidates,
+                           existing_count=len(existing))
+
+
 def _effective_task_version(task, demand_versions=None, task_map=None):
     """任务最终生效版本（v17.8.7 任务级口径，v17.8.21 补齐父子继承）。
 

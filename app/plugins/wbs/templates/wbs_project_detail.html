@@ -21,6 +21,18 @@
     .prog-auto .track{display:inline-block;width:90px;height:8px;border-radius:4px;background:#d0d7e5;overflow:hidden;}
     .prog-auto .fill{display:block;height:100%;background:#2563eb;border-radius:4px;transition:width .2s;}
     .prog-auto .pct{font-size:12.5px;color:#2563eb;min-width:34px;display:inline-block;text-align:left;}
+    /* v17.9.26：多级父任务用由深到浅的底色 + 左侧层级线区分，叶子任务保持白底 */
+    .wbs-parent > td{transition:background .12s;}
+    .wbs-lv-0{background:#dbe7f7;font-weight:700;}
+    .wbs-lv-0 > td:first-child{border-left:4px solid #2563eb;}
+    .wbs-lv-1{background:#e8f1fc;font-weight:650;}
+    .wbs-lv-1 > td:first-child{border-left:4px solid #60a5fa;}
+    .wbs-lv-2{background:#f2f7fe;font-weight:600;}
+    .wbs-lv-2 > td:first-child{border-left:3px solid #93c5fd;}
+    .wbs-lv-3{background:#f8fbff;font-weight:550;}
+    .wbs-lv-3 > td:first-child{border-left:3px solid #bfdbfe;}
+    .wbs-lv-4{background:#fcfdff;font-weight:500;}
+    .wbs-lv-4 > td:first-child{border-left:3px solid #dbeafe;}
 </style>
 <div style="margin-bottom:14px;display:flex;gap:8px;flex-wrap:wrap;">
     <a href="{{ url_for('wbs.wbs_projects') }}" style="display:inline-flex;align-items:center;height:30px;padding:0 13px;font-size:13.5px;border:1px solid #ccd2e0;border-radius:6px;background:#fff;color:#33415c;text-decoration:none;transition:background .12s,border-color .12s;" onmouseover="this.style.background='#f3f6fb'" onmouseout="this.style.background='#fff'">← 返回项目列表</a>
@@ -34,6 +46,11 @@
         · 版本口径：<b style="color:#3730a3;">按具体任务关联</b>
         {% if p.description %}<br>{{ p.description }}{% endif %}
     </p>
+    {% if can_edit_project is defined and can_edit_project and current_role not in ('admin','platform_admin') %}
+    <p style="color:#52637a;font-size:12.5px;margin:6px 0 0;">
+        你是项目负责人：可修改本项目所有已审批任务的负责人、协作人、计划时间和交付标准；待审批/已驳回任务只读。
+    </p>
+    {% endif %}
 </div>
 
 <style>
@@ -58,6 +75,7 @@
         {% if can_import %}
         <button type="button" class="wbs-tb-btn" onclick="tryImport()">导入Excel</button>
         <a class="wbs-tb-btn" href="{{ url_for('wbs.wbs_import_version', pid=p.id) }}" style="background:#eef6ff;border-color:#bcd7ff;color:#1d4ed8;">从版本导入需求</a>
+        <a class="wbs-tb-btn" href="{{ url_for('wbs.wbs_import_demand', pid=p.id) }}" style="background:#f5f3ff;border-color:#ddd6fe;color:#6d28d9;">直接导入需求</a>
         {% endif %}
         <a class="wbs-tb-btn" href="{{ url_for('wbs.wbs_template') }}">下载模板</a>
         <a class="wbs-tb-btn" href="{{ url_for('wbs.wbs_export', pid=p.id) }}">导出Excel</a>
@@ -112,6 +130,15 @@
         <button type="button" onclick="setZoom(1.5)" id="zoom150" style="padding:0 7px;height:28px;background:#eef2f7;color:#333;border:none;border-left:1px solid #ccd;cursor:pointer;font-size:13px;">150%</button>
         <button type="button" onclick="setZoom(2)" id="zoom200" style="padding:0 7px;height:28px;background:#eef2f7;color:#333;border:none;border-left:1px solid #ccd;cursor:pointer;font-size:13px;">200%</button>
     </div>
+</div>
+
+<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:-2px 0 8px 2px;font-size:12.5px;color:#64748b;">
+    <span>父任务底色：</span>
+    <span style="display:inline-flex;align-items:center;gap:4px;"><i style="width:14px;height:10px;background:#dbe7f7;border-left:3px solid #2563eb;display:inline-block;"></i>1级</span>
+    <span style="display:inline-flex;align-items:center;gap:4px;"><i style="width:14px;height:10px;background:#e8f1fc;border-left:3px solid #60a5fa;display:inline-block;"></i>2级</span>
+    <span style="display:inline-flex;align-items:center;gap:4px;"><i style="width:14px;height:10px;background:#f2f7fe;border-left:2px solid #93c5fd;display:inline-block;"></i>3级</span>
+    <span style="display:inline-flex;align-items:center;gap:4px;"><i style="width:14px;height:10px;background:#f8fbff;border-left:2px solid #bfdbfe;display:inline-block;"></i>4级及以下</span>
+    <span style="display:inline-flex;align-items:center;gap:4px;"><i style="width:14px;height:10px;background:#fff;border:1px solid #d0d7e5;display:inline-block;"></i>末级任务</span>
 </div>
 
 {% if pending_count > 0 %}
@@ -239,9 +266,9 @@
         {% set is_phase = t.has_kids %}
         {% set depth = 0 if t.orphan else (t.depth if t.depth is defined else ((t.wbs_code or '').split('.')|length - 1)) %}
         {% set pad = (depth if depth < 5 else 5) * 12 %}
+        {% set lv = depth if depth < 4 else 4 %}
         <tr data-tid="{{ t.id }}" data-code="{{ t.wbs_code or '' }}" data-status="{{ t.status or '' }}" data-end="{{ t.plan_end or '' }}"
-            class="{% if is_phase %}phase-row{% else %}task-row{% endif %}"
-            style="{% if is_phase %}background:#d6e4f5;font-weight:600;{% else %}background:#fff;{% endif %}">
+            class="{% if is_phase %}phase-row wbs-parent wbs-lv-{{ lv }}{% else %}task-row{% endif %}">
             <td data-pl="{{ pad + 8 }}" style="padding:7px 6px 7px {{ pad + 8 }}px;border:1px solid #d0d7e5;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
                 {% if current_role in ('admin','platform_admin') %}
                 <span class="cell" data-field="wbs_code" data-tid="{{ t.id }}">{{ t.wbs_code }}</span>
@@ -267,6 +294,9 @@
                 <div style="color:#52637a;font-size:12.5px;margin-top:2px;">{% if t.version_inherited %}跟随需求{% else %}任务指定{% endif %}</div>
                 {% elif t.version_mode == 'none' %}
                 <span style="color:#b45309;">不关联</span>
+                {% elif t.demand_no %}
+                <div style="color:#6d28d9;font-weight:500;" title="需求尚未纳入版本；纳入后任务会自动跟随，不需要重新挂版本">待排版本</div>
+                <div style="color:#7c6f9f;font-size:12.5px;margin-top:2px;">纳入后自动跟随</div>
                 {% else %}
                 <span style="color:#cbd5e1;">—</span>
                 {% endif %}
