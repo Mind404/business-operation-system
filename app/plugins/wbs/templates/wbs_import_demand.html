@@ -69,7 +69,7 @@
         <div>
           <div style="font-size:15px;font-weight:650;color:#0f172a;">可提前开工的需求</div>
           <div style="font-size:13px;color:#52637a;margin-top:3px;">
-            共 {{ candidates|length }} 条 · 已在本项目 {{ existing_count }} 条有需求单号的任务
+            共 {{ candidates|length }} 条 · 可导入 {{ importable_count }} 条 · 已在本项目 {{ already_count }} 条
           </div>
         </div>
         <div class="dimp-count">已选 <b id="pickedCount">0</b> 条</div>
@@ -131,7 +131,8 @@
     <p class="dimp-note">
       <b>导入后怎么跟版本衔接：</b>任务按“跟随来源需求”建立，版本号先留空；以后这条需求在版本规划里被纳入某个版本，WBS 会自动显示那个版本，不需要重新挂一次。<br>
       只导入“方案已定/交付中”、未关闭、未标记不做、且当前没有版本号的需求；同一项目里已有相同需求单号时自动跳过。<br>
-      普通负责人导入的任务和手工新增一样进入“待审批”，管理员审批通过后才能继续拆子任务、改负责人和计划时间。
+      项目负责人导入即生效，不再等管理员审批；每条导入会写入“本项目留痕”，记录谁在什么时候把哪条需求导成了哪个 WBS 任务。<br>
+      导入生成的是根级父任务，可以继续往下拆子任务、改负责人和计划时间。
     </p>
   </div>
 </div>

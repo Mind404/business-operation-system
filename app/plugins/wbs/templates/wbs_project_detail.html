@@ -48,7 +48,7 @@
     </p>
     {% if can_edit_project is defined and can_edit_project and current_role not in ('admin','platform_admin') %}
     <p style="color:#52637a;font-size:12.5px;margin:6px 0 0;">
-        你是项目负责人：可修改本项目所有已审批任务的负责人、协作人、计划时间和交付标准；待审批/已驳回任务只读。
+        你是项目负责人：可修改本项目所有已审批任务的负责人、协作人、计划时间和交付标准；待审批/已驳回任务只读。结构字段的修改会写进下方“项目留痕”。
     </p>
     {% endif %}
 </div>
@@ -240,7 +240,7 @@
 <!-- v12.7.10.25 折叠与状态筛选已并入上方工具栏（wbs-toolbar） -->
 
 <!-- WBS表格 -->
-<div id="wbsWrap" style="overflow-x:auto;padding-bottom:96px;">
+<div id="wbsWrap" style="overflow-x:auto;padding-bottom:12px;">
 <table id="wbsTable" style="width:100%;min-width:1560px;border-collapse:collapse;font-size:13.8px;background:#fff;border:1px solid #dce6f3;table-layout:fixed;">
     <thead>
         <tr style="background:#f7faff;color:#33455f;">
@@ -267,7 +267,7 @@
         {% set depth = 0 if t.orphan else (t.depth if t.depth is defined else ((t.wbs_code or '').split('.')|length - 1)) %}
         {% set pad = (depth if depth < 5 else 5) * 12 %}
         {% set lv = depth if depth < 4 else 4 %}
-        <tr data-tid="{{ t.id }}" data-code="{{ t.wbs_code or '' }}" data-status="{{ t.status or '' }}" data-end="{{ t.plan_end or '' }}"
+        <tr id="task-{{ t.id }}" data-tid="{{ t.id }}" data-code="{{ t.wbs_code or '' }}" data-status="{{ t.status or '' }}" data-end="{{ t.plan_end or '' }}"
             class="{% if is_phase %}phase-row wbs-parent wbs-lv-{{ lv }}{% else %}task-row{% endif %}">
             <td data-pl="{{ pad + 8 }}" style="padding:7px 6px 7px {{ pad + 8 }}px;border:1px solid #d0d7e5;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
                 {% if current_role in ('admin','platform_admin') %}
@@ -402,6 +402,75 @@
     </tbody>
 </table>
 </div>
+
+<!-- v17.9.27：项目级结构化留痕（只记结构/交付口径变化与需求直接导入） -->
+<details id="trailBox" open style="margin-top:14px;background:#fff;border:1px solid #d8e0ec;border-radius:10px;">
+    <summary style="cursor:pointer;padding:13px 16px;font-size:15px;font-weight:600;color:#1e293b;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:10px;">
+        <span>项目留痕 <span style="font-weight:400;font-size:13px;color:#64748b;">（{{ trail|length }}{% if trail|length >= 50 %}，仅显示最近 50 条{% endif %}）</span></span>
+        <span style="font-weight:400;font-size:12.5px;color:#94a3b8;display:inline-flex;align-items:center;gap:12px;">
+            按本项目归档 · 记录负责人直接导入与结构/交付口径修改
+            <a href="{{ url_for('wbs.wbs_project_trail_csv', pid=p.id) }}" onclick="event.stopPropagation()"
+               style="color:#1d4ed8;text-decoration:none;border:1px solid #bfdbfe;background:#eff6ff;border-radius:5px;padding:3px 9px;font-size:12.5px;">导出 CSV</a>
+        </span>
+    </summary>
+    <div style="padding:0 16px 16px;">
+        {% if trail %}
+        <div style="overflow:auto;max-height:300px;border:1px solid #e5e9f0;border-radius:8px;">
+            <table style="width:100%;border-collapse:collapse;font-size:13px;min-width:760px;">
+                <thead style="position:sticky;top:0;background:#f7f9fc;z-index:1;">
+                    <tr>
+                        <th style="text-align:left;padding:8px 10px;border-bottom:1px solid #e2e8f0;width:132px;">时间</th>
+                        <th style="text-align:left;padding:8px 10px;border-bottom:1px solid #e2e8f0;width:150px;">操作人</th>
+                        <th style="text-align:left;padding:8px 10px;border-bottom:1px solid #e2e8f0;width:120px;">动作</th>
+                        <th style="text-align:left;padding:8px 10px;border-bottom:1px solid #e2e8f0;">对象</th>
+                        <th style="text-align:left;padding:8px 10px;border-bottom:1px solid #e2e8f0;">变更</th>
+                    </tr>
+                </thead>
+                <tbody>
+                {% for r in trail %}
+                    <tr>
+                        <td style="padding:8px 10px;border-bottom:1px solid #eef2f7;color:#52637a;white-space:nowrap;">{{ r.created_at or '—' }}</td>
+                        <td style="padding:8px 10px;border-bottom:1px solid #eef2f7;">
+                            <span style="color:#1e293b;">{{ r.operator_name or r.operator or '—' }}</span>
+                            {% if r.role_label %}
+                            <span style="margin-left:5px;font-size:11.5px;padding:1px 5px;border-radius:4px;{% if r.actor_role == 'project_owner' %}background:#eef2ff;color:#3730a3;{% elif r.actor_role == 'admin' %}background:#f1f5f9;color:#475569;{% else %}background:#f8fafc;color:#64748b;{% endif %}">{{ r.role_label }}</span>
+                            {% endif %}
+                        </td>
+                        <td style="padding:8px 10px;border-bottom:1px solid #eef2f7;">
+                            {{ r.action or '—' }}{% if r.action == '修改任务' and r.field_label %}<div style="font-size:12px;color:#64748b;">{{ r.field_label }}</div>{% endif %}
+                        </td>
+                        <td style="padding:8px 10px;border-bottom:1px solid #eef2f7;">
+                            {% if r.action == '直接导入需求' %}
+                                {% if r.demand_no %}
+                                <a href="{{ url_for('demand_order.detail_by_no', no=r.demand_no, return_to=request.full_path) }}" style="color:#1d4ed8;text-decoration:none;font-weight:500;">{{ r.demand_no }}</a>
+                                {% endif %}
+                                <span style="color:#334155;">{{ r.object_name or '' }}</span>
+                            {% else %}
+                                {% if r.object_code %}<span style="color:#3730a3;font-weight:500;">WBS {{ r.object_code }}</span><span style="color:#94a3b8;margin:0 4px;">·</span>{% endif %}
+                                <span style="color:#334155;">{{ r.object_name or '' }}</span>
+                            {% endif %}
+                        </td>
+                        <td style="padding:8px 10px;border-bottom:1px solid #eef2f7;color:#334155;">
+                            {% if r.action == '直接导入需求' %}
+                                生成任务 <a href="#task-{{ r.task_id }}" style="color:#1d4ed8;text-decoration:none;font-weight:500;">{{ r.new_value }}</a>
+                            {% else %}
+                                <span style="color:#94a3b8;">{{ r.old_display or '（空）' }}</span>
+                                <span style="margin:0 4px;color:#94a3b8;">→</span>
+                                <span style="color:#166534;">{{ r.new_display or '（空）' }}</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div style="padding:10px 12px;background:#f8fafc;border:1px dashed #d8e0ec;border-radius:8px;font-size:13px;color:#64748b;">
+            本项目暂无留痕。项目负责人直接导入需求，或修改任务负责人、计划时间、交付标准后，会按本项目记录在这里。
+        </div>
+        {% endif %}
+    </div>
+</details>
 
 {% if can_quickadd %}
 <!-- 悬浮球：新建任务（v13.0.0.21：管理员 + 项目负责人可用；v13.0.0.22 起纯悬浮，不再预留页面高度） -->

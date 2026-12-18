@@ -1,5 +1,5 @@
 from plugins.base import make_blueprint
-from flask import g, render_template, request, redirect, url_for, flash, send_from_directory, jsonify, session
+from flask import g, render_template, request, redirect, url_for, flash, send_from_directory, send_file, jsonify, session
 import sqlite3
 from datetime import datetime, date, timedelta
 import os, json, time, random, io, re as _re, threading
@@ -92,6 +92,101 @@ def _wbs_task_is_owner(task):
 
 def _wbs_task_is_collaborator(task):
     return _wbs_is_person(task['collaborators'])
+
+
+# v17.9.27：项目级结构化留痕。
+# 只记“结构/交付口径”变化和需求直接导入，不把状态、进度、附件、进展流水灌进来，
+# 避免留痕变成第二套操作日志。权限放开到哪里，留痕就记到哪里。
+_WBS_TRAIL_FIELDS = {
+    'name': '任务名称',
+    'owner': '负责人',
+    'collaborators': '协作/参与人',
+    'plan_start': '计划开始',
+    'plan_end': '计划结束',
+    'deliverable': '交付标准',
+    'work_content': '工作内容',
+}
+_WBS_TRAIL_ROLE_LABELS = {
+    'admin': '管理员',
+    'project_owner': '项目负责人',
+    'task_owner': '任务负责人',
+}
+
+
+def _wbs_trail(db, project_id, action, object_type='任务', object_id=0,
+               object_code='', object_name='', task_id=0, demand_no='',
+               field='', old_value='', new_value='', actor_role='', batch_id=''):
+    """写入项目留痕；失败不阻断业务，但会打印出来便于排查。"""
+    try:
+        operator = (session.get('username') or '').strip()
+        operator_name = (session.get('user_name') or '').strip() or _resolve_display(operator, db)
+        if not actor_role:
+            if _wbs_is_admin():
+                actor_role = 'admin'
+            elif _wbs_is_project_owner(db, project_id):
+                actor_role = 'project_owner'
+            else:
+                actor_role = 'task_owner'
+        db.execute('''INSERT INTO wbs_project_trail
+            (project_id, action, object_type, object_id, object_code, object_name,
+             task_id, demand_no, field, old_value, new_value,
+             operator, operator_name, actor_role, batch_id, created_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+            (project_id, action, object_type, int(object_id or 0),
+             (object_code or '').strip(), (object_name or '').strip(),
+             int(task_id or 0), (demand_no or '').strip(), field or '',
+             '' if old_value is None else str(old_value),
+             '' if new_value is None else str(new_value),
+             operator, operator_name, actor_role, batch_id or '',
+             datetime.now().strftime('%Y-%m-%d %H:%M:%S')))
+    except Exception as exc:
+        print('[WBS留痕] 写入失败：%s' % exc, flush=True)
+
+
+def _wbs_trail_list(db, pid, limit=50):
+    try:
+        return [dict(r) for r in db.execute(
+            'SELECT * FROM wbs_project_trail WHERE project_id=? ORDER BY id DESC LIMIT ?',
+            (pid, int(limit))).fetchall()]
+    except Exception:
+        return []
+
+
+@blueprint.route('/wbs/<int:pid>/trail.csv')
+def wbs_project_trail_csv(pid):
+    """项目留痕导出（UTF-8 BOM，Excel 直接打开不乱码）。"""
+    import csv
+    db = get_db()
+    if not _wbs_is_project_member(db, pid):
+        return '无权限', 403
+    p = db.execute('SELECT name FROM wbs_projects WHERE id=?', (pid,)).fetchone()
+    if not p:
+        return '项目不存在', 404
+    rows = []
+    try:
+        rows = db.execute('SELECT * FROM wbs_project_trail WHERE project_id=? ORDER BY id', (pid,)).fetchall()
+    except Exception:
+        rows = []
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(['时间', '项目', '动作', '对象类型', '对象编号', '对象名称', '需求单号',
+                '任务ID', 'WBS编号', '字段', '旧值', '新值', '操作人', '角色', '批次'])
+    for r in rows:
+        field = r['field'] or ''
+        old_v, new_v = r['old_value'] or '', r['new_value'] or ''
+        if field in ('owner', 'collaborators'):
+            old_v = _resolve_display(old_v, db)
+            new_v = _resolve_display(new_v, db)
+        w.writerow([r['created_at'] or '', p['name'] or '', r['action'] or '',
+                    r['object_type'] or '', r['object_code'] or '', r['object_name'] or '',
+                    r['demand_no'] or '', r['task_id'] or '', r['object_code'] if r['object_type'] == '任务' else '',
+                    _WBS_TRAIL_FIELDS.get(field, field), old_v, new_v,
+                    r['operator_name'] or r['operator'] or '',
+                    _WBS_TRAIL_ROLE_LABELS.get(r['actor_role'] or '', r['actor_role'] or ''),
+                    r['batch_id'] or ''])
+    data = ('\ufeff' + out.getvalue()).encode('utf-8')
+    return send_file(io.BytesIO(data), mimetype='text/csv; charset=utf-8',
+                     as_attachment=True, download_name='wbs_%s_trail.csv' % pid)
 
 
 def _wbs_task_perms(db, task, project_approved=None, project_owner=None):
@@ -1013,6 +1108,8 @@ def wbs_recycle_restore(rid):
         if r['obj_type'] == 'project':
             _insert_dup_rows(db, 'wbs_projects', [snap['project']])
             _insert_dup_rows(db, 'wbs_tasks', snap['tasks'])
+            if snap.get('trail'):
+                _insert_dup_rows(db, 'wbs_project_trail', snap['trail'])
         elif r['obj_type'] == 'task':
             t = snap['task']
             if not db.execute('SELECT id FROM wbs_projects WHERE id=?', (t['project_id'],)).fetchone():
@@ -1064,8 +1161,13 @@ def wbs_project_delete(pid):
         return redirect(url_for('wbs.wbs_projects'))
     _init_recycle_tables()
     tasks = db.execute('SELECT * FROM wbs_tasks WHERE project_id=? ORDER BY id', (pid,)).fetchall()
+    try:
+        trail_rows = [dict(t) for t in db.execute(
+            'SELECT * FROM wbs_project_trail WHERE project_id=? ORDER BY id', (pid,)).fetchall()]
+    except Exception:
+        trail_rows = []
     rid = _insert_recycle(db, 'project', pid, p['name'],
-                          {'project': dict(p), 'tasks': [dict(t) for t in tasks]},
+                          {'project': dict(p), 'tasks': [dict(t) for t in tasks], 'trail': trail_rows},
                           session.get('username', ''))
     moved = _move_attachments_to_recycle(db, [t['id'] for t in tasks], rid)
     db.execute('DELETE FROM wbs_tasks WHERE project_id=?', (pid,))
@@ -1156,6 +1258,17 @@ def wbs_project_detail(pid):
                 except OSError:
                     pass
     attach_mb = round(attach_bytes / 1024 / 1024, 1)
+    # v17.9.27：项目级留痕（负责人直接导入、结构/交付口径修改），最新 50 条
+    trail = _wbs_trail_list(db, pid, 50)
+    for _tr in trail:
+        _tr['field_label'] = _WBS_TRAIL_FIELDS.get(_tr.get('field') or '', _tr.get('field') or '')
+        _tr['role_label'] = _WBS_TRAIL_ROLE_LABELS.get(_tr.get('actor_role') or '', '')
+        if _tr.get('field') in ('owner', 'collaborators'):
+            _tr['old_display'] = _resolve_display(_tr.get('old_value') or '', db)
+            _tr['new_display'] = _resolve_display(_tr.get('new_value') or '', db)
+        else:
+            _tr['old_display'] = _tr.get('old_value') or ''
+            _tr['new_display'] = _tr.get('new_value') or ''
     # v13.0.0.13：负责人下拉候选（在册全部用户）
     # 注意必须转成普通 dict 再传模板：sqlite3.Row 无法被 tojson 序列化，
     # 渲染出的字符串带 HTML 实体（&#34;），会让整个 <script> 语法错误、页面所有按钮失效。
@@ -1188,6 +1301,7 @@ def wbs_project_detail(pid):
                            pick_users=pick_users, pick_users_json=pick_users_json,
                            code_gaps=code_gaps,
                            code_gap_count=sum(g['count'] for g in code_gaps),
+                           trail=trail,
                            versions=_version_options())
 
 
@@ -1483,7 +1597,9 @@ def wbs_import_demands_direct(pid, demand_ids):
     used = {(r['wbs_code'] or '').strip() for r in
             db.execute('SELECT wbs_code FROM wbs_tasks WHERE project_id=?', (pid,)).fetchall()}
     next_num = 1
-    approval = '已通过' if _wbs_is_admin() else '待审批'
+    # 项目负责人直接导入即生效；留痕按项目归档，审批动作不单独再走一遍。
+    approval = '已通过'
+    batch_id = 'DI%s%03d' % (datetime.now().strftime('%Y%m%d%H%M%S'), random.randint(0, 999))
     created, skipped = [], []
     try:
         for d in demands:
@@ -1500,16 +1616,22 @@ def wbs_import_demands_direct(pid, demand_ids):
             acceptance = (d.get('acceptance') or '').strip()
             if acceptance:
                 content = (content + '\n\n验收口径：' + acceptance).strip()
-            db.execute('''INSERT INTO wbs_tasks
+            task_name = '需求交付 · %s' % (d.get('title') or demand_no)
+            task_cur = db.execute('''INSERT INTO wbs_tasks
                 (project_id, wbs_code, parent_id, name, work_content, owner, collaborators,
                  plan_start, plan_end, deliverable, priority, status, progress, approval_status,
                  version_no, version_product, version_mode, task_type, demand_no, dates_auto)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)''',
-                (pid, code, 0, '需求交付 · %s' % (d.get('title') or demand_no), content,
+                (pid, code, 0, task_name, content,
                  _to_username(d.get('dev_owner') or d.get('scheme_owner') or d.get('owner') or ''), '',
                  (p['start_date'] or ''), (d.get('expected_date') or p['end_date'] or ''),
                  '需求交付：%s' % demand_no, 'P2中', '未开始', 0, approval,
                  '', '', 'demand', '需求交付', demand_no))
+            new_tid = task_cur.lastrowid or 0
+            _wbs_trail(db, pid, '直接导入需求', object_type='需求', object_id=d.get('id') or 0,
+                       object_code=demand_no, object_name=(d.get('title') or ''),
+                       task_id=new_tid, demand_no=demand_no, field='生成任务',
+                       old_value='', new_value='WBS %s' % code, batch_id=batch_id)
             existing.add(demand_no)
             created.append('%s %s' % (demand_no, d.get('title') or ''))
         db.commit()
@@ -1517,7 +1639,8 @@ def wbs_import_demands_direct(pid, demand_ids):
         db.rollback()
         return {'created': [], 'skipped': [], 'error': '导入失败，已回滚：%s' % exc}
     log_operation('WBS', '直接导入需求',
-                  'P%s 直接导入：新增 %s，跳过 %s' % (pid, len(created), len(skipped)),
+                  'P%s 直接导入（负责人生效）：新增 %s，跳过 %s，批次 %s'
+                  % (pid, len(created), len(skipped), batch_id),
                   session.get('username', ''))
     return {'created': created, 'skipped': skipped, 'error': ''}
 
@@ -1546,7 +1669,7 @@ def wbs_import_demand(pid):
         if result['error']:
             flash(result['error'], 'error')
         else:
-            flash('已直接导入 %d 条需求父任务%s。需求以后纳入版本时，任务会自动跟随版本。'
+            flash('已直接导入 %d 条需求父任务%s。需求以后纳入版本时，任务会自动跟随版本；本次导入已写入本项目留痕。'
                   % (len(result['created']),
                      ('，跳过已存在的 %d 条' % len(result['skipped'])) if result['skipped'] else ''),
                   'success')
@@ -1562,10 +1685,14 @@ def wbs_import_demand(pid):
                            (pid,)).fetchall()}
     for d in candidates:
         d['already'] = (d.get('no') or '') in existing
+    already_count = sum(1 for d in candidates if d.get('already'))
+    importable_count = len(candidates) - already_count
     return render_template('wbs_import_demand.html', active='wbs', p=p,
                            products=products, selected_product=selected_product,
                            q=q, candidates=candidates,
-                           existing_count=len(existing))
+                           existing_count=len(existing),
+                           already_count=already_count,
+                           importable_count=importable_count)
 
 
 def _effective_task_version(task, demand_versions=None, task_map=None):
@@ -2573,6 +2700,13 @@ def wbs_task_inline(tid):
     sets = ', '.join(['%s=?' % k for k in extra.keys()] + ['%s=?' % field])
     db.execute('UPDATE wbs_tasks SET %s WHERE id=?' % sets,
                tuple(list(extra.values()) + [value, tid]))
+    # v17.9.27：结构/交付口径字段的行内修改按项目留痕；状态/进度/备注不灌进来。
+    if field in _WBS_TRAIL_FIELDS and str(old_value if old_value is not None else '') != str(value):
+        _wbs_trail(db, t['project_id'], '修改任务', object_type='任务', object_id=tid,
+                   object_code=(t['wbs_code'] or ''), object_name=(t['name'] or ''),
+                   task_id=tid, demand_no=(t['demand_no'] or ''), field=field,
+                   old_value=old_value, new_value=value,
+                   actor_role=('admin' if admin else ('project_owner' if project_owner else 'task_owner')))
     # 行内改了状态/进度后，本条任务自身也必须与最终口径一致；
     # 前面的 extra 已经算好，这里只兜底处理“字段以外的隐藏矛盾”。
     old_parent = t['parent_id'] or 0

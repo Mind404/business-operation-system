@@ -97,6 +97,28 @@ def init_wbs_tables():
         task_type TEXT DEFAULT '',
         demand_no TEXT DEFAULT '',
         FOREIGN KEY (project_id) REFERENCES wbs_projects(id) ON DELETE CASCADE)''')
+    # v17.9.27：项目级结构化留痕（谁在哪个项目改了什么，按 project_id 归档）
+    db.execute('''CREATE TABLE IF NOT EXISTS wbs_project_trail (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL,
+        action TEXT DEFAULT '',
+        object_type TEXT DEFAULT '',
+        object_id INTEGER DEFAULT 0,
+        object_code TEXT DEFAULT '',
+        object_name TEXT DEFAULT '',
+        task_id INTEGER DEFAULT 0,
+        demand_no TEXT DEFAULT '',
+        field TEXT DEFAULT '',
+        old_value TEXT DEFAULT '',
+        new_value TEXT DEFAULT '',
+        operator TEXT DEFAULT '',
+        operator_name TEXT DEFAULT '',
+        actor_role TEXT DEFAULT '',
+        batch_id TEXT DEFAULT '',
+        created_at TEXT DEFAULT '',
+        FOREIGN KEY (project_id) REFERENCES wbs_projects(id) ON DELETE CASCADE)''')
+    db.execute('CREATE INDEX IF NOT EXISTS idx_wbs_trail_project '
+               'ON wbs_project_trail(project_id, id DESC)')
     db.commit()
 
 
