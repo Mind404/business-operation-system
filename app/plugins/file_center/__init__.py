@@ -6,12 +6,14 @@
 - 本插件只写 app/data/file_center.db 与 plugins/file_center/uploads/releases；
 - 文件下载跳原插件路由，继承原权限。
 """
+import csv
+import io
 import json
 import os
 import sqlite3
 
-from flask import (abort, current_app, flash, jsonify, redirect, render_template, request, send_file,
-                   session, url_for)
+from flask import (Response, abort, current_app, flash, jsonify, redirect, render_template, request,
+                   send_file, session, url_for)
 
 from plugin_system import log_operation
 from plugins.base import make_blueprint
@@ -30,7 +32,7 @@ manifest = {
     'icon': '🗂️',
     'group': '业务插件',
     'core': False,
-    'version': '17.9.22.0',
+    'version': '17.9.25.0',
     'min_role': 'user',
     'description': '全平台业务文件索引、版本测试报告与发布资料包；按版本汇总版本说明、测试报告、版本文件与闭环证据，支持来源与关键节点追溯',
     'endpoint': 'file_center.index',
@@ -314,16 +316,155 @@ def file_preview(fid):
     return _send_local(f['stored_path'], f.get('original_name') or '', inline=True)
 
 
+def _version_tone(status):
+    """版本主状态：灰=未开始/规划中，蓝=进行中，绿=已发布/归档。"""
+    status = status or ''
+    if any(x in status for x in ('已发布', '已归档')):
+        return 'green'
+    if any(x in status for x in ('开发中', '测试中', '待发布评审')):
+        return 'blue'
+    return 'muted'
+
+
+def _decorate_versions(rows):
+    """把版本页需要的状态、按钮和履历进度一次算好，模板只负责展示。
+
+    规则（与原型一致）：
+    - 评审稿：未生成 / 待补齐 / 待评审 / 已归档
+    - 发布终稿：未生成 / 待生成 / 已冻结
+    - 履历：未开始 / 记录中 / 已完整
+    """
+    for v in rows:
+        product, version = v.get('product_code') or '', v.get('version_no') or ''
+        review_status = v.get('release_review_status') or ''
+        v['version_tone'] = _version_tone(v.get('status'))
+
+        done, total = trace_mod.version_progress(product, version)
+        v['trace_done'], v['trace_total'] = done, total
+        if done == 0:
+            v['trace_tone'], v['trace_label'] = 'muted', '未开始'
+        elif done >= total:
+            v['trace_tone'], v['trace_label'] = 'green', '已完整'
+        else:
+            v['trace_tone'], v['trace_label'] = 'blue', '记录中'
+
+        final = v.get('final_bundle') or {}
+        v['final_missing'] = 0
+        if final:
+            try:
+                final_missing = json.loads(final.get('missing_json') or '[]') or []
+            except Exception:
+                final_missing = []
+            v['final_missing'] = len(final_missing)
+            if final_missing:
+                v['final_tone'], v['final_label'] = 'amber', '已冻结 · 缺 %d 项' % len(final_missing)
+                v['final_note'] = '%d 件 · 可打开核对或重建终稿' % bundle_mod.bundle_item_count(final.get('id'))
+            else:
+                v['final_tone'], v['final_label'] = 'green', '已冻结'
+                v['final_note'] = '%d 件 · 已归档' % bundle_mod.bundle_item_count(final.get('id'))
+        elif review_status in ('已通过', '有条件通过'):
+            v['final_tone'], v['final_label'] = 'amber', '待生成'
+            v['final_note'] = ('已发布，可补生成终稿' if v.get('status') in ('已发布', '已归档')
+                               else '评审已通过，可生成终稿')
+        else:
+            v['final_tone'], v['final_label'] = 'muted', '未生成'
+            v['final_note'] = '评审通过后生成'
+
+        review = v.get('review_bundle') or {}
+        if final:
+            v['review_items'] = v['review_missing'] = v['review_total'] = 0
+            v['review_tone'], v['review_label'] = 'green', '已归档'
+            v['review_note'] = '评审稿已随终稿归档'
+        elif review:
+            try:
+                missing = json.loads(review.get('missing_json') or '[]') or []
+            except Exception:
+                missing = []
+            items = bundle_mod.bundle_item_count(review.get('id'))
+            v['review_items'] = items
+            v['review_missing'] = len(missing)
+            v['review_total'] = items + len(missing)
+            if missing:
+                v['review_tone'], v['review_label'] = 'amber', '待补齐'
+                v['review_note'] = '%d/%d 文件 · 缺 %d 项' % (items, items + len(missing), len(missing))
+            elif review_status in ('已通过', '有条件通过'):
+                v['review_tone'], v['review_label'] = 'green', '已通过'
+                v['review_note'] = '%d 项文件 · 可生成终稿' % items
+            elif review_status == '已驳回':
+                v['review_tone'], v['review_label'] = 'amber', '已驳回'
+                v['review_note'] = '%d 项文件 · 整改后重提' % items
+            else:
+                v['review_tone'], v['review_label'] = 'blue', '待评审'
+                v['review_note'] = '%d 项文件 · 已齐' % items
+        else:
+            v['review_items'] = v['review_missing'] = v['review_total'] = 0
+            if v.get('status') in ('已发布', '已归档'):
+                v['review_tone'], v['review_label'] = 'muted', '未归档'
+                v['review_note'] = '历史版本未保留评审稿'
+            else:
+                v['review_tone'], v['review_label'] = 'muted', '未生成'
+                v['review_note'] = '现在可生成评审稿' if v.get('status') == '待发布评审' else '测试完成后生成'
+
+        if final:
+            v['primary_label'], v['primary_kind'] = '打开终稿', 'final'
+            v['primary_href'] = url_for('file_center.bundle_detail', bid=final.get('id'))
+        elif review:
+            v['primary_label'], v['primary_kind'] = '打开评审稿', 'review'
+            v['primary_href'] = url_for('file_center.bundle_detail', bid=review.get('id'))
+        elif v.get('status') in ('测试中', '待发布评审'):
+            v['primary_label'], v['primary_kind'] = '生成评审稿', 'generate_review'
+            v['primary_href'] = ''
+        elif v.get('status') == '已发布' and review_status == '已通过':
+            v['primary_label'], v['primary_kind'] = '生成终稿', 'generate_final'
+            v['primary_href'] = ''
+        else:
+            v['primary_label'], v['primary_kind'] = '查看资料', 'files'
+            v['primary_href'] = url_for('file_center.files', product=product, version=version)
+    return rows
+
+
 @blueprint.route('/versions')
 def versions():
     _ready()
     product = (request.args.get('product') or '').strip()
     rows = bundle_mod.version_list()
+    products = sorted({(x.get('product_code'), x.get('product_name')) for x in rows},
+                      key=lambda x: x[1] or '')
     if product:
         rows = [x for x in rows if x.get('product_code') == product]
-    products = sorted({(x.get('product_code'), x.get('product_name')) for x in bundle_mod.version_list()},
-                      key=lambda x: x[1] or '')
+    rows = _decorate_versions(rows)
     return render_template('fc_versions.html', rows=rows, products=products, product=product)
+
+
+@blueprint.route('/versions/export.csv')
+def versions_export():
+    """版本清单导出：只导清单，不冒充履历；进度写成“节点 6/8”。"""
+    _ready()
+    product = (request.args.get('product') or '').strip()
+    rows = bundle_mod.version_list()
+    if product:
+        rows = [x for x in rows if x.get('product_code') == product]
+    rows = _decorate_versions(rows)
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(['产品', '产品编码', '版本', '版本状态', '负责人', '目标日期',
+                     '评审稿', '评审稿文件', '发布终稿', '发布终稿文件', '履历进度'])
+    for v in rows:
+        target = (v.get('release_date') or v.get('test_date') or v.get('freeze_date') or '')[:10]
+        review_cell = '评审稿 %s' % v.get('review_label', '')
+        if v.get('review_total'):
+            review_cell += '（%d/%d）' % (v.get('review_items', 0), v.get('review_total', 0))
+        final_cell = '发布终稿 %s' % v.get('final_label', '')
+        trace_cell = '节点 %d/%d（%s）' % (v.get('trace_done', 0), v.get('trace_total', 8),
+                                          v.get('trace_label', ''))
+        writer.writerow([v.get('product_name') or '', v.get('product_code') or '', v.get('version_no') or '',
+                         v.get('status') or '', v.get('product_owner') or '', target,
+                         review_cell, v.get('review_items', 0), final_cell,
+                         bundle_mod.bundle_item_count((v.get('final_bundle') or {}).get('id')),
+                         trace_cell])
+    filename = 'versions-%s.csv' % (product or 'all')
+    return Response('\ufeff' + buf.getvalue(), mimetype='text/csv; charset=utf-8',
+                    headers={'Content-Disposition': 'attachment; filename="%s"' % filename})
 
 
 @blueprint.route('/traces/version/<product>/<version>')
@@ -340,6 +481,21 @@ def trace_version(product, version):
                                        admin='0' if admin_view else '1')
     data['is_admin'] = session.get('user_role') in ('platform_admin', 'admin')
     return render_template('fc_trace.html', data=data)
+
+
+@blueprint.route('/traces/version/<product>/<version>/panel')
+def trace_version_panel(product, version):
+    """版本页右侧抽屉用的履历片段；不套 base，避免抽屉里再出现整页框架。"""
+    _ready()
+    data, row = trace_mod.resolve_version_trace(product, version, admin=False, audit=False)
+    if not data:
+        abort(404)
+    data['admin'] = False
+    data['embed'] = True
+    data['full_url'] = url_for('file_center.trace_version', product=product, version=version)
+    data['export_url'] = url_for('file_center.trace_version_export', product=product, version=version)
+    data['print_url'] = url_for('file_center.trace_version_print', product=product, version=version)
+    return render_template('fc_trace_panel.html', data=data)
 
 
 @blueprint.route('/traces/version/<product>/<version>/print')

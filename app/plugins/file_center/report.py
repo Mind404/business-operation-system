@@ -75,6 +75,20 @@ def _version_row(product, version):
                             (product or '', version or ''))
         signs = _safe_rows(con, 'SELECT * FROM version_plan_release_signoffs WHERE product_code=? AND version_no=? ORDER BY id',
                            (product or '', version or ''))
+        # 历史版本没有单独写检查项/签核表时，用版本表里的发布评审字段还原一条记录。
+        # 这不是补造：评审时间、评审人、结论和意见都来自实际评审动作。
+        if not checks and row and (row.get('release_review_at') or row.get('release_review_status') in ('已通过', '已驳回')):
+            checks = [{
+                'item_no': 1, 'label': '发布评审', 'result': row.get('release_review_status') or '',
+                'evidence': row.get('release_type') or '', 'checked_by': row.get('release_review_by') or '',
+                'checked_at': row.get('release_review_at') or '',
+            }]
+        if not signs and row and (row.get('release_review_at') or row.get('release_review_status') in ('已通过', '已驳回')):
+            signs = [{
+                'role': '产品负责人', 'reviewer': row.get('release_review_by') or '',
+                'verdict': row.get('release_review_status') or '',
+                'comment': row.get('release_review_note') or '', 'signed_at': row.get('release_review_at') or '',
+            }]
         return row, release, checks, signs
     finally:
         con.close()

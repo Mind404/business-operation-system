@@ -176,6 +176,65 @@ def _test_context(product, version):
     }
 
 
+def _count(db, sql, params=()):
+    row = _one(db, sql, params)
+    try:
+        return int(row.get('n') or 0)
+    except Exception:
+        return 0
+
+
+def version_progress(product, version):
+    """版本页卡片用的轻量节点留痕数；口径与履历页 8 个节点一致。
+
+    只数“事情已经发生过”的节点，不把待办、待确认算成完成：
+    创建、纳入需求、WBS、转测、会签、测试执行、发布评审提交、终稿归档。
+    """
+    v = _version(product, version)
+    if not v:
+        return 0, 8
+    demand_n = _count(
+        DEMAND_DB,
+        "SELECT COUNT(*) AS n FROM demand_order_orders WHERE version_no=? "
+        "AND (version_product=? OR COALESCE(version_product,'')='')",
+        (version or '', product or ''))
+    wbs_n = _count(
+        MAIN_DB,
+        "SELECT COUNT(*) AS n FROM wbs_tasks WHERE "
+        "(version_no=? AND (version_product=? OR COALESCE(version_product,'')='')) "
+        "OR project_id IN (SELECT id FROM wbs_projects WHERE version_no=? "
+        "AND COALESCE(version_product,'')=?)",
+        (version or '', product or '', version or '', product or ''))
+    batch = _one(
+        DEPT_DB,
+        "SELECT * FROM dt_batches WHERE product_code=? AND version_no=? "
+        "AND batch_no NOT LIKE '%#%' ORDER BY id DESC",
+        (product or '', version or ''))
+    transfer = {}
+    round_row = {}
+    if batch.get('round_id'):
+        transfer = _one(DEPT_DB, 'SELECT * FROM qt_transfers WHERE round_id=? ORDER BY id DESC',
+                        (batch.get('round_id'),))
+        round_row = _one(DEPT_DB, 'SELECT * FROM qt_rounds WHERE id=?', (batch.get('round_id'),))
+    conclusion = (round_row.get('conclusion') or batch.get('conclusion') or '')
+    test_happened = bool(batch and (batch.get('completed_at') or round_row.get('completed_at')
+                                    or (conclusion and not any(x in conclusion for x in ('待', '中', '未')))))
+    review_happened = bool(
+        v.get('release_review_submitted_at') or v.get('release_review_at')
+        or (v.get('release_review_status') or '') in ('已通过', '有条件通过', '待评审', '已驳回'))
+    flags = [
+        bool(_time(v.get('created_at') or v.get('frozen_at'))),
+        bool(demand_n or v.get('scope_frozen_at')),
+        bool(wbs_n),
+        bool(batch),
+        bool(_time(transfer.get('dev_confirm_at')) and _time(transfer.get('test_accept_at'))),
+        test_happened,
+        review_happened,
+        bool(_final_bundle(product, version)),
+    ]
+    return sum(1 for x in flags if x), len(flags)
+
+
 def _stage(no, title, sub, status, time_value, actor, body, details=None, chips=None,
            actions=None, table=None, missing_note=''):
     details = details or []
@@ -216,14 +275,20 @@ def _version_stages(product, version, report, test, wbs, demands, bundle, logs):
     wbs_missing = [w for w in wbs if _time(w.get('actual_start')) in ('', '缺失')
                    or _time(w.get('actual_end')) in ('', '缺失')]
     confirm_times = [_time(transfer.get('dev_confirm_at')), _time(transfer.get('test_accept_at'))]
-    review_at = _time(v.get('release_review_at') or v.get('release_review_submitted_at'))
+    reviewed_at = _time(v.get('release_review_at'))
+    submitted_at = _time(v.get('release_review_submitted_at'))
+    review_at = reviewed_at or submitted_at
     archive_at = _time(bundle.get('frozen_at') or bundle.get('generated_at'))
     test_status = (round_row.get('conclusion') or batch.get('conclusion') or '')
+    test_conclusion_done = bool(test_status and not any(x in test_status for x in ('待', '中', '未')))
+    test_complete = bool(batch and (batch.get('completed_at') or round_row.get('completed_at')
+                                    or test_conclusion_done))
     review_status = v.get('release_review_status') or ''
     released = v.get('released_at') or ''
     # 原始报告的事实来源是 qt_reports；不能只看终稿包 evidence，否则报告已生成也会被判缺失。
     report_ok = bool((test.get('raw_report') or {}).get('id')) or any(
         (e.get('type') or '') == '测试报告' for e in (report.get('evidence') or []))
+    test_complete = test_complete or report_ok
     total = test.get('total') or 0
     passed = test.get('passed') or 0
     failed = test.get('failed') or 0
@@ -242,10 +307,21 @@ def _version_stages(product, version, report, test, wbs, demands, bundle, logs):
             test_missing.append('版本已进入测试，但没有找到用例执行记录')
         if not report_ok:
             test_missing.append('部门测试原始报告未归档')
+    raw_report = test.get('raw_report') or {}
+    report_title = raw_report.get('title') or ('部门测试原始报告' if report_ok else '')
+    report_conclusion = raw_report.get('conclusion') or raw_report.get('result') or ''
+    review_checks = report.get('checks') or []
+    review_signoffs = report.get('signoffs') or []
+    if reviewed_at and review_status in ('已通过', '有条件通过', '已驳回'):
+        review_record = '已回填'
+    elif review_status == '待评审':
+        review_record = '会后回填'
+    else:
+        review_record = '—'
     stages = [
         _stage(1, '创建版本', '版本范围、类型和基线确认', '已创建', created, v.get('frozen_by') or owner,
                '版本 %s 在 %s 下创建，基线为 %s。' % (version, pname, _v(v.get('base_version_no'))),
-               [('产品', pname), ('版本类型', v.get('vtype') or '迭代'),
+               [('版本号', version), ('产品', pname), ('版本类型', v.get('vtype') or '迭代'),
                 ('基线', v.get('base_version_no')), ('创建时间', created)],
                [_chip('版本范围已确认', 'green') if v.get('scope_frozen_at') else _chip('范围未冻结', 'amber')],
                missing_note='创建时间或创建人未记录' if not created or not (v.get('frozen_by') or owner) else ''),
@@ -257,15 +333,20 @@ def _version_stages(product, version, report, test, wbs, demands, bundle, logs):
                [('纳入需求', '%d 条' % len(demands)), ('已关闭', '%d 条' % sum(1 for d in demands if '关闭' in (d.get('status') or ''))),
                 ('纳入动作', include_log.get('action') or '—')],
                [_chip('需求范围已锁定', 'green') if v.get('scope_frozen_at') else _chip('范围待锁定', 'amber')],
+               table={'columns': ['需求单号', '标题', '负责人', '状态'],
+                      'rows': [[_v(d.get('no')), _v(_short(d.get('title'), 26)), _v(d.get('owner')), _v(d.get('status'))]
+                               for d in demands[:20]] +
+                              ([['…', '还有 %d 条需求，见下方需求矩阵' % (len(demands) - 20), '', '']] if len(demands) > 20 else [])},
                missing_note='需求范围存在，但没有找到“纳入版本”动作日志' if demands and not include_log else ''),
         _stage(3, 'WBS 分解', '把版本需求拆成可交付任务',
                ('%d/%d 完成' % (sum(1 for w in wbs if (w.get('status') or '') == '已完成'), len(wbs))) if wbs else '未分解',
                wbs_end, '、'.join(sorted({w.get('owner') or '' for w in wbs if w.get('owner')})) or '',
                ('版本范围展开为 %d 个 WBS 任务，按任务状态日志还原实际起止。' % len(wbs))
-               if wbs else '尚无 WBS 任务；需求纳入后可展开。',
-               [('任务总数', '%d 个' % len(wbs)), ('已完成', '%d 个' % sum(1 for w in wbs if (w.get('status') or '') == '已完成')),
+               if wbs else '尚未关联 WBS；不强制，后续可补。',
+               [('WBS 关联', ('已关联 %d 个任务' % len(wbs)) if wbs else '未关联（不强制）'),
+                ('任务总数', '%d 个' % len(wbs)), ('已完成', '%d 个' % sum(1 for w in wbs if (w.get('status') or '') == '已完成')),
                 ('实际完成', wbs_end), ('时间来源', 'WBS 操作日志')],
-               [_chip('计划与实际对照', 'blue')],
+               ([_chip('计划与实际对照', 'blue')] if wbs else [_chip('未关联 WBS（不强制）', 'muted')]),
                table={'columns': ['WBS', '任务', '负责人', '状态', '计划', '实际'],
                       'rows': [[_v(w.get('wbs_code')), _v(w.get('name')), _v(w.get('owner')), _v(w.get('status')),
                                 '%s → %s' % (_v(w.get('plan_start')), _v(w.get('plan_end'))),
@@ -298,27 +379,40 @@ def _version_stages(product, version, report, test, wbs, demands, bundle, logs):
                ('本轮 %d 条用例：%d 通过、%d 失败、%d 阻塞。批次结论为“%s”，轮次结论为“%s”。' % (
                    total, passed, failed, blocked, _v(batch.get('conclusion')), _v(round_row.get('conclusion')))
                 if batch else '尚未进入测试，暂无用例执行记录。'),
-               [('测试批次', batch.get('batch_no')), ('用例执行', '%d 条 · %d 通过 / %d 失败' % (total, passed, failed)),
+               [('测试批次', batch.get('batch_no')),
+                ('用例范围', '%d 条 · %d 通过 / %d 失败 / %d 阻塞' % (total, passed, failed, blocked)),
                 ('批次结论', batch.get('conclusion')), ('轮次结论', round_row.get('conclusion')),
                 ('失败项', test_note or '无'),
-                ('测试报告', '部门测试原始报告' if report_ok else '', 'missing' if not report_ok else '')],
+                ('测试报告', report_title, 'missing' if not report_ok else ''),
+                ('报告结论', report_conclusion, 'missing' if report_ok and not report_conclusion else '')],
                [_chip('批次：%s' % _v(batch.get('conclusion')), 'red' if '不通过' in (batch.get('conclusion') or '') else 'amber'),
                 _chip('轮次：%s' % _v(round_row.get('conclusion')), 'amber'),
                 _chip('%d 阻塞' % blocked)] + ([_chip('原始报告已归档', 'blue')] if report_ok else []),
-               [_action('查看测试任务详情', 'task', 'primary'), _action('查看用例执行', 'exec'),
-                _action('查看测试批次', 'batch'), _action('查看原始报告', 'report')],
+               [_action('查看测试任务详情', 'task', 'primary'), _action('查看用例范围', 'exec'),
+                _action('查看测试批次', 'batch'), _action('查看测试报告', 'report')],
                missing_note='；'.join(test_missing),
                table={'columns': ['批次', '用例执行', '批次结论'], 'rows': [[_v(batch.get('batch_no')),
                        '%d 条 · %d 通过 / %d 失败' % (total, passed, failed), _v(batch.get('conclusion'))]] if batch else []}),
         _stage(7, '发布评审', '按原始结论决定能否发布', review_status or ('未提交' if version_status in ('待发布评审', '已发布') else '—'), review_at,
                v.get('release_review_by') or v.get('release_reviewer') or '',
-               ('发布类型：%s。%s' % (_v(v.get('release_type')), _short(v.get('release_review_note'), 80))
-                if review_at else '发布评审尚未提交。'),
+               ((('发布类型：%s。' % v.get('release_type')) if v.get('release_type') else '')
+                + _short(v.get('release_review_note'), 80)
+                if reviewed_at else
+                ('已提交评审，等待产品负责人确认；评审记录在评审会后回填。' if submitted_at
+                 else '发布评审尚未提交；评审记录在评审会结束后回填，评审前不要求上传。')),
                [('发布评审', review_status), ('评审人', v.get('release_review_by') or v.get('release_reviewer')),
-                ('评审时间', review_at), ('发布结论', v.get('release_type')), ('发布时间', released)],
-               [_chip('评审已通过', 'green') if review_status == '已通过' else _chip('评审待完成', 'amber'),
-                _chip('%d 个检查项' % len(report.get('checks') or [])), _chip('%d 个签核' % len(report.get('signoffs') or []))],
-               missing_note='发布评审时间或评审人未记录' if (version_status in ('待发布评审', '已发布') and not review_at) else ''),
+                ('提交人', v.get('release_review_submitted_by')),
+                ('提交时间', submitted_at), ('评审时间', reviewed_at), ('评审记录', review_record),
+                ('检查项', '%d 项' % len(review_checks)), ('签核', '%d 人' % len(review_signoffs)),
+                ('发布结论', v.get('release_type')), ('发布时间', released)],
+               [_chip('评审已通过', 'green') if review_status in ('已通过', '有条件通过') else _chip('评审待完成', 'amber'),
+                _chip('评审记录：%s' % review_record), _chip('%d 个检查项' % len(review_checks)),
+                _chip('%d 个签核' % len(review_signoffs))],
+               [_action('查看发布评审', 'release_review')],
+               missing_note=(('评审已通过，历史版本未记录评审意见' if version_status in ('已发布', '已归档')
+                              else '评审已通过，但评审记录未回填')
+                             if (review_status in ('已通过', '有条件通过') and not (review_checks or review_signoffs))
+                             else ('发布评审时间或评审人未记录' if (version_status in ('待发布评审', '已发布') and not review_at) else ''))),
         _stage(8, '资料归档', '发布终稿包冻结并归档', '已归档' if bundle else ('未生成' if published else '—'), archive_at,
                bundle.get('created_by') or '',
                ('发布终稿包 %s，%d 个文件；版本履历、需求履历、方案与测试方案一并进入包内。' % (
@@ -330,6 +424,18 @@ def _version_stages(product, version, report, test, wbs, demands, bundle, logs):
                [_action('打开资料包', 'bundle')] if bundle else [],
                missing_note='版本已发布，但没有找到发布终稿包；历史版本可补档' if (published and not bundle) else ''),
     ]
+    happened = [
+        bool(created),
+        bool(demands or v.get('scope_frozen_at')),
+        bool(wbs),
+        bool(batch),
+        bool(all(confirm_times)),
+        test_complete,
+        bool(review_at or review_status not in ('', '未提交')),
+        bool(bundle),
+    ]
+    for stage, ok in zip(stages, happened):
+        stage['happened'] = ok
     return stages
 
 
@@ -368,8 +474,13 @@ def build_version(product, version, admin=False, archive=None):
     missing = [s['missing_note'] for s in stages if s.get('missing_note')]
     test_total = test.get('total') or 0
     test_pass = test.get('passed') or 0
+    done_count = sum(1 for s in stages if s.get('happened'))
+    stage_total = len(stages)
     metrics = [
-        {'label': '版本节点', 'value': '8 / 8', 'note': '过程节点一屏看完', 'tone': 'green'},
+        {'label': '版本节点', 'value': '%d / %d' % (done_count, stage_total),
+         'note': ('过程节点已齐' if done_count == stage_total
+                  else ('尚未开始' if done_count == 0 else '还有 %d 个节点未留痕' % (stage_total - done_count))),
+         'tone': 'green' if done_count == stage_total else ('blue' if done_count else 'muted')},
         {'label': '需求范围', 'value': '%d 条' % len(demands),
          'note': '%d 条已关闭' % sum(1 for d in demands if '关闭' in (d.get('status') or '')), 'tone': 'blue'},
         {'label': '测试结果', 'value': '%d / %d' % (test_pass, test_total) if test_total else '—',
@@ -600,7 +711,21 @@ def build_demand(no, admin=False):
                  (_chip('评审已驳回', 'red') if review_status == '驳回' else _chip('尚未发布', 'amber')))],
                missing_note='需求已关闭，但找不到发布评审或关闭来源' if is_closed and not review_status else ''),
     ]
+    happened = [
+        bool(_time(order.get('created_at') or order.get('raised_at'))),
+        bool(review_at and order.get('review_result')),
+        bool(scheme_lock),
+        bool(plan_lock),
+        bool(version),
+        bool(wbs),
+        bool(batch),
+        bool(is_closed or review_status in ('已通过', '驳回')),
+    ]
+    for stage, ok in zip(stages, happened):
+        stage['happened'] = ok
     missing = [s['missing_note'] for s in stages if s.get('missing_note')]
+    node_done = sum(1 for s in stages if s.get('happened'))
+    node_total = len(stages)
     return {
         'kind': 'demand', 'key': 'demand:%s' % no, 'title': '%s 需求履历' % no,
         'subtitle': order.get('title') or '',
@@ -611,7 +736,10 @@ def build_demand(no, admin=False):
                  ('方案等级', order.get('level')), ('方案负责人', order.get('scheme_owner')),
                  ('测试负责人', order.get('test_plan_owner')), ('版本', version or '—')],
         'metrics': [
-            {'label': '需求节点', 'value': '8 / 8', 'note': '从提出到关闭', 'tone': 'green'},
+            {'label': '需求节点', 'value': '%d / %d' % (node_done, node_total),
+             'note': ('从提出到关闭' if node_done == node_total
+                      else ('尚未开始' if node_done == 0 else '还有 %d 个节点未留痕' % (node_total - node_done))),
+             'tone': 'green' if node_done == node_total else ('blue' if node_done else 'muted')},
             {'label': '方案', 'value': '1 版', 'note': '方案锁定' if scheme_lock else '方案待锁定', 'tone': 'green' if scheme_lock else 'amber'},
             {'label': '需求用例', 'value': '%d 条' % len(cases), 'note': '正常 / 边界 / 异常', 'tone': 'blue'},
             {'label': '测试结论', 'value': _v(round_row.get('conclusion') or batch.get('conclusion')),
@@ -661,6 +789,8 @@ def trace_action_urls(data, base_url=''):
         'report': '%s/dept_testing/tasks/%s?tab=report&round=%s' % (base, cid, rid) if cid else '',
         'bundle': ('%s/file_center/bundles/%s' % (base, bundle_id)) if bundle_id else
                   ('%s/file_center/bundles' % base if base else '/file_center/bundles'),
+        'release_review': ('%s/version_plan/versions/%s?product=%s#release-review' % (base, version, product))
+                          if version else '',
     }
     for stage in data.get('stages') or []:
         for action in stage.get('actions') or []:

@@ -1,5 +1,7 @@
 {% set dash = '—' %}
-<div class="trace-page">
+{% set export_href = export_url or data.export_url %}
+{% set print_href = print_url or data.print_url %}
+<div class="trace-page{% if data.embed %} trace-embed{% endif %}">
   <header class="tr-head">
     <div class="tr-head-main">
       <div class="tr-eyebrow">{{ data.eyebrow or 'TRACE' }}</div>
@@ -13,8 +15,9 @@
       {% endif %}
       {% if data.admin %}<span class="tr-admin-flag">管理员视图</span>{% endif %}
       {% if data.is_admin %}<a class="tr-btn ghost" href="{{ data.admin_toggle_url }}">{{ '退出管理员视图' if data.admin else '管理员视图' }}</a>{% endif %}
-      {% if export_url %}<a class="tr-btn" href="{{ export_url }}">导出 HTML</a>{% endif %}
-      {% if print_url %}<a class="tr-btn" href="{{ print_url }}" target="_blank" rel="noopener">打印 / PDF</a>{% endif %}
+      {% if data.embed and data.full_url %}<a class="tr-btn" href="{{ data.full_url }}" target="_blank" rel="noopener">打开完整页</a>{% endif %}
+      {% if export_href %}<a class="tr-btn" href="{{ export_href }}">导出 HTML</a>{% endif %}
+      {% if print_href %}<a class="tr-btn" href="{{ print_href }}" target="_blank" rel="noopener">打印 / PDF</a>{% endif %}
     </div>
   </header>
 

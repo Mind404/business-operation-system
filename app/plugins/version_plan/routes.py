@@ -2293,6 +2293,32 @@ def version_release_submit(no):
     return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
 
 
+def _record_release_decision(db, v, result, reviewer, note, release_type=''):
+    """把发布评审结果写成检查项和签核记录，供资料中心/履历直接读取。
+
+    评审记录是评审后的产物：评审通过或驳回时写一条，不要求送审前上传。
+    历史版本没有这两张表的记录时，report.py 会从版本表字段还原，不重复补造。
+    """
+    no = v.get('version_no') or ''
+    product = v.get('product_code') or ''
+    verdict = '通过' if result == 'pass' else '驳回'
+    try:
+        db.execute('DELETE FROM %s WHERE version_no=? AND COALESCE(product_code,"")=?'
+                   % _t('version_plan_release_checks'), (no, product))
+        db.execute('INSERT INTO %s (version_no, product_code, item_no, label, result, evidence, checked_by, checked_at) '
+                   'VALUES (?,?,?,?,?,?,?,?)' % _t('version_plan_release_checks'),
+                   (no, product, 1, '发布评审', verdict, release_type or '', reviewer, _now()))
+        db.execute('DELETE FROM %s WHERE version_no=? AND COALESCE(product_code,"")=?'
+                   % _t('version_plan_release_signoffs'), (no, product))
+        db.execute('INSERT INTO %s (version_no, product_code, role, reviewer, verdict, comment, signed_at) '
+                   'VALUES (?,?,?,?,?,?,?)' % _t('version_plan_release_signoffs'),
+                   (no, product, '产品负责人', reviewer, verdict, note or '', _now()))
+        return True
+    except Exception:
+        # 评审记录写失败不能反向阻断版本发布；资料中心会从版本表字段还原。
+        return False
+
+
 @blueprint.route('/version_plan/versions/<no>/release/review', methods=['POST'])
 def version_release_review(no):
     _ensure()
@@ -2360,6 +2386,7 @@ def version_release_review(no):
                            'created_at, updated_at, finalized_by) VALUES (?,?,?,?,?,?,?,?)'
                            % _t(L_RELEASES), (no, v['product_code'] or '', release_content, '已发布',
                                               v.get('rollback_plan') or '', _now(), _now(), _my_name()))
+            _record_release_decision(db, v, 'pass', _my_name(), note, release_type)
             # 先提交版本状态，资料包生成会另开连接读库，未提交会被判“还没发布”。
             db.commit()
             # 发布评审通过即自动关闭本版已验收需求；有条件发布只关已满足的，
@@ -2402,6 +2429,7 @@ def version_release_review(no):
                        % _t(L_VERSIONS), ('测试中', '已驳回', _my_name(), _now(), note, _now(), v['id']))
             db.execute('UPDATE %s SET status=?, updated_at=? WHERE version_no=? AND COALESCE(product_code,"")=?'
                        % _t(L_RELEASES), ('草稿', _now(), no, v['product_code'] or ''))
+            _record_release_decision(db, v, 'reject', _my_name(), note)
             _log('version', no, '发布评审驳回', '评审人 %s：%s' % (_my_name(), note))
             flash('发布评审已驳回，版本回到「测试中」', 'success')
         db.commit()

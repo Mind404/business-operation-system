@@ -697,7 +697,9 @@ def version_list():
     products = {}
     try:
         con = _ro(VERSION_DB)
-        products = {r['code']: r['name'] for r in _rows(con.execute('SELECT * FROM version_plan_products'))}
+        product_rows = _rows(con.execute('SELECT * FROM version_plan_products'))
+        products = {r['code']: r['name'] for r in product_rows}
+        owners = {r['code']: r.get('owner') or '' for r in product_rows}
         versions = _rows(con.execute('SELECT * FROM version_plan_versions ORDER BY id DESC'))
         con.close()
     except Exception:
@@ -723,9 +725,24 @@ def version_list():
         final = next((b for b in bs if b.get('phase') == 'final' and b.get('status') == 'frozen'), None)
         review = next((b for b in bs if b.get('phase') == 'review' and b.get('status') in ('review', 'incomplete')), None)
         out.append({**v, 'product_name': products.get(v.get('product_code'), v.get('product_code')),
+                    'product_owner': owners.get(v.get('product_code'), ''),
                     'final_bundle': final, 'review_bundle': review,
                     'bundle_count': len([b for b in bs if b.get('status') != 'stale'])})
     return out
+
+
+def bundle_item_count(bundle_id):
+    """资料包内实际入包的文件数；缺失项不在 fc_bundle_items 里。"""
+    if not bundle_id:
+        return 0
+    con = sqlite3.connect(rel('data/file_center.db'))
+    try:
+        row = con.execute('SELECT COUNT(*) FROM fc_bundle_items WHERE bundle_id=?', (bundle_id,)).fetchone()
+        return int(row[0] or 0) if row else 0
+    except Exception:
+        return 0
+    finally:
+        con.close()
 
 
 def auto_pending(limit_final=2):

@@ -1,100 +1,147 @@
 {% extends "base.html" %}
 {% block title %}版本与资料包 · 资料中心{% endblock %}
 {% block page_title %}📦 版本与资料包{% endblock %}
-{% block content %}
+{% block styles %}
 <link rel="stylesheet" href="{{ url_for('file_center.static', filename='fc.css') }}">
-<div class="fc-page">
+<link rel="stylesheet" href="{{ url_for('file_center.static', filename='fc_trace.css') }}">
+<link rel="stylesheet" href="{{ url_for('file_center.static', filename='fc_versions.css') }}">
+{% endblock %}
+{% block content %}
+<div class="fc-page fv-page">
   <div class="fc-head">
     <div>
       <h1>版本与资料包</h1>
-      <p>测试完成进入发布评审时生成「评审稿」；评审通过并发布后生成「发布终稿」，冻结不覆盖。一个版本一套：版本说明 + 版本测试报告 + 版本文件 + 证据 + 闭环清单 + 评审记录。</p>
+      <p>按版本看资料齐不齐、评审走到哪一步。点“查看履历”在右侧展开，不跳页。</p>
     </div>
     <div class="fc-actions">
+      <a class="fc-btn" href="{{ url_for('file_center.versions_export', product=product) }}">导出清单</a>
       <a class="fc-btn" href="{{ url_for('file_center.bundles') }}">全部资料包</a>
       <form method="post" action="{{ url_for('file_center.sync') }}"><button class="fc-btn primary" type="submit">同步并补齐</button></form>
     </div>
   </div>
   {% set active = 'versions' %}{% include 'fc_nav.html' %}
 
-  <form method="get" class="fc-toolbar">
+  <form method="get" class="fc-toolbar fv-toolbar">
     <select class="fc-select" name="product" onchange="this.form.submit()">
       <option value="">全部产品</option>
       {% for code,name in products %}<option value="{{ code }}" {{ 'selected' if product == code }}>{{ name }}（{{ code }}）</option>{% endfor %}
     </select>
     <span class="fc-muted">共 {{ rows|length }} 个版本</span>
+    <span class="fv-legend" aria-label="状态图例">
+      <span title="灰色：未开始 / 未生成"><i class="fv-dot muted"></i>未开始</span>
+      <span title="蓝色：开发中 / 测试中 / 待评审"><i class="fv-dot blue"></i>进行中</span>
+      <span title="绿色：已发布 / 已归档 / 已冻结"><i class="fv-dot green"></i>已完成</span>
+      <span title="黄色：已有资料包，但还缺文件"><i class="fv-dot amber"></i>待补齐</span>
+    </span>
   </form>
 
-  <table class="fc-table">
-    <thead><tr><th>产品 / 版本</th><th>版本状态</th><th>发布评审</th><th>评审稿</th><th>发布终稿</th><th>履历</th><th>操作</th></tr></thead>
-    <tbody>
-    {% for v in rows %}
-      <tr>
-        <td><b>{{ v.version_no }}</b><br><span class="fc-muted">{{ v.product_name }}（{{ v.product_code }}） · {{ v.vtype or '' }}</span></td>
-        <td>{{ v.status }}</td>
-        <td>{{ v.release_review_status or '未提交' }}<br><span class="fc-muted" style="font-size:12.5px">{{ v.release_review_submitted_at or '' }}</span></td>
-        <td>
-          {% if v.review_bundle %}
-            <a class="fc-btn sm" href="{{ url_for('file_center.bundle_detail', bid=v.review_bundle.id) }}">打开评审稿</a>
-            <div class="fc-muted" style="font-size:12.5px;margin-top:3px">{{ v.review_bundle.status }}{% if v.review_bundle.missing_json not in ['[]',''] %} · 不完整{% endif %}</div>
-          {% else %}
-            <span class="fc-muted">未生成</span>
-          {% endif %}
-        </td>
-        <td>
-          {% if v.final_bundle %}
-            <a class="fc-btn sm" href="{{ url_for('file_center.bundle_detail', bid=v.final_bundle.id) }}">打开终稿</a>
-            <div class="fc-muted" style="font-size:12.5px;margin-top:3px">已冻结{% if v.final_bundle.missing_json not in ['[]',''] %} · 不完整{% endif %}</div>
-            {% if v.final_bundle.missing_json not in ['[]',''] %}
-            <form method="post" action="{{ url_for('file_center.generate') }}" style="display:inline;margin-top:4px"
-                  onsubmit="return confirm('重建终稿并补齐缺失项？原终稿编号不变，包内文件会覆盖。')">
-              <input type="hidden" name="product" value="{{ v.product_code }}">
-              <input type="hidden" name="version" value="{{ v.version_no }}">
-              <input type="hidden" name="phase" value="final">
-              <input type="hidden" name="force" value="1">
-              <button class="fc-btn sm" type="submit">重建终稿</button>
-            </form>
-            {% endif %}
-          {% else %}
-            <span class="fc-muted">未生成</span>
-          {% endif %}
-        </td>
-        <td><a class="fc-btn sm" href="{{ url_for('file_center.trace_version', product=v.product_code, version=v.version_no) }}">查看履历</a></td>
-        <td>
-          {% if v.status in ['测试中','待发布评审'] %}
-          <form method="post" action="{{ url_for('file_center.generate') }}" style="display:inline">
+  <div class="fv-list">
+  {% for v in rows %}
+    <article class="fv-card">
+      <div class="fv-card-head">
+        <div class="fv-main">
+          <div class="fv-title-line">
+            <h2>{{ v.version_no }}</h2>
+            <span class="fv-badge {{ v.version_tone or 'muted' }}">{{ v.status or '未定状态' }}</span>
+          </div>
+          <div class="fv-product">{{ v.product_name }}（{{ v.product_code }}）{% if v.vtype %} · {{ v.vtype }}{% endif %}</div>
+          <div class="fv-meta">
+            <span>负责人 {{ v.product_owner or '未设置' }}</span>
+            <span>目标 {{ (v.release_date or v.test_date or v.freeze_date or '未定')[:10] }}</span>
+          </div>
+        </div>
+
+        <div class="fv-state">
+          <div class="fv-state-label">评审稿</div>
+          <div class="fv-state-value {{ v.review_tone or 'muted' }}"><i class="fv-dot {{ v.review_tone or 'muted' }}"></i>{{ v.review_label }}</div>
+          <div class="fv-state-note">{{ v.review_note }}</div>
+        </div>
+
+        <div class="fv-state">
+          <div class="fv-state-label">发布终稿</div>
+          <div class="fv-state-value {{ v.final_tone or 'muted' }}"><i class="fv-dot {{ v.final_tone or 'muted' }}"></i>{{ v.final_label }}</div>
+          <div class="fv-state-note">{{ v.final_note }}</div>
+        </div>
+
+        <div class="fv-state">
+          <div class="fv-state-label">履历</div>
+          <div class="fv-state-value {{ v.trace_tone or 'muted' }}"><i class="fv-dot {{ v.trace_tone or 'muted' }}"></i>{{ v.trace_label }} {{ v.trace_done }}/{{ v.trace_total }}</div>
+          <div class="fv-state-note">点“查看履历”右侧展开</div>
+        </div>
+      </div>
+
+      <div class="fv-card-foot">
+        <div class="fv-actions">
+          {% if v.primary_kind == 'generate_review' %}
+          <form method="post" action="{{ url_for('file_center.generate') }}">
             <input type="hidden" name="product" value="{{ v.product_code }}">
             <input type="hidden" name="version" value="{{ v.version_no }}">
             <input type="hidden" name="phase" value="review">
-            <button class="fc-btn sm primary" type="submit">生成评审稿</button>
+            <button class="fv-btn primary" type="submit" title="把当前版本已有资料汇总成评审稿包；评审记录在评审会结束后回填">{{ v.primary_label }}</button>
           </form>
-          {% endif %}
-          {% if v.status == '已发布' and v.release_review_status == '已通过' and not v.final_bundle %}
-          <form method="post" action="{{ url_for('file_center.generate') }}" style="display:inline">
+          {% elif v.primary_kind == 'generate_final' %}
+          <form method="post" action="{{ url_for('file_center.generate') }}">
             <input type="hidden" name="product" value="{{ v.product_code }}">
             <input type="hidden" name="version" value="{{ v.version_no }}">
             <input type="hidden" name="phase" value="final">
-            <button class="fc-btn sm" type="submit">生成终稿</button>
+            <button class="fv-btn primary" type="submit" title="评审通过后冻结当前资料为发布终稿；冻结后不再随源数据变化">{{ v.primary_label }}</button>
+          </form>
+          {% else %}
+          <a class="fv-btn primary" href="{{ v.primary_href }}">{{ v.primary_label }}</a>
+          {% endif %}
+
+          <button type="button" class="fv-btn"
+                  data-trace-url="{{ url_for('file_center.trace_version_panel', product=v.product_code, version=v.version_no) }}"
+                  data-trace-title="{{ v.version_no }} 版本履历">查看履历</button>
+
+          {% if v.final_missing %}
+          <form method="post" action="{{ url_for('file_center.generate') }}" class="fv-rebuild"
+                onsubmit="return confirm('重建终稿并补齐缺失项？原终稿编号不变，包内文件会覆盖。')">
+            <input type="hidden" name="product" value="{{ v.product_code }}">
+            <input type="hidden" name="version" value="{{ v.version_no }}">
+            <input type="hidden" name="phase" value="final">
+            <input type="hidden" name="force" value="1">
+            <button class="fv-link" type="submit">重建终稿</button>
           </form>
           {% endif %}
-          {% if v.review_bundle and v.status in ['测试中','待发布评审'] %}
-          <form method="post" action="{{ url_for('file_center.generate') }}" style="display:inline" onsubmit="return confirm('按当前数据重建评审稿？旧稿会标为失效，不覆盖历史。')">
+          {% if v.review_bundle and v.status in ['测试中', '待发布评审'] %}
+          <form method="post" action="{{ url_for('file_center.generate') }}" class="fv-rebuild"
+                onsubmit="return confirm('按当前数据重建评审稿？旧稿会标为失效，不覆盖历史。')">
             <input type="hidden" name="product" value="{{ v.product_code }}">
             <input type="hidden" name="version" value="{{ v.version_no }}">
             <input type="hidden" name="phase" value="review">
             <input type="hidden" name="force" value="1">
-            <button class="fc-btn sm" type="submit">重建</button>
+            <button class="fv-link" type="submit">重建评审稿</button>
           </form>
           {% endif %}
-        </td>
-      </tr>
-    {% else %}
-      <tr><td colspan="6" class="fc-muted">还没有版本数据。</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
+        </div>
+      </div>
+    </article>
+  {% else %}
+    <div class="fc-empty">还没有版本数据。</div>
+  {% endfor %}
+  </div>
 
   <div class="fc-warn" style="margin-top:14px">
-    资料包只读取旧插件现有数据，不改旧库、不移动旧文件。缺失的版本文件、测试报告或历史节点会在资料包里标“缺失/不完整”，不补造。
+    评审记录在评审会结束后回填，不作为评审稿送审前置项。资料包只读取旧插件现有数据，不改旧库、不移动旧文件；缺失的版本文件、测试报告会在资料包里标“不完整”，不补造。
   </div>
 </div>
+
+<div class="fv-drawer-mask" id="fvTraceMask" hidden></div>
+<aside class="fv-drawer" id="fvTraceDrawer" aria-hidden="true" aria-label="版本履历">
+  <div class="fv-drawer-head">
+    <div>
+      <div class="fv-drawer-eyebrow">版本履历</div>
+      <h2 id="fvTraceTitle">版本履历</h2>
+      <p>展开看 8 个节点；测试报告和用例范围在“测试执行并完成”节点里。</p>
+    </div>
+    <button type="button" class="fv-drawer-close" id="fvTraceClose" aria-label="关闭">×</button>
+  </div>
+  <div class="fv-drawer-body" id="fvTraceBody">
+    <div class="fv-loading">正在加载履历…</div>
+  </div>
+</aside>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('file_center.static', filename='fc_versions.js') }}"></script>
 {% endblock %}
