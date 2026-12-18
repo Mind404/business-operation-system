@@ -97,28 +97,6 @@ def init_wbs_tables():
         task_type TEXT DEFAULT '',
         demand_no TEXT DEFAULT '',
         FOREIGN KEY (project_id) REFERENCES wbs_projects(id) ON DELETE CASCADE)''')
-    # v17.9.27：项目级结构化留痕（谁在哪个项目改了什么，按 project_id 归档）
-    db.execute('''CREATE TABLE IF NOT EXISTS wbs_project_trail (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        project_id INTEGER NOT NULL,
-        action TEXT DEFAULT '',
-        object_type TEXT DEFAULT '',
-        object_id INTEGER DEFAULT 0,
-        object_code TEXT DEFAULT '',
-        object_name TEXT DEFAULT '',
-        task_id INTEGER DEFAULT 0,
-        demand_no TEXT DEFAULT '',
-        field TEXT DEFAULT '',
-        old_value TEXT DEFAULT '',
-        new_value TEXT DEFAULT '',
-        operator TEXT DEFAULT '',
-        operator_name TEXT DEFAULT '',
-        actor_role TEXT DEFAULT '',
-        batch_id TEXT DEFAULT '',
-        created_at TEXT DEFAULT '',
-        FOREIGN KEY (project_id) REFERENCES wbs_projects(id) ON DELETE CASCADE)''')
-    db.execute('CREATE INDEX IF NOT EXISTS idx_wbs_trail_project '
-               'ON wbs_project_trail(project_id, id DESC)')
     db.commit()
 
 
@@ -212,6 +190,7 @@ MIGRATIONS = [
     (22, 'v17.8.29: 部门测试插件编号 quality_testing → dept_testing（库/附件/表登记/订阅/启停）', None),
     (23, 'v17.9.13: 邮件提醒（用户邮箱 + 配置/队列/去重表）', None),
     (24, 'v17.9.15.6: WBS 项目补 product_code 等版本归属列（修复版本一键展开 500）', None),
+    (25, 'v17.9.27: 操作日志补项目/任务归属，废弃重复的 wbs_project_trail', None),
 ]
 
 
@@ -543,6 +522,18 @@ def run_migrations():
                     pass
             db.execute("UPDATE wbs_projects SET product_code=version_product "
                        "WHERE COALESCE(product_code,'')='' AND COALESCE(version_product,'')<>''")
+        elif ver == 25:
+            # v17.9.27：项目留痕不再单独建表，统一复用 operation_logs。
+            # 补项目/任务归属，项目页按 project_id 过滤；旧记录保持为空，不猜归属。
+            for col, ddl in (('project_id', 'INTEGER'), ('task_id', 'INTEGER')):
+                try:
+                    db.execute(f'ALTER TABLE operation_logs ADD COLUMN {col} {ddl}')
+                except sqlite3.OperationalError:
+                    pass
+            db.execute('CREATE INDEX IF NOT EXISTS idx_oplogs_project '
+                       'ON operation_logs(project_id, id DESC)')
+            # v17.9.27 的过渡表未被正式交付，直接清掉，避免两套记录并存。
+            db.execute('DROP TABLE IF EXISTS wbs_project_trail')
         elif ver == 21:
             # v17.8.28.5：公开注册只落申请，不直接写 users；平台管理员审批通过后才建账号。
             db.execute('''CREATE TABLE IF NOT EXISTS user_registrations (
@@ -646,6 +637,23 @@ def run_migrations():
     try:
         db.execute("UPDATE wbs_projects SET product_code=version_product "
                    "WHERE COALESCE(product_code,'')='' AND COALESCE(version_product,'')<>''")
+    except sqlite3.OperationalError:
+        pass
+    # v17.9.27：恢复旧备份时 schema_version 可能已是 25，但 operation_logs 仍是旧结构；
+    # 每次启动做一次幂等补齐，保证项目“操作记录”不会因为缺列 500。
+    for col, ddl in (('project_id', 'INTEGER'), ('task_id', 'INTEGER')):
+        try:
+            db.execute(f'ALTER TABLE operation_logs ADD COLUMN {col} {ddl}')
+        except sqlite3.OperationalError:
+            pass
+    try:
+        db.execute('CREATE INDEX IF NOT EXISTS idx_oplogs_project '
+                   'ON operation_logs(project_id, id DESC)')
+    except sqlite3.OperationalError:
+        pass
+    # 过渡期如果曾建过 wbs_project_trail，也在这里清掉；正式口径只保留 operation_logs。
+    try:
+        db.execute('DROP TABLE IF EXISTS wbs_project_trail')
     except sqlite3.OperationalError:
         pass
     db.commit()

@@ -938,20 +938,35 @@ def register_plugin_guard(app):
         return None
 
 
-def log_operation(module, action, detail, operator='系统'):
-    """统一操作日志入口（全系统共用，失败静默不影响业务）。
+def log_operation(module, action, detail, operator='系统', project_id=None, task_id=None,
+                  db=None, strict=False):
+    """统一操作日志入口（全系统共用）。
 
-    审计日志必须落平台主库，不能走 get_db()：上传/目录插件的 get_db() 会路由到
-    插件自己的库，那里没有 operation_logs，导致插件业务动作静默丢失审计记录。
+    v17.9.27：operation_logs 增加 project_id / task_id，WBS 项目页直接按项目过滤，
+    不再另建一套项目留痕。
+    - db 传入时复用调用方连接，可与业务写入同事务；
+    - strict=True 时记录失败会抛错，供免审批等关键动作使用；
+    - 默认仍静默，不影响普通业务。
     """
+    sql = ('INSERT INTO operation_logs '
+           '(module, action, detail, operator, project_id, task_id) VALUES (?,?,?,?,?,?)')
+    params = (module, action, detail, operator, project_id, task_id)
+    if db is not None:
+        try:
+            db.execute(sql, params)
+        except Exception as exc:
+            if strict:
+                raise
+            print('[operation_logs] 写入失败：%s' % exc, flush=True)
+        return
     con = None
     try:
         con = sqlite3.connect(current_app.config['DATABASE'], timeout=5.0)
-        con.execute('INSERT INTO operation_logs (module, action, detail, operator) VALUES (?,?,?,?)',
-                    (module, action, detail, operator))
+        con.execute(sql, params)
         con.commit()
     except Exception:
-        pass
+        if strict:
+            raise
     finally:
         try:
             if con is not None:

@@ -20,6 +20,8 @@ CREATE TABLE IF NOT EXISTS operation_logs (
     action TEXT,
     detail TEXT,
     operator TEXT DEFAULT '系统',
+    project_id INTEGER,
+    task_id INTEGER,
     created_at TEXT DEFAULT (datetime('now','localtime'))
 );
 CREATE TABLE IF NOT EXISTS tasks (
