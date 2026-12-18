@@ -29,7 +29,7 @@
       <div class="qt-field"><label class="qt-small qt-muted">动作</label>
         <select class="qt-select" name="type">
           <option value="">全部动作</option>
-          {% for v, label in [('create','新增'),('update','编辑'),('bulk_update','批量修改'),('copy','复制'),('delete','移入回收站'),('restore','恢复'),('purge','彻底删除'),('permission','授权变更'),('audit','留痕校验')] %}
+          {% for v, label in [('create','新增'),('update','编辑'),('bulk_update','批量修改'),('copy','复制'),('delete','移入回收站'),('batch_delete','批量删除'),('batch_link','批量关联需求'),('restore','恢复'),('purge','彻底删除'),('permission','授权变更'),('audit','留痕校验')] %}
           <option value="{{ v }}" {{ 'selected' if item_type == v }}>{{ label }}</option>
           {% endfor %}
         </select>
@@ -52,8 +52,8 @@
         {% for x in rows %}
           <tr>
             <td class="qt-muted">{{ x.created_at }}</td>
-            <td><span class="qt-tag {{ 't-green' if x.action in ('create','restore') else ('t-red' if x.action in ('delete','purge') else 't-amber') }}">{{ {'create':'新增','update':'编辑','bulk_update':'批量修改','bulk_import':'Excel导入','copy':'复制','toggle':'启停切换','delete':'移入回收站','restore':'恢复','purge':'彻底删除','grant':'授权','revoke':'取消授权','permission':'授权变更','audit':'留痕校验'}.get(x.action, x.action) }}</span></td>
-            <td class="qt-small">{{ {'case':'用例','requirement':'需求','point':'测试点','permission':'权限','audit':'留痕'}.get(x.item_type, x.item_type) }}{% if x.item_id %} #{{ x.item_id }}{% endif %}</td>
+            <td><span class="qt-tag {{ 't-green' if x.action in ('create','restore') else ('t-red' if x.action in ('delete','purge','batch_delete') else 't-amber') }}">{{ {'create':'新增','update':'编辑','bulk_update':'批量修改','bulk_import':'Excel导入','copy':'复制','toggle':'启停切换','delete':'移入回收站','batch_delete':'批量删除','batch_link':'批量关联需求','restore':'恢复','purge':'彻底删除','grant':'授权','revoke':'取消授权','permission':'授权变更','audit':'留痕校验'}.get(x.action, x.action) }}</span></td>
+            <td class="qt-small">{{ {'case':'用例','requirement':'需求','point':'测试点','case_batch':'批量用例','permission':'权限','audit':'留痕'}.get(x.item_type, x.item_type) }}{% if x.item_id %} #{{ x.item_id }}{% endif %}</td>
             <td>{{ x.operator_name or x.operator or '—' }}<div class="qt-small qt-muted">{{ x.operator }}{% if x.ip %} · {{ x.ip }}{% endif %}</div></td>
             <td class="qt-small">
               <div>{{ x.reason or '—' }}</div>

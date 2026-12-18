@@ -933,7 +933,7 @@
                         return !q || (o.textContent || '').toLowerCase().indexOf(q) >= 0
                             || (o.value || '').toLowerCase().indexOf(q) >= 0;
                     });
-                    hits = matched.slice(0, 80);
+                    hits = matched.slice(0, 300);
                     menu.innerHTML = '';
                     menuItems = [];
                     if (!hits.length) {
@@ -1112,7 +1112,7 @@
                 var matched = all.filter(function (o) {
                     return !q || o.label.toLowerCase().indexOf(q) >= 0 || o.v.toLowerCase().indexOf(q) >= 0;
                 });
-                hits = matched.slice(0, 60);
+                hits = matched.slice(0, 300);
                 menu.innerHTML = '';
                 menuItems = [];
                 if (!hits.length) {

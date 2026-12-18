@@ -3702,7 +3702,10 @@ def detail(order_id):
     edit_case_id = int(request.args.get('edit_case') or 0) if test_design_form_editable else 0
     edit_case = next((c for c in test_cases if int(c['id']) == edit_case_id), None)
     baseline_keyword = (request.args.get('baseline_q') or '').strip()
-    baseline_list = test_assets.Q.library_cases(keyword=baseline_keyword, include_disabled=False)
+    baseline_total = test_assets.Q.library_case_stats(keyword=baseline_keyword,
+                                                      include_disabled=False)['total']
+    baseline_list = test_assets.Q.library_cases(keyword=baseline_keyword, include_disabled=False,
+                                                limit=300)
     can_review = _can_review(row)
     # “报缺陷”默认只给直接参与测试/研发的人；管理者、提出人折叠到“更多操作”，减少误触。
     def _assigned_to_me(*values):
@@ -3754,7 +3757,7 @@ def detail(order_id):
                            test_design_admin_override=bool(_is_admin() and test_locked and (row['status'] == STATUS_CLOSED or test_locked)),
                            test_design_role_ok=_can_test_design_role(row),
                            test_cases=test_cases, test_summary=test_summary,
-                           baseline_cases=baseline_list, baseline_keyword=baseline_keyword,
+                           baseline_cases=baseline_list, baseline_keyword=baseline_keyword, baseline_total=baseline_total,
                            edit_case=edit_case, edit_case_id=edit_case_id,
                            test_case_types=test_assets.Q.case_type_options(),
                            test_envs=test_assets.Q.test_env_options(),

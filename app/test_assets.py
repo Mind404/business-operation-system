@@ -128,6 +128,8 @@ def toggle_library_case(case_id, actor='', admin=False):
     row = Q.case_by_id(case_id)
     if not row:
         return False, '用例不存在'
+    if str(row.get('design_status') or '').lower() == 'locked':
+        return False, '用例已锁定，不能启停'
     if not admin and (int(row.get('requirement_id') or 0) > 0 or (row.get('demand_no') or '').strip()):
         return False, '需求用例请在需求工单维护'
     status = 'disabled' if (row.get('status') or 'active') == 'active' else 'active'
@@ -147,9 +149,167 @@ def delete_library_case(case_id, actor='', admin=False):
         return False, '用例不存在'
     if not admin:
         return False, '只有管理员可以删除用例'
+    if str(row.get('design_status') or '').lower() == 'locked':
+        return False, '用例已锁定，不能删除'
     Q.run('UPDATE %s SET deleted_at=?, status="disabled", updated_at=? WHERE id=? AND campaign_id=0'
           % Q.t('qt_cases'), (now(), now(), int(case_id)))
     return True, ''
+
+
+def case_missing_fields(row):
+    """返回用例缺的内容字段：steps / expected。空白字符也算缺失。"""
+    missing = []
+    if not str((row or {}).get('steps') or '').strip():
+        missing.append('steps')
+    if not str((row or {}).get('expected') or '').strip():
+        missing.append('expected')
+    return missing
+
+
+def is_public_case(row):
+    """未挂需求的用例；仅用于兼容旧调用，批量操作不再按类型分组。"""
+    row = row or {}
+    return (int(row.get('campaign_id') or 0) == 0
+            and int(row.get('requirement_id') or 0) == 0
+            and not str(row.get('demand_no') or '').strip())
+
+
+def _clean_case_ids(case_ids, limit):
+    ids = []
+    for raw in case_ids or []:
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if value > 0 and value not in ids:
+            ids.append(value)
+    return ids[:limit], len(ids)
+
+
+def delete_library_cases(case_ids, actor='', admin=False, limit=200):
+    """批量软删除用例。
+
+    所有库用例都可删；已挂需求的用例由管理员/授权维护人确认后删除，
+    锁定用例跳过。返回 deleted / skipped / linked_deleted / locked_skipped / rows。
+    """
+    ids, total_checked = _clean_case_ids(case_ids, limit)
+    if not ids:
+        return {'deleted': 0, 'skipped': 0, 'linked_deleted': 0, 'locked_skipped': 0, 'rows': []}, \
+            '请先勾选要删除的用例'
+    if total_checked > limit:
+        return {'deleted': 0, 'skipped': 0, 'linked_deleted': 0, 'locked_skipped': 0, 'rows': []}, \
+            '单次最多删除 %d 条，请缩小范围' % limit
+    marks = ','.join('?' * len(ids))
+    rows = Q.q('SELECT * FROM %s WHERE campaign_id=0 AND deleted_at IS NULL AND id IN (%s)'
+               % (Q.t('qt_cases'), marks), tuple(ids))
+    linked = [r for r in rows if int(r.get('requirement_id') or 0) > 0
+              or str(r.get('demand_no') or '').strip()]
+    if linked and not admin:
+        return {'deleted': 0, 'skipped': len(ids), 'linked_deleted': 0,
+                'locked_skipped': 0, 'rows': []}, '选中的用例包含已挂需求用例，只有管理员或授权维护人可以删除'
+    deletable = [r for r in rows if str(r.get('design_status') or '').lower() != 'locked']
+    locked_skipped = len(rows) - len(deletable)
+    if not deletable:
+        return {'deleted': 0, 'skipped': len(ids), 'linked_deleted': 0,
+                'locked_skipped': locked_skipped, 'rows': []}, \
+            '选中的用例都已锁定或已删除，没有可删除的用例'
+    stamp = now()
+    con = Q.db()
+    done = []
+    try:
+        if getattr(con, 'in_transaction', False):
+            con.commit()
+        con.execute('BEGIN IMMEDIATE')
+        for row in deletable:
+            cur = con.execute(
+                'UPDATE %s SET deleted_at=?, status="disabled", updated_at=? '
+                'WHERE id=? AND campaign_id=0 AND deleted_at IS NULL '
+                'AND COALESCE(design_status,"")<>"locked"' % Q.t('qt_cases'),
+                (stamp, stamp, int(row['id'])))
+            if cur.rowcount:
+                done.append(row)
+        con.commit()
+    except Exception as exc:
+        try:
+            con.rollback()
+        except Exception:
+            pass
+        return {'deleted': 0, 'skipped': len(ids), 'linked_deleted': 0,
+                'locked_skipped': locked_skipped, 'rows': []}, '批量删除失败，未改动任何数据：%s' % exc
+    done_ids = {int(r['id']) for r in done}
+    linked_deleted = len([r for r in done if int(r.get('requirement_id') or 0) > 0
+                          or str(r.get('demand_no') or '').strip()])
+    return {'deleted': len(done), 'skipped': len(ids) - len(done),
+            'linked_deleted': linked_deleted, 'locked_skipped': locked_skipped,
+            'rows': done}, ''
+
+
+def link_library_cases(case_ids, requirement_id, actor='', limit=200):
+    """把未挂需求的用例批量挂到一个需求上。
+
+    只做 未挂 -> 挂；已挂需求、已锁定、已删除的用例跳过，不静默改绑定。
+    """
+    ids, total_checked = _clean_case_ids(case_ids, limit)
+    if not ids:
+        return {'linked': 0, 'skipped_linked': 0, 'skipped_locked': 0,
+                'skipped_other': 0, 'rows': [], 'requirement': None}, '请先勾选用例'
+    if total_checked > limit:
+        return {'linked': 0, 'skipped_linked': 0, 'skipped_locked': 0,
+                'skipped_other': 0, 'rows': [], 'requirement': None}, \
+            '单次最多关联 %d 条，请缩小范围' % limit
+    req = Q.one('SELECT * FROM %s WHERE id=? AND campaign_id=0 AND deleted_at IS NULL'
+                % Q.t('qt_requirements'), (int(requirement_id or 0),))
+    if not req:
+        return {'linked': 0, 'skipped_linked': 0, 'skipped_locked': 0,
+                'skipped_other': 0, 'rows': [], 'requirement': None}, '目标需求不存在或已删除'
+    demand_no = str(req.get('demand_no') or req.get('code') or '').strip()
+    demand_id = int(req.get('demand_id') or 0)
+    if not demand_no:
+        return {'linked': 0, 'skipped_linked': 0, 'skipped_locked': 0,
+                'skipped_other': 0, 'rows': [], 'requirement': req}, '目标需求没有需求单号，不能关联'
+    marks = ','.join('?' * len(ids))
+    rows = Q.q('SELECT * FROM %s WHERE campaign_id=0 AND deleted_at IS NULL AND id IN (%s)'
+               % (Q.t('qt_cases'), marks), tuple(ids))
+    is_linked = lambda r: int(r.get('requirement_id') or 0) > 0 or str(r.get('demand_no') or '').strip()
+    candidates = [r for r in rows if not is_linked(r)
+                  and str(r.get('design_status') or '').lower() != 'locked']
+    skipped_linked = len([r for r in rows if is_linked(r)])
+    skipped_locked = len([r for r in rows if not is_linked(r)
+                          and str(r.get('design_status') or '').lower() == 'locked'])
+    skipped_other = len(ids) - len(rows)
+    if not candidates:
+        return {'linked': 0, 'skipped_linked': skipped_linked, 'skipped_locked': skipped_locked,
+                'skipped_other': skipped_other, 'rows': [], 'requirement': req}, \
+            '选中的用例都已挂需求、已锁定或已删除，没有可关联的用例'
+    stamp = now()
+    con = Q.db()
+    done = []
+    try:
+        if getattr(con, 'in_transaction', False):
+            con.commit()
+        con.execute('BEGIN IMMEDIATE')
+        for row in candidates:
+            cur = con.execute(
+                'UPDATE %s SET requirement_id=?, demand_no=?, demand_id=?, case_kind="requirement", '
+                'updated_at=? WHERE id=? AND campaign_id=0 AND deleted_at IS NULL '
+                'AND COALESCE(requirement_id,0)=0 AND COALESCE(demand_no,"")="" '
+                'AND COALESCE(design_status,"")<>"locked"' % Q.t('qt_cases'),
+                (int(req['id']), demand_no, demand_id, stamp, int(row['id'])))
+            if cur.rowcount:
+                done.append(row)
+        con.commit()
+    except Exception as exc:
+        try:
+            con.rollback()
+        except Exception:
+            pass
+        return {'linked': 0, 'skipped_linked': skipped_linked, 'skipped_locked': skipped_locked,
+                'skipped_other': skipped_other, 'rows': [], 'requirement': req}, \
+            '批量关联失败，未改动任何数据：%s' % exc
+    return {'linked': len(done), 'skipped_linked': skipped_linked,
+            'skipped_locked': skipped_locked,
+            'skipped_other': max(0, len(ids) - len(done) - skipped_linked - skipped_locked),
+            'rows': done, 'requirement': req}, ''
 
 
 # ---------------- 回归套件 ----------------

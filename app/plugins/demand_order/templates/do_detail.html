@@ -716,6 +716,15 @@
         <b>从公共用例库引用</b>
         <span>只登记引用关系，不复制用例正文，用例库不会因多个需求选用同一条用例而膨胀。引用后可移除；转测时按版本快照复制到测试任务，之后源用例再改也不影响已转测版本。</span>
       </div>
+      {% if test_design_form_editable %}
+      <form method="get" action="{{ url_for('demand_order.detail', order_id=row['id']) }}" style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <input type="hidden" name="tab" value="test_design">
+        <input class="do-input" name="baseline_q" value="{{ baseline_keyword }}" placeholder="先用关键字缩小候选：编号 / 标题 / 模块 / 需求" style="flex:1;min-width:260px">
+        <button class="do-btn" type="submit">搜索用例</button>
+        {% if baseline_keyword %}<a class="do-btn" href="{{ url_for('demand_order.detail', order_id=row['id'], tab='test_design') }}">清除</a>{% endif %}
+        <span class="do-muted" style="font-size:13px">候选 {{ baseline_total }} 条{% if baseline_total > 300 %}，列表只展示前 300 条，请用关键字缩小范围{% endif %}</span>
+      </form>
+      {% endif %}
       {% if test_design_form_editable and baseline_cases %}
       <div style="margin-top:10px;padding:12px;border:1px dashed #cbd5e1;border-radius:8px;background:#f8fafc">
         <form method="post" action="{{ url_for('demand_order.test_case_ref_add', order_id=row['id']) }}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -735,7 +744,7 @@
           </select>
           <button class="do-btn" type="submit">引用到本需求</button>
         </form>
-        <div class="do-muted" style="font-size:13px;margin-top:6px">搜索和选择在同一个框内；先用左侧「用例类型」缩小范围，再输入编号、标题、模块或需求定位。引用不生成副本，默认最多展示 300 条。</div>
+        <div class="do-muted" style="font-size:13px;margin-top:6px">搜索和选择在同一个框内；先用上方关键字缩小候选，再用左侧「用例类型 / 测试环境」过滤。引用不生成副本；候选超过 300 条时只展示前 300 条。</div>
         <script>
         (function () {
           var typeSel = document.getElementById('caseTypeFilter');

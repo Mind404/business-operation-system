@@ -3797,12 +3797,12 @@ def analytics():
 def library_audit():
     if not D.is_admin() and not D.can_edit_library():
         return _deny('只有管理员或被授权的用例库维护人可以查看操作留痕')
-    item_type = (request.args.get('type') or '').strip()
+    action = (request.args.get('type') or '').strip()
     operator = (request.args.get('operator') or '').strip()
-    rows = D.library_audit_logs(limit=300, item_type=item_type, operator=operator)
+    rows = D.library_audit_logs(limit=300, action=action, operator=operator)
     users = D.q('SELECT username, display_name FROM %s ORDER BY username' % D.t('qt_members'))
     return render_template('qt_library_audit.html', **_ctx(page='library', rows=rows,
-                                                          item_type=item_type, operator=operator,
+                                                          item_type=action, operator=operator,
                                                           users=users, verify=None))
 
 

@@ -573,6 +573,8 @@ def ensure():
             ('idx_qt_reqs_campaign', 'qt_requirements', 'campaign_id, deleted_at'),
             ('idx_qt_points_campaign', 'qt_points', 'campaign_id, requirement_id'),
             ('idx_qt_cases_campaign', 'qt_cases', 'campaign_id, requirement_id'),
+            ('idx_qt_cases_product', 'qt_cases', 'campaign_id, product_code, deleted_at'),
+            ('idx_qt_cases_status', 'qt_cases', 'campaign_id, status, deleted_at'),
             ('idx_qt_exec_round', 'qt_executions', 'round_id, case_id'),
             ('idx_qt_defects_round', 'qt_defects', 'round_id, campaign_id'),
             ('idx_dt_items_batch', 'dt_items', 'batch_id'),
@@ -951,11 +953,14 @@ def audit_library(item_type, item_id, action, before=None, after=None, reason=''
         return record_hash
 
 
-def library_audit_logs(limit=200, item_type='', operator=''):
+def library_audit_logs(limit=200, item_type='', operator='', action=''):
     where, args = [], []
     if item_type:
         where.append('item_type=?')
         args.append(item_type)
+    if action:
+        where.append('action=?')
+        args.append(action)
     if operator:
         where.append('operator=?')
         args.append(operator)
@@ -1933,44 +1938,95 @@ def design_method_options():
     return option_values('design_method', DESIGN_METHOD_DEFAULTS)
 
 
+def _library_case_where(product_code='', module='', keyword='', include_disabled=False,
+                        demand_filter='', module_id=0, case_type='', test_env='', completeness=''):
+    """用例库统一筛选条件，列表和统计共用，避免两套口径越跑越偏。"""
+    steps_blank = "COALESCE(TRIM(c.steps, ' ' || char(9) || char(10) || char(13)), '')=''"
+    expected_blank = "COALESCE(TRIM(c.expected, ' ' || char(9) || char(10) || char(13)), '')=''"
+    where = ['c.campaign_id=0', 'c.deleted_at IS NULL']
+    args = []
+    if product_code == '__blank__':
+        where.append('COALESCE(c.product_code,"")=""')
+    elif product_code:
+        where.append('COALESCE(c.product_code,"")=?')
+        args.append(product_code)
+    if module_id:
+        where.append('c.module_id=?')
+        args.append(int(module_id))
+    elif module:
+        where.append('COALESCE(m.name, c.module, "")=?')
+        args.append(module)
+    if case_type:
+        where.append('COALESCE(c.case_type,"")=?')
+        args.append(case_type)
+    if test_env:
+        where.append('COALESCE(c.test_env,"")=?')
+        args.append(test_env)
+    if keyword:
+        where.append('(c.title LIKE ? OR c.code LIKE ? OR COALESCE(c.ref_code,"") LIKE ? '
+                     'OR COALESCE(c.demand_no,"") LIKE ? OR COALESCE(r.title,"") LIKE ? '
+                     'OR COALESCE(m.name,c.module,"") LIKE ?)')
+        args += ['%%%s%%' % keyword] * 6
+    if demand_filter == 'yes':
+        where.append('(c.requirement_id>0 OR COALESCE(c.demand_no,"")<>"")')
+    elif demand_filter == 'no':
+        where.append('c.requirement_id=0 AND COALESCE(c.demand_no,"")=""')
+    if not include_disabled:
+        where.append('COALESCE(c.status,"active")="active"')
+    if completeness == 'missing':
+        where.append('(%s OR %s)' % (steps_blank, expected_blank))
+    elif completeness == 'complete':
+        where.append('(NOT (%s) AND NOT (%s))' % (steps_blank, expected_blank))
+    elif completeness == 'skeleton':
+        where.append('(%s AND %s)' % (steps_blank, expected_blank))
+    return ' AND '.join(where), args
+
+
 def library_cases(product_code='', module='', keyword='', include_disabled=False, demand_filter='',
-                  module_id=0, case_type='', test_env=''):
-    """公共用例总库：campaign_id=0 的全部有效用例，不区分基础/需求。"""
+                  module_id=0, case_type='', test_env='', completeness='', limit=None, offset=0,
+                  order='module'):
+    """用例总库：campaign_id=0 的全部有效用例，不区分基础/需求。
+
+    completeness 在 SQL 层过滤；limit/offset 用于列表分页，导出和批量操作可传 None 取全量。
+    """
+    where, args = _library_case_where(product_code, module, keyword, include_disabled,
+                                      demand_filter, module_id, case_type, test_env, completeness)
     sql = ('SELECT c.*, COALESCE(m.name, c.module, "") AS module_name, '
            'COALESCE(NULLIF(c.demand_no,""), r.demand_no, "") AS demand_no_show, '
            'COALESCE(r.title, "") AS demand_title, '
            'CASE WHEN c.requirement_id>0 OR COALESCE(c.demand_no,"")<>"" THEN 1 ELSE 0 END AS has_demand '
            'FROM %s c LEFT JOIN %s m ON m.id=c.module_id '
            'LEFT JOIN %s r ON r.id=c.requirement_id '
-           'WHERE c.campaign_id=0 AND c.deleted_at IS NULL' % (t('qt_cases'), t('qt_modules'), t('qt_requirements')))
-    args = []
-    if product_code:
-        sql += ' AND (COALESCE(c.product_code,"")=? OR COALESCE(c.product_code,"")="")'
-        args.append(product_code)
-    if module_id:
-        sql += ' AND c.module_id=?'
-        args.append(int(module_id))
-    elif module:
-        sql += ' AND COALESCE(m.name, c.module, "")=?'
-        args.append(module)
-    if case_type:
-        sql += ' AND COALESCE(c.case_type,"")=?'
-        args.append(case_type)
-    if test_env:
-        sql += ' AND COALESCE(c.test_env,"")=?'
-        args.append(test_env)
-    if keyword:
-        sql += (' AND (c.title LIKE ? OR c.code LIKE ? OR COALESCE(c.ref_code,"") LIKE ? '
-                'OR COALESCE(c.demand_no,"") LIKE ? OR COALESCE(r.title,"") LIKE ? '
-                'OR COALESCE(m.name,c.module,"") LIKE ?)')
-        args += ['%%%s%%' % keyword] * 6
-    if demand_filter == 'yes':
-        sql += ' AND (c.requirement_id>0 OR COALESCE(c.demand_no,"")<>"")'
-    elif demand_filter == 'no':
-        sql += ' AND c.requirement_id=0 AND COALESCE(c.demand_no,"")=""'
-    if not include_disabled:
-        sql += ' AND COALESCE(c.status,"active")="active"'
-    return q(sql + ' ORDER BY COALESCE(m.sort,999999), COALESCE(m.name,c.module,""), c.code', tuple(args))
+           'WHERE %s' % (t('qt_cases'), t('qt_modules'), t('qt_requirements'), where))
+    if order == 'recent':
+        sql += ' ORDER BY c.id DESC'
+    else:
+        sql += ' ORDER BY COALESCE(m.sort,999999), COALESCE(m.name,c.module,""), c.code'
+    args = list(args)
+    if limit is not None:
+        sql += ' LIMIT ? OFFSET ?'
+        args += [max(0, int(limit)), max(0, int(offset or 0))]
+    return q(sql, tuple(args))
+
+
+def library_case_stats(product_code='', module='', keyword='', include_disabled=False,
+                       demand_filter='', module_id=0, case_type='', test_env=''):
+    """当前筛选下的总数、待补全数、仅标题数；一次 SQL 完成，供列表分页和底部汇总。"""
+    where, args = _library_case_where(product_code, module, keyword, include_disabled,
+                                      demand_filter, module_id, case_type, test_env)
+    steps_blank = "COALESCE(TRIM(c.steps, ' ' || char(9) || char(10) || char(13)), '')=''"
+    expected_blank = "COALESCE(TRIM(c.expected, ' ' || char(9) || char(10) || char(13)), '')=''"
+    sql = ('SELECT COUNT(*) AS total, '
+           'COALESCE(SUM(CASE WHEN %s OR %s THEN 1 ELSE 0 END),0) AS missing, '
+           'COALESCE(SUM(CASE WHEN %s AND %s THEN 1 ELSE 0 END),0) AS skeleton '
+           'FROM %s c LEFT JOIN %s m ON m.id=c.module_id '
+           'LEFT JOIN %s r ON r.id=c.requirement_id WHERE %s'
+           % (steps_blank, expected_blank, steps_blank, expected_blank,
+              t('qt_cases'), t('qt_modules'), t('qt_requirements'), where))
+    row = one(sql, tuple(args)) or {}
+    return {'total': int(row.get('total') or 0),
+            'missing': int(row.get('missing') or 0),
+            'skeleton': int(row.get('skeleton') or 0)}
 
 
 def module_list(product_code='', include_disabled=False):

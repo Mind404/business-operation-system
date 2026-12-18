@@ -676,12 +676,20 @@
     {% endfor %}
 
     <div class="qt-scope-grid">
+      <form method="get" action="{{ url_for('dept_testing.task_detail', cid=camp.id) }}" class="qt-inline" style="grid-column:1/-1;margin-bottom:8px">
+        <input type="hidden" name="tab" value="scope">
+        <input type="hidden" name="rid" value="{{ round.id if round else 0 }}">
+        <input class="qt-input" name="baseline_q" value="{{ baseline_q }}" placeholder="先搜用例编号 / 标题 / 模块 / 需求" style="flex:1;max-width:420px">
+        <button class="qt-btn qt-btn-plain">搜索候选</button>
+        {% if baseline_q %}<a class="qt-btn qt-btn-plain" href="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='scope', rid=round.id if round else 0) }}">清空</a>{% endif %}
+      </form>
       <form method="post" action="{{ url_for('dept_testing.scope_add_cases', cid=camp.id) }}" class="qt-field">
         <input type="hidden" name="round_id" value="{{ round.id if round else 0 }}">
         <label>从用例库增补（未挂需求）</label>
+        <div class="qt-small qt-muted" style="margin:-2px 0 6px">候选 {{ baseline_total }} 条{% if baseline_total > 300 %}，列表只展示前 300 条，请先搜索缩小范围{% endif %}</div>
         <div class="qt-inline"><select class="qt-input" name="case_ids" multiple size="6" data-searchable>{% for b in baseline %}<option value="{{ b.id }}">{{ b.code }} · {{ b.title }}{% if b.demand_no_show %} · {{ b.demand_no_show }}{% endif %}</option>{% endfor %}</select>
         <button class="qt-btn" {{ 'disabled' if not can_scope }}>增补</button></div>
-        <div class="qt-small qt-muted">{% if not baseline %}公共用例库还没有用例，先到用例库新增。{% else %}列出当前产品全部公共用例，支持输入编号/标题筛选，按住 Ctrl 可多选。{% endif %}</div>
+        <div class="qt-small qt-muted">{% if not baseline %}没有匹配的用例。{% if baseline_q %}换个关键词，或清空搜索。{% else %}公共用例库还没有用例，先到用例库新增。{% endif %}{% else %}支持输入编号/标题筛选，按住 Ctrl 可多选。{% endif %}</div>
       </form>
       <form method="post" action="{{ url_for('dept_testing.scope_add_custom', cid=camp.id) }}" class="qt-field">
         <input type="hidden" name="round_id" value="{{ round.id if round else 0 }}">

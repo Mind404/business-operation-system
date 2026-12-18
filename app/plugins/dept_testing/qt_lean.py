@@ -885,7 +885,14 @@ def task_detail(cid):
         for cs in base_cases:
             case_options.append({'id': cs['id'], 'label': '%s · %s（公共）' % (cs.get('code') or '', cs.get('title') or ''),
                                  'req_id': 0})
-    baseline = D.library_cases(product_code=camp.get('product_code') or '', demand_filter='no') if tab == 'scope' else []
+    baseline_q = (request.args.get('baseline_q') or '').strip()
+    baseline_total = 0
+    baseline = []
+    if tab == 'scope':
+        baseline_total = D.library_case_stats(product_code=camp.get('product_code') or '',
+                                              keyword=baseline_q, demand_filter='no')['total']
+        baseline = D.library_cases(product_code=camp.get('product_code') or '', keyword=baseline_q,
+                                   demand_filter='no', limit=300)
     extra = []
     try:
         extra = json.loads(tr.get('sections_json') or '[]')
@@ -929,7 +936,7 @@ def task_detail(cid):
         default_dev_owner=transfer_wf.get('approvers') or [],
         scope_sources=D.scope_source_map(r['id']) if r else {},
         defect_severity=D.DEFECT_SEVERITY, defect_priority=D.DEFECT_PRIORITY, defect_type=D.DEFECT_TYPE,
-        suites=[], baseline=baseline, changes=changes, extra_text=extra_text, points=points, case_options=case_options,
+        suites=[], baseline=baseline, baseline_q=baseline_q, baseline_total=baseline_total, changes=changes, extra_text=extra_text, points=points, case_options=case_options,
         bundle=bundle, bundle_files=bundle_files, bundle_history=bundle_history, bundle_primary=bundle_primary,
         accept_gate=accept_gate,
         can_dev=can_dev, can_accept=can_accept, can_edit_transfer=can_edit_transfer, can_exec=can_exec,
@@ -2263,28 +2270,52 @@ def task_complete(cid):
 
 
 # ---------------- 用例库 ----------------
-def _asset_filters():
-    keyword = (request.args.get('q') or '').strip()
-    product = (request.args.get('product') or '').strip()
+def _asset_filters(source=None):
+    source = request.args if source is None else source
+    keyword = (source.get('q') or '').strip()
+    product = (source.get('product') or '').strip()
     module_id = 0
     try:
-        module_id = _as_int(request.args.get('module_id') or 0)
+        module_id = _as_int(source.get('module_id') or 0)
     except (TypeError, ValueError):
         module_id = 0
-    demand = (request.args.get('demand') or '').strip()
+    demand = (source.get('demand') or '').strip()
     if demand not in ('yes', 'no'):
         demand = ''
-    case_type = (request.args.get('case_type') or '').strip()
-    test_env = (request.args.get('test_env') or '').strip()
-    return keyword, product, module_id, demand, case_type, test_env
+    case_type = (source.get('case_type') or '').strip()
+    test_env = (source.get('test_env') or '').strip()
+    completeness = (source.get('completeness') or '').strip()
+    if completeness not in ('missing', 'complete', 'skeleton'):
+        completeness = ''
+    return keyword, product, module_id, demand, case_type, test_env, completeness
 
 
-def _asset_rows(keyword='', product='', module_id=0, demand='', case_type='', test_env=''):
+def _asset_rows(keyword='', product='', module_id=0, demand='', case_type='', test_env='',
+                completeness='', limit=None, offset=0):
     rows = D.library_cases(product_code=product, module_id=module_id, keyword=keyword,
                            include_disabled=True, demand_filter=demand,
-                           case_type=case_type, test_env=test_env)
+                           case_type=case_type, test_env=test_env, completeness=completeness,
+                           limit=limit, offset=offset, order='recent')
     # 用例库首屏按最近新增/修改优先，避免新建用例因为模块排序落到最后一页、看起来“不见了”。
     rows.sort(key=lambda x: int(x.get('id') or 0), reverse=True)
+    label = {'steps': '操作步骤', 'expected': '预期结果'}
+    for row in rows:
+        missing = test_assets.case_missing_fields(row)
+        row['missing_fields'] = missing
+        row['missing_label'] = ('缺步骤/预期' if len(missing) == 2 else
+                                ('缺步骤' if missing == ['steps'] else
+                                 ('缺预期' if missing == ['expected'] else '')))
+        row['missing_title'] = ('缺' + '、'.join(label[x] for x in missing)) if missing else ''
+    return rows
+
+
+def _filter_asset_rows(rows, completeness=''):
+    if completeness == 'missing':
+        return [x for x in rows if x.get('missing_fields')]
+    if completeness == 'complete':
+        return [x for x in rows if not x.get('missing_fields')]
+    if completeness == 'skeleton':
+        return [x for x in rows if len(x.get('missing_fields') or []) == 2]
     return rows
 
 
@@ -2300,19 +2331,54 @@ def _asset_back(default=None):
     return default or url_for('dept_testing.assets')
 
 
+def _batch_case_ids():
+    """批量操作用例范围：勾选行，或“全选当前筛选结果”的前 200 条。"""
+    if (request.form.get('select_all') or '') == '1':
+        keyword, product, module_id, demand, case_type, test_env, completeness = _asset_filters(request.form)
+        stats = D.library_case_stats(product_code=product, module_id=module_id, keyword=keyword,
+                                     include_disabled=True, demand_filter=demand,
+                                     case_type=case_type, test_env=test_env)
+        if completeness == 'missing':
+            requested = stats['missing']
+        elif completeness == 'complete':
+            requested = max(0, stats['total'] - stats['missing'])
+        elif completeness == 'skeleton':
+            requested = stats['skeleton']
+        else:
+            requested = stats['total']
+        rows = _asset_rows(keyword, product, module_id, demand, case_type, test_env,
+                           completeness=completeness, limit=200)
+        return [int(r['id']) for r in rows], True, requested
+    ids = request.form.getlist('ids')
+    return ids, False, len(ids)
+
+
 @blueprint.route('/assets')
 def assets():
-    keyword, product, module_id, demand, case_type, test_env = _asset_filters()
-    rows = _asset_rows(keyword, product, module_id, demand, case_type, test_env)
+    keyword, product, module_id, demand, case_type, test_env, completeness = _asset_filters()
+    stats = D.library_case_stats(product_code=product, module_id=module_id, keyword=keyword,
+                                 include_disabled=True, demand_filter=demand,
+                                 case_type=case_type, test_env=test_env)
+    missing_count = stats['missing']
+    skeleton_count = stats['skeleton']
+    if completeness == 'missing':
+        total = stats['missing']
+    elif completeness == 'complete':
+        total = max(0, stats['total'] - stats['missing'])
+    elif completeness == 'skeleton':
+        total = stats['skeleton']
+    else:
+        total = stats['total']
     try:
         page_no = max(1, _as_int(request.args.get('page') or 1, 1))
     except (TypeError, ValueError):
         page_no = 1
     per_page = 25
-    total = len(rows)
     pages = max(1, (total + per_page - 1) // per_page)
     page_no = min(page_no, pages)
-    page_rows = rows[(page_no - 1) * per_page:page_no * per_page]
+    page_rows = _asset_rows(keyword, product, module_id, demand, case_type, test_env,
+                            completeness=completeness, limit=per_page,
+                            offset=(page_no - 1) * per_page)
     edit_id = _as_int(request.args.get('edit') or 0)
     edit = D.case_by_id(edit_id) if edit_id else None
     # 管理员可代维挂需求用例；普通用户仍按原口径去需求工单维护。
@@ -2330,12 +2396,17 @@ def assets():
         vcon.close()
     except Exception:
         pass
-    modules = D.module_list(product_code=product, include_disabled=True)
+    modules = D.module_list(product_code='' if product == '__blank__' else product, include_disabled=True)
+    requirements = D.q(
+        'SELECT id, code, title, demand_no, demand_id FROM %s '
+        'WHERE campaign_id=0 AND deleted_at IS NULL AND (COALESCE(demand_no,"")<>"" OR COALESCE(code,"")<>"") '
+        'ORDER BY id DESC LIMIT 300' % D.t('qt_requirements'))
     return render_template('qt_lean_assets.html', **_ctx(
         page='assets', cases=page_rows, total=total, page_no=page_no, pages=pages,
         per_page=per_page, keyword=keyword, product=product, module_id=module_id, demand=demand,
-        case_type=case_type, test_env=test_env,
-        edit=edit, products=products, modules=modules,
+        case_type=case_type, test_env=test_env, completeness=completeness,
+        missing_count=missing_count, skeleton_count=skeleton_count,
+        edit=edit, products=products, modules=modules, requirements=requirements,
         case_types=D.case_type_options(), test_envs=D.test_env_options(),
         design_methods=D.design_method_options(), library_editable=D.can_edit_library()))
 
@@ -2366,8 +2437,9 @@ def asset_template():
 
 @blueprint.route('/assets/export.xlsx')
 def asset_export():
-    keyword, product, module_id, demand, case_type, test_env = _asset_filters()
-    rows = _asset_rows(keyword, product, module_id, demand, case_type, test_env)
+    keyword, product, module_id, demand, case_type, test_env, completeness = _asset_filters()
+    rows = _asset_rows(keyword, product, module_id, demand, case_type, test_env,
+                       completeness=completeness)
     data = []
     for c in rows:
         data.append([
@@ -2604,3 +2676,86 @@ def asset_baseline_delete(case_id):
     return redirect(_asset_back())
 
 
+@blueprint.route('/assets/cases/batch-delete', methods=['POST'])
+def asset_cases_batch_delete():
+    """批量删除用例：勾选行或当前筛选前 200 条；软删除，可在回收站恢复。"""
+    manager = D.can_edit_library()
+    if not manager:
+        flash('只有被授权的用例库维护人可以删除用例', 'error')
+        return redirect(_asset_back())
+    ids, all_mode, requested = _batch_case_ids()
+    result, msg = test_assets.delete_library_cases(ids, D.my_name(), admin=manager, limit=200)
+    if msg:
+        flash(msg, 'error')
+        return redirect(_asset_back())
+    if result['deleted']:
+        D.audit_library('case_batch', 0, 'batch_delete', before=result['rows'], after=None,
+                        reason='用例库批量删除 %d 条用例（其中已挂需求 %d 条）'
+                               % (result['deleted'], result['linked_deleted']))
+        from plugin_system import log_operation
+        log_operation('dept_testing', 'library_case_batch_delete',
+                      '用例库批量删除 %d 条用例（已挂需求 %d 条），跳过 %d 条'
+                      % (result['deleted'], result['linked_deleted'], result['skipped']),
+                      operator=D.my_name())
+    parts = []
+    if result['deleted']:
+        parts.append('已删除 %d 条%s' % (result['deleted'],
+                                          '（其中已挂需求 %d 条）' % result['linked_deleted']
+                                          if result['linked_deleted'] else ''))
+    if result['skipped']:
+        other = max(0, result['skipped'] - result['locked_skipped'])
+        skip_bits = []
+        if result['locked_skipped']:
+            skip_bits.append('锁定 %d 条' % result['locked_skipped'])
+        if other:
+            skip_bits.append('已删除/不存在 %d 条' % other)
+        parts.append('跳过 %d 条（%s）' % (result['skipped'], '、'.join(skip_bits) or '不可删除'))
+    if all_mode:
+        parts.append('当前筛选共 %d 条，单次最多处理 200 条' % requested)
+    parts.append('可在回收站恢复，历史执行记录保留')
+    flash('；'.join(parts), 'warning' if result['skipped'] else 'success')
+    return redirect(_asset_back())
+
+
+@blueprint.route('/assets/cases/batch-link', methods=['POST'])
+def asset_cases_batch_link():
+    """批量关联需求：只做未挂 -> 挂；已挂/锁定跳过，不换绑。"""
+    if not D.can_edit_library():
+        flash('只有被授权的用例库维护人可以关联需求', 'error')
+        return redirect(_asset_back())
+    rid = _as_int(request.form.get('requirement_id') or 0)
+    if not rid:
+        flash('请选择要关联的需求', 'error')
+        return redirect(_asset_back())
+    ids, all_mode, requested = _batch_case_ids()
+    result, msg = test_assets.link_library_cases(ids, rid, D.my_name(), limit=200)
+    if msg:
+        flash(msg, 'error')
+        return redirect(_asset_back())
+    req = result.get('requirement') or {}
+    demand_no = str(req.get('demand_no') or req.get('code') or ('需求 #%s' % rid)).strip()
+    if result['linked']:
+        D.audit_library('case_batch', 0, 'batch_link', before=result['rows'],
+                        after={'requirement_id': rid, 'demand_no': demand_no,
+                               'linked': result['linked']},
+                        reason='用例库批量关联需求 %s，关联 %d 条' % (demand_no, result['linked']))
+        from plugin_system import log_operation
+        log_operation('dept_testing', 'library_case_batch_link',
+                      '用例库批量关联需求 %s，关联 %d 条，跳过 %d 条'
+                      % (demand_no, result['linked'], result['skipped_linked'] + result['skipped_locked'] + result['skipped_other']),
+                      operator=D.my_name())
+    skipped = result['skipped_linked'] + result['skipped_locked'] + result['skipped_other']
+    bits = []
+    if result['skipped_linked']:
+        bits.append('已挂需求 %d 条' % result['skipped_linked'])
+    if result['skipped_locked']:
+        bits.append('锁定 %d 条' % result['skipped_locked'])
+    if result['skipped_other']:
+        bits.append('已删除/不存在 %d 条' % result['skipped_other'])
+    msg = '已关联 %d 条到需求 %s' % (result['linked'], demand_no)
+    if skipped:
+        msg += '；跳过 %d 条（%s）' % (skipped, '、'.join(bits))
+    if all_mode:
+        msg += '；当前筛选共 %d 条，单次最多处理 200 条' % requested
+    flash(msg, 'warning' if skipped else 'success')
+    return redirect(_asset_back())
