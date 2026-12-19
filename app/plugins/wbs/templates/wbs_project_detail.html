@@ -48,7 +48,7 @@
     </p>
     {% if can_edit_project is defined and can_edit_project and current_role not in ('admin','platform_admin') %}
     <p style="color:#52637a;font-size:12.5px;margin:6px 0 0;">
-        你是项目负责人：可修改本项目所有已审批任务的负责人、协作人、计划时间和交付标准；待审批/已驳回任务只读。结构字段和执行变更都会记入本项目“操作记录”。
+        你是项目负责人：可修改本项目所有已审批任务的负责人、协作人、计划时间、工作内容和交付标准；待审批/已驳回任务只读。结构字段和执行变更都会记入本项目“操作记录”。
     </p>
     {% endif %}
 </div>
@@ -303,9 +303,9 @@
                 {% endif %}
             </td>
             <td style="padding:7px 6px;border:1px solid #d0d7e5;">
-                {% if t.can_exec %}
+                {% if t.can_content %}
                 <span class="cell" data-field="work_content" data-tid="{{ t.id }}">{{ t.work_content or '' }}</span>
-                {% else %}{{ t.work_content or '' }}{% endif %}
+                {% else %}<span title="工作内容仅项目负责人 / 管理员可修改">{{ t.work_content or '' }}</span>{% endif %}
             </td>
             <td style="padding:7px 6px;border:1px solid #d0d7e5;">
                 {% if t.can_struct %}
@@ -328,9 +328,9 @@
                 {% else %}{{ t.plan_end or '' }}{% endif %}
             </td>
             <td style="padding:7px 6px;border:1px solid #d0d7e5;">
-                {% if t.can_exec %}
+                {% if t.can_content %}
                 <span class="cell" data-field="deliverable" data-tid="{{ t.id }}">{{ t.deliverable or '' }}</span>
-                {% else %}{{ t.deliverable or '' }}{% endif %}
+                {% else %}<span title="交付物标准仅项目负责人 / 管理员可修改">{{ t.deliverable or '' }}</span>{% endif %}
             </td>
             <td style="padding:7px 4px;border:1px solid #d0d7e5;text-align:center;" title="{% if t.has_kids %}父任务状态由子任务自动汇总，手动修改会在下次打开时被算回{% elif current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后才能修改状态{% endif %}">
                 {% if t.can_exec %}
@@ -387,7 +387,7 @@
             </td>
             <td style="padding:7px 6px;border:1px solid #d0d7e5;" title="{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后可编辑备注{% endif %}">
                 {% if t.can_exec %}
-                <span class="cell" data-field="remark" data-tid="{{ t.id }}" data-remark="1">{{ t.remark or '' }}</span>
+                <span class="cell" data-field="remark" data-tid="{{ t.id }}">{{ t.remark or '' }}</span>
                 {% else %}<span style="font-size:13px;color:#52637a;">{{ t.remark or '' }}</span>{% endif %}
             </td>
             {% if can_delete_tasks %}
@@ -930,58 +930,203 @@ function resubmitProject() {
     });
 }
 
-// 备注长文本编辑：居中弹窗 + 多行 textarea（长备注可完整查看，不再挤在窄单元格里）
-function openRemarkEditor(el, tid, old) {
+// WBS 长文本编辑：统一走居中弹窗，避免窄单元格里只看到一小条内容。
+// v17.9.31.0：备注、阶段/任务、工作内容、交付物标准共用同一套多行编辑器；
+// 遮罩误点不关闭，Esc/取消在有改动时二次确认，刷新/崩溃可从本地草稿恢复。
+const WBS_TEXT_FIELDS = {
+    name: {
+        title: '编辑阶段/任务',
+        height: 120,
+        placeholder: '一句话说清这条任务要做什么',
+        tip: '名称会显示在 WBS 列表、待办和导出表中'
+    },
+    work_content: {
+        title: '编辑工作内容',
+        height: 280,
+        placeholder: '具体做什么、做到哪一步，可分多行写',
+        tip: '可写目标、范围、关键动作；支持多行'
+    },
+    deliverable: {
+        title: '编辑交付物标准',
+        height: 180,
+        placeholder: '交付什么、格式要求、达到什么验收标准',
+        tip: '写清交付物名称、格式和验收标准'
+    },
+    remark: {
+        title: '编辑备注',
+        height: 260,
+        placeholder: '补充说明，支持多行',
+        tip: '补充说明，支持多行'
+    }
+};
+
+function openTextEditor(el, tid, field, old) {
+    if (document.querySelector('[data-wbs-text-editor]')) return;
+    const cfg = WBS_TEXT_FIELDS[field] || WBS_TEXT_FIELDS.remark;
+    const draftKey = `wbsTextDraft:${tid}:${field}`;
     const mask = document.createElement('div');
-    mask.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:99999;display:flex;align-items:center;justify-content:center;';
+    mask.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px;box-sizing:border-box;';
     const box = document.createElement('div');
-    box.style.cssText = 'background:#fff;border-radius:12px;padding:20px 22px;width:600px;max-width:92vw;box-shadow:0 20px 60px rgba(0,0,0,.3);box-sizing:border-box;';
+    box.style.cssText = 'background:#fff;border-radius:12px;padding:20px 22px 16px;width:720px;max-width:94vw;max-height:88vh;box-shadow:0 20px 60px rgba(0,0,0,.3);box-sizing:border-box;display:flex;flex-direction:column;';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.setAttribute('aria-labelledby', 'wbsEditorTitle');
+
+    const head = document.createElement('div');
+    head.style.cssText = 'display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:10px;';
+    const headText = document.createElement('div');
     const h = document.createElement('div');
-    h.style.cssText = 'font-size:15px;font-weight:600;color:#111827;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;';
-    h.innerHTML = '<span>编辑备注</span><span style="font-size:13px;color:#52637a;font-weight:400;">支持多行文本，Ctrl+Enter 或点保存提交</span>';
+    h.id = 'wbsEditorTitle';
+    h.textContent = cfg.title;
+    h.style.cssText = 'font-size:16px;font-weight:600;color:#111827;line-height:1.4;';
+    const sub = document.createElement('div');
+    sub.textContent = cfg.tip + ' · Ctrl+Enter 保存';
+    sub.style.cssText = 'font-size:13px;color:#52637a;margin-top:3px;';
+    headText.appendChild(h); headText.appendChild(sub);
+
+    const xBtn = document.createElement('button');
+    xBtn.type = 'button';
+    xBtn.textContent = '×';
+    xBtn.title = '关闭';
+    xBtn.setAttribute('aria-label', '关闭');
+    xBtn.style.cssText = 'border:none;background:transparent;color:#64748b;font-size:24px;line-height:1;cursor:pointer;padding:0 2px;margin-top:-4px;';
+    head.appendChild(headText); head.appendChild(xBtn);
+
+    const row = el.closest('tr');
+    const code = row ? (row.dataset.code || '') : '';
+    if (code) {
+        const ctx = document.createElement('div');
+        ctx.textContent = `任务 ${code}`;
+        ctx.style.cssText = 'display:inline-block;align-self:flex-start;background:#eef2ff;color:#3730a3;border-radius:5px;padding:2px 8px;font-size:12.5px;margin-bottom:8px;';
+        box.appendChild(head);
+        box.appendChild(ctx);
+    } else {
+        box.appendChild(head);
+    }
+
     const ta = document.createElement('textarea');
-    ta.style.cssText = 'width:100%;height:260px;box-sizing:border-box;border:1px solid #d1d5db;border-radius:8px;padding:10px 12px;font-size:13.5px;line-height:1.7;resize:vertical;outline:none;font-family:inherit;';
+    ta.style.cssText = `width:100%;height:${cfg.height}px;min-height:110px;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:8px;padding:10px 12px;font-size:15px;line-height:1.7;resize:vertical;outline:none;font-family:inherit;color:#111827;background:#fff;`;
+    ta.placeholder = cfg.placeholder;
     ta.value = old;
+    ta.addEventListener('focus', () => { ta.style.borderColor = '#2563eb'; ta.style.boxShadow = '0 0 0 3px #dbeafe'; });
+    ta.addEventListener('blur', () => { ta.style.borderColor = '#cbd5e1'; ta.style.boxShadow = 'none'; });
+
+    const status = document.createElement('div');
+    status.style.cssText = 'min-height:20px;font-size:12.5px;color:#64748b;margin-top:7px;line-height:1.45;';
+    status.textContent = '点击空白处不会关闭，避免误触丢失内容';
+
     const btns = document.createElement('div');
-    btns.style.cssText = 'margin-top:14px;text-align:right;';
+    btns.style.cssText = 'margin-top:10px;display:flex;justify-content:flex-end;align-items:center;gap:10px;';
     const cancel = document.createElement('button');
+    cancel.type = 'button';
     cancel.textContent = '取消';
-    cancel.style.cssText = 'padding:8px 20px;border:1px solid #d1d5db;background:#fff;border-radius:8px;font-size:13.5px;cursor:pointer;margin-right:10px;color:#374151;';
+    cancel.style.cssText = 'padding:8px 20px;border:1px solid #cbd5e1;background:#fff;border-radius:8px;font-size:14px;cursor:pointer;color:#374151;';
     const save = document.createElement('button');
+    save.type = 'button';
     save.textContent = '保存';
-    save.style.cssText = 'padding:8px 24px;border:none;background:#2563eb;color:#fff;border-radius:8px;font-size:13.5px;cursor:pointer;';
+    save.style.cssText = 'padding:8px 24px;border:none;background:#2563eb;color:#fff;border-radius:8px;font-size:14px;cursor:pointer;';
     btns.appendChild(cancel); btns.appendChild(save);
-    box.appendChild(h); box.appendChild(ta); box.appendChild(btns);
-    mask.appendChild(box); document.body.appendChild(mask);
+    box.appendChild(ta); box.appendChild(status); box.appendChild(btns);
+    mask.appendChild(box);
+    mask.setAttribute('data-wbs-text-editor', '1');
+    document.body.appendChild(mask);
     if (window.uiLockScroll) uiLockScroll(true);
     ta.focus();
-    let closed = false, saving = false;
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+
+    // 恢复同一任务+字段的未保存草稿；只有“打开弹窗时的原值”仍一致才恢复，避免旧草稿覆盖新内容
+    try {
+        const raw = localStorage.getItem(draftKey);
+        if (raw) {
+            const obj = JSON.parse(raw);
+            const fresh = obj && typeof obj.v === 'string' && obj.base === old
+                && (Date.now() - Number(obj.ts || 0) < 7 * 24 * 3600 * 1000);
+            if (fresh && obj.v !== old) {
+                ta.value = obj.v;
+                status.textContent = '已恢复上次未保存的草稿；保存后才会写入系统';
+                status.style.color = '#b45309';
+            } else {
+                localStorage.removeItem(draftKey);
+            }
+        }
+    } catch (e) {}
+
+    let closed = false, saving = false, saved = false;
+    const isDirty = () => ta.value !== old;
+    const beforeUnload = e => {
+        if (closed || !isDirty()) return;
+        e.preventDefault();
+        e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', beforeUnload);
+
+    const clearDraft = () => { try { localStorage.removeItem(draftKey); } catch (e) {} };
     const close = () => {
         if (closed) return;
         closed = true;
         mask.remove();
         document.removeEventListener('keydown', escClose, true);
+        window.removeEventListener('beforeunload', beforeUnload);
         if (window.uiLockScroll) uiLockScroll(false);
+        if (saved) clearDraft();
     };
-    function escClose(e){ if (e.key === 'Escape') { e.preventDefault(); close(); } }
+    const requestClose = () => {
+        if (saving || closed) return;
+        if (isDirty() && !confirm('当前修改尚未保存，确定关闭并放弃吗？')) return;
+        clearDraft();
+        close();
+    };
+    function escClose(e) {
+        if (e.key !== 'Escape') return;
+        e.preventDefault(); e.stopPropagation();
+        requestClose();
+    }
     document.addEventListener('keydown', escClose, true);
-    cancel.onclick = close;
-    mask.addEventListener('click', e => { if (e.target === mask) close(); });
+    cancel.onclick = requestClose;
+    xBtn.onclick = requestClose;
+    // 遮罩点击刻意不关闭：长文本编辑最容易在拖动选择文字时误触
+    mask.addEventListener('click', e => {
+        if (e.target === mask) {
+            status.textContent = '点击空白处不会关闭；请用“保存”或“取消”退出';
+            status.style.color = '#b45309';
+        }
+    });
+
     const submit = () => {
         if (saving || closed) return;
+        if (!isDirty()) { clearDraft(); close(); return; }
         saving = true;
         save.disabled = true;
         save.style.opacity = '0.65';
+        status.textContent = '正在保存…';
+        status.style.color = '#52637a';
         const v = ta.value;
         fetch(`/wbs/task/${tid}/inline`, {
-            method:'POST', headers:{'Content-Type':'application/json'},
-            body: JSON.stringify({field:'remark', value:v})
-        }).then(r=>r.json()).then(res => {
-            if (res.ok) { el.textContent = v; close(); }
-            else { alert(res.msg||'保存失败'); saving = false; save.disabled = false; save.style.opacity = '1'; }
-        }).catch(()=>{ alert('网络异常，保存失败'); saving = false; save.disabled = false; save.style.opacity = '1'; });
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({field, value: v})
+        }).then(r => r.json()).then(res => {
+            if (res.ok) {
+                saved = true;
+                el.textContent = (res.disp !== undefined && res.disp !== null) ? res.disp : v;
+                close();
+            } else {
+                status.textContent = res.msg || '保存失败，内容已保留，请重试';
+                status.style.color = '#b91c1c';
+                saving = false; save.disabled = false; save.style.opacity = '1';
+            }
+        }).catch(() => {
+            status.textContent = '网络异常，保存失败；内容已保留，请重试';
+            status.style.color = '#b91c1c';
+            saving = false; save.disabled = false; save.style.opacity = '1';
+        });
     };
     save.onclick = submit;
+    ta.addEventListener('input', () => {
+        status.textContent = '未保存 · 点击空白处不会关闭';
+        status.style.color = '#b45309';
+        try { localStorage.setItem(draftKey, JSON.stringify({v: ta.value, base: old, ts: Date.now()})); } catch (e) {}
+    });
     ta.addEventListener('keydown', e => {
         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); }
     });
@@ -1217,8 +1362,8 @@ document.querySelectorAll('.cell').forEach(el => {
         if (el.dataset.editing) return;
         const tid = el.dataset.tid, field = el.dataset.field;
         const old = el.textContent;
-        // 备注字段：走弹窗多行编辑
-        if (el.dataset.remark) { openRemarkEditor(el, tid, old); return; }
+        // 长文本字段：阶段/任务、工作内容、交付物标准、备注统一走多行弹窗
+        if (WBS_TEXT_FIELDS[field]) { openTextEditor(el, tid, field, old); return; }
         const input = document.createElement('input');
         input.value = old;
         input.style.cssText = 'width:100%;padding:4px;border:1px solid #2563eb;border-radius:4px;font-size:13.5px;box-sizing:border-box;';

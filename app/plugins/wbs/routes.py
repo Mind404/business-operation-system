@@ -160,10 +160,10 @@ def _wbs_task_perms(db, task, project_approved=None, project_owner=None):
     """任务级权限（v17.9.2.0）。
 
     优先级：管理员 > 项目负责人 > 任务负责人 > 任务协作人 > 项目参与人（只读）。
-    - 项目负责人：可改项目内任务的结构与执行字段，但不能审批。
-    - 任务负责人：只改本人任务的执行字段，不改结构、计划日期和他人任务。
+    - 项目负责人：可改项目内任务的结构、内容与执行字段，但不能审批。
+    - 任务负责人：只改本人任务的状态、进度和备注，不改工作内容、交付物、结构、计划日期和他人任务。
     - 任务协作人：可看、可登记进展、可上传附件；不改状态/进度、不删附件。
-    - 任务负责人即使不在项目参与人名单里，也自动获得该任务执行权。
+    - 任务负责人即使不在项目参与人名单里，也自动获得该任务的状态/进度/备注权。
     """
     admin = _wbs_is_admin()
     if project_owner is None:
@@ -177,6 +177,8 @@ def _wbs_task_perms(db, task, project_approved=None, project_owner=None):
     return {
         'struct': admin or (project_owner and approved_ok),
         'exec': admin or ((project_owner or task_owner) and approved_ok),
+        # 工作内容/交付物标准是任务定义，不是执行反馈：只给项目负责人和管理员
+        'content': admin or (project_owner and approved_ok),
         'note': admin or ((project_owner or task_owner or collaborator) and approved_ok),
         'attach': admin or ((project_owner or task_owner or collaborator) and approved_ok),
         'del_attach': admin or ((project_owner or task_owner) and approved_ok),
@@ -1190,6 +1192,7 @@ def wbs_project_detail(pid):
         perms = _wbs_task_perms(db, x, project_approved=project_approved, project_owner=project_owner)
         x['can_struct'] = perms['struct']
         x['can_exec'] = perms['exec']
+        x['can_content'] = perms['content']
         x['can_note'] = perms['note']
         x['can_attach'] = perms['attach']
         x['can_del_attach'] = perms['del_attach']
@@ -2523,10 +2526,10 @@ def _sync_project_status(db, pid):
 
 @blueprint.route('/wbs/task/<int:tid>/inline', methods=['POST'])
 def wbs_task_inline(tid):
-    """单元格行内保存（v17.9.2.0 项目/任务两级权限）。
+    """单元格行内保存（v17.9.2.0 项目/任务两级权限；v17.9.31.0 内容字段上收）。
     - 管理员：全部字段
-    - 项目负责人：本项目任务的结构与执行字段
-    - 任务负责人：本人任务的状态、进度、工作内容、交付物、备注
+    - 项目负责人：本项目任务的结构、内容与执行字段
+    - 任务负责人：本人任务的状态、进度、备注
     - 任务协作人：不改行内字段，只登记进展、上传附件
     - 其他：只读"""
     import json
@@ -2554,10 +2557,10 @@ def wbs_task_inline(tid):
         if project_owner:
             allowed = editable_admin
         else:
-            allowed = {'status', 'progress', 'remark', 'work_content', 'deliverable'}
+            allowed = {'status', 'progress', 'remark'}
             if field not in allowed:
                 return jsonify({'ok': False,
-                                'msg': '任务负责人只能修改本人任务的状态、进度、工作内容、交付物和备注；编号、名称、负责人、协作人和计划日期请联系项目负责人'}), 403
+                                'msg': '任务负责人只能修改本人任务的状态、进度和备注；工作内容、交付物标准、编号、名称、负责人、协作人和计划日期请联系项目负责人'}), 403
     else:
         return jsonify({'ok': False, 'msg': '只有项目负责人、任务负责人或管理员可修改'}), 403
     if field not in allowed:
