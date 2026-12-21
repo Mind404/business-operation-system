@@ -1714,7 +1714,8 @@ def version_detail(no):
                            can_manage=_can_manage_version(v), today=_today(), chain=chain,
                            composition=composition,
                            wbs_projects=wbs_projects, can_expand_wbs=can_expand_wbs, wbs_default_new=not wbs_projects,
-                           wbs_project_id=request.args.get('wbs_project_id', type=int) or 0)
+                           wbs_project_id=request.args.get('wbs_project_id', type=int) or 0,
+                           can_withdraw_demand=_can_withdraw_demand(v))
 
 
 @blueprint.route('/version_plan/versions/<no>/demand/add', methods=['POST'])
@@ -1763,6 +1764,71 @@ def version_add_demand(no):
     return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
 
 
+def _can_withdraw_demand(v):
+    """本版需求能不能在这一页直接移出：规划中随时可以；开发中只要还没转测也可以撤回。"""
+    if not v:
+        return False
+    status = (v.get('status') or '')
+    if status == '规划中':
+        return True
+    if status != '开发中':
+        return False
+    camps, rounds = _version_test_facts(v.get('version_no') or '', v.get('product_code') or '')
+    return not camps and not rounds
+
+
+def _version_test_facts(no, product):
+    """该版本是否已经进入测试：返回 (测试任务数, 迭代数)。
+
+    插件不可用时返回 (0, 0)，按“还没转测”处理，避免因为别的插件停用把版本彻底锁死。
+    """
+    try:
+        con = get_plugin_db('dept_testing')
+        camps = con.execute(
+            'SELECT COUNT(*) FROM qt_campaigns WHERE COALESCE(target_version,"")=? '
+            'AND COALESCE(product_code,"")=?', (no or '', product or '')).fetchone()[0]
+        rounds = con.execute(
+            'SELECT COUNT(*) FROM qt_rounds r JOIN qt_campaigns c ON c.id=r.campaign_id '
+            'WHERE COALESCE(r.version_no,"")=? AND COALESCE(c.product_code,"")=?',
+            (no or '', product or '')).fetchone()[0]
+        con.close()
+        return int(camps or 0), int(rounds or 0)
+    except Exception:
+        return 0, 0
+
+
+def _mark_wbs_tasks_withdrawn(no, product, demand_no):
+    """需求从版本撤回后，把已展开的 WBS 任务标注出来，不留看不见的孤儿。
+
+    只写备注，不改任务状态和负责人：任务是否继续由项目负责人决定，系统不代替业务判断。
+    """
+    demand_no = (demand_no or '').strip()
+    if not demand_no:
+        return 0
+    try:
+        con = get_plugin_db('wbs')
+        rows = con.execute(
+            'SELECT id, remark FROM wbs_tasks WHERE COALESCE(demand_no,"")=? '
+            'AND COALESCE(version_no,"")=? AND COALESCE(version_product,"")=?',
+            (demand_no, no or '', product or '')).fetchall()
+        stamp = _today()
+        marked = 0
+        for tid, remark in rows:
+            remark = (remark or '').strip()
+            if '已移出版本' in remark:
+                continue
+            tag = ('【已移出版本 %s】需求 %s 已从版本 %s 撤回，本任务保留，请项目负责人确认是否继续'
+                   % (stamp, demand_no, no or ''))
+            con.execute('UPDATE wbs_tasks SET remark=? WHERE id=?',
+                        ((tag + ('；' + remark if remark else ''))[:500], tid))
+            marked += 1
+        con.commit()
+        con.close()
+        return marked
+    except Exception:
+        return 0
+
+
 @blueprint.route('/version_plan/versions/<no>/demand/remove', methods=['POST'])
 def version_remove_demand(no):
     _ensure()
@@ -1773,9 +1839,19 @@ def version_remove_demand(no):
     if not _can_manage_version(v):
         flash('你不是产品「%s」的负责人，不能调整这个版本的需求' % (v['product_code'] or '未指定'), 'error')
         return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+    # 需求构成锁定：规划中随便调；开发中只要还没转测（没有测试任务/迭代）也允许撤回，
+    # 避免版本刚展开 WBS 就被永久锁死、只剩改库一条路。
+    withdraw_mode = ''
     if v['status'] != '规划中':
-        flash('版本已%s，需求构成锁定，不能移出（需调整请先回退到规划中）' % v['status'], 'error')
-        return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
+        camps, rounds = _version_test_facts(no, v['product_code'] or '')
+        if v['status'] == '开发中' and not camps and not rounds:
+            withdraw_mode = '开发中未转测'
+        else:
+            flash('版本已%s，需求构成锁定，不能移出%s' % (
+                v['status'],
+                '（该版本已有测试任务/迭代，要在测试范围里处理）' if (camps or rounds) else
+                '（需调整请先回退到规划中）'), 'error')
+            return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
     oid = request.form.get('order_id', type=int)
     cur = _orders("WHERE id=?", (oid,)) if oid else []
     o = cur[0] if cur else None
@@ -1796,8 +1872,16 @@ def version_remove_demand(no):
     if oid and not _set_order_version(oid, '', ''):
         flash('移出失败：写需求工单库失败', 'error')
     else:
-        _log('version', no, '需求移出版本', '工单 #%s · 产品 %s' % (oid, v['product_code'] or '未填'))
-        flash('已移出本版本', 'success')
+        marked = _mark_wbs_tasks_withdrawn(no, v['product_code'] or '', (o.get('no') or '').strip())
+        _log('version', no, '需求移出版本',
+             '工单 #%s · 产品 %s%s' % (oid, v['product_code'] or '未填',
+                                    ('· %s · WBS 标注 %d 个任务' % (withdraw_mode, marked)) if withdraw_mode else ''))
+        if withdraw_mode:
+            flash('已移出本版本（版本尚未转测，按撤回处理）%s'
+                  % (('；WBS 里 %d 个相关任务已标注「已移出版本」，任务保留待项目负责人确认' % marked)
+                     if marked else '；该需求还没有展开 WBS 任务，无需清理'), 'success')
+        else:
+            flash('已移出本版本', 'success')
     return redirect(url_for('version_plan.version_detail', no=no, product=v['product_code']))
 
 

@@ -61,6 +61,9 @@
       <div class="qt-field"><label>期望结果</label><textarea class="qt-input" name="expected_result" rows="3">{{ defect.expected_result or '' }}</textarea></div>
       <div class="qt-field"><label>实际结果</label><textarea class="qt-input" name="actual_result" rows="3">{{ defect.actual_result or '' }}</textarea></div>
       <div class="qt-field full"><label>解决方案 / 备注</label><textarea class="qt-input" name="resolution" rows="3">{{ defect.resolution or '' }}</textarea></div>
+      {% if (defect.status or '') in ('已关闭', '已解决') %}
+      <div class="qt-field full"><label>重开原因（状态改成非「已关闭」时必填）</label><textarea class="qt-input" name="reopen_reason" rows="2" placeholder="至少 4 个字"></textarea></div>
+      {% endif %}
       <div class="qt-field full"><button class="qt-btn qt-btn-primary">保存缺陷</button> <a class="qt-btn" href="{{ return_url }}">取消</a></div>
     </form>
   </div>

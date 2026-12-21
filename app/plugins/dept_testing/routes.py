@@ -77,6 +77,7 @@ def _ctx(**kw):
         'qt_admin': D.is_admin(),
         'qt_platform_admin': D.is_platform_admin(),
         'qt_can_edit': D.role() in ('admin', 'user'),
+        'qt_can_register_defect': D.can_register_defect(),
         'can_create_task_any': _can_create_any_task(),
         'today': D.today(),
         'req_priorities': REQ_PRIORITIES,

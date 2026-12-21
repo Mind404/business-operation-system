@@ -821,6 +821,16 @@ def can_edit_library():
     return library_editor()
 
 
+def can_register_defect():
+    """登记缺陷权：所有内部账号都能提缺陷，不再跟“用例库编辑权”绑一起。
+
+    研发联调、产品验收、现场支持的同事发现问题都应该能自己登记，不再只能
+    转给测试代录；改状态、删缺陷、改用例库仍然按各自的权限走。
+    访客（只读账号）不能登记。
+    """
+    return role() in ('admin', 'user')
+
+
 def can_edit(campaign=None, round_row=None):
     """任务编辑权；传入 round_row 时把「迭代创建人」也算进来。"""
     r = role()

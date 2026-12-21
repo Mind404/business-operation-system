@@ -29,6 +29,23 @@ def close_db(exception):
         db.close()
 
 
+@blueprint.before_request
+def _guard_missing_project():
+    """v17.9.35.1：项目不存在时别让写接口 500。
+
+    触发场景：项目被删后又点了旧链接、书签、iframe 里残留的表单、两个人同时操作。
+    以前只有详情页做了兜底，POST 写入会直接撞外键 constraint failed 抛 500；
+    这里统一在入口拦一次，给一句人话并回列表。
+    """
+    pid = (request.view_args or {}).get('pid')
+    if not pid or request.endpoint == 'wbs.wbs_project_detail':
+        return None
+    if get_db().execute('SELECT 1 FROM wbs_projects WHERE id=?', (pid,)).fetchone():
+        return None
+    flash('这个项目不存在或已被删除，已返回项目列表', 'error')
+    return redirect(url_for('wbs.wbs_projects'))
+
+
 # ============ 权限辅助（v12.5.9：项目成员制） ============
 def _wbs_is_admin():
     """管理员 / 平台管理员"""

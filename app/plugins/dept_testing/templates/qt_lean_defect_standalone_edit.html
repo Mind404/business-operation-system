@@ -119,6 +119,10 @@
       <div class="qt-field">
         <label>解决方案 / 备注</label>
         <textarea class="qt-textarea" name="resolution" rows="3">{{ defect.resolution or '' }}</textarea>
+        {% if (defect.status or '') in ('已关闭', '已解决') %}
+        <label class="qt-small qt-muted" style="display:block;margin-top:8px">重开原因（把状态改成非「已关闭」时必填，至少 4 个字）</label>
+        <textarea class="qt-textarea" name="reopen_reason" rows="2" placeholder="为什么推翻关闭结论"></textarea>
+        {% endif %}
       </div>
     </div>
 

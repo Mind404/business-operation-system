@@ -1766,6 +1766,13 @@ def defect_detail(bid):
     else:
         can_edit = _can_edit_defect(row)
     row['display_no'] = row.get('bug_no') or D.defect_no(row)
+    # 最近一次重开原因（存在用例库留痕链里，不改缺陷表结构）
+    try:
+        last = D.one("SELECT reason FROM %s WHERE item_type='defect' AND item_id=? "
+                     "AND action='reopen' ORDER BY id DESC LIMIT 1" % D.t('qt_library_audit'), (bid,))
+        row['last_reopen_reason'] = (last or {}).get('reason') or ''
+    except Exception:
+        row['last_reopen_reason'] = ''
     return jsonify({'ok': True, 'html': render_template('_qt_defect_detail.html', d=row, zurl=zurl,
                                                          can_edit=can_edit, defect_status=DEFECT_STATUS)})
 
@@ -1803,8 +1810,8 @@ def defect_new():
     转测过程中发现的缺陷仍从任务详情登记；这里用于线上、现场、巡检、
     客诉等非转测场景，后续同样进入缺陷池跟踪。
     """
-    if not D.can_edit_library():
-        flash('当前账号没有登记缺陷的权限', 'error')
+    if not D.can_register_defect():
+        flash('访客账号只能查看，不能登记缺陷', 'error')
         return redirect(url_for('dept_testing.defects'))
     ref = (request.values.get('ref') or '').strip()
     ref_order = _demand_order(ref)
@@ -1825,7 +1832,10 @@ def defect_new():
             form['environment'] = '客户现场'
     if request.method == 'POST':
         f = request.form
-        form.update({k: (f.get(k) or '').strip() for k in form.keys()})
+        # 只覆盖真正提交上来的字段：表单没带的项保留默认值，避免处理人被清空成空串。
+        form.update({k: (f.get(k) or '').strip() for k in form.keys() if k in f})
+        if not (form.get('assignee') or '').strip():
+            form['assignee'] = D.my_name()
         desc = form['description']
         if not desc:
             flash('缺陷描述必填', 'error')
@@ -1942,6 +1952,13 @@ def defect_standalone_edit(bid):
         status = (f.get('status') or d.get('status') or '待定位').strip()
         if status not in DEFECT_STATUS:
             status = d.get('status') or '待定位'
+        reopen_reason = ''
+        if (d.get('status') or '') in ('已关闭', '已解决') and status != '已关闭':
+            reopen_reason = (f.get('reopen_reason') or '').strip()
+            if len(reopen_reason) < 4:
+                flash('重开已关闭的缺陷必须写明重开原因（至少 4 个字），本次未保存', 'error')
+                return redirect(url_for('dept_testing.defect_standalone_edit', bid=bid,
+                                        return_to=f.get('return_to') or ''))
         severity = (f.get('severity') or '').strip()
         if severity not in D.DEFECT_SEVERITY:
             severity = d.get('severity') or '一般'
@@ -1976,6 +1993,12 @@ def defect_standalone_edit(bid):
         sets = ', '.join('%s=?' % k for k in fields)
         D.run('UPDATE %s SET %s, updated_at=? WHERE id=?' % (D.t('qt_defects'), sets),
               tuple(fields[k] for k in fields) + (_now(), bid))
+        if reopen_reason:
+            try:
+                D.audit_library('defect', bid, 'reopen', before={'status': d.get('status') or ''},
+                                after={'status': status}, reason=reopen_reason)
+            except Exception:
+                pass
         flash('独立缺陷已保存', 'success')
         return redirect(return_url)
     return render_template('qt_lean_defect_standalone_edit.html', **_ctx(
@@ -2024,8 +2047,20 @@ def defect_status(bid):
         flash('请先指派处理人，再流转到「%s」' % status, 'error')
         return redirect(back)
     if status in ('待验证', '已关闭') and not (row.get('resolution') or '').strip():
-        flash('请先在缺陷详情填写解决方案，再「%s」' % status, 'error')
-        return redirect(back)
+        # 缺资料时不把人丢回列表：直接带到能填解决方案的那一页，填完自动回到原处。
+        flash('「%s」之前要先填解决方案，已带你到填写页' % status, 'error')
+        cid_edit = int(row.get('campaign_id') or 0)
+        if cid_edit:
+            return redirect(url_for('dept_testing.task_defect_edit', cid=cid_edit, bid=bid,
+                                    return_to=back))
+        return redirect(url_for('dept_testing.defect_standalone_edit', bid=bid, return_to=back))
+    # 重开已关闭的缺陷必须写原因，事后能说明为什么推翻关闭结论。
+    reopen_reason = ''
+    if old_status in ('已关闭', '已解决') and status != '已关闭':
+        reopen_reason = (request.form.get('reopen_reason') or '').strip()
+        if len(reopen_reason) < 4:
+            flash('重开已关闭的缺陷必须写明重开原因（至少 4 个字），本次未修改状态', 'error')
+            return redirect(back)
     extra = ''
     vals = [status]
     if status == '已关闭':
@@ -2044,6 +2079,13 @@ def defect_status(bid):
               % D.t('qt_executions'), (status, _now(), int(row['exec_id'])))
     if row.get('round_id'):
         D.sync_round(int(row['round_id']))
+    if reopen_reason:
+        try:
+            D.audit_library('defect', bid, 'reopen',
+                            before={'status': old_status}, after={'status': status},
+                            reason=reopen_reason)
+        except Exception:
+            pass
     if terminal_override:
         from plugin_system import log_operation
         log_operation('dept_testing', 'admin_defect_override',
@@ -2160,6 +2202,13 @@ def task_defect_edit(cid, bid):
         status = (f.get('status') or d.get('status') or '待修复').strip()
         if status not in DEFECT_STATUS:
             status = d.get('status') or '待修复'
+        reopen_reason = ''
+        if (d.get('status') or '') in ('已关闭', '已解决') and status != '已关闭':
+            reopen_reason = (f.get('reopen_reason') or '').strip()
+            if len(reopen_reason) < 4:
+                flash('重开已关闭的缺陷必须写明重开原因（至少 4 个字），本次未保存', 'error')
+                return redirect(url_for('dept_testing.task_defect_edit', cid=cid, bid=bid,
+                                        return_to=f.get('return_to') or ''))
         if not manager:
             # 处理人只负责修复和送验；关闭必须由测试负责人/管理员复验。
             if status == '已关闭':
@@ -2220,6 +2269,12 @@ def task_defect_edit(cid, bid):
             _sync_exec_bug_nos(int(d['exec_id']))
         if d.get('round_id'):
             D.sync_round(int(d['round_id']))
+        if reopen_reason:
+            try:
+                D.audit_library('defect', bid, 'reopen', before={'status': d.get('status') or ''},
+                                after={'status': status}, reason=reopen_reason)
+            except Exception:
+                pass
         flash('缺陷已保存', 'success')
         return redirect(return_url)
     reqs = D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NULL ORDER BY code, id'

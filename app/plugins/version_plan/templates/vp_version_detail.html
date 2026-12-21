@@ -543,7 +543,7 @@ document.addEventListener('DOMContentLoaded',function(){
   {% if demands %}
   <div class="vp-table-wrap" style="max-height:none">
     <table class="vp-table vp-version-demands">
-      <thead><tr><th style="width:120px">工单</th><th>需求标题 + 摘要</th><th style="width:150px">产品 / 来源</th><th style="width:190px">实现方案 / 测试用例</th><th style="width:58px">优先级</th><th style="width:130px">状态 / 资料</th><th style="width:90px">负责人</th><th style="width:116px">期望 / 承诺</th>{% if v['status'] == '规划中' and can_manage %}<th style="width:62px"></th>{% endif %}</tr></thead>
+      <thead><tr><th style="width:120px">工单</th><th>需求标题 + 摘要</th><th style="width:150px">产品 / 来源</th><th style="width:190px">实现方案 / 测试用例</th><th style="width:58px">优先级</th><th style="width:130px">状态 / 资料</th><th style="width:90px">负责人</th><th style="width:116px">期望 / 承诺</th>{% if can_withdraw_demand and can_manage %}<th style="width:62px"></th>{% endif %}</tr></thead>
       <tbody>
       {% for d in demands %}
         <tr id="demand-{{ d['id'] }}">
@@ -559,11 +559,11 @@ document.addEventListener('DOMContentLoaded',function(){
           <td><span class="vp-tag {{ 't-done' if d['status'] in ORDER_DONE else '' }}">{{ d['status'] }}</span>{% if d.get('hard_missing') %}<div class="vp-missing" style="margin-top:3px">缺 {{ d['hard_missing']|join('、') }}（会挡排期）</div>{% elif d['missing'] %}<div class="vp-muted" style="margin-top:3px">建议补 {{ d['missing']|join('、') }}</div>{% else %}<div class="vp-ok" style="margin-top:3px">✓ 资料齐</div>{% endif %}</td>
           <td>{{ (d['owner'] or d['scheme_owner'])|disp or '-' }}</td>
           <td><div class="vp-date">{{ d['expected_date'] or '-' }}</div><div class="vp-muted">承诺 {{ d['complete_date'] or '-' }}</div></td>
-          {% if v['status'] == '规划中' and can_manage %}
+          {% if can_withdraw_demand and can_manage %}
           <td>
-            <form method="post" action="{{ url_for('version_plan.version_remove_demand', no=v['version_no'], product=v['product_code']) }}" style="margin:0">
+            <form method="post" action="{{ url_for('version_plan.version_remove_demand', no=v['version_no'], product=v['product_code']) }}" style="margin:0" {% if v['status'] != '规划中' %}onsubmit="return confirm('版本尚未转测，确认把这条需求撤回？已展开的 WBS 任务会标注「已移出版本」并保留。')"{% endif %}>
               <input type="hidden" name="order_id" value="{{ d['id'] }}">
-              <button class="vp-btn vp-btn-sm" type="submit">移出</button>
+              <button class="vp-btn vp-btn-sm" type="submit"{% if v['status'] != '规划中' %} title="版本尚未转测，可撤回需求"{% endif %}>移出</button>
             </form>
           </td>
           {% endif %}
