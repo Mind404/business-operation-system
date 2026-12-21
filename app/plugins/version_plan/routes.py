@@ -9,6 +9,7 @@ v16.0.7.0 删除（这些已由评审流程或流程本身取代）：
     需求过滤/评分（进规划池判定）、需求评估、车次日历、装车工作台/载重变更、
     7 项检查、四方签核、客户回告。旧数据表保留，页面提供「历史归档」只读查看。
 """
+from plugins import listkit
 import csv
 import io
 import json
@@ -951,6 +952,7 @@ def index():
 
 # ---------------------------------------------------------------- 需求池
 PRIORITY_ORDER = {'紧急': 0, '高': 1, '中': 2, '低': 3}
+BOARD_COL_CAP = 50
 
 
 def _pool_data(product='', keyword=''):
@@ -965,7 +967,17 @@ def _pool_data(product='', keyword=''):
     vstatus = _version_status_map()
     active, history, excluded = [], [], []
     kw = (keyword or '').strip().lower()
-    for o in _orders():
+    # v17.9.37.0：产品与关键词下推到 SQL，不再把整个需求库读进内存再逐行 in 判断。
+    where, params = [], []
+    if product:
+        where.append("COALESCE(product_code,'')=?")
+        params.append(product)
+    _kw_sql, _kw_args = listkit.like_any(keyword, ['no', 'title', 'customer_name', 'source_ref', 'source'])
+    if _kw_sql:
+        where.append(_kw_sql)
+        params.extend(_kw_args)
+    _where_sql = ('WHERE ' + ' AND '.join(where)) if where else ''
+    for o in _orders(_where_sql, tuple(params)):
         op = (o.get('product_code') or '').strip()
         if not _is_admin() and op not in allowed:
             continue
@@ -1046,6 +1058,7 @@ def pool():
             data = _pool_data(product=product, keyword=keyword)
 
     active, history, excluded = data['active'], data['history'], data['excluded']
+    board_rows = {}
     counts = data['counts']
     history_counts = data['history_counts']
     # v17.8.3.2：默认落在“规划池”时，如果当前没有规划池需求，自动落到第一个有数的桶，
@@ -1058,6 +1071,9 @@ def pool():
     if view == 'board':
         rows = active
         page, pages, total = 1, 1, len(active)
+        # 每列最多渲染 50 张卡，超出用「还有 N 条 → 看列表」兜住，避免上千条时看板整页拖死。
+        board_rows = {s: [r for r in active if r['plan_state'] == s][:BOARD_COL_CAP]
+                      for s in PLAN_STATES}
     elif state == PLAN_EXCLUDED:
         rows = excluded
         total = len(rows)
@@ -1078,7 +1094,8 @@ def pool():
                            rows=rows, history_rows=history, excluded_rows=excluded,
                            counts=counts, history_counts=history_counts,
                            excluded_count=data['excluded_count'],
-                           total=total, page=page, pages=pages,
+                           total=total, page=page, pages=pages, board_rows=board_rows,
+                           board_col_cap=BOARD_COL_CAP,
                            products=_products(),
                            PLAN_STATES=PLAN_STATES, PLAN_STATE_TAG=PLAN_STATE_TAG,
                            PLAN_BUCKET_HINTS=PLAN_BUCKET_HINTS,
@@ -1263,16 +1280,30 @@ def versions():
     if request.args.get('refresh') == '1':
         for r in db.execute('SELECT version_no, product_code FROM %s' % _t(L_VERSIONS)).fetchall():
             reconcile_version_status(r['version_no'], r['product_code'] or '')
-    sql = 'SELECT * FROM %s WHERE 1=1' % _t(L_VERSIONS)
-    params = []
+    keyword = (request.args.get('q') or '').strip()
+    conds, params = [], []
     if status:
-        sql += ' AND status=?'
+        conds.append('status=?')
         params.append(status)
     if product:
-        sql += ' AND product_code=?'
+        conds.append('product_code=?')
         params.append(product)
-    sql += ' ORDER BY COALESCE(release_date,"9999"), version_no'
-    rows = [dict(r) for r in db.execute(sql, params).fetchall()]
+    if keyword:
+        _qc, _qa = listkit.like_any(keyword, ['version_no', 'product_code', 'modules',
+                                             'target_customers', 'regression_scope',
+                                             'known_issues', 'upgrade_path'])
+        conds.append(_qc)
+        params.extend(_qa)
+    where_sql = (' WHERE ' + ' AND '.join(conds)) if conds else ''
+    # v17.9.37.0：版本列表加搜索 + 分页；总数单独 COUNT(*)，不再一次性渲染全部版本
+    total = db.execute('SELECT COUNT(*) FROM %s%s' % (_t(L_VERSIONS), where_sql),
+                       tuple(params)).fetchone()[0]
+    sql = 'SELECT * FROM %s%s' % (_t(L_VERSIONS), where_sql)
+    page, per = listkit.parse_page(request.args, size=30, max_size=100)
+    pages = max(1, (int(total) + per - 1) // per)
+    page = min(page, pages)
+    sql += ' ORDER BY COALESCE(release_date,"9999"), version_no LIMIT ? OFFSET ?'
+    rows = [dict(r) for r in db.execute(sql, tuple(params) + (per, (page - 1) * per)).fetchall()]
     # 一次聚合所有版本的需求数，替代每个版本各开一次需求库连接。
     demand_counts = {}
     con = _orders_db()
@@ -1296,6 +1327,8 @@ def versions():
     counts = {s: db.execute('SELECT COUNT(*) c FROM %s WHERE status=?' % _t(L_VERSIONS), (s,)).fetchone()['c']
               for s in VERSION_STATUS}
     return render_template('vp_versions.html', active='versions', rows=rows, status=status, product=product,
+                           q=keyword, total=int(total), page=page, pages=pages, size=per,
+                           qs=listkit.pager_qs(request.query_string),
                            statuses=VERSION_STATUS, counts=counts, products=_products(),
                            owned_products=_owned_products(), can_create=bool(_owned_products()),
                            STATUS_TAG=STATUS_TAG, VERSION_TYPE=VERSION_TYPE, is_platform_admin=_is_platform_admin())
@@ -3307,14 +3340,14 @@ def global_search(q, username):
     from urllib.parse import quote
     db = get_plugin_db(PID) or get_db()
     _ensure()
-    like = '%' + q + '%'
     out = []
+    _vc, _va = listkit.like_any(q, ['version_no', 'product_code', 'modules', 'target_customers'])
+    _pc, _pa = listkit.like_any(q, ['code', 'name', 'owner'])
     try:
         try:
             for v in db.execute(
                     'SELECT version_no,product_code,status,modules,target_customers FROM %s '
-                    'WHERE version_no LIKE ? OR product_code LIKE ? OR modules LIKE ? OR target_customers LIKE ? '
-                    'ORDER BY id DESC LIMIT 8' % _t(L_VERSIONS), (like, like, like, like)):
+                    'WHERE %s ORDER BY id DESC LIMIT 8' % (_t(L_VERSIONS), _vc), tuple(_va)):
                 out.append({
                     'type': '版本',
                     'title': '%s · %s' % (v['product_code'] or '未指定产品', v['version_no'] or ''),
@@ -3327,8 +3360,8 @@ def global_search(q, username):
             pass
         try:
             for p in db.execute(
-                    'SELECT code,name,owner,status FROM %s WHERE code LIKE ? OR name LIKE ? OR owner LIKE ? '
-                    'ORDER BY code LIMIT 5' % _t(L_PRODUCTS), (like, like, like)):
+                    'SELECT code,name,owner,status FROM %s WHERE %s '
+                    'ORDER BY code LIMIT 5' % (_t(L_PRODUCTS), _pc), tuple(_pa)):
                 out.append({
                     'type': '产品',
                     'title': '%s · %s' % (p['code'] or '', p['name'] or ''),

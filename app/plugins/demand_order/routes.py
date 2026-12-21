@@ -19,6 +19,7 @@ import uuid
 from datetime import date, datetime, timedelta
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit, urlunparse
 
+from plugins import listkit
 from flask import (Response, abort, flash, g, has_request_context, jsonify, redirect,
                    render_template, request, send_file, send_from_directory, session, url_for)
 from markupsafe import escape as html_escape
@@ -2281,8 +2282,9 @@ def index():
 
     base_where, base_args = [], []
     if q:
-        base_where.append('(title LIKE ? OR no LIKE ? OR customer_name LIKE ? OR description LIKE ?)')
-        base_args.extend(['%%%s%%' % q] * 4)
+        _q_sql, _q_args = listkit.like_any(q, ['title', 'no', 'customer_name', 'description'])
+        base_where.append(_q_sql)
+        base_args.extend(_q_args)
     if product:
         base_where.append('product_code=?')
         base_args.append(product)
@@ -2369,50 +2371,71 @@ def index():
                  ' expected_date ASC, id DESC' % STATUS_CLOSED)
 
     if view == 'plan':
-        # 规划视角需要按规划桶统计全部候选，保留原全量映射；它比业务阶段列表更重，
-        # 但使用频率低，且不阻塞默认列表。
-        sql = 'SELECT * FROM %s' % _t(L_ORDERS)
+        # v17.9.37.0：规划视角不再 SELECT * 把全部列读进内存。
+        # 跨库（需求库 vs 版本库）无法 JOIN，规划桶只能留在 Python 里算，所以做法是：
+        #   1) 只取算桶/算节点需要的少量列，命中数照样按全量算；
+        #   2) 切片后只对当前这一页回表取完整字段。
+        light_sql = (
+            'SELECT id, no, status, close_source, review_result, proposer, confirmer, owner, '
+            'dev_owner, scheme_owner, test_plan_owner, reviewed_by, accept_by, product_code, version_product, '
+            'version_no, customer_name, source_ref, source, description, acceptance, priority, created_at, '
+            'expected_date, title, level, demand_type, '
+            'scheme_participants, test_plan_participants FROM %s' % _t(L_ORDERS))
         if where:
-            sql += ' WHERE ' + ' AND '.join(where)
-        scope_rows = db.execute(sql + order_sql, tuple(args)).fetchall()
-        maps = _workflow_maps()
+            light_sql += ' WHERE ' + ' AND '.join(where)
+        scope_rows = [dict(r) for r in db.execute(light_sql + order_sql, tuple(args)).fetchall()]
+        dev_nos = sorted({(r.get('no') or '').strip() for r in scope_rows
+                          if (r.get('status') or '').strip() == '交付中' and (r.get('no') or '').strip()})
+        dev_ids = sorted({int(r['id']) for r in scope_rows
+                          if (r.get('status') or '').strip() == '交付中' and r.get('id')})
+        maps = _workflow_maps(demand_nos=dev_nos if dev_ids else [], order_ids=dev_ids if dev_ids else [])
+        vstatus = _version_status_lookup()
+
         scoped = []
         wf_counts = {v['key']: 0 for v in WORKFLOW_VIEWS}
-        for raw in scope_rows:
-            r = dict(raw)
-            node = _workflow_node(r, maps)
-            r['node_key'] = node['key']
-            r['node_label'] = node['label']
-            r['node_owner'] = node['owner']
-            r['node_role'] = node['role']
-            r['node_action'] = node['action']
-            scoped.append(r)
-            if node['key'] in wf_counts:
-                wf_counts[node['key']] += 1
-        wf_counts['all'] = len(scoped)
-        if wf and wf != 'all':
-            scoped = [r for r in scoped if r['node_key'] == wf]
-
-        vstatus = _version_status_lookup()
         plan_counts = {s: 0 for s in PLAN_BUCKETS}
         plan_history_rows, plan_excluded_rows = [], []
-        for r in scoped:
-            r.update(_plan_meta(r, vstatus))
-            if r['plan_excluded']:
+        for r in scope_rows:
+            node = _workflow_node(r, maps)
+            r['_node'] = node
+            r['_node_key'] = node['key']
+            wf_counts[node['key']] = wf_counts.get(node['key'], 0) + 1
+            meta = _plan_meta(r, vstatus)
+            r.update(meta)
+            if meta['plan_excluded']:
                 plan_excluded_rows.append(r)
-            elif r['plan_history']:
+            elif meta['plan_history']:
                 plan_history_rows.append(r)
-            elif r['plan_bucket'] in plan_counts:
-                plan_counts[r['plan_bucket']] += 1
-
+            elif meta['plan_bucket'] in plan_counts:
+                plan_counts[meta['plan_bucket']] += 1
+            scoped.append(r)
+        wf_counts['all'] = len(scoped)
+        if wf and wf != 'all':
+            scoped = [r for r in scoped if r['_node_key'] == wf]
         if plan_filter == PLAN_EXCLUDED:
-            scoped = plan_excluded_rows
+            scoped = [r for r in scoped if r['plan_excluded']]
         else:
             scoped = [r for r in scoped if not r['plan_history'] and not r['plan_excluded']]
             if plan_filter:
                 scoped = [r for r in scoped if r['plan_bucket'] == plan_filter]
         filtered_total = len(scoped)
-        rows = scoped[(page - 1) * size: page * size]
+        page_items = scoped[(page - 1) * size: page * size]
+        # 只对当前页回表拿完整字段（含长文本），保证模板/导出用到的列一个不少。
+        page_ids = [int(r['id']) for r in page_items if r.get('id')]
+        full_by_id = {}
+        if page_ids:
+            fmarks = ','.join('?' * len(page_ids))
+            full_by_id = {int(x['id']): dict(x) for x in db.execute(
+                'SELECT * FROM %s WHERE id IN (%s)' % (_t(L_ORDERS), fmarks), tuple(page_ids)).fetchall()}
+        rows = []
+        for item in page_items:
+            row = full_by_id.get(int(item['id'])) or dict(item)
+            node = item['_node']
+            row.update({'node_key': node['key'], 'node_label': node['label'],
+                        'node_owner': node['owner'], 'node_role': node['role'],
+                        'node_action': node['action']})
+            row.update({k: v for k, v in item.items() if k.startswith('plan_')})
+            rows.append(row)
     else:
         # 业务阶段列表：只拉“计算节点/计数”需要的列，先算状态视图数量；
         # 当前页再回表取完整字段。这样 8k 数据也不用把全部列和全部 plan_meta 读进内存。
@@ -5743,12 +5766,11 @@ def global_search(q, username):
         return []
     db = get_plugin_db(PID) or get_db()
     _ensure_tables()
-    like = '%' + q + '%'
+    _gs_sql, _gs_args = listkit.like_any(q, ['no', 'title', 'customer_name', 'description'])
     try:
         rows = db.execute(
-            'SELECT * FROM %s WHERE no LIKE ? OR title LIKE ? OR customer_name LIKE ? '
-            'OR description LIKE ? ORDER BY id DESC LIMIT 40' % _t(L_ORDERS),
-            (like, like, like, like)).fetchall()
+            'SELECT * FROM %s WHERE %s ORDER BY id DESC LIMIT 40' % (_t(L_ORDERS), _gs_sql),
+            tuple(_gs_args)).fetchall()
     finally:
         try:
             db.close()

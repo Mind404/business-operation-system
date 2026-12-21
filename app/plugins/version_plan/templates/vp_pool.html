@@ -243,7 +243,8 @@
       <b>{{ s }}</b>
       <span class="cnt">{{ counts[s] }}</span>
     </div>
-    {% for d in rows if d.plan_state == s %}
+    {% set col_items = (board_rows or {}).get(s, []) %}
+    {% for d in col_items %}
     <article data-return-hit="{{ d['id'] }}" class="vp-kan{% if hl and (d['id']|string) == hl %} vp-return-hit{% endif %}">
       <div class="vp-kan-top">
         <a class="vp-code" href="{{ url_for('demand_order.detail', order_id=d['id'], return_to=request.full_path) }}" data-vp-return="1">{{ d['no'] or ('#' ~ d['id']) }}</a>
@@ -275,6 +276,10 @@
     {% else %}
     <div class="vp-col-empty">暂无需求</div>
     {% endfor %}
+    {% if counts[s] > col_items|length %}
+    <a class="vp-col-more" style="display:block;margin-top:6px;font-size:12.5px;color:#2563eb;text-decoration:none"
+       href="{{ url_for('version_plan.pool', state=s, product=product, q=q, view='list') }}">还有 {{ counts[s] - col_items|length }} 条，看列表 ›</a>
+    {% endif %}
     {% if s == '已排期' and history_rows %}
     <details class="vp-history-fold vp-history-in-col">
       <summary>已发布 / 归档 · {{ history_counts['已排期'] }} 条</summary>

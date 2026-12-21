@@ -93,7 +93,8 @@ document.addEventListener('click', function (e) {
         {% if due7 > 0 %}<span style="background:#2563eb;color:#fff;border-radius:9px;padding:1px 7px;font-size:12.5px;">{{ due7 }} 七天内</span>{% endif %}
     </a>
     {% endif %}
-    <form method="get" action="{{ url_for('wbs.wbs_projects') }}" class="wbs-month-filter">
+    <form method="get" action="{{ url_for('wbs.wbs_projects') }}" class="wbs-month-filter" style="display:flex;align-items:center;gap:6px">
+        <input name="q" value="{{ kw or '' }}" placeholder="搜项目 / 产品 / 版本 / 负责人" style="height:30px;padding:0 9px;font-size:13px;border:1px solid #d7dee8;border-radius:6px;min-width:210px;">
         <label for="wbs-month" title="按项目计划结束日期所属月份归集">计划完成月</label>
         <select id="wbs-month" name="month" onchange="this.form.submit()" title="按项目计划结束日期所属月份筛选">
             <option value="">全部月份（{{ all_count }}）</option>
@@ -103,12 +104,14 @@ document.addEventListener('click', function (e) {
         </select>
         {% if current_group %}<input type="hidden" name="group" value="{{ current_group }}">{% endif %}
         {% if request.args.get('approval') %}<input type="hidden" name="approval" value="{{ request.args.get('approval') }}">{% endif %}
+        <button type="submit" class="wbs-btn wbs-btn-sm">搜索</button>
     </form>
     <a class="wbs-btn wbs-btn-sm" href="{{ url_for('wbs.wbs_projects', month=this_month, group=current_group or '') }}">本月</a>
     {% if current_month_filter %}
     <a class="wbs-btn wbs-btn-sm" href="{{ url_for('wbs.wbs_projects', group=current_group or '') }}">清除月份</a>
     {% endif %}
-    <span style="margin-left:auto;color:#52637a;font-size:13px;">显示 {{ rows|length }} 个项目{% if current_month_filter or current_group %}（全部 {{ all_count }}）{% endif %}</span>
+    {% if kw %}<a class="wbs-btn wbs-btn-sm" href="{{ url_for('wbs.wbs_projects', month=current_month_filter or '', group=current_group or '') }}">清除搜索</a>{% endif %}
+    <span style="margin-left:auto;color:#52637a;font-size:13px;">命中 {{ matched_count }} 个项目{% if matched_count != all_count %}（全部 {{ all_count }}）{% endif %}</span>
 </div>
 {% if request.args.get('approval') == 'pending' %}
 <div style="margin:-4px 0 12px;padding:9px 12px;border:1px solid #f5d08a;border-radius:8px;background:#fffbeb;color:#8a5a00;font-size:13px;line-height:1.7;">

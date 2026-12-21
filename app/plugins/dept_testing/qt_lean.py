@@ -12,6 +12,7 @@ import shutil
 from datetime import datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from plugins import listkit
 from flask import abort, flash, jsonify, redirect, render_template, request, send_file, session, url_for
 
 from plugins.dept_testing import qt_db as D
@@ -350,6 +351,9 @@ def _task_progress(cid):
 # 口径：筛选与命中总数都在库上算（WHERE / COUNT(*)），分段只决定先渲染哪一段；
 # 搜索、下拉候选、批量动作都作用于整个迭代，不受当前这段限制。
 EXEC_FILTERS = ('q', 'result', 'req', 'priority', 'case_type', 'test_env')
+SCOPE_REQ_PAGE = 10          # 测试范围页每页多少个需求分组
+SCOPE_CASES_PER_REQ = 60     # 单个需求分组内最多渲染多少条用例
+SCOPE_BASE_CAP = 100         # 公共用例区最多渲染多少条
 EXEC_PAGE_SIZE = 200
 
 _EXEC_SELECT = ('SELECT cs.*, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS _req_code, '
@@ -725,23 +729,75 @@ def home():
 
 
 # ---------------- 测试任务 ----------------
-def _tasks_payload():
-    camps = D.q('SELECT * FROM %s ORDER BY CASE status WHEN "active" THEN 0 ELSE 1 END, id DESC'
-                % D.t('qt_campaigns'))
+TASKS_PAGE_SIZE = 20
+
+
+def _tasks_payload(filters=None):
+    """测试任务列表：搜索 + 分页 + 批量取轮次/转测单（v17.9.37.0）。
+
+    上一版把全部任务一次读出来，每行再单独查 4 次（轮次数、发布轮、当前轮、转测单），
+    任务一多就是 N+1。现在筛选、总数都下推到 SQL，只对本页 20 条补统计，
+    轮次/转测单改成按本页 id 一次 IN 查回来。
+    """
+    filters = filters or {}
+    where, args = [], []
+    kw = (filters.get('q') or '').strip()
+    if kw:
+        cond, cond_args = listkit.like_any(kw, ['c.name', 'c.product_code', 'c.target_version',
+                                               'c.software_version_code', 'c.owner'])
+        where.append('(%s)' % cond)
+        args.extend(cond_args)
+    status = (filters.get('status') or '').strip()
+    if status:
+        where.append('c.status=?')
+        args.append(status)
+    clause = (' WHERE ' + ' AND '.join(where)) if where else ''
+    total = D.scalar('SELECT COUNT(*) FROM %s c%s' % (D.t('qt_campaigns'), clause), tuple(args))
+    page, size = listkit.parse_page(filters, TASKS_PAGE_SIZE)
+    pages = max(1, (int(total) + size - 1) // size)
+    page = min(page, pages)
+    offset = (page - 1) * size
+    camps = D.q('SELECT c.* FROM %s c%s ORDER BY CASE c.status WHEN "active" THEN 0 ELSE 1 END, c.id DESC '
+                'LIMIT ? OFFSET ?' % (D.t('qt_campaigns'), clause), tuple(args) + (size, offset))
+
+    cids = [int(c['id']) for c in camps]
+    rounds_by_camp, round_count, release_round = {}, {}, {}
+    if cids:
+        marks = ','.join('?' * len(cids))
+        for r in D.q('SELECT * FROM %s WHERE campaign_id IN (%s) ORDER BY iteration_no, id'
+                     % (D.t('qt_rounds'), marks), tuple(cids)):
+            cid = int(r['campaign_id'])
+            rounds_by_camp.setdefault(cid, []).append(r)
+            round_count[cid] = round_count.get(cid, 0) + 1
+            if int(r.get('is_release') or 0):
+                release_round[cid] = r          # ORDER BY id 升序，后者覆盖前者 = 最新发布轮
+    current_round = {cid: (rows[-1] if rows else None) for cid, rows in rounds_by_camp.items()}
+    transfer_by_round = {}
+    rids = [int(r['id']) for r in current_round.values() if r]
+    if rids:
+        for tr in D.q('SELECT * FROM %s WHERE round_id IN (%s)'
+                      % (D.t('qt_transfers'), ','.join('?' * len(rids))), tuple(rids)):
+            transfer_by_round[int(tr['round_id'])] = tr
+
     rows = []
     for c in camps:
-        r = _round(c['id'])
-        rows.append({'camp': c, 'round': r, 'stats': _task_progress(c['id']),
-                     'round_count': D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=?' % D.t('qt_rounds'), (c['id'],)),
-                     'release_round': D.one('SELECT * FROM %s WHERE campaign_id=? AND is_release=1 ORDER BY id DESC LIMIT 1'
-                                            % D.t('qt_rounds'), (c['id'],)),
-                     'confirm': _status_of_transfer(_transfer(c['id'], (r or {}).get('id', 0)))})
-    return {'rows': rows}
+        cid = int(c['id'])
+        r = current_round.get(cid)
+        tr = transfer_by_round.get(int(r['id'])) if r else None
+        rows.append({'camp': c, 'round': r, 'stats': _task_progress(cid),
+                     'round_count': round_count.get(cid, 0),
+                     'release_round': release_round.get(cid),
+                     'confirm': _status_of_transfer(tr or {})})
+    return {'rows': rows, 'total': int(total), 'cur_page': page, 'page_count': pages,
+            'page_size': size, 'kw': kw, 'status': status,
+            'qs': listkit.pager_qs(request.query_string)}
 
 
 @blueprint.route('/tasks')
 def tasks():
-    data = D.cached_short('lean_tasks', _tasks_payload)
+    filters = request.args.to_dict()
+    cache_key = 'lean_tasks:%s' % request.query_string.decode('utf-8', 'ignore')
+    data = D.cached_short(cache_key, lambda: _tasks_payload(filters))
     return render_template('qt_lean_tasks.html', **_ctx(page='tasks', **data))
 
 
@@ -895,6 +951,21 @@ def task_detail(cid):
     stats = D.round_stats(r['id']) if r else {'total': 0, 'executed': 0}
     task_stats = D.campaign_progress(cid)
     reqs, base_cases = test_assets.scope_rows(r['id']) if r else ([], [])
+    # 测试范围页分段渲染（v17.9.37.0）：1600 条用例整页渲染约 350KB，首屏又慢又卡。
+    # 范围口径与总数仍按全量算（reqs/base_cases 不动，KPI 和下拉候选都用全量），
+    # 分段只决定「先渲染哪一段」；导出 Excel 仍走全量。
+    scope_reqs, scope_req_total, scope_req_page, scope_req_pages = reqs, len(reqs), 1, 1
+    scope_base, scope_base_total = base_cases, len(base_cases)
+    if tab == 'scope':
+        scope_req_total = len(reqs)
+        scope_req_pages = max(1, (scope_req_total + SCOPE_REQ_PAGE - 1) // SCOPE_REQ_PAGE)
+        scope_req_page = min(max(_as_int(request.args.get('spage') or 1), 1), scope_req_pages)
+        lo = (scope_req_page - 1) * SCOPE_REQ_PAGE
+        scope_reqs = [{'req': x['req'], 'cases': x['cases'][:SCOPE_CASES_PER_REQ],
+                       'more': max(0, len(x['cases']) - SCOPE_CASES_PER_REQ)}
+                      for x in reqs[lo:lo + SCOPE_REQ_PAGE]]
+        scope_base_total = len(base_cases)
+        scope_base = base_cases[:SCOPE_BASE_CAP]
     exec_map = _case_exec_map(r['id']) if r and tab == 'exec' else {}
     exec_atts = _exec_attachment_map(r['id']) if r and tab == 'exec' else {}
     # 执行页：筛选在库上算、总数用 COUNT(*)、每段 200 条渲染
@@ -1077,6 +1148,9 @@ def task_detail(cid):
         bundle=bundle, bundle_files=bundle_files, bundle_history=bundle_history, bundle_primary=bundle_primary,
         accept_gate=accept_gate,
         can_dev=can_dev, can_accept=can_accept, can_edit_transfer=can_edit_transfer, can_exec=can_exec,
+        scope_reqs=scope_reqs, scope_req_total=scope_req_total,
+        scope_req_page=scope_req_page, scope_req_pages=scope_req_pages,
+        scope_base=scope_base, scope_base_total=scope_base_total,
         can_scope=can_scope, can_manage_round=can_prepare, has_report=has_report, notrun_cases=notrun_cases, product_label=product_label,
         is_test_owner=_is_test_owner(camp), is_product_owner=_is_product_owner(camp.get('product_code'))))
 
@@ -1728,8 +1802,9 @@ def _demand_lookup(demand_ids=None, demand_nos=None, bug_nos=None):
             conds.append('no IN (%s)' % ','.join('?' * len(demand_nos)))
             args.extend(demand_nos)
         for bug_no in bug_nos:
-            conds.append('source_ref LIKE ?')
-            args.append('%%%s%%' % bug_no)
+            _bc, _ba = listkit.like_any(bug_no, ['source_ref'])
+            conds.append(_bc)
+            args.extend(_ba)
         rows = con.execute(
             'SELECT id, no, title, status, source_ref FROM demand_order_orders WHERE '
             + ' OR '.join(conds), tuple(args)).fetchall()
@@ -1805,11 +1880,13 @@ def defects():
         count_sql += ' AND d.status=?'
         args.append(status)
     if keyword:
-        cond = (' AND (d.description LIKE ? OR d.bug_no LIKE ? OR r.code LIKE ? OR r.demand_no LIKE ? '
-                'OR cs.code LIKE ?)')
+        # v17.9.37.0：关键词里带 % 或 _ 时不再当通配符（原来搜一个 % 等于返回全部缺陷）
+        _kc, _ka = listkit.like_any(keyword, ['d.description', 'd.bug_no', 'r.code',
+                                             'r.demand_no', 'cs.code'])
+        cond = ' AND ' + _kc
         sql += cond
         count_sql += cond
-        args += ['%%%s%%' % keyword] * 5
+        args += _ka
 
     total = D.q(count_sql, tuple(args))[0]['c'] if args else D.q(count_sql)[0]['c']
     pages = max(1, (total + size - 1) // size)
@@ -2524,7 +2601,11 @@ def _asset_back(default=None):
 
 
 def _batch_case_ids():
-    """批量操作用例范围：勾选行，或“全选当前筛选结果”的前 200 条。"""
+    """批量操作用例范围：勾选行，或「全选当前筛选结果」。
+
+    v17.9.37.0：全选不再只取前 200 条——那会让人以为删光了、其实还剩一大半。
+    现在按 500 条一页把筛选命中的 id 全部取回来（上限 5000，超过就在提示里说清楚）。
+    """
     if (request.form.get('select_all') or '') == '1':
         keyword, product, module_id, demand, case_type, test_env, completeness = _asset_filters(request.form)
         stats = D.library_case_stats(product_code=product, module_id=module_id, keyword=keyword,
@@ -2538,9 +2619,18 @@ def _batch_case_ids():
             requested = stats['skeleton']
         else:
             requested = stats['total']
-        rows = _asset_rows(keyword, product, module_id, demand, case_type, test_env,
-                           completeness=completeness, limit=200)
-        return [int(r['id']) for r in rows], True, requested
+        cap = 5000
+        page_size = 500
+        ids = []
+        offset = 0
+        while offset < min(requested, cap):
+            chunk = _asset_rows(keyword, product, module_id, demand, case_type, test_env,
+                                completeness=completeness, limit=page_size, offset=offset)
+            if not chunk:
+                break
+            ids.extend(int(r['id']) for r in chunk)
+            offset += page_size
+        return ids[:cap], True, requested
     ids = request.form.getlist('ids')
     return ids, False, len(ids)
 
@@ -2876,7 +2966,7 @@ def asset_cases_batch_delete():
         flash('只有被授权的用例库维护人可以删除用例', 'error')
         return redirect(_asset_back())
     ids, all_mode, requested = _batch_case_ids()
-    result, msg = test_assets.delete_library_cases(ids, D.my_name(), admin=manager, limit=200)
+    result, msg = test_assets.delete_library_cases(ids, D.my_name(), admin=manager)
     if msg:
         flash(msg, 'error')
         return redirect(_asset_back())
@@ -2903,7 +2993,9 @@ def asset_cases_batch_delete():
             skip_bits.append('已删除/不存在 %d 条' % other)
         parts.append('跳过 %d 条（%s）' % (result['skipped'], '、'.join(skip_bits) or '不可删除'))
     if all_mode:
-        parts.append('当前筛选共 %d 条，单次最多处理 200 条' % requested)
+        parts.append('当前筛选共 %d 条，本次处理 %d 条' % (requested, len(ids)))
+        if requested > len(ids):
+            parts.append('（单次上限 5000 条，剩下的请缩小筛选范围再处理）')
     parts.append('可在回收站恢复，历史执行记录保留')
     flash('；'.join(parts), 'warning' if result['skipped'] else 'success')
     return redirect(_asset_back())
@@ -2920,7 +3012,7 @@ def asset_cases_batch_link():
         flash('请选择要关联的需求', 'error')
         return redirect(_asset_back())
     ids, all_mode, requested = _batch_case_ids()
-    result, msg = test_assets.link_library_cases(ids, rid, D.my_name(), limit=200)
+    result, msg = test_assets.link_library_cases(ids, rid, D.my_name())
     if msg:
         flash(msg, 'error')
         return redirect(_asset_back())
@@ -2948,6 +3040,8 @@ def asset_cases_batch_link():
     if skipped:
         msg += '；跳过 %d 条（%s）' % (skipped, '、'.join(bits))
     if all_mode:
-        msg += '；当前筛选共 %d 条，单次最多处理 200 条' % requested
+        msg += '；当前筛选共 %d 条，本次处理 %d 条' % (requested, len(ids))
+        if requested > len(ids):
+            msg += '（单次上限 5000 条，剩下的请缩小筛选范围再处理）'
     flash(msg, 'warning' if skipped else 'success')
     return redirect(_asset_back())

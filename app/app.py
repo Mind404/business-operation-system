@@ -3823,8 +3823,12 @@ def logs():
         return redirect(url_for('index'))
     db = get_db()
     # v12.2.0：按操作人/模块筛选
+    # v17.9.37.0：筛完只出最近 200 条且不提示，会让人以为「半年前没人改过」。
+    # 改成真分页：条件进 WHERE、总数 COUNT(*)、每页 50，能一直翻到最早一条。
+    from plugins import listkit
     user_filter = request.args.get('user', '').strip()
     mod_filter = request.args.get('mod', '').strip()
+    kw = request.args.get('q', '').strip()
     conds, params = [], []
     if user_filter:
         conds.append('operator = ?')
@@ -3832,15 +3836,24 @@ def logs():
     if mod_filter:
         conds.append('module = ?')
         params.append(mod_filter)
-    sql = 'SELECT * FROM operation_logs'
-    if conds:
-        sql += ' WHERE ' + ' AND '.join(conds)
-    sql += ' ORDER BY created_at DESC LIMIT 200'
-    logs = db.execute(sql, params).fetchall()
+    if kw:
+        cond, kw_args = listkit.like_any(kw, ['detail', 'action', 'module', 'operator'])
+        if cond:
+            conds.append(cond)
+            params.extend(kw_args)
+    where = (' WHERE ' + ' AND '.join(conds)) if conds else ''
+    total = db.execute('SELECT COUNT(*) FROM operation_logs' + where, tuple(params)).fetchone()[0]
+    page, per = listkit.parse_page(request.args, size=50, max_size=200)
+    page, pages, offset = listkit.page_window(total, page, per)
+    logs = db.execute('SELECT * FROM operation_logs' + where +
+                      ' ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?',
+                      tuple(params + [per, offset])).fetchall()
     users = [r['operator'] for r in db.execute("SELECT DISTINCT operator FROM operation_logs WHERE operator IS NOT NULL AND operator != '' ORDER BY operator").fetchall()]
     mods = [r['module'] for r in db.execute("SELECT DISTINCT module FROM operation_logs WHERE module IS NOT NULL AND module != '' ORDER BY module").fetchall()]
     return render_template('logs.html', logs=logs, users=users, mods=mods,
-                           user_filter=user_filter, mod_filter=mod_filter)
+                           user_filter=user_filter, mod_filter=mod_filter, q_filter=kw,
+                           total=total, page=page, pages=pages, size=per,
+                           qs=listkit.pager_qs(request.query_string.decode('utf-8', 'ignore')))
 
 
 @app.route('/admin/logs/page')

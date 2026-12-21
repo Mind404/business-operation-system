@@ -17,6 +17,7 @@
 - 历史表格默认 acl_mode=all_internal，保持内部全员可读写；新建表格默认 restricted。
 - 删除/重命名/授权：创建者/管理员；彻底删除：管理员。
 """
+from plugins import listkit
 import io
 import json
 import os
@@ -236,18 +237,32 @@ def index():
     """房间（共享表格）列表：按 ACL 只列出当前用户可读的表格。"""
     _init_tables()
     db = get_db()
+    kw = (request.args.get('q') or '').strip()
+    where = 'deleted=0'
+    args = []
+    _qc, _qa = listkit.like_any(kw, ['name', 'description', 'created_by'])
+    if _qc:
+        where += ' AND ' + _qc
+        args.extend(_qa)
     rows = db.execute(
         'SELECT id,name,description,created_by,created_at,updated_at,updated_by,version,acl_mode '
-        'FROM univer_rooms WHERE deleted=0 '
-        'ORDER BY COALESCE(updated_at, created_at) DESC, id DESC'
+        'FROM univer_rooms WHERE %s '
+        'ORDER BY COALESCE(updated_at, created_at) DESC, id DESC' % where, tuple(args)
     ).fetchall()
-    rooms = []
+    # 可见性由 ACL 逐行判定（不能进 SQL），所以先按关键词在库里筛，再在内存里过权限，
+    # 最后只对当前这一页渲染卡片；总数按「你能看到的」算。
+    visible = []
     for r in rows:
         if not _can_read(r):
             continue
         d = dict(r)
         d['can_write'] = _can_write(r)
-        rooms.append(d)
+        visible.append(d)
+    total = len(visible)
+    page, per = listkit.parse_page(request.args, size=24, max_size=96)
+    pages = max(1, (total + per - 1) // per)
+    page = min(page, pages)
+    rooms = visible[(page - 1) * per: page * per]
     if _is_manager():
         recycle_count = db.execute(
             'SELECT COUNT(*) FROM univer_rooms WHERE deleted=1').fetchone()[0]
@@ -257,7 +272,9 @@ def index():
         recycle_count = db.execute(
             'SELECT COUNT(*) FROM univer_rooms WHERE deleted=1 AND created_by=?',
             (_username(),)).fetchone()[0]
-    return render_template('univer_index.html', rooms=rooms,
+    return render_template('univer_index.html', rooms=rooms, q=kw, total=total,
+                           page=page, pages=pages, size=per,
+                           qs=listkit.pager_qs(request.query_string),
                            is_manager=_is_manager(),
                            is_guest=_is_guest(),
                            username=_username(),
@@ -973,13 +990,13 @@ def global_search(q, username):
     if len(q) < 2:
         return []
     _init_tables()
-    like = '%' + q + '%'
     out = []
+    _qc, _qa = listkit.like_any(q, ['name', 'description', 'created_by'])
     try:
         for r in get_db().execute(
                 'SELECT id,name,description,created_by,updated_at,acl_mode FROM univer_rooms '
-                'WHERE deleted=0 AND (name LIKE ? OR description LIKE ? OR created_by LIKE ?) '
-                'ORDER BY COALESCE(updated_at,created_at) DESC LIMIT 20', (like, like, like)):
+                'WHERE deleted=0 AND %s '
+                'ORDER BY COALESCE(updated_at,created_at) DESC LIMIT 20' % _qc, tuple(_qa)):
             if not _can_read(r, username):
                 continue
             out.append({

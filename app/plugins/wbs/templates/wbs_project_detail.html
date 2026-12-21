@@ -112,6 +112,16 @@
                 style="background:#fff;border-color:#c7d2e5;color:#2b579a;height:26px;padding:0 8px;" title="展开全部任务">
             ⊞ 展开全部
         </button>
+        <form method="get" action="{{ url_for('wbs.wbs_project_detail', pid=p.id) }}"
+              style="display:inline-flex;align-items:center;gap:4px;margin:0;">
+          <input type="search" name="kw" value="{{ kw }}" placeholder="搜编号 / 任务 / 负责人"
+                 title="按 WBS 编号、工作内容、负责人、需求编号搜索；命中行会连同上级一起保留"
+                 style="height:26px;width:132px;padding:0 7px;font-size:12.5px;border:1px solid #c7d2e5;border-radius:6px;color:#33415c;">
+          <button type="submit" class="wbs-tb-btn" style="height:26px;padding:0 8px;background:#fff;border-color:#c7d2e5;color:#2b579a;">搜索</button>
+          {% if kw %}<a class="wbs-tb-btn" style="height:26px;padding:0 7px;background:#fff;border-color:#fecaca;color:#dc2626;text-decoration:none;"
+             href="{{ url_for('wbs.wbs_project_detail', pid=p.id) }}" title="清除搜索">✕</a>{% endif %}
+        </form>
+        {% if kw %}<span style="font-size:12.5px;color:#1d4ed8;white-space:nowrap;">命中 {{ matched_count }} 条{% if matched_count != tasks_total %}（本计划 {{ tasks_total }} 条）{% endif %}</span>{% endif %}
         <span id="wbsCollapseInfo" style="font-size:12.5px;color:#52637a;white-space:nowrap;"></span>
     </div>
     <span class="wbs-tb-sep"></span>

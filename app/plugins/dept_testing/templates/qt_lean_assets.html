@@ -80,9 +80,9 @@
     <div id="assetSelectAllWrap" class="qt-inline" style="align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;margin:0 0 8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px">
       <label class="qt-inline" style="gap:6px;align-items:center;cursor:pointer">
         <input type="checkbox" class="qt-chk" id="assetSelectAllFiltered" {{ 'disabled' if not total }}>
-        <span>全选当前筛选结果（共 {{ total }} 条，单次最多处理 200 条）</span>
+        <span>全选当前筛选结果（共 {{ total }} 条）</span>
       </label>
-      <span class="qt-small qt-muted">只对当前筛选生效；超过 200 条时处理前 200 条。</span>
+      <span class="qt-small qt-muted">只对当前筛选生效；命中多少条就处理多少条（单次上限 5000，分批提交）。</span>
     </div>
     <div id="assetBulkBar" class="qt-inline" style="display:none;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;margin:0 0 10px;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px">
       <span>已选 <b id="assetSelCount">0</b> 条</span>
@@ -336,7 +336,7 @@
       return;
     }
     var extra = (selectAll && selectAll.checked)
-      ? '\n\n当前按筛选结果处理（最多 200 条），可能包含已挂需求用例；已锁定用例会跳过。'
+      ? '\n\n当前按筛选结果全部处理（单次上限 5000 条），可能包含已挂需求用例；已锁定用例会跳过。'
       : '\n\n其中已挂需求 ' + c.linked + ' 条，已锁定 ' + c.locked + ' 条。';
     if (!window.confirm('确认把选中的 ' + n + ' 条用例移入回收站？' + extra +
       '\n\n删除后可在回收站恢复，历史执行记录保留。')) {

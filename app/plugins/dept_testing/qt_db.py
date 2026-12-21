@@ -12,6 +12,8 @@ import json
 import os
 import re
 import threading
+
+from plugins import listkit
 import time
 from datetime import datetime
 
@@ -1973,11 +1975,13 @@ def _library_case_where(product_code='', module='', keyword='', include_disabled
         where.append('COALESCE(c.test_env,"")=?')
         args.append(test_env)
     if keyword:
-        where.append('(c.title LIKE ? OR c.code LIKE ? OR COALESCE(c.ref_code,"") LIKE ? '
-                     'OR COALESCE(c.demand_no,"") LIKE ? OR COALESCE(r.title,"") LIKE ? '
-                     'OR COALESCE(m.name,c.module,"") LIKE ? OR COALESCE(c.steps,"") LIKE ? '
-                     'OR COALESCE(c.expected,"") LIKE ? OR COALESCE(c.precondition,"") LIKE ?)')
-        args += ['%%%s%%' % keyword] * 9
+        # v17.9.37.0：转义 % / _，避免搜一个 % 把整库拉回来；ESCAPE 子句由 like_any 统一加。
+        _kc, _ka = listkit.like_any(keyword, [
+            'c.title', 'c.code', 'COALESCE(c.ref_code,"")', 'COALESCE(c.demand_no,"")',
+            'COALESCE(r.title,"")', 'COALESCE(m.name,c.module,"")', 'COALESCE(c.steps,"")',
+            'COALESCE(c.expected,"")', 'COALESCE(c.precondition,"")'])
+        where.append(_kc)
+        args += _ka
     if demand_filter == 'yes':
         where.append('(c.requirement_id>0 OR COALESCE(c.demand_no,"")<>"")')
     elif demand_filter == 'no':

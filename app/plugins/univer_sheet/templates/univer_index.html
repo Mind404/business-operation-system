@@ -67,7 +67,7 @@
     {% endif %}
 
     <div style="font-size:15px;font-weight:600;color:#111827;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;">
-        <span>已有共享表格（{{ rooms|length }}）</span>
+        <span>已有共享表格（{% if q %}命中 {{ total }} / 全部 {% endif %}{{ total if q else rooms|length }}）</span>
         {% if not is_guest %}
         <a href="{{ url_for('univer_sheet.recycle') }}" style="font-size:13.5px;color:#52637a;text-decoration:none;background:#f3f4f6;border:1px solid #e0e4ea;border-radius:8px;padding:6px 14px;">
             🗑 回收站{% if recycle_count %}（{{ recycle_count }}）{% endif %}
@@ -75,11 +75,19 @@
         {% endif %}
     </div>
 
+    <form method="get" action="{{ url_for('univer_sheet.index') }}" style="display:flex;gap:8px;align-items:center;margin-bottom:12px;">
+        <input type="search" name="q" value="{{ q }}" placeholder="搜表格名称 / 说明 / 创建人"
+               style="flex:1;max-width:340px;height:34px;padding:0 10px;font-size:13.5px;border:1px solid #d1d5db;border-radius:8px;">
+        <button type="submit" style="height:34px;padding:0 14px;font-size:13.5px;border:1px solid #2563eb;background:#2563eb;color:#fff;border-radius:8px;cursor:pointer;">搜索</button>
+        {% if q %}<a href="{{ url_for('univer_sheet.index') }}" style="font-size:13.5px;color:#52637a;text-decoration:none;">清除</a>{% endif %}
+        <span style="font-size:13px;color:#52637a;">在你有权限的全部表格里搜，不受分页限制</span>
+    </form>
+
     {% if not rooms %}
     <div style="background:#fff;border:1px dashed #d1d5db;border-radius:12px;padding:48px 20px;text-align:center;color:#52637a;">
         <div style="font-size:40px;margin-bottom:12px;">📊</div>
-        <div style="font-size:15px;">还没有共享表格</div>
-        <div style="font-size:13.5px;margin-top:6px;">{% if is_guest %}你还没有被授权查看的表格，请联系管理员或表格创建人。{% else %}用上方表单创建第一个共享表格（Univer 官方界面）{% endif %}</div>
+        <div style="font-size:15px;">{% if q %}没有匹配「{{ q }}」的共享表格{% else %}还没有共享表格{% endif %}</div>
+        <div style="font-size:13.5px;margin-top:6px;">{% if q %}换个关键词，或点「清除」看全部。{% elif is_guest %}你还没有被授权查看的表格，请联系管理员或表格创建人。{% else %}用上方表单创建第一个共享表格（Univer 官方界面）{% endif %}</div>
     </div>
     {% else %}
     <div style="display:flex;flex-direction:column;gap:12px;">
@@ -110,6 +118,8 @@
         </div>
         {% endfor %}
     </div>
+    {% import '_pager.html' as pg %}
+    {{ pg.pager(total, page, pages, url_for('univer_sheet.index'), qs, unit='个表格', size=size) }}
     {% endif %}
 </div>
 

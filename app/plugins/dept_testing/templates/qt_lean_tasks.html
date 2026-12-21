@@ -20,6 +20,19 @@
     </div>
   </div>
   <div class="qt-card">
+    <form class="qt-inline" method="get" action="{{ url_for('dept_testing.tasks') }}"
+          style="gap:10px;flex-wrap:wrap;margin-bottom:12px;align-items:center">
+      <input class="qt-input" type="search" name="q" value="{{ kw }}" placeholder="搜索任务名 / 产品 / 版本号 / 负责人" style="width:280px">
+      <select class="qt-input" name="status" style="width:130px">
+        <option value="">全部状态</option>
+        {% for st in ['active', 'done', 'archived'] %}
+        <option value="{{ st }}" {% if status == st %}selected{% endif %}>{{ {'active':'进行中','done':'已完成','archived':'已归档'}[st] }}</option>
+        {% endfor %}
+      </select>
+      <button class="qt-btn qt-btn-primary" type="submit">搜索</button>
+      {% if kw or status %}<a class="qt-btn" href="{{ url_for('dept_testing.tasks') }}">清除</a>{% endif %}
+      <span class="qt-small qt-muted" style="margin-left:auto">命中 {{ total }} 个任务</span>
+    </form>
     <div class="qt-table-wrap">
       <table class="qt-table">
         <thead><tr><th>任务</th><th>产品 / 版本</th><th>软件版本编号</th><th>确认状态</th><th>轮次</th><th>用例</th><th>执行</th><th style="min-width:150px">执行率</th><th></th></tr></thead>
@@ -44,11 +57,13 @@
             </div></td>
           </tr>
         {% else %}
-          <tr><td colspan="9"><div class="qt-empty">还没有测试任务。请到版本规划打开目标版本，在版本详情点“发起版本转测”；测试任务会自动生成。</div></td></tr>
+          <tr><td colspan="9"><div class="qt-empty">{% if kw or status %}没有匹配的测试任务，换个关键词或清除筛选试试。{% else %}还没有测试任务。请到版本规划打开目标版本，在版本详情点“发起版本转测”；测试任务会自动生成。{% endif %}</div></td></tr>
         {% endfor %}
         </tbody>
       </table>
     </div>
+    {% import '_pager.html' as pg %}
+    {{ pg.pager(total, cur_page, page_count, url_for('dept_testing.tasks'), qs, unit='个任务', size=page_size) }}
   </div>
 </div>
 {% endblock %}

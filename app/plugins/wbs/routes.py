@@ -1,5 +1,6 @@
 from plugins.base import make_blueprint
 from flask import g, render_template, request, redirect, url_for, flash, send_from_directory, send_file, jsonify, session
+from plugins import listkit
 import sqlite3
 from datetime import datetime, date, timedelta
 import os, json, time, random, io, re as _re, threading
@@ -851,6 +852,15 @@ def wbs_projects():
             return end[:7]
         return ''
     all_count = len(rows)
+    # v17.9.37.0：项目列表补关键词搜索（名称/产品/版本/负责人/组标签）。
+    # 项目数在几十到几百量级，关键词在内存里收；但「命中多少条」必须按筛选后的结果算。
+    kw = (request.args.get('q') or '').strip().lower()
+    if kw:
+        rows = [r for r in rows if kw in ' '.join([
+            (r.get('name') or ''), (r.get('product_code') or ''), (r.get('version_product') or ''),
+            (r.get('version_no') or ''), (r.get('owner') or ''), (r.get('participants') or ''),
+            (r.get('group_tag') or '')]).lower()]
+
     month_counts = {}
     for r in rows:
         r['complete_month'] = _month_of(r)
@@ -863,6 +873,7 @@ def wbs_projects():
         rows = [r for r in rows if not r['complete_month']]
     elif month_filter:
         rows = [r for r in rows if r['complete_month'] == month_filter]
+    matched_count = len(rows)
     month_options = [{'key': k, 'label': '%s年%s月' % (k[:4], k[5:7]), 'count': v}
                       for k, v in sorted(month_counts.items(), reverse=True) if k]
     if month_counts.get(''):
@@ -884,7 +895,8 @@ def wbs_projects():
     return render_template('wbs_projects.html', rows=rows, overdue=overdue, due3=due3, due7=due7,
                            today=today, group_options=group_options, current_group=group_filter,
                            month_options=month_options, current_month_filter=month_filter,
-                           this_month=date.today().strftime('%Y-%m'), all_count=all_count)
+                           this_month=date.today().strftime('%Y-%m'), all_count=all_count,
+                           matched_count=matched_count, kw=kw)
 
 
 @blueprint.route('/wbs/alerts')
@@ -1231,6 +1243,30 @@ def wbs_project_detail(pid):
         x['can_delete'] = perms['delete']
         x['is_task_owner'] = perms['is_task_owner']
         x['is_collaborator'] = perms['is_collaborator']
+    # v17.9.37.0：详情页关键词搜索在服务端算，命中的任务连同它的上级一起保留，
+    # 否则按关键词筛完只剩孤儿子任务，层级看不懂。命中数按「真正匹配的任务条数」报。
+    kw = (request.args.get('kw') or '').strip()
+    tasks_total = len(tasks)
+    matched_count = tasks_total
+    if kw:
+        needle = kw.lower()
+
+        def _hit(t):
+            hay = ' '.join([(t.get('wbs_code') or ''), (t.get('name') or ''), (t.get('content') or ''),
+                            (t.get('owner') or ''), (t.get('owner_disp') or ''),
+                            (t.get('demand_no') or ''), (t.get('note') or ''), (t.get('status') or '')])
+            return needle in hay.lower()
+        hits = [t for t in tasks if _hit(t)]
+        matched_count = len(hits)
+        keep = {t['id'] for t in hits}
+        for t in hits:
+            cur = t
+            guard = 0
+            while cur and cur.get('parent_id') and guard < 20:
+                keep.add(cur['parent_id'])
+                cur = task_map.get(cur['parent_id'])
+                guard += 1
+        tasks = [t for t in tasks if t['id'] in keep]
     # 分组：父任务（阶段）和子任务
     phases = [t for t in tasks if t['parent_id'] == 0]
     pending_count = db.execute("SELECT COUNT(*) FROM wbs_tasks WHERE project_id=? AND approval_status='待审批'", (pid,)).fetchone()[0]
@@ -1289,7 +1325,8 @@ def wbs_project_detail(pid):
                            code_gaps=code_gaps,
                            code_gap_count=sum(g['count'] for g in code_gaps),
                            project_logs=project_logs,
-                           log_count=log_total,
+                           log_count=log_total, kw=kw, tasks_total=tasks_total,
+                           matched_count=matched_count,
                            versions=_version_options())
 
 
@@ -1531,9 +1568,10 @@ def _direct_demand_rows(product='', q='', ids=None):
         sql += " AND COALESCE(product_code,'')=?"
         params.append(product.strip())
     if (q or '').strip():
-        like = '%%%s%%' % q.strip()
-        sql += " AND (COALESCE(no,'') LIKE ? OR COALESCE(title,'') LIKE ?)"
-        params.extend([like, like])
+        # v17.9.37.0：转义通配符，搜索词里的 % / _ 按字面匹配
+        _qc, _qa = listkit.like_any(q, ["COALESCE(no,'')", "COALESCE(title,'')"])
+        sql += " AND " + _qc
+        params.extend(_qa)
     ids = [int(x) for x in (ids or []) if str(x).strip().isdigit()]
     if ids:
         sql += " AND id IN (%s)" % ','.join('?' * len(ids))

@@ -18,7 +18,13 @@
     {% for p in products %}<option value="{{ p['code'] }}" {{ 'selected' if product == p['code'] }}>{{ p['name'] }}</option>{% endfor %}
   </select>
   <input type="hidden" name="status" value="{{ status }}">
-  <a class="vp-btn" href="{{ url_for('version_plan.versions', product=product, status=status, refresh=1) }}" title="按需求、WBS、测试的实际进度重算版本状态">↻ 刷新状态</a>
+  <input class="vp-input" type="search" name="q" value="{{ q }}" placeholder="搜版本号 / 产品 / 模块 / 客户"
+         style="width:220px;height:32px;padding:0 10px;border:1px solid #cbd5e1;border-radius:7px;font-size:13.5px"
+         title="在全部版本里搜（不受分页限制）；模块、客户、回归范围、已知问题都会命中">
+  <button class="vp-btn" type="submit">搜索</button>
+  {% if q %}<a class="vp-btn" href="{{ url_for('version_plan.versions', product=product, status=status) }}">清除</a>{% endif %}
+  <a class="vp-btn" href="{{ url_for('version_plan.versions', product=product, status=status, q=q, refresh=1) }}" title="按需求、WBS、测试的实际进度重算版本状态">↻ 刷新状态</a>
+  <span class="vp-muted" style="margin-left:auto;font-size:13px">命中 {{ total }} 个版本</span>
 </form>
 
 <div class="vp-tabs">
@@ -71,6 +77,8 @@
       </tbody>
     </table>
   </div>
-  {% else %}<div class="vp-empty">这个筛选下没有版本。</div>{% endif %}
+  {% else %}<div class="vp-empty">{% if q %}没有匹配「{{ q }}」的版本，换个关键词或清除搜索。{% else %}这个筛选下没有版本。{% endif %}</div>{% endif %}
+  {% import '_pager.html' as pg %}
+  {{ pg.pager(total, page, pages, url_for('version_plan.versions'), qs, unit='个版本', size=size) }}
 </div>
 {% endblock %}

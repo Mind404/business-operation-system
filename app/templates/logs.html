@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import '_pager.html' as pg %}
 {% block title %}操作日志 - 业务运转系统{% endblock %}
 {% block page_title %}系统操作日志{% endblock %}
 
@@ -9,6 +10,7 @@
 </div>
 <div class="panel">
     <form method="get" style="display:flex;gap:10px;align-items:center;margin-bottom:14px;flex-wrap:wrap;">
+        <input name="q" value="{{ q_filter or '' }}" placeholder="搜详情 / 操作 / 模块 / 操作人" style="padding:6px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:13.5px;min-width:240px;">
         <select name="user" style="padding:6px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:13.5px;">
             <option value="">全部操作人</option>
             {% for u in users %}<option value="{{ u }}" {% if u == user_filter %}selected{% endif %}>{{ u }}</option>{% endfor %}
@@ -19,7 +21,7 @@
         </select>
         <button type="submit" style="padding:6px 14px;border:none;border-radius:6px;background:#2563eb;color:#fff;font-size:13.5px;cursor:pointer;">筛选</button>
         <a href="{{ url_for('logs') }}" style="font-size:13.5px;color:#52637a;">清除筛选</a>
-        <span style="font-size:13px;color:#52637a;">共 {{ logs|length }} 条（最近200条）</span>
+        <span style="font-size:13px;color:#52637a;">命中 {{ total }} 条 · 第 {{ page }}/{{ pages }} 页</span>
     </form>
     <table class="data-table">
         <thead>
@@ -43,9 +45,10 @@
                 <td class="mono text-sm">{{ log.created_at }}</td>
             </tr>
             {% else %}
-            <tr><td colspan="6" class="empty-cell">暂无操作日志</td></tr>
+            <tr><td colspan="6" class="empty-cell">没有匹配的操作记录。可以清空筛选，或换个关键词。</td></tr>
             {% endfor %}
         </tbody>
     </table>
+    {{ pg.pager(total, page, pages, url_for('logs'), qs, '条', size) }}
 </div>
 {% endblock %}

@@ -626,13 +626,13 @@
   <div class="qt-card">
     <div class="qt-card-hd"><h3>测试范围</h3><span class="qt-sub">自动带出 + 人工确认；需求只引用需求工单，不在部门测试里二次管理</span></div>
     <div class="qt-note">
-      <b>范围口径</b><span>版本 {{ version or '—' }}；需求 {{ reqs|length }} 条；用例 {{ stats.case_total }} 条（其中未挂需求的公共用例 {{ base_cases|length }} 条）。下方按需求逐条展示需求工单已经定过的测试方案和转测带入的用例，部门测试不再二次维护。</span>
+      <b>范围口径</b><span>版本 {{ version or '—' }}；需求 {{ reqs|length }} 条；用例 {{ stats.case_total }} 条（其中未挂需求的公共用例 {{ base_cases|length }} 条）。下方按需求逐条展示需求工单已经定过的测试方案和转测带入的用例，部门测试不再二次维护{% if scope_req_total > scope_reqs|length %}；共 {{ scope_req_total }} 组需求，本页显示第 {{ scope_req_page }}/{{ scope_req_pages }} 段{% endif %}。</span>
       {% if transfer_scope.version_scope %}
       <div class="qt-small qt-muted" style="margin-top:5px">转测冻结依据：版本构成 {{ transfer_scope.version_scope.hash[:8] }}{% if transfer_scope.version_scope.confirmed_at %} · {{ transfer_scope.version_scope.confirmed_at[:16] }}{% endif %}；需求方案为转测时快照。</div>
       {% endif %}
     </div>
 
-    {% for item in reqs %}
+    {% for item in scope_reqs %}
     <div class="qt-plan-card">
       <div class="qt-plan-hd">
         <div>
@@ -641,7 +641,7 @@
           {% set src = scope_sources.get(item.req.id) %}
           {% if src %}<span class="qt-tag {{ 't-blue' if src=='new_feature' else ('t-gray' if src=='baseline' else ('t-red' if src=='defect' else 't-green')) }}" style="margin-left:6px">{{ {'new_feature':'新增需求','baseline':'基线','defect':'回归缺陷','manual':'继承/人工'}.get(src, src) }}</span>{% endif %}
         </div>
-        <div class="qt-small qt-muted">{{ item.req.module or '未分模块' }} · 已带入 {{ item.cases|length }} 条用例{% if item.req.test_plan_snapshot_at %} · 方案快照 {{ item.req.test_plan_snapshot_at[:16] }}{% endif %}</div>
+        <div class="qt-small qt-muted">{{ item.req.module or '未分模块' }} · 已带入 {{ item.cases|length }}{% if item.more %}（另 {{ item.more }} 条）{% endif %} 条用例{% if item.req.test_plan_snapshot_at %} · 方案快照 {{ item.req.test_plan_snapshot_at[:16] }}{% endif %}</div>
       </div>
       <div class="qt-plan-grid">
         <div><label class="qt-plan-label">测试范围</label><div class="qt-plan-text">{{ item.req.test_scope or '需求工单未填写测试范围' }}</div></div>
@@ -759,7 +759,7 @@
       <table class="qt-table">
         <thead><tr><th>编号</th><th>标题</th><th>优先级</th><th>类型</th><th>设计状态</th></tr></thead>
         <tbody>
-        {% for c in base_cases %}
+        {% for c in scope_base %}
           <tr><td class="qt-mono">{{ c.code }}</td><td>{{ c.title }}</td><td>{{ c.priority }}</td><td>{{ c.case_type or '—' }}</td><td><span class="qt-tag t-gray">{{ c.design_status or 'draft' }}</span></td></tr>
         {% else %}
           <tr><td colspan="5"><div class="qt-empty">本轮还没有未挂需求的公共用例。可从上方增补，或到用例库新增。</div></td></tr>
@@ -768,6 +768,26 @@
       </table>
     </div>
   </div>
+
+  {% if scope_req_pages > 1 or scope_base_total > scope_base|length %}
+  <div class="qt-card" style="padding:10px 14px">
+    {% if scope_base_total > scope_base|length %}
+    <div class="qt-small qt-muted">公共用例共 {{ scope_base_total }} 条，本页显示前 {{ scope_base|length }} 条；完整清单请看执行页。</div>
+    {% endif %}
+    {% if scope_req_pages > 1 %}
+    <div class="qt-inline" style="gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px">
+      <span class="qt-small qt-muted">需求 {{ scope_req_total }} 组 · 第 {{ scope_req_page }}/{{ scope_req_pages }} 段</span>
+      {% if scope_req_page > 1 %}<a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='scope', rid=round.id if round else 0, spage=scope_req_page-1) }}">上一段</a>{% endif %}
+      {% for p in range(1, scope_req_pages + 1) %}
+        {% if p == scope_req_page %}<span class="qt-tag t-blue">{{ p }}</span>
+        {% elif p <= 2 or p > scope_req_pages - 2 or (p - scope_req_page)|abs <= 1 %}<a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='scope', rid=round.id if round else 0, spage=p) }}">{{ p }}</a>{% endif %}
+      {% endfor %}
+      {% if scope_req_page < scope_req_pages %}<a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='scope', rid=round.id if round else 0, spage=scope_req_page+1) }}">下一段</a>{% endif %}
+      <span class="qt-small qt-muted">导出 Excel 与发布证据仍按全部 {{ stats.case_total }} 条出。</span>
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
 
   {% elif tab == 'exec' %}
   <div class="qt-card">

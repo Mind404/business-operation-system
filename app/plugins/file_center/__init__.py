@@ -6,6 +6,7 @@
 - 本插件只写 app/data/file_center.db 与 plugins/file_center/uploads/releases；
 - 文件下载跳原插件路由，继承原权限。
 """
+from plugins import listkit
 import csv
 import io
 import json
@@ -210,8 +211,10 @@ def files():
     if version:
         base_where.append('version_no=?'); base_args.append(version)
     if q:
-        base_where.append('(title LIKE ? OR original_name LIKE ? OR business_no LIKE ? OR owner LIKE ? OR context_json LIKE ?)')
-        base_args += ['%' + q + '%'] * 5
+        # v17.9.37.0：% / _ 转义，搜一个 % 不再把整表拉回来
+        _qc, _qa = listkit.like_any(q, ['title', 'original_name', 'business_no', 'owner', 'context_json'])
+        base_where.append(_qc)
+        base_args += _qa
     where, args = list(base_where), list(base_args)
     if status:
         where.append('status=?'); args.append(status)

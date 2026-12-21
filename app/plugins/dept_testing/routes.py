@@ -4,6 +4,7 @@
 替换 v17 的演示壳：完整承接「转测任务 → 迭代版本 → 需求池/测试点/用例库 → 执行结果 →
 缺陷 → 报告 → 分析」全链路，并继续向 dt_batches/dt_items 投影，保证需求工单与版本规划门禁不受影响。
 """
+from plugins import listkit
 import io
 import csv
 import hashlib
@@ -2825,9 +2826,10 @@ def bugs():
         base += ' AND d.status=?'
         args.append(status)
     if q:
-        base += (' AND (d.description LIKE ? OR COALESCE(d.bug_no,\'\') LIKE ? OR d.zentao_url LIKE ? '
-                 'OR cs.title LIKE ? OR cs.code LIKE ? OR r.title LIKE ?)')
-        args += ['%' + q + '%'] * 6
+        _qc, _qa = listkit.like_any(q, ['d.description', "COALESCE(d.bug_no,'')", 'd.zentao_url',
+                                        'cs.title', 'cs.code', 'r.title'])
+        base += (' AND ' + _qc)
+        args += _qa
     total = D.scalar('SELECT COUNT(*) ' + base, args)
     pages = max((total + per - 1) // per, 1)
     page = min(page, pages)
@@ -2973,9 +2975,10 @@ def bug_export():
         sql += ' AND d.round_id=?'
         args.append(rid)
     if q:
-        sql += (' AND (d.description LIKE ? OR d.bug_no LIKE ? OR qr.code LIKE ? OR qr.demand_no LIKE ? '
-                'OR cs.code LIKE ?)')
-        args += ['%%%s%%' % q] * 5
+        _qc, _qa = listkit.like_any(q, ['d.description', 'd.bug_no', 'qr.code',
+                                        'qr.demand_no', 'cs.code'])
+        sql += (' AND ' + _qc)
+        args += _qa
     rows = D.q(sql + ' ORDER BY d.id DESC', args)
     data = _excel().build_sheet(
         ['平台编号', '缺陷编号', '缺陷描述', '严重程度', '优先级', '缺陷类型', '状态', '处理人',
@@ -3103,8 +3106,9 @@ def _library_where(kind):
         args.append(cid)
     q = (request.args.get('q') or '').strip()
     if q:
-        where.append('(x.title LIKE ? OR x.code LIKE ?)')
-        args += ['%' + q + '%'] * 2
+        _qc, _qa = listkit.like_any(q, ['x.title', 'x.code'])
+        where.append(_qc)
+        args += _qa
     for field in ('priority', 'source', 'system_type', 'module', 'developer', 'tester', 'req_type',
                   'case_type', 'test_env', 'review_status'):
         val = (request.args.get(field) or '').strip()
@@ -5672,13 +5676,12 @@ def global_search(q, username):
     if len(q) < 2 or not D.can_view():
         return []
     D.ensure()
-    like = '%' + q + '%'
     out = []
+    _qc, _qa = listkit.like_any(q, ['name', 'product_code', 'target_version', 'description'])
     try:
         for c in D.q('SELECT id,name,product_code,target_version,status,owner FROM %s '
-                     'WHERE name LIKE ? OR product_code LIKE ? OR target_version LIKE ? '
-                     'OR description LIKE ? ORDER BY id DESC LIMIT 6' % D.t('qt_campaigns'),
-                     (like, like, like, like)):
+                     'WHERE %s ORDER BY id DESC LIMIT 6' % (D.t('qt_campaigns'), _qc),
+                     tuple(_qa)):
             out.append({
                 'type': '测试任务',
                 'title': c['name'] or ('任务 #%s' % c['id']),
@@ -5690,9 +5693,9 @@ def global_search(q, username):
     except Exception:
         pass
     try:
+        _dc, _da = listkit.like_any(q, ['COALESCE(bug_no,"")', 'description'])
         for d in D.q('SELECT id,bug_no,description,status FROM %s '
-                     'WHERE COALESCE(bug_no,"") LIKE ? OR description LIKE ? '
-                     'ORDER BY id DESC LIMIT 4' % D.t('qt_defects'), (like, like)):
+                     'WHERE %s ORDER BY id DESC LIMIT 4' % (D.t('qt_defects'), _dc), tuple(_da)):
             out.append({
                 'type': '缺陷',
                 'title': (d.get('bug_no') or d.get('description') or ('BUG-%04d' % d['id'])),
