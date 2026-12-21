@@ -25,6 +25,7 @@ from .sources import health, scan_all
 from .worker import start_worker
 
 blueprint = make_blueprint('file_center', __name__, url_prefix='/file_center')
+_BACKFILLED = False
 
 manifest = {
     'id': 'file_center',
@@ -99,6 +100,14 @@ def _ready():
             scan_all()
     except Exception:
         pass
+    # 老库一次性回填：生成资料的产品/版本/资料包编号（v17.9.35.0）
+    global _BACKFILLED
+    if not _BACKFILLED:
+        _BACKFILLED = True
+        try:
+            bundle_mod.backfill_generated_meta()
+        except Exception:
+            pass
     try:
         start_worker(current_app._get_current_object())
     except Exception:

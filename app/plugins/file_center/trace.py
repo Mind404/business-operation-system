@@ -235,8 +235,28 @@ def version_progress(product, version):
     return sum(1 for x in flags if x), len(flags)
 
 
+def _integrity_badge(file_ids=(), bundle_ids=(), trace_ids=()):
+    """履历头部那一行：这份履历引用的证据，现在是否还是当初那份。"""
+    try:
+        from . import integrity as integrity_mod
+        st = integrity_mod.trace_verify(file_ids, bundle_ids, trace_ids)
+    except Exception:
+        return {}
+    if not st.get('total'):
+        return {}
+    total, ok, bad = st['total'], st['ok'], st['missing'] + st['mismatch'] + st['error']
+    if st['unchecked'] >= total:
+        label = '证据未核验 · 引用 %d 项' % total
+    elif bad:
+        label = '证据异常 %d 项 · 核验通过 %d/%d' % (bad, ok, total)
+    else:
+        label = '证据核验通过 %d/%d' % (ok, total)
+    st['label'] = label
+    return st
+
+
 def _stage(no, title, sub, status, time_value, actor, body, details=None, chips=None,
-           actions=None, table=None, missing_note=''):
+           actions=None, table=None, missing_note='', tables=None):
     details = details or []
     normalized = []
     for item in details:
@@ -246,10 +266,14 @@ def _stage(no, title, sub, status, time_value, actor, body, details=None, chips=
         else:
             label, value, absent = item.get('label'), item.get('value'), item.get('missing')
         normalized.append({'label': label, 'value': '—' if absent else _v(value), 'missing': bool(absent)})
+    all_tables = list(tables or [])
+    if table and table.get('rows'):
+        all_tables.insert(0, table)
     return {
         'no': no, 'title': title, 'sub': sub, 'status': status, 'tone': _tone(status),
         'time': _v(time_value), 'actor': _v(actor), 'body': body, 'details': normalized,
         'chips': chips or [], 'actions': actions or [], 'table': table or None,
+        'tables': [t for t in all_tables if t and t.get('rows')],
         'missing_note': missing_note,
     }
 
@@ -392,7 +416,8 @@ def _version_stages(product, version, report, test, wbs, demands, bundle, logs):
                 _action('查看测试批次', 'batch'), _action('查看测试报告', 'report')],
                missing_note='；'.join(test_missing),
                table={'columns': ['批次', '用例执行', '批次结论'], 'rows': [[_v(batch.get('batch_no')),
-                       '%d 条 · %d 通过 / %d 失败' % (total, passed, failed), _v(batch.get('conclusion'))]] if batch else []}),
+                       '%d 条 · %d 通过 / %d 失败' % (total, passed, failed), _v(batch.get('conclusion'))]] if batch else []},
+               tables=[t for t in [_defect_stage_table(_version_defects(product, version, round_row, campaign))] if t]),
         _stage(7, '发布评审', '按原始结论决定能否发布', review_status or ('未提交' if version_status in ('待发布评审', '已发布') else '—'), review_at,
                v.get('release_review_by') or v.get('release_reviewer') or '',
                ((('发布类型：%s。' % v.get('release_type')) if v.get('release_type') else '')
@@ -512,6 +537,16 @@ def build_version(product, version, admin=False, archive=None):
         'demand_links': [{'no': d.get('no'), 'title': d.get('title') or '', 'status': d.get('status') or '',
                           'tone': _tone(d.get('status')),
                           'href': '/file_center/traces/demand/%s' % d.get('no')} for d in demands],
+        'integrity': _integrity_badge(
+            file_ids=[r['file_id'] for r in _rows(
+                'data/file_center.db', 'SELECT i.file_id FROM fc_bundle_items i JOIN fc_bundles b ON b.id=i.bundle_id '
+                                       'WHERE b.product_code=? AND b.version_no=?', (product, version))],
+            bundle_ids=[r['id'] for r in _rows(
+                'data/file_center.db', 'SELECT id FROM fc_bundles WHERE product_code=? AND version_no=?',
+                (product, version))],
+            trace_ids=[r['id'] for r in _rows(
+                'data/file_center.db', "SELECT id FROM fc_traces WHERE kind='version' "
+                                       'AND product_code=? AND version_no=?', (product, version))]),
     }
 
 
@@ -597,6 +632,52 @@ def _demand_test(order):
             'blocked': blocked}
 
 
+def _defects_of(round_row, campaign, req_ids=(), limit=12):
+    """这一轮测试里登记的缺陷：回填进履历，避免“失败项 1 条”却看不到是哪条。"""
+    conds, args = [], []
+    rid = (round_row or {}).get('id') or 0
+    cid = (campaign or {}).get('id') or 0
+    if rid:
+        conds.append('round_id=?')
+        args.append(rid)
+    if cid:
+        conds.append('campaign_id=?')
+        args.append(cid)
+    ids = [x for x in (req_ids or []) if x]
+    if ids:
+        conds.append('requirement_id IN (%s)' % ','.join(['?'] * len(ids)))
+        args.extend(ids)
+    if not conds:
+        return []
+    sql = ('SELECT * FROM qt_defects WHERE (%s) AND COALESCE(status,\'\')<>\'已删除\' '
+           'ORDER BY (CASE severity WHEN "致命" THEN 0 WHEN "严重" THEN 1 WHEN "一般" THEN 2 ELSE 3 END), id'
+           % ' OR '.join(conds))
+    return _rows(DEPT_DB, sql, tuple(args))[:limit]
+
+
+def _defect_stage_table(defects, total_hint=''):
+    if not defects:
+        return None
+    rows = [[_v(d.get('bug_no') or ('#%s' % d.get('id'))), _short(d.get('description'), 40),
+             _v(d.get('severity')), _v(d.get('status'))] for d in defects]
+    return {'caption': '本轮缺陷 %d 条%s' % (len(defects), total_hint),
+            'columns': ['缺陷号', '问题', '严重级', '状态'], 'rows': rows,
+            'href': '/dept_testing/defects'}
+
+
+def _version_defects(product, version, round_row, campaign):
+    """版本履历里的缺陷：按版本范围内的需求 + 本轮批次收口。"""
+    nos = [r.get('no') for r in _rows(DEMAND_DB, 'SELECT no,version_product,product_code FROM demand_order_orders '
+                                             'WHERE version_no=?', (version,))
+           if (r.get('version_product') or r.get('product_code') or '') == product and r.get('no')]
+    req_ids = []
+    if nos:
+        ph = ','.join(['?'] * len(nos))
+        req_ids = [r['id'] for r in _rows(DEPT_DB, 'SELECT id FROM qt_requirements WHERE demand_no IN (%s) '
+                                                  'AND COALESCE(deleted_at, "")=""' % ph, tuple(nos))]
+    return _defects_of(round_row or {}, campaign or {}, req_ids, limit=8)
+
+
 def _demand_release(order):
     if not order.get('version_no'):
         return {}
@@ -612,6 +693,10 @@ def build_demand(no, admin=False):
     wbs = _demand_wbs(order)
     cases = _demand_cases(order)
     test = _demand_test(order)
+    req_ids = [r.get('id') for r in _rows(DEPT_DB, 'SELECT id FROM qt_requirements WHERE demand_no=? '
+                                          'AND COALESCE(deleted_at, "")=""', (order.get('no') or '',))]
+    defects = _defects_of(test.get('round') or {}, test.get('campaign') or {}, req_ids)
+    defect_table = _defect_stage_table(defects)
     release = _demand_release(order)
     version = order.get('version_no') or ''
     product = order.get('version_product') or order.get('product_code') or ''
@@ -693,11 +778,13 @@ def build_demand(no, admin=False):
                 ('测试报告', '部门测试原始报告' if report_ok else '', 'missing' if not report_ok else '')],
                [_chip('批次：%s' % _v(batch.get('conclusion')), 'red' if '不通过' in (batch.get('conclusion') or '') else 'amber'),
                 _chip('轮次：%s' % _v(round_row.get('conclusion')), 'amber')] +
+               ([_chip('缺陷 %d 条' % len(defects), 'red' if any((d.get('status') or '') not in ('已修复', '已关闭', '已验证') for d in defects) else 'green')] if defects else []) +
                ([_chip('原始报告已归档', 'blue')] if report_ok else []),
                [_action('查看测试任务详情', 'task', 'primary'), _action('查看用例执行', 'exec'), _action('查看原始报告', 'report')],
                missing_note='需求已纳入版本，但没有找到关联的测试批次' if not batch else '',
                table={'columns': ['批次', '用例执行', '结论'], 'rows': [[_v(batch.get('batch_no')),
-                       '%d 条 · %d 通过 / %d 失败' % (test_total, test_pass, test_fail), _v(round_row.get('conclusion'))]] if batch else []}),
+                       '%d 条 · %d 通过 / %d 失败' % (test_total, test_pass, test_fail), _v(round_row.get('conclusion'))]] if batch else []},
+               tables=[t for t in [_defect_stage_table(defects)] if t]),
         _stage(8, '版本评审可发布', '发布评审通过后自动关闭需求', '已关闭' if is_closed else (review_status or '—'),
                released_at or _time(order.get('accept_at')), release.get('release_review_by') or order.get('accept_by') or '',
                ('发布评审通过，需求随版本发布自动关闭。' if is_closed else
@@ -751,6 +838,10 @@ def build_demand(no, admin=False):
         'archive': {'bundle': _final_bundle(product, version).get('bundle_no') if version else '',
                     'count': _bundle_count(_final_bundle(product, version)) if version else 0,
                     'status': '完整' if version and _final_bundle(product, version) else '未生成'},
+        'integrity': _integrity_badge(file_ids=[r['file_id'] for r in _rows(
+            'data/file_center.db', 'SELECT file_id FROM fc_links WHERE business_no=?', (no,))],
+            trace_ids=[r['id'] for r in _rows(
+                'data/file_center.db', "SELECT id FROM fc_traces WHERE kind='demand' AND demand_no=?", (no,))]),
         'demand_links': ([{'title': '所属版本 %s' % version,
                            'href': '/file_center/traces/version/%s/%s' % (product, version)}] if version and product else []),
         'order_id': order.get('id') or 0,
@@ -890,7 +981,19 @@ def freeze_demand(no, actor='system', source='release', admin=False):
         raise ValueError('需求不存在：%s' % no)
     trace_action_urls(data)
     data['generated_at'] = now()
-    return _write_snapshot('demand', data, source=source, actor=actor)
+    info = _write_snapshot('demand', data, source=source, actor=actor)
+    # 冻结需求履历时把它引用的证据一起核验：履历头部的结论当场就成立，不留“未核验”
+    try:
+        from . import integrity as integrity_mod
+        fids = [r['file_id'] for r in _rows('data/file_center.db',
+                                            'SELECT file_id FROM fc_links WHERE business_no=?', (no,))]
+        integrity_mod.run_integrity(actor=actor, file_ids=[x for x in fids if x], bundle_ids=[],
+                                    trace_ids=[r['id'] for r in _rows(
+                                        'data/file_center.db',
+                                        "SELECT id FROM fc_traces WHERE kind='demand' AND demand_no=?", (no,))])
+    except Exception:
+        pass
+    return info
 
 
 def freeze_version_bundle(product, version, actor='system', source='release', archive=None,
@@ -931,10 +1034,39 @@ def get_frozen(kind, product='', version='', no='', admin=False):
     return data, row
 
 
+def _refresh_integrity(data):
+    """履历可能是冻结快照，但“证据还在不在”要按当前状态重新算，不能沿用冻结时的结论。"""
+    if not data:
+        return data
+    try:
+        if data.get('kind') == 'version':
+            product, version = data.get('product_code') or '', data.get('version_no') or ''
+            data['integrity'] = _integrity_badge(
+                file_ids=[r['file_id'] for r in _rows(
+                    'data/file_center.db', 'SELECT i.file_id FROM fc_bundle_items i JOIN fc_bundles b ON b.id=i.bundle_id '
+                                           'WHERE b.product_code=? AND b.version_no=?', (product, version))],
+                bundle_ids=[r['id'] for r in _rows(
+                    'data/file_center.db', 'SELECT id FROM fc_bundles WHERE product_code=? AND version_no=?',
+                    (product, version))],
+                trace_ids=[r['id'] for r in _rows(
+                    'data/file_center.db', "SELECT id FROM fc_traces WHERE kind='version' "
+                                           'AND product_code=? AND version_no=?', (product, version))])
+        else:
+            no = data.get('demand_no') or ''
+            data['integrity'] = _integrity_badge(
+                file_ids=[r['file_id'] for r in _rows(
+                    'data/file_center.db', 'SELECT file_id FROM fc_links WHERE business_no=?', (no,))],
+                trace_ids=[r['id'] for r in _rows(
+                    'data/file_center.db', "SELECT id FROM fc_traces WHERE kind='demand' AND demand_no=?", (no,))])
+    except Exception:
+        pass
+    return data
+
+
 def resolve_version_trace(product, version, admin=False, audit=False):
     data, row = get_frozen('version', product, version, admin=admin)
     if data and not audit:
-        return data, row
+        return _refresh_integrity(data), row
     live = build_version(product, version, admin=admin)
     if not live:
         return None, {}
@@ -947,7 +1079,7 @@ def resolve_version_trace(product, version, admin=False, audit=False):
         data2['source'] = 'post'
         data2['snapshot_no'] = info['trace_no']
         data2['frozen_at'] = info['frozen_at']
-        return data2, row2
+        return _refresh_integrity(data2), row2
     trace_action_urls(live)
     return live, {}
 
@@ -955,7 +1087,7 @@ def resolve_version_trace(product, version, admin=False, audit=False):
 def resolve_demand_trace(no, admin=False, audit=False):
     data, row = get_frozen('demand', no=no, admin=admin)
     if data and not audit:
-        return data, row
+        return _refresh_integrity(data), row
     live = build_demand(no, admin=admin)
     if not live:
         return None, {}
@@ -969,7 +1101,7 @@ def resolve_demand_trace(no, admin=False, audit=False):
         data2['source'] = 'post'
         data2['snapshot_no'] = info['trace_no']
         data2['frozen_at'] = info['frozen_at']
-        return data2, row2
+        return _refresh_integrity(data2), row2
     trace_action_urls(live)
     return live, {}
 

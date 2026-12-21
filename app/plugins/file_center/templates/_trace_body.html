@@ -12,6 +12,9 @@
       <span class="tr-badge {{ data.status_tone or 'muted' }}">{{ data.status_label or dash }}</span>
       {% if data.frozen %}
       <span class="tr-badge muted">归档快照{% if data.source == 'post' %} · 事后补档{% endif %}</span>
+      {% if data.integrity and data.integrity.label %}
+      <span class="tr-badge {{ data.integrity.tone or 'muted' }}" title="核验时间：{{ data.integrity.checked_at or '尚未核验' }}（SHA256 + 大小 + 存在性）">{{ data.integrity.label }}</span>
+      {% endif %}
       {% endif %}
       {% if data.admin %}<span class="tr-admin-flag">管理员视图</span>{% endif %}
       {% if data.is_admin %}<a class="tr-btn ghost" href="{{ data.admin_toggle_url }}">{{ '退出管理员视图' if data.admin else '管理员视图' }}</a>{% endif %}
@@ -123,14 +126,19 @@
           {% endfor %}
         </div>
         {% endif %}
-        {% if s.table and s.table.rows %}
+        {% for tb in (s.tables or ([s.table] if s.table else [])) %}
+        {% if tb and tb.rows %}
         <div class="tr-table-wrap">
+          {% if tb.caption %}
+          <div class="tr-table-cap">{{ tb.caption }}{% if tb.href %} <a class="tr-table-more" href="{{ tb.href }}">在缺陷台账里看 →</a>{% endif %}</div>
+          {% endif %}
           <table class="tr-table">
-            <thead><tr>{% for c in s.table.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
-            <tbody>{% for row in s.table.rows %}<tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+            <thead><tr>{% for c in tb.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+            <tbody>{% for row in tb.rows %}<tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% endfor %}</tbody>
           </table>
         </div>
         {% endif %}
+        {% endfor %}
         {% if data.admin and s.missing_note %}
         <div class="tr-admin-note">缺失提示：{{ s.missing_note }}</div>
         {% endif %}

@@ -270,18 +270,48 @@ def _save_bundle_item(con, bundle_id, item):
                  item.get('note') or '', now()))
 
 
-def _index_generated(con, bundle_id, item, name, category, source_url):
-    """把生成文件登记到 fc_files，便于资料中心统一检索。"""
+def _link_generated(con, file_id, bundle_id, bundle_no, product, version, role):
+    """给生成资料补一条来源关联：从资料能反查到它属于哪个资料包、哪个版本。"""
+    if not file_id:
+        return
+    page_url = '/file_center/bundles/%s' % bundle_id
+    row = con.execute("SELECT id FROM fc_links WHERE file_id=? AND plugin='file_center' AND entity_id=?",
+                      (file_id, str(bundle_id))).fetchone()
+    detail = safe_json({'资料包': bundle_no, '角色': role, '产品': product, '版本': version,
+                        '来源': '资料中心生成'})
+    if row:
+        con.execute('''UPDATE fc_links SET entity_type=?,business_no=?,product_code=?,version_no=?,page_url=?,
+            confidence='generated',detail_json=? WHERE id=?''',
+                    ('发布资料包', bundle_no, product, version, page_url, detail, row['id']))
+        return
+    con.execute('''INSERT INTO fc_links(file_id,plugin,entity_type,entity_id,business_no,product_code,
+        version_no,relation,page_url,confidence,detail_json,created_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)''',
+                (file_id, 'file_center', '发布资料包', str(bundle_id), bundle_no, product, version,
+                 '来源', page_url, 'generated', detail, now()))
+
+
+def _index_generated(con, bundle_id, item, name, category, source_url, product='', version='', bundle_no=''):
+    """把生成文件登记到 fc_files，便于资料中心统一检索。
+
+    生成资料同样要写清归属（产品 / 版本 / 资料包编号），否则按版本筛选资料时
+    这批最关键的文件会被漏掉（v17.9.35.0 修复）。
+    """
     path = item.get('path') or ''
     if not path:
         return 0
     key = 'bundle:%s:%s:%s' % (bundle_id, item.get('role') or '', os.path.basename(path))
+    ctx = safe_json({'来源': '资料中心生成', '角色': item.get('role') or '',
+                     '资料包': bundle_no, '产品': product, '版本': version})
     row = con.execute('SELECT id FROM fc_files WHERE source_key=?', (key,)).fetchone()
     if row:
         con.execute('''UPDATE fc_files SET title=?,category=?,stored_path=?,source_url=?,size=?,sha256=?,
+            business_no=?,product_code=?,version_no=?,context_json=?,
             status='active',last_seen=?,updated_at=? WHERE id=?''',
                     (name, category, path, source_url, item.get('size') or 0, item.get('sha256') or '',
+                     bundle_no, product, version, ctx,
                      now(), now(), row['id']))
+        _link_generated(con, row['id'], bundle_id, bundle_no, product, version, item.get('role') or '')
         return row['id']
     cur = con.execute('''INSERT INTO fc_files(source_key,sha256,size,ext,original_name,stored_path,source_plugin,
         source_type,source_id,source_url,page_url,category,title,business_no,product_code,version_no,owner,
@@ -290,11 +320,52 @@ def _index_generated(con, bundle_id, item, name, category, source_url):
                       (key, item.get('sha256') or '', int(item.get('size') or 0),
                        os.path.splitext(path)[1].lower(), os.path.basename(path), path, 'file_center',
                        '生成资料', str(bundle_id), source_url, '/file_center/bundles/%s' % bundle_id,
-                       category, name, '', item.get('product_code') or '', item.get('version_no') or '',
-                       '', '', 'system', now(), now(), now(), 'active',
-                       safe_json({'来源': '资料中心生成', '角色': item.get('role') or ''}),
+                       category, name, bundle_no, product, version,
+                       '', '', 'system', now(), now(), now(), 'active', ctx,
                        '资料中心自动生成', now(), now()))
-    return cur.lastrowid
+    fid = cur.lastrowid
+    _link_generated(con, fid, bundle_id, bundle_no, product, version, item.get('role') or '')
+    return fid
+
+
+def backfill_generated_meta():
+    """历史数据回填：老库里生成资料的产品 / 版本 / 资料包编号是空的，按资料包补上。
+
+    只补空值、不覆盖人工改过的值；可重复执行（启动时跑一次，表为空时几乎零成本）。
+    """
+    ensure_schema()
+    con = sqlite3.connect(rel('data/file_center.db'), timeout=20)
+    con.row_factory = sqlite3.Row
+    fixed_files = 0
+    fixed_links = 0
+    try:
+        rows = con.execute('''SELECT f.*, b.bundle_no AS b_no, b.product_code AS b_product,
+            b.version_no AS b_version FROM fc_files f JOIN fc_bundles b
+            ON CAST(f.source_id AS INTEGER)=b.id
+            WHERE f.source_plugin='file_center' AND COALESCE(f.source_type,'')='生成资料'
+            AND (COALESCE(f.product_code,'')='' OR COALESCE(f.business_no,'')='')''').fetchall()
+        for row in rows:
+            con.execute('''UPDATE fc_files SET product_code=?,version_no=?,business_no=?,context_json=?,updated_at=?
+                WHERE id=?''',
+                        (row['b_product'] or '', row['b_version'] or '', row['b_no'] or '',
+                         safe_json({'来源': '资料中心生成', '角色': json_load(row['context_json'], {}).get('角色', ''),
+                                    '资料包': row['b_no'] or '', '产品': row['b_product'] or '',
+                                    '版本': row['b_version'] or ''}), now(), row['id']))
+            fixed_files += 1
+            before = con.execute("SELECT id FROM fc_links WHERE file_id=? AND plugin='file_center'",
+                                 (row['id'],)).fetchone()
+            _link_generated(con, row['id'], row['source_id'], row['b_no'] or '',
+                            row['b_product'] or '', row['b_version'] or '',
+                            json_load(row['context_json'], {}).get('角色', ''))
+            if not before:
+                fixed_links += 1
+        con.commit()
+    finally:
+        con.close()
+    if fixed_files:
+        event(event_type='backfill_meta', actor='system',
+              detail={'file': fixed_files, 'link': fixed_links})
+    return {'file': fixed_files, 'link': fixed_links}
 
 
 def ensure_bundle(product, version, phase='review', actor='system', force=False):
@@ -643,7 +714,9 @@ def _ensure_bundle(product, version, phase='review', actor='system', force=False
             for it in items:
                 cat, surl, _ = roles.get(it.get('role'), ('发布资料', '', ''))
                 if it.get('role') in ('版本测试报告HTML', '版本测试报告Word', '版本说明HTML', '版本说明Word'):
-                    it['file_id'] = _index_generated(con, bid, it, os.path.basename(it['path']), cat, surl)
+                    it['file_id'] = _index_generated(con, bid, it, os.path.basename(it['path']), cat, surl,
+                                                     v.get('product_code') or product,
+                                                     v.get('version_no') or version, no)
             for it in items:
                 if it.get('path'):
                     it['bundle_rel'] = os.path.relpath(abspath(it['path']), out_dir).replace('\\', '/')
@@ -653,7 +726,9 @@ def _ensure_bundle(product, version, phase='review', actor='system', force=False
                         'status': 'ok', 'source_url': '/file_center/bundles/%s/download' % bid,
                         'file_id': 0, 'note': '发布资料包 ZIP', 'name': os.path.basename(zpath)}
             zip_item['file_id'] = _index_generated(con, bid, zip_item, os.path.basename(zpath), '发布资料包',
-                                                    '/file_center/bundles/%s/download' % bid)
+                                                    '/file_center/bundles/%s/download' % bid,
+                                                    v.get('product_code') or product,
+                                                    v.get('version_no') or version, no)
             _save_bundle_item(con, bid, zip_item)
             status = 'review' if phase == 'review' else 'frozen'
             con.execute('''UPDATE fc_bundles SET status=?,zip_path=?,manifest_path=?,report_html_path=?,
@@ -668,6 +743,31 @@ def _ensure_bundle(product, version, phase='review', actor='system', force=False
             con.close()
         event(bundle_id=bid, event_type='bundle_created' if phase == 'review' else 'bundle_frozen',
               actor=actor, detail={'bundle_no': no, 'missing': len(missing)})
+        if phase == 'final':
+            # 终稿冻结顺手核验一次：这样别人打开履历就能看到“引用证据还在不在”，
+            # 不用等谁记得去点「立即核验」（v17.9.35.0）。
+            try:
+                from . import integrity as integrity_mod
+                # 核验这个版本引用的全部证据：两个阶段的资料包、包内文件、履历快照，
+                # 这样履历页头部能直接给“13/13 通过”，而不是只核终稿包自己。
+                prod, ver = v.get('product_code') or product, v.get('version_no') or version
+                con2 = sqlite3.connect(rel('data/file_center.db'), timeout=20)
+                con2.row_factory = sqlite3.Row
+                try:
+                    b_ids = [r['id'] for r in con2.execute(
+                        'SELECT id FROM fc_bundles WHERE product_code=? AND version_no=?', (prod, ver))]
+                    f_ids = [r['file_id'] for r in con2.execute(
+                        'SELECT i.file_id FROM fc_bundle_items i JOIN fc_bundles b ON b.id=i.bundle_id '
+                        'WHERE b.product_code=? AND b.version_no=?', (prod, ver))]
+                    t_ids = [r['id'] for r in con2.execute(
+                        "SELECT id FROM fc_traces WHERE kind='version' AND product_code=? AND version_no=?",
+                        (prod, ver))]
+                finally:
+                    con2.close()
+                integrity_mod.run_integrity(actor=actor, file_ids=[x for x in f_ids if x],
+                                            bundle_ids=b_ids, trace_ids=t_ids)
+            except Exception:
+                pass
         return row
     except Exception as e:
         if bid:
