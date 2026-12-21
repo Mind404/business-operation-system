@@ -538,26 +538,34 @@ def my_todos(db, username):
     v16.0.8.3：待办口径回到「负责人 + 未完成」，不再要求审批已通过。
     待审批 / 已驳回的任务仍然挂在负责人名下，必须让他在工作台看到；
     审批状态作为附加字段展示，避免把「待审批」误认为「未开始」。
-    只取任务级行（没有子任务），不限 7 天窗口 —— 逾期永不消失、完成才消失。
+    不限 7 天窗口 —— 逾期永不消失、完成才消失。
+
+    v17.9.37.1：父任务负责人也要进待办。以前只取「没有子任务」的行，项目负责人把
+    WBS 拆成父子后自己挂在父任务上，工作台反而显示“没有指派给你的任务”。
+    现在改成「自己负责的最上层」：上一级父任务也归自己时，子行并入父行，
+    只留一行汇总，避免同一个项目冒出三层重复提醒。
     """
     u = (username or '').strip()
     if not u:
         return []
     aliases = _owner_aliases(db, u)
     owner_where = ' OR '.join(['t.owner = ?'] * len(aliases))
+    parent_owner_where = ' OR '.join(['up.owner = ?'] * len(aliases))
     today = date.today()
     rows = db.execute(
         "SELECT t.id, t.project_id, t.wbs_code, t.name, t.work_content, "
         "       t.status, t.approval_status, t.plan_end, t.progress, "
-        "       COALESCE(p.name,'') AS project_name "
+        "       COALESCE(p.name,'') AS project_name, "
+        "       (SELECT COUNT(*) FROM wbs_tasks c WHERE c.parent_id = t.id) AS child_total, "
+        "       (SELECT COUNT(*) FROM wbs_tasks c WHERE c.parent_id = t.id "
+        "          AND c.status = '已完成') AS child_done "
         "FROM wbs_tasks t LEFT JOIN wbs_projects p ON p.id = t.project_id "
         "WHERE (%s) "
         "  AND t.status NOT IN ('已完成','已取消') "
-        # v13.0.0.14：用「没有子任务」判断任务行，取代 parent_id>0。
-        # 导入时父编号不存在会留下 parent_id=0 的孤立行，旧口径会把这类任务
-        # 当成阶段行过滤掉，导致导入了却永远进不了待办。
-        "  AND NOT EXISTS (SELECT 1 FROM wbs_tasks c WHERE c.parent_id = t.id)" % owner_where,
-        tuple(aliases)).fetchall()
+        # v17.9.37.1：上一级父任务也归自己时，这一行并进父行，只保留最上层那一条。
+        "  AND NOT EXISTS (SELECT 1 FROM wbs_tasks up "
+        "                  WHERE up.id = t.parent_id AND (%s))" % (owner_where, parent_owner_where),
+        tuple(aliases) * 2).fetchall()
 
     items = []
     for r in rows:
@@ -573,7 +581,16 @@ def my_todos(db, username):
         else:
             level = 'later'
         approval = r['approval_status'] or ''
-        if approval == '待审批':
+        child_total = r['child_total'] or 0
+        child_done = r['child_done'] or 0
+        if child_total:
+            # 父任务不自己动手，负责把子任务推到完成
+            action = '汇总推进 · 子任务 %d/%d' % (child_done, child_total)
+            if approval == '待审批':
+                action = '等待审批 · 子任务 %d/%d' % (child_done, child_total)
+            elif approval == '已驳回':
+                action = '补正后重提 · 子任务 %d/%d' % (child_done, child_total)
+        elif approval == '待审批':
             action = '等待审批'
         elif approval == '已驳回':
             action = '补正后重提'

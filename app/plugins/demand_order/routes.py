@@ -798,6 +798,10 @@ def _can_scheme_edit(row):
         return True
     if row['status'] == STATUS_CLOSED:
         return False
+    # v17.9.37.1：待方案但没人被指定为方案负责人时，需求负责人就是方案责任人；
+    # 提醒与权限必须同时成立，否则会出现“工作台提醒我，点进去却改不了”。
+    if _is_scheme_fallback_owner(row):
+        return True
     if not _can_scheme_role(row):
         return False
     if row['status'] == '待方案':
@@ -972,17 +976,45 @@ def _exec_demand_test_plan_unlock(req, reviewer):
     return True, '已批准，测试方案可在 %s 前修改；改完请重新固定' % expires, {'valid_until': expires}
 
 
+def _scheme_owner_missing(row):
+    """v17.9.37.1：待方案阶段但「方案负责人」没填。
+
+    登记时只选了「负责人」是常见情况，以前这种单子谁都不提醒、谁也不能写方案，
+    只能等管理员兜。这里把负责人视为方案责任的兜底人。
+    """
+    try:
+        if (row['scheme_owner'] or '').strip():
+            return False
+    except (KeyError, IndexError):
+        return False
+    return (row['status'] or '') == '待方案'
+
+
+def _is_scheme_fallback_owner(row):
+    """当前用户是否是待方案阶段「方案负责人空缺」时的负责人兜底人。"""
+    if not _scheme_owner_missing(row):
+        return False
+    return bool(_same_user(_me(), row['owner']))
+
+
 def _business_assignee(row):
     """当前用户是否是这条需求在业务上的明确责任人（不含管理员兜底）。"""
     me = _me()
     status = row['status'] or ''
     if status == STATUS_NEW:
         return _same_user(me, (row['confirmer'] or row['owner'] or '').strip())
-    if status in ('待方案', STATUS_TEST_PLAN, '方案已定'):
+    if status in ('待方案', STATUS_TEST_PLAN, '方案已定', '交付中'):
         if status == STATUS_TEST_PLAN:
             return bool(_same_user(me, row['test_plan_owner'])
                         or _in_people(me, row['test_plan_participants']))
-        return bool(_same_user(me, row['scheme_owner']) or _in_people(me, row['scheme_participants']))
+        if status == '待方案':
+            if _scheme_owner_missing(row):
+                # 方案负责人空缺：由需求负责人兜底
+                return bool(_same_user(me, row['owner']))
+            return bool(_same_user(me, row['scheme_owner'])
+                        or _in_people(me, row['scheme_participants']))
+        # 方案已定 / 交付中：方案角色已交棒，改为负责人 + 研发负责人跟进交付
+        return any(_same_user(me, row[k]) for k in ('owner', 'dev_owner') if k in row.keys())
     if status in ('待验收确认', '验收通过'):
         return any(_same_user(me, row[k]) for k in ('proposer', 'confirmer', 'owner') if k in row.keys())
     return False
@@ -1054,6 +1086,9 @@ def _todo_action_for(row):
             action = '转交需求确认人'
     elif status in ('待方案',):
         action = '写方案与验收标准' if _can_scheme_edit(row) and (not admin or assigned) else ''
+    elif status in ('方案已定', '交付中'):
+        # v17.9.37.1：方案锁定后不是“与我无关”了，负责人/研发负责人要能跟进交付
+        action = '跟进交付进度' if assigned and (not admin or assigned) else ''
     elif status == STATUS_TEST_PLAN:
         action = '编写并锁定测试方案' if _can_test_design_edit(row) and (not admin or assigned) else ''
     elif status == '待验收确认':
@@ -1067,9 +1102,9 @@ def _todo_action_for(row):
 def _todo_sql_condition():
     """把「待我处理」口径下推成 SQL 条件，避免每次列表都把全部未关闭需求读一遍。
 
-    与 _todo_action_for 对齐：待评审看确认人/负责人；待方案看方案负责人/参与人；
-    待测试方案看测试方案确认人/参与人；待验收确认看提出人/确认人/负责人；
-    「验收通过但无版本」看负责人。人员参与清单用逗号边界匹配，避免子串误伤。
+    与 _todo_action_for 对齐：待评审看确认人/负责人；待方案看方案负责人（空缺时看负责人）
+    /参与人；待测试方案看测试方案确认人/参与人；待验收确认看提出人/确认人/负责人；
+    方案已定/交付中看负责人/研发负责人。人员参与清单用逗号边界匹配，避免子串误伤。
     """
     aliases = [x for x in {_me(), _my_name(), _display_name(_me())} if x]
     if not aliases:
@@ -1097,26 +1132,19 @@ def _todo_sql_condition():
     # 待评审的“业务责任人”与原逻辑一致：确认人有值就只认确认人，只有确认人为空
     # 才回退到负责人；不能简单 OR（负责人/确认人同时有值时会把负责人误算进来）。
     review_assignee = "CASE WHEN trim(COALESCE(confirmer,''))='' THEN owner ELSE confirmer END"
-    if _is_admin():
-        # 管理员在待评审阶段保留代评审权限；其余阶段只有被明确指定为责任人才进待办。
-        conds = [
-            "(status='待评审' AND %s)" % person_expr(review_assignee),
-            "(status='待方案' AND (%s OR %s))" % (
-                person_in('scheme_owner'), participants_in('scheme_participants')),
-            "(status='待测试方案' AND (%s OR %s))" % (
-                person_in('test_plan_owner'), participants_in('test_plan_participants')),
-            "(status='待验收确认' AND %s)" % person_in('confirmer', 'owner'),
-        ]
-    else:
-        # v17.9.23.0：一人多岗，确认人是本人（哪怕同时也是提出人/登记人）也进待办。
-        conds = [
-            "(status='待评审' AND %s)" % person_expr(review_assignee),
-            "(status='待方案' AND (%s OR %s))" % (
-                person_in('scheme_owner'), participants_in('scheme_participants')),
-            "(status='待测试方案' AND (%s OR %s))" % (
-                person_in('test_plan_owner'), participants_in('test_plan_participants')),
-            "(status='待验收确认' AND %s)" % person_in('confirmer', 'owner'),
-        ]
+    # v17.9.37.1：待方案但没指定方案负责人时，由需求负责人兜底（与 _can_scheme_edit 一致）。
+    scheme_assignee = "CASE WHEN trim(COALESCE(scheme_owner,''))='' THEN owner ELSE scheme_owner END"
+    # v17.9.23.0：一人多岗，确认人是本人（哪怕同时也是提出人/登记人）也进待办。
+    # v17.9.37.1：方案已定/交付中 追加“负责人 + 研发负责人跟进交付”。
+    conds = [
+        "(status='待评审' AND %s)" % person_expr(review_assignee),
+        "(status='待方案' AND (%s OR %s))" % (
+            person_expr(scheme_assignee), participants_in('scheme_participants')),
+        "(status='待测试方案' AND (%s OR %s))" % (
+            person_in('test_plan_owner'), participants_in('test_plan_participants')),
+        "(status='待验收确认' AND %s)" % person_in('confirmer', 'owner'),
+        "(status IN ('方案已定','交付中') AND %s)" % person_in('owner', 'dev_owner'),
+    ]
     return '(' + ' OR '.join(conds) + ')', args
 
 
