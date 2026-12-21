@@ -17,7 +17,7 @@ import zipfile
 from datetime import datetime
 from urllib.parse import quote
 
-from flask import (current_app, flash, jsonify, redirect, render_template,
+from flask import (abort, current_app, flash, jsonify, redirect, render_template,
                    request, send_file, send_from_directory, url_for)
 
 from plugin_system import get_plugin_db
@@ -4897,7 +4897,11 @@ def _save_report_form(rid, form=None):
 
 def _round_report_data(rid):
     r = _round_or_404(rid)
+    if not r:
+        abort(404, description='这一轮测试已不存在，可能所属测试任务已被删除')
     c = r['campaign']
+    if not c:
+        abort(404, description='这一轮所属的测试任务已被删除')
     stats = D.round_stats(rid)
     case_ids = D.effective_case_ids(rid)
     cases = []
