@@ -6,6 +6,8 @@ v10.5.0 只保留 WBS：核心常驻（个人中心/工作台）+ 唯一业务�
 import json
 import os
 import sqlite3
+import threading
+import time
 from datetime import datetime
 from flask import g, session, current_app, redirect, url_for, request, flash, has_request_context, jsonify
 
@@ -537,6 +539,47 @@ def _plugin_enabled(pid):
         return True
 
 
+# ============================================================
+# v17.9.34.0：工作台聚合结果短缓存
+# 20~30 人同时刷新工作台时，每个请求都要遍历所有已启用插件取待办（单次约 72 条 SQL），
+# 30 并发下首屏 P95 接近 2 秒。这里按「账号 + 角色」缓存聚合结果：
+#   - 有效期 12 秒，只影响统计与待办列表，不影响任何页面数据；
+#   - 任何业务写入都会走 log_operation()，写入时清空缓存，自己刚做的动作立刻可见；
+#   - 插件启停、登记表变化同样清空（见 plugin_registry 更新处）。
+# ============================================================
+_WB_CACHE = {}
+_WB_CACHE_LOCK = threading.Lock()
+_WB_CACHE_TTL = 12.0
+
+
+def wb_cache_get(username, role):
+    if not username:
+        return None
+    key = (username, role or '')
+    with _WB_CACHE_LOCK:
+        item = _WB_CACHE.get(key)
+        if not item:
+            return None
+        if time.time() - item['ts'] > _WB_CACHE_TTL:
+            _WB_CACHE.pop(key, None)
+            return None
+        return item['data']
+
+
+def wb_cache_set(username, role, data):
+    if not username:
+        return
+    with _WB_CACHE_LOCK:
+        if len(_WB_CACHE) > 800:
+            _WB_CACHE.clear()
+        _WB_CACHE[(username, role or '')] = {'ts': time.time(), 'data': data}
+
+
+def wb_cache_invalidate():
+    with _WB_CACHE_LOCK:
+        _WB_CACHE.clear()
+
+
 def collect_my_todos(db, username):
     """v13.0.0.13 跨插件「我的待办」聚合。
 
@@ -954,6 +997,7 @@ def log_operation(module, action, detail, operator='系统', project_id=None, ta
     if db is not None:
         try:
             db.execute(sql, params)
+            wb_cache_invalidate()
         except Exception as exc:
             if strict:
                 raise
@@ -964,6 +1008,7 @@ def log_operation(module, action, detail, operator='系统', project_id=None, ta
         con = sqlite3.connect(current_app.config['DATABASE'], timeout=5.0)
         con.execute(sql, params)
         con.commit()
+        wb_cache_invalidate()
     except Exception:
         if strict:
             raise

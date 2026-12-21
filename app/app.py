@@ -3560,73 +3560,123 @@ def validation_error(message, back_url=None):
 def index():
     db = get_db()
     # v10.5.0 只保留 WBS：工作台统计聚焦 WBS 计划
-    stats = {
-        'wbs_projects_total': db.execute('SELECT COUNT(*) FROM wbs_projects').fetchone()[0],
-        'wbs_projects_active': db.execute("SELECT COUNT(*) FROM wbs_projects WHERE status IN ('进行中','规划中')").fetchone()[0],
-        'wbs_projects_done': db.execute("SELECT COUNT(*) FROM wbs_projects WHERE status='已完成'").fetchone()[0],
-        'wbs_tasks_total': db.execute('SELECT COUNT(*) FROM wbs_tasks').fetchone()[0],
-        # v17.8.3.2：原名 wbs_tasks_pending 实为“待审批任务”，新键语义明确；旧键保留兼容。
-        'wbs_tasks_pending_approval': db.execute("SELECT COUNT(*) FROM wbs_tasks WHERE approval_status='待审批'").fetchone()[0],
-        'wbs_tasks_pending': db.execute("SELECT COUNT(*) FROM wbs_tasks WHERE approval_status='待审批'").fetchone()[0],
-        'wbs_tasks_active': db.execute("SELECT COUNT(*) FROM wbs_tasks WHERE status IN ('进行中','待开始') AND approval_status='已通过'").fetchone()[0],
-        'wbs_tasks_done': db.execute("SELECT COUNT(*) FROM wbs_tasks WHERE status='已完成'").fetchone()[0],
-        # v12.7.3 口径统一：与 WBS 预警看板一致（叶子任务 + 审批已通过 + 截止<今天 + 非完成/取消 + 截止非空）
-        'wbs_tasks_overdue': db.execute("SELECT COUNT(*) FROM wbs_tasks t WHERE t.plan_end IS NOT NULL AND t.plan_end!='' AND t.plan_end < date('now','localtime') AND t.status NOT IN ('已完成','已取消') AND t.approval_status='已通过' AND NOT EXISTS (SELECT 1 FROM wbs_tasks c WHERE c.parent_id=t.id)").fetchone()[0],
-    }
-    # v16.0.8.3：最近动态改为面板内分页，首屏取第一页，其余页由 /admin/logs/page 提供
-    LOG_PAGE_SIZE = 10
-    is_admin = session.get('user_role') == 'platform_admin'
-    log_total = db.execute('SELECT COUNT(*) FROM operation_logs').fetchone()[0] if is_admin else 0
-    log_pages = max(1, (log_total + LOG_PAGE_SIZE - 1) // LOG_PAGE_SIZE)
-    recent_logs = (db.execute('SELECT * FROM operation_logs ORDER BY created_at DESC, id DESC LIMIT ?',
-                              (LOG_PAGE_SIZE,)).fetchall() if is_admin else [])
-    # 我的待办任务
-    current_user = session.get('username', '')
+    # v17.9.34.0：工作台聚合结果按「账号 + 角色」短缓存 12 秒。
+    # 20~30 人同时打开工作台时，原来每人每次都重新遍历各插件取待办（单次约 72 条 SQL），
+    # 30 并发下 P95 接近 2 秒；缓存后同一账号的重复刷新直接复用结果。
+    # 任何业务写入都会经 log_operation() 清空这份缓存，所以自己刚做完的动作立刻能看到。
+    _wb_user = session.get('username', '')
+    _wb_role = session.get('user_role') or ''
+    is_admin = _wb_role == 'platform_admin'
+    current_user = _wb_user
     current_user_name = session.get('user_name') or current_user
-    my_wbs_overdue = db.execute(
-        "SELECT COUNT(*) FROM wbs_tasks t WHERE t.plan_end IS NOT NULL AND t.plan_end!='' "
-        "AND t.plan_end < date('now','localtime') AND t.status NOT IN ('已完成','已取消') "
-        "AND t.approval_status='已通过' AND (t.owner=? OR t.owner=?) "
-        "AND NOT EXISTS (SELECT 1 FROM wbs_tasks c WHERE c.parent_id=t.id)",
-        (current_user, current_user_name)).fetchone()[0]
-    my_tasks = db.execute("SELECT * FROM tasks WHERE assignee=? AND status IN ('待处理','进行中') ORDER BY priority DESC, due_date ASC LIMIT 8", (current_user,)).fetchall()
-    my_tasks_count = db.execute("SELECT COUNT(*) FROM tasks WHERE assignee=? AND status IN ('待处理','进行中')", (current_user,)).fetchone()[0]
-    # v13.0.0.13 跨插件「我的待办」：遍历已启用插件，各自按 my_todos 契约返回，
-    # 按插件分区块展示（不统一排序，区块内各插件自排）。
-    # v13.0.0.14：未登录态不能回退成 admin，否则会把管理员的待办显示给未识别用户。
-    todo_groups = []
-    if current_user:
-        try:
-            todo_groups = plugin_system.collect_my_todos(db, current_user)
-        except Exception:
-            todo_groups = []
-    # v13.0.0.18：每组自带四格统计（分组标题下按本组任务计算）
-    for _g in todo_groups:
-        _items = _g['items']
-        _g['stats'] = {
-            'total': len(_items),
-            'overdue': sum(1 for it in _items if it.get('level') == 'overdue'),
-            'soon': sum(1 for it in _items if it.get('level') == 'soon'),
-            'within7': sum(1 for it in _items if it.get('level') in ('soon', 'near')),
+    LOG_PAGE_SIZE = 10
+    _wb = plugin_system.wb_cache_get(_wb_user, _wb_role) if _wb_user else None
+    if _wb:
+        stats = _wb['stats']
+        log_total = _wb['log_total']
+        log_pages = _wb['log_pages']
+        recent_logs = _wb['recent_logs']
+        my_wbs_overdue = _wb['my_wbs_overdue']
+        my_tasks = _wb['my_tasks']
+        my_tasks_count = _wb['my_tasks_count']
+        todo_groups = _wb['todo_groups']
+        todo_total = _wb['todo_total']
+        todo_overdue = _wb['todo_overdue']
+        todo_stats = _wb['todo_stats']
+        admin_approvals = _wb['admin_approvals']
+    else:
+        # v17.9.34.0：8 条 COUNT 合并为 1 条条件聚合，WBS 任务多时也能少扫 4 遍表
+        _c = db.execute(
+            "SELECT "
+            " (SELECT COUNT(*) FROM wbs_projects) p_total,"
+            " (SELECT COUNT(*) FROM wbs_projects WHERE status IN ('进行中','规划中')) p_active,"
+            " (SELECT COUNT(*) FROM wbs_projects WHERE status='已完成') p_done,"
+            " COUNT(*) t_total,"
+            " COUNT(CASE WHEN approval_status='待审批' THEN 1 END) t_pending,"
+            " COUNT(CASE WHEN status IN ('进行中','待开始') AND approval_status='已通过' THEN 1 END) t_active,"
+            " COUNT(CASE WHEN status='已完成' THEN 1 END) t_done,"
+            " COUNT(CASE WHEN plan_end IS NOT NULL AND plan_end!='' AND plan_end < date('now','localtime')"
+            "   AND status NOT IN ('已完成','已取消') AND approval_status='已通过'"
+            "   AND NOT EXISTS (SELECT 1 FROM wbs_tasks c WHERE c.parent_id=wbs_tasks.id) THEN 1 END) t_overdue"
+            " FROM wbs_tasks").fetchone()
+        stats = {
+            'wbs_projects_total': _c['p_total'],
+            'wbs_projects_active': _c['p_active'],
+            'wbs_projects_done': _c['p_done'],
+            'wbs_tasks_total': _c['t_total'],
+            # v17.8.3.2：原名 wbs_tasks_pending 实为“待审批任务”，新键语义明确；旧键保留兼容。
+            'wbs_tasks_pending_approval': _c['t_pending'],
+            'wbs_tasks_pending': _c['t_pending'],
+            'wbs_tasks_active': _c['t_active'],
+            'wbs_tasks_done': _c['t_done'],
+            # v12.7.3 口径统一：与 WBS 预警看板一致（叶子任务 + 审批已通过 + 截止<今天 + 非完成/取消 + 截止非空）
+            'wbs_tasks_overdue': _c['t_overdue'],
         }
-    todo_total = sum(len(g['items']) for g in todo_groups)
-    todo_overdue = sum(1 for g in todo_groups for it in g['items'] if it.get('level') == 'overdue')
-    # v17.9.13.0：全平台待审批总览。只给平台管理员，独立于“我的待办”统计；
-    # 各插件/流程/平台表只提供数量和入口，不把明细混进个人待办。
-    admin_approvals = {'total': 0, 'cards': []}
-    if session.get('user_role') == 'platform_admin':
-        try:
-            admin_approvals = plugin_system.collect_admin_approvals(db, current_user)
-        except Exception:
-            admin_approvals = {'total': 0, 'cards': []}
-    # v13.0.0.16：面板头部四格统计（总数/逾期/3天内/7天内）+ 收起态预览
-    _all_todos = [it for g in todo_groups for it in g['items']]
-    todo_stats = {
-        'total': todo_total,
-        'overdue': todo_overdue,
-        'soon': sum(1 for it in _all_todos if it.get('level') == 'soon'),
-        'within7': sum(1 for it in _all_todos if it.get('level') in ('soon', 'near')),
-    }
+        # v16.0.8.3：最近动态改为面板内分页，首屏取第一页，其余页由 /admin/logs/page 提供
+        LOG_PAGE_SIZE = 10
+        is_admin = session.get('user_role') == 'platform_admin'
+        log_total = db.execute('SELECT COUNT(*) FROM operation_logs').fetchone()[0] if is_admin else 0
+        log_pages = max(1, (log_total + LOG_PAGE_SIZE - 1) // LOG_PAGE_SIZE)
+        recent_logs = (db.execute('SELECT * FROM operation_logs ORDER BY created_at DESC, id DESC LIMIT ?',
+                                  (LOG_PAGE_SIZE,)).fetchall() if is_admin else [])
+        # 我的待办任务
+        current_user = session.get('username', '')
+        current_user_name = session.get('user_name') or current_user
+        my_wbs_overdue = db.execute(
+            "SELECT COUNT(*) FROM wbs_tasks t WHERE t.plan_end IS NOT NULL AND t.plan_end!='' "
+            "AND t.plan_end < date('now','localtime') AND t.status NOT IN ('已完成','已取消') "
+            "AND t.approval_status='已通过' AND (t.owner=? OR t.owner=?) "
+            "AND NOT EXISTS (SELECT 1 FROM wbs_tasks c WHERE c.parent_id=t.id)",
+            (current_user, current_user_name)).fetchone()[0]
+        my_tasks = db.execute("SELECT * FROM tasks WHERE assignee=? AND status IN ('待处理','进行中') ORDER BY priority DESC, due_date ASC LIMIT 8", (current_user,)).fetchall()
+        my_tasks_count = db.execute("SELECT COUNT(*) FROM tasks WHERE assignee=? AND status IN ('待处理','进行中')", (current_user,)).fetchone()[0]
+        # v13.0.0.13 跨插件「我的待办」：遍历已启用插件，各自按 my_todos 契约返回，
+        # 按插件分区块展示（不统一排序，区块内各插件自排）。
+        # v13.0.0.14：未登录态不能回退成 admin，否则会把管理员的待办显示给未识别用户。
+        todo_groups = []
+        if current_user:
+            try:
+                todo_groups = plugin_system.collect_my_todos(db, current_user)
+            except Exception:
+                todo_groups = []
+        # v13.0.0.18：每组自带四格统计（分组标题下按本组任务计算）
+        for _g in todo_groups:
+            _items = _g['items']
+            _g['stats'] = {
+                'total': len(_items),
+                'overdue': sum(1 for it in _items if it.get('level') == 'overdue'),
+                'soon': sum(1 for it in _items if it.get('level') == 'soon'),
+                'within7': sum(1 for it in _items if it.get('level') in ('soon', 'near')),
+            }
+        todo_total = sum(len(g['items']) for g in todo_groups)
+        todo_overdue = sum(1 for g in todo_groups for it in g['items'] if it.get('level') == 'overdue')
+        # v17.9.13.0：全平台待审批总览。只给平台管理员，独立于“我的待办”统计；
+        # 各插件/流程/平台表只提供数量和入口，不把明细混进个人待办。
+        admin_approvals = {'total': 0, 'cards': []}
+        if session.get('user_role') == 'platform_admin':
+            try:
+                admin_approvals = plugin_system.collect_admin_approvals(db, current_user)
+            except Exception:
+                admin_approvals = {'total': 0, 'cards': []}
+        # v13.0.0.16：面板头部四格统计（总数/逾期/3天内/7天内）+ 收起态预览
+        _all_todos = [it for g in todo_groups for it in g['items']]
+        todo_stats = {
+            'total': todo_total,
+            'overdue': todo_overdue,
+            'soon': sum(1 for it in _all_todos if it.get('level') == 'soon'),
+            'within7': sum(1 for it in _all_todos if it.get('level') in ('soon', 'near')),
+        }
+
+        if _wb_user:
+            plugin_system.wb_cache_set(_wb_user, _wb_role, {
+                'stats': stats, 'log_total': log_total, 'log_pages': log_pages,
+                'recent_logs': recent_logs, 'my_wbs_overdue': my_wbs_overdue,
+                'my_tasks': my_tasks, 'my_tasks_count': my_tasks_count,
+                'todo_groups': todo_groups, 'todo_total': todo_total,
+                'todo_overdue': todo_overdue, 'todo_stats': todo_stats,
+                'admin_approvals': admin_approvals,
+            })
+
     now = datetime.now()
     week_map = {0:'周一',1:'周二',2:'周三',3:'周四',4:'周五',5:'周六',6:'周日'}
     # v12.7.10.22 修复：插件停用后工作台仍显示它的卡片/快捷入口，点进去被拦截。
