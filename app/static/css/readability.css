@@ -414,9 +414,15 @@ h1, h2, h3, h4 { color: var(--read-ink); }
 
 /* 用户管理：表格横向滚动，窄屏不把表头挤成竖排单字 */
 .admin-table-scroll { width: 100%; max-width: 100%; overflow-x: auto; }
-.admin-users-table { min-width: 980px; }
+/* v17.9.31.1：980px 装不下 9 列，角色/部门/状态/创建时间被挤到一个字一行（“系统管理/员”“启/用”）。
+   抬到 1100px 并给这几列禁止折行，整条信息不会再断成两行。 */
+.admin-users-table { min-width: 1100px; }
 .admin-users-table th { white-space: nowrap; }
-.admin-users-table td:nth-child(6) { white-space: nowrap; }
+.admin-users-table td:nth-child(4),
+.admin-users-table td:nth-child(5),
+.admin-users-table td:nth-child(6),
+.admin-users-table td:nth-child(7),
+.admin-users-table td:nth-child(8) { white-space: nowrap; }
 .admin-users-table th:nth-child(9) { width: 260px !important; }
 .admin-users-table td:nth-child(9) button { padding: 2px 5px !important; font-size: 12px !important; margin: 1px 0; }
 @media (max-width: 1100px) {
@@ -431,6 +437,4 @@ h1, h2, h3, h4 { color: var(--read-ink); }
   .admin-users-table th:nth-child(7) { width: 9% !important; }
   .admin-users-table th:nth-child(9) { width: 34% !important; }
   .admin-users-table td:nth-child(4) span { font-size: 12px !important; padding: 2px 5px !important; }
-  .admin-users-table th:nth-child(9) { width: 260px !important; }
-.admin-users-table td:nth-child(9) button { padding: 2px 5px !important; font-size: 12px !important; margin: 1px 0; }
 }

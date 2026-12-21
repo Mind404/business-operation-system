@@ -43,7 +43,10 @@
 .wbs-more>summary{list-style:none;cursor:pointer;letter-spacing:1px;font-weight:700}
 .wbs-more>summary::-webkit-details-marker{display:none}
 .wbs-more[open]>summary{background:#eef3fb;border-color:#93c5fd}
-.wbs-more-menu{position:absolute;right:0;top:32px;z-index:40;min-width:132px;padding:6px;background:#fff;border:1px solid #dfe6f1;border-radius:9px;box-shadow:0 10px 26px rgba(15,23,42,.14)}
+/* v17.9.31.1：菜单改 viewport 定位。原来绝对定位在表格里，被 .wbs-table-wrap 的 overflow-y:hidden 裁掉，
+   底部项目点「···」只能看到一条白边。fixed 定位不受祖先 overflow 裁切影响。 */
+.wbs-more-menu{position:fixed;z-index:1200;min-width:140px;padding:6px;background:#fff;border:1px solid #dfe6f1;border-radius:9px;box-shadow:0 10px 26px rgba(15,23,42,.18);display:none}
+.wbs-more[open]>.wbs-more-menu{display:block}
 .wbs-more-danger{display:block;width:100%;padding:7px 10px;border:0;background:none;border-radius:6px;color:#b42318;font-size:13.5px;font-weight:600;text-align:left;cursor:pointer;white-space:nowrap}
 .wbs-more-danger:hover{background:#fef2f2}
 .wbs-month-filter{display:inline-flex;align-items:center;gap:6px;font-size:13.5px;color:#31435c}
@@ -186,4 +189,48 @@ document.addEventListener('click', function (e) {
     </tbody>
 </table>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+    // 更多操作菜单：按按钮实际位置摆到 viewport 上，避免被表格容器裁切
+    function closeAll(except) {
+        document.querySelectorAll('details.wbs-more[open]').forEach(function (d) {
+            if (d !== except) d.open = false;
+        });
+    }
+    function place(d) {
+        var s = d.querySelector('summary');
+        var m = d.querySelector('.wbs-more-menu');
+        if (!s || !m) return;
+        m.style.display = 'block';
+        var r = s.getBoundingClientRect();
+        var w = m.offsetWidth || 140;
+        var h = m.offsetHeight || 48;
+        var gap = 6, pad = 8;
+        var left = Math.min(Math.max(pad, r.right - w), window.innerWidth - w - pad);
+        var top = r.bottom + gap;
+        if (top + h > window.innerHeight - pad) top = Math.max(pad, r.top - h - gap);
+        m.style.left = left + 'px';
+        m.style.top = top + 'px';
+        m.style.right = 'auto';
+    }
+    document.querySelectorAll('details.wbs-more').forEach(function (d) {
+        d.addEventListener('toggle', function () {
+            var m = d.querySelector('.wbs-more-menu');
+            if (!m) return;
+            if (d.open) { closeAll(d); place(d); }
+            else { m.style.display = 'none'; }
+        });
+    });
+    window.addEventListener('scroll', function () { closeAll(null); }, true);
+    window.addEventListener('resize', function () { closeAll(null); });
+    document.addEventListener('click', function (e) {
+        document.querySelectorAll('details.wbs-more[open]').forEach(function (d) {
+            if (!d.contains(e.target)) d.open = false;
+        });
+    });
+})();
+</script>
 {% endblock %}

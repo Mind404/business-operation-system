@@ -23,16 +23,23 @@
     .prog-auto .pct{font-size:12.5px;color:#2563eb;min-width:34px;display:inline-block;text-align:left;}
     /* v17.9.26：多级父任务用由深到浅的底色 + 左侧层级线区分，叶子任务保持白底 */
     .wbs-parent > td{transition:background .12s;}
-    .wbs-lv-0{background:#dbe7f7;font-weight:700;}
-    .wbs-lv-0 > td:first-child{border-left:4px solid #2563eb;}
-    .wbs-lv-1{background:#e8f1fc;font-weight:650;}
-    .wbs-lv-1 > td:first-child{border-left:4px solid #60a5fa;}
-    .wbs-lv-2{background:#f2f7fe;font-weight:600;}
-    .wbs-lv-2 > td:first-child{border-left:3px solid #93c5fd;}
-    .wbs-lv-3{background:#f8fbff;font-weight:550;}
-    .wbs-lv-3 > td:first-child{border-left:3px solid #bfdbfe;}
+    /* v17.9.31.1：加深层级底色。原四档对白底对比度只有 1.25/1.14/1.08/1.04，
+       相邻层差 1.10/1.06/1.04，低于人眼可辨阈值（约 1.15），实际用起来“看不出父任务”。
+       新四档 1.48/1.26/1.13/1.05，相邻层差 1.17/1.12/1.08，左竖条同步加粗，拉开层次。 */
+    .wbs-lv-0{background:#bfd7f0;font-weight:700;}
+    .wbs-lv-0 > td:first-child{border-left:6px solid #1d4ed8 !important;}
+    .wbs-lv-1{background:#d8e7f8;font-weight:650;}
+    .wbs-lv-1 > td:first-child{border-left:5px solid #3b82f6 !important;}
+    .wbs-lv-2{background:#eaf2fc;font-weight:600;}
+    .wbs-lv-2 > td:first-child{border-left:4px solid #60a5fa !important;}
+    .wbs-lv-3{background:#f7fafd;font-weight:550;}
+    .wbs-lv-3 > td:first-child{border-left:3px solid #93c5fd !important;}
     .wbs-lv-4{background:#fcfdff;font-weight:500;}
-    .wbs-lv-4 > td:first-child{border-left:3px solid #dbeafe;}
+    .wbs-lv-4 > td:first-child{border-left:3px solid #bfdbfe !important;}
+    /* v17.9.31.1：工作内容 / 交付物标准 最多显示 3 行，超出省略，点击在弹窗里看全文并编辑 */
+    #wbsTable td.wbs-long{white-space:normal;vertical-align:top;}
+    #wbsTable td.wbs-long > span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;cursor:pointer;}
+    #wbsTable td.wbs-long > span.wbs-ro:hover{color:#1d4ed8;}
 </style>
 <div style="margin-bottom:14px;display:flex;gap:8px;flex-wrap:wrap;">
     <a href="{{ url_for('wbs.wbs_projects') }}" style="display:inline-flex;align-items:center;height:30px;padding:0 13px;font-size:13.5px;border:1px solid #ccd2e0;border-radius:6px;background:#fff;color:#33415c;text-decoration:none;transition:background .12s,border-color .12s;" onmouseover="this.style.background='#f3f6fb'" onmouseout="this.style.background='#fff'">← 返回项目列表</a>
@@ -135,10 +142,10 @@
 
 <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:-2px 0 8px 2px;font-size:12.5px;color:#64748b;">
     <span>父任务底色：</span>
-    <span style="display:inline-flex;align-items:center;gap:4px;"><i style="width:14px;height:10px;background:#dbe7f7;border-left:3px solid #2563eb;display:inline-block;"></i>1级</span>
-    <span style="display:inline-flex;align-items:center;gap:4px;"><i style="width:14px;height:10px;background:#e8f1fc;border-left:3px solid #60a5fa;display:inline-block;"></i>2级</span>
-    <span style="display:inline-flex;align-items:center;gap:4px;"><i style="width:14px;height:10px;background:#f2f7fe;border-left:2px solid #93c5fd;display:inline-block;"></i>3级</span>
-    <span style="display:inline-flex;align-items:center;gap:4px;"><i style="width:14px;height:10px;background:#f8fbff;border-left:2px solid #bfdbfe;display:inline-block;"></i>4级及以下</span>
+    <span style="display:inline-flex;align-items:center;gap:4px;"><i style="width:14px;height:10px;background:#bfd7f0;border-left:5px solid #1d4ed8;display:inline-block;"></i>1级</span>
+    <span style="display:inline-flex;align-items:center;gap:4px;"><i style="width:14px;height:10px;background:#d8e7f8;border-left:5px solid #3b82f6;display:inline-block;"></i>2级</span>
+    <span style="display:inline-flex;align-items:center;gap:4px;"><i style="width:14px;height:10px;background:#eaf2fc;border-left:4px solid #60a5fa;display:inline-block;"></i>3级</span>
+    <span style="display:inline-flex;align-items:center;gap:4px;"><i style="width:14px;height:10px;background:#f7fafd;border-left:3px solid #93c5fd;display:inline-block;"></i>4级及以下</span>
     <span style="display:inline-flex;align-items:center;gap:4px;"><i style="width:14px;height:10px;background:#fff;border:1px solid #d0d7e5;display:inline-block;"></i>末级任务</span>
 </div>
 
@@ -242,18 +249,18 @@
 
 <!-- WBS表格 -->
 <div id="wbsWrap" style="overflow-x:auto;padding-bottom:96px;">
-<table id="wbsTable" style="width:100%;min-width:1560px;border-collapse:collapse;font-size:13.8px;background:#fff;border:1px solid #dce6f3;table-layout:fixed;">
+<table id="wbsTable" style="width:100%;min-width:1860px;border-collapse:collapse;font-size:13.8px;background:#fff;border:1px solid #dce6f3;table-layout:fixed;">
     <thead>
         <tr style="background:#f7faff;color:#33455f;">
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:110px;">WBS</th>
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:180px;">阶段/任务</th>
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:100px;">版本</th>
-            <th style="padding:9px 6px;border:1px solid #d0d7e5;min-width:120px;">工作内容</th>
+            <th style="padding:9px 6px;border:1px solid #d0d7e5;width:300px;">工作内容</th>
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:80px;">负责人</th>
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:100px;">协作/支撑</th>
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:84px;">开始</th>
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:84px;">结束</th>
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:120px;">交付物标准</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:220px;">交付物标准</th>
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:80px;">状态</th>
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:150px;">进度</th>
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:60px;">进展</th>
@@ -302,10 +309,10 @@
                 <span style="color:#cbd5e1;">—</span>
                 {% endif %}
             </td>
-            <td style="padding:7px 6px;border:1px solid #d0d7e5;">
+            <td class="wbs-long" style="padding:7px 6px;border:1px solid #d0d7e5;">
                 {% if t.can_content %}
                 <span class="cell" data-field="work_content" data-tid="{{ t.id }}">{{ t.work_content or '' }}</span>
-                {% else %}<span title="工作内容仅项目负责人 / 管理员可修改">{{ t.work_content or '' }}</span>{% endif %}
+                {% else %}<span class="wbs-ro" data-field="work_content" data-tid="{{ t.id }}" data-ro-title="工作内容（只读）" title="工作内容仅项目负责人 / 管理员可修改；点此查看全文">{{ t.work_content or '' }}</span>{% endif %}
             </td>
             <td style="padding:7px 6px;border:1px solid #d0d7e5;">
                 {% if t.can_struct %}
@@ -327,10 +334,10 @@
                 <span class="cell" data-field="plan_end" data-tid="{{ t.id }}">{{ t.plan_end or '' }}</span>
                 {% else %}{{ t.plan_end or '' }}{% endif %}
             </td>
-            <td style="padding:7px 6px;border:1px solid #d0d7e5;">
+            <td class="wbs-long" style="padding:7px 6px;border:1px solid #d0d7e5;">
                 {% if t.can_content %}
                 <span class="cell" data-field="deliverable" data-tid="{{ t.id }}">{{ t.deliverable or '' }}</span>
-                {% else %}<span title="交付物标准仅项目负责人 / 管理员可修改">{{ t.deliverable or '' }}</span>{% endif %}
+                {% else %}<span class="wbs-ro" data-field="deliverable" data-tid="{{ t.id }}" data-ro-title="交付物标准（只读）" title="交付物标准仅项目负责人 / 管理员可修改；点此查看全文">{{ t.deliverable or '' }}</span>{% endif %}
             </td>
             <td style="padding:7px 4px;border:1px solid #d0d7e5;text-align:center;" title="{% if t.has_kids %}父任务状态由子任务自动汇总，手动修改会在下次打开时被算回{% elif current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后才能修改状态{% endif %}">
                 {% if t.can_exec %}
@@ -960,8 +967,9 @@ const WBS_TEXT_FIELDS = {
     }
 };
 
-function openTextEditor(el, tid, field, old) {
+function openTextEditor(el, tid, field, old, opts) {
     if (document.querySelector('[data-wbs-text-editor]')) return;
+    const readonly = !!(opts && opts.readOnly);
     const cfg = WBS_TEXT_FIELDS[field] || WBS_TEXT_FIELDS.remark;
     const draftKey = `wbsTextDraft:${tid}:${field}`;
     const mask = document.createElement('div');
@@ -977,10 +985,10 @@ function openTextEditor(el, tid, field, old) {
     const headText = document.createElement('div');
     const h = document.createElement('div');
     h.id = 'wbsEditorTitle';
-    h.textContent = cfg.title;
+    h.textContent = readonly ? (cfg.title + '（只读）') : cfg.title;
     h.style.cssText = 'font-size:16px;font-weight:600;color:#111827;line-height:1.4;';
     const sub = document.createElement('div');
-    sub.textContent = cfg.tip + ' · Ctrl+Enter 保存';
+    sub.textContent = readonly ? '只读查看 · 需要修改请联系项目负责人 / 管理员' : cfg.tip + ' · Ctrl+Enter 保存';
     sub.style.cssText = 'font-size:13px;color:#52637a;margin-top:3px;';
     headText.appendChild(h); headText.appendChild(sub);
 
@@ -1008,24 +1016,26 @@ function openTextEditor(el, tid, field, old) {
     ta.style.cssText = `width:100%;height:${cfg.height}px;min-height:110px;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:8px;padding:10px 12px;font-size:15px;line-height:1.7;resize:vertical;outline:none;font-family:inherit;color:#111827;background:#fff;`;
     ta.placeholder = cfg.placeholder;
     ta.value = old;
+    if (readonly) { ta.readOnly = true; ta.style.background = '#f8fafc'; ta.style.cursor = 'default'; ta.style.height = Math.max(cfg.height + 60, 200) + 'px'; }
     ta.addEventListener('focus', () => { ta.style.borderColor = '#2563eb'; ta.style.boxShadow = '0 0 0 3px #dbeafe'; });
     ta.addEventListener('blur', () => { ta.style.borderColor = '#cbd5e1'; ta.style.boxShadow = 'none'; });
 
     const status = document.createElement('div');
     status.style.cssText = 'min-height:20px;font-size:12.5px;color:#64748b;margin-top:7px;line-height:1.45;';
-    status.textContent = '点击空白处不会关闭，避免误触丢失内容';
+    status.textContent = readonly ? '此字段只有项目负责人 / 管理员可修改' : '点击空白处不会关闭，避免误触丢失内容';
 
     const btns = document.createElement('div');
     btns.style.cssText = 'margin-top:10px;display:flex;justify-content:flex-end;align-items:center;gap:10px;';
     const cancel = document.createElement('button');
     cancel.type = 'button';
-    cancel.textContent = '取消';
+    cancel.textContent = readonly ? '关闭' : '取消';
     cancel.style.cssText = 'padding:8px 20px;border:1px solid #cbd5e1;background:#fff;border-radius:8px;font-size:14px;cursor:pointer;color:#374151;';
     const save = document.createElement('button');
     save.type = 'button';
     save.textContent = '保存';
     save.style.cssText = 'padding:8px 24px;border:none;background:#2563eb;color:#fff;border-radius:8px;font-size:14px;cursor:pointer;';
-    btns.appendChild(cancel); btns.appendChild(save);
+    btns.appendChild(cancel);
+    if (!readonly) btns.appendChild(save);
     box.appendChild(ta); box.appendChild(status); box.appendChild(btns);
     mask.appendChild(box);
     mask.setAttribute('data-wbs-text-editor', '1');
@@ -1035,7 +1045,7 @@ function openTextEditor(el, tid, field, old) {
     ta.setSelectionRange(ta.value.length, ta.value.length);
 
     // 恢复同一任务+字段的未保存草稿；只有“打开弹窗时的原值”仍一致才恢复，避免旧草稿覆盖新内容
-    try {
+    if (!readonly) try {
         const raw = localStorage.getItem(draftKey);
         if (raw) {
             const obj = JSON.parse(raw);
@@ -1052,7 +1062,7 @@ function openTextEditor(el, tid, field, old) {
     } catch (e) {}
 
     let closed = false, saving = false, saved = false;
-    const isDirty = () => ta.value !== old;
+    const isDirty = () => !readonly && ta.value !== old;
     const beforeUnload = e => {
         if (closed || !isDirty()) return;
         e.preventDefault();
@@ -1093,7 +1103,7 @@ function openTextEditor(el, tid, field, old) {
     });
 
     const submit = () => {
-        if (saving || closed) return;
+        if (readonly || saving || closed) return;
         if (!isDirty()) { clearDraft(); close(); return; }
         saving = true;
         save.disabled = true;
@@ -1396,6 +1406,19 @@ document.querySelectorAll('.cell').forEach(el => {
     });
 });
 
+
+// v17.9.31.1：工作内容 / 交付物标准 列宽有限、最多显示 3 行；无编辑权的人点开只读弹窗看全文
+document.querySelectorAll('.wbs-ro').forEach(el => {
+    el.addEventListener('click', () => {
+        openTextEditor(el, el.dataset.tid, el.dataset.field, el.textContent, {readOnly: true});
+    });
+});
+// 被截断的单元格补 title，鼠标悬停能看全文，避免“只剩三行 + 省略号”看不出后面写了什么
+requestAnimationFrame(() => {
+    document.querySelectorAll('#wbsTable td.wbs-long > span').forEach(sp => {
+        if (sp.scrollHeight > sp.clientHeight + 2) sp.title = sp.textContent.trim();
+    });
+});
 
 // v13.0.0.29：把某个任务行的状态/进度直接刷成给定值（用于自身联动与父任务上卷的即时回显）
 function wbsSetRow(tid, st, pg) {
