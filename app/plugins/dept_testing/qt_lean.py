@@ -346,6 +346,113 @@ def _task_progress(cid):
     }
 
 
+# ---------------- 执行页：筛选下推 SQL + 分段渲染 ----------------
+# 口径：筛选与命中总数都在库上算（WHERE / COUNT(*)），分段只决定先渲染哪一段；
+# 搜索、下拉候选、批量动作都作用于整个迭代，不受当前这段限制。
+EXEC_FILTERS = ('q', 'result', 'req', 'priority', 'case_type', 'test_env')
+EXEC_PAGE_SIZE = 200
+
+_EXEC_SELECT = ('SELECT cs.*, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS _req_code, '
+                'r.title AS _req_title FROM %s cs LEFT JOIN %s r ON r.id=cs.requirement_id '
+                'LEFT JOIN %s p ON p.id=cs.point_id LEFT JOIN %s e ON e.case_id=cs.id AND e.round_id=?')
+
+_EXEC_FROM = lambda: _EXEC_SELECT % (D.t('qt_cases'), D.t('qt_requirements'), D.t('qt_points'), D.t('qt_executions'))
+
+
+def _exec_where(filters, ids):
+    if not ids:
+        return None, []
+    parts = ['cs.deleted_at IS NULL', 'cs.id IN (%s)' % ','.join('?' * len(ids))]
+    args = list(ids)
+    kw = (filters.get('q') or '').strip()
+    if kw:
+        like = '%' + kw.replace('%', '').replace('_', '') + '%'
+        parts.append('(cs.code LIKE ? OR cs.title LIKE ? OR COALESCE(r.demand_no, r.code, "") LIKE ?)')
+        args += [like, like, like]
+    result = (filters.get('result') or '').strip()
+    if result in ('pass', 'fail', 'blocked', 'notrun'):
+        parts.append('COALESCE(e.result, "notrun") = ?')
+        args.append(result)
+    for key, col in (('req', 'cs.requirement_id'),):
+        v = str(filters.get(key) or '').strip()
+        if v.isdigit():
+            parts.append('%s = ?' % col)
+            args.append(int(v))
+    for key, col in (('priority', 'cs.priority'), ('case_type', 'cs.case_type'), ('test_env', 'cs.test_env')):
+        v = (filters.get(key) or '').strip()
+        if v:
+            parts.append('%s = ?' % col)
+            args.append(v)
+    return ' AND '.join(parts), args
+
+
+def _exec_group(rows):
+    """按需求分组（保持需求顺序），未挂需求的进公共用例组。"""
+    order, bucket = [], {}
+    for c in rows:
+        rid_ = int(c.get('requirement_id') or 0)
+        if rid_ not in bucket:
+            bucket[rid_] = []
+            order.append(rid_)
+        bucket[rid_].append(c)
+    groups, base = [], []
+    for rid_ in order:
+        cases = bucket[rid_]
+        if not rid_:
+            base = cases
+            continue
+        req = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_requirements'), (rid_,)) or {}
+        req = dict(req)
+        req.setdefault('id', rid_)
+        req['demand_no'] = req.get('demand_no') or ''
+        req['code'] = req.get('code') or ('REQ-%s' % rid_)
+        groups.append({'req': req, 'cases': cases})
+    return groups, base
+
+
+def _exec_page(rid, filters, raw_page, per=EXEC_PAGE_SIZE):
+    """返回 (命中总数, 需求分组, 公共用例, 总段数, 当前段号)。"""
+    ids = sorted(D.effective_case_ids(rid))
+    where, args = _exec_where(filters, ids)
+    if not where:
+        return 0, [], [], 1, 1
+    base = _EXEC_FROM()
+    total = D.scalar('SELECT COUNT(*) FROM (%s WHERE %s)' % (base, where), tuple([rid] + args)) or 0
+    pages = max(1, int((total + per - 1) // per))
+    page = min(max(_as_int(raw_page, 1) or 1, 1), pages)
+    rows = D.q(base + ' WHERE ' + where + ' ORDER BY cs.requirement_id, cs.id LIMIT ? OFFSET ?',
+               tuple([rid] + args + [per, (page - 1) * per]))
+    for row in rows:
+        row.pop('_req_code', None)
+        row.pop('_req_title', None)
+    groups, base_cases = _exec_group(rows)
+    return total, groups, base_cases, pages, page
+
+
+def _exec_filter_options(rid):
+    """下拉候选取全库字典，不由当前这段数据推导。"""
+    ids = sorted(D.effective_case_ids(rid))
+    if not ids:
+        return {'priorities': [], 'types': [], 'envs': []}
+    rows = D.q('SELECT DISTINCT priority, case_type, test_env FROM %s WHERE deleted_at IS NULL AND id IN (%s)'
+               % (D.t('qt_cases'), ','.join('?' * len(ids))), tuple(ids))
+    return {'priorities': sorted({x['priority'] for x in rows if x.get('priority')}),
+            'types': sorted({x['case_type'] for x in rows if x.get('case_type')}),
+            'envs': sorted({x['test_env'] for x in rows if x.get('test_env')})}
+
+
+def _exec_req_options(rid):
+    """需求下拉取本轮全部范围需求，不受分段影响。"""
+    out = []
+    for rid_ in sorted(D.scope_requirement_ids(rid)):
+        req = D.one('SELECT * FROM %s WHERE id=? AND deleted_at IS NULL' % D.t('qt_requirements'), (rid_,))
+        if not req:
+            continue
+        out.append({'id': req['id'],
+                    'label': '%s %s' % (req.get('demand_no') or req.get('code') or '', req.get('title') or '')})
+    return out
+
+
 def _case_exec_map(rid):
     rows = D.q('SELECT * FROM %s WHERE round_id=?' % D.t('qt_executions'), (int(rid),))
     return {int(x['case_id']): x for x in rows}
@@ -790,6 +897,19 @@ def task_detail(cid):
     reqs, base_cases = test_assets.scope_rows(r['id']) if r else ([], [])
     exec_map = _case_exec_map(r['id']) if r and tab == 'exec' else {}
     exec_atts = _exec_attachment_map(r['id']) if r and tab == 'exec' else {}
+    # 执行页：筛选在库上算、总数用 COUNT(*)、每段 200 条渲染
+    exec_filters = {k: (request.args.get(k) or '').strip() for k in EXEC_FILTERS}
+    exec_total, exec_reqs, exec_base, exec_pages, exec_page = (0, [], [], 1, 1)
+    exec_options = {'priorities': [], 'types': [], 'envs': []}
+    exec_req_options = []
+    exec_qs = ''
+    if r and tab == 'exec':
+        exec_total, exec_reqs, exec_base, exec_pages, exec_page = _exec_page(
+            r['id'], exec_filters, request.args.get('page'))
+        exec_options = _exec_filter_options(r['id'])
+        exec_req_options = _exec_req_options(r['id'])
+        exec_qs = urlencode([('tab', 'exec'), ('rid', r['id'])] +
+                            [(k, v) for k, v in exec_filters.items() if v]) + '&'
     fix_defects = D.round_fix_defects(r['id']) if r else []
     fix_ids = [int(x['id']) for x in fix_defects]
     defects_all = _task_defects(cid)
@@ -938,7 +1058,10 @@ def task_detail(cid):
         transfer=tr, confirm_status=st, status_label=status_label, accepted=accepted,
         version=version, vinfo=vinfo, version_comp=version_comp, snap=snap, stats=stats, task_stats=task_stats, report_count=report_count, report_rows=report_rows, reqs=reqs, base_cases=base_cases,
         open_defects=D.open_defect_count(cid) if not round_done else int((r or {}).get('open_defects_at_complete') or 0),
-        exec_map=exec_map, exec_atts=exec_atts, defects=defects, defect_total=defect_total, defect_open_total=defect_open_total, defect_page=defect_page, defect_pages=defect_pages, defect_status=DEFECT_STATUS,
+        exec_map=exec_map, exec_atts=exec_atts, exec_reqs=exec_reqs, exec_base=exec_base,
+        exec_total=exec_total, exec_pages=exec_pages, exec_page=exec_page, exec_filters=exec_filters,
+        exec_options=exec_options, exec_req_options=exec_req_options, exec_qs=exec_qs,
+        exec_scope_total=len(D.effective_case_ids(r['id'])) if r else 0, defects=defects, defect_total=defect_total, defect_open_total=defect_open_total, defect_page=defect_page, defect_pages=defect_pages, defect_status=DEFECT_STATUS,
         fix_defects=fix_defects, fix_ids=fix_ids, regression_selected_ids=regression_selected_ids, transfer_pick_defects=transfer_pick_defects,
         selected_defect_rows=selected_defect_rows,
         transfer_reqs=transfer_reqs, new_req_ids=new_req_ids,

@@ -775,7 +775,7 @@
       {% if round and (round.pure_regression or '-REG' in (round.version_no or '')) %}<span class="qt-tag t-blue" style="vertical-align:2px;margin-left:6px">发布后回归 · 不改发布状态</span>{% endif %}
     </h3><span class="qt-sub">{{ round.name if round else '无轮次' }} · {{ round.status if round else '' }} · <a href="?tab=defects{% if round %}&rid={{ round.id }}{% endif %}">本任务缺陷 {{ defect_total }} →</a>
       {% if can_exec and round and (round.status or '') not in ('已完成','已归档','完成') %}
-      <button class="qt-btn qt-btn-primary" type="button" id="save-all-exec" style="margin-left:12px">保存本轮全部结果</button>
+      <button class="qt-btn qt-btn-primary" type="button" id="save-all-exec" style="margin-left:12px">保存本段结果（{{ exec_reqs|map(attribute='cases')|map('length')|sum + exec_base|length }} 条）</button>
       {% endif %}
     </span></div>
     {% if round and round.status == '已完成' %}
@@ -786,11 +786,41 @@
       <div class="qt-reason"><b>当前账号不能执行</b><span> 只有任务负责人/创建人或测试管理员可以保存执行结果；可以查看范围和结果。</span></div>
     {% endif %}
 
+    <form method="get" class="qt-toolbar" style="flex-wrap:wrap;gap:6px">
+      <input type="hidden" name="tab" value="exec"><input type="hidden" name="rid" value="{{ round.id if round else 0 }}">
+      <input class="qt-input" name="q" value="{{ exec_filters.q }}" placeholder="搜用例编号 / 标题 / 需求编号" style="max-width:260px;flex:none">
+      <select class="qt-input" name="result" style="max-width:130px;flex:none">
+        <option value="">全部结果</option>
+        {% for k, v in [('notrun','未执行'),('pass','通过'),('fail','不通过'),('blocked','阻塞')] %}
+        <option value="{{ k }}" {{ 'selected' if exec_filters.result == k }}>{{ v }}</option>{% endfor %}
+      </select>
+      <select class="qt-input" name="req" style="max-width:240px;flex:none">
+        <option value="">全部需求</option>
+        {% for x in exec_req_options %}<option value="{{ x.id }}" {{ 'selected' if exec_filters.req == x.id|string }}>{{ x.label }}</option>{% endfor %}
+      </select>
+      <select class="qt-input" name="priority" style="max-width:110px;flex:none">
+        <option value="">优先级</option>
+        {% for x in exec_options.priorities %}<option value="{{ x }}" {{ 'selected' if exec_filters.priority == x }}>{{ x }}</option>{% endfor %}
+      </select>
+      <select class="qt-input" name="case_type" style="max-width:120px;flex:none">
+        <option value="">用例类型</option>
+        {% for x in exec_options.types %}<option value="{{ x }}" {{ 'selected' if exec_filters.case_type == x }}>{{ x }}</option>{% endfor %}
+      </select>
+      <select class="qt-input" name="test_env" style="max-width:120px;flex:none">
+        <option value="">测试环境</option>
+        {% for x in exec_options.envs %}<option value="{{ x }}" {{ 'selected' if exec_filters.test_env == x }}>{{ x }}</option>{% endfor %}
+      </select>
+      <button class="qt-btn qt-btn-sm">筛选</button>
+      {% if exec_filters.q or exec_filters.result or exec_filters.req or exec_filters.priority or exec_filters.case_type or exec_filters.test_env %}
+      <a class="qt-btn qt-btn-sm qt-btn-ghost" href="?tab=exec&rid={{ round.id if round else 0 }}">清空</a>{% endif %}
+      <span class="qt-small qt-muted">当前筛选命中 <b>{{ exec_total }}</b> 条{% if exec_total != exec_scope_total %}（本轮全部 {{ exec_scope_total }} 条）{% endif %} · 第 {{ exec_page }}/{{ exec_pages }} 段，每段 200 条</span>
+    </form>
+
     <div class="qt-table-wrap">
       <table class="qt-table qt-exec-table">
         <thead><tr><th style="width:31%">用例（编号 / 标题）</th><th style="width:7%">优先级</th><th style="width:14%">类型 / 环境</th><th style="width:33%">执行结果 / 缺陷 / 备注</th><th style="width:15%">测试证据</th></tr></thead>
         <tbody>
-        {% for x in reqs %}
+        {% for x in exec_reqs %}
           <tr class="qt-req-row">
             <td colspan="5">
               <span class="code">{{ x.req.demand_no or x.req.code }}</span><span class="title">{{ x.req.title }}</span>
@@ -853,7 +883,7 @@
           <tr class="qt-req-row">
             <td colspan="5"><span class="code">PUBLIC</span><span class="title">公共用例（未挂需求）</span><span class="meta">跨版本复用</span><span class="count">{{ base_cases|length }} 条用例</span></td>
           </tr>
-          {% for c in base_cases %}
+          {% for c in exec_base %}
           {% set e = exec_map.get(c.id) %}
           {% set atts = exec_atts.get(c.id, []) %}
           <tr class="qt-case-row">
@@ -904,12 +934,24 @@
           </tr>
           {% endfor %}
         {% endif %}
-        {% if not reqs and not base_cases %}
+        {% if not exec_reqs and not exec_base %}
           <tr><td colspan="5"><div class="qt-empty">测试范围为空。先从用例库增补，或到需求工单锁定测试方案后重新转测。</div></td></tr>
         {% endif %}
         </tbody>
       </table>
     </div>
+    {% if exec_pages > 1 %}
+    {% set elo = [1, exec_page - 3]|max %}{% set ehi = [exec_pages, exec_page + 3]|min %}
+    <div class="qt-pager">
+      <span>共 {{ exec_total }} 条（当前筛选）· 第 {{ exec_page }}/{{ exec_pages }} 段 · 每段 200 条</span>
+      {% if exec_page > 1 %}<a href="{{ url_for('dept_testing.task_detail', cid=camp.id) ~ '?' ~ exec_qs ~ 'page=' ~ (exec_page-1) }}" onclick="return qtExecLeave()">上一页</a>{% endif %}
+      {% for p in range(elo, ehi + 1) %}
+        {% if p == exec_page %}<span class="on">{{ p }}</span>
+        {% else %}<a href="{{ url_for('dept_testing.task_detail', cid=camp.id) ~ '?' ~ exec_qs ~ 'page=' ~ p }}" onclick="return qtExecLeave()">{{ p }}</a>{% endif %}
+      {% endfor %}
+      {% if exec_page < exec_pages %}<a href="{{ url_for('dept_testing.task_detail', cid=camp.id) ~ '?' ~ exec_qs ~ 'page=' ~ (exec_page+1) }}" onclick="return qtExecLeave()">下一页</a>{% endif %}
+    </div>
+    {% endif %}
   </div>
 
   {% elif tab == 'defects' %}
@@ -1139,6 +1181,17 @@ function lockWfApproval(form, event){
   syncWaiver();
 })();
 (function(){
+  document.querySelectorAll('.qt-exec-form').forEach(function (f) {
+    f.querySelectorAll('select,input').forEach(function (el) {
+      el.addEventListener('change', function () { f.dataset.dirty = '1'; });
+    });
+  });
+  function qtExecLeave() {
+    var dirty = document.querySelectorAll('.qt-exec-form[data-dirty="1"]').length;
+    if (!dirty) return true;
+    return confirm('本段还有 ' + dirty + ' 条改过但没保存，翻页后这些修改会丢失。确定翻页吗？');
+  }
+  window.qtExecLeave = qtExecLeave;
   var btn = document.getElementById('save-all-exec');
   if (!btn) return;
   btn.addEventListener('click', async function(){
