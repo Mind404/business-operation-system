@@ -426,6 +426,20 @@ def _to_username(text):
     return _to_username_info(text)[0]
 
 
+def _collab_text(text):
+    """协作/支撑（v17.9.32.0）：按用户要求只作自由文本，不再强制转成账号。
+    保留原文，仅统一分隔符并去重；命中的账号在展示时会回填显示名。"""
+    raw = (text or '').strip()
+    if not raw:
+        return ''
+    parts = [x.strip() for x in _re.split(r'[,，、;；/]+', raw) if x.strip()]
+    out = []
+    for part in parts:
+        if part not in out:
+            out.append(part)
+    return '、'.join(out)
+
+
 def _to_usernames_multi(text):
     """多人文本 → 逗号分隔账号串；未匹配的原文保留，不阻断保存。"""
     raw = (text or '').strip()
@@ -2102,7 +2116,7 @@ def wbs_task_add(pid):
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
         (pid, code, parent_id, name,
          request.form.get('work_content',''), _to_username(request.form.get('owner','')),
-         _to_usernames_multi(request.form.get('collaborators','')),
+         _collab_text(request.form.get('collaborators','')),
          start_date, end_date,
          request.form.get('deliverable',''), request.form.get('priority','P2中'),
          attach, task_status, progress,
@@ -2430,7 +2444,7 @@ def wbs_import(pid):
                 db.execute('''UPDATE wbs_tasks SET name=?, work_content=?, owner=?, collaborators=?,
                     plan_start=?, plan_end=?, deliverable=?, remark=?, status=?, progress=?,
                     dates_auto=? WHERE id=?''',
-                    (name, work_content, owner, _to_usernames_multi(collab), p_start, p_end, deliverable, remark,
+                    (name, work_content, owner, _collab_text(collab), p_start, p_end, deliverable, remark,
                      status, progress, 0 if (p_start or p_end) else 1, existing[code]))
                 updated.append((existing[code], code))
             else:
@@ -2440,7 +2454,7 @@ def wbs_import(pid):
             (project_id, wbs_code, parent_id, name, work_content, owner, collaborators,
              plan_start, plan_end, deliverable, status, progress, approval_status, remark, dates_auto)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
-            (pid, code, 0, name, work_content, owner, _to_usernames_multi(collab), p_start, p_end, deliverable,
+            (pid, code, 0, name, work_content, owner, _collab_text(collab), p_start, p_end, deliverable,
              status, progress, approval, remark, 0 if (p_start or p_end) else 1))
         inserted.append((cur.lastrowid, code))
         existing[code] = cur.lastrowid
@@ -3018,7 +3032,7 @@ def wbs_task_quickadd(pid):
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
         (pid, code, parent_id, name,
          request.form.get('work_content',''), _to_username(request.form.get('owner','')),
-         _to_usernames_multi(request.form.get('collaborators','')), request.form.get('plan_start',''),
+         _collab_text(request.form.get('collaborators','')), request.form.get('plan_start',''),
          request.form.get('plan_end',''), request.form.get('deliverable',''),
          '未开始', 0, approval, request.form.get('remark',''),
          version_no, version_product, version_mode, task_type, demand_no,

@@ -176,6 +176,7 @@ DDL = [
         version_product TEXT DEFAULT '',
         close_reason TEXT DEFAULT '',
         close_source TEXT DEFAULT '',
+        review_batch TEXT DEFAULT '',
         created_by TEXT DEFAULT '',
         created_at TEXT,
         updated_at TEXT)'''),
@@ -330,7 +331,8 @@ _NEW_COLUMNS = {
                ('version_product', "TEXT DEFAULT ''"),
                ('close_source', "TEXT DEFAULT ''"),
                ('dev_start_note', "TEXT DEFAULT ''"),
-               ('ready_test_note', "TEXT DEFAULT ''")],
+               ('ready_test_note', "TEXT DEFAULT ''"),
+               ('review_batch', "TEXT DEFAULT ''")],
     L_SCHEMES: [('test_scope', "TEXT DEFAULT ''"),
                 ('test_plan_note', "TEXT DEFAULT ''"),
                 ('test_plan_owner', "TEXT DEFAULT ''"),
@@ -2248,6 +2250,8 @@ def index():
     close_source = (request.args.get('close_source') or '').strip()
     if close_source not in CLOSE_SOURCE_LABELS:
         close_source = ''
+    # 会议评审模式：复用同一张列表，只把范围收到「待评审」并放开行内定结论。
+    review_mode = (request.args.get('review') or '').strip() in ('1', 'true', 'yes')
     wf = (request.args.get('wf') or '').strip()
     if wf not in WORKFLOW_VIEW_KEYS:
         wf = ''
@@ -2259,7 +2263,7 @@ def index():
     if plan_filter and plan_filter not in PLAN_BUCKETS + ['不纳入规划']:
         plan_filter = ''
     page = max(1, request.args.get('page', type=int) or 1)
-    size = 15
+    size = 50 if review_mode else 15
 
     # v17.8.5.0：需求工单的默认入口改为宏观总览；进入列表时默认展示「全部」，
     # 不再先落在常见的「待我处理 0」空队列。只有显式传 queue 才按指定队列过滤。
@@ -2268,6 +2272,8 @@ def index():
     if not queue:
         queue = {'all': 'all', 'closed': 'closed'}.get((request.args.get('stage') or '').strip(), 'all')
     if queue not in ('todo', 'submitted', 'active', 'closed', 'all'):
+        queue = 'all'
+    if review_mode:
         queue = 'all'
     # 规划视角看的是全部规划归属，不受“待我处理/进行中”限制。
     if view == 'plan':
@@ -2298,9 +2304,19 @@ def index():
     if close_source:
         base_where.append('close_source=?')
         base_args.append(close_source)
+    if review_mode:
+        base_where.append('status=?')
+        base_args.append(STATUS_NEW)
 
     me_aliases = [x for x in {_me(), _my_name(), _display_name(_me())} if x]
     alias_marks = ','.join('?' * len(me_aliases)) if me_aliases else ''
+    # 评审模式只列「我能评的」：管理员看全部待评审，确认人只看自己名下的，
+    # 避免会上翻到一半发现某条点不动。
+    if review_mode and not _is_admin() and me_aliases:
+        _rmarks = ','.join('?' * len(me_aliases))
+        base_where.append("(confirmer IN (%s) OR (COALESCE(confirmer,'')='' AND owner IN (%s)))"
+                          % (_rmarks, _rmarks))
+        base_args.extend(list(me_aliases) * 2)
 
     def queue_clause(key):
         """五个队列互斥口径；待我处理按当前用户能做的动作判断。"""
@@ -2488,6 +2504,7 @@ def index():
                     due_text, due_state = '剩余 %d 天' % days, 'normal'
             except ValueError:
                 pass
+        r.update({'can_review': bool(_can_review(r))})
         r.update({'next_label': step['label'], 'next_tab': step['tab'],
                   'next_kind': step['kind'], 'due_text': due_text,
                   'due_state': due_state, 'days_left': days,
@@ -2524,7 +2541,23 @@ def index():
         "SELECT DISTINCT owner FROM %s WHERE COALESCE(owner,'')<>'' ORDER BY owner" % _t(L_ORDERS)
     ).fetchall()]
 
+    # 会议评审入口：管理员随时可开；普通用户只在自己有待评审单据时看到开关，
+    # 避免无关角色看到一个点进去全是「无权评审」的空列表。
+    review_mine = 0
+    if me_aliases:
+        _marks = ','.join('?' * len(me_aliases))
+        review_mine = db.execute(
+            "SELECT COUNT(*) c FROM %s WHERE status=? AND (confirmer IN (%s) "
+            "OR (COALESCE(confirmer,'')='' AND owner IN (%s)))"
+            % (_t(L_ORDERS), _marks, _marks),
+            tuple([STATUS_NEW] + list(me_aliases) * 2)).fetchone()['c']
+    review_entry = bool(_is_admin() or review_mine or review_mode)
+    review_users = [{'username': u['username'], 'name': u['display_name'] or u['username']}
+                    for u in _users() if u['username']]
+
     return render_template('do_list.html', rows=result, stats=stats, q=q, queue=queue,
+                           review_mode=review_mode, review_entry=review_entry,
+                           review_mine=review_mine, review_users=review_users,
                            page=page, size=size, total=filtered_total,
                            pages=max(1, (filtered_total + size - 1) // size),
                            products=products, versions=versions, owners=owners,
@@ -4028,17 +4061,72 @@ def transfer_confirmer(order_id):
 # ---------------------------------------------------------------- 评审
 @blueprint.route('/<int:order_id>/review', methods=['POST'])
 def review(order_id):
+    """单条评审：只做参数收集，落地逻辑与会议批量评审共用 _apply_review。"""
     _ensure_tables()
     row = _get(order_id)
+    if not row:
+        abort(404)
+    ok, msg, extra = _apply_review(
+        row,
+        result=_form('result', 'pass'),
+        note=_form('review_note'),
+        priority=_form('priority', row['priority']),
+        level=_form('level', row['level']),
+        scheme_owner=_form('scheme_owner') or _form('owner') or (row['scheme_owner'] or ''),
+        participants=_form('scheme_participants') or (row['scheme_participants'] or ''),
+        plan_date=(_form('scheme_output_date') or (row['scheme_output_date'] or '')
+                   or (row['expected_date'] or '')),
+    )
+    if not ok:
+        flash(msg, 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id))
+    if extra.get('result') == 'reject':
+        flash('已驳回并关闭该需求', 'success')
+        return redirect(url_for('demand_order.detail', order_id=order_id))
+    flash('评审通过，已生成工单 %s，进入方案与验收标准' % extra.get('no'), 'success')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+
+
+def _review_batch_no():
+    """会议评审批次号：R + 日期 + 当日序号。
+
+    只用于散会后回看「这次会过了哪几条」，不参与任何状态判断；
+    历史单据该字段为空，界面按「单独评审」展示，不当成缺失。
+    """
+    prefix = 'R%s-' % datetime.now().strftime('%Y%m%d')
+    rows = get_db().execute('SELECT review_batch FROM %s WHERE review_batch LIKE ?' % _t(L_ORDERS),
+                            (prefix + '%',)).fetchall()
+    mx = 0
+    for r in rows:
+        tail = (r['review_batch'] or '')[len(prefix):]
+        if tail.isdigit():
+            mx = max(mx, int(tail))
+    return '%s%d' % (prefix, mx + 1)
+
+
+def _apply_review(row, result='pass', note='', priority=None, level=None, scheme_owner=None,
+                  participants=None, plan_date=None, batch='', expect_updated_at='',
+                  require_pending=False, strict_owner=False):
+    """评审落地：单条评审与会议批量评审共用这一份实现。
+
+    返回 (ok, msg, extra)。批量入口只换触发方式，任何一条校验都不放松：
+    确认人权限、待评审状态、审批门禁、必填项、版本校验逐条判断。
+    """
+    order_id = int(row['id'])
+    result = (result or 'pass').strip()
+    if result not in ('pass', 'reject'):
+        return False, '评审结论只能是「要做」或「不做」', {}
+    if require_pending and (row['status'] or '') != STATUS_NEW:
+        return False, '已不在待评审（当前：%s），可能已被他人评审' % (row['status'] or '—'), {}
     if not _can_review(row):
-        flash('只有当前需求确认人可以评审这张需求；如需更换确认人，请先转交', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id))
+        return False, '你不是这张需求的确认人，需先转交或由管理员代评审', {}
     if row['status'] != STATUS_NEW and not _is_admin():
-        flash('只有「待评审」的需求可以评审，当前状态：%s' % row['status'], 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id))
+        return False, '只有「待评审」的需求可以评审，当前状态：%s' % row['status'], {}
+    if expect_updated_at and (row['updated_at'] or '') != expect_updated_at:
+        return False, '该条已被他人评审或改动，请刷新后重看', {}
     confirmer = (row['confirmer'] or row['owner'] or '').strip()
     admin_override = bool(_is_admin() and not _same_user(_me(), confirmer))
-    # v17.9.23.0：允许同一人兼任登记/提出/确认/审批；自评不再拦截，只把事实写进时间线。
+    # v17.9.23.0：允许一人多岗；自评不拦截，只把事实写进时间线。
     self_review = bool(
         confirmer and _same_user(_me(), confirmer)
         and (_same_user(_me(), row['proposer']) or _same_user(_me(), row['created_by'])))
@@ -4047,71 +4135,143 @@ def review(order_id):
         override_note = '；系统管理员代评审，原确认人 %s' % (_display_name(confirmer) or confirmer or '未指定')
     elif self_review:
         override_note = '；本人评审（一人多岗：登记/提出/确认为同一人，已留审计记录）'
-    # 审批后台化：若平台给「需求登记」配了审批，评审必须等审批实例完成，不能绕过。
+    batch_note = ('；会议批量评审 %s' % batch) if batch else ''
+    # 审批后台化：平台给「需求登记」配了审批时，评审必须等审批实例完成，不能绕过。
     allowed, reason, review_gate, _ = _wf_gate('demand_order.review', row, 'demand_order.registered')
     if not allowed:
-        flash('评审被审批拦住：%s' % reason, 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id))
-    result = _form('result', 'pass')
-    note = _form('review_note')
-    priority = _form('priority', row['priority'])
+        return False, '审批未完成：%s' % reason, {}
+    priority = (priority if priority is not None else row['priority']) or row['priority']
     if priority not in PRIORITIES:
-        flash('优先级只能是：%s' % ' / '.join(PRIORITIES), 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id))
+        return False, '优先级只能是：%s' % ' / '.join(PRIORITIES), {}
     # 评审方式在登记时已固定，评审页只读，不再允许中途改口径。
     mode = (row['review_mode'] or '').strip()
     if mode not in REVIEW_MODE_MAP:
         mode = '紧急需求' if priority == '紧急' else '普通需求'
-    level = _form('level', row['level'])
+    level = level if level is not None else (row['level'] or '')
+    level = (level or '').strip()
     if level and level not in LEVEL_MAP:
-        flash('方案等级只能是 L1/L2/L3', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id))
+        return False, '方案等级只能是 L1/L2/L3', {}
     db = get_db()
+    now = _now()
     if result == 'reject':
-        if not note:
-            flash('判「不做」必须填写评审结论（不做的原因），已拦截', 'error')
-            return redirect(url_for('demand_order.detail', order_id=order_id))
+        if not (note or '').strip():
+            return False, '判「不做」必须填写不做的原因', {}
         db.execute('UPDATE %s SET status=?, review_result=?, review_note=?, review_mode=?, priority=?, '
-                   'reviewed_by=?, reviewed_at=?, close_reason=?, close_source=?, updated_at=? WHERE id=?'
+                   'reviewed_by=?, reviewed_at=?, close_reason=?, close_source=?, review_batch=?, '
+                   'updated_at=? WHERE id=? AND (updated_at IS NULL OR updated_at=?)'
                    % _t(L_ORDERS),
-                   (STATUS_CLOSED, 'rejected', note, mode, priority, _my_name(), _now(), note,
-                    CLOSE_SOURCE_REVIEW, _now(), order_id))
+                   (STATUS_CLOSED, 'rejected', note, mode, priority, _my_name(), now, note,
+                    CLOSE_SOURCE_REVIEW, batch, now, order_id, row['updated_at'] or ''))
+        if db.execute('SELECT changes() c').fetchone()['c'] < 1:
+            db.rollback()
+            return False, '该条已被他人评审或改动，请刷新后重看', {}
         db.commit()
-        _tl(order_id, '评审结论：不做', note + override_note)
+        _tl(order_id, '评审结论：不做', note + override_note + batch_note)
         log_operation('demand_order', 'review',
-                      '需求 #%s 评审驳回%s' % (order_id, '（管理员代评审）' if admin_override else ''),
+                      '需求 #%s 评审驳回%s%s' % (order_id, '（管理员代评审）' if admin_override else '',
+                                             ('（会议批量 %s）' % batch) if batch else ''),
                       operator=_my_name())
         _wf_gate_consume(review_gate, True, '评审驳回')
-        flash('已驳回并关闭该需求', 'success')
-        return redirect(url_for('demand_order.detail', order_id=order_id))
-    scheme_owner = _form('scheme_owner') or _form('owner') or (row['scheme_owner'] or '')
-    participants = _form('scheme_participants') or (row['scheme_participants'] or '')
-    plan_date = _form('scheme_output_date') or (row['scheme_output_date'] or '') or (row['expected_date'] or '')
+        return True, '已判不做并关闭', {'result': 'reject', 'status': STATUS_CLOSED, 'order_id': order_id}
+    scheme_owner = (scheme_owner or '').strip() or (row['scheme_owner'] or '')
     if not scheme_owner:
-        flash('评审通过必须指定「方案与验收标准」负责人', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='overview'))
+        return False, '评审通过必须指定「方案与验收标准」负责人', {}
+    # 批量入口的负责人来自手填/下拉，必须能对上人员名单，避免拼错造出孤儿责任人。
+    resolved_owner = _known_username(scheme_owner)
+    if strict_owner and not resolved_owner:
+        return False, '方案负责人「%s」不在人员名单里' % scheme_owner, {}
+    scheme_owner = resolved_owner or scheme_owner
+    participants = participants if participants is not None else (row['scheme_participants'] or '')
+    plan_date = plan_date if plan_date is not None else (
+        (row['scheme_output_date'] or '') or (row['expected_date'] or ''))
     # 时间只记录、不强制：现场往往要先排资源再定具体日期，硬填日期会逼人乱填。
     no = row['no'] or _next_no(row['product_code'])
     db.execute('UPDATE %s SET no=?, status=?, review_result=?, review_note=?, review_mode=?, priority=?, level=?, '
                'confirmer=?, owner=?, scheme_owner=?, scheme_participants=?, scheme_output_date=?, '
-               'reviewed_by=?, reviewed_at=?, close_reason=?, close_source=?, updated_at=? WHERE id=?'
+               'reviewed_by=?, reviewed_at=?, close_reason=?, close_source=?, review_batch=?, '
+               'updated_at=? WHERE id=? AND (updated_at IS NULL OR updated_at=?)'
                % _t(L_ORDERS),
                (no, '待方案', 'passed', note, mode, priority, level, confirmer, scheme_owner, scheme_owner,
-                participants, plan_date, _my_name(), _now(), '', '', _now(), order_id))
+                participants, plan_date, _my_name(), now, '', '', batch, now, order_id,
+                row['updated_at'] or ''))
+    if db.execute('SELECT changes() c').fetchone()['c'] < 1:
+        db.rollback()
+        return False, '该条已被他人评审或改动，请刷新后重看', {}
     db.commit()
-    _tl(order_id, '评审结论：要做', '评审方式：%s；生成工单号 %s；优先级 %s；方案负责人 %s；参与人 %s；方案输出 %s%s'
+    _tl(order_id, '评审结论：要做',
+        '评审方式：%s；生成工单号 %s；优先级 %s；方案负责人 %s；参与人 %s；方案输出 %s%s'
         % (mode, no, priority, _display_name(scheme_owner), participants or '—', plan_date or '未指定',
-           ('；初判方案等级 %s' % level) if level else '') + override_note)
+           ('；初判方案等级 %s' % level) if level else '') + override_note + batch_note)
     log_operation('demand_order', 'review',
-                  '需求 #%s 评审通过，工单 %s%s' % (order_id, no, '（管理员代评审）' if admin_override else ''),
+                  '需求 #%s 评审通过，工单 %s%s%s' % (order_id, no, '（管理员代评审）' if admin_override else '',
+                                                 ('（会议批量 %s）' % batch) if batch else ''),
                   operator=_my_name())
     _wf_gate_consume(review_gate, True, '评审通过 %s' % no)
     _wf('demand_order.review.passed', business_key=no, title=row['title'], record_id=order_id,
         context={'no': no, 'title': row['title'], 'priority': priority, 'review_mode': mode,
                  'level': level, 'product_code': row['product_code'], 'scheme_owner': scheme_owner,
                  'scheme_participants': participants, 'scheme_output_date': plan_date})
-    flash('评审通过，已生成工单 %s，进入方案与验收标准' % no, 'success')
-    return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+    return True, '评审通过，工单 %s' % no, {'result': 'pass', 'status': '待方案', 'order_id': order_id, 'no': no}
+
+
+@blueprint.route('/review/batch', methods=['POST'])
+def review_batch():
+    """会议评审模式的一次提交。
+
+    逐条独立事务：某一条因必填项、审批或并发冲突失败，不影响其余条目，
+    会上已经定下的结论不会因为一条异常全部作废。
+    """
+    _ensure_tables()
+    payload = request.get_json(silent=True) or {}
+    items = payload.get('items')
+    if not isinstance(items, list) or not items:
+        return jsonify({'ok': False, 'error': '没有收到要提交的评审结论'}), 400
+    if len(items) > 100:
+        return jsonify({'ok': False, 'error': '一次最多提交 100 条，请分批'}), 400
+    batch = _review_batch_no()
+    out, ok_count = [], 0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        try:
+            oid = int(item.get('id') or 0)
+        except (TypeError, ValueError):
+            oid = 0
+        if not oid:
+            out.append({'id': 0, 'ok': False, 'title': (item.get('title') or '')[:40],
+                        'error': '条目缺少工单编号'})
+            continue
+        try:
+            row = _get(oid)
+        except Exception:
+            row = None
+        if not row:
+            out.append({'id': oid, 'ok': False, 'title': (item.get('title') or '')[:40],
+                        'error': '需求不存在或已删除'})
+            continue
+        try:
+            ok, msg, extra = _apply_review(
+                row,
+                result=item.get('result'),
+                note=item.get('note') or '',
+                priority=item.get('priority'),
+                level=item.get('level'),
+                scheme_owner=item.get('scheme_owner') or item.get('owner'),
+                expect_updated_at=(item.get('updated_at') or ''),
+                batch=batch,
+                require_pending=True,
+                strict_owner=True,
+            )
+        except Exception as exc:  # 单条异常不影响整批，写清原因便于会上当场改
+            get_db().rollback()
+            ok, msg, extra = False, '写入失败：%s' % exc, {}
+        if ok:
+            ok_count += 1
+        out.append({'id': oid, 'ok': bool(ok), 'error': '' if ok else msg,
+                    'title': row['title'], 'no': extra.get('no') or row['no'] or '',
+                    'result': extra.get('result') or ''})
+    return jsonify({'ok': True, 'batch': batch, 'total': len(out), 'success': ok_count,
+                    'failed': len(out) - ok_count, 'items': out})
 
 
 # ---------------------------------------------------------------- 优先级最终确认

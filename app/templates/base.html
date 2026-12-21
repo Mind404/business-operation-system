@@ -244,6 +244,8 @@
     </div>
     <!-- v17.9.18.9：最后加载，统一收敛各插件页面的字号与灰色体系 -->
     <link rel="stylesheet" href="{{ url_for('static', filename='css/readability.css') }}?v={{ app_version }}">
+    <!-- v17.9.32.0：控件统一层，最后加载，统一按钮高度/圆角/字号与表格字号 -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/ui_unify.css') }}?v={{ app_version }}">
     <script src="{{ url_for('static', filename='js/app.js') }}"></script>
 <script>
     // v13.0.1：iframe 内翻页自动带 embed=1，避免翻页后回退成双层导航

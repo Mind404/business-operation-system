@@ -16,12 +16,15 @@
         <a class="{{ 'on' if view != 'plan' }}" href="{{ url_for('demand_order.index', view='stage', queue=queue, q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}">业务阶段</a>
         <a class="{{ 'on' if view == 'plan' }}" href="{{ url_for('demand_order.index', view='plan', q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}">规划视角</a>
       </div>
+      {% if review_entry %}
+      <a class="do-btn review{{ ' on' if review_mode }}" href="{{ url_for('demand_order.index', review=('' if review_mode else 1), q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}" title="会上集中评审：在列表里逐条定结论，底部一次提交">{{ '退出评审模式' if review_mode else '会议评审' }}{% if not review_mode and stats.pending_review %}<b class="do-review-count">{{ stats.pending_review }}</b>{% endif %}</a>
+      {% endif %}
       <a class="do-btn defect" href="{{ url_for('dept_testing.defect_new', origin='demand') }}" title="发现线上、现场或巡检问题？直接登记到部门测试缺陷库">+ 缺陷登记</a>
       <a class="do-btn primary" href="{{ url_for('demand_order.new') }}">＋ 登记需求</a>
     </div>
   </div>
 
-  {% if view != 'plan' %}
+  {% if view != 'plan' and not review_mode %}
   <div class="dq-queue-bar">
     <div class="dq-mine-row">
       <a class="dq-queue dq-queue-mine {{ 'on' if queue == 'todo' }}" title="只显示当前需要你评审、写方案或做需求闭环确认的工单"
@@ -60,6 +63,7 @@
     <input type="hidden" name="queue" value="{{ queue }}">
     <input type="hidden" name="wf" value="{{ filter_wf }}">
     <input type="hidden" name="view" value="{{ view }}">
+    {% if review_mode %}<input type="hidden" name="review" value="1">{% endif %}
     {% if view == 'plan' %}<input type="hidden" name="pb" value="{{ plan_filter }}">{% endif %}
     <input class="dq-search" name="q" value="{{ q }}" placeholder="搜工单号 / 标题 / 客户 / 描述">
     <select class="dq-select" name="product" onchange="this.form.submit()">
@@ -183,7 +187,474 @@
   {% endif %}
   {% endif %}
 
-  {% if view != 'plan' %}
+  {% if review_mode %}
+  <style>
+    .do-btn.review{border:1px solid #c7d2fe;background:#eef2ff;color:#3730a3}
+    .do-btn.review.on{background:#3730a3;color:#fff;border-color:#3730a3}
+    .do-review-count{display:inline-block;margin-left:5px;padding:0 5px;border-radius:9px;background:#4338ca;color:#fff;font-size:12px;font-weight:650}
+    .rv-note{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:0 0 10px;padding:9px 12px;border:1px solid #dbe3ec;border-left:3px solid #3730a3;border-radius:8px;background:#f8fafc;font-size:13.5px;color:#334155}
+    .rv-note b{color:#1e293b}
+    .rv-card .dq-table-wrap{max-height:none}
+    .rv-table{width:100%;table-layout:fixed}
+    .rv-table th{font-size:12.5px;font-weight:650;color:#475569;background:#f1f5f9;text-align:left;padding:8px 8px;white-space:nowrap}
+    .rv-table td{padding:9px 8px;vertical-align:top;border-bottom:1px solid #edf1f6;font-size:13.5px}
+    .rv-row{background:#fff}
+    .rv-row.rv-done{background:#f6fbf7}
+    .rv-row.rv-fail{background:#fff7f7;box-shadow:inset 3px 0 0 #dc2626}
+    .rv-title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.45;color:#0f172a;font-weight:600;word-break:break-word}
+    .rv-tline{display:flex;gap:6px;align-items:flex-start}
+    .rv-title{flex:0 1 auto;min-width:0}
+    .rv-view{flex:none;white-space:nowrap;padding:1px 6px;border:1px solid #d5dde8;border-radius:6px;background:#fff;color:#3b5b86;font-size:12.5px;cursor:pointer}
+    .rv-view:hover{border-color:#93b4dc;background:#f5f9ff}
+    .rv-warn[hidden],.rv-err[hidden],.rv-hint[hidden]{display:none!important}
+    .rv-hint{display:inline-block;padding:3px 9px;border-radius:6px;background:#fff7ed;color:#c2410c;font-size:12.8px;font-weight:600}
+    .rv-warn{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:4px;background:#fff7ed;color:#c2410c;font-size:12px}
+    .rv-owner{width:100%;box-sizing:border-box;padding:5px 7px;border:1px solid #d5dde8;border-radius:6px;font-size:13.5px;color:#0f172a;background:#fff}
+    .rv-owner:focus{outline:none;border-color:#4f7bc4;box-shadow:0 0 0 2px rgba(79,123,196,.15)}
+    .rv-owner.rv-miss{border-color:#dc2626;background:#fff5f5}
+    .rv-pick{display:flex;gap:5px}
+    .rv-pick button{flex:1;padding:4px 0;border:1px solid #d5dde8;border-radius:6px;background:#fff;color:#475569;font-size:13px;cursor:pointer}
+    .rv-pick button[data-r="pass"].on{background:#e8f6ee;border-color:#7bc49a;color:#166534;font-weight:650}
+    .rv-pick button[data-r="reject"].on{background:#fdecec;border-color:#e8a4a4;color:#a12626;font-weight:650}
+    .rv-note-in{width:100%;box-sizing:border-box;margin-top:5px;padding:4px 6px;border:1px solid #d5dde8;border-radius:6px;font-size:12.5px}
+    .rv-note-in.rv-miss{border-color:#dc2626;background:#fff5f5}
+    .rv-err{display:block;margin-top:4px;color:#b91c1c;font-size:12px;line-height:1.4}
+    .rv-bar{position:fixed;bottom:0;z-index:35;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:10px 14px;border:1px solid #dbe3ec;border-bottom:0;border-radius:10px 10px 0 0;background:#fff;box-shadow:0 -4px 14px rgba(15,23,42,.08)}
+    .rv-bar-gap{height:78px}
+    .rv-bar-info{display:flex;gap:14px;align-items:baseline;font-size:13.5px;color:#334155}
+    .rv-bar-info b{color:#0f172a;font-size:14.5px}
+    .rv-prog{flex:1 1 160px;height:6px;min-width:120px;border-radius:99px;background:#e8edf4;overflow:hidden}
+    .rv-prog i{display:block;height:100%;width:0;background:#3f6fb5;transition:width .2s}
+    .rv-bar-actions{display:flex;gap:8px;align-items:center;margin-left:auto}
+    .rv-tip{color:#94a3b8;font-size:12px}
+    .rv-mask{position:fixed;inset:0;z-index:60;background:rgba(15,23,42,.42);display:flex;align-items:center;justify-content:center;padding:20px}
+    .rv-mask[hidden],.rv-drawer[hidden]{display:none!important}
+    .rv-dialog{width:min(680px,96vw);max-height:86vh;display:flex;flex-direction:column;background:#fff;border-radius:12px;box-shadow:0 20px 50px rgba(15,23,42,.25);overflow:hidden}
+    .rv-dialog h3{margin:0;padding:14px 18px;border-bottom:1px solid #edf1f6;font-size:15.5px;color:#0f172a}
+    .rv-dialog .rv-body{padding:12px 18px;overflow:auto;font-size:13.5px;color:#334155;line-height:1.6}
+    .rv-dialog .rv-foot{display:flex;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid #edf1f6;background:#fbfcfe}
+    .rv-list{margin:8px 0 0;padding:0;list-style:none}
+    .rv-list li{display:flex;gap:8px;padding:7px 0;border-bottom:1px dashed #eef2f7;font-size:13.5px}
+    .rv-list li:last-child{border-bottom:0}
+    .rv-tag{flex:none;padding:0 6px;border-radius:5px;font-size:12px;line-height:19px}
+    .rv-tag.pass{background:#e8f6ee;color:#166534}
+    .rv-tag.reject{background:#fdecec;color:#a12626}
+    .rv-tag.bad{background:#fee2e2;color:#991b1b}
+    .rv-big{font-size:15px;font-weight:650;color:#0f172a}
+    .rv-batch{color:#64748b;font-size:12.5px}
+    .rv-drawer{position:fixed;inset:0;z-index:70}
+    .rv-drawer-mask{position:absolute;inset:0;background:rgba(15,23,42,.35)}
+    .rv-drawer-body{position:absolute;top:0;right:0;bottom:0;width:min(520px,92vw);background:#fff;box-shadow:-10px 0 30px rgba(15,23,42,.18);display:flex;flex-direction:column}
+    .rv-drawer-head{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid #edf1f6}
+    .rv-drawer-head b{font-size:15px;color:#0f172a}
+    .rv-drawer-content{padding:14px 16px;overflow:auto;font-size:13.5px;line-height:1.7;color:#334155;white-space:pre-wrap;word-break:break-word}
+    .rv-drawer-row{padding:8px 0;border-bottom:1px dashed #eef2f7}
+    .rv-drawer-row span{display:block;color:#64748b;font-size:12.5px;margin-bottom:2px}
+  </style>
+  <datalist id="rvUsers">{% for u in review_users %}<option value="{{ u.name }}"></option>{% endfor %}</datalist>
+  <div class="rv-note">
+    <b>会议评审模式</b>
+    {% if rows %}<span>逐条定结论，底部一次提交；定不完可以留到下次，未提交的结论不会保存。</span>{% else %}<span>当前没有待你评审的需求。</span>{% endif %}
+  </div>
+  {% if rows %}
+  <div class="dq-table-card rv-card">
+    <div class="dq-table-head">
+      <div><b>待评审 · {{ total }} 条</b><span>通过必须指定方案负责人，判「不做」必须写原因</span></div>
+      <div class="dq-table-tools"><span class="dq-table-note">标题最多两行，点「看全文」在右侧读完整需求</span></div>
+    </div>
+    <div class="dq-table-wrap">
+      <table class="rv-table">
+        <thead>
+          <tr>
+            <th style="width:9%">编号</th>
+            <th style="width:29%">需求</th>
+            <th style="width:9%">产品</th>
+            <th style="width:8%">提报人</th>
+            <th style="width:7%">优先级</th>
+            <th style="width:5%">等级</th>
+            <th style="width:13%">方案负责人</th>
+            <th style="width:20%">结论</th>
+          </tr>
+        </thead>
+        <tbody id="rvBody">
+        {% for r in rows %}
+          <tr class="rv-row" data-id="{{ r['id'] }}"
+              data-no="{{ r['no'] or '待编号' }}" data-title="{{ r['title'] }}"
+              data-product="{{ r['product_name'] or r['product_code'] or '—' }}"
+              data-source="{{ r['source'] or '内部提出' }}{% if r['customer_name'] %} · {{ r['customer_name'] }}{% endif %}"
+              data-proposer="{{ r['proposer']|disp or '—' }}"
+              data-updated="{{ r['updated_at'] or '' }}"
+              data-desc="{{ r['description'] or '' }}" data-acc="{{ r['acceptance'] or '' }}">
+            <td><span class="dq-no">{{ r['no'] or '待编号' }}</span></td>
+            <td>
+              <div class="rv-tline">
+                <div class="rv-title">{{ r['title'] }}</div>
+                <button type="button" class="rv-view">看全文</button>
+              </div>
+              {% if not r['can_review'] %}<span class="rv-warn">非确认人，需转交</span>{% endif %}
+            </td>
+            <td>{{ r['product_name'] or r['product_code'] or '—' }}</td>
+            <td>{{ r['proposer']|disp or '—' }}</td>
+            <td>{{ r['priority'] or '—' }}</td>
+            <td>{{ r['level'] or '—' }}</td>
+            <td><input class="rv-owner" type="text" list="rvUsers" autocomplete="off" placeholder="姓名" value="{% if r['can_review'] %}{{ r['scheme_owner']|disp if r['scheme_owner'] else '' }}{% endif %}"{% if not r['can_review'] %} disabled{% endif %}></td>
+            <td>
+              <div class="rv-pick">
+                <button type="button" data-r="pass"{% if not r['can_review'] %} disabled{% endif %}>通过</button>
+                <button type="button" data-r="reject"{% if not r['can_review'] %} disabled{% endif %}>不做</button>
+              </div>
+              <input class="rv-note-in" type="text" hidden placeholder="不做的原因（必填）"{% if not r['can_review'] %} disabled{% endif %}>
+              <span class="rv-err" hidden></span>
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="rv-bar" id="rvBar" data-batch-url="{{ url_for('demand_order.review_batch') }}">
+    <div class="rv-bar-info">
+      <b id="rvDone">已定 0 / 共 {{ total }}</b>
+      <span id="rvStat">通过 0 · 不做 0</span>
+      <span class="rv-warn" id="rvMiss" hidden></span>
+    </div>
+    <div class="rv-prog"><i id="rvProg"></i></div>
+    <div class="rv-bar-actions">
+      <span class="rv-hint" id="rvHint" hidden></span>
+      <span class="rv-tip">未提交的结论不会保存</span>
+      <a class="do-btn ghost" href="{{ url_for('demand_order.index', q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}">留到下次</a>
+      <button type="button" class="do-btn primary" id="rvSubmit">提交评审结论</button>
+    </div>
+  </div>
+  <div class="rv-bar-gap"></div>
+
+  {% if pages > 1 %}
+  <div class="do-pager">
+    <span>第 {{ page }} / {{ pages }} 页 · 共 {{ total }} 条</span>
+    {% if page > 1 %}<a href="{{ url_for('demand_order.index', review=1, q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner, page=page-1) }}">上一页</a>{% endif %}
+    {% if page < pages %}<a href="{{ url_for('demand_order.index', review=1, q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner, page=page+1) }}">下一页</a>{% endif %}
+  </div>
+  {% endif %}
+
+  <div class="rv-mask" id="rvConfirm" hidden>
+    <div class="rv-dialog">
+      <h3>确认提交这批评审结论</h3>
+      <div class="rv-body">
+        <div id="rvConfirmSum" class="rv-big"></div>
+        <div class="rv-batch" id="rvConfirmBatch"></div>
+        <ul class="rv-list" id="rvConfirmList"></ul>
+        <p class="rv-note" style="margin-top:12px;border-left-color:#c2410c">通过必须有方案负责人，判「不做」必须写原因；不符合的条目会被拦下，不影响其他条目。</p>
+      </div>
+      <div class="rv-foot">
+        <button type="button" class="do-btn ghost" data-close="rvConfirm">返回修改</button>
+        <button type="button" class="do-btn primary" id="rvConfirmOk">确认提交</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="rv-mask" id="rvResult" hidden>
+    <div class="rv-dialog">
+      <h3>提交结果</h3>
+      <div class="rv-body">
+        <div id="rvResultSum" class="rv-big"></div>
+        <div class="rv-batch" id="rvResultBatch"></div>
+        <ul class="rv-list" id="rvResultList"></ul>
+      </div>
+      <div class="rv-foot">
+        <button type="button" class="do-btn ghost" id="rvResultStay">继续审剩下的</button>
+        <a class="do-btn primary" href="{{ url_for('demand_order.index', q=q, product=filter_product, priority=filter_priority, version=filter_version, owner=filter_owner) }}">退出评审模式</a>
+      </div>
+    </div>
+  </div>
+
+  <div class="rv-drawer" id="rvDrawer" hidden>
+    <div class="rv-drawer-mask" data-close="rvDrawer"></div>
+    <aside class="rv-drawer-body">
+      <div class="rv-drawer-head"><b id="rvDrawerTitle">需求全文</b><button type="button" class="do-btn ghost" data-close="rvDrawer">关闭</button></div>
+      <div class="rv-drawer-content" id="rvDrawerContent"></div>
+    </aside>
+  </div>
+
+  <script>
+{% raw %}
+  (function () {
+    var body = document.getElementById('rvBody');
+    if (!body) { return; }
+    var state = {};
+    var URL_BATCH = document.getElementById('rvBar').getAttribute('data-batch-url');
+
+    function rowOf(id) { return body.querySelector('.rv-row[data-id="' + id + '"]'); }
+    function st(id) {
+      if (!state[id]) { state[id] = { result: '', note: '', owner: '' }; }
+      return state[id];
+    }
+    function rows() { return Array.prototype.slice.call(body.querySelectorAll('.rv-row')); }
+
+    var hintTimer = null;
+    function rvHint(msg) {
+      var el = document.getElementById('rvHint');
+      el.textContent = msg;
+      el.hidden = false;
+      if (hintTimer) { clearTimeout(hintTimer); }
+      hintTimer = setTimeout(function () { el.hidden = true; }, 4000);
+    }
+
+    function refresh() {
+      var total = 0, done = 0, pass = 0, reject = 0, miss = 0;
+      rows().forEach(function (tr) {
+        if (tr.classList.contains('rv-done')) { return; }
+        total += 1;
+        var s = state[tr.getAttribute('data-id')];
+        if (!s || !s.result) { return; }
+        done += 1;
+        if (s.result === 'pass') {
+          pass += 1;
+          if (!(s.owner || '').trim()) { miss += 1; }
+        } else {
+          reject += 1;
+          if (!(s.note || '').trim()) { miss += 1; }
+        }
+      });
+      document.getElementById('rvDone').textContent = '已定 ' + done + ' / 共 ' + total;
+      document.getElementById('rvStat').textContent = '通过 ' + pass + ' · 不做 ' + reject;
+      var missEl = document.getElementById('rvMiss');
+      if (miss) { missEl.hidden = false; missEl.textContent = '还差 ' + miss + ' 条必填'; }
+      else { missEl.hidden = true; }
+      document.getElementById('rvProg').style.width = (total ? Math.round(done * 100 / total) : 0) + '%';
+    }
+
+    body.addEventListener('click', function (e) {
+      var btn = e.target.closest ? e.target.closest('button') : null;
+      if (!btn) { return; }
+      if (btn.classList.contains('rv-view')) {
+        var trv = btn.closest('.rv-row');
+        document.getElementById('rvDrawerTitle').textContent =
+          trv.getAttribute('data-no') + ' · ' + trv.getAttribute('data-title');
+        var parts = [
+          ['产品', trv.getAttribute('data-product')],
+          ['来源 / 单位', trv.getAttribute('data-source')],
+          ['提报人', trv.getAttribute('data-proposer')],
+          ['需求内容', trv.getAttribute('data-desc') || '未填写需求内容'],
+          ['验收标准', trv.getAttribute('data-acc') || '未填写验收标准']
+        ];
+        var html = '';
+        parts.forEach(function (p) {
+          var div = document.createElement('div');
+          div.className = 'rv-drawer-row';
+          var lab = document.createElement('span');
+          lab.textContent = p[0];
+          div.appendChild(lab);
+          div.appendChild(document.createTextNode(p[1] || '—'));
+          html += div.outerHTML;
+        });
+        document.getElementById('rvDrawerContent').innerHTML = html;
+        document.getElementById('rvDrawer').hidden = false;
+        return;
+      }
+      var r = btn.getAttribute('data-r');
+      if (!r) { return; }
+      var tr = btn.closest('.rv-row');
+      var id = tr.getAttribute('data-id');
+      var s = st(id);
+      s.result = r;
+      tr.querySelectorAll('.rv-pick button').forEach(function (b) {
+        b.classList.toggle('on', b.getAttribute('data-r') === r);
+      });
+      var noteIn = tr.querySelector('.rv-note-in');
+      noteIn.hidden = (r !== 'reject');
+      if (r !== 'reject') { noteIn.classList.remove('rv-miss'); }
+      tr.querySelector('.rv-err').hidden = true;
+      tr.classList.remove('rv-fail');
+      refresh();
+    });
+
+    body.addEventListener('input', function (e) {
+      var tr = e.target.closest('.rv-row');
+      if (!tr) { return; }
+      var s = st(tr.getAttribute('data-id'));
+      if (e.target.classList.contains('rv-owner')) {
+        s.owner = e.target.value;
+        e.target.classList.remove('rv-miss');
+      } else if (e.target.classList.contains('rv-note-in')) {
+        s.note = e.target.value;
+        e.target.classList.remove('rv-miss');
+      }
+      refresh();
+    });
+
+    document.addEventListener('click', function (e) {
+      var c = e.target.getAttribute && e.target.getAttribute('data-close');
+      if (c) { document.getElementById(c).hidden = true; }
+    });
+
+    function collect() {
+      var items = [], bad = [];
+      rows().forEach(function (tr) {
+        if (tr.classList.contains('rv-done')) { return; }
+        var id = tr.getAttribute('data-id');
+        var s = state[id];
+        if (!s || !s.result) { return; }
+        var owner = (s.owner || '').trim();
+        var note = (s.note || '').trim();
+        var errEl = tr.querySelector('.rv-err');
+        var miss = false;
+        if (s.result === 'pass' && !owner) {
+          miss = true;
+          tr.querySelector('.rv-owner').classList.add('rv-miss');
+          errEl.textContent = '通过必须填方案负责人';
+        }
+        if (s.result === 'reject' && !note) {
+          miss = true;
+          tr.querySelector('.rv-note-in').classList.add('rv-miss');
+          errEl.textContent = '判「不做」必须写原因';
+        }
+        errEl.hidden = !miss;
+        if (miss) { bad.push(id); tr.classList.add('rv-fail'); }
+        items.push({
+          id: id, title: tr.getAttribute('data-title'),
+          result: s.result, note: note, owner: owner,
+          updated_at: tr.getAttribute('data-updated') || ''
+        });
+      });
+      return { items: items, bad: bad };
+    }
+
+    document.getElementById('rvSubmit').addEventListener('click', function () {
+      var got = collect();
+      refresh();
+      if (!got.items.length) {
+        rvHint('还没有定任何结论。先点「通过」或「不做」，再提交。');
+        return;
+      }
+      if (got.bad.length) {
+        rvHint('有 ' + got.bad.length + ' 条还差必填项，已标红，补齐后再提交。');
+        return;
+      }
+      var pass = got.items.filter(function (x) { return x.result === 'pass'; }).length;
+      document.getElementById('rvConfirmSum').textContent =
+        '将写入 ' + got.items.length + ' 条（通过 ' + pass + ' · 不做 ' + (got.items.length - pass) + '）';
+      document.getElementById('rvConfirmBatch').textContent = '提交后生成会议批次号，散会后可按批次回看与导出。';
+      var ul = document.getElementById('rvConfirmList');
+      ul.innerHTML = '';
+      got.items.forEach(function (x) {
+        var li = document.createElement('li');
+        var tag = document.createElement('span');
+        tag.className = 'rv-tag ' + (x.result === 'pass' ? 'pass' : 'reject');
+        tag.textContent = x.result === 'pass' ? '通过' : '不做';
+        var txt = document.createElement('span');
+        txt.textContent = (x.title || '') + (x.result === 'pass' ? ' · ' + x.owner : ' · ' + x.note);
+        li.appendChild(tag);
+        li.appendChild(txt);
+        ul.appendChild(li);
+      });
+      document.getElementById('rvConfirm').hidden = false;
+    });
+
+    document.getElementById('rvConfirmOk').addEventListener('click', function () {
+      var btn = this;
+      var got = collect();
+      if (!got.items.length || got.bad.length) {
+        document.getElementById('rvConfirm').hidden = true;
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = '提交中…';
+      fetch(URL_BATCH, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ items: got.items })
+      }).then(function (r) {
+        if (!r.ok && r.status >= 500) { throw new Error('server'); }
+        return r.json();
+      }).then(function (data) {
+        btn.disabled = false;
+        btn.textContent = '确认提交';
+        document.getElementById('rvConfirm').hidden = true;
+        if (!data || !data.ok) {
+          alert((data && data.error) || '提交失败，请稍后重试');
+          return;
+        }
+        var okN = 0, failN = 0;
+        (data.items || []).forEach(function (it) {
+          var tr = rowOf(String(it.id));
+          if (it.ok) {
+            okN += 1;
+            if (tr) {
+              tr.classList.add('rv-done');
+              tr.classList.remove('rv-fail');
+              tr.querySelectorAll('input,button').forEach(function (el) { el.disabled = true; });
+              tr.querySelector('.rv-err').hidden = false;
+              tr.querySelector('.rv-err').textContent = (it.result === 'pass' ? '已通过 · ' + (it.no || '') : '已判不做');
+              tr.querySelector('.rv-err').style.color = '#166534';
+            }
+          } else {
+            failN += 1;
+            if (tr) {
+              tr.classList.add('rv-fail');
+              tr.querySelector('.rv-err').hidden = false;
+              tr.querySelector('.rv-err').textContent = it.error || '提交失败';
+              tr.querySelector('.rv-err').style.color = '#b91c1c';
+            }
+          }
+        });
+        document.getElementById('rvResultSum').textContent =
+          '成功 ' + (data.success || 0) + ' 条 · 失败 ' + (data.failed || 0) + ' 条';
+        document.getElementById('rvResultBatch').textContent = '会议批次号 ' + (data.batch || '—') +
+          (failN ? '；失败条目已标红，改完可以再提交一次' : '；散会后可按批次回看与会结论');
+        var ul = document.getElementById('rvResultList');
+        ul.innerHTML = '';
+        (data.items || []).forEach(function (it) {
+          var li = document.createElement('li');
+          var tag = document.createElement('span');
+          tag.className = 'rv-tag ' + (it.ok ? (it.result === 'pass' ? 'pass' : 'reject') : 'bad');
+          tag.textContent = it.ok ? (it.result === 'pass' ? '通过' : '不做') : '失败';
+          var txt = document.createElement('span');
+          txt.textContent = (it.title || '') + (it.ok ? (it.no ? ' · ' + it.no : '') : ' · ' + (it.error || ''));
+          li.appendChild(tag);
+          li.appendChild(txt);
+          ul.appendChild(li);
+        });
+        document.getElementById('rvResult').hidden = false;
+        refresh();
+      }).catch(function () {
+        btn.disabled = false;
+        btn.textContent = '确认提交';
+        document.getElementById('rvConfirm').hidden = true;
+        rvHint('提交没有完整返回。已经提交的条目可能已写入，请刷新列表核对后再补提交剩下的。');
+      });
+    });
+
+    document.getElementById('rvResultStay').addEventListener('click', function () {
+      document.getElementById('rvResult').hidden = true;
+      var left = rows().filter(function (tr) { return !tr.classList.contains('rv-done'); });
+      if (!left.length) {
+        document.getElementById('rvResult').hidden = false;
+        document.getElementById('rvResultSum').textContent = '这一页已经全部提交完，可以退出评审模式';
+      }
+    });
+
+    function rvPlaceBar() {
+      var bar = document.getElementById('rvBar');
+      var ref = document.querySelector('.rv-table') || document.querySelector('.do-card') || document.body;
+      if (!bar || !ref) return;
+      var r = ref.getBoundingClientRect();
+      bar.style.left = Math.max(8, r.left) + 'px';
+      bar.style.width = Math.max(320, Math.min(r.width, window.innerWidth - Math.max(8, r.left) - 8)) + 'px';
+    }
+    rvPlaceBar();
+    window.addEventListener('resize', rvPlaceBar);
+
+    refresh();
+  })();
+  {% endraw %}
+  </script>
+  {% else %}
+  <div class="do-empty">当前没有待你评审的需求。{% if stats.pending_review %}系统里还有 {{ stats.pending_review }} 条待评审，但确认人不是你。{% endif %}</div>
+  {% endif %}
+  {% endif %}
+
+  {% if view != 'plan' and not review_mode %}
   {% if rows %}
   <div class="dq-table-card">
     <div class="dq-table-head">

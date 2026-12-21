@@ -257,7 +257,7 @@
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:100px;">版本</th>
             <th style="padding:9px 6px;border:1px solid #d0d7e5;width:300px;">工作内容</th>
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:80px;">负责人</th>
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:100px;">协作/支撑</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:132px;">协作/支撑</th>
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:84px;">开始</th>
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:84px;">结束</th>
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:220px;">交付物标准</th>
@@ -321,7 +321,7 @@
             </td>
             <td style="padding:7px 6px;border:1px solid #d0d7e5;">
                 {% if t.can_struct %}
-                <span class="cell" data-field="collaborators" data-tid="{{ t.id }}">{{ t.collaborators or '' }}</span>
+                <span class="cell" data-field="collaborators" data-tid="{{ t.id }}">{{ t.collaborators|disp or '' }}</span>
                 {% else %}{{ t.collaborators|disp or '' }}{% endif %}
             </td>
             <td style="padding:7px 6px;border:1px solid #d0d7e5;">
@@ -1263,10 +1263,11 @@ function attachPicker(input, onPick, multi) {
 // ===== v13.0.0.19 悬浮球新建任务 =====
 const ntOwnerEl = document.getElementById('nt_owner');
 if (ntOwnerEl) attachPicker(ntOwnerEl);
+// v17.9.32.0：协作/支撑按用户要求只做文本，不再挂人员选择器（写人名、部门、供应商都行）
 const ntCollabEl = document.getElementById('nt_collab');
 if (ntCollabEl) {
-    attachPicker(ntCollabEl, null, true);
-    ntCollabEl.placeholder = '可搜索姓名，多人自动用顿号分隔';
+    ntCollabEl.autocomplete = 'off';
+    ntCollabEl.placeholder = '如：研发协助、供应商支持（多人用、分隔）';
 }
 function ntEscHandler(e){ if(e.key === 'Escape') closeNewTaskDrawer(); }
 (function () {
