@@ -6,7 +6,7 @@
     .cell:hover{background:#f0f5ff;border-radius:3px;}
     .prog-val{cursor:pointer;border-bottom:1px dashed transparent;min-width:34px;display:inline-block;text-align:left;}
     .prog-val:hover{border-bottom-color:#2563eb;color:#2563eb;}
-    .prog-range{-webkit-appearance:none;appearance:none;width:90px;height:8px;border-radius:4px;
+    .prog-range{-webkit-appearance:none;appearance:none;width:48px;height:8px;border-radius:4px;
         background:linear-gradient(to right,#2563eb 0%,#2563eb var(--fill,0%),#d0d7e5 var(--fill,0%),#d0d7e5 100%);
         outline:none;vertical-align:middle;cursor:pointer;margin-right:6px;}
     .prog-range::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:16px;height:16px;border-radius:50%;
@@ -18,7 +18,7 @@
     .status-select.locked{opacity:.5;cursor:default;}
     /* v13.0.0.30：父任务的进度条只读，数值由子任务自动汇总 */
     .prog-auto{display:inline-flex;align-items:center;gap:6px;vertical-align:middle;}
-    .prog-auto .track{display:inline-block;width:90px;height:8px;border-radius:4px;background:#d0d7e5;overflow:hidden;}
+    .prog-auto .track{display:inline-block;width:48px;height:8px;border-radius:4px;background:#d0d7e5;overflow:hidden;}
     .prog-auto .fill{display:block;height:100%;background:#2563eb;border-radius:4px;transition:width .2s;}
     .prog-auto .pct{font-size:12.5px;color:#2563eb;min-width:34px;display:inline-block;text-align:left;}
     /* v17.9.26：多级父任务用由深到浅的底色 + 左侧层级线区分，叶子任务保持白底 */
@@ -61,96 +61,110 @@
 </div>
 
 <style>
-/* v12.7.10.25：操作按钮、折叠、状态筛选、缩放合并为一条工具栏（宽屏一行，窄屏自动换行） */
-.wbs-toolbar{display:flex;align-items:center;gap:3px;flex-wrap:wrap;padding:6px 8px;background:#fff;
-    border:1px solid #e2e8f0;border-radius:8px;margin-bottom:10px;box-shadow:0 1px 2px rgba(16,24,40,.04);}
-.wbs-tb-group{display:flex;align-items:center;gap:4px;flex-wrap:wrap;}
-.wbs-tb-sep{width:1px;height:22px;background:#e5e7eb;margin:0 2px;flex:none;}
-.wbs-tb-btn{display:inline-flex;align-items:center;height:28px;padding:0 9px;background:#eef2f7;
-    border:1px solid #ccd;border-radius:6px;color:#333;font-size:13px;line-height:1;text-decoration:none;
-    cursor:pointer;white-space:nowrap;box-sizing:border-box;}
-.wbs-tb-btn:hover{background:#e3eaf4;}
+/* v17.9.39.0：工具栏固定两行分工——第一行动作、第二行筛选；统一 28px 高、6px 圆角、13px 字。
+   旧版是一条 flex 任意换行，右侧功能区靠 margin-left:auto 被独自挤到第二行，看起来像碎块。 */
+.wbs-toolbar{background:#fff;border:1px solid #e2e8f0;border-radius:10px;margin-bottom:10px;
+    box-shadow:0 1px 2px rgba(16,24,40,.04);overflow:visible;}
+.wbs-tb-row{display:flex;align-items:center;gap:6px;padding:8px 10px;flex-wrap:wrap;}
+.wbs-tb-row + .wbs-tb-row{border-top:1px solid #f0f4f9;}
+.wbs-tb-row2{background:#fcfdff;border-radius:0 0 10px 10px;}
+.wbs-tb-group{display:flex;align-items:center;gap:5px;flex-wrap:wrap;}
+.wbs-tb-right{margin-left:auto;display:flex;align-items:center;gap:5px;flex-wrap:nowrap;}
+.wbs-tb-sep{width:1px;height:20px;background:#e5e7eb;margin:0 3px;flex:none;}
+.wbs-tb-btn{display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 10px;background:#fff;
+    border:1px solid #cbd5e1;border-radius:6px;color:#33415c;font-size:13px;line-height:1;text-decoration:none;
+    cursor:pointer;white-space:nowrap;box-sizing:border-box;transition:background .12s,border-color .12s,color .12s;}
+.wbs-tb-btn:hover{background:#f1f5fb;border-color:#b6c6dd;}
+.wbs-tb-btn.primary{background:#2563eb;border-color:#2563eb;color:#fff;font-weight:600;}
+.wbs-tb-btn.primary:hover{background:#1d4ed8;border-color:#1d4ed8;}
+.wbs-tb-btn.tint-blue{background:#eff6ff;border-color:#bcd7ff;color:#1d4ed8;}
+.wbs-tb-btn.tint-blue:hover{background:#e0efff;}
+.wbs-tb-btn.tint-purple{background:#f5f3ff;border-color:#ddd6fe;color:#6d28d9;}
+.wbs-tb-btn.tint-purple:hover{background:#ede9fe;}
+.wbs-tb-btn.tint-gray{background:#f8fafc;border-color:#cbd5e1;color:#334155;}
+.wbs-tb-btn.tint-red{background:#fff;border-color:#fecaca;color:#dc2626;}
+.wbs-tb-btn.sm{height:28px;padding:0 9px;font-size:12.5px;}
+.wbs-tb-input{height:28px;padding:0 8px;font-size:13px;border:1px solid #c7d2e5;border-radius:6px;color:#33415c;box-sizing:border-box;}
+.wbs-tb-input:focus{outline:none;border-color:#2563eb;box-shadow:0 0 0 2px #dbeafe;}
 .wbs-month-select{height:28px;padding:0 24px 0 7px;border:1px solid #c7d2e5;border-radius:6px;background:#fff;color:#33415c;font-size:13px;max-width:168px;cursor:pointer;}
 .wbs-month-select:focus{outline:none;border-color:#2563eb;box-shadow:0 0 0 2px #dbeafe;}
 </style>
 
 <div class="wbs-toolbar" id="wbsToolbar">
-    <div class="wbs-tb-group">
-        {% if can_edit_project %}
-        <a class="wbs-tb-btn" href="{{ url_for('wbs.wbs_project_edit', pid=p.id) }}">编辑项目</a>
-        {% endif %}
-        {% if can_import %}
-        <button type="button" class="wbs-tb-btn" onclick="tryImport()" title="按模板导入 Excel：已存在编号同步更新，新编号自动新增">导入Excel</button>
-        <a class="wbs-tb-btn" href="{{ url_for('wbs.wbs_import_version', pid=p.id) }}" style="background:#eef6ff;border-color:#bcd7ff;color:#1d4ed8;" title="从版本规划导入已冻结需求">从版本导入</a>
-        <a class="wbs-tb-btn" href="{{ url_for('wbs.wbs_import_demand', pid=p.id) }}" style="background:#f5f3ff;border-color:#ddd6fe;color:#6d28d9;" title="项目负责人直接导入需求（免审批）">直接导入</a>
-        {% endif %}
-        <a class="wbs-tb-btn" href="{{ url_for('wbs.wbs_template') }}" title="下载 Excel 导入模板">下载模板</a>
-        <a class="wbs-tb-btn" href="{{ url_for('wbs.wbs_export', pid=p.id) }}">导出Excel</a>
+    <!-- v17.9.39.0 第一行：动作区（主按钮蓝底 = 导入类；白底 = 模板/导出），右侧放统计与表格工具 -->
+    <div class="wbs-tb-row">
+        <div class="wbs-tb-group">
+            {% if can_edit_project %}
+            <a class="wbs-tb-btn" href="{{ url_for('wbs.wbs_project_edit', pid=p.id) }}">编辑项目</a>
+            {% endif %}
+            {% if can_import %}
+            <button type="button" class="wbs-tb-btn primary" onclick="tryImport()" title="按模板导入 Excel：已存在编号同步更新，新编号自动新增。模板含状态/进度列；日期支持 2026-11-05、2026/11/05、2026.11.05、2026年11月5日 等格式，格式无法识别时整表不导入并提示行号。">导入Excel</button>
+            <a class="wbs-tb-btn tint-blue" href="{{ url_for('wbs.wbs_import_version', pid=p.id) }}" title="从版本规划导入已冻结需求">从版本导入</a>
+            <a class="wbs-tb-btn tint-purple" href="{{ url_for('wbs.wbs_import_demand', pid=p.id) }}" title="项目负责人直接导入需求（免审批）">直接导入</a>
+            {% endif %}
+            <span class="wbs-tb-sep"></span>
+            <a class="wbs-tb-btn" href="{{ url_for('wbs.wbs_template') }}" title="下载 Excel 导入模板">下载模板</a>
+            <a class="wbs-tb-btn" href="{{ url_for('wbs.wbs_export', pid=p.id) }}" title="导出本项目全部任务（列与导入模板一致）">导出Excel</a>
+        </div>
+        <div class="wbs-tb-right">
+            {% if current_role in ('admin','platform_admin') and pending_count > 0 %}
+            <button type="button" onclick="batchApprove('approve')" title="批量通过待审批任务" style="height:28px;padding:0 11px;background:#16a34a;border:1px solid #16a34a;border-radius:6px;cursor:pointer;font-size:13px;color:#fff;white-space:nowrap;">✓ 通过 {{ pending_count }}</button>
+            <button type="button" onclick="batchApprove('reject')" title="批量驳回待审批任务" style="height:28px;padding:0 11px;background:#fff;border:1px solid #fca5a5;border-radius:6px;cursor:pointer;font-size:13px;color:#dc2626;white-space:nowrap;">✗ 驳回</button>
+            <span class="wbs-tb-sep"></span>
+            {% endif %}
+            <button type="button" class="wbs-tb-btn tint-gray" onclick="openWbsLogs()" title="本项目操作记录">操作记录{% if log_count %} {{ log_count }}{% endif %}</button>
+            <span style="font-size:12.5px;color:#52637a;white-space:nowrap;"
+                  title="系统所有 WBS 附件占用的磁盘空间（单文件上限 50MB，单任务最多 10 个附件）">📎 {{ attach_count }} · {{ attach_mb }}MB</span>
+            <select id="wbsZoomSel" class="wbs-month-select" onchange="setZoom(this.value)"
+                    title="表格显示方式：自适应会让全部列自动收进窗口，不出现左右滚动" style="max-width:100px;width:100px;flex:none;padding-right:20px;">
+                <option value="fit">自适应</option>
+                <option value="1">100%</option>
+                <option value="1.25">125%</option>
+                <option value="1.5">150%</option>
+                <option value="2">200%</option>
+            </select>
+            <button type="button" id="btnLegend" onclick="toggleWbsLegend()" class="wbs-tb-btn sm" title="父任务底色说明">配色</button>
+        </div>
     </div>
-    <span class="wbs-tb-sep"></span>
-    <div class="wbs-tb-group" id="wbsCollapseBar" title="按状态筛选，可多选">
-        <select id="wbsMonthFilter" class="wbs-month-select" style="width:104px;max-width:104px;" onchange="wbsMonthChange(this.value)" title="按任务结束日期所属月份筛选">
-            <option value="">全部月份</option>
-        </select>
-        <button type="button" id="btnClearMonth" onclick="wbsClearMonth()" title="清除月份筛选"
-                style="display:none;height:26px;padding:0 7px;font-size:12.5px;border:1px solid #fecaca;background:#fff;color:#dc2626;border-radius:6px;cursor:pointer;white-space:nowrap;">
-            ✕
-        </button>
-        <button type="button" class="wbs-st-btn" data-st="进行中" onclick="wbsToggleStatus('进行中')" title="只看进行中的任务">进行中 <b class="wbs-st-n">0</b></button>
-        <button type="button" class="wbs-st-btn" data-st="未开始" onclick="wbsToggleStatus('未开始')" title="只看未开始的任务">未开始 <b class="wbs-st-n">0</b></button>
-        <button type="button" class="wbs-st-btn" data-st="阻塞" onclick="wbsToggleStatus('阻塞')" title="只看阻塞的任务">阻塞 <b class="wbs-st-n">0</b></button>
-        <button type="button" class="wbs-st-btn" data-st="已完成" onclick="wbsToggleStatus('已完成')" title="只看已完成的任务">已完成 <b class="wbs-st-n">0</b></button>
-        <button type="button" id="btnClearStatus" onclick="wbsClearStatus()" title="清除状态筛选"
-                style="display:none;height:26px;padding:0 7px;font-size:12.5px;border:1px solid #fecaca;background:#fff;color:#dc2626;border-radius:6px;cursor:pointer;white-space:nowrap;">
-            ✕
-        </button>
-        <button type="button" id="btnCollapseDone" onclick="wbsToggleDone()" class="wbs-tb-btn"
-                style="background:#fff;border-color:#c7d2e5;color:#2b579a;height:26px;padding:0 8px;" title="收起所有已完成任务">
-            ⊟ 折叠完成
-        </button>
-        <button type="button" onclick="wbsExpandAll()" class="wbs-tb-btn"
-                style="background:#fff;border-color:#c7d2e5;color:#2b579a;height:26px;padding:0 8px;" title="展开全部任务">
-            ⊞ 展开全部
-        </button>
-        <form method="get" action="{{ url_for('wbs.wbs_project_detail', pid=p.id) }}"
-              style="display:inline-flex;align-items:center;gap:4px;margin:0;">
-          <input type="search" name="kw" value="{{ kw }}" placeholder="搜编号 / 任务 / 负责人"
-                 title="按 WBS 编号、工作内容、负责人、需求编号搜索；命中行会连同上级一起保留"
-                 style="height:26px;width:132px;padding:0 7px;font-size:12.5px;border:1px solid #c7d2e5;border-radius:6px;color:#33415c;">
-          <button type="submit" class="wbs-tb-btn" style="height:26px;padding:0 8px;background:#fff;border-color:#c7d2e5;color:#2b579a;">搜索</button>
-          {% if kw %}<a class="wbs-tb-btn" style="height:26px;padding:0 7px;background:#fff;border-color:#fecaca;color:#dc2626;text-decoration:none;"
-             href="{{ url_for('wbs.wbs_project_detail', pid=p.id) }}" title="清除搜索">✕</a>{% endif %}
-        </form>
-        {% if kw %}<span style="font-size:12.5px;color:#1d4ed8;white-space:nowrap;">命中 {{ matched_count }} 条{% if matched_count != tasks_total %}（本计划 {{ tasks_total }} 条）{% endif %}</span>{% endif %}
-        <span id="wbsCollapseInfo" style="font-size:12.5px;color:#52637a;white-space:nowrap;"></span>
+    <!-- v17.9.39.0 第二行：筛选区（月份 / 状态 / 折叠 / 搜索），筛选条件都写进 URL，刷新或新建任务后不丢 -->
+    <div class="wbs-tb-row wbs-tb-row2">
+        <div class="wbs-tb-group" id="wbsCollapseBar" title="按状态筛选，可多选">
+            <select id="wbsMonthFilter" class="wbs-month-select" style="width:110px;max-width:110px;" onchange="wbsMonthChange(this.value)" title="按任务结束日期所属月份筛选">
+                <option value="">全部月份</option>
+            </select>
+            <button type="button" id="btnClearMonth" onclick="wbsClearMonth()" title="清除月份筛选"
+                    class="wbs-tb-btn tint-red sm" style="display:none;padding:0 7px;">✕</button>
+            <span class="wbs-tb-sep"></span>
+            <button type="button" class="wbs-st-btn" data-st="进行中" onclick="wbsToggleStatus('进行中')" title="只看进行中的任务">进行中 <b class="wbs-st-n">0</b></button>
+            <button type="button" class="wbs-st-btn" data-st="未开始" onclick="wbsToggleStatus('未开始')" title="只看未开始的任务">未开始 <b class="wbs-st-n">0</b></button>
+            <button type="button" class="wbs-st-btn" data-st="阻塞" onclick="wbsToggleStatus('阻塞')" title="只看阻塞的任务">阻塞 <b class="wbs-st-n">0</b></button>
+            <button type="button" class="wbs-st-btn" data-st="已完成" onclick="wbsToggleStatus('已完成')" title="只看已完成的任务">已完成 <b class="wbs-st-n">0</b></button>
+            <button type="button" id="btnClearStatus" onclick="wbsClearStatus()" title="清除状态筛选"
+                    class="wbs-tb-btn tint-red sm" style="display:none;padding:0 7px;">✕ 清除</button>
+        </div>
+        <span class="wbs-tb-sep"></span>
+        <div class="wbs-tb-group">
+            <button type="button" id="btnCollapseDone" onclick="wbsToggleDone()" class="wbs-tb-btn sm" title="收起所有已完成任务">⊟ 折叠完成</button>
+            <button type="button" onclick="wbsExpandAll()" class="wbs-tb-btn sm" title="展开全部任务">⊞ 展开全部</button>
+        </div>
+        <div class="wbs-tb-right">
+            <form method="get" action="{{ url_for('wbs.wbs_project_detail', pid=p.id) }}"
+                  style="display:flex;align-items:center;gap:5px;margin:0;">
+              <input type="search" name="kw" value="{{ kw }}" placeholder="搜编号 / 任务 / 负责人" class="wbs-tb-input"
+                     title="按 WBS 编号、工作内容、负责人、需求编号搜索（查全库，不受筛选和分页影响）；命中行会连同上级一起保留"
+                     style="width:158px;">
+              <button type="submit" class="wbs-tb-btn sm">搜索</button>
+              {% if kw %}<a class="wbs-tb-btn tint-red sm" href="{{ url_for('wbs.wbs_project_detail', pid=p.id) }}" title="清除搜索" style="padding:0 8px;">✕</a>{% endif %}
+            </form>
+            {% if kw %}<span style="font-size:12.5px;color:#1d4ed8;white-space:nowrap;">命中 {{ matched_count }} 条{% if matched_count != tasks_total %}（本计划 {{ tasks_total }} 条）{% endif %}</span>{% endif %}
+            <span id="wbsCollapseInfo" style="font-size:12.5px;color:#52637a;white-space:nowrap;"></span>
+        </div>
     </div>
-    <span class="wbs-tb-sep"></span>
-    <div class="wbs-tb-group" style="margin-left:auto;flex-wrap:nowrap;">
-        <button type="button" class="wbs-tb-btn" onclick="openWbsLogs()" style="background:#f8fafc;border-color:#cbd5e1;color:#334155;" title="本项目操作记录">操作记录{% if log_count %} {{ log_count }}{% endif %}</button>
-        <span style="font-size:12.5px;color:#52637a;white-space:nowrap;"
-              title="系统所有WBS附件占用的磁盘空间（单文件上限50MB，单任务最多10个附件）">📎 {{ attach_count }} · {{ attach_mb }}MB</span>
-        {% if current_role in ('admin','platform_admin') %}
-        <span style="font-size:12.5px;color:#52637a;white-space:nowrap;cursor:help;border-bottom:1px dashed #cbd5e1;"
-              title="模板含状态/进度列；已存在的WBS编号会同步更新，新编号自动新增并自动排序归类。计划开始/结束支持 2026-11-05、2026/11/05、2026.11.05、2026年11月5日 等格式；格式无法识别时整表不导入并提示行号。">ⓘ</span>
-        {% endif %}
-        {% if current_role in ('admin','platform_admin') and pending_count > 0 %}
-        <button type="button" onclick="batchApprove('approve')" style="height:26px;padding:0 10px;background:#28a745;border:1px solid #28a745;border-radius:6px;cursor:pointer;font-size:12.5px;color:#fff;white-space:nowrap;">
-            ✓ 通过
-        </button>
-        <button type="button" onclick="batchApprove('reject')" style="height:26px;padding:0 10px;background:#dc3545;border:1px solid #dc3545;border-radius:6px;cursor:pointer;font-size:12.5px;color:#fff;white-space:nowrap;">
-            ✗ 驳回
-        </button>
-        {% endif %}
-        <select id="wbsZoomSel" class="wbs-month-select" onchange="setZoom(parseFloat(this.value))"
-                title="表格缩放" style="max-width:82px;width:82px;flex:none;padding-right:20px;">
-            <option value="1">100%</option>
-            <option value="1.25">125%</option>
-            <option value="1.5">150%</option>
-            <option value="2">200%</option>
-        </select>
-        <button type="button" id="btnLegend" onclick="toggleWbsLegend()" class="wbs-tb-btn"
-                style="background:#fff;border-color:#c7d2e5;color:#2b579a;height:26px;padding:0 8px;" title="父任务底色说明">配色</button>
-    </div>
+</div>
+<div id="wbsNewTaskHint" style="display:none;margin:-4px 0 10px;padding:8px 12px;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;font-size:13px;color:#92400e;">
+    <span id="wbsNewTaskHintText">新建的任务不在当前筛选结果里。</span>
+    <a href="#" onclick="wbsClearAllFilters();return false;" style="color:#b45309;font-weight:600;text-decoration:underline;">清除筛选，定位到新任务</a>
+    <button type="button" onclick="document.getElementById('wbsNewTaskHint').style.display='none';" style="float:right;background:none;border:none;color:#a16207;cursor:pointer;font-size:13px;">✕</button>
 </div>
 <div id="wbsLegendPop" style="display:none;margin:-6px 0 8px;padding:8px 12px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;gap:14px;flex-wrap:wrap;font-size:12.5px;color:#64748b;box-shadow:0 4px 12px rgba(16,24,40,.08);">
     <span>父任务底色：</span>
@@ -258,43 +272,57 @@ function toggleWbsLegend(){
 </div>
 
 <style>
-.wbs-st-btn{height:26px;padding:0 6px;font-size:12px;border:1px solid #c7d2e5;background:#fff;color:#2b579a;border-radius:6px;cursor:pointer;transition:background .12s,color .12s;}
+.wbs-st-btn{height:28px;padding:0 9px;font-size:13px;border:1px solid #cbd5e1;background:#fff;color:#2b579a;border-radius:6px;cursor:pointer;transition:background .12s,color .12s;}
 .wbs-st-btn:hover{background:#eef3fb;}
 .wbs-st-btn.on{background:#2b579a;color:#fff;border-color:#2b579a;}
 .wbs-st-btn.on .wbs-st-n{background:rgba(255,255,255,.28);color:#fff;}
 .wbs-st-btn .wbs-st-n{display:inline-block;min-width:16px;margin-left:2px;padding:0 3px;border-radius:8px;background:#eef2f7;color:#374151;font-weight:600;}
 /* 只作为层级上下文保留的父级阶段行：淡化显示，提示它不是筛选结果 */
 .wbs-ctx td{color:#9aa3af;}
+/* v17.9.39.0：产出物收成图标按钮，点开小弹窗看清单 */
+.wbs-ico-btn{display:inline-flex;align-items:center;justify-content:center;gap:3px;height:26px;min-width:46px;padding:0 6px;
+    background:#fff;border:1px solid #d5dfee;border-radius:6px;color:#54657f;cursor:pointer;line-height:1;box-sizing:border-box;}
+.wbs-ico-btn:hover{background:#f1f5fb;border-color:#b6c6dd;color:#1d4ed8;}
+.wbs-ico-btn b{font-size:12.5px;font-weight:600;color:#54657f;}
+.wbs-ico-btn.has{background:#eaf2ff;border-color:#b9d3fb;color:#1d4ed8;}
+.wbs-ico-btn.has b{color:#1d4ed8;}
+.wbs-ico-btn.muted{opacity:.45;cursor:default;}
 </style>
 <!-- v12.7.10.25 折叠与状态筛选已并入上方工具栏（wbs-toolbar） -->
 
 <!-- WBS表格 -->
 <div id="wbsWrap" style="overflow-x:auto;padding-bottom:96px;">
-<table id="wbsTable" style="width:100%;min-width:1860px;border-collapse:collapse;font-size:13.8px;background:#fff;border:1px solid #dce6f3;table-layout:fixed;">
+<table id="wbsTable" data-basew="1232"
+       style="width:100%;border-collapse:collapse;font-size:13.8px;background:#fff;border:1px solid #dce6f3;table-layout:fixed;">
+    <!-- v17.9.39.0：15 列压到 12 列，基准宽 1232px。自适应档按容器宽度等比伸缩，1366 屏不再左右拖动。
+         版本并入「阶段/任务」副行；开始+结束合并为「计划起止」；协作/支撑并入「负责人」副行；产出物独立成图标列（点开小弹窗）。 -->
+    <colgroup>
+        <col style="width:82px"><col style="width:184px"><col style="width:184px"><col style="width:86px">
+        <col style="width:100px"><col style="width:146px"><col style="width:84px"><col style="width:102px">
+        <col style="width:60px"><col style="width:70px"><col style="width:90px">
+        {% if can_delete_tasks %}<col style="width:44px">{% endif %}
+    </colgroup>
     <thead>
         <tr style="background:#f7faff;color:#33455f;">
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:110px;">WBS</th>
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:180px;">阶段/任务</th>
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:100px;">版本</th>
-            <th style="padding:9px 6px;border:1px solid #d0d7e5;width:300px;">工作内容</th>
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:80px;">负责人</th>
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:132px;">协作/支撑</th>
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:84px;">开始</th>
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:84px;">结束</th>
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:220px;">交付物标准</th>
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:80px;">状态</th>
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:150px;">进度</th>
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:60px;">进展</th>
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:110px;">产出物</th>
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:150px;">备注</th>
-            {% if can_delete_tasks %}<th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:50px;">操作</th>{% endif %}
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:82px;">WBS</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:184px;" title="任务名称，副行显示任务类型、关联需求与版本">阶段/任务</th>
+            <th style="padding:9px 6px;border:1px solid #d0d7e5;width:184px;">工作内容</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:86px;" title="负责人；副行显示协作/支撑">负责人</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:100px;" title="上行计划开始、下行计划结束，都可点开修改">计划起止</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:146px;">交付物标准</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:84px;">状态</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:102px;">进度</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:60px;" title="进展记录条数，点开登记/查看">进展</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:70px;" title="产出物附件，点图标上传/下载/删除">产出物</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:90px;">备注</th>
+            {% if can_delete_tasks %}<th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:44px;">操作</th>{% endif %}
         </tr>
     </thead>
     <tbody>
     {% for t in tasks %}
         {% set is_phase = t.has_kids %}
         {% set depth = 0 if t.orphan else (t.depth if t.depth is defined else ((t.wbs_code or '').split('.')|length - 1)) %}
-        {% set pad = (depth if depth < 5 else 5) * 12 %}
+        {% set pad = (depth if depth < 5 else 5) * 9 %}
         {% set lv = depth if depth < 4 else 4 %}
         <tr id="task-{{ t.id }}" data-tid="{{ t.id }}" data-code="{{ t.wbs_code or '' }}" data-status="{{ t.status or '' }}" data-end="{{ t.plan_end or '' }}"
             class="{% if is_phase %}phase-row wbs-parent wbs-lv-{{ lv }}{% else %}task-row{% endif %}">
@@ -313,24 +341,20 @@ function toggleWbsLegend(){
                 {% if '已移出版本' in (t.remark or '') %}
                 <span title="{{ t.remark }}" style="margin-left:5px;font-size:12px;color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;border-radius:4px;padding:0 4px;">已移出版本</span>
                 {% endif %}
-                {% if t.task_type or t.version_no_display or t.demand_no %}
-                <div style="margin-top:3px;font-size:12.5px;color:#52637a;">
-                  {% if t.task_type %}<span style="background:#eef2ff;color:#3730a3;padding:1px 6px;border-radius:4px;">{{ t.task_type }}</span>{% endif %}
+                {% if t.task_type or t.version_no_display or t.demand_no or t.version_mode == 'none' %}
+                <div style="margin-top:3px;font-size:12.5px;color:#52637a;line-height:1.5;">
+                  {% if t.task_type %}<span style="background:#eef2ff;color:#3730a3;padding:1px 5px;border-radius:4px;">{{ t.task_type }}</span>{% endif %}
                   {% if t.demand_no %}<a href="{{ url_for('demand_order.detail_by_no', no=t.demand_no, return_to=request.full_path) }}" style="margin-left:4px;color:#1d4ed8;text-decoration:none;">{{ t.demand_no }}</a>{% endif %}
+                  {# v17.9.39.0：原「版本」独立列并入副行，来源用随需/指定符号，hover 看完整说明，避免行高被撑高 #}
+                  {% if t.version_no_display %}
+                  <span style="margin-left:6px;color:#3730a3;white-space:nowrap;"
+                        title="版本：{{ t.version_product_display or '未指定产品' }} · {{ t.version_no_display }}（{% if t.version_inherited %}跟随需求自动关联{% else %}任务单独指定{% endif %}）">{{ t.version_no_display }}<span style="font-size:12px;color:#7c8aa5;">{% if t.version_inherited %} ↳{% else %} ⚑{% endif %}</span></span>
+                  {% elif t.version_mode == 'none' %}
+                  <span style="margin-left:6px;color:#b45309;white-space:nowrap;" title="该任务明确不关联版本">不关联版本</span>
+                  {% elif t.demand_no %}
+                  <span style="margin-left:6px;color:#6d28d9;white-space:nowrap;" title="需求尚未纳入版本；纳入后任务会自动跟随，不需要重新挂版本">待排版本</span>
+                  {% endif %}
                 </div>
-                {% endif %}
-            </td>
-            <td style="padding:7px 6px;border:1px solid #d0d7e5;font-size:13px;">
-                {% if t.version_no_display %}
-                <div style="color:#3730a3;font-weight:500;">{{ t.version_product_display or '未指定产品' }} · {{ t.version_no_display }}</div>
-                <div style="color:#52637a;font-size:12.5px;margin-top:2px;">{% if t.version_inherited %}跟随需求{% else %}任务指定{% endif %}</div>
-                {% elif t.version_mode == 'none' %}
-                <span style="color:#b45309;">不关联</span>
-                {% elif t.demand_no %}
-                <div style="color:#6d28d9;font-weight:500;" title="需求尚未纳入版本；纳入后任务会自动跟随，不需要重新挂版本">待排版本</div>
-                <div style="color:#7c6f9f;font-size:12.5px;margin-top:2px;">纳入后自动跟随</div>
-                {% else %}
-                <span style="color:#cbd5e1;">—</span>
                 {% endif %}
             </td>
             <td class="wbs-long" style="padding:7px 6px;border:1px solid #d0d7e5;">
@@ -338,25 +362,37 @@ function toggleWbsLegend(){
                 <span class="cell" data-field="work_content" data-tid="{{ t.id }}">{{ t.work_content or '' }}</span>
                 {% else %}<span class="wbs-ro" data-field="work_content" data-tid="{{ t.id }}" data-ro-title="工作内容（只读）" title="工作内容仅项目负责人 / 管理员可修改；点此查看全文">{{ t.work_content or '' }}</span>{% endif %}
             </td>
-            <td style="padding:7px 6px;border:1px solid #d0d7e5;">
+            {# v17.9.39.0：原「负责人」「协作/支撑」两列合并，协作做副行小字（纯文本，仍不关联用户） #}
+            <td style="padding:7px 6px;border:1px solid #d0d7e5;vertical-align:top;">
                 {% if t.can_struct %}
                 <span class="cell" data-field="owner" data-tid="{{ t.id }}">{{ t.owner_disp or '' }}</span>
                 {% else %}{{ t.owner_disp or '' }}{% endif %}
+                {% set collab = (t.collaborators|disp or '')|trim %}
+                {% if collab %}
+                <div style="margin-top:2px;font-size:12px;color:#7c8aa5;line-height:1.45;word-break:break-word;"
+                     title="协作/支撑：{{ collab }}">
+                    {% if t.can_struct %}
+                    <span class="cell" data-field="collaborators" data-tid="{{ t.id }}">{{ collab }}</span>
+                    {% else %}{{ collab }}{% endif %}
+                </div>
+                {% elif t.can_struct %}
+                <div style="margin-top:2px;font-size:12px;color:#b6c2d4;">
+                    <span class="cell" data-field="collaborators" data-tid="{{ t.id }}"></span>
+                </div>
+                {% endif %}
             </td>
-            <td style="padding:7px 6px;border:1px solid #d0d7e5;">
-                {% if t.can_struct %}
-                <span class="cell" data-field="collaborators" data-tid="{{ t.id }}">{{ t.collaborators|disp or '' }}</span>
-                {% else %}{{ t.collaborators|disp or '' }}{% endif %}
-            </td>
-            <td style="padding:7px 6px;border:1px solid #d0d7e5;">
-                {% if t.can_struct %}
-                <span class="cell" data-field="plan_start" data-tid="{{ t.id }}">{{ t.plan_start or '' }}</span>
-                {% else %}{{ t.plan_start or '' }}{% endif %}
-            </td>
-            <td style="padding:7px 6px;border:1px solid #d0d7e5;">
-                {% if t.can_struct %}
-                <span class="cell" data-field="plan_end" data-tid="{{ t.id }}">{{ t.plan_end or '' }}</span>
-                {% else %}{{ t.plan_end or '' }}{% endif %}
+            {# v17.9.39.0：原「开始」「结束」两列合并为一列，上行开始、下行结束，仍是两个可点开编辑的单元格 #}
+            <td style="padding:7px 6px;border:1px solid #d0d7e5;vertical-align:top;white-space:nowrap;">
+                <div style="font-size:13px;">
+                    {% if t.can_struct %}
+                    <span class="cell" data-field="plan_start" data-tid="{{ t.id }}" title="计划开始">{{ t.plan_start or '' }}</span>
+                    {% else %}{{ t.plan_start or '' }}{% endif %}
+                </div>
+                <div style="font-size:13px;color:#52637a;margin-top:2px;">
+                    {% if t.can_struct %}
+                    <span class="cell" data-field="plan_end" data-tid="{{ t.id }}" title="计划结束">{{ t.plan_end or '' }}</span>
+                    {% else %}{{ t.plan_end or '' }}{% endif %}
+                </div>
             </td>
             <td class="wbs-long" style="padding:7px 6px;border:1px solid #d0d7e5;">
                 {% if t.can_content %}
@@ -365,7 +401,7 @@ function toggleWbsLegend(){
             </td>
             <td style="padding:7px 4px;border:1px solid #d0d7e5;text-align:center;" title="{% if t.has_kids %}父任务状态由子任务自动汇总，手动修改会在下次打开时被算回{% elif current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后才能修改状态{% endif %}">
                 {% if t.can_exec %}
-                <select class="status-select{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %} locked{% endif %}" data-tid="{{ t.id }}" {% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}data-lock="1"{% endif %} style="width:100%;padding:4px;border:1px solid #ccd;border-radius:4px;
+                <select class="status-select{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %} locked{% endif %}" data-tid="{{ t.id }}" {% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}data-lock="1"{% endif %} style="width:100%;padding:3px 2px;font-size:12.5px;border:1px solid #ccd;border-radius:4px;
                     {% if t.status == '已完成' %}background:#d4edda;{% elif t.status == '进行中' %}background:#cce5ff;{% elif t.status == '阻塞' %}background:#f8d7da;{% else %}background:#fff;{% endif %}">
                     {% for s in ['未开始','进行中','已完成','阻塞'] %}
                     <option value="{{ s }}" {% if t.status==s %}selected{% endif %}>{{ s }}</option>
@@ -373,7 +409,7 @@ function toggleWbsLegend(){
                 </select>
                 {% else %}<span style="font-size:13.5px;">{{ t.status }}</span>{% endif %}
             </td>
-            <td style="padding:7px 4px;border:1px solid #d0d7e5;text-align:center;" title="{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后才能调整进度{% endif %}">
+            <td style="padding:7px 4px;border:1px solid #d0d7e5;text-align:center;white-space:nowrap;" title="{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后才能调整进度{% endif %}">
                 {% if t.has_kids %}
                 <span class="prog-auto" title="父任务进度由子任务自动汇总（子任务进度均值），不需要手动拖">
                     <span class="track"><span class="fill" style="width:{{ t.progress }}%;"></span></span>
@@ -387,34 +423,34 @@ function toggleWbsLegend(){
             <td style="padding:7px 4px;border:1px solid #d0d7e5;text-align:center;">
                 {% set notes_count = (t.notes|from_json|length) if t.notes else 0 %}
                 {% if t.can_note %}
-                <button type="button" onclick="{% if current_role in ('admin','platform_admin') or t.approval_status=='已通过' %}showNotes({{ t.id }}, this){% else %}alert('任务审批通过后才能登记进展');{% endif %}" title="{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后才能登记进展{% else %}查看/登记进展{% endif %}" style="background:{% if current_role in ('admin','platform_admin') or t.approval_status=='已通过' %}#e8f0fe;border:1px solid #b8d4fe;{% else %}#f5f5f5;{% endif %}border-radius:6px;cursor:{% if current_role in ('admin','platform_admin') or t.approval_status=='已通过' %}pointer;{% else %}default;{% endif %}font-size:16px;padding:2px 6px;position:relative;line-height:1;{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}opacity:0.4;{% endif %}">
-                    📝
-                    {% if notes_count > 0 %}
-                    <span style="position:absolute;top:-6px;right:-8px;background:#c0392b;color:#fff;font-size:12px;border-radius:8px;padding:0 4px;">{{ notes_count }}</span>
-                    {% endif %}
+                <button type="button" class="wbs-ico-btn{% if notes_count > 0 %} has{% endif %}{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %} muted{% endif %}"
+                        onclick="{% if current_role in ('admin','platform_admin') or t.approval_status=='已通过' %}showNotes({{ t.id }}, this){% else %}alert('任务审批通过后才能登记进展');{% endif %}"
+                        title="{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后才能登记进展{% else %}查看/登记进展{% endif %}（{{ notes_count }} 条）">
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3" y="2.4" width="10" height="11.2" rx="1.2" stroke="currentColor" stroke-width="1.3"/><path d="M5.4 5.6h5.2M5.4 8h5.2M5.4 10.4h3.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                    <b>{{ notes_count }}</b>
                 </button>
-                {% else %}<span title="仅项目负责人、任务负责人或任务协作人可登记进展" style="font-size:12.5px;color:#52637a;">📝{{ ' ' ~ notes_count if notes_count > 0 }}</span>{% endif %}
+                {% else %}<span title="仅项目负责人、任务负责人或任务协作人可登记进展" style="font-size:12.5px;color:#8a97a8;">{{ notes_count }}</span>{% endif %}
             </td>
-            <td style="padding:7px 4px;border:1px solid #d0d7e5;text-align:center;">
+            {# v17.9.39.0：产出物不再在列内铺文件名，收成一个 📎n 图标；点开小弹窗看清单、下载、删除、继续上传 #}
+            <td style="padding:6px 3px;border:1px solid #d0d7e5;text-align:center;vertical-align:top;">
                 {% set files = (t.attachment_path or '').split(';') if t.attachment_path else [] %}
+                {% set ns = namespace(items=[]) %}
                 {% for f in files if f %}
                 {% set fname = f.split('/')[-1] %}
                 {% set show_name = fname[15:] if (fname|length >= 15 and fname[:14].isdigit() and fname[14:15] == '_') else fname %}
-                <div style="display:flex;align-items:center;justify-content:center;gap:3px;">
-                    {% if t.can_download %}
-                    <a href="{{ url_for('wbs.wbs_download', filename=f) }}" download="{{ show_name }}" title="{{ show_name }}" style="display:block;font-size:12.5px;color:#2563eb;max-width:72px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📎{{ show_name }}</a>
-                    {% if t.can_del_attach %}
-                    <button type="button" onclick="delFile({{ t.id }}, {{ f|tojson }}, {{ show_name|tojson }})" style="background:none;border:none;color:#c0392b;cursor:pointer;font-size:13px;line-height:1;padding:0 1px;" title="删除">✕</button>
-                    {% endif %}
-                    {% else %}<span title="{{ show_name }}" style="font-size:12.5px;color:#52637a;max-width:72px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">📎{{ show_name }}</span>{% endif %}
-                </div>
+                {% set ns.items = ns.items + [{'raw': f, 'name': show_name}] %}
                 {% endfor %}
-                {% if t.can_attach %}
-                <label style="display:inline-block;cursor:pointer;font-size:12.5px;color:#2563eb;margin-top:2px;">
-                    +上传
-                    <input type="file" class="file-input" data-tid="{{ t.id }}" style="display:none;">
-                </label>
-                {% endif %}
+                <button type="button" class="wbs-ico-btn wbs-att-btn{% if ns.items %} has{% endif %}" data-tid="{{ t.id }}"
+                        data-task="{{ t.wbs_code or '' }} {{ t.name or '' }}"
+                        data-files='{{ ns.items|tojson }}'
+                        data-candel="{{ 1 if t.can_del_attach else 0 }}"
+                        data-canupload="{{ 1 if t.can_attach else 0 }}"
+                        data-candownload="{{ 1 if t.can_download else 0 }}"
+                        onclick="openAttModal(this)"
+                        title="{% if ns.items %}产出物 {{ ns.items|length }} 个：点开查看、下载、删除{% if t.can_attach %}，也可继续上传{% endif %}{% elif t.can_attach %}还没有产出物，点此上传{% else %}暂无产出物{% endif %}">
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M11.3 7.2 7.5 11a2.45 2.45 0 0 1-3.5-3.5l4.4-4.4a1.72 1.72 0 0 1 2.43 2.43L6.5 9.9a.85.85 0 0 1-1.2-1.2l3.6-3.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    <b>{{ ns.items|length }}</b>
+                </button>
             </td>
             <td style="padding:7px 6px;border:1px solid #d0d7e5;" title="{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后可编辑备注{% endif %}">
                 {% if t.can_exec %}
@@ -647,6 +683,24 @@ document.addEventListener('keydown', function(e){ if(e.key==='Escape') closeWbsL
 {% endif %}
 
 <!-- 进展流水弹窗 -->
+<div id="attModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:9600;" onclick="if(event.target===this)closeAttModal()">
+    <div style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:520px;max-width:94vw;background:#fff;border-radius:12px;box-shadow:0 20px 60px rgba(0,0,0,.28);overflow:hidden;">
+        <div style="display:flex;align-items:center;padding:14px 18px;border-bottom:1px solid #eef2f7;">
+            <div style="font-size:15px;font-weight:600;color:#111827;">📎 产出物</div>
+            <div id="attModalTask" style="margin-left:8px;font-size:12.5px;color:#64748b;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></div>
+            <button type="button" onclick="closeAttModal()" style="background:none;border:none;font-size:18px;color:#94a3b8;cursor:pointer;line-height:1;">✕</button>
+        </div>
+        <div id="attModalList" style="padding:10px 14px;max-height:46vh;overflow:auto;"></div>
+        <div id="attModalFoot" style="padding:12px 16px;border-top:1px solid #eef2f7;background:#fbfdff;display:flex;align-items:center;gap:10px;">
+            <label id="attModalUploadLbl" style="display:none;cursor:pointer;height:32px;padding:0 14px;background:#2563eb;color:#fff;border-radius:6px;font-size:13px;display:none;align-items:center;">
+                ＋ 上传产出物
+                <input type="file" id="attModalFile" style="display:none;">
+            </label>
+            <span style="font-size:12.5px;color:#8a97a8;flex:1;">单文件 ≤ 50MB，单任务最多 10 个附件</span>
+            <button type="button" onclick="closeAttModal()" style="height:32px;padding:0 16px;background:#fff;border:1px solid #cbd5e1;border-radius:6px;cursor:pointer;font-size:13px;color:#334155;">关闭</button>
+        </div>
+    </div>
+</div>
 <div id="noteModal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.4);z-index:9999;" onclick="if(event.target===this)closeNotes()">
     <div style="background:#fff;max-width:520px;margin:60px auto;border-radius:10px;padding:20px;max-height:70vh;overflow-y:auto;">
         <h3 style="margin:0 0 12px;font-size:16px;">进展流水</h3>
@@ -719,6 +773,9 @@ let currentTid = null;
     try {
         const m = new URLSearchParams(location.search).get('task_highlight');
         if (!m) return;
+        // v17.9.39.0：URL 上的 task_highlight 后面会被摘掉（防刷新重复跳转），
+        // 新建任务后判断“这条是否被筛选挡住”需要它，所以先存到全局。
+        window.__WBS_HL_TID = m;
         const row = document.querySelector('tr[data-tid="' + m + '"]');
         if (!row) return;
         const style = document.createElement('style');
@@ -1380,9 +1437,14 @@ function submitNewTask(){
             if (res.ok) {
                 try { localStorage.removeItem(NT_DRAFT_KEY); } catch(e) {}
                 closeNewTaskDrawer();
-                // 创建完成后直接跳到新任务并高亮，不用自己再找位置（表格按编号排序，新行可能在中间）
-                location.href = '/wbs/' + PID + (res.tid ? ('?task_highlight=' + res.tid) : '')
-                    + (res.pending ? ((res.tid ? '&' : '?') + 'pending=1') : '');
+                // v17.9.39.0：跳回时带上当前的搜索词、月份、状态筛选，否则新建一条任务就把用户的筛选全清掉，
+                // 任务一多就很难接着看原来的视图（这是用户反馈的第 3 个问题）。
+                var q = new URLSearchParams(location.search);
+                q.delete('task_highlight'); q.delete('pending');
+                if (res.tid) q.set('task_highlight', res.tid);
+                if (res.pending) q.set('pending', '1');
+                var qs = q.toString();
+                location.href = '/wbs/' + PID + (qs ? ('?' + qs) : '');
             } else {
                 show(res.msg || '创建失败');
             }
@@ -1597,6 +1659,80 @@ function delFile(tid, filename, show_name) {
     .catch(()=> alert('删除失败，请重试'));
 }
 
+// v17.9.39.0：产出物弹窗——列表里有文件名、下载、删除；底部可继续上传。列内只留 📎n 图标。
+var attCurBtn = null;
+function openAttModal(btn) {
+    attCurBtn = btn;
+    var files = [];
+    try { files = JSON.parse(btn.dataset.files || '[]'); } catch (e) { files = []; }
+    var canDel = btn.dataset.candel === '1';
+    var canUp = btn.dataset.canupload === '1';
+    var canDl = btn.dataset.candownload === '1';
+    var taskLbl = document.getElementById('attModalTask');
+    if (taskLbl) taskLbl.textContent = ' · ' + (btn.dataset.task || '').replace(/\s+/g, ' ').trim();
+    var list = document.getElementById('attModalList');
+    list.innerHTML = '';
+    if (!files.length) {
+        var empty = document.createElement('div');
+        empty.style.cssText = 'padding:12px 2px;font-size:13px;color:#94a3b8;';
+        empty.textContent = canUp ? '还没有产出物，点下方「上传产出物」添加。' : '还没有产出物。';
+        list.appendChild(empty);
+    } else {
+        files.forEach(function (f) {
+            var row = document.createElement('div');
+            row.style.cssText = 'display:flex;align-items:center;gap:8px;padding:8px 4px;border-bottom:1px solid #f1f5f9;';
+            var icon = document.createElement('span');
+            icon.textContent = '📎';
+            icon.style.cssText = 'flex:none;font-size:14px;';
+            var name = document.createElement('span');
+            name.textContent = f.name || '';
+            name.title = f.name || '';
+            name.style.cssText = 'flex:1;font-size:13px;color:#334155;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+            row.appendChild(icon); row.appendChild(name);
+            if (canDl) {
+                var dl = document.createElement('a');
+                dl.href = '/wbs/download/' + encodeURIComponent(f.raw || f.name || '');
+                dl.download = f.name || '';
+                dl.textContent = '下载';
+                dl.style.cssText = 'flex:none;font-size:12.5px;color:#2563eb;text-decoration:none;padding:0 6px;';
+                row.appendChild(dl);
+            }
+            if (canDel) {
+                var del = document.createElement('button');
+                del.type = 'button';
+                del.textContent = '删除';
+                del.style.cssText = 'flex:none;background:none;border:none;color:#c0392b;cursor:pointer;font-size:12.5px;padding:0 4px;';
+                del.onclick = function () { delFile(btn.dataset.tid, f.raw, f.name); };
+                row.appendChild(del);
+            }
+            list.appendChild(row);
+        });
+    }
+    var lbl = document.getElementById('attModalUploadLbl');
+    if (lbl) lbl.style.display = canUp ? 'inline-flex' : 'none';
+    var modal = document.getElementById('attModal');
+    if (modal) modal.style.display = 'block';
+}
+function closeAttModal() {
+    var modal = document.getElementById('attModal');
+    if (modal) modal.style.display = 'none';
+    var inp = document.getElementById('attModalFile');
+    if (inp) inp.value = '';
+}
+(function () {
+    var inp = document.getElementById('attModalFile');
+    if (!inp) return;
+    inp.addEventListener('change', function () {
+        if (!inp.files[0] || !attCurBtn) return;
+        var fd = new FormData();
+        fd.append('file', inp.files[0]);
+        fetch('/wbs/task/' + attCurBtn.dataset.tid + '/upload', { method: 'POST', body: fd })
+            .then(r => r.json())
+            .then(res => { if (res.ok) location.reload(); else alert(res.msg || '上传失败'); })
+            .catch(() => alert('上传失败，请检查网络后重试'));
+    });
+})();
+
 // 进展流水
 let currentNoteBtn = null;
 function showNotes(tid, btn) {
@@ -1698,61 +1834,81 @@ function bumpNoteBadge() {
 #wbsTable td { overflow: visible; text-overflow: clip; }
 </style>
 <script>
-var wbsZoomBase = null;
-var wbsTableBaseW = null;
-function captureWbsZoomBase() {
-    wbsZoomBase = [];
-    var tbl = document.getElementById('wbsTable');
-    if (!tbl) return;
-    var sum = 0;
-    document.querySelectorAll('#wbsTable th').forEach(function(th){
-        var w = parseFloat(th.style.width) || 0;
-        sum += w;
-        wbsZoomBase.push({el: th, ow: w || null});
-    });
-    // 基准宽度取各列设定宽度之和，保证列宽与表头声明一致（不随容器宽度变化而被 auto 布局改写）
-    wbsTableBaseW = sum || tbl.offsetWidth || 1448;
-}
-function setZoom(z) {
+// v17.9.39.0：表格显示档位。默认「自适应」= 按容器宽度等比分配列宽，永远不出横向滚动；
+// 100%/125%/150%/200% 仍是原尺寸档，窗口不够时允许横向滚动（给需要放大的场景）。
+var WBS_COLW = [82, 184, 184, 86, 100, 146, 84, 102, 60, 70, 90, 44];
+// 富余宽度优先给这三列（阶段/任务、工作内容、交付物标准），其余列保持基准宽
+var WBS_FLEX = {1: 0.16, 2: 0.52, 5: 0.32};
+var wbsZoomMode = 'fit';
+
+function wbsApplyZoom(mode) {
     var tbl = document.getElementById('wbsTable');
     var wrap = document.getElementById('wbsWrap');
     if (!tbl) return;
-    if (!wbsZoomBase) captureWbsZoomBase();
-    // 统一用固定布局：列宽严格按表头声明的宽度等比缩放，超宽由 wbsWrap 横向滚动，
-    // 避免 auto 布局把列宽按内容重算（工作内容/备注/日期列的宽度设置会被覆盖）
-    var scroll = z > 1.25;
-    tbl.style.fontSize = (13 * z) + 'px';
-    tbl.style.tableLayout = 'fixed';
-    // v13.0.0.24：100% 页内档表格铺满容器，剩余空间分给弹性列；放大档固定宽度走横向滚动
-    tbl.style.width = (z === 1) ? '100%' : (Math.round(wbsTableBaseW * z) + 'px');
-    if (wrap) wrap.style.overflowX = 'auto';
-    wbsZoomBase.forEach(function(b){
-        if (b.ow) b.el.style.width = Math.round(b.ow * z) + 'px';
-    });
-    // 单元格内边距：滚动档等比放大；页内档保持基准（避免内容最小宽度撑破容器产生横滚）
-    tbl.querySelectorAll('th, td').forEach(function(c){
-        var tag = c.tagName === 'TH' ? 9 : 7;
-        // v17.8.25.0：编号列的层级缩进写在 data-pl 上，缩放时按倍数还原，不能被统一内边距抹掉
-        var pl = c.getAttribute('data-pl');
-        if (pl) {
-            var lv = Math.round(parseFloat(pl) * z);
-            c.style.padding = (tag * z) + 'px ' + (6 * z) + 'px ' + (tag * z) + 'px ' + lv + 'px';
+    var cols = tbl.querySelectorAll('colgroup col');
+    if (!cols.length) return;
+    var base = WBS_COLW.slice(0, cols.length);
+    var total = base.reduce(function (a, b) { return a + b; }, 0);
+    var avail = Math.max(320, (wrap ? wrap.clientWidth : tbl.parentNode.clientWidth) - 4);
+    var w = base.slice(), fontPx = 13.8, tableW = total;
+
+    // 100% 档在宽屏上也铺满容器（多出来的宽度给长文本列），只是永远不把列压到基准宽以下
+    var expand = (mode === 'fit') || (parseFloat(mode) === 1 && avail > total);
+    if (expand) {
+        if (avail >= total) {
+            var extra = avail - total;
+            var used = 0;
+            Object.keys(WBS_FLEX).forEach(function (i) {
+                if (i < w.length) { var add = Math.round(extra * WBS_FLEX[i]); w[i] += add; used += add; }
+            });
+            w[2] += (extra - used); // 余数补给工作内容，避免差几像素
+            tableW = avail;
         } else {
-            c.style.padding = scroll ? ((tag * z) + 'px ' + (6 * z) + 'px') : (tag + 'px 6px');
+            var k = avail / total;
+            w = base.map(function (x) { return Math.max(38, Math.floor(x * k)); });
+            var sum = w.reduce(function (a, b) { return a + b; }, 0);
+            // 缩到下限后仍超宽时，只允许工作内容让位
+            if (sum > avail) w[2] = Math.max(60, w[2] - (sum - avail));
+            tableW = avail;
         }
-    });
-    // 进度条：滚动模式等比放大；页内模式保持基准，避免挤破列宽
-    tbl.querySelectorAll('.prog-range').forEach(function(r){
-        r.style.width = scroll ? ((90 * z) + 'px') : '90px';
-    });
-    tbl.querySelectorAll('.cell').forEach(function(c){
-        c.style.minHeight = (22 * z) + 'px';
-    });
+    } else {
+        var z = parseFloat(mode) || 1;
+        w = base.map(function (x) { return Math.round(x * z); });
+        tableW = Math.round(total * z);
+        fontPx = 13.8 * z;
+    }
+
+    cols.forEach(function (c, i) { c.style.width = w[i] + 'px'; });
+    tbl.style.width = tableW + 'px';
+    tbl.style.minWidth = '0';
+    tbl.style.fontSize = fontPx + 'px';
+    tbl.style.tableLayout = 'fixed';
+    if (wrap) wrap.style.overflowX = (tableW > avail + 1) ? 'auto' : 'hidden';
+    // 进度条按「进度」列实际宽减掉百分比文本后自适应（最小 40px，避免拖不动）
+    var rangeW = Math.max(36, w[7] - 54);
+    tbl.querySelectorAll('.prog-range').forEach(function (r) { r.style.width = rangeW + 'px'; });
+    tbl.querySelectorAll('.prog-auto .track').forEach(function (t) { t.style.width = rangeW + 'px'; });
+
     var zsel = document.getElementById('wbsZoomSel');
-    if (zsel) zsel.value = String(z);
-    try { localStorage.setItem('wbsZoom', z); } catch(e){}
+    if (zsel) zsel.value = String(mode);
+    try { localStorage.setItem('wbsZoomMode', String(mode)); } catch (e) {}
 }
-(function(){ try { var z = parseFloat(localStorage.getItem('wbsZoom')||'1'); setZoom(z); } catch(e){} })();
+
+// 兼容旧调用名
+function setZoom(v) { wbsZoomMode = (v === 'fit' ? 'fit' : String(v)); wbsApplyZoom(wbsZoomMode); }
+
+(function () {
+    var mode = 'fit';
+    try { mode = localStorage.getItem('wbsZoomMode') || 'fit'; } catch (e) { mode = 'fit'; }
+    wbsZoomMode = mode;
+    wbsApplyZoom(mode);
+    var t = null;
+    window.addEventListener('resize', function () {
+        if (wbsZoomMode !== 'fit') return;
+        clearTimeout(t);
+        t = setTimeout(function () { wbsApplyZoom('fit'); }, 120);
+    });
+})();
 </script>
 <script>
 // v12.7.10.10 WBS 层级折叠：父任务点 ▶/▼ 收起子任务；一键折叠已完成；全部展开
@@ -1766,7 +1922,16 @@ function setZoom(z) {
     var hideDone = false;    // 是否折叠已完成
     var statusSel = {};      // v12.7.10.20 状态多选筛选：{ '进行中': true }
     var monthFilter = '';    // v17.9.8.3 按结束月份筛选：'YYYY-MM'，空=全部
-    try { monthFilter = new URLSearchParams(location.search).get('month') || ''; } catch (e) { monthFilter = ''; }
+    // v17.9.39.0：月份和状态都从 URL 恢复。以前只恢复月份，且新建任务跳转会丢掉全部筛选参数。
+    try {
+        var usp = new URLSearchParams(location.search);
+        monthFilter = usp.get('month') || '';
+        (usp.get('status') || '').split(',').forEach(function (v) {
+            v = (v || '').trim();
+            if (v) statusSel[v] = true;
+        });
+        if (selectedStatuses().length) hideDone = false;
+    } catch (e) { monthFilter = ''; }
 
     function statusOf(tr) { return (tr.getAttribute('data-status') || '').trim(); }
     function selectedStatuses() {
@@ -1922,12 +2087,51 @@ function setZoom(z) {
 
     window.wbsToggleDone = function () { hideDone = !hideDone; refresh(); };
     // v12.7.10.20 状态多选筛选：点一次加入，再点一次取消；可同时选多个状态
+    // v17.9.39.0：状态筛选同步写进 URL，刷新 / 新建任务 / 从详情页返回都还在
+    function syncStatusUrl() {
+        try {
+            var u = new URL(location.href);
+            var sel = selectedStatuses();
+            if (sel.length) u.searchParams.set('status', sel.join(','));
+            else u.searchParams.delete('status');
+            history.replaceState(null, '', u.pathname + u.search + u.hash);
+        } catch (e) {}
+    }
     window.wbsToggleStatus = function (st) {
         statusSel[st] = !statusSel[st];
         if (selectedStatuses().length) hideDone = false;
+        syncStatusUrl();
         refresh();
     };
-    window.wbsClearStatus = function () { statusSel = {}; refresh(); };
+    window.wbsClearStatus = function () { statusSel = {}; syncStatusUrl(); refresh(); };
+    // 「清除筛选，定位到新任务」：月份 + 状态 + 搜索词一起清掉，保留新任务高亮
+    window.wbsClearAllFilters = function () {
+        statusSel = {}; monthFilter = ''; hideDone = false;
+        var sel = document.getElementById('wbsMonthFilter');
+        if (sel) sel.value = '';
+        try {
+            var u = new URL(location.href);
+            u.searchParams.delete('status'); u.searchParams.delete('month'); u.searchParams.delete('kw');
+            history.replaceState(null, '', u.pathname + u.search + u.hash);
+        } catch (e) {}
+        refresh();
+        var hint = document.getElementById('wbsNewTaskHint');
+        if (hint) hint.style.display = 'none';
+        // 清完筛选把视线送到那条新任务上，别让用户自己翻
+        var hl = window.__WBS_HL_TID;
+        var tr = hl ? document.querySelector('tr[data-tid="' + hl + '"]') : null;
+        if (tr) {
+            try {
+                var top = tr.getBoundingClientRect().top + window.scrollY - 120;
+                window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+            } catch (e) {}
+            var n = 0;
+            var tick = setInterval(function () {
+                tr.style.background = (n % 2 === 0) ? '#fff3b0' : '';
+                if (++n >= 6) { clearInterval(tick); tr.style.background = ''; }
+            }, 320);
+        }
+    };
     // v17.9.8.3 按结束月份筛选：写入 URL，返回/刷新/从需求详情返回都能保留
     window.wbsMonthChange = function (val) {
         monthFilter = val || '';
@@ -1951,6 +2155,24 @@ function setZoom(z) {
     window.wbsExpandAll = function () { collapsed = {}; hideDone = false; refresh(); };
     buildMonthOptions();
     refresh();
+    // v17.9.39.0：新建任务后若它不满足当前筛选，顶部黄条提示并给一键清除，避免“刚建完怎么就没了”的错觉
+    try {
+        var hl = window.__WBS_HL_TID || new URLSearchParams(location.search).get('task_highlight');
+        if (hl) {
+            var hlTr = document.querySelector('tr[data-tid="' + hl + '"]');
+            if (hlTr && hlTr.style.display === 'none') {
+                var hint = document.getElementById('wbsNewTaskHint');
+                var txt = document.getElementById('wbsNewTaskHintText');
+                if (hint) {
+                    var hlCode = hlTr.getAttribute('data-code') || '';
+                    if (txt) txt.textContent = hlCode
+                        ? ('新建的任务 ' + hlCode + ' 不在当前筛选结果里（列表正按状态或月份过滤）。')
+                        : '新建的任务不在当前筛选结果里（列表正按状态或月份过滤）。';
+                    hint.style.display = 'block';
+                }
+            }
+        }
+    } catch (e) {}
 })();
 </script>
 {% endblock %}
