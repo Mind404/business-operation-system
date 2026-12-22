@@ -3302,11 +3302,12 @@ def new():
             try:
                 from plugins.dept_testing import qt_db as _QT
                 closed = _QT.close_by_bug_no(bug_no, '转需求', '已转为需求 %s' % demand_no,
-                                             actor=_me(), actor_name=_my_name())
+                                             actor=_me(), actor_name=_my_name(),
+                                             resolution_code='转需求')
             except Exception:
                 closed = False
             flash('需求已登记，等待评审；已关联缺陷 %s%s'
-                  % (bug_no, '，该缺陷已自动关闭（关闭原因：转需求）' if closed else ''), 'success')
+                  % (bug_no, '，该缺陷已自动关闭（原因：转出·转需求）' if closed else ''), 'success')
         else:
             flash('需求已登记，等待评审', 'success')
         return redirect(url_for('demand_order.detail', order_id=oid, tab='overview'))

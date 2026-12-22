@@ -992,12 +992,15 @@
       <div class="qt-dialog-body">
       <form method="post" action="{{ url_for('dept_testing.task_defect_add', cid=camp.id) }}" class="qt-defect-form">
         <input type="hidden" name="round_id" value="{{ round.id if round else 0 }}">
+        <div class="qt-field full"><label>标题</label><input class="qt-input" name="title" maxlength="120" placeholder="列表里显示的一句话；留空取描述首行"></div>
         <div class="qt-field full"><label>缺陷描述 *</label><input class="qt-input" name="description" required placeholder="一句话说清现象；复现步骤写在下面"></div>
         <div class="qt-field"><label>严重程度</label><select class="qt-input" name="severity">{% for x in defect_severity %}<option>{{ x }}</option>{% endfor %}</select></div>
         <div class="qt-field"><label>优先级</label><select class="qt-input" name="priority">{% for x in defect_priority %}<option>{{ x }}</option>{% endfor %}</select></div>
         <div class="qt-field"><label>缺陷类型</label><select class="qt-input" name="defect_type">{% for x in defect_type %}<option>{{ x }}</option>{% endfor %}</select></div>
-        <div class="qt-field"><label>初始状态</label><select class="qt-input" name="status">{% for x in defect_status %}<option>{{ x }}</option>{% endfor %}</select></div>
-        <div class="qt-field"><label>处理人</label><input class="qt-input" name="assignee" placeholder="研发处理人"></div>
+        <div class="qt-field"><label>登记后状态</label><div class="qt-input" style="display:flex;align-items:center;min-height:34px;color:#52637a;background:#f8fafc">待定位（选了处理人则直接进待修复）</div></div>
+        <div class="qt-field"><label>处理人</label>
+          <select class="qt-input" name="assignee"><option value="">暂不指定</option>{% for u in users %}<option value="{{ u.username }}">{{ u.text }}</option>{% endfor %}</select>
+        </div>
         <div class="qt-field"><label>发现版本</label><input class="qt-input" name="found_version" value="{{ round.version_no if round else version }}"></div>
         <div class="qt-field"><label>测试环境</label><input class="qt-input" name="environment" placeholder="如 内场 / 外场 / 客户现场"></div>
         <div class="qt-field"><label>缺陷号 / 禅道链接</label><input class="qt-input" name="bug_no" placeholder="BUG-001 或 http://zentao/..."></div>
@@ -1043,11 +1046,8 @@
             <td>{% if d.zentao_url %}<a class="qt-small" href="{{ d.zentao_url }}" target="_blank">打开</a>{% elif d.bug_no and d.bug_no.startswith('http') %}<a class="qt-small" href="{{ d.bug_no }}" target="_blank">打开</a>{% else %}—{% endif %}</td>
             <td>
               <span class="qt-tag {{ 't-green' if d.status in ('已关闭','已解决') else ('t-red' if d.status == '重新打开' else 't-amber') }}">{{ d.status }}</span>
-              <div class="qt-small" style="margin-top:5px">{{ d.assignee or '未指定' }}</div>
-              <form method="post" action="{{ url_for('dept_testing.defect_status', bid=d.id) }}" class="task-status-form">
-                <select class="qt-input" name="status" >{% for s in defect_status %}<option value="{{ s }}" {{ 'selected' if d.status == s }}>{{ s }}</option>{% endfor %}</select>
-                <button class="qt-btn qt-btn-sm">保存</button>
-              </form>
+              <div class="qt-small" style="margin-top:5px">{{ user_names.get(d.assignee or '') or d.assignee or '未指派' }}</div>
+              <a class="qt-small" href="{{ url_for('dept_testing.defects', campaign=camp.id, highlight=d.id) }}" title="状态、改派、备注统一在缺陷详情里改，这里不再重复一套">改状态 / 详情 →</a>
             </td>
             <td class="qt-small">
               <a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.task_defect_edit', cid=camp.id, bid=d.id) }}">编辑</a>

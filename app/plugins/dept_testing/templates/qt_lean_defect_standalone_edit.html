@@ -69,6 +69,7 @@
       <div class="form-section-title">问题描述</div>
       <div class="qt-field">
         <label>缺陷描述 *</label>
+        <input class="qt-input" name="title" value="{{ defect.title or '' }}" maxlength="120" placeholder="列表里显示的一句话；留空取描述首行" style="margin-bottom:8px">
         <textarea class="qt-textarea" name="description" rows="3" required data-paste-img="1" placeholder="一句话说清现象；截图可直接 Ctrl+V 贴进来">{{ defect.description or '' }}</textarea>
         <input type="hidden" name="description__paste" value="{{ paste_tokens('defect', defect.id, 'description')|join(',') }}">
       </div>
@@ -95,13 +96,13 @@
         </div>
       </div>
       <div class="qt-form-row three">
-        <div class="qt-field"><label>状态</label>
-          <select class="qt-select" name="status">
-            {% for s in defect_status %}<option value="{{ s }}" {{ 'selected' if defect.status == s }}>{{ s }}</option>{% endfor %}
-          </select>
+        <div class="qt-field"><label>当前状态</label>
+          <div class="qt-input" style="display:flex;align-items:center;min-height:34px;color:#52637a;background:#f8fafc">{{ defect.status or '待定位' }}<span class="qt-small qt-muted" style="margin-left:6px">在详情「改状态」里改</span></div>
         </div>
         <div class="qt-field"><label>发现环境</label><input class="qt-input" name="environment" value="{{ defect.environment or '' }}" placeholder="如 内场 / 外场 / 客户现场"></div>
-        <div class="qt-field"><label>处理人</label><input class="qt-input" name="assignee" value="{{ defect.assignee or '' }}" placeholder="默认当前登录人"></div>
+        <div class="qt-field"><label>处理人</label>
+          <select class="qt-select" name="assignee"><option value="">不指定</option>{% for u in users %}<option value="{{ u.username }}" {{ 'selected' if defect.assignee == u.username }}>{{ u.text }}</option>{% endfor %}</select>
+        </div>
       </div>
       <div class="qt-form-row three">
         <div class="qt-field"><label>缺陷编号</label><input class="qt-input" name="bug_no" value="{{ defect.bug_no or '' }}"></div>
@@ -121,10 +122,6 @@
       <div class="qt-field">
         <label>解决方案 / 备注</label>
         <textarea class="qt-textarea" name="resolution" rows="3">{{ defect.resolution or '' }}</textarea>
-        {% if (defect.status or '') in ('已关闭', '已解决') %}
-        <label class="qt-small qt-muted" style="display:block;margin-top:8px">重开原因（把状态改成非「已关闭」时必填，至少 4 个字）</label>
-        <textarea class="qt-textarea" name="reopen_reason" rows="2" placeholder="为什么推翻关闭结论"></textarea>
-        {% endif %}
       </div>
     </div>
 

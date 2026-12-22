@@ -67,6 +67,10 @@
     <div class="form-section">
       <div class="form-section-title">问题描述</div>
       <div class="qt-field">
+        <label>标题</label>
+        <input class="qt-input" name="title" value="{{ form.title or '' }}" maxlength="120" placeholder="列表里显示的一句话，例如：内场升级后 V2X 消息重复。留空则取描述首行">
+      </div>
+      <div class="qt-field">
         <label>缺陷描述 *</label>
         <textarea class="qt-textarea" name="description" rows="3" required data-paste-img="1" placeholder="一句话说清现象，例如：内场升级后，V2X 消息偶发重复，重启后恢复">{{ form.description }}</textarea>
       </div>
@@ -102,13 +106,16 @@
         </div>
       </div>
       <div class="qt-form-row three">
-        <div class="qt-field"><label>初始状态</label>
-          <select class="qt-select" name="status">
-            {% for s in defect_status %}<option value="{{ s }}" {{ 'selected' if form.status == s }}>{{ s }}</option>{% endfor %}
+        <div class="qt-field"><label>发现环境</label><input class="qt-input" name="environment" value="{{ form.environment }}" placeholder="如 内场 / 外场 / 客户现场"></div>
+        <div class="qt-field"><label>处理人</label>
+          <select class="qt-select" name="assignee">
+            <option value="">不指定（进缺陷池，待定位时再指派）</option>
+            {% for u in users or [] %}<option value="{{ u.username }}" {{ 'selected' if form.assignee == u.username }}>{{ u.text }}</option>{% endfor %}
           </select>
         </div>
-        <div class="qt-field"><label>发现环境</label><input class="qt-input" name="environment" value="{{ form.environment }}" placeholder="如 内场 / 外场 / 客户现场"></div>
-        <div class="qt-field"><label>处理人</label><input class="qt-input" name="assignee" value="{{ form.assignee }}" placeholder="默认当前登录人；输入姓名可搜索" list="qt-userlist"><datalist id="qt-userlist">{% for u in users or [] %}<option value="{{ u.username }}">{{ u.display_name or u.username }}{% if u.department %} · {{ u.department }}{% endif %}</option>{% endfor %}</datalist></div>
+        <div class="qt-field"><label>登记后状态</label>
+          <div class="qt-input" style="display:flex;align-items:center;min-height:34px;color:#52637a;background:#f8fafc">待定位（指派处理人后自动进「待修复」）</div>
+        </div>
       </div>
       <div class="qt-form-row three">
         <div class="qt-field"><label>缺陷编号</label><input class="qt-input" name="bug_no" value="{{ form.bug_no }}" placeholder="可留空，系统自动生成"></div>

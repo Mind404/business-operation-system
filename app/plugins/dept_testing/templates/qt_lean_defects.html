@@ -88,12 +88,12 @@
     <div class="qt-table-wrap">
       <table class="qt-defect-table">
         <colgroup>
-          <col class="c-no" style="width:10.5%"><col class="c-desc" style="width:25%"><col class="c-req" style="width:12.5%"><col class="c-case" style="width:10%"><col class="c-ver" style="width:8%"><col class="c-exec" style="width:6.5%"><col class="c-zentao" style="width:5%"><col class="c-status" style="width:12%"><col class="c-ops" style="width:10.5%">
+          <col class="c-no" style="width:10%"><col class="c-desc" style="width:23%"><col class="c-owner" style="width:8.5%"><col class="c-req" style="width:12%"><col class="c-case" style="width:9.5%"><col class="c-ver" style="width:7.5%"><col class="c-exec" style="width:6%"><col class="c-status" style="width:10.5%"><col class="c-ops" style="width:13%">
         </colgroup>
         <thead><tr>
-          <th class="c-no">缺陷编号</th><th class="c-desc">缺陷描述</th>
+          <th class="c-no">缺陷编号</th><th class="c-desc">缺陷描述</th><th class="c-owner">处理人</th>
           <th class="c-req">关联需求</th><th class="c-case">关联用例</th>
-          <th class="c-ver">所属版本</th><th class="c-exec">执行结果</th><th class="c-zentao">禅道</th>
+          <th class="c-ver">所属版本</th><th class="c-exec">执行结果</th>
           <th class="c-status">缺陷状态</th><th class="c-ops">操作</th>
         </tr></thead>
         <tbody>
@@ -109,15 +109,20 @@
               <div class="qt-small qt-muted">{{ (d.created_at or '')[:16] }}</div>
             </td>
             <td class="desc c-desc">
-              {{ (d.description or '—')|paste_render(paste_tokens('defect', d.id, 'description')) }}
+              {% if d.title %}<div style="font-weight:700;margin-bottom:2px">{{ d.title }}</div>
+              <div style="font-weight:400;color:#334155">{{ (d.description or '')|paste_render(paste_tokens('defect', d.id, 'description')) }}</div>
+              {% else %}{{ (d.description or '—')|paste_render(paste_tokens('defect', d.id, 'description')) }}{% endif %}
               <div class="bug-meta">
                 <span class="bug-sev {{ d.severity or '一般' }}">{{ d.severity or '一般' }}</span>
                 <span class="qt-tag {{ 't-red' if (d.priority or 'P2') in ('P0', 'P1') else 't-gray' }}">{{ d.priority or 'P2' }}</span>
                 <span class="qt-tag t-gray">{{ d.defect_type or '功能' }}</span>
                 {% if d.environment %}<span class="qt-tag t-gray">{{ d.environment }}</span>{% endif %}
                 {% if d.reopen_count %}<span class="qt-tag t-amber">重开 {{ d.reopen_count }} 次</span>{% endif %}
-                <span class="bug-owner">处理人：{{ d.assignee or '未指定' }}</span>
               </div>
+            </td>
+            <td class="qt-small c-owner">
+              {% set owner = user_names.get(d.assignee or '') or (d.assignee or '') %}
+              {% if owner %}<span style="white-space:nowrap">{{ owner }}</span>{% else %}<span class="def-warn">未指派</span>{% endif %}
             </td>
             <td class="qt-small bug-link-cell c-req">
               {% if d.test_demand %}
@@ -140,17 +145,13 @@
               {% if d.campaign_name %}<div class="bug-version-camp" title="{{ d.campaign_name }}">{{ d.campaign_name }}</div>{% endif %}
             </td>
             <td class="qt-small c-exec"><span class="qt-tag {{ 't-green' if (d.exec_result or '')=='pass' else ('t-red' if (d.exec_result or '')=='fail' else ('t-amber' if (d.exec_result or '')=='blocked' else 't-gray')) }}">{{ {'pass':'PASS','fail':'FAIL','blocked':'BLOCKED'}.get(d.exec_result or '', '—') }}</span></td>
-            <td class="qt-small c-zentao">{% if zurl %}<a href="{{ zurl }}" target="_blank" rel="noopener" title="{{ zurl }}">查看</a>{% else %}<span class="qt-muted">—</span>{% endif %}</td>
             <td class="c-status">
               <span class="bug-status {{ st_cls }}">{{ st }}</span>
-              {% if d.can_edit %}<div class="qt-small qt-muted" style="margin-top:2px">点详情改状态</div>{% endif %}
             </td>
             <td class="bug-toggle c-ops" style="white-space:nowrap">
               <button type="button" class="qt-btn qt-btn-sm bug-more" data-target="bd-{{ d.id }}" data-url="{{ url_for('dept_testing.defect_detail', bid=d.id) }}" aria-expanded="false">详情</button>
+              {% if d.can_edit %}<button type="button" class="qt-btn qt-btn-sm bug-more" data-status="1" data-target="bd-{{ d.id }}" data-url="{{ url_for('dept_testing.defect_detail', bid=d.id) }}" title="展开后在「改状态」下拉里选目标状态，系统自动要走对应动作">改状态</button>{% endif %}
               {% if d.can_edit %}<a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.task_defect_edit', cid=d.campaign_id, bid=d.id, return_to=request.full_path) if d.campaign_id else url_for('dept_testing.defect_standalone_edit', bid=d.id, return_to=request.full_path) }}">修改</a>{% endif %}
-              {% if not d.linked_demands %}
-              <a class="qt-btn qt-btn-sm" style="border-color:#c7d9ff;color:#1d4ed8;background:#f7faff" href="{{ url_for('demand_order.new', bug=d.display_no) }}" title="新建一条需求并关联此缺陷；提交后此缺陷自动关闭（关闭原因：转需求）">{% if d.test_demand %}转修复需求{% else %}转需求{% endif %}</a>
-              {% endif %}
             </td>
           </tr>
         {% else %}
@@ -180,6 +181,10 @@ document.querySelectorAll('.bug-more').forEach(function (btn) {
       if (open) { row.removeAttribute('hidden'); } else { row.setAttribute('hidden', ''); }
       btn.textContent = open ? '收起' : '详情';
       btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open && btn.getAttribute('data-status')) {
+        var sd = row.querySelector('.def-status-select');
+        if (sd) { sd.focus(); }
+      }
       return;
     }
     if (busy) { return; }
@@ -193,12 +198,35 @@ document.querySelectorAll('.bug-more').forEach(function (btn) {
         tr.insertAdjacentHTML('afterend', d.html);
         btn.textContent = '收起';
         btn.setAttribute('aria-expanded', 'true');
+        if (btn.getAttribute('data-status')) {
+          var nr = document.getElementById(id);
+          var sd = nr && nr.querySelector('.def-status-select');
+          if (sd) { sd.focus(); }
+        }
       })
       .catch(function (err) {
         btn.textContent = '详情';
         alert('详情加载失败：' + err.message + '，请刷新后重试');
       })
       .finally(function () { busy = false; });
+  });
+});
+/* 状态下拉：只列可达状态；选中后露出该动作必填项，提交仍走动作接口 */
+document.addEventListener('change', function (e) {
+  var sd = e.target;
+  if (!sd.classList || !sd.classList.contains('def-status-select')) { return; }
+  var form = sd.closest('form');
+  var wrap = form && form.querySelector('.def-needs');
+  if (!wrap) { return; }
+  var opt = sd.options[sd.selectedIndex];
+  var needs = (opt.getAttribute('data-needs') || '').split(',').filter(Boolean);
+  if (!sd.value) { wrap.hidden = true; return; }
+  wrap.hidden = false;
+  wrap.querySelectorAll('[data-need]').forEach(function (sp) {
+    var need = sp.getAttribute('data-need');
+    var on = needs.indexOf(need) >= 0;
+    sp.hidden = !on;
+    sp.querySelectorAll('input,select').forEach(function (f) { f.disabled = !on; f.required = on; });
   });
 });
 /* 详情行是 fetch 后 insertAdjacentHTML 插进来的，内联 <script> 不会执行，

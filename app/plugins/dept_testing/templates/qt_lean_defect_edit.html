@@ -42,6 +42,7 @@
     <div class="qt-card-hd"><h3>缺陷信息</h3><span class="qt-sub">改完保存后，任务内列表和报告会同步更新</span></div>
     <form method="post" action="{{ url_for('dept_testing.task_defect_edit', cid=camp.id, bid=defect.id) }}" class="qt-def-edit">
       <input type="hidden" name="return_to" value="{{ return_to }}">
+      <div class="qt-field full"><label>标题</label><input class="qt-input" name="title" value="{{ defect.title or '' }}" maxlength="120" placeholder="列表里显示的一句话；留空取描述首行"></div>
       <div class="qt-field full"><label>缺陷描述 *</label><textarea class="qt-input" name="description" rows="3" data-paste-img="1" required>{{ defect.description or '' }}</textarea>
         <input type="hidden" name="description__paste" value="{{ paste_tokens('defect', defect.id, 'description')|join(',') }}">
         <div class="qt-paste-inline">{{ (defect.description or '')|paste_render(paste_tokens('defect', defect.id, 'description')) if paste_tokens('defect', defect.id, 'description') else '' }}</div>
@@ -51,8 +52,14 @@
         <div class="qt-field"><label>优先级</label><select class="qt-input" name="priority">{% for x in defect_priority %}<option {{ 'selected' if (defect.priority or 'P2') == x }}>{{ x }}</option>{% endfor %}</select></div>
         <div class="qt-field"><label>缺陷类型</label><select class="qt-input" name="defect_type">{% for x in defect_type %}<option {{ 'selected' if (defect.defect_type or '功能') == x }}>{{ x }}</option>{% endfor %}</select></div>
       </div>
-      <div class="qt-field"><label>状态</label><select class="qt-input" name="status">{% for x in defect_status %}<option {{ 'selected' if defect.status == x }}>{{ x }}</option>{% endfor %}</select></div>
-      <div class="qt-field"><label>处理人</label><input class="qt-input" name="assignee" value="{{ defect.assignee or '' }}"></div>
+      <div class="qt-field"><label>当前状态</label><div class="qt-input" style="display:flex;align-items:center;min-height:34px;color:#52637a;background:#f8fafc">{{ defect.status or '待定位' }}<span class="qt-small qt-muted" style="margin-left:6px">状态在缺陷详情的「改状态」里改</span></div></div>
+      <div class="qt-field"><label>处理人</label>
+        {% if can_change_assignee %}
+        <select class="qt-input" name="assignee"><option value="">不指定</option>{% for u in users %}<option value="{{ u.username }}" {{ 'selected' if defect.assignee == u.username }}>{{ u.text }}</option>{% endfor %}</select>
+        {% else %}
+        <input class="qt-input" value="{{ defect.assignee or '未指派' }}" readonly title="处理人只能由测试负责人改派">
+        {% endif %}
+      </div>
       <div class="qt-field"><label>发现版本</label><input class="qt-input" name="found_version" value="{{ defect.found_version or '' }}"></div>
       <div class="qt-field"><label>测试环境</label><input class="qt-input" name="environment" value="{{ defect.environment or '' }}"></div>
       <div class="qt-field"><label>缺陷编号</label><input class="qt-input" name="bug_no" value="{{ defect.bug_no or '' }}"></div>
@@ -66,9 +73,6 @@
       <div class="qt-field"><label>期望结果</label><textarea class="qt-input" name="expected_result" rows="3">{{ defect.expected_result or '' }}</textarea></div>
       <div class="qt-field"><label>实际结果</label><textarea class="qt-input" name="actual_result" rows="3">{{ defect.actual_result or '' }}</textarea></div>
       <div class="qt-field full"><label>解决方案 / 备注</label><textarea class="qt-input" name="resolution" rows="3">{{ defect.resolution or '' }}</textarea></div>
-      {% if (defect.status or '') in ('已关闭', '已解决') %}
-      <div class="qt-field full"><label>重开原因（状态改成非「已关闭」时必填）</label><textarea class="qt-input" name="reopen_reason" rows="2" placeholder="至少 4 个字"></textarea></div>
-      {% endif %}
       <div class="qt-field full"><button class="qt-btn qt-btn-primary">保存缺陷</button> <a class="qt-btn" href="{{ return_url }}">取消</a></div>
     </form>
   </div>

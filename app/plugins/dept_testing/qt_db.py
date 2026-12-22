@@ -42,14 +42,39 @@ ROUND_STATUS = ['准备中', '测试中', '已完成', '已归档']
 # v17.9.40.0：状态收敛为 5 步 + 挂起侧状态
 #   待定位 → 待修复 → 修复中 → 已解决（待验证并入此） → 已关闭，挂起=延期
 DEFECT_STATUS = ['待定位', '待修复', '修复中', '已解决', '已关闭', '挂起']
-# 解决时必选的解决方案（对齐禅道 7 类，口径可统计）
-DEFECT_RESOLUTION = ['已解决', '设计如此', '重复缺陷', '外部原因', '无法重现', '延期处理', '不予解决']
+# v17.9.40.1：结论码与关闭原因拆开。结论码说明“为什么结束”，关闭原因只分三类派生。
+# 解决时必选的结论码（对齐禅道 7 类 + 转需求，口径可统计）
+DEFECT_RESOLUTION = ['已解决', '设计如此', '重复缺陷', '外部原因', '无法重现', '延期处理', '不予解决', '转需求']
 # 有效缺陷：真正改了 或 明确排期
 DEFECT_RESOLUTION_VALID = ['已解决', '延期处理']
-# 关闭原因
-DEFECT_CLOSE_REASON = ['验证通过', '转需求', '转任务', '重复关闭', '不予解决']
-# 非修复类关闭（允许批量）
+# 关闭原因只有三类，具体理由看结论码
+DEFECT_CLOSE_REASON = ['验证通过', '转出', '结论关闭']
+# 旧版关闭原因（17.9.40.0 及以前）→ 新的三类，升级时自动收敛
+DEFECT_CLOSE_REASON_LEGACY = {'验证通过': '验证通过', '转需求': '转出', '转任务': '转出',
+                              '重复关闭': '结论关闭', '不予解决': '结论关闭'}
+# 非修复类关闭（允许批量）：这些结论不走验证
 DEFECT_CLOSE_NONFIX = ['设计如此', '重复缺陷', '外部原因', '无法重现', '延期处理', '不予解决']
+# 状态可达矩阵：状态下拉只给当前状态能去的地方，选了走对应动作，不裸改字段
+DEFECT_NEXT = {
+    '待定位': ['待修复', '挂起', '已关闭'],
+    '待修复': ['待修复', '修复中', '挂起', '已关闭'],
+    '修复中': ['待修复', '已解决', '挂起'],
+    '已解决': ['已关闭', '修复中', '待修复'],
+    '挂起': ['待修复', '已解决', '已关闭'],
+    '已关闭': ['修复中'],
+}
+# 目标状态 → 动作名（同一目标在不同起点含义不同）
+DEFECT_STATUS_ACTION = {
+    ('待定位', '待修复'): 'confirm', ('待定位', '挂起'): 'hang', ('待定位', '已关闭'): 'conclusion',
+    ('待修复', '待修复'): 'assign', ('待修复', '修复中'): 'start', ('待修复', '挂起'): 'hang',
+    ('待修复', '已关闭'): 'conclusion',
+    ('修复中', '已解决'): 'resolve', ('修复中', '待修复'): 'back', ('修复中', '挂起'): 'hang',
+    ('已解决', '已关闭'): 'close', ('已解决', '修复中'): 'reopen', ('已解决', '待修复'): 'back',
+    ('挂起', '待修复'): 'restore', ('挂起', '已解决'): 'resolve', ('挂起', '已关闭'): 'conclusion',
+    ('已关闭', '修复中'): 'reopen',
+}
+# 结论码 → 派生关闭原因
+DEFECT_CLOSE_OF_RESOLUTION = {'已解决': '验证通过', '转需求': '转出', '转任务': '转出'}
 DEFECT_SEVERITY = ['致命', '严重', '一般', '提示']
 DEFECT_PRIORITY = ['P0', 'P1', 'P2', 'P3']
 DEFECT_TYPE = ['功能', '性能', '兼容性', '安全', '文档', '其他']
@@ -470,7 +495,15 @@ DT_EXTRA = {
                    ('resolution_code', 'TEXT DEFAULT ""'), ('resolved_version', 'TEXT DEFAULT ""'),
                    ('resolved_by', 'TEXT DEFAULT ""'), ('resolved_by_name', 'TEXT DEFAULT ""'),
                    ('resolved_at', 'TEXT DEFAULT ""'), ('closed_reason', 'TEXT DEFAULT ""'),
-                   ('reopen_reason', 'TEXT DEFAULT ""')],
+                   ('reopen_reason', 'TEXT DEFAULT ""'),
+                   # v17.9.40.1 缺陷对齐禅道：独立标题、禅道原单号、指派时间、确认留痕
+                   ('title', 'TEXT DEFAULT ""'), ('zentao_id', 'TEXT DEFAULT ""'),
+                   ('assigned_at', 'TEXT DEFAULT ""'), ('confirmed_at', 'TEXT DEFAULT ""'),
+                   ('confirmed_by', 'TEXT DEFAULT ""')],
+    # v17.9.40.1 事件表补两列：区分系统动作与人工备注，并记下执行人角色
+    'qt_defect_events': [('kind', 'TEXT DEFAULT "system"'), ('actor_role', 'TEXT DEFAULT ""'),
+                         ('field', 'TEXT DEFAULT ""'), ('old_value', 'TEXT DEFAULT ""'),
+                         ('new_value', 'TEXT DEFAULT ""')],
     'qt_requirements': [('dev_plan', 'TEXT DEFAULT ""'), ('change_scope', 'TEXT DEFAULT ""'),
                          ('test_scope', 'TEXT DEFAULT ""'), ('qa_test_points', 'TEXT DEFAULT ""'),
                          ('self_test_points', 'TEXT DEFAULT ""'), ('test_plan_snapshot_at', 'TEXT DEFAULT ""')],
@@ -653,6 +686,25 @@ def ensure():
                     "AND COALESCE(resolution_code,'')=''" % _T['qt_defects'])
         con.execute("UPDATE %s SET closed_reason='验证通过' WHERE status='已关闭' "
                     "AND COALESCE(closed_reason,'')=''" % _T['qt_defects'])
+        # v17.9.40.1：关闭原因从 5 个收敛为 3 类（验证通过 / 转出 / 结论关闭），
+        # 具体理由留在 resolution_code，避免“不予解决”既是方案又是原因。
+        for old, new in DEFECT_CLOSE_REASON_LEGACY.items():
+            con.execute('UPDATE %s SET closed_reason=? WHERE closed_reason=?' % _T['qt_defects'],
+                        (new, old))
+        # 老缺陷没有独立标题：用描述首个非空行补，保证列表与导出不空着
+        try:
+            rows = con.execute("SELECT id, description FROM %s WHERE COALESCE(title,'')='' "
+                               "AND COALESCE(description,'')<>''" % _T['qt_defects']).fetchall()
+            for r in rows:
+                first = ''
+                for line in (r[1] or '').replace('\r', '\n').split('\n'):
+                    if line.strip():
+                        first = line.strip()
+                        break
+                con.execute('UPDATE %s SET title=? WHERE id=?' % _T['qt_defects'],
+                            (first[:120], r[0]))
+        except Exception:
+            pass
     except Exception:
         pass
     # 已完成迭代冻结用例集：完成后新增用例不得倒灌进历史迭代
@@ -2384,19 +2436,27 @@ def log_defect_event(defect_id, action, from_status='', to_status='', note='', a
         return False
 
 
-def close_by_bug_no(bug_no, reason, note, actor='', actor_name=''):
-    """按原缺陷号关闭（转需求自动收尾用）。已关闭的不重复关，返回是否真的关了。"""
+def close_by_bug_no(bug_no, reason, note, actor='', actor_name='', resolution_code=''):
+    """按原缺陷号关闭（转需求/转任务自动收尾用）。已关闭的不重复关，返回是否真的关了。
+
+    v17.9.40.1：关闭原因收敛为三类，转出类统一记「转出」，具体转成了什么放结论码。
+    """
     bug_no = (bug_no or '').strip()
     if not bug_no:
         return False
-    row = one('SELECT id, status FROM %s WHERE bug_no=?' % t('qt_defects'), (bug_no,))
+    row = one('SELECT id, status, COALESCE(resolution_code,"") AS rc FROM %s WHERE bug_no=?' % t('qt_defects'),
+              (bug_no,))
     if not row:
         return False
     if (row.get('status') or '') == '已关闭':
         return False
-    run('UPDATE %s SET status=?, closed_reason=?, verified_by=?, verified_by_name=?, verified_at=?, updated_at=? '
-        'WHERE id=?' % t('qt_defects'),
-        ('已关闭', reason, actor or '', actor_name or '', now(), now(), int(row['id'])))
+    closed = DEFECT_CLOSE_REASON_LEGACY.get((reason or '').strip(), reason or '转出')
+    code = (resolution_code or row.get('rc') or '').strip()
+    if (reason or '').strip() in ('转需求', '转任务'):
+        code = (reason or '').strip()
+    run('UPDATE %s SET status=?, closed_reason=?, resolution_code=?, verified_by=?, verified_by_name=?,'
+        ' verified_at=?, updated_at=? WHERE id=?' % t('qt_defects'),
+        ('已关闭', closed, code, actor or '', actor_name or '', now(), now(), int(row['id'])))
     log_defect_event(int(row['id']), 'close', row.get('status') or '', '已关闭',
-                     '%s%s' % (reason, ('：' + note) if note else ''), actor, actor_name)
+                     '%s%s' % (closed, ('：' + note) if note else ''), actor, actor_name)
     return True
