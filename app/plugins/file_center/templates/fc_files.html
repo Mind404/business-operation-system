@@ -50,9 +50,8 @@
       </select></div>
     <button class="fc-btn sm primary" type="submit">搜索</button>
   </form>
-  {% if q or category or product or version %}
   <div class="fc-picked">
-    <span>已筛：</span>
+    {% if q or category or product or version %}<span>已筛：</span>{% endif %}
     {% if q %}<a href="{{ url_for('file_center.files', plugin=plugin, category=category, status=status, product=product, version=version) }}">关键词“{{ q }}”<span class="x">×</span></a>{% endif %}
     {% if category %}<a href="{{ url_for('file_center.files', plugin=plugin, q=q, status=status, product=product, version=version) }}">{{ category }}<span class="x">×</span></a>{% endif %}
     {% if product %}<a href="{{ url_for('file_center.files', plugin=plugin, q=q, category=category, status=status, version=version) }}">产品 {{ product }}<span class="x">×</span></a>{% endif %}
@@ -61,7 +60,6 @@
     {% if q or category or product or version or status != 'active' %}
     <a class="fc-clear" href="{{ url_for('file_center.files', plugin=plugin) }}">清空筛选</a>{% endif %}
   </div>
-  {% endif %}
 
   {% if rows %}
   <table class="fc-table">
