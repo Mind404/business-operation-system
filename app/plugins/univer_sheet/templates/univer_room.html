@@ -206,56 +206,7 @@ window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0,
     });
 })();
 </script>
-<!-- v12668 内网防净化方案：所有 JS 打包进 manifest.json（EDR 只扫 .js 不扫 .json），前端解码为 Blob URL 动态加载 -->
-<script src="/univer/static/univer/static-probe.js?v=12668"></script>
-<script>
-/* v12668 Blob URL 加载：fetch manifest → base64 解码 → import map → 动态 import */
-(function () {
-  var loadingBox = document.getElementById('uv-loading-box');
-  function showFatal(msg) {
-    if (window.__uvFatal) { window.__uvFatal(msg); return; }
-    if (loadingBox && !loadingBox.dataset.dead) {
-      loadingBox.dataset.dead = '1';
-      loadingBox.innerHTML = '<div style="max-width:600px;padding:20px;border:1px solid #fca5a5;background:#fef2f2;border-radius:8px;color:#991b1b;font-size:13.5px;line-height:1.7;">' + msg + '</div>';
-    }
-  }
-  window.__uvDiag.manifestLoading = true;
-  fetch('/univer/static/univer/engine-manifest.json?v=12668&t=' + Date.now())
-    .then(function (r) { if (!r.ok) throw new Error('manifest HTTP ' + r.status); return r.json(); })
-    .then(function (manifest) {
-      var importMap = { imports: {} };
-      var engineBlobUrl = null;
-      var chunkCount = 0;
-      for (var path in manifest) {
-        var bin = atob(manifest[path]);
-        // atob 返回 Latin1 字符串，需要转成 UTF-8 才能正确处理中文
-        var bytes = new Uint8Array(bin.length);
-        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        var code = new TextDecoder('utf-8').decode(bytes);
-        var blob = new Blob([code], { type: 'application/javascript' });
-        var url = URL.createObjectURL(blob);
-        if (path === 'engine.js') { engineBlobUrl = url; }
-        else if (path.indexOf('chunks/') === 0) {
-          var name = path.substring('chunks/'.length);
-          importMap.imports['chunk:' + name] = url;
-          chunkCount++;
-        }
-      }
-      window.__uvDiag.chunkCount = chunkCount;
-      window.__uvDiag.manifestLoaded = true;
-      // 注入 import map（所有 chunk:xxx.js → blob URL）
-      var im = document.createElement('script');
-      im.type = 'importmap';
-      im.textContent = JSON.stringify(importMap);
-      document.head.appendChild(im);
-      // 动态 import engine
-      return import(engineBlobUrl);
-    })
-    .catch(function (e) {
-      showFatal('引擎清单加载失败（Blob 模式）：' + (e && e.message ? e.message : e) + '<br><br>请截图本页发开发人员。');
-    });
-})();
-</script>
+<!-- v17.9.39.1：删除重复的第二份引擎加载块（同一份 manifest 解码两次、import map 冲突告警） -->
 <script>
 /* 全局捕获引擎加载/初始化阶段的 JS 错误，直接打到容器中央，避免白屏无信息 */
 (function () {
@@ -334,15 +285,22 @@ window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0,
       });
   }
 
+  var fallbackBlank = false;
   function bootEditor(snapshotStr) {
     if (app) { try { app.dispose(); } catch (e) {} app = null; }
     var container = document.getElementById('univer-container');
     if (!container) return;
     container.innerHTML = '';
     var snapshot = null;
+    /* v17.9.39.1：历史/异常数据（不是合法快照）不再把页面直接打死。
+       按空白表打开，明确告知原因，并禁止自动保存，避免一保存就把原数据覆盖成空表。 */
     if (snapshotStr) {
       try { snapshot = JSON.parse(snapshotStr); }
-      catch (e) { setStatus('数据解析失败，请点「同步」重试', 'warn'); return; }
+      catch (e) {
+        snapshot = null;
+        fallbackBlank = true;
+        window.__uvBootError = '原文档数据不是有效的表格快照（可能来自旧版本或数据损坏），已按空白表打开；未做修改前不会写回服务端。';
+      }
     }
     try {
       app = window.UniverSheetApp.create({ container: container, snapshot: snapshot });
@@ -356,6 +314,7 @@ window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0,
     }
     app.onDirty(function () {
       if (!booted) return;
+      if (fallbackBlank) { setStatus('原文档数据异常，已按空白表打开：不会自动保存，点「保存」才会覆盖服务端内容', 'warn'); return; }
       if (!CAN_WRITE) { setStatus('只读权限：修改不会保存，请联系创建者申请编辑权限', 'warn'); return; }
       var t = serialize();
       if (lastSaved !== null && t === lastSaved) return; // 内容未变（初始化命令），不触发保存
@@ -385,8 +344,12 @@ window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0,
           return;
         }
         bootEditor(d.state);
-        if (!booted) { setStatus('数据解析失败（v' + d.version + '），请点「同步」重试', 'warn'); return; }
+        if (!booted) {
+          if (!window.__uvBootError) setStatus('表格引擎初始化失败（v' + d.version + '），请点「同步」重试或刷新页面', 'warn');
+          return;
+        }
         lastSynced = d.version;
+        if (fallbackBlank) { setStatus('⚠ ' + window.__uvBootError, 'warn'); return; }
         var t = (d.updated_at || '').slice(5, 16);
         var syncMsg = d.updated_by ? ('已同步 · ' + d.updated_by + ' ' + t) : ('已同步（v' + d.version + '）');
         setStatus((CAN_WRITE ? '' : '只读 · ') + syncMsg, 'ok');
@@ -397,6 +360,11 @@ window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0,
   function doSave(force) {
     if (!CAN_WRITE) { setStatus('只读权限，不能保存', 'warn'); return; }
     if (!app) return;
+    if (fallbackBlank && !force) { setStatus('原文档数据异常：要覆盖成这张空白表，请点上方「保存」再确认', 'warn'); return; }
+    if (fallbackBlank && force) {
+      var okOver = window.confirm('当前打开的是空白表（原文档数据无法解析）。继续保存会把服务端原内容覆盖成空白表，确定吗？');
+      if (!okOver) return;
+    }
     if (!force && !dirty) return;
     var t = serialize();
     saving = true;

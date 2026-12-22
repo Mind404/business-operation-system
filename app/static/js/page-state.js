@@ -46,12 +46,16 @@
         var apply = function () {
             try { window.scrollTo(0, y); } catch (e) { /* ignore */ }
         };
-        /* 表格和筛选条可能在字体/样式加载后才定高，补两次校正 */
-        requestAnimationFrame(function () {
-            requestAnimationFrame(apply);
-        });
-        setTimeout(apply, 120);
-        setTimeout(apply, 350);
+        /* v17.9.39.1：先按瞬时滚动落位，再看是否真的到位。
+           旧版固定 120ms / 350ms 各补一次，页面会先在上方画一帧再跳下去，
+           长列表上看起来就是“闪一下/跳一下”。只有高度还没撑开时才补一次复位。 */
+        apply();
+        requestAnimationFrame(apply);
+        setTimeout(function () {
+            if (Math.abs(currentY() - y) > 4 && (document.documentElement.scrollHeight - window.innerHeight) >= y) {
+                apply();
+            }
+        }, 180);
     }
 
     /* 记录“从哪一页来”。表单提交到同一 URL 时不覆盖上一页。 */

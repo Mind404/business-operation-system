@@ -280,8 +280,9 @@ function toggleWbsLegend(){
 /* 只作为层级上下文保留的父级阶段行：淡化显示，提示它不是筛选结果 */
 .wbs-ctx td{color:#9aa3af;}
 /* v17.9.39.0：产出物收成图标按钮，点开小弹窗看清单 */
-.wbs-ico-btn{display:inline-flex;align-items:center;justify-content:center;gap:3px;height:26px;min-width:46px;padding:0 6px;
-    background:#fff;border:1px solid #d5dfee;border-radius:6px;color:#54657f;cursor:pointer;line-height:1;box-sizing:border-box;}
+.wbs-ico-btn{display:inline-flex;align-items:center;justify-content:center;gap:3px;height:24px;min-width:38px;max-width:100%;
+    padding:0 5px;background:#fff;border:1px solid #d5dfee;border-radius:6px;color:#54657f;cursor:pointer;line-height:1;
+    box-sizing:border-box;vertical-align:middle;white-space:nowrap;overflow:hidden;}
 .wbs-ico-btn:hover{background:#f1f5fb;border-color:#b6c6dd;color:#1d4ed8;}
 .wbs-ico-btn b{font-size:12.5px;font-weight:600;color:#54657f;}
 .wbs-ico-btn.has{background:#eaf2ff;border-color:#b9d3fb;color:#1d4ed8;}
@@ -420,7 +421,7 @@ function toggleWbsLegend(){
                 <span class="prog-val" data-tid="{{ t.id }}" {% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}data-lock="1"{% endif %} style="font-size:12.5px;{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}color:#bbb;{% endif %}">{{ t.progress }}%</span>
                 {% else %}<span style="font-size:13.5px;">{{ t.progress }}%</span>{% endif %}
             </td>
-            <td style="padding:7px 4px;border:1px solid #d0d7e5;text-align:center;">
+            <td style="padding:6px 3px;border:1px solid #d0d7e5;text-align:center;vertical-align:middle;">
                 {% set notes_count = (t.notes|from_json|length) if t.notes else 0 %}
                 {% if t.can_note %}
                 <button type="button" class="wbs-ico-btn{% if notes_count > 0 %} has{% endif %}{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %} muted{% endif %}"
@@ -432,7 +433,7 @@ function toggleWbsLegend(){
                 {% else %}<span title="仅项目负责人、任务负责人或任务协作人可登记进展" style="font-size:12.5px;color:#8a97a8;">{{ notes_count }}</span>{% endif %}
             </td>
             {# v17.9.39.0：产出物不再在列内铺文件名，收成一个 📎n 图标；点开小弹窗看清单、下载、删除、继续上传 #}
-            <td style="padding:6px 3px;border:1px solid #d0d7e5;text-align:center;vertical-align:top;">
+            <td style="padding:6px 3px;border:1px solid #d0d7e5;text-align:center;vertical-align:middle;">
                 {% set files = (t.attachment_path or '').split(';') if t.attachment_path else [] %}
                 {% set ns = namespace(items=[]) %}
                 {% for f in files if f %}
@@ -1655,21 +1656,47 @@ function delFile(tid, filename, show_name) {
     if (!confirm('确认删除产出物「' + show_name + '」？删除后可重新上传替换。')) return;
     const body = 'filename=' + encodeURIComponent(filename);
     fetch(`/wbs/task/${tid}/del_attachment`, {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body})
-    .then(r=>r.json()).then(res => { if(res.ok) location.reload(); else alert(res.msg||'删除失败'); })
+    .then(r=>r.json()).then(res => {
+        if (!res.ok) { alert(res.msg || '删除失败'); return; }
+        // v17.9.39.1：原位摘掉这一条，不再整页 reload（reload 会让长表格闪一下、还丢滚动位置）
+        var files = attFiles().filter(function (f) { return (f.raw || f.name) !== filename; });
+        attSetFiles(files);
+        attRenderList();
+    })
     .catch(()=> alert('删除失败，请重试'));
 }
 
 // v17.9.39.0：产出物弹窗——列表里有文件名、下载、删除；底部可继续上传。列内只留 📎n 图标。
 var attCurBtn = null;
+function attFiles() {
+    if (!attCurBtn) return [];
+    try { return JSON.parse(attCurBtn.dataset.files || '[]'); } catch (e) { return []; }
+}
+function attSetFiles(files) {
+    if (!attCurBtn) return;
+    attCurBtn.dataset.files = JSON.stringify(files);
+    var b = attCurBtn.querySelector('b');
+    if (b) b.textContent = files.length;
+    attCurBtn.classList.toggle('has', files.length > 0);
+}
+function attStripPrefix(name) {
+    if (!name) return '';
+    return (name.length >= 15 && /^\d{14}_/.test(name)) ? name.slice(15) : name;
+}
 function openAttModal(btn) {
     attCurBtn = btn;
-    var files = [];
-    try { files = JSON.parse(btn.dataset.files || '[]'); } catch (e) { files = []; }
+    var taskLbl = document.getElementById('attModalTask');
+    if (taskLbl) taskLbl.textContent = ' · ' + (btn.dataset.task || '').replace(/\s+/g, ' ').trim();
+    attRenderList();
+    var modal = document.getElementById('attModal');
+    if (modal) modal.style.display = 'block';
+}
+function attRenderList() {
+    var btn = attCurBtn; if (!btn) return;
+    var files = attFiles();
     var canDel = btn.dataset.candel === '1';
     var canUp = btn.dataset.canupload === '1';
     var canDl = btn.dataset.candownload === '1';
-    var taskLbl = document.getElementById('attModalTask');
-    if (taskLbl) taskLbl.textContent = ' · ' + (btn.dataset.task || '').replace(/\s+/g, ' ').trim();
     var list = document.getElementById('attModalList');
     list.innerHTML = '';
     if (!files.length) {
@@ -1710,8 +1737,6 @@ function openAttModal(btn) {
     }
     var lbl = document.getElementById('attModalUploadLbl');
     if (lbl) lbl.style.display = canUp ? 'inline-flex' : 'none';
-    var modal = document.getElementById('attModal');
-    if (modal) modal.style.display = 'block';
 }
 function closeAttModal() {
     var modal = document.getElementById('attModal');
@@ -1728,7 +1753,15 @@ function closeAttModal() {
         fd.append('file', inp.files[0]);
         fetch('/wbs/task/' + attCurBtn.dataset.tid + '/upload', { method: 'POST', body: fd })
             .then(r => r.json())
-            .then(res => { if (res.ok) location.reload(); else alert(res.msg || '上传失败'); })
+            .then(res => {
+                if (!res.ok) { alert(res.msg || '上传失败'); return; }
+                // v17.9.39.1：上传后原位补进清单并刷新图标数字，不整页 reload
+                var files = attFiles();
+                files.push({ raw: res.path, name: attStripPrefix(res.name) });
+                attSetFiles(files);
+                attRenderList();
+                inp.value = '';
+            })
             .catch(() => alert('上传失败，请检查网络后重试'));
     });
 })();
@@ -1837,6 +1870,9 @@ function bumpNoteBadge() {
 // v17.9.39.0：表格显示档位。默认「自适应」= 按容器宽度等比分配列宽，永远不出横向滚动；
 // 100%/125%/150%/200% 仍是原尺寸档，窗口不够时允许横向滚动（给需要放大的场景）。
 var WBS_COLW = [82, 184, 184, 86, 100, 146, 84, 102, 60, 70, 90, 44];
+/* v17.9.39.1：每列的可用下限。等比压缩到 38px 时状态下拉会被截成“进行i”、操作列竖排，
+   所以窄屏改为“压到各列下限为止，仍不够就允许横向滚动”，不把内容挤坏。 */
+var WBS_COLMIN = [56, 118, 140, 66, 80, 88, 76, 58, 42, 42, 52, 42];
 // 富余宽度优先给这三列（阶段/任务、工作内容、交付物标准），其余列保持基准宽
 var WBS_FLEX = {1: 0.16, 2: 0.52, 5: 0.32};
 var wbsZoomMode = 'fit';
@@ -1865,11 +1901,26 @@ function wbsApplyZoom(mode) {
             tableW = avail;
         } else {
             var k = avail / total;
-            w = base.map(function (x) { return Math.max(38, Math.floor(x * k)); });
+            w = base.map(function (x, i) {
+                var floorW = WBS_COLMIN[i] != null ? WBS_COLMIN[i] : 38;
+                return Math.max(floorW, Math.floor(x * k));
+            });
             var sum = w.reduce(function (a, b) { return a + b; }, 0);
-            // 缩到下限后仍超宽时，只允许工作内容让位
-            if (sum > avail) w[2] = Math.max(60, w[2] - (sum - avail));
-            tableW = avail;
+            if (sum > avail) {
+                // 有列仍高于下限：按“先长文本列、后其他列”的顺序把超出的像素退回去，尽量正好铺满
+                var deficit = sum - avail;
+                [2, 1, 5, 0, 3, 4, 6, 7, 8, 9, 10, 11].forEach(function (i) {
+                    if (deficit <= 0 || i >= w.length) return;
+                    var slack = w[i] - (WBS_COLMIN[i] != null ? WBS_COLMIN[i] : 38);
+                    if (slack > 0) { var cut = Math.min(slack, deficit); w[i] -= cut; deficit -= cut; }
+                });
+                sum = w.reduce(function (a, b) { return a + b; }, 0);
+            } else {
+                w[2] += (avail - sum);   // 还有富余，补给工作内容
+                sum = avail;
+            }
+            // 全部列都已到下限仍放不下，才允许横向滚动（1366 及以上不会走到这里）
+            tableW = sum;
         }
     } else {
         var z = parseFloat(mode) || 1;
