@@ -665,6 +665,13 @@ def _ensure_bundle(product, version, phase='review', actor='system', force=False
             except Exception as e:
                 missing.append('履历/方案归档失败：%s' % e)
 
+        # v17.9.40.0：需求/缺陷里贴的图一并进包，按记录分目录，缺图写进 missing
+        try:
+            missing.extend(_collect_paste_images(v.get('version_no') or version,
+                                                v.get('product_code') or product, out_dir, items))
+        except Exception as e:
+            missing.append('图片证据收集失败：%s' % e)
+
         # MANIFEST：只暴露包内路径，不写平台内部存储路径。
         manifest_items = []
         for it in items:
@@ -779,6 +786,85 @@ def _ensure_bundle(product, version, phase='review', actor='system', force=False
                 con.close()
         raise
 
+
+
+def _collect_paste_images(version_no, product, out_dir, items):
+    """v17.9.40.0：把本版本需求/缺陷里贴的图收进资料包「图片证据」。
+
+    图片本体在 data/paste_uploads/，平台库 business.db 的 paste_links 记着
+    「哪条记录哪个字段的第几张图」，这里按版本把相关记录找出来，按记录分目录拷贝。
+    返回缺失提示列表（图被清理或记录缺号时写进 MANIFEST.missing，不静默丢）。
+    """
+    missing = []
+    try:
+        con = sqlite3.connect(rel('business.db'), timeout=20)
+        con.row_factory = sqlite3.Row
+    except Exception as e:
+        return ['图片证据库打不开：%s' % e]
+    try:
+        targets = []   # (ref_type, ref_id, 目录名)
+        # 缺陷：发现版本命中，或挂在目标版本等于本版本的测试任务下
+        try:
+            dcon = sqlite3.connect(rel(DEPT_DB), timeout=20)
+            dcon.row_factory = sqlite3.Row
+            try:
+                seen = set()
+                for r in dcon.execute(
+                        'SELECT d.id AS id, d.bug_no AS bug_no FROM qt_defects d '
+                        'LEFT JOIN qt_campaigns c ON c.id=d.campaign_id '
+                        'WHERE (COALESCE(d.found_version,\'\')=? ) OR (COALESCE(c.target_version,\'\')=?)',
+                        (version_no, version_no)):
+                    if r['id'] in seen:
+                        continue
+                    seen.add(r['id'])
+                    targets.append(('defect', r['id'], '缺陷_%s' % _clean(r['bug_no'] or ('BUG-%s' % r['id']))))
+            finally:
+                dcon.close()
+        except Exception as e:
+            missing.append('缺陷贴图定位失败：%s' % e)
+        # 需求：版本号命中
+        try:
+            ocon = sqlite3.connect(rel('data/demand_order.db'), timeout=20)
+            ocon.row_factory = sqlite3.Row
+            try:
+                for r in ocon.execute(
+                        'SELECT id, COALESCE(no,\'\') AS code FROM demand_order_orders '
+                        'WHERE COALESCE(version_no,\'\')=?', (version_no,)):
+                    targets.append(('demand', r['id'], '需求_%s' % _clean(r['code'] or ('#%s' % r['id']))))
+            finally:
+                ocon.close()
+        except Exception as e:
+            missing.append('需求贴图定位失败：%s' % e)
+
+        src_root = rel('data/paste_uploads')
+        total = 0
+        for ref_type, ref_id, folder in targets:
+            rows = con.execute(
+                'SELECT l.field AS field, l.seq AS seq, i.stored AS stored FROM paste_links l '
+                'JOIN paste_images i ON i.token=l.token '
+                'WHERE l.ref_type=? AND l.ref_id=? ORDER BY l.field, l.seq, l.id',
+                (ref_type, ref_id)).fetchall()
+            for r in rows:
+                src = os.path.join(src_root, r['stored'] or '')
+                if not r['stored'] or not os.path.isfile(src):
+                    missing.append('%s 的%s第%s张图文件缺失' % (folder, r['field'], r['seq'] or ''))
+                    continue
+                ext = os.path.splitext(src)[1].lower() or '.png'
+                dst_rel = '图片证据/%s/%s_图%s%s' % (folder, _clean(r['field'] or '图'), r['seq'] or '', ext)
+                dst = os.path.join(out_dir, dst_rel)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                try:
+                    shutil.copy2(src, dst)
+                except Exception as e:
+                    missing.append('%s 复制失败：%s' % (dst_rel, e))
+                    continue
+                _add_item(items, dst, '图片证据', dst_rel, 'ok', '文本框贴图')
+                total += 1
+        if not total:
+            return missing + []
+        return missing
+    finally:
+        con.close()
 
 def _add_item(items, path, role, rel_path, status='ok', note=''):
     if not path or not os.path.isfile(path):

@@ -39,12 +39,32 @@ RESULT_TO_DT = {'pass': '通过', 'fail': '不通过', 'blocked': '阻塞', 'not
 RESULT_FROM_DT = {'通过': 'pass', '不通过': 'fail', '阻塞': 'blocked', '待测试': 'notrun'}
 
 ROUND_STATUS = ['准备中', '测试中', '已完成', '已归档']
-DEFECT_STATUS = ['待定位', '待修复', '已解决']
+# v17.9.40.0：状态收敛为 5 步 + 挂起侧状态
+#   待定位 → 待修复 → 修复中 → 已解决（待验证并入此） → 已关闭，挂起=延期
+DEFECT_STATUS = ['待定位', '待修复', '修复中', '已解决', '已关闭', '挂起']
+# 解决时必选的解决方案（对齐禅道 7 类，口径可统计）
+DEFECT_RESOLUTION = ['已解决', '设计如此', '重复缺陷', '外部原因', '无法重现', '延期处理', '不予解决']
+# 有效缺陷：真正改了 或 明确排期
+DEFECT_RESOLUTION_VALID = ['已解决', '延期处理']
+# 关闭原因
+DEFECT_CLOSE_REASON = ['验证通过', '转需求', '转任务', '重复关闭', '不予解决']
+# 非修复类关闭（允许批量）
+DEFECT_CLOSE_NONFIX = ['设计如此', '重复缺陷', '外部原因', '无法重现', '延期处理', '不予解决']
 DEFECT_SEVERITY = ['致命', '严重', '一般', '提示']
 DEFECT_PRIORITY = ['P0', 'P1', 'P2', 'P3']
 DEFECT_TYPE = ['功能', '性能', '兼容性', '安全', '文档', '其他']
 
 TABLES = [
+    ('qt_defect_events', '''CREATE TABLE IF NOT EXISTS qt_defect_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        defect_id INTEGER DEFAULT 0,
+        action TEXT DEFAULT '',
+        from_status TEXT DEFAULT '',
+        to_status TEXT DEFAULT '',
+        note TEXT DEFAULT '',
+        actor TEXT DEFAULT '',
+        actor_name TEXT DEFAULT '',
+        created_at TEXT)'''),
     ('qt_campaigns', '''CREATE TABLE IF NOT EXISTS qt_campaigns (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
@@ -445,7 +465,12 @@ DT_EXTRA = {
                    ('defect_type', 'TEXT DEFAULT "功能"'), ('assignee', 'TEXT DEFAULT ""'),
                    ('environment', 'TEXT DEFAULT ""'), ('found_version', 'TEXT DEFAULT ""'),
                    ('reproduce_steps', 'TEXT DEFAULT ""'), ('expected_result', 'TEXT DEFAULT ""'),
-                   ('actual_result', 'TEXT DEFAULT ""'), ('resolution', 'TEXT DEFAULT ""')],
+                   ('actual_result', 'TEXT DEFAULT ""'), ('resolution', 'TEXT DEFAULT ""'),
+                   # v17.9.40.0 缺陷流转留痕：解决方案码 + 解决版本 + 解决人/时间 + 关闭原因
+                   ('resolution_code', 'TEXT DEFAULT ""'), ('resolved_version', 'TEXT DEFAULT ""'),
+                   ('resolved_by', 'TEXT DEFAULT ""'), ('resolved_by_name', 'TEXT DEFAULT ""'),
+                   ('resolved_at', 'TEXT DEFAULT ""'), ('closed_reason', 'TEXT DEFAULT ""'),
+                   ('reopen_reason', 'TEXT DEFAULT ""')],
     'qt_requirements': [('dev_plan', 'TEXT DEFAULT ""'), ('change_scope', 'TEXT DEFAULT ""'),
                          ('test_scope', 'TEXT DEFAULT ""'), ('qa_test_points', 'TEXT DEFAULT ""'),
                          ('self_test_points', 'TEXT DEFAULT ""'), ('test_plan_snapshot_at', 'TEXT DEFAULT ""')],
@@ -616,6 +641,18 @@ def ensure():
     try:
         con.execute("UPDATE %s SET bug_no=description, description='' "
                     "WHERE COALESCE(bug_no,'')='' AND COALESCE(description,'')<>'' AND created_by='自动'" % _T['qt_defects'])
+    except Exception:
+        pass
+    # v17.9.40.0：缺陷状态收敛（旧 7 态 → 新 5 态 + 挂起），把历史数据一次映射到位
+    try:
+        con.execute("UPDATE %s SET status='已解决' WHERE status='待验证'" % _T['qt_defects'])
+        con.execute("UPDATE %s SET status='修复中', reopen_count=COALESCE(reopen_count,0)+1 "
+                    "WHERE status='重新打开'" % _T['qt_defects'])
+        # 老的“已解决/已关闭”补一条解决方案码，避免统计里出现空解决方案
+        con.execute("UPDATE %s SET resolution_code='已解决' WHERE status IN ('已解决','已关闭') "
+                    "AND COALESCE(resolution_code,'')=''" % _T['qt_defects'])
+        con.execute("UPDATE %s SET closed_reason='验证通过' WHERE status='已关闭' "
+                    "AND COALESCE(closed_reason,'')=''" % _T['qt_defects'])
     except Exception:
         pass
     # 已完成迭代冻结用例集：完成后新增用例不得倒灌进历史迭代
@@ -2314,3 +2351,52 @@ def transfer_confirm(rid):
 def round_ready(rid):
     """只有转测单已完成双确认，轮次才允许执行。"""
     return transfer_confirm(rid) == '已接收'
+
+
+def defect_version_options(limit=60):
+    """缺陷“解决版本”候选：测试任务目标版本 + 转测软件版本 + 缺陷发现版本（去重、新的在前）。"""
+    vals = []
+    for table, col in (('qt_campaigns', 'target_version'),
+                       ('qt_transfers', 'software_version_code'),
+                       ('qt_defects', 'found_version')):
+        try:
+            rows = q("SELECT DISTINCT %s AS v FROM %s WHERE COALESCE(%s,'')<>''"
+                     % (col, t(table), col))
+        except Exception:
+            continue
+        for r in rows:
+            v = (r.get('v') or '').strip()
+            if v and v not in vals:
+                vals.append(v)
+    vals.sort(reverse=True)
+    return vals[:limit]
+
+
+def log_defect_event(defect_id, action, from_status='', to_status='', note='', actor='', actor_name=''):
+    """缺陷流转留痕（谁、何时、从哪到哪、一句话）。失败不影响主流程。"""
+    try:
+        run('INSERT INTO %s(defect_id, action, from_status, to_status, note, actor, actor_name, created_at) '
+            'VALUES (?,?,?,?,?,?,?,?)' % t('qt_defect_events'),
+            (int(defect_id), action or '', from_status or '', to_status or '', (note or '')[:500],
+             actor or '', actor_name or '', now()))
+        return True
+    except Exception:
+        return False
+
+
+def close_by_bug_no(bug_no, reason, note, actor='', actor_name=''):
+    """按原缺陷号关闭（转需求自动收尾用）。已关闭的不重复关，返回是否真的关了。"""
+    bug_no = (bug_no or '').strip()
+    if not bug_no:
+        return False
+    row = one('SELECT id, status FROM %s WHERE bug_no=?' % t('qt_defects'), (bug_no,))
+    if not row:
+        return False
+    if (row.get('status') or '') == '已关闭':
+        return False
+    run('UPDATE %s SET status=?, closed_reason=?, verified_by=?, verified_by_name=?, verified_at=?, updated_at=? '
+        'WHERE id=?' % t('qt_defects'),
+        ('已关闭', reason, actor or '', actor_name or '', now(), now(), int(row['id'])))
+    log_defect_event(int(row['id']), 'close', row.get('status') or '', '已关闭',
+                     '%s%s' % (reason, ('：' + note) if note else ''), actor, actor_name)
+    return True

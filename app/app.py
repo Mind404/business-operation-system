@@ -273,6 +273,14 @@ def from_json_filter(value):
 from ext_routes import ext_bp
 app.register_blueprint(ext_bp)
 
+# v17.9.40.0：文本框粘贴图片（上传 / 读取 / 按记录绑定 / [图N] 渲染）
+import paste_images
+from paste_images import render as _paste_render, tokens_for as _paste_tokens, tokens_of as _paste_tokens_of
+app.register_blueprint(paste_images.bp)
+app.add_template_filter(_paste_render, 'paste_render')
+app.add_template_global(_paste_tokens, 'paste_tokens')
+app.add_template_global(_paste_tokens_of, 'paste_tokens_of')
+
 # v12.4.1 平台管理员 AI 智能助手（配置 + 数据分析，仅 platform_admin）
 from ai_routes import ai_bp
 app.register_blueprint(ai_bp)

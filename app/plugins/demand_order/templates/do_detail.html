@@ -223,8 +223,10 @@
         </div>
         <div class="do-field do-span3">
           <label class="do-label">需求描述</label>
-          {% if can_edit %}<textarea class="do-textarea" name="description">{{ row['description'] }}</textarea>
-          {% else %}<div class="do-readonly">{{ row['description'] or '—' }}</div>{% endif %}
+          {% if can_edit %}<textarea class="do-textarea" name="description" data-paste-img="1">{{ row['description'] }}</textarea>
+          <input type="hidden" name="description__paste" value="{{ paste_tokens('demand', row['id'], 'description')|join(',') }}">
+          <div class="qt-paste-inline">{{ (row['description'] or '')|paste_render(paste_tokens('demand', row['id'], 'description')) if paste_tokens('demand', row['id'], 'description') else '' }}</div>
+          {% else %}<div class="do-readonly">{{ (row['description'] or '—')|paste_render(paste_tokens('demand', row['id'], 'description')) }}</div>{% endif %}
         </div>
         <div class="do-field do-span3">
           <label class="do-label">验收标准（需求闭环确认的依据）</label>
@@ -411,7 +413,9 @@
             <div class="do-readonly" style="background:#f8fafc">{{ row['scheme_output_date'] or (scheme['scheme_output_date'] if scheme else '') or '未指定' }}</div>
           </div>
           <div class="do-field"><label class="do-label">计划开发完成</label><input class="do-input" type="date" name="dev_done_date" form="schemeForm" value="{{ scheme['dev_done_date'] if scheme else '' }}" {{ 'disabled' if not can_scheme_edit }}></div>
-          <div class="do-field do-span3"><label class="do-label">实现方案 <em class="do-req">*</em><span class="do-hint">锁定前必填</span></label><textarea class="do-textarea" name="dev_plan" form="schemeForm" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['dev_plan'] if scheme else '' }}</textarea>
+          <div class="do-field do-span3"><label class="do-label">实现方案 <em class="do-req">*</em><span class="do-hint">锁定前必填</span></label><textarea class="do-textarea" name="dev_plan" form="schemeForm" data-paste-img="1" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['dev_plan'] if scheme else '' }}</textarea>
+            {% if can_scheme_edit %}<input type="hidden" name="dev_plan__paste" form="schemeForm" value="{{ paste_tokens('demand', row['id'], 'dev_plan')|join(',') }}">{% endif %}
+            <div class="qt-paste-inline">{{ (scheme['dev_plan'] if scheme else '')|paste_render(paste_tokens('demand', row['id'], 'dev_plan')) if (scheme['dev_plan'] if scheme else '')|trim else '' }}</div>
             {{ scheme_attachment('dev_plan', '实现方案', scheme_files.get('dev_plan', []), row['id'], can_scheme_edit, '可上传：方案文档、流程图、接口说明；只填上方文本也可以。') }}</div>
           <div class="do-field do-span3"><label class="do-label">变更范围</label><textarea class="do-textarea" name="change_scope" form="schemeForm" style="min-height:64px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['change_scope'] if scheme else '' }}</textarea></div>
         </div>
@@ -616,7 +620,9 @@
       <form method="post" enctype="multipart/form-data" action="{{ url_for('demand_order.test_plan_save', order_id=row['id']) }}">
         <div class="do-field">
           <label class="do-label">测试方案正文 <em class="do-req">*</em><span class="do-hint">锁定测试方案前必填</span></label>
-          <textarea class="do-textarea" name="test_plan_note" required style="min-height:150px" placeholder="示例：1. 测试范围：…；2. 测试策略：…；3. 环境与数据：…；4. 准入/准出标准：…">{{ test_plan_text }}</textarea>
+          <textarea class="do-textarea" name="test_plan_note" required style="min-height:150px" data-paste-img="1" placeholder="示例：1. 测试范围：…；2. 测试策略：…；3. 环境与数据：…；4. 准入/准出标准：…">{{ test_plan_text }}</textarea>
+          <input type="hidden" name="test_plan_note__paste" value="{{ paste_tokens('demand', row['id'], 'test_plan_note')|join(',') }}">
+          <div class="qt-paste-inline">{{ (test_plan_text or '')|paste_render(paste_tokens('demand', row['id'], 'test_plan_note')) if paste_tokens('demand', row['id'], 'test_plan_note') else '' }}</div>
         </div>
         <div style="margin-top:10px;padding:10px 12px;border:1px solid #dce8f7;border-left:3px solid #7aa7e0;border-radius:8px;background:#fff">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
@@ -645,7 +651,7 @@
       </form>
       {% else %}
       <div class="do-label">测试方案正文</div>
-      <div class="do-readonly" style="white-space:pre-wrap;line-height:1.7;min-height:64px">{{ test_plan_text or '未填写测试方案正文' }}</div>
+      <div class="do-readonly" style="white-space:pre-wrap;line-height:1.7;min-height:64px">{{ (test_plan_text|paste_render(paste_tokens('demand', row['id'], 'test_plan_note'))) if test_plan_text else '未填写测试方案正文' }}</div>
       <div style="margin-top:10px;padding:10px 12px;border:1px solid #e4e7ec;border-radius:8px;background:#fff">
         <div style="font-size:13.5px;font-weight:600;color:#1f3b63;margin-bottom:6px">测试方案附件（{{ test_plan_files|length }} 个）</div>
         {% for f in test_plan_files %}

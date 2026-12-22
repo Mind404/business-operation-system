@@ -2789,6 +2789,16 @@ def wbs_task_inline(tid):
     # v13.0.0.13：负责人回传显示名，页面即时切换为"余丽莎"而非账号
     resp = {'ok': True, 'value': value,
             'disp': (_resolve_display(value) if field in ('owner', 'collaborators') else value)}
+    # v17.9.40.0：工作内容 / 交付物标准 / 备注支持贴图，tokens 由前端按 [图N] 顺序回传
+    if field in ('work_content', 'deliverable', 'remark'):
+        toks = data.get('tokens')
+        try:
+            import paste_images as _paste
+            if toks is not None:
+                _paste.bind('wbs', tid, field, [x for x in (toks or []) if isinstance(x, str)])
+            resp['disp_html'] = str(_paste.render(value, _paste.tokens_for('wbs', tid, field)))
+        except Exception:
+            pass
     if field == 'wbs_code' and code_updates:
         resp['reload'] = True
         resp['moved'] = subtree_moved

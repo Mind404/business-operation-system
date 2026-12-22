@@ -26,7 +26,7 @@ CONFIRM_DEV = '待研发确认'
 CONFIRM_TEST = '待测试接收'
 CONFIRM_OK = '已接收'
 CONFIRM_CHANGE = '变更中'
-DEFECT_STATUS = ['待定位', '待修复', '修复中', '待验证', '已关闭', '重新打开', '挂起']
+DEFECT_STATUS = D.DEFECT_STATUS  # v17.9.40.0 收敛为 5 态 + 挂起，口径和 qt_db 保持一致
 SWCODE_RE = re.compile(r'^[A-Za-z0-9._/\- ]{1,64}$')
 
 _TRANSFER_DEF_PREFIX = 'dept_transfer_c'
@@ -1132,7 +1132,7 @@ def task_detail(cid):
         exec_map=exec_map, exec_atts=exec_atts, exec_reqs=exec_reqs, exec_base=exec_base,
         exec_total=exec_total, exec_pages=exec_pages, exec_page=exec_page, exec_filters=exec_filters,
         exec_options=exec_options, exec_req_options=exec_req_options, exec_qs=exec_qs,
-        exec_scope_total=len(D.effective_case_ids(r['id'])) if r else 0, defects=defects, defect_total=defect_total, defect_open_total=defect_open_total, defect_page=defect_page, defect_pages=defect_pages, defect_status=DEFECT_STATUS,
+        exec_scope_total=len(D.effective_case_ids(r['id'])) if r else 0, defects=defects, defect_total=defect_total, defect_open_total=defect_open_total, defect_page=defect_page, defect_pages=defect_pages, defect_status=DEFECT_STATUS, defect_resolution=D.DEFECT_RESOLUTION, defect_close_reason=D.DEFECT_CLOSE_REASON,
         fix_defects=fix_defects, fix_ids=fix_ids, regression_selected_ids=regression_selected_ids, transfer_pick_defects=transfer_pick_defects,
         selected_defect_rows=selected_defect_rows,
         transfer_reqs=transfer_reqs, new_req_ids=new_req_ids,
@@ -1917,8 +1917,6 @@ def defects():
             test_demand = None
         r['test_demand'] = test_demand
         r['has_demand'] = bool(r['linked_demands'] or test_demand)
-        if (r.get('status') or '') == '已解决':
-            r['status'] = '待验证'
         cid = int(r.get('campaign_id') or 0)
         if cid:
             if cid not in can_edit_cache:
@@ -1938,7 +1936,7 @@ def defects():
     highlight = (request.args.get('highlight') or request.args.get('hl') or '').strip()
     return render_template('qt_lean_defects.html', **_ctx(
         page='defects', rows=rows, status=status, keyword=keyword, campaign=campaign,
-        campaigns=campaigns, defect_status=DEFECT_STATUS, highlight=highlight, assignees=_assignee_options(),
+        campaigns=campaigns, defect_status=DEFECT_STATUS, defect_resolution=D.DEFECT_RESOLUTION, defect_close_reason=D.DEFECT_CLOSE_REASON, highlight=highlight, assignees=_assignee_options(),
         ref=ref, ref_order=ref_order, page_no=page, pages=pages, total=total, size=size))
 
 
@@ -1973,8 +1971,10 @@ def defect_detail(bid):
         row['last_reopen_reason'] = (last or {}).get('reason') or ''
     except Exception:
         row['last_reopen_reason'] = ''
+    acts = {a: _defect_can_action(row, a) for a in ('confirm', 'start', 'resolve', 'close', 'reopen', 'hang')}
     return jsonify({'ok': True, 'html': render_template('_qt_defect_detail.html', d=row, zurl=zurl,
-                                                         can_edit=can_edit, defect_status=DEFECT_STATUS)})
+                                                         can_edit=can_edit, acts=acts,
+                                                         defect_status=DEFECT_STATUS, defect_resolution=D.DEFECT_RESOLUTION, defect_close_reason=D.DEFECT_CLOSE_REASON, defect_versions=D.defect_version_options())})
 
 
 @blueprint.route('/defects/<int:bid>/assign', methods=['POST'])
@@ -1999,6 +1999,10 @@ def defect_assign(bid):
         flash('请填写缺陷负责人', 'error')
         return redirect(request.referrer or url_for('dept_testing.defects'))
     D.run('UPDATE %s SET assignee=?, updated_at=? WHERE id=?' % D.t('qt_defects'), (who, D.now(), bid))
+    old_a = (row.get('assignee') or '').strip()
+    if old_a != who:
+        _log_defect_event(bid, 'assign', row.get('status'), row.get('status'),
+                          '指派给 %s%s' % (who, ('（原处理人 %s）' % old_a) if old_a else ''))
     flash('缺陷 %s 已指派给 %s' % (row.get('bug_no') or D.defect_no(row), who), 'success')
     return redirect(request.referrer or url_for('dept_testing.defects'))
 
@@ -2059,6 +2063,12 @@ def defect_new():
                  form['found_version'], form['reproduce_steps'], form['expected_result'],
                  form['actual_result'], '', D.my_name(), _now(), _now()))
             bug_no = form['bug_no']
+            if did:
+                try:
+                    from paste_images import bind_form as _paste_bind
+                    _paste_bind(request.form, 'defect', did, ['description', 'reproduce_steps'])
+                except Exception:
+                    pass
             if did and not bug_no:
                 bug_no = 'BUG-%s-%03d' % (datetime.now().strftime('%Y-%m%d'), did)
                 D.run('UPDATE %s SET bug_no=? WHERE id=?' % D.t('qt_defects'), (bug_no, did))
@@ -2099,7 +2109,7 @@ def defect_new():
                 args['ref'] = ref_order['id']
             return redirect(url_for('dept_testing.defects', **args))
     return render_template('qt_lean_defect_new.html', **_ctx(
-        page='defects', campaigns=campaigns, form=form, defect_status=DEFECT_STATUS,
+        page='defects', campaigns=campaigns, form=form, defect_status=DEFECT_STATUS, defect_resolution=D.DEFECT_RESOLUTION, defect_close_reason=D.DEFECT_CLOSE_REASON,
         defect_severity=D.DEFECT_SEVERITY, defect_priority=D.DEFECT_PRIORITY,
         defect_types=D.DEFECT_TYPE, ref=ref, ref_order=ref_order,
         users=_platform_users()))
@@ -2199,15 +2209,206 @@ def defect_standalone_edit(bid):
                                 after={'status': status}, reason=reopen_reason)
             except Exception:
                 pass
+        try:
+            from paste_images import bind_form as _paste_bind
+            _paste_bind(request.form, 'defect', bid, ['description', 'reproduce_steps'])
+        except Exception:
+            pass
         flash('独立缺陷已保存', 'success')
         return redirect(return_url)
     return render_template('qt_lean_defect_standalone_edit.html', **_ctx(
-        page='defects', defect=d, defect_status=DEFECT_STATUS,
+        page='defects', defect=d, defect_status=DEFECT_STATUS, defect_resolution=D.DEFECT_RESOLUTION, defect_close_reason=D.DEFECT_CLOSE_REASON,
         defect_severity=D.DEFECT_SEVERITY, defect_priority=D.DEFECT_PRIORITY,
         defect_type=D.DEFECT_TYPE, return_url=return_url,
         return_to=request.values.get('return_to') or '',
         linked_demands=_linked_demands_map().get(d.get('bug_no') or D.defect_no(d), []),
         test_demand=None))
+
+
+def _log_defect_event(bid, action, from_status, to_status, note=''):
+    """缺陷流转时间线：谁、何时、从什么状态到什么状态、附注。失败不影响主流程。"""
+    try:
+        D.run('INSERT INTO %s (defect_id, action, from_status, to_status, note, actor, actor_name, created_at)'
+              ' VALUES (?,?,?,?,?,?,?,?)' % D.t('qt_defect_events'),
+              (bid, action, from_status or '', to_status or '', note or '', D.me(), D.my_name(), D.now()))
+    except Exception:
+        pass
+
+
+
+def _defect_is_assignee(row):
+    a = (row.get('assignee') or '').strip()
+    return bool(a) and (_same(D.my_name(), a) or _same(D.me(), a))
+
+
+def _defect_can_action(row, action):
+    """按动作分权：研发(处理人)能开始修复/登记解决；测试负责人管确认/关闭/挂起/重开。
+
+    admin 类型角色全通；平台管理员全通。
+    """
+    if D.role() not in ('admin', 'user'):
+        return False
+    if D.is_platform_admin():
+        return True
+    owner = _defect_can_touch(row)
+    dev = _defect_is_assignee(row)
+    if action in ('start', 'resolve'):
+        return dev or owner
+    if action == 'close':
+        # 谁验证谁关闭：处理人自己不能给自己的修复盖章
+        return owner and not dev
+    if action in ('confirm', 'hang'):
+        return owner
+    if action == 'reopen':
+        return owner or dev
+    return owner
+
+
+def _defect_can_touch(row):
+    """谁能动这条缺陷的状态：任务负责人/缺陷登记人/测试管理员。"""
+    if D.role() not in ('admin', 'user'):
+        return False
+    if D.is_platform_admin():
+        return True
+    cid = int(row.get('campaign_id') or 0)
+    if cid:
+        camp = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (cid,))
+        return bool(camp and D.can_edit(camp))
+    return (row.get('created_by') or '') == D.my_name()
+
+
+@blueprint.route('/defects/<int:bid>/timeline', methods=['GET'])
+def defect_timeline(bid):
+    """缺陷流转记录（时间线），供详情行内展开。"""
+    rows = D.q('SELECT * FROM %s WHERE defect_id=? ORDER BY id ASC' % D.t('qt_defect_events'), (bid,))
+    label = {'confirm': '确认并指派', 'start': '开始修复', 'resolve': '登记解决', 'close': '验证关闭',
+             'reopen': '重新打开', 'hang': '挂起', 'assign': '改派处理人', 'status': '改状态'}
+    items = [{'action': label.get(r.get('action') or '', r.get('action') or ''), 'from': r.get('from_status') or '',
+              'to': r.get('to_status') or '', 'note': r.get('note') or '',
+              'who': r.get('actor_name') or r.get('actor') or '系统',
+              'at': (r.get('created_at') or '')[:16]} for r in rows]
+    return jsonify({'ok': True, 'items': items})
+
+
+@blueprint.route('/defects/<int:bid>/action', methods=['POST'])
+def defect_action(bid):
+    """按“动作”推进缺陷，而不是让人自己改状态。
+
+    v17.9.40.0 口径：
+      confirm   确认并指派（必须有处理人）→ 待修复
+      start     开始修复 → 修复中
+      resolve   解决（必选解决方案 + 解决版本）→ 已解决
+      close     验证通过关闭（必填关闭原因；验证通过须已有解决方案）→ 已关闭
+      reopen    重开（必填原因 ≥4 字）→ 修复中，重开次数 +1
+      hang      挂起/延期（必填计划或说明）→ 挂起
+    """
+    back = request.referrer or url_for('dept_testing.defects')
+    row = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_defects'), (bid,))
+    if not row:
+        abort(404)
+    round_id = _as_int(row.get('round_id') or 0)
+    if round_id and _terminal_round(round_id) and not D.is_platform_admin():
+        flash('这条缺陷所属的测试轮次已完成，结论已冻结。发布后复现请在任务页新建回归轮再登记。', 'error')
+        return redirect(back)
+    if not _defect_can_action(row, (request.form.get('action') or '').strip()):
+        flash('这一步你没有权限：研发可以“开始修复/登记解决”，测试负责人可以“确认指派/关闭/挂起”，重开双方都可以', 'error')
+        return redirect(back)
+
+    f = request.form
+    action = (f.get('action') or '').strip()
+    old = row.get('status') or ''
+    now = D.now()
+    who = D.my_name()
+
+    def done(status, note, extra_sql='', extra_vals=()):
+        D.run('UPDATE %s SET status=?, updated_at=?%s WHERE id=?' % (D.t('qt_defects'), extra_sql),
+              tuple([status, now] + list(extra_vals) + [bid]))
+        if row.get('exec_id'):
+            D.run('UPDATE %s SET defect_status=?, updated_at=? WHERE id=?'
+                  % D.t('qt_executions'), (status, now, int(row['exec_id'])))
+        _log_defect_event(bid, action, old, status, note)
+        if round_id:
+            try:
+                D.sync_round(round_id)
+            except Exception:
+                pass
+
+    if action == 'confirm':
+        assignee = (f.get('assignee') or row.get('assignee') or '').strip()
+        if not assignee:
+            flash('确认之前先指定处理人', 'error')
+            return redirect(back)
+        sev = (f.get('severity') or row.get('severity') or '').strip()
+        D.run('UPDATE %s SET assignee=?, severity=?, updated_at=? WHERE id=?'
+              % D.t('qt_defects'), (assignee, sev, now, bid))
+        done('待修复', '确认成立，指派给 %s' % assignee)
+        flash('已确认并指派给 %s' % assignee, 'success')
+        return redirect(back)
+
+    if action == 'start':
+        if not (row.get('assignee') or '').strip():
+            flash('还没有处理人，先确认并指派', 'error')
+            return redirect(back)
+        done('修复中', (f.get('note') or '开始修复').strip()[:200])
+        flash('已进入修复中', 'success')
+        return redirect(back)
+
+    if action == 'resolve':
+        code = (f.get('resolution_code') or '').strip()
+        ver = (f.get('resolved_version') or '').strip()
+        note = (f.get('note') or '').strip()
+        if code not in D.DEFECT_RESOLUTION:
+            flash('解决时必须选一个解决方案', 'error')
+            return redirect(back)
+        if not ver:
+            flash('解决时必须填解决版本（选一个版本或写“未进版本”）', 'error')
+            return redirect(back)
+        if len(note) < 2:
+            flash('请用一句话写清改了什么（至少 2 个字）', 'error')
+            return redirect(back)
+        done('已解决', '%s · %s · %s' % (code, ver, note),
+             ', resolution=?, resolution_code=?, resolved_version=?, resolved_by=?, resolved_by_name=?, resolved_at=?',
+             (note, code, ver, D.me(), who, now))
+        flash('已登记解决：%s / %s' % (code, ver), 'success')
+        return redirect(back)
+
+    if action == 'close':
+        reason = (f.get('closed_reason') or '').strip()
+        note = (f.get('note') or '').strip()
+        if reason not in D.DEFECT_CLOSE_REASON:
+            flash('请选择关闭原因', 'error')
+            return redirect(back)
+        if reason == '验证通过' and not (row.get('resolution_code') or row.get('resolution') or '').strip():
+            flash('没有解决记录的缺陷不能按“验证通过”关闭，请先解决或改选其它关闭原因', 'error')
+            return redirect(back)
+        done('已关闭', '%s%s' % (reason, ('：' + note) if note else ''),
+             ', closed_reason=?, verified_by=?, verified_by_name=?, verified_at=?',
+             (reason, D.me(), who, now))
+        flash('缺陷已关闭（%s）' % reason, 'success')
+        return redirect(back)
+
+    if action == 'reopen':
+        why = (f.get('note') or '').strip()
+        if len(why) < 4:
+            flash('重开要写明原因（至少 4 个字）', 'error')
+            return redirect(back)
+        done('修复中', '重开：%s' % why,
+             ', reopen_count=COALESCE(reopen_count,0)+1, reopen_reason=?, closed_reason="", resolved_at="", verified_by="", verified_by_name="", verified_at=""',
+             (why,))
+        flash('已重新打开，请处理人继续跟进', 'success')
+        return redirect(back)
+
+    if action == 'hang':
+        note = (f.get('note') or '').strip()
+        if len(note) < 2:
+            flash('挂起要写一句原因或计划处理的版本', 'error')
+            return redirect(back)
+        done('挂起', '挂起：%s' % note)
+        flash('已挂起（延期处理）', 'success')
+        return redirect(back)
+
+    flash('未知动作', 'error')
+    return redirect(back)
 
 
 @blueprint.route('/defects/<int:bid>/status', methods=['POST'])
@@ -2243,10 +2444,10 @@ def defect_status(bid):
             return redirect(back)
     old_status = row.get('status') or ''
     # 缺陷流转必须有归属：没有处理人不能进入待修复/修复中；没有解决方案不能送验证。
-    if status in ('待修复', '修复中', '待验证') and not (row.get('assignee') or '').strip():
+    if status in ('待修复', '修复中') and not (row.get('assignee') or '').strip():
         flash('请先指派处理人，再流转到「%s」' % status, 'error')
         return redirect(back)
-    if status in ('待验证', '已关闭') and not (row.get('resolution') or '').strip():
+    if status in ('已解决', '已关闭') and not (row.get('resolution') or row.get('resolution_code') or '').strip():
         # 缺资料时不把人丢回列表：直接带到能填解决方案的那一页，填完自动回到原处。
         flash('「%s」之前要先填解决方案，已带你到填写页' % status, 'error')
         cid_edit = int(row.get('campaign_id') or 0)
@@ -2279,6 +2480,8 @@ def defect_status(bid):
               % D.t('qt_executions'), (status, _now(), int(row['exec_id'])))
     if row.get('round_id'):
         D.sync_round(int(row['round_id']))
+    _log_defect_event(bid, 'status', old_status, status,
+                      reopen_reason or (request.form.get('note') or ''))
     if reopen_reason:
         try:
             D.audit_library('defect', bid, 'reopen',
@@ -2412,7 +2615,7 @@ def task_defect_edit(cid, bid):
         if not manager:
             # 处理人只负责修复和送验；关闭必须由测试负责人/管理员复验。
             if status == '已关闭':
-                flash('缺陷关闭必须由测试负责人复验，处理人最多推进到「待验证」', 'error')
+                flash('缺陷关闭必须由测试负责人复验，处理人最多推进到「已解决」', 'error')
                 return redirect(url_for('dept_testing.task_defect_edit', cid=cid, bid=bid,
                                         return_to=f.get('return_to') or ''))
             f = dict(f)
@@ -2475,6 +2678,11 @@ def task_defect_edit(cid, bid):
                                 after={'status': status}, reason=reopen_reason)
             except Exception:
                 pass
+        try:
+            from paste_images import bind_form as _paste_bind
+            _paste_bind(request.form, 'defect', bid, ['description', 'reproduce_steps'])
+        except Exception:
+            pass
         flash('缺陷已保存', 'success')
         return redirect(return_url)
     reqs = D.q('SELECT * FROM %s WHERE campaign_id=? AND deleted_at IS NULL ORDER BY code, id'
@@ -2500,7 +2708,7 @@ def task_defect_edit(cid, bid):
         test_demand = None
     return render_template('qt_lean_defect_edit.html', **_ctx(
         page='tasks', camp=camp, defect=d, reqs=reqs, cases=cases, points=points,
-        defect_status=DEFECT_STATUS, defect_severity=D.DEFECT_SEVERITY,
+        defect_status=DEFECT_STATUS, defect_resolution=D.DEFECT_RESOLUTION, defect_close_reason=D.DEFECT_CLOSE_REASON, defect_severity=D.DEFECT_SEVERITY,
         defect_priority=D.DEFECT_PRIORITY, defect_type=D.DEFECT_TYPE,
         linked_demands=linked_demands, test_demand=test_demand,
         return_url=return_url, return_to=request.values.get('return_to') or ''))

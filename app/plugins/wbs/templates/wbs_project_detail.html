@@ -360,8 +360,8 @@ function toggleWbsLegend(){
             </td>
             <td class="wbs-long" style="padding:7px 6px;border:1px solid #d0d7e5;">
                 {% if t.can_content %}
-                <span class="cell" data-field="work_content" data-tid="{{ t.id }}">{{ t.work_content or '' }}</span>
-                {% else %}<span class="wbs-ro" data-field="work_content" data-tid="{{ t.id }}" data-ro-title="工作内容（只读）" title="工作内容仅项目负责人 / 管理员可修改；点此查看全文">{{ t.work_content or '' }}</span>{% endif %}
+                <span class="cell" data-field="work_content" data-tid="{{ t.id }}" data-paste-tokens="{{ paste_tokens('wbs', t.id, 'work_content')|join(',') }}">{{ (t.work_content or '')|paste_render(paste_tokens('wbs', t.id, 'work_content')) }}</span>
+                {% else %}<span class="wbs-ro" data-field="work_content" data-tid="{{ t.id }}" data-ro-title="工作内容（只读）" title="工作内容仅项目负责人 / 管理员可修改；点此查看全文">{{ (t.work_content or '')|paste_render(paste_tokens('wbs', t.id, 'work_content')) }}</span>{% endif %}
             </td>
             {# v17.9.39.0：原「负责人」「协作/支撑」两列合并，协作做副行小字（纯文本，仍不关联用户） #}
             <td style="padding:7px 6px;border:1px solid #d0d7e5;vertical-align:top;">
@@ -397,8 +397,8 @@ function toggleWbsLegend(){
             </td>
             <td class="wbs-long" style="padding:7px 6px;border:1px solid #d0d7e5;">
                 {% if t.can_content %}
-                <span class="cell" data-field="deliverable" data-tid="{{ t.id }}">{{ t.deliverable or '' }}</span>
-                {% else %}<span class="wbs-ro" data-field="deliverable" data-tid="{{ t.id }}" data-ro-title="交付物标准（只读）" title="交付物标准仅项目负责人 / 管理员可修改；点此查看全文">{{ t.deliverable or '' }}</span>{% endif %}
+                <span class="cell" data-field="deliverable" data-tid="{{ t.id }}" data-paste-tokens="{{ paste_tokens('wbs', t.id, 'deliverable')|join(',') }}">{{ (t.deliverable or '')|paste_render(paste_tokens('wbs', t.id, 'deliverable')) }}</span>
+                {% else %}<span class="wbs-ro" data-field="deliverable" data-tid="{{ t.id }}" data-ro-title="交付物标准（只读）" title="交付物标准仅项目负责人 / 管理员可修改；点此查看全文">{{ (t.deliverable or '')|paste_render(paste_tokens('wbs', t.id, 'deliverable')) }}</span>{% endif %}
             </td>
             <td style="padding:7px 4px;border:1px solid #d0d7e5;text-align:center;" title="{% if t.has_kids %}父任务状态由子任务自动汇总，手动修改会在下次打开时被算回{% elif current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后才能修改状态{% endif %}">
                 {% if t.can_exec %}
@@ -1095,6 +1095,42 @@ function openTextEditor(el, tid, field, old, opts) {
     }
 
     const ta = document.createElement('textarea');
+    // v17.9.40.0：工作内容 / 交付物标准支持直接贴图
+    const pasteTokens = (el.dataset && el.dataset.pasteTokens) ? el.dataset.pasteTokens.split(',').filter(Boolean) : [];
+    const canPaste = !readonly && (field === 'work_content' || field === 'deliverable' || field === 'remark');
+    if (canPaste) {
+        ta.addEventListener('paste', ev => {
+            const dt = ev.clipboardData || window.clipboardData;
+            if (!dt || !dt.files || !dt.files.length) return;
+            const imgs = Array.prototype.filter.call(dt.files, f => /^image\/(png|jpeg|gif|webp)$/i.test(f.type || ''));
+            if (!imgs.length) return;
+            ev.preventDefault();
+            if (pasteTokens.length + imgs.length > 5) { alert('一个字段最多贴 5 张图'); return; }
+            imgs.forEach(f => {
+                if (f.size > 5 * 1024 * 1024) { alert('单张图不能超过 5MB'); return; }
+                const fd = new FormData();
+                fd.append('file', f, f.name || 'paste.png');
+                status.textContent = '正在上传图片…';
+                status.style.color = '#52637a';
+                fetch('/api/paste-image', {method: 'POST', body: fd, credentials: 'same-origin'})
+                    .then(r => r.json()).then(j => {
+                        if (!j.ok) { status.textContent = '贴图失败：' + (j.msg || '请重试'); status.style.color = '#b91c1c'; return; }
+                        pasteTokens.push(j.token);
+                        const s0 = ta.selectionStart == null ? ta.value.length : ta.selectionStart;
+                        const s1 = ta.selectionEnd == null ? s0 : ta.selectionEnd;
+                        const tag = '[图' + pasteTokens.length + ']';
+                        ta.value = ta.value.slice(0, s0) + tag + ta.value.slice(s1);
+                        ta.selectionStart = ta.selectionEnd = s0 + tag.length;
+                        ta.dispatchEvent(new Event('input'));
+                        status.textContent = '图片已插入 ' + tag + '，保存后才会写进系统';
+                        status.style.color = '#b45309';
+                    }).catch(() => {
+                        status.textContent = '贴图失败：网络异常，请重试';
+                        status.style.color = '#b91c1c';
+                    });
+            });
+        });
+    }
     ta.style.cssText = `width:100%;height:${cfg.height}px;min-height:110px;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:8px;padding:10px 12px;font-size:15px;line-height:1.7;resize:vertical;outline:none;font-family:inherit;color:#111827;background:#fff;`;
     ta.placeholder = cfg.placeholder;
     ta.value = old;
@@ -1196,11 +1232,13 @@ function openTextEditor(el, tid, field, old, opts) {
         fetch(`/wbs/task/${tid}/inline`, {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({field, value: v})
+            body: JSON.stringify({field, value: v, tokens: canPaste ? pasteTokens : undefined})
         }).then(r => r.json()).then(res => {
             if (res.ok) {
                 saved = true;
-                el.textContent = (res.disp !== undefined && res.disp !== null) ? res.disp : v;
+                if (res.disp_html) { el.innerHTML = res.disp_html; }
+                else { el.textContent = (res.disp !== undefined && res.disp !== null) ? res.disp : v; }
+                if (canPaste) { el.dataset.pasteTokens = pasteTokens.join(','); }
                 close();
             } else {
                 status.textContent = res.msg || '保存失败，内容已保留，请重试';

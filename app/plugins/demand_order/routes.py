@@ -3281,6 +3281,11 @@ def new():
                  _form('level'), _form('level_source', '登记时初判'), STATUS_NEW, _me(), _now(), _now()))
             oid = cur.lastrowid
             db.commit()
+            try:
+                from paste_images import bind_form as _paste_bind
+                _paste_bind(request.form, 'demand', oid, ['description'])
+            except Exception:
+                pass
         except Exception:
             db.rollback()
             raise
@@ -3293,7 +3298,15 @@ def new():
                      'product_code': _form('product_code'), 'demand_type': _form('demand_type'),
                      'source_ref': source_ref})
         if bug_context and bug_no:
-            flash('需求已登记，等待评审；已关联缺陷 %s' % bug_no, 'success')
+            # v17.9.40.0：转需求即视为“问题已转成排期项”，缺陷自动关闭并标原因，不再两条线同时挂着
+            try:
+                from plugins.dept_testing import qt_db as _QT
+                closed = _QT.close_by_bug_no(bug_no, '转需求', '已转为需求 %s' % demand_no,
+                                             actor=_me(), actor_name=_my_name())
+            except Exception:
+                closed = False
+            flash('需求已登记，等待评审；已关联缺陷 %s%s'
+                  % (bug_no, '，该缺陷已自动关闭（关闭原因：转需求）' if closed else ''), 'success')
         else:
             flash('需求已登记，等待评审', 'success')
         return redirect(url_for('demand_order.detail', order_id=oid, tab='overview'))
@@ -4054,6 +4067,12 @@ def edit(order_id):
         return redirect(url_for('demand_order.detail', order_id=order_id, tab=section if section != 'basic' else 'overview'))
     get_db().execute('UPDATE %s SET %s, updated_at=? WHERE id=?' % (_t(L_ORDERS), sets), tuple(args) + (_now(), order_id))
     get_db().commit()
+    try:
+        from paste_images import bind_form as _paste_bind
+        _paste_bind(request.form, 'demand', order_id,
+                    ['description', 'dev_plan', 'acceptance', 'test_plan_note'])
+    except Exception:
+        pass
     if changed:
         _tl(order_id, '修改', '；'.join(changed[:4]) + ('…' if len(changed) > 4 else ''))
     log_operation('demand_order', 'edit', '工单 #%s 修改 %s 区 %d 项' % (order_id, section, len(changed)),
@@ -4509,6 +4528,11 @@ def test_plan_save(order_id):
                    (order_id, TEST_PLAN_FIELD, rel, _safe_original_name(f.filename), size, _my_name(), _now()))
         saved += 1
     db.execute('UPDATE %s SET test_plan_note=? WHERE order_id=? AND is_current=1' % _t(L_SCHEMES), (note, order_id))
+    try:
+        from paste_images import bind_form as _paste_bind
+        _paste_bind(request.form, 'demand', order_id, ['test_plan_note'])
+    except Exception:
+        pass
     db.commit()
     _tl(order_id, '保存测试方案', '正文 %d 字；新增附件 %d 个' % (len(note), saved))
     log_operation('demand_order', 'test_plan_save',
@@ -4712,6 +4736,11 @@ def scheme(order_id):
                    'test_plan_owner, test_plan_participants, test_plan_output_date, note, is_current, '
                    'locked_by, locked_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)' % _t(L_SCHEMES),
                    (order_id,) + data + ((_my_name(), _now()) if lock else ('', '')))
+    try:
+        from paste_images import bind_form as _paste_bind
+        _paste_bind(request.form, 'demand', order_id, ['dev_plan', 'acceptance', 'test_plan_note'])
+    except Exception:
+        pass
     if lock:
         # 首次锁定进入「待测试方案」；审批解锁后的重新锁定沿用业务状态，
         # 但方案内容变了，测试方案必须重做，因此清空测试方案锁定事实。

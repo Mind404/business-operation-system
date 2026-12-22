@@ -69,7 +69,8 @@
       <div class="form-section-title">问题描述</div>
       <div class="qt-field">
         <label>缺陷描述 *</label>
-        <textarea class="qt-textarea" name="description" rows="3" required placeholder="一句话说清现象">{{ defect.description or '' }}</textarea>
+        <textarea class="qt-textarea" name="description" rows="3" required data-paste-img="1" placeholder="一句话说清现象；截图可直接 Ctrl+V 贴进来">{{ defect.description or '' }}</textarea>
+        <input type="hidden" name="description__paste" value="{{ paste_tokens('defect', defect.id, 'description')|join(',') }}">
       </div>
       <div class="standalone-note">需要补关联需求或用例时，请先归入某个测试任务后从任务缺陷台账编辑；独立缺陷保留完整跟踪记录。</div>
     </div>
@@ -112,7 +113,8 @@
     <div class="form-section">
       <div class="form-section-title">复现与结果</div>
       <div class="qt-form-row three">
-        <div class="qt-field"><label>复现步骤</label><textarea class="qt-textarea" name="reproduce_steps" rows="3" placeholder="1. 打开…&#10;2. 操作…&#10;3. 观察到…">{{ defect.reproduce_steps or '' }}</textarea></div>
+        <div class="qt-field"><label>复现步骤</label><textarea class="qt-textarea" name="reproduce_steps" rows="3" data-paste-img="1" placeholder="1. 打开…&#10;2. 操作…&#10;3. 观察到…">{{ defect.reproduce_steps or '' }}</textarea>
+          <input type="hidden" name="reproduce_steps__paste" value="{{ paste_tokens('defect', defect.id, 'reproduce_steps')|join(',') }}"></div>
         <div class="qt-field"><label>预期结果</label><textarea class="qt-textarea" name="expected_result" rows="3">{{ defect.expected_result or '' }}</textarea></div>
         <div class="qt-field"><label>实际结果</label><textarea class="qt-textarea" name="actual_result" rows="3">{{ defect.actual_result or '' }}</textarea></div>
       </div>

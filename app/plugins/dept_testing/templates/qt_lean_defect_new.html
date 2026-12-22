@@ -68,7 +68,7 @@
       <div class="form-section-title">问题描述</div>
       <div class="qt-field">
         <label>缺陷描述 *</label>
-        <textarea class="qt-textarea" name="description" rows="3" required placeholder="一句话说清现象，例如：内场升级后，V2X 消息偶发重复，重启后恢复">{{ form.description }}</textarea>
+        <textarea class="qt-textarea" name="description" rows="3" required data-paste-img="1" placeholder="一句话说清现象，例如：内场升级后，V2X 消息偶发重复，重启后恢复">{{ form.description }}</textarea>
       </div>
       <div class="qt-field">
         <label>关联测试任务（可选）</label>
@@ -120,7 +120,7 @@
     <div class="form-section">
       <div class="form-section-title">复现与结果</div>
       <div class="qt-form-row three">
-        <div class="qt-field"><label>复现步骤</label><textarea class="qt-textarea" name="reproduce_steps" rows="3" placeholder="1. 打开…&#10;2. 操作…&#10;3. 观察到…">{{ form.reproduce_steps }}</textarea></div>
+        <div class="qt-field"><label>复现步骤</label><textarea class="qt-textarea" name="reproduce_steps" rows="3" data-paste-img="1" placeholder="1. 打开…&#10;2. 操作…&#10;3. 观察到…">{{ form.reproduce_steps }}</textarea></div>
         <div class="qt-field"><label>预期结果</label><textarea class="qt-textarea" name="expected_result" rows="3" placeholder="按需求应该是什么结果">{{ form.expected_result }}</textarea></div>
         <div class="qt-field"><label>实际结果</label><textarea class="qt-textarea" name="actual_result" rows="3" placeholder="实际看到什么现象">{{ form.actual_result }}</textarea></div>
       </div>

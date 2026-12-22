@@ -70,6 +70,14 @@ def _boot():
         D.clear_short_cache()
 
 
+
+
+def _defect_version_options():
+    """缺陷“解决版本”候选（实现在 qt_db，供列表/详情共用）。"""
+    from plugins.dept_testing import qt_db as _D
+    _D.ensure()
+    return _D.defect_version_options()
+
 def _ctx(**kw):
     ctx = {
         'qt_role': D.role(),
@@ -79,6 +87,8 @@ def _ctx(**kw):
         'qt_platform_admin': D.is_platform_admin(),
         'qt_can_edit': D.role() in ('admin', 'user'),
         'qt_can_register_defect': D.can_register_defect(),
+        # v17.9.40.0：缺陷“解决版本”给候选，避免手打错版本号
+        'defect_versions': _defect_version_options(),
         'can_create_task_any': _can_create_any_task(),
         'today': D.today(),
         'req_priorities': REQ_PRIORITIES,
@@ -5853,20 +5863,56 @@ def my_todos(db, username):
     except Exception:
         bugs = []
     for b in bugs:
+        st = (b.get('status') or '')
+        if st == '挂起':
+            act = '挂起中'
+        elif st in ('已解决', '待验证', '已验证', '待回归'):
+            act = '验证缺陷'
+        else:
+            act = '修复缺陷'
         out.append({
             'id': b['id'],
             'title': '%s %s' % (b.get('bug_no') or ('BUG-%04d' % b['id']),
                                 (b.get('description') or '')[:48]),
             'project': '部门测试 · %s' % (b.get('campaign_name') or '缺陷'),
             'code': b.get('bug_no') or '',
-            'action': ('验证缺陷' if (b.get('status') or '') in ('待验证', '已验证', '待回归')
-                       else '修复缺陷'),
-            'status': b.get('status') or '',
-            'todo': ('验证缺陷' if (b.get('status') or '') in ('待验证', '已验证', '待回归')
-                     else '修复缺陷'),
+            'action': act,
+            'status': st,
+            'todo': act,
             'due': '',
             'days_left': None,
             'level': 'none',
+            'url': '/dept_testing/defects?q=%s' % quote(b.get('bug_no') or '', safe=''),
+        })
+    # 4) 挂起到期提醒（v17.9.40.0）：挂起超过 30 天没动，在工作台提醒一次，别让缺陷悄悄死在挂起里。
+    try:
+        marks = ','.join('?' * len(aliases))
+        hungs = D.q(
+            'SELECT d.id, d.bug_no, d.description, d.status, d.updated_at, '
+            '       CAST(julianday("now") - julianday(d.updated_at) AS INTEGER) AS idle_days, '
+            '       c.name AS campaign_name '
+            'FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id '
+            'WHERE d.status="挂起" AND d.assignee IN (%s) '
+            'AND d.updated_at IS NOT NULL AND d.updated_at<>"" '
+            'AND CAST(julianday("now") - julianday(d.updated_at) AS INTEGER) >= 30 '
+            'ORDER BY d.updated_at LIMIT 20' % (D.t('qt_defects'), D.t('qt_campaigns'), marks),
+            tuple(aliases))
+    except Exception:
+        hungs = []
+    for b in hungs:
+        out.append({
+            'id': b['id'],
+            'title': '%s %s（已挂起 %d 天）' % (b.get('bug_no') or ('BUG-%04d' % b['id']),
+                                            (b.get('description') or '')[:40],
+                                            int(b.get('idle_days') or 30)),
+            'project': '部门测试 · %s' % (b.get('campaign_name') or '缺陷'),
+            'code': b.get('bug_no') or '',
+            'action': '挂起到期',
+            'status': '挂起',
+            'todo': '挂起到期，决定继续延期还是关掉',
+            'due': (b.get('updated_at') or '')[:10],
+            'days_left': 0,
+            'level': 'overdue',
             'url': '/dept_testing/defects?q=%s' % quote(b.get('bug_no') or '', safe=''),
         })
     order = {'overdue': 0, 'soon': 1, 'near': 2, 'later': 3, 'none': 4}

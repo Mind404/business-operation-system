@@ -51,7 +51,7 @@
 </style>
 <div class="qt-wrap">
   <div class="qt-head">
-    <div><h1>缺陷管理</h1><p>按测试任务归集和跟踪；转测之外发现的问题也可独立登记。状态按待定位 → 待修复 → 修复中 → 待验证 → 已关闭流转，关闭后可重新打开。<span class="qt-small qt-muted" style="display:inline-block;margin-left:4px">「转需求」会新建一条需求并关联此缺陷，缺陷仍留在部门测试；已有转换需求的缺陷显示「已关联需求」；测试任务带入的「已归属需求」仍可转修复需求。</span></p></div>
+    <div><h1>缺陷管理</h1><p>按测试任务归集和跟踪；转测之外发现的问题也可独立登记。状态按待定位 → 待修复 → 修复中 → 已解决 → 已关闭流转（挂起＝延期），关闭后可重新打开；每一步在详情里点动作按钮，系统自动记录流转人与时间。<span class="qt-small qt-muted" style="display:inline-block;margin-left:4px">「转需求」会新建一条需求并关联此缺陷，缺陷仍留在部门测试；已有转换需求的缺陷显示「已关联需求」；测试任务带入的「已归属需求」仍可转修复需求。</span></p></div>
     <div class="qt-head-actions">
       {% if qt_can_register_defect %}<a class="qt-btn qt-btn-primary" href="{{ url_for('dept_testing.defect_new', ref=ref) if ref else url_for('dept_testing.defect_new') }}">＋ 登记缺陷</a>{% endif %}
       <a class="qt-btn" href="{{ url_for('dept_testing.bug_export', campaign=campaign, q=keyword, status=status) }}" title="导出当前筛选的缺陷，含严重程度、处理人、复现步骤与解决说明">导出 Excel</a>
@@ -99,7 +99,7 @@
         <tbody>
         {% for d in rows %}
         {% set st = d.status or '待修复' %}
-        {% set st_cls = 's-todo' if st in ('待定位', '待修复') else ('s-fixing' if st == '修复中' else ('s-verify' if st == '待验证' else ('s-closed' if st in ('已关闭', '已解决') else ('s-hold' if st == '挂起' else 's-reopen')))) %}
+        {% set st_cls = 's-todo' if st in ('待定位', '待修复') else ('s-fixing' if st == '修复中' else ('s-verify' if st == '已解决' else ('s-closed' if st in ('已关闭', '已解决') else ('s-hold' if st == '挂起' else 's-reopen')))) %}
         {% set zurl = d.zentao_url or ((d.bug_no or '') if (d.bug_no or '').startswith('http') else '') %}
         {% set ver = d.round_version or d.found_version or d.target_version or '—' %}
         {% set hl = highlight|int if highlight else 0 %}
@@ -109,7 +109,7 @@
               <div class="qt-small qt-muted">{{ (d.created_at or '')[:16] }}</div>
             </td>
             <td class="desc c-desc">
-              {{ d.description or '—' }}
+              {{ (d.description or '—')|paste_render(paste_tokens('defect', d.id, 'description')) }}
               <div class="bug-meta">
                 <span class="bug-sev {{ d.severity or '一般' }}">{{ d.severity or '一般' }}</span>
                 <span class="qt-tag {{ 't-red' if (d.priority or 'P2') in ('P0', 'P1') else 't-gray' }}">{{ d.priority or 'P2' }}</span>
@@ -149,7 +149,7 @@
               <button type="button" class="qt-btn qt-btn-sm bug-more" data-target="bd-{{ d.id }}" data-url="{{ url_for('dept_testing.defect_detail', bid=d.id) }}" aria-expanded="false">详情</button>
               {% if d.can_edit %}<a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.task_defect_edit', cid=d.campaign_id, bid=d.id, return_to=request.full_path) if d.campaign_id else url_for('dept_testing.defect_standalone_edit', bid=d.id, return_to=request.full_path) }}">修改</a>{% endif %}
               {% if not d.linked_demands %}
-              <a class="qt-btn qt-btn-sm" style="border-color:#c7d9ff;color:#1d4ed8;background:#f7faff" href="{{ url_for('demand_order.new', bug=d.display_no) }}" title="新建一条需求并关联此缺陷；缺陷仍保留在部门测试">{% if d.test_demand %}转修复需求{% else %}转需求{% endif %}</a>
+              <a class="qt-btn qt-btn-sm" style="border-color:#c7d9ff;color:#1d4ed8;background:#f7faff" href="{{ url_for('demand_order.new', bug=d.display_no) }}" title="新建一条需求并关联此缺陷；提交后此缺陷自动关闭（关闭原因：转需求）">{% if d.test_demand %}转修复需求{% else %}转需求{% endif %}</a>
               {% endif %}
             </td>
           </tr>
@@ -200,6 +200,30 @@ document.querySelectorAll('.bug-more').forEach(function (btn) {
       })
       .finally(function () { busy = false; });
   });
+});
+/* 详情行是 fetch 后 insertAdjacentHTML 插进来的，内联 <script> 不会执行，
+   所以“流转记录”按钮统一在这里做事件委托，避免点了没反应。 */
+document.addEventListener('click', function (e) {
+  var b = e.target.closest ? e.target.closest('.def-timeline-btn') : null;
+  if (!b) { return; }
+  var box = document.getElementById('def-tl-' + b.getAttribute('data-bid'));
+  if (!box) { return; }
+  if (!box.hidden) { box.hidden = true; return; }
+  box.hidden = false;
+  if (box.getAttribute('data-loaded')) { return; }
+  fetch(b.getAttribute('data-url'), {credentials: 'same-origin'})
+    .then(function (r) { return r.json(); })
+    .then(function (j) {
+      var rows = (j.items || []).map(function (x) {
+        var move = x.from && x.to ? ('（' + x.from + ' → ' + x.to + '）') : '';
+        return '<li><b>' + (x.at || '') + '</b> ' + (x.who || '') + ' · ' + (x.action || '') + move +
+               (x.note ? '：' + x.note : '') + '</li>';
+      });
+      box.innerHTML = rows.length ? '<ul class="def-tl-list">' + rows.join('') + '</ul>'
+                                  : '<div class="qt-small qt-muted">还没有流转记录</div>';
+      box.setAttribute('data-loaded', '1');
+    })
+    .catch(function () { box.innerHTML = '<div class="qt-small qt-muted">流转记录加载失败，刷新重试</div>'; });
 });
 document.querySelectorAll('.bug-row[data-href]').forEach(function (tr) {
   var href = tr.getAttribute('data-href');
