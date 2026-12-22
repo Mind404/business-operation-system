@@ -2,9 +2,9 @@
 {% block title %}版本与资料包 · 资料中心{% endblock %}
 {% block page_title %}📦 版本与资料包{% endblock %}
 {% block styles %}
-<link rel="stylesheet" href="{{ url_for('file_center.static', filename='fc.css') }}">
-<link rel="stylesheet" href="{{ url_for('file_center.static', filename='fc_trace.css') }}">
-<link rel="stylesheet" href="{{ url_for('file_center.static', filename='fc_versions.css') }}">
+<link rel="stylesheet" href="{{ url_for('file_center.static', filename='fc.css') }}?v={{ app_version }}">
+<link rel="stylesheet" href="{{ url_for('file_center.static', filename='fc_trace.css') }}?v={{ app_version }}">
+<link rel="stylesheet" href="{{ url_for('file_center.static', filename='fc_versions.css') }}?v={{ app_version }}">
 {% endblock %}
 {% block content %}
 <div class="fc-page fv-page">
@@ -14,27 +14,48 @@
       <p>按版本看资料齐不齐、评审走到哪一步。点“查看履历”在右侧展开，不跳页。</p>
     </div>
     <div class="fc-actions">
-      <a class="fc-btn" href="{{ url_for('file_center.versions_export', product=product) }}">导出清单</a>
+      <a class="fc-btn" href="{{ url_for('file_center.versions_export', product=product, q=q, state=state) }}">导出清单</a>
       <a class="fc-btn" href="{{ url_for('file_center.bundles') }}">全部资料包</a>
       <form method="post" action="{{ url_for('file_center.sync') }}"><button class="fc-btn primary" type="submit">同步并补齐</button></form>
     </div>
   </div>
   {% set active = 'versions' %}{% include 'fc_nav.html' %}
 
-  <form method="get" class="fc-toolbar fv-toolbar">
-    <select class="fc-select" name="product" onchange="this.form.submit()">
-      <option value="">全部产品</option>
-      {% for code,name in products %}<option value="{{ code }}" {{ 'selected' if product == code }}>{{ name }}（{{ code }}）</option>{% endfor %}
-    </select>
-    <span class="fc-muted">共 {{ rows|length }} 个版本</span>
-    <span class="fv-legend" aria-label="状态图例">
+  <form method="get" class="fc-filters">
+    <div class="fc-field"><label>版本</label>
+      <input class="fc-input" name="q" value="{{ q }}" placeholder="搜版本号 / 产品，如 9.9.1"></div>
+    <div class="fc-field"><label>产品</label>
+      <select class="fc-select" name="product" onchange="this.form.submit()">
+        <option value="">全部产品</option>
+        {% for code,name in products %}<option value="{{ code }}" {{ 'selected' if product == code }}>{{ name }}（{{ code }}）</option>{% endfor %}
+      </select></div>
+    <button class="fc-btn sm primary" type="submit">搜索</button>
+    <div class="fc-tail">
+      <span>共 {{ counts.all }} 个版本</span>
+      {% if q or product or state %}
+      <a class="fc-clear" href="{{ url_for('file_center.versions') }}">清空筛选</a>{% endif %}
+    </div>
+  </form>
+
+  <div class="fc-seg">
+    <span class="lbl">资料状态</span>
+    {% set qs = {'q': q, 'product': product} %}
+    <a class="{{ 'on' if not state }}" href="{{ url_for('file_center.versions', q=q, product=product) }}">全部 <span class="n">{{ counts.all }}</span></a>
+    <a class="tone-amber {{ 'on' if state == 'pending' }}" href="{{ url_for('file_center.versions', q=q, product=product, state='pending') }}">待补齐 <span class="n">{{ counts.pending }}</span></a>
+    <a class="{{ 'on' if state == 'nobundle' }}" href="{{ url_for('file_center.versions', q=q, product=product, state='nobundle') }}">无资料包 <span class="n">{{ counts.nobundle }}</span></a>
+    <a class="{{ 'on' if state == 'finaltodo' }}" href="{{ url_for('file_center.versions', q=q, product=product, state='finaltodo') }}">终稿待生成 <span class="n">{{ counts.finaltodo }}</span></a>
+    <a class="{{ 'on' if state == 'tracegap' }}" href="{{ url_for('file_center.versions', q=q, product=product, state='tracegap') }}">履历不全 <span class="n">{{ counts.tracegap }}</span></a>
+    <span class="fv-legend" aria-label="状态图例" style="margin-left:auto">
       <span title="灰色：未开始 / 未生成"><i class="fv-dot muted"></i>未开始</span>
       <span title="蓝色：开发中 / 测试中 / 待评审"><i class="fv-dot blue"></i>进行中</span>
       <span title="绿色：已发布 / 已归档 / 已冻结"><i class="fv-dot green"></i>已完成</span>
       <span title="黄色：已有资料包，但还缺文件"><i class="fv-dot amber"></i>待补齐</span>
     </span>
-  </form>
+  </div>
 
+  {% if not rows %}
+  <div class="fc-empty">没有符合条件的版本。换个关键词，或点上方「清空筛选」。</div>
+  {% endif %}
   <div class="fv-list">
   {% for v in rows %}
     <article class="fv-card">

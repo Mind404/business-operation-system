@@ -65,3 +65,46 @@
 .fc-source-tabs .split{font-size:12px;color:#52637a;font-weight:500;white-space:nowrap}
 .fc-source-tabs a.zero{opacity:.45;filter:grayscale(1)}
 .fc-source-tabs a.zero:hover{opacity:.75}
+
+/* v17.9.39.2：子页返回条（资料包详情、文件详情等统一口径） */
+.fc-crumb{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--fc-muted);margin:0 0 10px}
+.fc-crumb a{color:var(--fc-muted);text-decoration:none}
+.fc-crumb a:hover{color:var(--fc-blue)}
+.fc-crumb .fc-crumb-sep{color:#c9d4e8}
+.fc-crumb .fc-back{display:inline-flex;align-items:center;gap:4px;height:30px;padding:0 12px;border:1px solid var(--fc-line);
+  border-radius:8px;background:#fff;color:var(--fc-ink);font-size:13px}
+.fc-crumb .fc-back:hover{border-color:#b9c8ea;background:#f9fbff;color:var(--fc-blue)}
+
+/* v17.9.39.2：资料中心统一筛选条（全部资料 / 版本与资料包 / 发布资料包共用一套） */
+.fc-filters{display:flex;gap:10px;flex-wrap:wrap;align-items:center;background:#fff;border:1px solid var(--fc-line);
+  border-radius:10px;padding:10px 12px;margin:12px 0}
+.fc-filters .fc-field{display:inline-flex;align-items:center;gap:6px}
+.fc-filters .fc-field>label{font-size:12.5px;color:var(--fc-muted);white-space:nowrap}
+.fc-filters .fc-input,.fc-filters .fc-select{height:30px;padding:0 10px;font-size:13px;border-radius:7px}
+.fc-filters .fc-input{min-width:210px}
+.fc-filters .fc-input:focus,.fc-filters .fc-select:focus{outline:none;border-color:#9fb6ea;box-shadow:0 0 0 3px rgba(36,87,214,.08)}
+.fc-filters .fc-tail{margin-left:auto;display:inline-flex;align-items:center;gap:10px;font-size:12.5px;color:var(--fc-muted)}
+.fc-filters .fc-clear{color:var(--fc-blue);text-decoration:none;font-size:12.5px}
+.fc-filters .fc-clear:hover{text-decoration:underline}
+/* 可点筛选条：带数量的胶囊，选中蓝底 */
+.fc-seg{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:10px 0 2px}
+.fc-seg .lbl{font-size:12.5px;color:var(--fc-muted);margin-right:2px}
+.fc-seg a{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border:1px solid var(--fc-line);
+  border-radius:999px;background:#fff;color:var(--fc-ink);text-decoration:none;font-size:12.5px;white-space:nowrap}
+.fc-seg a:hover{border-color:#b9c8ea;background:#f9fbff}
+.fc-seg a.on{background:var(--fc-blue);border-color:var(--fc-blue);color:#fff;font-weight:600}
+.fc-seg a.on .n{color:#dbe6ff}
+.fc-seg a .n{color:var(--fc-muted);font-variant-numeric:tabular-nums}
+.fc-seg a.tone-amber{color:var(--fc-amber);border-color:#f2dfb9;background:#fffaf0}
+.fc-seg a.tone-red{color:var(--fc-red);border-color:#f2cfca;background:#fff6f5}
+/* 已选条件胶囊（带 ×） */
+.fc-picked{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0 0;font-size:12.5px;color:var(--fc-muted)}
+.fc-picked a{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border:1px solid #d5e0ff;
+  border-radius:999px;background:var(--fc-blue2);color:var(--fc-blue);text-decoration:none}
+.fc-picked a:hover{background:#e3ebff}
+.fc-picked .x{font-size:13px;line-height:1}
+
+/* 已筛行右侧的计数与清空：不再挤在筛选条里，筛选条 1280 宽能一行放完 */
+.fc-picked .fc-total{margin-left:auto;color:var(--fc-muted);font-variant-numeric:tabular-nums}
+.fc-picked .fc-clear{color:var(--fc-blue);text-decoration:none}
+.fc-picked .fc-clear:hover{text-decoration:underline}

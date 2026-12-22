@@ -2,7 +2,7 @@
 {% block title %}发布资料包 · 资料中心{% endblock %}
 {% block page_title %}🧾 发布资料包{% endblock %}
 {% block content %}
-<link rel="stylesheet" href="{{ url_for('file_center.static', filename='fc.css') }}">
+<link rel="stylesheet" href="{{ url_for('file_center.static', filename='fc.css') }}?v={{ app_version }}">
 <div class="fc-page">
   <div class="fc-head">
     <div>
@@ -15,6 +15,42 @@
     </div>
   </div>
   {% set active = 'bundles' %}{% include 'fc_nav.html' %}
+
+  <form method="get" class="fc-filters">
+    <div class="fc-field"><label>关键词</label>
+      <input class="fc-input" name="q" value="{{ q }}" placeholder="资料包号 / 产品 / 版本"></div>
+    <div class="fc-field"><label>产品</label>
+      <select class="fc-select" name="product" onchange="this.form.submit()">
+        <option value="">全部产品</option>
+        {% for p in products %}<option value="{{ p }}" {{ 'selected' if product == p }}>{{ p }}</option>{% endfor %}
+      </select></div>
+    <div class="fc-field"><label>阶段</label>
+      <select class="fc-select" name="phase" onchange="this.form.submit()">
+        <option value="">全部阶段</option>
+        <option value="review" {{ 'selected' if phase == 'review' }}>评审稿</option>
+        <option value="final" {{ 'selected' if phase == 'final' }}>发布终稿</option>
+      </select></div>
+    <div class="fc-field"><label>排序</label>
+      <select class="fc-select" name="order" onchange="this.form.submit()">
+        <option value="new" {{ 'selected' if order != 'old' }}>生成时间 新→旧</option>
+        <option value="old" {{ 'selected' if order == 'old' }}>生成时间 旧→新</option>
+      </select></div>
+    <button class="fc-btn sm primary" type="submit">搜索</button>
+    <div class="fc-tail">
+      <span>共 {{ counts.all }} 个资料包</span>
+      {% if q or product or phase or status %}
+      <a class="fc-clear" href="{{ url_for('file_center.bundles') }}">清空筛选</a>{% endif %}
+    </div>
+  </form>
+
+  <div class="fc-seg">
+    <span class="lbl">状态</span>
+    <a class="{{ 'on' if not status }}" href="{{ url_for('file_center.bundles', q=q, product=product, phase=phase, order=order) }}">全部 <span class="n">{{ counts.all }}</span></a>
+    <a class="tone-red {{ 'on' if status == 'failed' }}" href="{{ url_for('file_center.bundles', q=q, product=product, phase=phase, order=order, status='failed') }}">生成失败 <span class="n">{{ counts.failed }}</span></a>
+    <a class="tone-amber {{ 'on' if status == 'incomplete' }}" href="{{ url_for('file_center.bundles', q=q, product=product, phase=phase, order=order, status='incomplete') }}">资料不完整 <span class="n">{{ counts.incomplete }}</span></a>
+    <a class="{{ 'on' if status == 'waiting' }}" href="{{ url_for('file_center.bundles', q=q, product=product, phase=phase, order=order, status='waiting') }}">待评审 <span class="n">{{ counts.waiting }}</span></a>
+    <a class="{{ 'on' if status == 'frozen' }}" href="{{ url_for('file_center.bundles', q=q, product=product, phase=phase, order=order, status='frozen') }}">已冻结 <span class="n">{{ counts.frozen }}</span></a>
+  </div>
 
   <table class="fc-table">
     <thead><tr><th>资料包</th><th>产品 / 版本</th><th>阶段</th><th>状态</th><th>评审状态</th><th>生成时间</th><th>操作</th></tr></thead>
@@ -34,7 +70,7 @@
         <td>{{ b.review_status or '' }}</td>
         <td class="fc-muted">{{ b.generated_at or b.created_at }}</td>
         <td>
-          <a class="fc-btn sm" href="{{ url_for('file_center.bundle_detail', bid=b.id) }}">详情</a>
+          <a class="fc-btn sm" href="{{ url_for('file_center.bundle_detail', bid=b.id, back=request.path if not request.query_string else request.full_path) }}">详情</a>
           {% if b.zip_path %}<a class="fc-btn sm primary" href="{{ url_for('file_center.bundle_download', bid=b.id) }}">下载 ZIP</a>{% endif %}
         </td>
       </tr>

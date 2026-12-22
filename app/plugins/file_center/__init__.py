@@ -235,6 +235,26 @@ def files():
                             tuple(base_args))
         cats = _rows(con, 'SELECT DISTINCT category v FROM fc_files ORDER BY v')
         products = _rows(con, 'SELECT DISTINCT product_code v FROM fc_files WHERE product_code<>\'\' ORDER BY v')
+
+        # v17.9.39.2：产品/版本改成下拉联动，版本选项跟着产品走，避免手打错字搜不到
+        if product:
+            # 版本下拉 = 该产品下“库里已有资料的版本” ∪ “版本规划里登记过的版本”，
+            # 这样 4.1.0 还没传资料也能选出来，看到的是空态而不是以为下拉坏了。
+            _vs = {x['v'] for x in _rows(con, "SELECT DISTINCT version_no v FROM fc_files WHERE version_no<>'' AND product_code=?", (product,))}
+            try:
+                _vs |= {v.get('version_no') for v in bundle_mod.version_list()
+                        if v.get('product_code') == product and v.get('version_no')}
+            except Exception:
+                pass
+            product_versions = [{'v': v} for v in sorted(_vs)]
+        else:
+            product_versions = _rows(con, "SELECT DISTINCT version_no v FROM fc_files WHERE version_no<>'' ORDER BY v")
+        # 状态下拉直接带数量，切“缺失”之前就知道有多少条
+        status_counts = {'active': 0, 'missing': 0, 'all': 0}
+        for _r in _rows(con, "SELECT COALESCE(status,'missing') st, COUNT(*) n FROM fc_files WHERE " +
+                        ' AND '.join(base_where) + " GROUP BY COALESCE(status,'missing')", tuple(base_args)):
+            status_counts['all'] += _r['n']
+            status_counts['active' if _r['st'] == 'active' else 'missing'] += _r['n']
     finally:
         con.close()
     # 每个来源同时给 total / active / missing；0 条来源也保留页签并灰显，避免分类“消失”。
@@ -263,7 +283,8 @@ def files():
                            q=q, plugin=plugin, category=category, status=status, product=product, version=version,
                            source_tabs=source_tabs, business_total=business_total, business_active=business_active,
                            business_missing=business_missing,
-                           fallback_count=fallback_count, fallback=fallback, cats=cats, products=products)
+                           fallback_count=fallback_count, fallback=fallback, cats=cats, products=products,
+                           product_versions=product_versions, status_counts=status_counts)
 
 
 @blueprint.route('/files/<int:fid>')
@@ -282,7 +303,11 @@ def file_detail(fid):
     f['context'] = _public_context(f.get('source_plugin'), json_load(f.get('context_json'), {}))
     for l in links:
         l['detail'] = _public_context(l.get('plugin'), json_load(l.get('detail_json'), {}))
-    return render_template('fc_detail.html', f=f, links=links, events=evs)
+    # v17.9.39.2：文件详情同样带返回条，只接受本站相对路径
+    back = (request.args.get('back') or '').strip().rstrip('?')
+    if not back.startswith('/') or back.startswith('//'):
+        back = url_for('file_center.files')
+    return render_template('fc_detail.html', f=f, links=links, events=evs, back_url=back)
 
 
 def _download_log(f, action='下载'):
@@ -419,10 +444,12 @@ def _decorate_versions(rows):
 
         if final:
             v['primary_label'], v['primary_kind'] = '打开终稿', 'final'
-            v['primary_href'] = url_for('file_center.bundle_detail', bid=final.get('id'))
+            v['primary_href'] = url_for('file_center.bundle_detail', bid=final.get('id'),
+                                        back=url_for('file_center.versions', product=product))
         elif review:
             v['primary_label'], v['primary_kind'] = '打开评审稿', 'review'
-            v['primary_href'] = url_for('file_center.bundle_detail', bid=review.get('id'))
+            v['primary_href'] = url_for('file_center.bundle_detail', bid=review.get('id'),
+                                        back=url_for('file_center.versions', product=product))
         elif v.get('status') in ('测试中', '待发布评审'):
             v['primary_label'], v['primary_kind'] = '生成评审稿', 'generate_review'
             v['primary_href'] = ''
@@ -439,13 +466,39 @@ def _decorate_versions(rows):
 def versions():
     _ready()
     product = (request.args.get('product') or '').strip()
+    q = (request.args.get('q') or '').strip()
+    state = (request.args.get('state') or '').strip()
     rows = bundle_mod.version_list()
     products = sorted({(x.get('product_code'), x.get('product_name')) for x in rows},
                       key=lambda x: x[1] or '')
     if product:
         rows = [x for x in rows if x.get('product_code') == product]
+    if q:
+        ql = q.lower()
+        rows = [x for x in rows if ql in (x.get('version_no') or '').lower()
+                or ql in (x.get('version_name') or '').lower()
+                or ql in (x.get('product_name') or '').lower()
+                or ql in (x.get('product_code') or '').lower()]
     rows = _decorate_versions(rows)
-    return render_template('fc_versions.html', rows=rows, products=products, product=product)
+
+    # v17.9.39.2：“资料齐不齐”做成可点筛选条：先按当前产品+关键词算数量，再按选择过滤
+    def _flags(v):
+        return {
+            'pending': (v.get('review_missing') or 0) > 0 or (v.get('final_missing') or 0) > 0,
+            'nobundle': not (v.get('review_bundle') or v.get('final_bundle')),
+            'finaltodo': v.get('final_label') == '待生成',
+            'tracegap': (v.get('trace_total') or 0) > 0 and (v.get('trace_done') or 0) < (v.get('trace_total') or 0),
+        }
+
+    counts = {'all': len(rows), 'pending': 0, 'nobundle': 0, 'finaltodo': 0, 'tracegap': 0}
+    for _v in rows:
+        for _k, _ok in _flags(_v).items():
+            if _ok:
+                counts[_k] += 1
+    if state in ('pending', 'nobundle', 'finaltodo', 'tracegap'):
+        rows = [v for v in rows if _flags(v)[state]]
+    return render_template('fc_versions.html', rows=rows, products=products, product=product,
+                           q=q, state=state, counts=counts)
 
 
 @blueprint.route('/versions/export.csv')
@@ -453,10 +506,28 @@ def versions_export():
     """版本清单导出：只导清单，不冒充履历；进度写成“节点 6/8”。"""
     _ready()
     product = (request.args.get('product') or '').strip()
+    q = (request.args.get('q') or '').strip()
+    state = (request.args.get('state') or '').strip()
     rows = bundle_mod.version_list()
     if product:
         rows = [x for x in rows if x.get('product_code') == product]
+    if q:
+        ql = q.lower()
+        rows = [x for x in rows if ql in (x.get('version_no') or '').lower()
+                or ql in (x.get('version_name') or '').lower()
+                or ql in (x.get('product_name') or '').lower()]
     rows = _decorate_versions(rows)
+    # 导出跟页面同口径：页面上筛了什么，导出的就是什么
+    if state in ('pending', 'nobundle', 'finaltodo', 'tracegap'):
+        def _keep(v):
+            if state == 'pending':
+                return (v.get('review_missing') or 0) > 0 or (v.get('final_missing') or 0) > 0
+            if state == 'nobundle':
+                return not (v.get('review_bundle') or v.get('final_bundle'))
+            if state == 'finaltodo':
+                return v.get('final_label') == '待生成'
+            return (v.get('trace_total') or 0) > 0 and (v.get('trace_done') or 0) < (v.get('trace_total') or 0)
+        rows = [x for x in rows if _keep(x)]
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(['产品', '产品编码', '版本', '版本状态', '负责人', '目标日期',
@@ -605,12 +676,58 @@ def trace_demand_freeze(no):
 @blueprint.route('/bundles')
 def bundles():
     _ready()
+    q = (request.args.get('q') or '').strip()
+    product = (request.args.get('product') or '').strip()
+    phase = (request.args.get('phase') or '').strip()
+    status = (request.args.get('status') or '').strip()
+    order = (request.args.get('order') or 'new').strip()
     con = _db()
     try:
         rows = _rows(con, 'SELECT * FROM fc_bundles ORDER BY id DESC')
     finally:
         con.close()
-    return render_template('fc_bundles.html', rows=rows)
+
+    # v17.9.39.2：发布资料包以前一条筛选都没有，55 条平铺很难找“生成失败”。
+    # 统计条先按关键词/产品/阶段算上下文数量，再按状态选择过滤，避免点了筛选数量就变 0。
+    products = sorted({r.get('product_code') for r in rows if r.get('product_code')})
+    if q:
+        ql = q.lower()
+        rows = [r for r in rows if ql in (r.get('bundle_no') or '').lower()
+                or ql in (r.get('product_code') or '').lower()
+                or ql in (r.get('version_no') or '').lower()]
+    if product:
+        rows = [r for r in rows if r.get('product_code') == product]
+    if phase in ('review', 'final'):
+        rows = [r for r in rows if (r.get('phase') or 'review') == phase]
+
+    def _incomplete(r):
+        return (r.get('missing_json') or '[]') not in ('[]', '')
+
+    counts = {'all': len(rows), 'failed': 0, 'incomplete': 0, 'waiting': 0, 'frozen': 0}
+    for r in rows:
+        if r.get('status') == 'failed':
+            counts['failed'] += 1
+        if _incomplete(r):
+            counts['incomplete'] += 1
+        if r.get('status') == 'frozen':
+            counts['frozen'] += 1
+        elif (r.get('review_status') or '') in ('待评审', '待提交', ''):
+            counts['waiting'] += 1
+
+    if status in ('failed', 'incomplete', 'frozen', 'waiting'):
+        if status == 'incomplete':
+            rows = [r for r in rows if _incomplete(r)]
+        elif status == 'frozen':
+            rows = [r for r in rows if r.get('status') == 'frozen']
+        elif status == 'failed':
+            rows = [r for r in rows if r.get('status') == 'failed']
+        else:
+            rows = [r for r in rows if r.get('status') != 'frozen' and (r.get('review_status') or '') in ('待评审', '待提交', '')]
+    if order == 'old':
+        rows = list(reversed(rows))
+
+    return render_template('fc_bundles.html', rows=rows, products=products, q=q, product=product,
+                           phase=phase, status=status, order=order, counts=counts)
 
 
 @blueprint.route('/bundles/<int:bid>')
@@ -620,7 +737,13 @@ def bundle_detail(bid):
         abort(404)
     items = bundle_mod.bundle_files(bid)
     missing = json_load(b.get('missing_json'), [])
-    return render_template('fc_bundle.html', b=b, items=items, missing=missing)
+    # v17.9.39.2：详情页加返回条。只接受本站相对路径，避免被拿来当跳转板。
+    back = (request.args.get('back') or '').strip().rstrip('?')
+    if not back.startswith('/') or back.startswith('//'):
+        back = url_for('file_center.bundles')
+    back_label = '版本与资料包' if back.startswith('/file_center/versions') or back.startswith('/fc/versions') else '发布资料包'
+    return render_template('fc_bundle.html', b=b, items=items, missing=missing,
+                           back_url=back, back_label=back_label)
 
 
 @blueprint.route('/bundles/<int:bid>/download')
@@ -681,7 +804,8 @@ def generate():
         scan_all()
         row = bundle_mod.ensure_bundle(product, version, phase, _op(), force=force)
         flash('已生成资料包：%s' % row.get('bundle_no'), 'ok')
-        return redirect(url_for('file_center.bundle_detail', bid=row['id']))
+        return redirect(url_for('file_center.bundle_detail', bid=row['id'],
+                                back=url_for('file_center.versions', product=product)))
     except Exception as e:
         flash('生成失败：%s' % e, 'error')
         return redirect(url_for('file_center.versions', product=product))

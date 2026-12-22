@@ -2,8 +2,15 @@
 {% block title %}{{ b.bundle_no }} · 资料包{% endblock %}
 {% block page_title %}🧾 发布资料包详情{% endblock %}
 {% block content %}
-<link rel="stylesheet" href="{{ url_for('file_center.static', filename='fc.css') }}">
+<link rel="stylesheet" href="{{ url_for('file_center.static', filename='fc.css') }}?v={{ app_version }}">
 <div class="fc-page">
+  <div class="fc-crumb">
+    <a class="fc-back" href="{{ back_url }}">← 返回{{ back_label }}</a>
+    <span class="fc-crumb-sep">/</span>
+    <a href="{{ url_for('file_center.index') }}">资料中心</a>
+    <span class="fc-crumb-sep">/</span>
+    <span>{{ b.bundle_no }}</span>
+  </div>
   <div class="fc-head">
     <div>
       <h1 style="font-size:22px">{{ b.bundle_no }}</h1>

@@ -2,7 +2,7 @@
 {% block title %}资料中心 · 总览{% endblock %}
 {% block page_title %}🗂️ 资料中心{% endblock %}
 {% block content %}
-<link rel="stylesheet" href="{{ url_for('file_center.static', filename='fc.css') }}">
+<link rel="stylesheet" href="{{ url_for('file_center.static', filename='fc.css') }}?v={{ app_version }}">
 <div class="fc-page">
   <div class="fc-head">
     <div>
@@ -94,7 +94,7 @@
         <tbody>
         {% for b in bundles %}
           <tr>
-            <td><a href="{{ url_for('file_center.bundle_detail', bid=b.id) }}">{{ b.bundle_no }}</a><br>
+            <td><a href="{{ url_for('file_center.bundle_detail', bid=b.id, back=request.path if not request.query_string else request.full_path) }}">{{ b.bundle_no }}</a><br>
               <span class="fc-muted">{{ b.product_code }} {{ b.version_no }}</span></td>
             <td>{{ '评审稿' if b.phase == 'review' else '发布终稿' }}</td>
             <td>{{ b.status }}</td>
