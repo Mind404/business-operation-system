@@ -1,0 +1,480 @@
+{% extends "base.html" %}
+{% block title %}{{ d.display_no }} · 缺陷详情{% endblock %}
+{% block page_title %}缺陷详情{% endblock %}
+{% block content %}
+{% include 'qt_nav.html' %}
+<style>
+  /* v17.9.41.0 缺陷详情：① 背景（只读）② 处理区（干活的地方）两块分区 */
+  .dp-wrap{max-width:1240px;margin:0 auto;padding:2px 0 40px;font-size:15px;color:#0f1b2d}
+  .dp-back{display:inline-flex;align-items:center;gap:6px;color:#52637a;text-decoration:none;font-size:14px;margin-bottom:12px}
+  .dp-back:hover{color:#1d4ed8}
+  .dp-head{display:flex;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:14px}
+  .dp-head-main{min-width:0;flex:1}
+  .dp-kicker{font-size:13.5px;color:#64748b;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .dp-kicker .no{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-weight:700;color:#0f1b2d;font-size:14px}
+  .dp-title{font-size:21px;font-weight:700;line-height:1.35;margin:6px 0 8px;letter-spacing:.2px}
+  .dp-chips{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:13.5px;color:#52637a}
+  .dp-chip{display:inline-flex;align-items:center;gap:5px;background:#f1f5f9;border-radius:999px;padding:3px 10px;font-size:13px;color:#475569}
+  .dp-chip b{color:#0f1b2d;font-weight:700}
+  .dp-head-acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .dp-next{display:inline-block;margin-top:9px;font-size:13.5px;color:#1d4ed8;background:#f2f7ff;border:1px solid #dbe6fb;border-radius:8px;padding:4px 10px}
+  .st{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:13px;font-weight:700}
+  .st::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+  .st.s-todo{background:#fef2f2;color:#b42318}
+  .st.s-fixing{background:#fff7ed;color:#c2410c}
+  .st.s-verify{background:#eff6ff;color:#1d4ed8}
+  .st.s-closed{background:#ecfdf5;color:#047857}
+  .st.s-hold{background:#f1f5f9;color:#52637a}
+  .dp-grid{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;align-items:start}
+  @media(max-width:1080px){.dp-grid{grid-template-columns:1fr}}
+  .panel{border-radius:14px;border:1px solid #e3e9f2;background:#fff;overflow:hidden}
+  .panel.bg{background:#f8fafc;border-color:#e6ebf3}
+  .panel.flow{border-color:#c7d9ff;box-shadow:0 1px 3px rgba(29,78,216,.06)}
+  .p-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid #edf1f7}
+  .panel.bg .p-head{background:#f1f5f9;border-color:#e4e9f2}
+  .panel.flow .p-head{background:#f5f9ff;border-color:#dfe9fb}
+  .p-num{width:22px;height:22px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;background:#e2e8f0;color:#475569}
+  .panel.flow .p-num{background:#1d4ed8;color:#fff}
+  .p-title{font-size:15.5px;font-weight:700}
+  .p-note{font-size:12.5px;color:#64748b}
+  .p-body{padding:14px 16px 16px}
+  .bg-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px 26px}
+  .bg-grid .full{grid-column:1/-1}
+  .fld dt{font-size:13px;font-weight:700;color:#64748b;margin-bottom:4px}
+  .fld dd{margin:0;font-size:14.5px;line-height:1.7;color:#0f1b2d;white-space:pre-wrap;word-break:break-word}
+  .fld dd.muted{color:#94a3b8}
+  .tl{list-style:none;margin:0;padding:0}
+  .tl li{position:relative;padding:0 0 14px 22px;border-left:2px solid #e5ebf5;margin-left:6px}
+  .tl li:last-child{padding-bottom:2px;border-left-color:transparent}
+  .tl li:before{content:"";position:absolute;left:-7px;top:4px;width:12px;height:12px;border-radius:50%;background:#fff;border:2px solid #cbd5e1}
+  .tl li.handoff:before{border-color:#1d4ed8;background:#1d4ed8}
+  .tl-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px}
+  .tl-who{font-weight:700}
+  .tl-act{color:#52637a}
+  .tl-move{font-size:12.5px;color:#64748b;background:#f1f5f9;border-radius:6px;padding:1px 6px}
+  .tl-time{margin-left:auto;font-size:12.5px;color:#94a3b8;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  .tl-note{margin:6px 0 0;font-size:14.5px;line-height:1.75;color:#1e293b;white-space:pre-wrap;word-break:break-word}
+  .tl-card{margin-top:7px;border:1px solid #dbe6fb;background:#f7faff;border-radius:10px;padding:9px 12px}
+  .tl-card .to{font-size:13px;color:#1d4ed8;font-weight:700;margin-bottom:4px}
+  .tl-files{display:flex;gap:8px;flex-wrap:wrap;margin-top:7px}
+  .tl-files a{font-size:13px;color:#1d4ed8;text-decoration:none;background:#fff;border:1px solid #d6e2f7;border-radius:7px;padding:3px 8px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .tl-empty{color:#94a3b8;font-size:14px}
+  .tl-head{display:flex;align-items:center;gap:10px;margin:2px 0 12px;font-size:13.5px;color:#64748b}
+  .tl-toggle{margin-left:auto;border:0;background:none;color:#1d4ed8;font-size:13.5px;cursor:pointer;padding:0}
+  .stsel{height:30px;border:1px solid #d6deea;border-radius:8px;font-size:13.5px;padding:1px 8px;background:#fff;color:#0f1b2d}
+  .needs{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px;padding:10px 12px;background:#fbfcff;border:1px dashed #cddcf7;border-radius:10px}
+  .needs[hidden]{display:none}
+  .needs input,.needs select{height:30px;border:1px solid #d6deea;border-radius:8px;font-size:13.5px;padding:1px 8px;background:#fff}
+  .composer{margin-top:14px;border-top:1px dashed #dfe6f1;padding-top:12px}
+  .composer textarea{width:100%;min-height:76px;border:1px solid #d6deea;border-radius:10px;padding:10px 12px;font-size:14.5px;line-height:1.6;resize:vertical;font-family:inherit;color:#0f1b2d;background:#fff}
+  .composer textarea:focus{outline:2px solid #c7d9ff;border-color:#9dbcff}
+  .comp-bar{display:flex;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap}
+  .comp-hint{font-size:12.5px;color:#94a3b8}
+  .comp-files{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+  .comp-files span{font-size:12.5px;color:#475569;background:#f1f5f9;border-radius:7px;padding:3px 8px;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .comp-files span b{color:#b42318;cursor:pointer;margin-left:4px}
+  .side .panel{margin-bottom:14px}
+  .side .row{display:flex;justify-content:space-between;gap:10px;font-size:13.5px;padding:5px 0;border-bottom:1px dashed #eef2f7}
+  .side .row:last-child{border-bottom:0}
+  .side .row span{color:#64748b}
+  .side .row b{font-weight:600;text-align:right;word-break:break-all}
+  .side .hint{font-size:12.5px;color:#94a3b8;line-height:1.7;margin-top:8px}
+  .demand-link{display:block;border:1px solid #dbe6fb;background:#f7faff;border-radius:10px;padding:9px 11px;margin-bottom:8px;text-decoration:none;color:#0f1b2d}
+  .demand-link .no{color:#1d4ed8;font-weight:700;font-size:13.5px}
+  .demand-link .ti{font-size:13px;color:#475569;margin-top:2px;line-height:1.5}
+  /* 转派弹层 */
+  .mask{position:fixed;inset:0;background:rgba(15,23,42,.38);display:flex;align-items:flex-start;justify-content:center;padding:9vh 16px;z-index:60}
+  .mask[hidden]{display:none}
+  .modal{background:#fff;border-radius:14px;width:100%;max-width:480px;box-shadow:0 18px 50px rgba(15,23,42,.22)}
+  .modal h3{margin:0;padding:14px 18px 0;font-size:16.5px}
+  .msub{margin:4px 18px 0;font-size:13px;color:#64748b;line-height:1.6}
+  .mbody{padding:12px 18px 4px}
+  .mbody select{width:100%;height:34px;border:1px solid #d6deea;border-radius:9px;font-size:14px;padding:2px 8px}
+  .preview{margin-top:10px;border:1px solid #e4ebf5;background:#f8fafc;border-radius:10px;padding:9px 11px;font-size:13.5px;line-height:1.7;color:#334155;white-space:pre-wrap;max-height:170px;overflow:auto}
+  .mfoot{display:flex;gap:8px;justify-content:flex-end;padding:12px 18px 16px}
+  .toast{position:fixed;left:50%;bottom:36px;transform:translateX(-50%);background:#0f1b2d;color:#fff;font-size:14px;padding:9px 16px;border-radius:10px;z-index:80;opacity:0;pointer-events:none;transition:opacity .2s}
+  .toast.on{opacity:1}
+</style>
+
+<div class="dp-wrap">
+  {% set st = d.status or '' %}
+  {% set st_cls = 's-todo' if st in ('待定位','待修复') else ('s-fixing' if st == '修复中' else ('s-verify' if st == '已解决' else ('s-closed' if st == '已关闭' else 's-hold'))) %}
+  <a class="dp-back" href="{{ url_for('dept_testing.defects') }}">← 返回缺陷列表</a>
+
+  <div class="dp-head">
+    <div class="dp-head-main">
+      <div class="dp-kicker">
+        <span class="no">{{ d.display_no }}</span>
+        <span>来自 {{ d.round_version or d.target_version or '—' }}{% if d.campaign_name %} · {{ d.campaign_name }}{% endif %} 版本测试</span>
+        <span>提出 {{ d.created_by or '—' }} · {{ (d.created_at or '')[:16] }}</span>
+      </div>
+      <h1 class="dp-title">{{ d.title or (d.description or '')[:60] }}</h1>
+      <div class="dp-chips">
+        <span class="st {{ st_cls }}">{{ d.st_label }}</span>
+        <span class="dp-chip">处理人 <b>{{ d.assignee_name or '未指派' }}</b></span>
+        {% if d.verifier_name %}<span class="dp-chip">验证人 <b>{{ d.verifier_name }}</b></span>{% endif %}
+        <span class="dp-chip">停留 <b>{{ d.stay_days or 0 }}</b> 天</span>
+        <span class="dp-chip">{{ d.severity or '一般' }}</span>
+        <span class="dp-chip">{{ d.priority or 'P2' }}</span>
+        <span class="dp-chip">{{ d.defect_type or '功能' }}</span>
+        {% if d.reopen_count %}<span class="dp-chip">重开 {{ d.reopen_count }} 次</span>{% endif %}
+      </div>
+      {% if d.next_hint %}<div class="dp-next">下一步：{{ d.next_hint }}</div>{% endif %}
+    </div>
+    <div class="dp-head-acts">
+      {% if acts.close and st != '已关闭' %}
+      <button type="button" class="qt-btn qt-btn-sm qt-btn-primary" data-close-open>关闭缺陷</button>
+      {% endif %}
+      <a class="qt-btn qt-btn-sm" style="border-color:#c7d9ff;color:#1d4ed8;background:#f7faff"
+         href="{{ url_for('demand_order.new', bug=d.display_no) }}"
+         title="打开需求工单登记页，缺陷的事实会自动带过去；提交后这条缺陷自动关闭（原因：转出）">转需求</a>
+      <details class="dp-more" style="position:relative">
+        <summary class="qt-btn qt-btn-sm" style="list-style:none">更多</summary>
+        <div style="position:absolute;right:0;top:36px;z-index:20;background:#fff;border:1px solid #e4ebf5;border-radius:12px;box-shadow:0 12px 30px rgba(15,23,42,.14);padding:10px;display:flex;flex-direction:column;gap:8px;min-width:250px">
+          {% if acts.hang and st not in ('挂起','已关闭') %}
+          <form method="post" action="{{ url_for('dept_testing.defect_action', bid=d.id) }}" class="qt-inline" style="gap:6px">
+            <input type="hidden" name="action" value="hang">
+            <input class="qt-input" name="note" placeholder="挂起原因 / 计划复看版本" required style="height:30px;font-size:13px">
+            <button class="qt-btn qt-btn-sm">挂起</button>
+          </form>
+          {% endif %}
+          {% if acts.reopen and st in ('已解决','已关闭') %}
+          <form method="post" action="{{ url_for('dept_testing.defect_action', bid=d.id) }}" class="qt-inline" style="gap:6px">
+            <input type="hidden" name="action" value="reopen">
+            <input class="qt-input" name="note" placeholder="重开原因（至少 4 个字）" required style="height:30px;font-size:13px">
+            <button class="qt-btn qt-btn-sm">重新打开</button>
+          </form>
+          {% endif %}
+          {% if acts.back and st == '修复中' %}
+          <form method="post" action="{{ url_for('dept_testing.defect_action', bid=d.id) }}" class="qt-inline" style="gap:6px">
+            <input type="hidden" name="action" value="back">
+            <input class="qt-input" name="note" placeholder="退回原因（至少 4 个字）" required style="height:30px;font-size:13px">
+            <button class="qt-btn qt-btn-sm">退回待修复</button>
+          </form>
+          {% endif %}
+          {% if d.campaign_id and qt_can_edit %}
+          <a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.task_defect_edit', cid=d.campaign_id, bid=d.id, return_to=request.path) }}">修改缺陷信息</a>
+          {% elif qt_can_edit and d.created_by == qt_me %}
+          <a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.defect_standalone_edit', bid=d.id, return_to=request.path) }}">修改缺陷信息</a>
+          {% endif %}
+        </div>
+      </details>
+    </div>
+  </div>
+
+  <div class="dp-grid">
+    <div>
+      <section class="panel bg" style="margin-bottom:16px">
+        <div class="p-head">
+          <span class="p-num">1</span>
+          <span class="p-title">缺陷背景</span>
+          <span class="p-note">登记时写下的事实，后面的人靠它理解问题</span>
+        </div>
+        <div class="p-body">
+          <dl class="bg-grid">
+            <div class="fld full"><dt>缺陷描述</dt><dd>{{ (d.description or '—')|paste_render(paste_tokens('defect', d.id, 'description')) }}</dd></div>
+            <div class="fld full"><dt>复现步骤</dt><dd class="{{ 'muted' if not d.reproduce_steps }}">{{ (d.reproduce_steps or '未填写')|paste_render(paste_tokens('defect', d.id, 'reproduce_steps')) }}</dd></div>
+            <div class="fld"><dt>期望结果</dt><dd class="{{ 'muted' if not d.expected_result }}">{{ d.expected_result or '未填写' }}</dd></div>
+            <div class="fld"><dt>实际结果</dt><dd class="{{ 'muted' if not d.actual_result }}">{{ d.actual_result or '未填写' }}</dd></div>
+            {% if d.environment %}<div class="fld"><dt>发现环境</dt><dd>{{ d.environment }}</dd></div>{% endif %}
+            {% if d.found_version %}<div class="fld"><dt>发现版本</dt><dd>{{ d.found_version }}</dd></div>{% endif %}
+          </dl>
+        </div>
+      </section>
+
+      <section class="panel flow" id="flow">
+        <div class="p-head">
+          <span class="p-num">2</span>
+          <span class="p-title">处理区</span>
+          <span class="p-note">结论、进展、交接都在这里，一条一条往下接</span>
+          <span style="margin-left:auto;display:flex;gap:8px;align-items:center">
+            {% if st != '已关闭' %}
+            <form method="post" action="{{ url_for('dept_testing.defect_status', bid=d.id) }}" id="statusForm">
+              <select name="status" class="stsel" id="statusSel" aria-label="改状态">
+                <option value="">{{ d.st_label }}（改状态…）</option>
+                {% for x in next_actions %}{% if x.status != st %}
+                <option value="{{ x.status }}" data-needs="{{ x.needs|join(',') }}">{{ x.label_ui }}</option>
+                {% endif %}{% endfor %}
+              </select>
+            </form>
+            {% endif %}
+          </span>
+        </div>
+        <div class="p-body">
+          <div class="tl-head">
+            <span>流转记录</span>
+            <span class="qt-small qt-muted">共 {{ timeline_total }} 条</span>
+            {% if timeline_total > 3 %}<button type="button" class="tl-toggle" id="tlToggle">展开全部</button>{% endif %}
+          </div>
+          <ul class="tl" id="tlList">
+            {% for x in timeline_recent %}
+            <li class="{{ 'handoff' if x.kind == 'handoff' else '' }}">
+              <div class="tl-top">
+                <span class="tl-who">{{ x.who }}</span>
+                <span class="tl-act">{{ x.action }}</span>
+                {% if x.kind == 'handoff' and x.to_user %}<span class="tl-move">交给 {{ x.to_user }}</span>{% endif %}
+                {% if x.from and x.to and x.from != x.to %}<span class="tl-move">{{ x.from }} → {{ x.to }}</span>{% endif %}
+                <span class="tl-time">{{ x.at }}</span>
+              </div>
+              {% if x.note %}<div class="tl-note">{{ x.note }}</div>{% endif %}
+              {% if x.files %}
+              <div class="tl-files">{% for f in x.files %}<a href="{{ url_for('dept_testing.defect_file', bid=d.id, name=f.stored) }}" target="_blank" rel="noopener" title="{{ f.name }}">{{ f.name }}</a>{% endfor %}</div>
+              {% endif %}
+            </li>
+            {% else %}
+            <li><div class="tl-empty">还没有人处理过，从下面写第一句开始。</div></li>
+            {% endfor %}
+          </ul>
+          {% if timeline_total > 3 %}<ul class="tl" id="tlAll" hidden>
+            {% for x in timeline %}
+            <li class="{{ 'handoff' if x.kind == 'handoff' else '' }}">
+              <div class="tl-top">
+                <span class="tl-who">{{ x.who }}</span>
+                <span class="tl-act">{{ x.action }}</span>
+                {% if x.kind == 'handoff' and x.to_user %}<span class="tl-move">交给 {{ x.to_user }}</span>{% endif %}
+                {% if x.from and x.to and x.from != x.to %}<span class="tl-move">{{ x.from }} → {{ x.to }}</span>{% endif %}
+                <span class="tl-time">{{ x.at }}</span>
+              </div>
+              {% if x.note %}<div class="tl-note">{{ x.note }}</div>{% endif %}
+              {% if x.files %}
+              <div class="tl-files">{% for f in x.files %}<a href="{{ url_for('dept_testing.defect_file', bid=d.id, name=f.stored) }}" target="_blank" rel="noopener" title="{{ f.name }}">{{ f.name }}</a>{% endfor %}</div>
+              {% endif %}
+            </li>
+            {% endfor %}
+          </ul>{% endif %}
+
+          <div class="needs" id="needBar" hidden>
+            <span data-need="resolution"><select name="resolution_code"><option value="">结论…</option>{% for x in defect_resolution %}<option>{{ x }}</option>{% endfor %}</select></span>
+            <span data-need="version"><input name="resolved_version" list="dp-ver" placeholder="解决版本" style="width:120px"></span>
+            <span data-need="note"><input name="note" placeholder="一句话说明" style="width:240px"></span>
+            <button class="qt-btn qt-btn-sm qt-btn-primary" id="needOk" type="button">确定</button>
+            <button class="qt-btn qt-btn-sm" id="needCancel" type="button">取消</button>
+          </div>
+          <datalist id="dp-ver">{% for v in (defect_versions or []) %}<option value="{{ v }}">{% endfor %}</datalist>
+
+          <form class="composer" id="compForm" method="post" enctype="multipart/form-data"
+                action="{{ url_for('dept_testing.defect_progress', bid=d.id) }}">
+            <textarea name="note" id="compNote" placeholder="写下这一步：查到哪、改了什么、下一步给谁…（可直接 Ctrl+V 贴图）"></textarea>
+            <input type="file" name="files" id="compFile" multiple hidden>
+            <div class="comp-bar">
+              <button type="button" class="qt-btn qt-btn-sm" id="attBtn">＋ 附件</button>
+              <span class="comp-hint">保存＝记一条进展；转派＝把这段话连同附件交给下一个人</span>
+              <span style="margin-left:auto;display:flex;gap:8px">
+                <button class="qt-btn" type="submit" formaction="{{ url_for('dept_testing.defect_progress', bid=d.id) }}">保存</button>
+                <button class="qt-btn qt-btn-primary" type="submit" formaction="{{ url_for('dept_testing.defect_transfer', bid=d.id) }}" id="transferBtn" type="button">转派</button>
+              </span>
+            </div>
+            <div class="comp-files" id="compFiles"></div>
+            <input type="hidden" name="assignee" id="assigneeField" value="">
+          </form>
+        </div>
+      </section>
+    </div>
+
+    <aside class="side">
+      <section class="panel">
+        <div class="p-head"><span class="p-title" style="font-size:14.5px">原始登记信息</span></div>
+        <div class="p-body" style="padding:10px 16px 12px">
+          <div class="row"><span>提出人</span><b>{{ d.created_by or '—' }}</b></div>
+          <div class="row"><span>提出时间</span><b>{{ (d.created_at or '')[:16] }}</b></div>
+          <div class="row"><span>来源任务</span><b>{{ d.campaign_name or '独立登记' }}</b></div>
+          <div class="row"><span>所属迭代</span><b>{{ d.round_name or d.round_version or '—' }}</b></div>
+          {% if d.case_code %}<div class="row"><span>关联用例</span><b>{{ d.case_code }}</b></div>{% endif %}
+          {% if d.zentao_id %}<div class="row"><span>禅道原单</span><b>{{ d.zentao_id }}</b></div>{% endif %}
+          <div class="hint">这一栏是提报时的事实，只读；后续的处理与交接都在左侧处理区。</div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="p-head"><span class="p-title" style="font-size:14.5px">关联需求</span></div>
+        <div class="p-body" style="padding:12px 16px">
+          {% for dm in linked_demands %}
+          <a class="demand-link" href="{{ url_for('demand_order.detail', order_id=dm.id, return_to=request.path) }}">
+            <div class="no">{{ dm.no or ('需求 #' ~ dm.id) }} · {{ dm.status or '' }}</div>
+            <div class="ti">{{ dm.title or '' }}</div>
+          </a>
+          {% endfor %}
+          {% if d.req_code %}
+          <div class="row"><span>测试归属</span><b>{{ d.req_code }}</b></div>
+          {% endif %}
+          {% if not linked_demands and not d.req_code %}
+          <div class="tl-empty" style="font-size:13.5px">还没有转成需求。这条缺陷需要排期时，点右上「转需求」走需求工单登记。</div>
+          {% endif %}
+        </div>
+      </section>
+
+      {% if d.resolution_code or d.resolved_version or d.closed_reason %}
+      <section class="panel">
+        <div class="p-head"><span class="p-title" style="font-size:14.5px">结论</span></div>
+        <div class="p-body" style="padding:10px 16px 12px">
+          <div class="row"><span>结论</span><b>{{ d.resolution_code or '—' }}</b></div>
+          <div class="row"><span>解决版本</span><b>{{ d.resolved_version or '—' }}</b></div>
+          {% if d.resolved_by_name %}<div class="row"><span>提交解决</span><b>{{ d.resolved_by_name }} {{ (d.resolved_at or '')[:16] }}</b></div>{% endif %}
+          <div class="row"><span>关闭原因</span><b>{{ d.closed_reason or '—' }}</b></div>
+          {% if d.verified_by_name %}<div class="row"><span>关闭人</span><b>{{ d.verified_by_name }} {{ (d.verified_at or '')[:16] }}</b></div>{% endif %}
+        </div>
+      </section>
+      {% endif %}
+    </aside>
+  </div>
+</div>
+
+<div class="mask" id="trMask" hidden>
+  <div class="modal">
+    <h3>把这条缺陷交给谁</h3>
+    <p class="msub">上面写的那段话会原样记进流转记录，对方在工作台就能看到这条待办。</p>
+    <div class="mbody">
+      <select id="trWho">
+        <option value="">选一个人接手…</option>
+        {% for u in users %}{% if u.username != (d.assignee or '') %}<option value="{{ u.username }}">{{ u.text }}</option>{% endif %}{% endfor %}
+      </select>
+      <div class="preview" id="trPreview">这里会显示你要交接的内容</div>
+    </div>
+    <div class="mfoot">
+      <button type="button" class="qt-btn" id="trCancel">取消</button>
+      <button type="button" class="qt-btn qt-btn-primary" id="trOk">确认转派</button>
+    </div>
+  </div>
+</div>
+
+<div class="mask" id="clMask" hidden>
+  <form class="modal" method="post" action="{{ url_for('dept_testing.defect_action', bid=d.id) }}">
+    <input type="hidden" name="action" value="close">
+    <h3>关闭这条缺陷</h3>
+    <p class="msub">{% if is_verifier and not is_assignee %}你是这条的验证人，关闭会记“验证通过”。{% elif is_assignee %}你是处理人，自己关闭会记“结论关闭”，并标注未经过验证人复测。{% else %}关闭会留一条记录，谁关的、为什么关都看得到。{% endif %}</p>
+    <div class="mbody">
+      <textarea name="note" required placeholder="写一句结论：验证通过 / 不修的理由…" style="width:100%;min-height:70px;border:1px solid #d6deea;border-radius:10px;padding:9px 11px;font-size:14px;font-family:inherit"></textarea>
+      {% if is_assignee %}
+      <select name="resolution_code" style="width:100%;margin-top:9px;height:34px;border:1px solid #d6deea;border-radius:9px;font-size:14px;padding:2px 8px">
+        <option value="">已修好（走正常验证关闭）</option>
+        {% for x in ['设计如此','重复缺陷','外部原因','无法重现','延期处理','不予解决'] %}<option>{{ x }}</option>{% endfor %}
+      </select>
+      {% endif %}
+    </div>
+    <div class="mfoot">
+      <button type="button" class="qt-btn" id="clCancel">取消</button>
+      <button class="qt-btn qt-btn-primary">确认关闭</button>
+    </div>
+  </form>
+</div>
+<div class="toast" id="dpToast"></div>
+
+<script>
+(function () {
+  function toast(msg) {
+    var t = document.getElementById('dpToast');
+    t.textContent = msg; t.classList.add('on');
+    clearTimeout(t._tm); t._tm = setTimeout(function () { t.classList.remove('on'); }, 2600);
+  }
+  /* 状态下拉：选了才露出这一步要填的项，确定后提交，不裸改字段 */
+  var sel = document.getElementById('statusSel');
+  var bar = document.getElementById('needBar');
+  var form = document.getElementById('statusForm');
+  var target = '';
+  if (sel) {
+    sel.addEventListener('change', function () {
+      target = sel.value;
+      if (!target) { bar.hidden = true; return; }
+      var opt = sel.options[sel.selectedIndex];
+      var needs = (opt.getAttribute('data-needs') || '').split(',').filter(Boolean);
+      bar.hidden = false;
+      bar.querySelectorAll('[data-need]').forEach(function (sp) {
+        var on = needs.indexOf(sp.getAttribute('data-need')) >= 0;
+        sp.hidden = !on;
+        sp.querySelectorAll('input,select').forEach(function (f) { f.disabled = !on; f.required = on; });
+      });
+    });
+    document.getElementById('needCancel').addEventListener('click', function () {
+      bar.hidden = true; sel.value = '';
+    });
+    document.getElementById('needOk').addEventListener('click', function () {
+      if (!target) { return; }
+      var extra = new FormData();
+      extra.append('status', target);
+      bar.querySelectorAll('[data-need]').forEach(function (sp) {
+        sp.querySelectorAll('input,select').forEach(function (f) {
+          if (!f.disabled && f.name) { extra.append(f.name, f.value); }
+        });
+      });
+      fetch(form.action, {method: 'POST', body: extra, credentials: 'same-origin'})
+        .then(function () { location.href = location.pathname; })
+        .catch(function () { toast('提交失败，刷新后重试'); });
+    });
+  }
+  /* 流转记录展开/收起 */
+  var tg = document.getElementById('tlToggle');
+  if (tg) {
+    tg.addEventListener('click', function () {
+      var all = document.getElementById('tlAll');
+      var recent = document.getElementById('tlList');
+      var showAll = all.hasAttribute('hidden');
+      if (showAll) { all.removeAttribute('hidden'); recent.setAttribute('hidden', ''); }
+      else { all.setAttribute('hidden', ''); recent.removeAttribute('hidden'); }
+      tg.textContent = showAll ? '收起' : '展开全部';
+    });
+  }
+  /* 附件：点按钮选文件，选完显示 chips，可单个移除 */
+  var fileInput = document.getElementById('compFile');
+  var chips = document.getElementById('compFiles');
+  var picked = [];
+  function syncFiles() {
+    var dt = new DataTransfer();
+    picked.forEach(function (f) { dt.items.add(f); });
+    fileInput.files = dt.files;
+    chips.innerHTML = '';
+    picked.forEach(function (f, i) {
+      var s = document.createElement('span');
+      s.textContent = f.name;
+      var b = document.createElement('b');
+      b.textContent = '×';
+      b.addEventListener('click', function () { picked.splice(i, 1); syncFiles(); });
+      s.appendChild(b);
+      chips.appendChild(s);
+    });
+  }
+  document.getElementById('attBtn').addEventListener('click', function () { fileInput.click(); });
+  fileInput.addEventListener('change', function () {
+    for (var i = 0; i < fileInput.files.length; i++) { picked.push(fileInput.files[i]); }
+    syncFiles();
+  });
+  /* 直接 Ctrl+V 贴图，作为附件跟着这一步一起提交 */
+  var note = document.getElementById('compNote');
+  note.addEventListener('paste', function (e) {
+    var items = (e.clipboardData || {}).items || [];
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].type && items[i].type.indexOf('image') === 0) {
+        var f = items[i].getAsFile();
+        if (f) { picked.push(new File([f], '截图-' + Date.now() + '.png', {type: f.type})); syncFiles(); toast('截图已附上，保存或转派时一起带过去'); }
+        e.preventDefault();
+      }
+    }
+  });
+  /* 转派：先确认内容，再选人；内容不够就不让转 */
+  var mask = document.getElementById('trMask');
+  var preview = document.getElementById('trPreview');
+  var who = document.getElementById('trWho');
+  document.getElementById('transferBtn').addEventListener('click', function (e) {
+    e.preventDefault();
+    var txt = (note.value || '').trim();
+    if (txt.length < 8) { toast('先写清你查到哪一步（至少 8 个字），接手的人靠这段话接着干'); note.focus(); return; }
+    preview.textContent = txt + (picked.length ? '\n附件：' + picked.map(function (f) { return f.name; }).join('、') : '');
+    mask.hidden = false;
+    who.focus();
+  });
+  document.getElementById('trCancel').addEventListener('click', function () { mask.hidden = true; });
+  mask.addEventListener('click', function (e) { if (e.target === mask) { mask.hidden = true; } });
+  document.getElementById('trOk').addEventListener('click', function () {
+    if (!who.value) { who.focus(); return; }
+    document.getElementById('assigneeField').value = who.value;
+    document.getElementById('compForm').setAttribute('action', '{{ url_for("dept_testing.defect_transfer", bid=d.id) }}');
+    document.getElementById('compForm').submit();
+  });
+  /* 关闭缺陷 */
+  var clMask = document.getElementById('clMask');
+  var closeBtn = document.querySelector('[data-close-open]');
+  if (closeBtn) { closeBtn.addEventListener('click', function () { clMask.hidden = false; }); }
+  document.getElementById('clCancel').addEventListener('click', function () { clMask.hidden = true; });
+  clMask.addEventListener('click', function (e) { if (e.target === clMask) { clMask.hidden = true; } });
+})();
+</script>
+{% endblock %}

@@ -714,7 +714,7 @@ def _home_payload():
         if st in (CONFIRM_DEV, CONFIRM_TEST):
             pending_confirm += 1
         rows.append({'camp': c, 'stats': p, 'confirm': st, 'round': r, 'transfer': tr})
-    open_defects = D.scalar('SELECT COUNT(*) FROM %s WHERE status NOT IN ("已关闭","已解决")' % D.t('qt_defects'))
+    open_defects = D.scalar('SELECT COUNT(*) FROM %s WHERE status<>"已关闭"' % D.t('qt_defects'))
     baseline_count = D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=0 AND deleted_at IS NULL'
                               % D.t('qt_cases'))
     case_total = D.scalar('SELECT COUNT(*) FROM %s WHERE deleted_at IS NULL' % D.t('qt_cases'))
@@ -1872,7 +1872,8 @@ def _defect_users():
 
 @blueprint.route('/defects')
 def defects():
-    status = (request.args.get('status') or '').strip()
+    # 列表筛选也用界面口径（待验证），落库前换成内部状态码
+    status = D.status_value((request.args.get('status') or '').strip())
     keyword = (request.args.get('q') or '').strip()
     campaign = (request.args.get('campaign') or '').strip()
     ref = (request.args.get('ref') or '').strip()
@@ -1927,6 +1928,7 @@ def defects():
     demand_nos = [(r.get('demand_no') or '').strip() for r in rows if (r.get('demand_no') or '').strip()]
     demand_by_id, demand_by_no, demand_map = _demand_lookup(demand_ids, demand_nos, bug_nos)
     for r in rows:
+        r['st_label'] = D.status_label(r.get('status') or '')
         r['linked_demands'] = demand_map.get(r['display_no'], [])
         # 测试任务里的 requirement_id 可能已经带了 demand_id；这也是一种需求归属，
         # 不能再显示“转需求”，否则同一个人会为同一个需求重复立项。
@@ -1961,7 +1963,8 @@ def defects():
     users = _defect_users()
     return render_template('qt_lean_defects.html', **_ctx(
         page='defects', rows=rows, status=status, keyword=keyword, campaign=campaign,
-        campaigns=campaigns, defect_status=DEFECT_STATUS, defect_resolution=D.DEFECT_RESOLUTION,
+        campaigns=campaigns, defect_status=D.DEFECT_STATUS_UI,
+        status_label=D.status_label(status), defect_resolution=D.DEFECT_RESOLUTION,
         defect_close_reason=D.DEFECT_CLOSE_REASON, highlight=highlight,
         assignees=_assignee_options(), users=users,
         user_names={u['username']: u['label'] for u in users},
@@ -2024,6 +2027,149 @@ def defect_detail(bid):
                                                          defect_versions=D.defect_version_options())})
 
 
+def _defect_timeline_items(bid, limit=0):
+    """流转记录的展示结构：动作名、时间、备注、附件，交接单独标出来。"""
+    label = {'confirm': '确认并指派', 'start': '开始修复', 'resolve': '提交解决',
+             'close': '关闭缺陷', 'reopen': '重新打开', 'hang': '挂起', 'assign': '转派',
+             'status': '改状态', 'comment': '进展', 'conclusion': '按结论关闭',
+             'back': '退回待修复', 'restore': '恢复处理',
+             'transfer_auto_close': '转需求自动关闭'}
+    sql = 'SELECT * FROM %s WHERE defect_id=? ORDER BY id ASC' % D.t('qt_defect_events')
+    rows = D.q(sql, (bid,))
+    items = []
+    for r in rows:
+        try:
+            att = json.loads(r.get('attachments') or '[]') or []
+        except Exception:
+            att = []
+        kind = r.get('kind') or 'system'
+        items.append({
+            'id': r.get('id'),
+            'action': label.get(r.get('action') or '', r.get('action') or ''),
+            'raw': r.get('action') or '',
+            'kind': kind,
+            'who': r.get('actor_name') or r.get('actor') or '系统',
+            'at': (r.get('created_at') or '')[:16],
+            'note': r.get('note') or '',
+            'from': D.status_label(r.get('from_status') or ''),
+            'to': D.status_label(r.get('to_status') or ''),
+            'to_user': _name_of(r.get('new_value') or '') if kind == 'handoff' else '',
+            'files': [{'name': a.get('name') or '', 'stored': a.get('stored') or '',
+                       'size': a.get('size') or 0} for a in att if a.get('stored')],
+        })
+    return items[-limit:] if limit else items
+
+
+@blueprint.route('/defects/<int:bid>')
+def defect_page(bid):
+    """缺陷详情页（v17.9.41.0）：上半段背景、下半段处理区，处理区才是干活的地方。"""
+    row = D.one('SELECT d.*, c.name AS campaign_name, c.target_version, '
+                'rd.name AS round_name, rd.version_no AS round_version, '
+                'CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code, '
+                'r.title AS req_title, r.demand_id AS demand_id, r.demand_no AS demand_no, '
+                'cs.code AS case_code, cs.title AS case_title '
+                'FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id '
+                'LEFT JOIN %s rd ON rd.id=d.round_id '
+                'LEFT JOIN %s r ON r.id=d.requirement_id '
+                'LEFT JOIN %s cs ON cs.id=d.case_id WHERE d.id=?'
+                % (D.t('qt_defects'), D.t('qt_campaigns'), D.t('qt_rounds'),
+                   D.t('qt_requirements'), D.t('qt_cases')), (bid,))
+    if not row:
+        abort(404)
+    row['display_no'] = row.get('bug_no') or D.defect_no(row)
+    row['st_label'] = D.status_label(row.get('status') or '')
+    users = _defect_users()
+    names = {u['username']: u['label'] for u in users}
+    row['assignee_name'] = names.get((row.get('assignee') or '').strip(),
+                                     row.get('assignee') or '')
+    ver = (row.get('verifier') or '').strip()
+    row['verifier_name'] = names.get(ver) or (row.get('verifier_name') or '').strip() or ver
+    # 下一步提示：让接手的人一眼知道该干什么，不用猜
+    st = (row.get('status') or '').strip()
+    if st == '已关闭':
+        hint = '需要继续跟进时，用右上「更多 · 重新打开」'
+    elif st == '挂起':
+        hint = '挂起中：决定继续延期，还是直接关闭'
+    elif st == '已解决':
+        hint = ('你是验证人：按原复现步骤复测，通过就关闭' if _defect_is_verifier(row)
+                else '等验证人复测后关闭')
+    elif st == '修复中':
+        hint = ('修好后点状态改「待验证」，写清结论与解决版本' if _defect_is_assignee(row)
+                else '当前处理人：%s' % (row['assignee_name'] or '未指派'))
+    else:
+        hint = ('点状态改「修复中」开始修' if _defect_is_assignee(row)
+                else '等 %s 接手' % (row['assignee_name'] or '处理人'))
+    row['next_hint'] = hint
+    try:
+        from datetime import datetime as _dtm
+        _ts = (row.get('updated_at') or '')[:19]
+        row['stay_days'] = max(0, (_dtm.now() - _dtm.strptime(_ts, '%Y-%m-%d %H:%M:%S')).days) if _ts else 0
+    except Exception:
+        row['stay_days'] = 0
+    acts = {a: _defect_can_action(row, a) for a in
+            ('assign', 'start', 'resolve', 'close', 'conclusion', 'reopen', 'back',
+             'hang', 'restore', 'comment')}
+    next_actions = [x for x in _defect_next_actions(row)
+                    if acts.get(x['action']) and x['status'] != (row.get('status') or '')]
+    for x in next_actions:
+        x['label_ui'] = D.status_label(x['status'])
+    try:
+        dcon = _demand_con()
+        linked = []
+        if dcon is not None:
+            _bc, _ba = listkit.like_any(row['display_no'], ['source_ref'])
+            # source_ref 必须一起查：翻转记录要按它判断“这条需求确实是这个缺陷转出来的”
+            for dm in dcon.execute('SELECT id, no, title, status, source_ref FROM demand_order_orders WHERE '
+                                   + _bc, _ba).fetchall():
+                refs = [x.strip() for x in (dm['source_ref'] or '').replace('，', ',').split(',')
+                        if x.strip()]
+                if row['display_no'] in refs:
+                    linked.append(dict(dm))
+            dcon.close()
+    except Exception:
+        linked = []
+    timeline = _defect_timeline_items(bid)
+    return render_template('qt_lean_defect_page.html', **_ctx(
+        page='defects', d=row, acts=acts, next_actions=next_actions, users=users,
+        user_names=names, owner_name=row['assignee_name'], timeline=timeline,
+        timeline_recent=timeline[-3:], timeline_total=len(timeline),
+        linked_demands=linked, defect_status_ui=D.DEFECT_STATUS_UI,
+        defect_resolution=[x for x in D.DEFECT_RESOLUTION if x != '转需求'],
+        defect_close_reason=D.DEFECT_CLOSE_REASON,
+        defect_versions=D.defect_version_options(),
+        can_change=bool(acts.get('start') or acts.get('resolve') or acts.get('close')),
+        is_assignee=_defect_is_assignee(row), is_verifier=_defect_is_verifier(row)))
+
+
+@blueprint.route('/defects/<int:bid>/progress', methods=['POST'])
+def defect_progress(bid):
+    """处理区底部「保存」：把这一段原样记进流转记录，不改状态。"""
+    row = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_defects'), (bid,))
+    if not row:
+        abort(404)
+    ok, msg = _apply_defect_action(row, 'comment', request.form)
+    flash(msg, 'success' if ok else 'error')
+    return redirect(url_for('dept_testing.defect_page', bid=bid) + '#flow')
+
+
+@blueprint.route('/defects/<int:bid>/transfer', methods=['POST'])
+def defect_transfer(bid):
+    """处理区底部「转派」：内容就是交接说明，必填。"""
+    row = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_defects'), (bid,))
+    if not row:
+        abort(404)
+    ok, msg = _apply_defect_action(row, 'assign', request.form)
+    flash(msg, 'success' if ok else 'error')
+    return redirect(url_for('dept_testing.defect_page', bid=bid) + '#flow')
+
+
+@blueprint.route('/defects/<int:bid>/files/<path:name>')
+def defect_file(bid, name):
+    """下载/预览某一步附的图或文件。"""
+    from flask import send_from_directory
+    return send_from_directory(_defect_attach_root(bid), name)
+
+
 @blueprint.route('/defects/<int:bid>/assign', methods=['POST'])
 def defect_assign(bid):
     """快速指派：保留独立地址给旧链接和快捷表单，校验与留痕统一走动作内核。"""
@@ -2054,7 +2200,7 @@ def defect_new():
     form = {
         'campaign_id': '0', 'title': '', 'description': '', 'severity': '一般', 'priority': 'P2',
         'defect_type': '功能', 'environment': '', 'assignee': D.my_name(),
-        'found_version': '', 'status': '待定位', 'bug_no': '', 'zentao_url': '',
+        'found_version': '', 'status': '待修复', 'bug_no': '', 'zentao_url': '',
         'reproduce_steps': '', 'expected_result': '', 'actual_result': '',
     }
     if ref_order:
@@ -2078,9 +2224,9 @@ def defect_new():
             if cid and (not camp or not D.can_edit(camp)):
                 flash('所选测试任务不存在，或你不是该任务负责人', 'error')
                 return redirect(url_for('dept_testing.defect_new', **({'ref': ref} if ref else {})))
-            status = form['status'] if form['status'] in DEFECT_STATUS else '待定位'
-            # 登记时直接选了处理人：等于已经分诊过，跳过待定位，直接进待修复（与改动统一口径）
-            if picked_assignee and status == '待定位':
+            status = form['status'] if form['status'] in DEFECT_STATUS else '待修复'
+            # 登记即进待修复：谁登记谁默认接手，其他人可随时转派，没有“待定位”这一站
+            if status == '待定位':
                 status = '待修复'
             severity = form['severity'] if form['severity'] in D.DEFECT_SEVERITY else '一般'
             priority = form['priority'] if form['priority'] in D.DEFECT_PRIORITY else 'P2'
@@ -2245,18 +2391,19 @@ def defect_standalone_edit(bid):
 
 
 def _log_defect_event(bid, action, from_status, to_status, note='', kind='system',
-                      field='', old_value='', new_value=''):
-    """缺陷流转时间线：谁、何时、从哪到哪、附注、是系统动作还是人工备注。
+                      field='', old_value='', new_value='', attachments=None):
+    """缺陷流转时间线：谁、何时、从哪到哪、附注、附件、是系统动作还是人工备注。
 
     事件写失败不影响主流程：缺陷本身已经改完，留痕缺一条可以后补，不能因此回滚。
     """
     role = '管理员' if D.is_platform_admin() else ('访客' if D.role() == 'guest' else '成员')
+    att = json.dumps(attachments, ensure_ascii=False) if attachments else ''
     try:
         D.run('INSERT INTO %s (defect_id, action, from_status, to_status, note, actor, actor_name,'
-              ' created_at, kind, actor_role, field, old_value, new_value)'
-              ' VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)' % D.t('qt_defect_events'),
+              ' created_at, kind, actor_role, field, old_value, new_value, attachments)'
+              ' VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % D.t('qt_defect_events'),
               (bid, action, from_status or '', to_status or '', note or '', D.me(), D.my_name(),
-               D.now(), kind or 'system', role, field or '', old_value or '', new_value or ''))
+               D.now(), kind or 'system', role, field or '', old_value or '', new_value or '', att))
     except Exception:
         pass
 
@@ -2266,54 +2413,130 @@ def _defect_is_assignee(row):
     return bool(a) and (_same(D.my_name(), a) or _same(D.me(), a))
 
 
-def _defect_can_action(row, action):
-    """按动作分权：处理人推进修复与解决，测试负责人管确认/指派/关闭/挂起，双方都能重开退回。
+def _defect_is_verifier(row):
+    """是不是这条缺陷的验证人：提交解决时落下来，没落就认提报人。"""
+    v = (row.get('verifier') or '').strip()
+    if not v:
+        v = (row.get('created_by') or '').strip()
+    return bool(v) and (_same(D.my_name(), v) or _same(D.me(), v))
 
-    v17.9.40.1：指派升级为一等动作（测试负责人可改，处理人可带原因转派）；
-    备注对能看这条缺陷的成员开放，留痕比权限收口更重要。
+
+def _defect_is_reporter(row):
+    c = (row.get('created_by') or '').strip()
+    return bool(c) and (_same(D.my_name(), c) or _same(D.me(), c))
+
+
+def _defect_can_action(row, action):
+    """按“关系”判权，不按角色：同部门谁都能转派，接到手上的人才能推进。
+
+    v17.9.41.0：
+      - 转派 = 任何人（部门内）都能做，等于把活交给下一个人，不再是一次审批；
+      - 开始修复 / 提交解决 归处理人；
+      - 关闭、挂起、重开、退回 归处理人或验证人（提报人兜底）；
+      - 写进展（保存/备注）对能看这条缺陷的成员开放，留痕比收权更重要。
     """
     if D.role() not in ('admin', 'user'):
         return False
     if D.is_platform_admin():
         return True
-    owner = _defect_can_touch(row)
     dev = _defect_is_assignee(row)
-    if action == 'comment':
+    ver = _defect_is_verifier(row)
+    rep = _defect_is_reporter(row)
+    if action in ('comment', 'assign'):
         return True
     if action in ('start', 'resolve'):
-        return dev or owner
-    if action == 'close':
-        # 谁验证谁关闭：处理人自己不能给自己的修复盖章
-        return owner and not dev
-    if action in ('confirm', 'conclusion', 'hang', 'restore'):
-        return owner
-    if action == 'assign':
-        return owner or dev
-    if action in ('reopen', 'back'):
-        return owner or dev
-    return owner
+        return dev
+    if action in ('close', 'conclusion', 'hang', 'restore', 'reopen', 'back'):
+        return dev or ver or rep
+    return dev or ver
 
 
 def _defect_can_touch(row):
-    """谁能动这条缺陷的状态：任务负责人/缺陷登记人/测试管理员。"""
+    """谁能动这条缺陷：处理人 / 验证人 / 提报人，管理员与任务负责人兜底。"""
     if D.role() not in ('admin', 'user'):
         return False
     if D.is_platform_admin():
+        return True
+    if _defect_is_assignee(row) or _defect_is_verifier(row) or _defect_is_reporter(row):
         return True
     cid = int(row.get('campaign_id') or 0)
     if cid:
         camp = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (cid,))
         return bool(camp and D.can_edit(camp))
-    return (row.get('created_by') or '') == D.my_name()
+    return False
+
+
+def _name_of(username):
+    """账号 → 显示名，给人看的记录里不出现英文账号。"""
+    u = (username or '').strip()
+    if not u:
+        return ''
+    for item in _defect_users():
+        if item.get('username') == u:
+            return item.get('label') or u
+    return u
+
+
+def _default_verifier(row):
+    """验证人默认给这次转测的测试经理，其次任务负责人，最后给提报人；可被表单覆盖。"""
+    cid = int(row.get('campaign_id') or 0)
+    if cid:
+        try:
+            tr = D.one('SELECT test_manager FROM %s WHERE campaign_id=? ORDER BY id DESC LIMIT 1'
+                       % D.t('qt_transfers'), (cid,))
+        except Exception:
+            tr = None
+        if tr and (tr.get('test_manager') or '').strip():
+            return tr['test_manager'].strip()
+        camp = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (cid,))
+        if camp and (camp.get('owner') or '').strip():
+            return camp['owner'].strip()
+    return (row.get('created_by') or '').strip()
+
+
+def _defect_attach_root(bid):
+    root = os.path.join(_upload_root(), 'defects', str(int(bid)))
+    os.makedirs(root, exist_ok=True)
+    return root
+
+
+def _defect_save_files(bid, files):
+    """把这一步附的图/文件落到磁盘，返回 [{name, stored, size}]；超过 30MB 的跳过。"""
+    out = []
+    folder = _defect_attach_root(bid)
+    seq = len(os.listdir(folder)) if os.path.isdir(folder) else 0
+    for fs in files or []:
+        if not fs or not (fs.filename or '').strip():
+            continue
+        try:
+            fs.seek(0, os.SEEK_END)
+            size = fs.tell()
+            fs.seek(0)
+        except Exception:
+            size = 0
+        if size > 30 * 1024 * 1024:
+            continue
+        seq += 1
+        ext = os.path.splitext(fs.filename)[1][:12]
+        stored = '%s_%d%s' % (datetime.now().strftime('%Y%m%d%H%M%S'), seq, ext)
+        fs.save(os.path.join(folder, stored))
+        out.append({'name': fs.filename, 'stored': stored, 'size': size})
+    return out
+
+
+def _defect_files_of(form):
+    try:
+        return (request.files.getlist('files') or []) + (request.files.getlist('file') or [])
+    except Exception:
+        return []
 
 
 # 每个动作需要哪些补充项：模板按目标状态把这些输入露出来，提交仍走同一套校验
 DEFECT_ACTION_NEEDS = {
-    'confirm': ['assignee'],
-    'assign': ['assignee'],
+    'assign': ['assignee', 'note'],
     'start': [],
     'resolve': ['resolution', 'version', 'note'],
-    'close': ['close_reason'],
+    'close': ['note'],
     'conclusion': ['resolution', 'note'],
     'reopen': ['note'],
     'back': ['note'],
@@ -2322,16 +2545,17 @@ DEFECT_ACTION_NEEDS = {
     'comment': [],
 }
 DEFECT_ACTION_TITLE = {
-    'confirm': '确认并指派', 'assign': '改派处理人', 'start': '开始修复', 'resolve': '登记解决',
-    'close': '验证关闭', 'conclusion': '按结论关闭', 'reopen': '重新打开', 'back': '退回待修复',
-    'hang': '挂起', 'restore': '恢复处理', 'comment': '备注',
+    'assign': '转派', 'start': '开始修复', 'resolve': '提交解决（转待验证）',
+    'close': '关闭缺陷', 'conclusion': '按结论关闭', 'reopen': '重新打开', 'back': '退回待修复',
+    'hang': '挂起', 'restore': '恢复处理', 'comment': '保存进展',
 }
 
 # 每个动作落到哪个状态：动作入口也要按可达矩阵校验，不能只靠状态下拉把关
+# v17.9.41.0：转派不再改状态，接的人从当前状态继续推进
 DEFECT_ACTION_TARGET = {
-    'confirm': '待修复', 'start': '修复中', 'resolve': '已解决', 'close': '已关闭',
+    'start': '修复中', 'resolve': '已解决', 'close': '已关闭',
     'conclusion': '已关闭', 'reopen': '修复中', 'back': '待修复', 'hang': '挂起',
-    'restore': '待修复', 'assign': '待修复',
+    'restore': '待修复', 'assign': None,
 }
 
 
@@ -2367,12 +2591,14 @@ def _apply_defect_action(row, action, f):
         return False, '未知动作'
     if not _defect_can_action(row, action):
         if action in ('start', 'resolve'):
-            return False, '这一步只有处理人或任务负责人能点'
+            return False, '这一步只有当前处理人能点，要换人先用「转派」'
         if action == 'close':
-            return False, '关闭要由测试负责人做，处理人不能给自己的修复盖章'
+            return False, '关闭由处理人或验证人来做；你不在这一单的流转里'
         if action == 'comment':
-            return False, '没有备注权限'
-        return False, '这一步只有任务负责人（测试负责人）或管理员能点'
+            return False, '没有写进展的权限'
+        if action == 'assign':
+            return False, '访客只能查看，不能转派'
+        return False, '这一步要由当前处理人或验证人来做'
     guard = _defect_round_guard(row)
     if guard:
         return False, guard
@@ -2405,54 +2631,27 @@ def _apply_defect_action(row, action, f):
             except Exception:
                 pass
 
-    def pick_assignee():
-        return (f.get('assignee') or '').strip()
+    def save_attach():
+        return _defect_save_files(bid, _defect_files_of(f))
 
-    # ---- 指派 / 改派 ----
-    if action in ('confirm', 'assign'):
-        assignee = pick_assignee() or (row.get('assignee') or '').strip()
+    # ---- 转派（带排查情况的交接）----
+    if action in ('assign', 'confirm'):
+        assignee = (f.get('assignee') or '').strip()
         if not assignee:
-            return False, '先选一个处理人，再确认或改派'
-        if action == 'assign' and _same(assignee, row.get('assignee') or ''):
-            return False, '处理人没有变化，换一个人再提交'
-        if action == 'assign' and not _defect_can_touch(row) and dev:
-            why = note_of()
-            if len(why) < 2:
-                return False, '转派给别人要写一句原因，方便接手的人知道背景'
-        else:
-            why = note_of()
-        sev = (f.get('severity') or row.get('severity') or '一般').strip()
-        if sev not in D.DEFECT_SEVERITY:
-            sev = row.get('severity') or '一般'
-        extra_sql = ', assignee=?, assigned_at=?, severity=?'
-        vals = (assignee, now, sev)
-        if action == 'confirm':
-            extra_sql += ', confirmed_at=?, confirmed_by=?'
-            vals += (now, D.me())
-            target = '待修复' if old in ('待定位', '待修复') else old
-            text = '确认成立，指派给 %s' % assignee
-        else:
-            target = '待修复' if old == '待定位' else old
-            text = '指派给 %s%s%s' % (assignee, ('（原处理人 %s）' % (row.get('assignee') or '')),
-                                      ('：' + why) if why else '')
-        if target not in D.DEFECT_STATUS:
-            target = old
-        D.run('UPDATE %s SET %s, updated_at=? WHERE id=?'
-              % (D.t('qt_defects'), extra_sql.strip(', ')), tuple(vals) + (now, bid))
-        _log_defect_event(bid, action, old, target, text)
-        if target != old:
-            D.run('UPDATE %s SET status=?, updated_at=? WHERE id=?' % D.t('qt_defects'),
-                  (target, now, bid))
-            if row.get('exec_id'):
-                D.run('UPDATE %s SET defect_status=?, updated_at=? WHERE id=?'
-                      % D.t('qt_executions'), (target, now, int(row['exec_id'])))
-            rid = _as_int(row.get('round_id') or 0)
-            if rid:
-                try:
-                    D.sync_round(rid)
-                except Exception:
-                    pass
-        return True, ('已确认并指派给 %s' % assignee) if action == 'confirm' else ('已改派给 %s' % assignee)
+            return False, '先选一个转派对象'
+        if _same(assignee, row.get('assignee') or ''):
+            return False, '接手人没有变化，换一个人再转派'
+        if _same(assignee, D.me()) or _same(assignee, D.my_name()):
+            return False, '这条现在就在你手里，转给别人吧'
+        why = note_of(2000)
+        if len(why) < 8:
+            return False, '转派要把你查到哪一步写清楚（至少 8 个字），接手的人靠这段话接着干'
+        files = save_attach()
+        D.run('UPDATE %s SET assignee=?, assigned_at=?, updated_at=? WHERE id=?'
+              % D.t('qt_defects'), (assignee, now, now, bid))
+        _log_defect_event(bid, 'assign', old, old, why, kind='handoff',
+                          new_value=assignee, attachments=files)
+        return True, '已转派给 %s，对方工作台会看到这条待办' % assignee
 
     # ---- 开始修复 ----
     if action == 'start':
@@ -2462,41 +2661,70 @@ def _apply_defect_action(row, action, f):
         bump('修复中', note=note)
         return True, '已进入修复中，工作台已挂在你名下'
 
-    # ---- 登记解决 ----
+    # ---- 提交解决（进待验证，并指定验证人）----
     if action == 'resolve':
         code = (f.get('resolution_code') or '').strip()
         ver = (f.get('resolved_version') or '').strip()
-        note = note_of()
-        if code not in D.DEFECT_RESOLUTION or code == '转需求':
-            return False, '解决时必须选一个结论（转需求请用「转需求」按钮）'
+        note = note_of(2000)
+        if code not in D.DEFECT_RESOLUTION or code in ('转需求',):
+            return False, '提交解决时要选一个结论（转需求请用右上角「转需求」）'
         if not ver:
-            return False, '解决时必须填解决版本，没进版本就写“未进版本”'
+            return False, '提交解决要填解决版本，没进版本就写“未进版本”'
         if len(note) < 2:
             return False, '用一句话写清改了什么（至少 2 个字）'
+        verifier = (f.get('verifier') or '').strip() or (row.get('verifier') or '').strip() \
+            or _default_verifier(row)
+        vname = _name_of(verifier)
+        files = save_attach()
         bump('已解决',
              ', resolution=?, resolution_code=?, resolved_version=?, resolved_by=?,'
-             ' resolved_by_name=?, resolved_at=?, reopen_reason=""',
-             (note, code, ver, D.me(), who, now),
+             ' resolved_by_name=?, resolved_at=?, ready_at=?, verifier=?, verifier_name=?,'
+             ' reopen_reason=""',
+             (note, code, ver, D.me(), who, now, now, verifier, vname),
              note='%s · %s · %s' % (code, ver, note))
-        return True, '已登记解决：%s / %s' % (code, ver)
+        extra = '，已交给%s验证' % (vname or '验证人') if (verifier or '') else ''
+        if files:
+            _log_defect_event(bid, 'comment', '已解决', '已解决', '提交解决时附带的材料',
+                              kind='note', attachments=files)
+        return True, '已提交解决：%s / %s%s' % (code, ver, extra)
 
-    # ---- 验证关闭 ----
+    # ---- 关闭缺陷（谁接手谁关，原因按身份定） ----
     if action == 'close':
-        reason = (f.get('closed_reason') or '').strip()
-        note = note_of()
-        if reason not in D.DEFECT_CLOSE_REASON:
+        note = note_of(2000)
+        code = (f.get('resolution_code') or '').strip()
+        if code in D.DEFECT_CLOSE_NONFIX:
+            # 非修复类的收尾：按结论关闭，理由就是这句结论
+            if len(note) < 2:
+                return False, '写一句依据，后面的人才知道为什么这么定'
+            bump('已关闭',
+                 ', closed_reason=?, resolution_code=?, resolution=?, verified_by=?,'
+                 ' verified_by_name=?, verified_at=?',
+                 ('结论关闭', code, note, D.me(), who, now),
+                 note='%s：%s' % (code, note))
+            return True, '已按「%s」关闭' % code
+        dev = _defect_is_assignee(row)
+        ver = _defect_is_verifier(row)
+        if not note:
+            return False, '关闭前写一句结论，记录里要能看出为什么关'
+        if ver and not dev:
             reason = '验证通过'
-        code = (row.get('resolution_code') or row.get('resolution') or '').strip()
-        if reason == '验证通过':
-            if not code:
-                return False, '没有解决记录不能按“验证通过”关闭，请先登记解决或改选其它关闭原因'
-            if dev:
-                return False, '处理人不能关闭自己修的缺陷，这一关留给测试负责人'
+        elif dev and not ver:
+            reason = '结论关闭'
+            note = '处理人自行关闭（未经过验证人复测）：%s' % note
         else:
-            code = (f.get('resolution_code') or code or '').strip()
-        extra = ', closed_reason=?, verified_by=?, verified_by_name=?, verified_at=?, resolution_code=?'
-        vals = (reason, D.me(), who, now, code or (row.get('resolution_code') or ''))
-        bump('已关闭', extra, vals, note='%s%s' % (reason, ('：' + note) if note else ''))
+            reason = (f.get('closed_reason') or '').strip()
+            if reason not in D.DEFECT_CLOSE_REASON:
+                reason = '验证通过'
+        if reason == '验证通过' and not (row.get('resolution_code') or code):
+            return False, '还没有解决记录，不能按“验证通过”关闭；不修的直接选个结论再关'
+        files = save_attach()
+        bump('已关闭',
+             ', closed_reason=?, resolution_code=?, verified_by=?, verified_by_name=?, verified_at=?',
+             (reason, code or (row.get('resolution_code') or ''), D.me(), who, now),
+             note='%s%s' % (reason, ('：' + note) if note else ''))
+        if files:
+            _log_defect_event(bid, 'comment', '已关闭', '已关闭', '关闭时附带的材料',
+                              kind='note', attachments=files)
         return True, '缺陷已关闭（%s%s）' % (reason, ('：' + note) if note else '')
 
     # ---- 按结论关闭（不是修复后的验证关闭） ----
@@ -2544,15 +2772,16 @@ def _apply_defect_action(row, action, f):
 
     # ---- 备注（不改变状态） ----
     if action == 'comment':
-        note = note_of(500)
-        if len(note) < 1:
-            return False, '备注不能为空'
-        _log_defect_event(bid, 'comment', old, old, note, kind='comment')
+        note = note_of(2000)
+        files = save_attach()
+        if len(note) < 1 and not files:
+            return False, '写一句进展，或者先贴一张图/加个附件'
+        _log_defect_event(bid, 'comment', old, old, note, kind='note', attachments=files)
         try:
             D.run('UPDATE %s SET updated_at=? WHERE id=?' % D.t('qt_defects'), (now, bid))
         except Exception:
             pass
-        return True, '备注已记入流转记录'
+        return True, '已记入流转记录'
     return False, '未知动作'
 
 
@@ -2560,12 +2789,13 @@ def _apply_defect_action(row, action, f):
 def defect_timeline(bid):
     """缺陷流转记录（时间线），供详情行内展开。"""
     rows = D.q('SELECT * FROM %s WHERE defect_id=? ORDER BY id ASC' % D.t('qt_defect_events'), (bid,))
-    label = {'confirm': '确认并指派', 'start': '开始修复', 'resolve': '登记解决', 'close': '验证关闭',
-             'reopen': '重新打开', 'hang': '挂起', 'assign': '改派处理人', 'status': '改状态',
-             'comment': '备注', 'conclusion': '按结论关闭', 'back': '退回待修复', 'restore': '恢复处理',
+    label = {'confirm': '确认并指派', 'start': '开始修复', 'resolve': '提交解决', 'close': '关闭缺陷',
+             'reopen': '重新打开', 'hang': '挂起', 'assign': '转派', 'status': '改状态',
+             'comment': '进展', 'conclusion': '按结论关闭', 'back': '退回待修复', 'restore': '恢复处理',
              'transfer_auto_close': '转需求自动关闭'}
     items = [{'action': label.get(r.get('action') or '', r.get('action') or ''),
-              'from': r.get('from_status') or '', 'to': r.get('to_status') or '',
+              'from': D.status_label(r.get('from_status') or ''),
+              'to': D.status_label(r.get('to_status') or ''),
               'note': r.get('note') or '', 'kind': r.get('kind') or 'system',
               'who': r.get('actor_name') or r.get('actor') or '系统',
               'role': r.get('actor_role') or '',
@@ -2598,23 +2828,21 @@ def defect_status(bid):
     if not row:
         flash('缺陷不存在', 'error')
         return redirect(url_for('dept_testing.defects'))
-    status = (request.form.get('status') or '').strip()
+    # 下拉给的是界面文案（待验证），这里换回内部状态码再翻动作
+    status = D.status_value((request.form.get('status') or '').strip())
     if status not in D.DEFECT_STATUS:
         flash('状态不合法', 'error')
         return redirect(back)
     old = (row.get('status') or '').strip()
     if status == old:
-        # 同状态提交：能改人的状态按改派处理，其余提示没有变化
-        action = 'assign' if old in ('待定位', '待修复') and (request.form.get('assignee') or '').strip() else ''
-        if not action:
-            flash('状态没有变化。要补充说明请用「备注」，要换人请用「改派处理人」。', 'warning')
-            return redirect(back)
-    else:
-        action = D.DEFECT_STATUS_ACTION.get((old, status)) or ''
-        if not action:
-            nxt = '、'.join(D.DEFECT_NEXT.get(old, [])) or '无'
-            flash('「%s」不能直接改成「%s」。从这一步能去的是：%s' % (old, status, nxt), 'error')
-            return redirect(back)
+        flash('状态没有变化。要写进展用下面的输入框，要换人用「转派」。', 'warning')
+        return redirect(back)
+    action = D.DEFECT_STATUS_ACTION.get((old, status)) or ''
+    if not action:
+        nxt = '、'.join(D.status_label(x) for x in D.DEFECT_NEXT.get(old, [])) or '无'
+        flash('「%s」现在不能直接改成「%s」。这一步能去的是：%s'
+              % (D.status_label(old), D.status_label(status), nxt), 'error')
+        return redirect(back)
     ok, msg = _apply_defect_action(row, action, request.form)
     flash(msg, 'success' if ok else 'error')
     return redirect(back)
@@ -2655,8 +2883,8 @@ def task_defect_add(cid):
     picked_assignee = (f.get('assignee') or '').strip()
     status = (f.get('status') or '').strip()
     if status not in DEFECT_STATUS:
-        # 没选处理人 → 待定位等分诊；选了处理人 → 直接进待修复
-        status = '待修复' if picked_assignee else '待定位'
+        # 统一进待修复：没选处理人就先挂在登记人名下，回头发现在谁手里就转给谁
+        status = '待修复'
     severity = (f.get('severity') or '一般').strip()
     if severity not in D.DEFECT_SEVERITY:
         severity = '一般'

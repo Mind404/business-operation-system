@@ -3156,7 +3156,7 @@ def _bug_context(bug_no):
     try:
         con = get_plugin_db('dept_testing')
         row = con.execute(
-            'SELECT id, campaign_id, bug_no, description, status, severity, priority, defect_type, '
+            'SELECT id, campaign_id, bug_no, title, description, status, severity, priority, defect_type, '
             'environment, found_version, reproduce_steps, expected_result, actual_result, '
             'assignee, created_by, created_at FROM qt_defects WHERE bug_no=? '
             'ORDER BY id DESC LIMIT 1', (bug_no,)).fetchone()
@@ -3196,9 +3196,9 @@ def _bug_demand_data(bug):
     """把缺陷里的已知事实带进需求表单，减少同一个人重复录入。"""
     bug_no = (bug.get('bug_no') or '').strip()
     desc = (bug.get('description') or '').strip()
-    title = ('缺陷转需求：%s' % desc).strip()[:120]
-    if not desc:
-        title = '缺陷转需求：%s' % bug_no
+    # 标题只取一行：优先缺陷标题，没有标题再用描述首行，避免把复现步骤整段塞进需求标题
+    head = (bug.get('title') or desc.split('\n')[0] or '').strip()
+    title = ('缺陷转需求：%s' % head).strip()[:120] if head else '缺陷转需求：%s' % bug_no
     parts = ['【来源缺陷】%s' % bug_no]
     labels = [('缺陷现象', 'description'), ('复现步骤', 'reproduce_steps'),
               ('预期结果', 'expected_result'), ('实际结果', 'actual_result'),

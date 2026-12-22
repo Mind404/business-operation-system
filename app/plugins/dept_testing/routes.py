@@ -2871,7 +2871,7 @@ def bugs():
     rows = D.q('SELECT d.*, c.name AS campaign_name, cs.title AS case_title, cs.code AS case_code, '
                'r.title AS req_title, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code, p.title AS point_title, p.code AS point_code, '
                'rd.version_no, e.result AS exec_result '
-               + base + ' ORDER BY CASE d.status WHEN "待定位" THEN 0 WHEN "待修复" THEN 1 ELSE 2 END, d.id DESC'
+               + base + ' ORDER BY CASE d.status WHEN "待修复" THEN 0 WHEN "修复中" THEN 1 ELSE 2 END, d.id DESC'
                ' LIMIT ? OFFSET ?', args + [per, (page - 1) * per])
     for d in rows:
         d['defect_no'] = _defect_no(d)
@@ -3775,8 +3775,10 @@ def analytics():
         dargs.append(cid)
     dagg = {x['status']: x['c'] for x in D.q('SELECT status, COUNT(*) c FROM %s %s GROUP BY status'
                                              % (D.t('qt_defects'), defect_base), dargs)}
-    defect_donut = charts.donut([('待定位', dagg.get('待定位', 0), '#7c3aed'), ('待修复', dagg.get('待修复', 0), '#dc2626'),
-                                 ('已解决', dagg.get('已解决', 0), '#0f9d58')],
+    defect_donut = charts.donut([('待修复', dagg.get('待修复', 0), '#dc2626'),
+                                 ('修复中', dagg.get('修复中', 0), '#7c3aed'),
+                                 ('待验证', dagg.get('已解决', 0), '#d97706'),
+                                 ('已关闭', dagg.get('已关闭', 0), '#0f9d58')],
                                 center_label=str(sum(dagg.values())), center_sub='缺陷')
     round_rows = []
     for r in D.q('SELECT * FROM %s WHERE 1=1 %s ORDER BY id DESC LIMIT 20'
@@ -5623,7 +5625,7 @@ def feedback_to_defect(fid):
             return _deny('只能转到自己有编辑权限的任务')
     did = D.run('INSERT INTO %s(campaign_id, round_id, requirement_id, case_id, bug_no, description, zentao_url, '
           'status, severity, priority, defect_type, environment, assignee, found_version, created_by, '
-          'created_at, updated_at) VALUES (?,?,0,0,"",?,"","待定位","一般","P2","使用问题","内场",?,?,?,?,?)'
+          'created_at, updated_at) VALUES (?,?,0,0,"",?,"","待修复","一般","P2","使用问题","内场",?,?,?,?,?)'
           % D.t('qt_defects'),
           (cid, f.get('round_id') or 0, '【来自反馈】' + (f['content'] or '')[:1000],
            (c.get('owner') if cid and c else ''), (c.get('target_version') if cid and c else ''),
@@ -5633,7 +5635,7 @@ def feedback_to_defect(fid):
     D.run('UPDATE %s SET status="已处理", reply=?, replied_by=?, replied_at=?, updated_at=? WHERE id=?'
           % D.t('qt_feedbacks'),
           ((f.get('reply') or '') + ('\n' if f.get('reply') else '') + '已转为缺陷登记', D.my_name(), D.now(), D.now(), fid))
-    flash('已转为缺陷（状态：待定位），可到缺陷库补充禅道链接', 'success')
+    flash('已转为缺陷（状态：待修复），可到缺陷库补充禅道链接', 'success')
     return redirect(url_for('dept_testing.feedbacks'))
 
 
@@ -5850,39 +5852,42 @@ def my_todos(db, username):
             'level': 'none',
             'url': '/dept_testing/campaigns/%d/cases/%d/review' % (r['campaign_id'] or 0, r['case_id']),
         })
-    # 3) 指派给我的未关闭缺陷。
+    # 3) 我手上的缺陷：处理人看修复，验证人看待验证（v17.9.41.0 把验收人算进来）
     try:
         marks = ','.join('?' * len(aliases))
         bugs = D.q(
-            'SELECT d.id, d.bug_no, d.description, d.status, d.severity, d.assignee, '
+            'SELECT d.id, d.bug_no, d.title, d.description, d.status, d.severity, d.assignee, d.verifier, '
             '       c.name AS campaign_name '
             'FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id '
-            'WHERE d.status NOT IN ("已关闭","已解决") AND d.assignee IN (%s) '
-            'ORDER BY d.id DESC LIMIT 40' % (D.t('qt_defects'), D.t('qt_campaigns'), marks),
-            tuple(aliases))
+            'WHERE d.status<>"已关闭" AND (d.assignee IN (%s) OR d.verifier IN (%s)) '
+            'ORDER BY d.id DESC LIMIT 40' % (D.t('qt_defects'), D.t('qt_campaigns'), marks, marks),
+            tuple(aliases) + tuple(aliases))
     except Exception:
         bugs = []
     for b in bugs:
         st = (b.get('status') or '')
-        if st == '挂起':
+        is_ver = (b.get('verifier') or '') in aliases and (b.get('assignee') or '') not in aliases
+        if st == '挂起' and not is_ver:
             act = '挂起中'
-        elif st in ('已解决', '待验证', '已验证', '待回归'):
+        elif st == '已解决' and is_ver:
             act = '验证缺陷'
+        elif st == '已解决':
+            continue  # 等着验证人看，处理人这里不再刷存在感
         else:
-            act = '修复缺陷'
+            act = '修复缺陷' if not is_ver else '看着办'
         out.append({
             'id': b['id'],
-            'title': '%s %s' % (b.get('bug_no') or ('BUG-%04d' % b['id']),
-                                (b.get('description') or '')[:48]),
+            # 编号已经在 code 列单独展示，标题只放标题本身，避免“编号 编号 标题”重复
+            'title': (b.get('title') or b.get('description') or ('缺陷 #%d' % b['id'])).split('\n')[0][:48],
             'project': '部门测试 · %s' % (b.get('campaign_name') or '缺陷'),
             'code': b.get('bug_no') or '',
             'action': act,
-            'status': st,
+            'status': D.status_label(st),
             'todo': act,
             'due': '',
             'days_left': None,
             'level': 'none',
-            'url': '/dept_testing/defects?q=%s' % quote(b.get('bug_no') or '', safe=''),
+            'url': '/dept_testing/defects/%d' % b['id'],
         })
     # 4) 挂起到期提醒（v17.9.40.0）：挂起超过 30 天没动，在工作台提醒一次，别让缺陷悄悄死在挂起里。
     try:
@@ -5913,7 +5918,7 @@ def my_todos(db, username):
             'due': (b.get('updated_at') or '')[:10],
             'days_left': 0,
             'level': 'overdue',
-            'url': '/dept_testing/defects?q=%s' % quote(b.get('bug_no') or '', safe=''),
+            'url': '/dept_testing/defects/%d' % b['id'],
         })
     order = {'overdue': 0, 'soon': 1, 'near': 2, 'later': 3, 'none': 4}
     out.sort(key=lambda x: order.get(x.get('level'), 9))

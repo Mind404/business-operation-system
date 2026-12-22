@@ -38,6 +38,7 @@
   .bug-status.s-reopen { background:#fdf2f8;color:#be185d; }
   .bug-status.s-hold { background:#f1f5f9;color:#52637a; }
   .bug-status-form { width:100%;display:grid;grid-template-columns:minmax(0,1fr) 24px;align-items:center;gap:4px;margin-top:6px; }
+  .st-inline{width:100%;height:30px;border:1px solid #d6deea;border-radius:8px;font-size:13px;padding:1px 6px;background:#fff;color:#0f1b2d;font-weight:600}
   .bug-status-form select { width:100%;min-width:0;height:26px;padding:1px 3px;border:1px solid #d6deea;border-radius:7px;background:#fff;font-size:12.5px;color:#334155; }
   .bug-status-form button { width:24px;height:24px;padding:0;border:1px solid #d6deea;border-radius:7px;background:#f8fafc;color:#334155;font-size:12.5px;cursor:pointer; }
   .bug-status-form button:hover { border-color:#93b4f4;color:#1d4ed8;background:#eff6ff; }
@@ -51,7 +52,7 @@
 </style>
 <div class="qt-wrap">
   <div class="qt-head">
-    <div><h1>缺陷管理</h1><p>按测试任务归集和跟踪；转测之外发现的问题也可独立登记。状态按待定位 → 待修复 → 修复中 → 已解决 → 已关闭流转（挂起＝延期），关闭后可重新打开；每一步在详情里点动作按钮，系统自动记录流转人与时间。<span class="qt-small qt-muted" style="display:inline-block;margin-left:4px">「转需求」会新建一条需求并关联此缺陷，缺陷仍留在部门测试；已有转换需求的缺陷显示「已关联需求」；测试任务带入的「已归属需求」仍可转修复需求。</span></p></div>
+    <div><h1>缺陷管理</h1><p>状态按 待修复 → 修复中 → 待验证 → 已关闭 流转（挂起＝延期）。列表里可以直接改状态；处理、贴图、交接都在详情页的处理区，谁做的、什么时候做的系统自动留痕。<span class="qt-small qt-muted" style="display:inline-block;margin-left:4px">「转需求」会打开需求工单登记页并把这条缺陷的事实带过去，提交后缺陷自动关闭（原因：转出），两边互相可跳。</span></p></div>
     <div class="qt-head-actions">
       {% if qt_can_register_defect %}<a class="qt-btn qt-btn-primary" href="{{ url_for('dept_testing.defect_new', ref=ref) if ref else url_for('dept_testing.defect_new') }}">＋ 登记缺陷</a>{% endif %}
       <a class="qt-btn" href="{{ url_for('dept_testing.bug_export', campaign=campaign, q=keyword, status=status) }}" title="导出当前筛选的缺陷，含严重程度、处理人、复现步骤与解决说明">导出 Excel</a>
@@ -79,7 +80,7 @@
       </select>
       <input class="qt-input" name="q" value="{{ keyword }}" placeholder="缺陷号 / 描述 / 需求 / 用例" style="max-width:260px">
       <select class="qt-input" name="status" style="max-width:130px">
-        <option value="">全部状态</option>{% for s in defect_status %}<option value="{{ s }}" {{ 'selected' if s==status }}>{{ s }}</option>{% endfor %}
+        <option value="">全部状态</option>{% for s in defect_status %}<option value="{{ s }}" {{ 'selected' if s==status_label }}>{{ s }}</option>{% endfor %}
       </select>
       <button class="qt-btn">筛选</button>
       {% if keyword or status or campaign %}<a class="qt-btn" href="{{ url_for('dept_testing.defects', ref=ref) if ref else url_for('dept_testing.defects') }}" style="margin-left:4px">清除筛选</a>{% endif %}
@@ -103,7 +104,7 @@
         {% set zurl = d.zentao_url or ((d.bug_no or '') if (d.bug_no or '').startswith('http') else '') %}
         {% set ver = d.round_version or d.found_version or d.target_version or '—' %}
         {% set hl = highlight|int if highlight else 0 %}
-          <tr id="bug-hit-{{ d.id }}" class="bug-row{{ ' is-highlight' if hl and d.id|int == hl }}" data-href="{{ url_for('dept_testing.task_defect_edit', cid=d.campaign_id, bid=d.id, return_to=request.full_path) if (d.campaign_id and d.can_edit) else '' }}">
+          <tr id="bug-hit-{{ d.id }}" class="bug-row{{ ' is-highlight' if hl and d.id|int == hl }}" data-href="{{ url_for('dept_testing.defect_page', bid=d.id) }}">
             <td class="bug-no-cell">
               <div class="bug-id">{{ d.display_no }}</div>
               <div class="qt-small qt-muted">{{ (d.created_at or '')[:16] }}</div>
@@ -146,11 +147,21 @@
             </td>
             <td class="qt-small c-exec"><span class="qt-tag {{ 't-green' if (d.exec_result or '')=='pass' else ('t-red' if (d.exec_result or '')=='fail' else ('t-amber' if (d.exec_result or '')=='blocked' else 't-gray')) }}">{{ {'pass':'PASS','fail':'FAIL','blocked':'BLOCKED'}.get(d.exec_result or '', '—') }}</span></td>
             <td class="c-status">
-              <span class="bug-status {{ st_cls }}">{{ st }}</span>
+              {% if st == '已关闭' %}
+              <span class="bug-status s-closed">{{ d.st_label }}</span>
+              {% else %}
+              <form method="post" action="{{ url_for('dept_testing.defect_status', bid=d.id) }}" class="bug-status-form">
+                <select name="status" class="st-inline" data-cur="{{ d.st_label }}" title="直接改状态；要走对应动作、该填的项会在详情里补">
+                  <option value="">{{ d.st_label }}</option>
+                  {% for tgt in defect_status %}{% if tgt != d.st_label and tgt != '已关闭' %}
+                  <option value="{{ tgt }}">{{ tgt }}</option>
+                  {% endif %}{% endfor %}
+                </select>
+              </form>
+              {% endif %}
             </td>
             <td class="bug-toggle c-ops" style="white-space:nowrap">
-              <button type="button" class="qt-btn qt-btn-sm bug-more" data-target="bd-{{ d.id }}" data-url="{{ url_for('dept_testing.defect_detail', bid=d.id) }}" aria-expanded="false">详情</button>
-              {% if d.can_edit %}<button type="button" class="qt-btn qt-btn-sm bug-more" data-status="1" data-target="bd-{{ d.id }}" data-url="{{ url_for('dept_testing.defect_detail', bid=d.id) }}" title="展开后在「改状态」下拉里选目标状态，系统自动要走对应动作">改状态</button>{% endif %}
+              <a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.defect_page', bid=d.id) }}">打开</a>
               {% if d.can_edit %}<a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.task_defect_edit', cid=d.campaign_id, bid=d.id, return_to=request.full_path) if d.campaign_id else url_for('dept_testing.defect_standalone_edit', bid=d.id, return_to=request.full_path) }}">修改</a>{% endif %}
             </td>
           </tr>
@@ -170,46 +181,16 @@
   </div>
 </div>
 <script>
-document.querySelectorAll('.bug-more').forEach(function (btn) {
-  var busy = false;
-  btn.addEventListener('click', function (e) {
-    e.stopPropagation();
-    var id = btn.getAttribute('data-target');
-    var row = document.getElementById(id);
-    if (row) {
-      var open = row.hasAttribute('hidden');
-      if (open) { row.removeAttribute('hidden'); } else { row.setAttribute('hidden', ''); }
-      btn.textContent = open ? '收起' : '详情';
-      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-      if (open && btn.getAttribute('data-status')) {
-        var sd = row.querySelector('.def-status-select');
-        if (sd) { sd.focus(); }
-      }
-      return;
-    }
-    if (busy) { return; }
-    busy = true;
-    btn.textContent = '加载中…';
-    fetch(btn.getAttribute('data-url'), {credentials: 'same-origin'})
-      .then(function (r) { if (!r.ok) { throw new Error('HTTP ' + r.status); } return r.json(); })
-      .then(function (d) {
-        if (!d.ok || !d.html) { throw new Error(d.msg || '详情加载失败'); }
-        var tr = btn.closest('tr');
-        tr.insertAdjacentHTML('afterend', d.html);
-        btn.textContent = '收起';
-        btn.setAttribute('aria-expanded', 'true');
-        if (btn.getAttribute('data-status')) {
-          var nr = document.getElementById(id);
-          var sd = nr && nr.querySelector('.def-status-select');
-          if (sd) { sd.focus(); }
-        }
-      })
-      .catch(function (err) {
-        btn.textContent = '详情';
-        alert('详情加载失败：' + err.message + '，请刷新后重试');
-      })
-      .finally(function () { busy = false; });
-  });
+/* 行内状态下拉：选了就提交，走同一套动作内核（该填的项去详情页补） */
+document.addEventListener('change', function (e) {
+  var sel = e.target;
+  if (!sel.classList || !sel.classList.contains('st-inline')) { return; }
+  if (!sel.value) { return; }
+  sel.closest('form').submit();
+});
+document.addEventListener('click', function (e) {
+  var b = e.target.closest ? e.target.closest('.def-timeline-btn') : null;
+  if (!b) { return; }
 });
 /* 状态下拉：只列可达状态；选中后露出该动作必填项，提交仍走动作接口 */
 document.addEventListener('change', function (e) {

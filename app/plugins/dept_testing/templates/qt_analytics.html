@@ -42,7 +42,7 @@
       <div class="qt-metric"><span>通过率</span><b>{{ rate }}%</b></div>
       <div class="qt-metric"><span>不通过</span><b class="qt-red">{{ agg.get('fail', 0) }}</b></div>
       <div class="qt-metric"><span>阻塞</span><b class="qt-amber">{{ agg.get('blocked', 0) }}</b></div>
-      <div class="qt-metric"><span>未关闭缺陷</span><b>{{ (dagg.get('待定位', 0) + dagg.get('待修复', 0)) }}</b></div>
+      <div class="qt-metric"><span>未关闭缺陷</span><b>{{ (dagg.get('待修复', 0) + dagg.get('修复中', 0) + dagg.get('已解决', 0) + dagg.get('挂起', 0)) }}</b></div>
     </div>
   </div>
 

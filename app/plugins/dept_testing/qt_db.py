@@ -39,9 +39,28 @@ RESULT_TO_DT = {'pass': '通过', 'fail': '不通过', 'blocked': '阻塞', 'not
 RESULT_FROM_DT = {'通过': 'pass', '不通过': 'fail', '阻塞': 'blocked', '待测试': 'notrun'}
 
 ROUND_STATUS = ['准备中', '测试中', '已完成', '已归档']
-# v17.9.40.0：状态收敛为 5 步 + 挂起侧状态
-#   待定位 → 待修复 → 修复中 → 已解决（待验证并入此） → 已关闭，挂起=延期
-DEFECT_STATUS = ['待定位', '待修复', '修复中', '已解决', '已关闭', '挂起']
+# v17.9.41.0：状态收成 4 步 + 挂起，并取消“接单/确认”这一步
+#   待修复 → 修复中 → 待验证 → 已关闭，挂起=延期
+#   库里历史值 '已解决' 保留为内部码（大量统计/结论码与它同字），
+#   界面统一显示“待验证”，避免“已解决其实还没验证”的歧义。
+DEFECT_STATUS = ['待修复', '修复中', '已解决', '已关闭', '挂起']
+DEFECT_STATUS_UI = ['待修复', '修复中', '待验证', '已关闭', '挂起']
+DEFECT_STATUS_LABEL = {'待定位': '待修复', '待修复': '待修复', '修复中': '修复中',
+                       '已解决': '待验证', '已关闭': '已关闭', '挂起': '挂起'}
+DEFECT_STATUS_VALUE = {'待修复': '待修复', '修复中': '修复中', '待验证': '已解决',
+                       '已关闭': '已关闭', '挂起': '挂起'}
+
+
+def status_label(value):
+    """内部状态码 → 界面文案（历史值也一起收敛）。"""
+    v = (value or '').strip()
+    return DEFECT_STATUS_LABEL.get(v, v)
+
+
+def status_value(label):
+    """界面文案 → 内部状态码；认不出就原样返回。"""
+    v = (label or '').strip()
+    return DEFECT_STATUS_VALUE.get(v, v)
 # v17.9.40.1：结论码与关闭原因拆开。结论码说明“为什么结束”，关闭原因只分三类派生。
 # 解决时必选的结论码（对齐禅道 7 类 + 转需求，口径可统计）
 DEFECT_RESOLUTION = ['已解决', '设计如此', '重复缺陷', '外部原因', '无法重现', '延期处理', '不予解决', '转需求']
@@ -55,10 +74,11 @@ DEFECT_CLOSE_REASON_LEGACY = {'验证通过': '验证通过', '转需求': '转�
 # 非修复类关闭（允许批量）：这些结论不走验证
 DEFECT_CLOSE_NONFIX = ['设计如此', '重复缺陷', '外部原因', '无法重现', '延期处理', '不予解决']
 # 状态可达矩阵：状态下拉只给当前状态能去的地方，选了走对应动作，不裸改字段
+# v17.9.41.0：去掉“待修复 → 待修复（确认/改派）”，转派不再等于改状态；关闭统一走“关闭缺陷”
 DEFECT_NEXT = {
     '待定位': ['待修复', '挂起', '已关闭'],
-    '待修复': ['待修复', '修复中', '挂起', '已关闭'],
-    '修复中': ['待修复', '已解决', '挂起'],
+    '待修复': ['修复中', '挂起', '已关闭'],
+    '修复中': ['已解决', '待修复', '挂起', '已关闭'],
     '已解决': ['已关闭', '修复中', '待修复'],
     '挂起': ['待修复', '已解决', '已关闭'],
     '已关闭': ['修复中'],
@@ -66,11 +86,12 @@ DEFECT_NEXT = {
 # 目标状态 → 动作名（同一目标在不同起点含义不同）
 DEFECT_STATUS_ACTION = {
     ('待定位', '待修复'): 'confirm', ('待定位', '挂起'): 'hang', ('待定位', '已关闭'): 'conclusion',
-    ('待修复', '待修复'): 'assign', ('待修复', '修复中'): 'start', ('待修复', '挂起'): 'hang',
-    ('待修复', '已关闭'): 'conclusion',
+    ('待修复', '修复中'): 'start', ('待修复', '挂起'): 'hang',
+    ('待修复', '已关闭'): 'close',
     ('修复中', '已解决'): 'resolve', ('修复中', '待修复'): 'back', ('修复中', '挂起'): 'hang',
+    ('修复中', '已关闭'): 'close',
     ('已解决', '已关闭'): 'close', ('已解决', '修复中'): 'reopen', ('已解决', '待修复'): 'back',
-    ('挂起', '待修复'): 'restore', ('挂起', '已解决'): 'resolve', ('挂起', '已关闭'): 'conclusion',
+    ('挂起', '待修复'): 'restore', ('挂起', '已解决'): 'resolve', ('挂起', '已关闭'): 'close',
     ('已关闭', '修复中'): 'reopen',
 }
 # 结论码 → 派生关闭原因
@@ -499,11 +520,17 @@ DT_EXTRA = {
                    # v17.9.40.1 缺陷对齐禅道：独立标题、禅道原单号、指派时间、确认留痕
                    ('title', 'TEXT DEFAULT ""'), ('zentao_id', 'TEXT DEFAULT ""'),
                    ('assigned_at', 'TEXT DEFAULT ""'), ('confirmed_at', 'TEXT DEFAULT ""'),
-                   ('confirmed_by', 'TEXT DEFAULT ""')],
+                   ('confirmed_by', 'TEXT DEFAULT ""'),
+                   # v17.9.41.0 谁负责验证：提交解决时按任务负责人/提报人自动落下来，
+                   # 验证关闭与工作台“验证缺陷”待办都认这个字段
+                   ('verifier', 'TEXT DEFAULT ""'), ('verifier_name', 'TEXT DEFAULT ""'),
+                   ('ready_at', 'TEXT DEFAULT ""')],
     # v17.9.40.1 事件表补两列：区分系统动作与人工备注，并记下执行人角色
     'qt_defect_events': [('kind', 'TEXT DEFAULT "system"'), ('actor_role', 'TEXT DEFAULT ""'),
                          ('field', 'TEXT DEFAULT ""'), ('old_value', 'TEXT DEFAULT ""'),
-                         ('new_value', 'TEXT DEFAULT ""')],
+                         ('new_value', 'TEXT DEFAULT ""'),
+                         # v17.9.41.0 每一步都能带图/带附件：JSON 数组 [{name, stored, size}]
+                         ('attachments', 'TEXT DEFAULT ""')],
     'qt_requirements': [('dev_plan', 'TEXT DEFAULT ""'), ('change_scope', 'TEXT DEFAULT ""'),
                          ('test_scope', 'TEXT DEFAULT ""'), ('qa_test_points', 'TEXT DEFAULT ""'),
                          ('self_test_points', 'TEXT DEFAULT ""'), ('test_plan_snapshot_at', 'TEXT DEFAULT ""')],
@@ -705,6 +732,18 @@ def ensure():
                             (first[:120], r[0]))
         except Exception:
             pass
+    except Exception:
+        pass
+    # v17.9.41.0：取消“待定位/接单”这一步，待定位并入待修复；老事件的起止状态一起收敛，
+        # 否则详情里会出现界面上已经没有的状态名。
+    try:
+        con.execute("UPDATE %s SET status='待修复' WHERE status='待定位'" % _T['qt_defects'])
+        con.execute("UPDATE %s SET from_status='待修复' WHERE from_status='待定位'" % _T['qt_defect_events'])
+        con.execute("UPDATE %s SET to_status='待修复' WHERE to_status='待定位'" % _T['qt_defect_events'])
+        # 待验证的缺陷补一个验证人：默认给提报人（多数是测试），没有就留给处理人的同事自己选
+        con.execute("UPDATE %s SET verifier=created_by, verifier_name=created_by "
+                    "WHERE status='已解决' AND COALESCE(verifier,'')='' AND COALESCE(created_by,'')<>''"
+                    % _T['qt_defects'])
     except Exception:
         pass
     # 已完成迭代冻结用例集：完成后新增用例不得倒灌进历史迭代
@@ -1159,7 +1198,7 @@ def campaign_stats(cid):
     reqs = len(task_requirement_ids(cid))
     cases = len(task_case_ids(cid))
     rounds = scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=?' % t('qt_rounds'), (cid,))
-    defects = scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=? AND status!="已解决"' % t('qt_defects'), (cid,))
+    defects = scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=? AND status!="已关闭"' % t('qt_defects'), (cid,))
     done = scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=? AND status IN ("已完成","已归档")' % t('qt_rounds'), (cid,))
     return {'reqs': reqs, 'cases': cases, 'rounds': rounds, 'done_rounds': done, 'open_defects': defects}
 
@@ -1287,7 +1326,7 @@ def round_stats(rid):
         'pass': m.get('pass', 0), 'fail': m.get('fail', 0), 'blocked': m.get('blocked', 0),
         'notrun': max(case_total - executed, 0), 'executed': executed,
         'reqs': len(scope),
-        'defects': scalar('SELECT COUNT(*) FROM %s WHERE round_id=? AND status!="已解决"' % t('qt_defects'), (rid,)),
+        'defects': scalar('SELECT COUNT(*) FROM %s WHERE round_id=? AND status!="已关闭"' % t('qt_defects'), (rid,)),
     }
     d['rate'] = round(d['pass'] * 100.0 / executed, 1) if executed else 0
     d['progress'] = round(executed * 100.0 / case_total, 1) if case_total else 0
