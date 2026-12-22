@@ -2314,7 +2314,7 @@ DEFECT_ACTION_NEEDS = {
     'start': [],
     'resolve': ['resolution', 'version', 'note'],
     'close': ['close_reason'],
-    'conclusion': ['resolution'],
+    'conclusion': ['resolution', 'note'],
     'reopen': ['note'],
     'back': ['note'],
     'hang': ['note'],
