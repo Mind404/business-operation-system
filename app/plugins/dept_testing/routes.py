@@ -2285,13 +2285,24 @@ def _user_label(username, users=None):
 
 @blueprint.route('/campaigns/<int:cid>/cases/<int:case_id>/review', methods=['GET'])
 def case_review_page(cid, case_id):
-    c = _campaign_or_404(cid)
-    if not c:
-        return redirect(url_for('dept_testing.campaigns'))
-    case = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=? AND deleted_at IS NULL'
-                 % D.t('qt_cases'), (case_id, cid))
+    # v17.9.38：公共用例库（campaign_id=0）的会签走同一页面，不再被 campaign 校验挡掉
+    lib_mode = (cid == 0)
+    if lib_mode:
+        c = {'id': 0, 'name': '公共用例库', 'product_code': '', 'target_version': ''}
+        case = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=0 AND deleted_at IS NULL'
+                     % D.t('qt_cases'), (case_id,))
+        if case:
+            c['product_code'] = case.get('product_code') or ''
+    else:
+        c = _campaign_or_404(cid)
+        if not c:
+            return redirect(url_for('dept_testing.campaigns'))
+        case = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=? AND deleted_at IS NULL'
+                     % D.t('qt_cases'), (case_id, cid))
     if not case:
         flash('用例不存在', 'error')
+        if lib_mode:
+            return redirect(url_for('dept_testing.assets'))
         return redirect(url_for('dept_testing.campaign_detail', cid=cid, tab='cases'))
     users = _platform_users()
     reviewer_rows = D.q('SELECT * FROM %s WHERE case_id=? ORDER BY id' % D.t('qt_case_reviewers'), (case_id,))
@@ -2303,26 +2314,37 @@ def case_review_page(cid, case_id):
     me = D.me()
     my_row = next((r for r in reviewer_rows if r['reviewer'] == me and r['decision'] == 'pending'), None)
     is_admin = D.is_admin()
-    return render_template('qt_case_review.html', **_ctx(page='campaigns', c=c, case=case, users=users,
+    return render_template('qt_case_review.html', **_ctx(page='assets' if lib_mode else 'campaigns',
+                                                        c=c, case=case, users=users, library=lib_mode,
                                                         reviewers=reviewer_rows, logs=logs,
                                                         my_row=my_row, is_admin=is_admin,
-                                                        can_edit=D.can_edit(c)))
+                                                        can_edit=(D.can_edit_library() if lib_mode
+                                                                  else D.can_edit(c))))
 
 
 @blueprint.route('/campaigns/<int:cid>/cases/<int:case_id>/review', methods=['POST'])
 def case_review(cid, case_id):
-    c = _campaign_or_404(cid)
-    if not c:
-        return _deny('任务不存在')
+    lib_mode = (cid == 0)
+    if lib_mode:
+        c = {'id': 0, 'name': '公共用例库'}
+    else:
+        c = _campaign_or_404(cid)
+        if not c:
+            return _deny('任务不存在')
     action = (request.form.get('action') or '').strip()
     # 被指派的评审人即使不是任务成员，也可以完成自己的会签
     assigned = action in ('approve', 'reject') and D.one(
         'SELECT 1 FROM %s WHERE case_id=? AND reviewer=? AND decision="pending"'
         % D.t('qt_case_reviewers'), (case_id, D.me()))
-    if not D.can_edit(c) and not assigned:
+    allowed_edit = D.can_edit_library() if lib_mode else D.can_edit(c)
+    if not allowed_edit and not assigned:
         return _deny()
-    case = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=? AND deleted_at IS NULL'
-                 % D.t('qt_cases'), (case_id, cid))
+    if lib_mode:
+        case = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=0 AND deleted_at IS NULL'
+                     % D.t('qt_cases'), (case_id,))
+    else:
+        case = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=? AND deleted_at IS NULL'
+                     % D.t('qt_cases'), (case_id, cid))
     if not case:
         return _deny('用例不存在')
     remark = (request.form.get('remark') or '').strip()
@@ -2345,8 +2367,9 @@ def case_review(cid, case_id):
         for rv in reviewers:
             D.run('INSERT INTO %s(case_id, reviewer, decision, remark, created_at) VALUES (?,?,?,?,?)'
                   % D.t('qt_case_reviewers'), (case_id, rv, 'pending', '', D.now()))
-        D.run('UPDATE %s SET review_status=?, final_reviewed_at=NULL WHERE id=? AND campaign_id=?'
-              % D.t('qt_cases'), ('reviewing', case_id, cid))
+        D.run('UPDATE %s SET review_status=?, final_reviewed_at=NULL WHERE id=?%s'
+              % (D.t('qt_cases'), '' if lib_mode else ' AND campaign_id=?'),
+              (('reviewing', case_id) if lib_mode else ('reviewing', case_id, cid)))
         D.run('INSERT INTO %s(case_id, action, operator, remark, created_at) VALUES (?,?,?,?,?)'
               % D.t('qt_case_review_logs'), (case_id, 'submit', D.me(), remark, D.now()))
         flash('已提交 %d 人会签评审' % len(reviewers), 'success')
@@ -2370,8 +2393,10 @@ def case_review(cid, case_id):
             final = 'approved'
         else:
             final = 'reviewing'
-        D.run('UPDATE %s SET review_status=?, final_reviewed_at=? WHERE id=? AND campaign_id=?'
-              % D.t('qt_cases'), (final, D.now() if final != 'reviewing' else None, case_id, cid))
+        D.run('UPDATE %s SET review_status=?, final_reviewed_at=? WHERE id=?%s'
+              % (D.t('qt_cases'), '' if lib_mode else ' AND campaign_id=?'),
+              ((final, D.now() if final != 'reviewing' else None, case_id) if lib_mode
+               else (final, D.now() if final != 'reviewing' else None, case_id, cid)))
         D.run('INSERT INTO %s(case_id, action, operator, remark, created_at) VALUES (?,?,?,?,?)'
               % D.t('qt_case_review_logs'), (case_id, action, me, remark, D.now()))
         flash({'approved': '评审通过，用例已定稿', 'rejected': '已打回，等待修改后重新提审',
@@ -5692,6 +5717,25 @@ def global_search(q, username):
             })
     except Exception:
         pass
+    # v17.9.38：用例库也必须进全局搜索（此前只搜任务与缺陷，编号/标题搜不到用例）
+    try:
+        _cc, _ca = listkit.like_any(q, ['code', 'COALESCE(ref_code,"")', 'title', 'COALESCE(demand_no,"")'])
+        for cs in D.q('SELECT id,code,title,campaign_id,product_code,review_status FROM %s '
+                      'WHERE deleted_at IS NULL AND %s ORDER BY id DESC LIMIT 6'
+                      % (D.t('qt_cases'), _cc), tuple(_ca)):
+            _url = '/dept_testing/campaigns/%d?tab=cases#case-%d' % (cs['campaign_id'] or 0, cs['id'])
+            if not cs['campaign_id']:
+                _url = '/dept_testing/assets?q=%s' % quote(cs['code'] or cs['title'] or '', safe='')
+            out.append({
+                'type': '用例',
+                'title': '%s %s' % (cs.get('code') or '', cs.get('title') or ''),
+                'subtitle': ' · '.join(x for x in (
+                    cs.get('product_code') or '', '评审：' + (cs.get('review_status') or 'draft')
+                    if cs.get('review_status') else '') if x),
+                'url': _url,
+            })
+    except Exception:
+        pass
     try:
         _dc, _da = listkit.like_any(q, ['COALESCE(bug_no,"")', 'description'])
         for d in D.q('SELECT id,bug_no,description,status FROM %s '
@@ -5778,7 +5822,7 @@ def my_todos(db, username):
             '  SELECT 1 FROM %s r WHERE r.campaign_id=cs.campaign_id '
             '  AND COALESCE(r.status,"") NOT IN ("已完成","已归档"))) '
             'ORDER BY cr.id' % (D.t('qt_case_reviewers'), D.t('qt_cases'), D.t('qt_campaigns'),
-                               D.t('qt_rounds'), marks),
+                               marks, D.t('qt_rounds')),
             ('pending',) + tuple(aliases))
     except Exception:
         rows = []
@@ -5815,9 +5859,11 @@ def my_todos(db, username):
                                 (b.get('description') or '')[:48]),
             'project': '部门测试 · %s' % (b.get('campaign_name') or '缺陷'),
             'code': b.get('bug_no') or '',
-            'action': '修复缺陷',
+            'action': ('验证缺陷' if (b.get('status') or '') in ('待验证', '已验证', '待回归')
+                       else '修复缺陷'),
             'status': b.get('status') or '',
-            'todo': '修复缺陷',
+            'todo': ('验证缺陷' if (b.get('status') or '') in ('待验证', '已验证', '待回归')
+                     else '修复缺陷'),
             'due': '',
             'days_left': None,
             'level': 'none',

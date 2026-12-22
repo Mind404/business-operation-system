@@ -5,7 +5,7 @@
 {% include 'qt_nav.html' %}
 <div class="qt-wrap">
   <div class="qt-small" style="margin-bottom:8px">
-    <a href="{{ url_for('dept_testing.campaign_detail', cid=c.id, tab='cases') }}" style="color:inherit;text-decoration:none">← 返回 {{ c.name }} / 用例设计</a>
+    <a href="{% if library %}{{ url_for('dept_testing.assets') }}{% else %}{{ url_for('dept_testing.campaign_detail', cid=c.id, tab='cases') }}{% endif %}" style="color:inherit;text-decoration:none">← 返回 {{ c.name }} / 用例设计</a>
   </div>
 
   <div class="qt-head">
@@ -17,8 +17,8 @@
       <p>{{ c.product_code or '未指定产品' }} · {{ c.target_version or '-' }} · {{ case.priority }}优先级 · {{ case.case_type or '未分类' }}{% if case.test_env %} · {{ case.test_env }}{% endif %}</p>
     </div>
     <div class="qt-head-actions">
-      {% if can_edit %}<a class="qt-btn" href="{{ url_for('dept_testing.campaign_detail', cid=c.id, tab='cases') }}#case-{{ case.id }}">编辑用例</a>{% endif %}
-      <a class="qt-btn" href="{{ url_for('dept_testing.campaign_detail', cid=c.id, tab='cases') }}">返回用例列表</a>
+      {% if can_edit %}<a class="qt-btn" href="{% if library %}{{ url_for('dept_testing.assets', edit=case.id) }}{% else %}{{ url_for('dept_testing.campaign_detail', cid=c.id, tab='cases') }}#case-{{ case.id }}{% endif %}">编辑用例</a>{% endif %}
+      <a class="qt-btn" href="{% if library %}{{ url_for('dept_testing.assets') }}{% else %}{{ url_for('dept_testing.campaign_detail', cid=c.id, tab='cases') }}{% endif %}">返回用例列表</a>
     </div>
   </div>
 
