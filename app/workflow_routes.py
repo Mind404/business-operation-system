@@ -234,13 +234,17 @@ def _inject_workflow_nav():
     try:
         if not session.get('user_id'):
             return {'workflow_pending_count': 0}
-        db = sqlite3.connect(current_app.config['DATABASE'], timeout=3.0)
+        # v17.9.49.0：全局导航每个页面都渲染，这里改为复用请求级主库连接，不再每页新开一次
+        try:
+            import plugin_system
+            db = plugin_system._main_db()
+        except Exception:
+            db = sqlite3.connect(current_app.config['DATABASE'], timeout=3.0)
         c = db.execute(
             "SELECT COUNT(*) c FROM wf_tasks t JOIN wf_instances i ON i.id=t.instance_id "
             "WHERE t.status='pending' AND i.status IN ('running','waiting') "
             "AND ((t.assignee_id IS NOT NULL AND t.assignee_id=?) OR (t.candidate_role<>'' AND t.candidate_role=?))",
             (session.get('user_id'), session.get('user_role', ''))).fetchone()['c']
-        db.close()
         return {'workflow_pending_count': c}
     except Exception:
         return {'workflow_pending_count': 0}

@@ -2359,6 +2359,13 @@ def _ensure_timeout_monitor(app):
     if getattr(app, '_wf_timeout_monitor_started', False):
         return
     setattr(app, '_wf_timeout_monitor_started', True)
+    # v17.9.49.0：多进程只让一个进程扫超时提醒，其余进程不再重复扫库
+    try:
+        import bg_leader
+        if not bg_leader.acquire('wf_timeout_monitor'):
+            return
+    except Exception:
+        pass
 
     def _loop():
         time.sleep(15)

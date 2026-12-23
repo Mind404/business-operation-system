@@ -13,9 +13,42 @@
 """
 import json
 import sqlite3
+import threading
 from datetime import datetime, timedelta
 
 from flask import current_app
+
+# v17.9.49.0 性能：锁定状态在页面上会被查十几次（每个插件入口一个徽标），
+# 旧实现每次都新建连接并在同一条连接上跑 CREATE TABLE / CREATE INDEX。
+# 建表语句即使已存在也要取一次写锁，20 人同时刷新就等于持续抢锁——
+# 表现为「有的页面偶尔卡 1~3 秒」。改为：进程内建表只做一次，连接请求内复用。
+_LOCAL = threading.local()
+_TABLE_READY = {'done': False}
+_LOCAL_LOCK = threading.Lock()
+
+
+class _KeepOpenConnection(object):
+    """连接包装：调用方 close() 变空操作，句柄归属请求或线程，不在这里释放。"""
+    __slots__ = ('_wrap_con',)
+
+    def __init__(self, con):
+        object.__setattr__(self, '_wrap_con', con)
+
+    def close(self):
+        return None
+
+    def __getattr__(self, name):
+        return getattr(self._wrap_con, name)
+
+    def __setattr__(self, name, value):
+        setattr(self._wrap_con, name, value)
+
+    def __enter__(self):
+        self._wrap_con.__enter__()
+        return self
+
+    def __exit__(self, *exc):
+        return self._wrap_con.__exit__(*exc)
 
 TABLE = 'lock_change_requests'
 
@@ -40,17 +73,32 @@ def _now():
 
 
 def _con():
-    con = sqlite3.connect(current_app.config['DATABASE'], timeout=10.0)
-    con.row_factory = sqlite3.Row
-    con.execute('PRAGMA busy_timeout = 10000')
-    return con
+    # 请求内复用平台主库的请求级连接（plugin_system._main_db 已按请求缓存），
+    # 后台线程/启动阶段退回本线程一条常驻连接。
+    try:
+        from flask import has_request_context
+        if has_request_context():
+            import plugin_system
+            return _KeepOpenConnection(plugin_system._main_db())
+    except Exception:
+        pass
+    con = getattr(_LOCAL, 'con', None)
+    if con is None:
+        con = sqlite3.connect(current_app.config['DATABASE'], timeout=10.0)
+        con.row_factory = sqlite3.Row
+        con.execute('PRAGMA busy_timeout = 10000')
+        _LOCAL.con = con
+    return _KeepOpenConnection(con)
 
 
 def ensure_table(con=None):
     own = con is None
     if own:
         con = _con()
-    con.execute('''CREATE TABLE IF NOT EXISTS %s (
+    if not _TABLE_READY['done']:
+        with _LOCAL_LOCK:
+            if not _TABLE_READY['done']:
+                con.execute('''CREATE TABLE IF NOT EXISTS %s (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         kind TEXT NOT NULL,
         plugin TEXT DEFAULT '',
@@ -69,10 +117,18 @@ def ensure_table(con=None):
         created_at TEXT DEFAULT (datetime('now','localtime')),
         reviewed_at TEXT DEFAULT ''
     )''' % TABLE)
-    con.execute('CREATE INDEX IF NOT EXISTS idx_lock_req_status ON %s(status, kind)' % TABLE)
-    con.execute('CREATE INDEX IF NOT EXISTS idx_lock_req_target ON %s(kind, target_key)' % TABLE)
+                con.execute('CREATE INDEX IF NOT EXISTS idx_lock_req_status ON %s(status, kind)' % TABLE)
+                con.execute('CREATE INDEX IF NOT EXISTS idx_lock_req_target ON %s(kind, target_key)' % TABLE)
+                try:
+                    con.commit()
+                except Exception:
+                    pass
+                _TABLE_READY['done'] = True
     if own:
-        con.commit()
+        try:
+            con.commit()
+        except Exception:
+            pass
         con.close()
 
 

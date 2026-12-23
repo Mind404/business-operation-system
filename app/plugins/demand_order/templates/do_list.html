@@ -660,29 +660,29 @@
     <div class="dq-table-head">
       <div>
         <b>工单列表</b>
-        <span>按优先级和预计需求时间排序，点击整行查看或处理</span>
+        <span>按优先级和预计需求时间排序，点左侧需求名称查看或处理</span>
       </div>
       <div class="dq-table-tools">
-        <span class="dq-table-note">点击整行进入详情 · 需求名称与响应状态为视觉重点</span>
+        <span class="dq-table-note">点左侧需求列进入详情 · 右侧状态、采纳、闭环、预计时间只看不改</span>
       </div>
     </div>
     <div class="dq-table-wrap">
       <table class="dq-table dq-sheet dq-demand-table">
         <thead>
           <tr>
-            <th style="width:37%" data-col="demand">需求（编号 / 名称 / 内容）</th>
-            <th style="width:13%" data-col="source">来源 / 单位</th>
-            <th style="width:12%" data-col="response">版本响应</th>
-            <th style="width:17%" data-col="node">响应状态 / 责任人</th>
-            <th style="width:5%" data-col="adopted">采纳</th>
-            <th style="width:7%" data-col="closed">闭环</th>
-            <th style="width:9%" data-col="expected">预计时间</th>
+            <th style="width:34%" data-col="demand">需求（编号 / 名称 / 内容）</th>
+            <th style="width:11%" data-col="source">来源 / 单位</th>
+            <th style="width:10%" data-col="response">版本响应</th>
+            <th style="width:21%" data-col="node">响应状态 / 责任人</th>
+            <th style="width:6%" data-col="adopted">采纳</th>
+            <th style="width:8%" data-col="closed">闭环</th>
+            <th style="width:10%" data-col="expected">预计时间</th>
           </tr>
         </thead>
         <tbody>
         {% for r in rows %}
-        <tr data-return-hit="{{ r['id'] }}" class="dq-row{% if hl and (r['id']|string) == hl %} dq-return-hit{% endif %}" {% if r['can_view'] %}data-href="{{ url_for('demand_order.detail', order_id=r['id'], return_to=request.full_path) }}" tabindex="0" title="点击整行查看详情"{% else %}title="你不是这条需求的关系人，只能看到摘要"{% endif %}>
-          <td data-col="demand">
+        <tr data-return-hit="{{ r['id'] }}" class="dq-row{% if hl and (r['id']|string) == hl %} dq-return-hit{% endif %}"{% if not r['can_view'] %} title="你不是这条需求的关系人，只能看到摘要"{% endif %}>
+          <td data-col="demand"{% if r['can_view'] %} class="dq-cell-open" data-href="{{ url_for('demand_order.detail', order_id=r['id'], return_to=request.full_path) }}" tabindex="0" title="点击查看详情"{% endif %}>
             <div class="dq-demand-main">
               <div class="dq-demand-top">
                 <span class="dq-no">{{ r['no'] or '待编号' }}</span>
@@ -756,6 +756,15 @@
     .dq-wf:hover{border-color:#93c5fd;color:#1d4ed8}
     .dq-wf.on{background:#1d4ed8;border-color:#1d4ed8;color:#fff}
     .dq-wf.on b{color:#fff}
+    /* v17.9.49.0：状态列放宽、右侧三列允许换行，避免右侧内容被 nowrap 截断 */
+    .dq-demand-table td[data-col="adopted"],.dq-demand-table td[data-col="closed"],.dq-demand-table td[data-col="expected"]{white-space:normal;padding-left:6px;padding-right:6px;overflow:visible}
+    .dq-demand-table th[data-col="adopted"],.dq-demand-table th[data-col="closed"],.dq-demand-table th[data-col="expected"]{padding-left:6px;padding-right:6px}
+    .dq-demand-table td[data-col="node"] .dq-node{display:inline-block;max-width:100%}
+    .dq-demand-table td[data-col="node"] .dq-node-owner{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .dq-demand-table td[data-col="node"] small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .dq-cell-open{cursor:pointer}
+    .dq-cell-open:hover .dq-name{text-decoration:underline}
+    .dq-cell-open:focus-visible{outline:2px solid #93c5fd;outline-offset:-2px}
     .dq-flag-ok{color:#52637a;font-size:14px;font-weight:700}
     .dq-mini-flag{display:inline-block;margin-top:4px;padding:1px 6px;border-radius:4px;background:#fff7ed;color:#c2410c;font-size:12.5px}
     /* 12 列按业务表格铺开；窄屏保留全部列，用横向滚动而不是把列藏掉。 */
@@ -863,13 +872,14 @@
     }
   </style>
   <script>
-    document.querySelectorAll('.dq-row[data-href]').forEach(function (tr) {
-      function open() { window.location.href = tr.getAttribute('data-href'); }
-      tr.addEventListener('click', function (e) {
+    // v17.9.49.0：只有左侧需求列进入详情；右侧状态/采纳/闭环/预计时间不再跳转
+    document.querySelectorAll('td.dq-cell-open[data-href]').forEach(function (td) {
+      function open() { window.location.href = td.getAttribute('data-href'); }
+      td.addEventListener('click', function (e) {
         if (e.target.closest('a,button,input,select,textarea')) return;
         open();
       });
-      tr.addEventListener('keydown', function (e) {
+      td.addEventListener('keydown', function (e) {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
       });
     });

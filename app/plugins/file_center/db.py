@@ -44,10 +44,23 @@ def release_root():
     return p
 
 
+# v17.9.49.0 性能：切 journal_mode 每次都要取独占锁，多进程多线程并发时是主要卡顿源。
+# 库已是 WAL 后不再重复执行，进程内只需确认一次。
+_WAL_READY = False
+_SCHEMA_READY = False
+
+
 def connect():
+    global _WAL_READY
     con = sqlite3.connect(db_path(), timeout=15)
     con.row_factory = sqlite3.Row
-    con.execute('PRAGMA journal_mode=WAL')
+    if not _WAL_READY:
+        try:
+            if (con.execute('PRAGMA journal_mode').fetchone() or [''])[0].lower() != 'wal':
+                con.execute('PRAGMA journal_mode=WAL')
+        except Exception:
+            pass
+        _WAL_READY = True
     con.execute('PRAGMA foreign_keys=ON')
     return con
 
@@ -234,11 +247,16 @@ SCHEMA = [
 
 
 def ensure_schema():
+    """建表/建索引进程内只做一次（旧实现每次 connect 后都跑一遍 DDL，反复取写锁）。"""
+    global _SCHEMA_READY
+    if _SCHEMA_READY:
+        return
     con = connect()
     try:
         for sql in SCHEMA:
             con.execute(sql)
         con.commit()
+        _SCHEMA_READY = True
     finally:
         con.close()
 

@@ -1294,10 +1294,9 @@ def _plugin_enabled_map():
         return cache
     status = {}
     try:
-        con = sqlite3.connect(current_app.config['DATABASE'], timeout=3.0)
-        con.row_factory = sqlite3.Row
+        # v17.9.49.0：复用请求级主库连接，不再每个请求单独开一次库
+        con = _main_db()
         rows = con.execute('SELECT id, enabled FROM plugin_registry').fetchall()
-        con.close()
         status = {r['id']: bool(r['enabled']) for r in rows}
     except Exception:
         status = {}

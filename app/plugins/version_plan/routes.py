@@ -203,14 +203,29 @@ DDL = [
 
 
 # ---------------------------------------------------------------- 基础工具
+_ENSURE_DONE = False
+_ENSURE_LOCK = threading.Lock()
+
+
 def _ensure():
-    for logical, ddl in DDL:
-        if logical in _T:
-            continue
-        _T[logical] = create_plugin_table(PID, logical, ddl)
-    _migrate_customers_product()
-    _migrate_release_review()
-    _migrate_pool_hold()
+    """建表/补列是进程级一次性工作。
+    v17.9.49.0：旧实现没有完成标记，每个版本页请求都会重新走一遍
+    create_plugin_table + 三个 ALTER 迁移（一次请求 6 次开库、多次取写锁），
+    多进程多线程下会互相抢锁，用户侧看到的就是「隔一会儿卡一两秒」。"""
+    global _ENSURE_DONE
+    if _ENSURE_DONE:
+        return
+    with _ENSURE_LOCK:
+        if _ENSURE_DONE:
+            return
+        for logical, ddl in DDL:
+            if logical in _T:
+                continue
+            _T[logical] = create_plugin_table(PID, logical, ddl)
+        _migrate_customers_product()
+        _migrate_release_review()
+        _migrate_pool_hold()
+        _ENSURE_DONE = True
 
 
 def _migrate_customers_product():

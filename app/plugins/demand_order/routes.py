@@ -1401,8 +1401,21 @@ def _int(name, default=0):
 # ---------------------------------------------------------------- WBS 联动（v16.0.6.0）
 # WBS 是平台内置插件，表在主库；本插件是独立库，所以这里必须单开主库连接。
 def _main_db():
+    """主库连接（WBS 表在主库）。v17.9.49.0：改成复用请求级连接。
+
+    需求详情一页会查用户姓名、产品下拉、版本状态、WBS 佐证、测试信息，
+    旧实现每个辅助函数都新开一次主库连接（一页 14~28 次开库），
+    在 Windows 上每次 open 都要过一遍文件系统与杀软，累加起来就是秒级卡顿。
+    返回的代理对象 close() 是空操作，连接由请求结束时统一释放。
+    """
     import sqlite3
-    from flask import current_app
+    from flask import current_app, has_app_context
+    try:
+        import plugin_system
+        if has_app_context():
+            return plugin_system._RequestScopedConnection(plugin_system._main_db())
+    except Exception:
+        pass
     con = sqlite3.connect(current_app.config['DATABASE'], timeout=10.0)
     con.row_factory = sqlite3.Row
     return con

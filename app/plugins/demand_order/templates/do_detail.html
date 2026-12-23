@@ -640,6 +640,47 @@
       {% endif %}
     </div>
 
+    <style>
+    /* v17.9.49.0：测试方案子页底部统一操作条，去掉卡片内部的单点保存按钮 */
+    .tp-actionbar{position:sticky;bottom:0;z-index:6;display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between;margin-top:12px;padding:10px 12px;border:1px solid #dbeafe;border-radius:10px;background:rgba(248,251,255,.97);box-shadow:0 -2px 10px rgba(15,23,42,.06)}
+    .tp-actionbar-tip{font-size:12.5px;color:#475467;flex:1 1 320px;min-width:0}
+    .tp-actionbar-btns{display:flex;gap:8px;flex-wrap:wrap}
+    .tp-actionbar-btns .do-btn{min-width:96px}
+    </style>
+    <script>
+    document.addEventListener('DOMContentLoaded', function(){
+      var ta = document.querySelector('#tpForm textarea[name="test_plan_note"]');
+      var btn = document.getElementById('tpCacheBtn');
+      if (!ta || !btn) return;
+      var KEY = 'do_tp_draft_{{ row["id"] }}';
+      var hint = document.getElementById('tpCacheHint');
+      function stamp(){ var d=new Date(); return d.toLocaleString('zh-CN',{hour12:false}); }
+      function save(silent){
+        try{
+          localStorage.setItem(KEY, JSON.stringify({text: ta.value, at: stamp()}));
+          if(!silent && hint){ hint.textContent = '已缓存到本机 ' + stamp() + '（只在这台电脑这个浏览器有效，正式入库请点「保存草稿」）。'; }
+        }catch(e){ if(!silent && hint){ hint.textContent='本机缓存不可用（浏览器禁用了本地存储），请直接点「保存草稿」。'; } }
+      }
+      btn.addEventListener('click', function(){ save(false); });
+      ta.addEventListener('blur', function(){ save(true); });
+      try{
+        var raw = localStorage.getItem(KEY);
+        if(raw){
+          var d = JSON.parse(raw);
+          if(d && d.text && d.text !== ta.value && hint){
+            hint.textContent = '检测到本机缓存草稿（' + (d.at||'') + '）。';
+            var b = document.createElement('button');
+            b.type='button'; b.className='do-btn'; b.style.marginLeft='8px'; b.textContent='恢复缓存';
+            b.addEventListener('click', function(){
+              ta.value = d.text;
+              hint.textContent = '已恢复本机缓存，确认无误后点「保存草稿」入库。';
+            });
+            hint.appendChild(b);
+          }
+        }
+      }catch(e){}
+    });
+    </script>
     <div class="do-card" id="test-plan-card" style="border-color:#dbeafe;background:#f8fbff">
       <h2>测试方案 <span class="do-muted" style="font-weight:400">测试方案确认人编写 · 正文必填，附件可选</span></h2>
       <div class="do-flow-note">
@@ -647,7 +688,7 @@
         <span>写清测试范围、测试策略、环境与数据准备、准入/准出标准；锁定测试方案前正文不能为空。附件会同步进入资料中心审计索引，可追溯上传人和时间。</span>
       </div>
       {% if test_design_form_editable %}
-      <form method="post" enctype="multipart/form-data" action="{{ url_for('demand_order.test_plan_save', order_id=row['id']) }}">
+      <form id="tpForm" method="post" enctype="multipart/form-data" action="{{ url_for('demand_order.test_plan_save', order_id=row['id']) }}">
         <div class="do-field">
           <label class="do-label">测试方案正文 <em class="do-req">*</em><span class="do-hint">锁定测试方案前必填</span></label>
           <textarea class="do-textarea" name="test_plan_note" required style="min-height:150px" data-paste-img="1" placeholder="示例：1. 测试范围：…；2. 测试策略：…；3. 环境与数据：…；4. 准入/准出标准：…">{{ test_plan_text }}</textarea>
@@ -674,11 +715,21 @@
           {% endfor %}
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
             <input type="file" name="files" multiple style="font-size:13px;max-width:220px">
-            <button class="do-btn" type="submit">保存测试方案</button>
-            <span class="do-muted" style="font-size:12.5px">正文和附件一起保存；保存后仍可在锁定前继续修改。</span>
+            <span class="do-muted" style="font-size:12.5px">选好附件后点页面底部「保存草稿」，正文和附件一起保存；锁定前仍可继续修改。</span>
           </div>
         </div>
       </form>
+      </form>
+      <div class="tp-actionbar" id="tpActionBar">
+        <div class="tp-actionbar-tip" id="tpCacheHint">草稿未保存时可直接点「缓存」先存在本机，防手滑关页丢内容；正式入库请点「保存草稿」。</div>
+        <div class="tp-actionbar-btns">
+          <button class="do-btn" type="button" id="tpCacheBtn">缓存</button>
+          <button class="do-btn" type="submit" form="tpForm">保存草稿</button>
+          {% if can_test_design_edit and (row['status'] == '待测试方案' or test_unlock.grant) %}
+          <button class="do-btn primary" type="submit" form="tpLockForm" {{ 'disabled' if not test_summary.case_total }}>{{ '重新固定测试方案' if test_unlock.grant else '固定测试方案' }}</button>
+          {% endif %}
+        </div>
+      </div>
       {% else %}
       <div class="do-label">测试方案正文</div>
       <div class="do-readonly" style="white-space:pre-wrap;line-height:1.7;min-height:64px">{{ (test_plan_text|paste_render(paste_tokens('demand', row['id'], 'test_plan_note'))) if test_plan_text else '未填写测试方案正文' }}</div>
@@ -846,9 +897,8 @@
     <div class="do-card" style="border-color:#bbf7d0;background:#f7fffb">
       <h2>{{ '重新固定测试方案' if test_unlock.grant else '固定测试方案' }} <span class="do-muted" style="font-weight:400">{{ '改完立即收回修改窗口' if test_unlock.grant else '固定后需求才进入版本规划候选' }}</span></h2>
       <p class="do-muted" style="margin:-4px 0 10px">固定前请确认：至少 1 条用例；每条用例都有标题、优先级、操作步骤、预期结果；用例分类、测试环境可后补，前置条件可空。固定后部门测试转测会直接带出这批判例；普通用户如需再改，必须走管理员审批。</p>
-      <form method="post" action="{{ url_for('demand_order.test_design_lock', order_id=row['id']) }}" onsubmit="return confirm('固定测试方案后用例只读，普通用户需管理员审批才能再改，确定？')">
-        <button class="do-btn primary" type="submit" {{ 'disabled' if not test_summary.case_total }}>{{ '重新固定测试方案' if test_unlock.grant else '固定测试方案' }}（共 {{ test_summary.custom_count }} 条）</button>
-        {% if not test_summary.case_total %}<span class="do-muted" style="margin-left:8px">先保存至少一条需求用例</span>{% endif %}
+      <form id="tpLockForm" method="post" action="{{ url_for('demand_order.test_design_lock', order_id=row['id']) }}" onsubmit="return confirm('固定测试方案后用例只读，普通用户需管理员审批才能再改，确定？')">
+        <span class="do-muted">固定动作在页面底部统一操作条（共 {{ test_summary.custom_count }} 条用例）{% if not test_summary.case_total %}；先保存至少一条需求用例{% endif %}</span>
       </form>
     </div>
     {% endif %}

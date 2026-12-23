@@ -727,6 +727,15 @@ def start_worker(app, interval=60):
         if _worker_started:
             return False
         _worker_started = True
+    # v17.9.49.0：多进程只让一个进程发邮件，避免同一封提醒被发 2~4 次、也少抢一份写锁
+    try:
+        import bg_leader
+        if not bg_leader.acquire('email_worker'):
+            with _worker_lock:
+                _worker_started = False
+            return False
+    except Exception:
+        pass
 
     def _loop():
         # 启动先等 10 秒，避免和首次请求/数据库初始化抢锁

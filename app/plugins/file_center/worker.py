@@ -23,6 +23,13 @@ def start_worker(app):
         return
     if app.config.get('FILE_CENTER_DISABLE_WORKER'):
         return
+    # v17.9.49.0：多进程时只有拿到单实例锁的那个进程扫描，避免 2~4 份同时遍历附件抢写锁
+    try:
+        import bg_leader
+        if not bg_leader.acquire('file_center_worker'):
+            return
+    except Exception:
+        pass
     with _LOCK:
         if _STARTED:
             return
