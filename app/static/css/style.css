@@ -16,9 +16,9 @@ ul, ol { list-style: none; }
 
 /* ===== 侧边栏 ===== */
 .sidebar {
-    /* v17.9.50.0：240→196。用户反馈左侧导航占得太宽；196px 仍能一行放下最长插件名
-       （「WBS计划管理」「共享信息列表」「数据开放接口」都在 160px 内），名字不再换行。 */
-    width: 196px;
+    /* v17.9.51.0：196→160。用户红线标出右侧大片空白；160px 仍能一行放下最长插件名
+       （「共享信息列表」6 字在 13.5px 下约 81px + 图标 16 + 间距 7 + 内边距 22 = 126px）。 */
+    width: 160px;
     background: linear-gradient(180deg, #1e3a8a 0%, #1e40af 100%);
     color: #fff;
     display: flex;
@@ -174,7 +174,7 @@ table thead th { vertical-align: middle; }
 /* ===== 主内容区 ===== */
 .main-content {
     flex: 1;
-    margin-left: 196px;
+    margin-left: 160px;
     display: flex;
     flex-direction: column;
     min-height: 100vh;
@@ -1684,3 +1684,20 @@ small, .text-sm { font-size: 13px; }
 /* v17.8.24.0 可读性：提示文字与表头加深（原对比度约 2.4，低于 4.5 的可读标准） */
 input::placeholder, textarea::placeholder { color: #6b7a90; opacity: 1; }
 .data-table th { color: #31435c; }
+
+/* ===== v17.9.51.0：侧栏收窄到 160（历史重复定义较多，这里统一兜底，末尾优先） ===== */
+.sidebar { width: 160px !important; flex: 0 0 160px !important; }
+.main-content { margin-left: 160px !important; }
+.sidebar-header { padding: 14px 12px !important; gap: 9px !important; }
+.sidebar-header .logo-icon { width: 34px !important; height: 34px !important; font-size: 17px !important; flex: 0 0 34px !important; }
+.sidebar-header .logo-text h1 { font-size: 13.5px !important; letter-spacing: 0 !important; }
+.sidebar-header .logo-text span { font-size: 9.5px !important; line-height: 1.45 !important; white-space: normal !important; display: block; }
+.nav-item { padding: 11px 11px !important; font-size: 13.5px !important; gap: 7px !important; }
+.nav-item-top { font-size: 14px !important; }
+.nav-group-title { padding: 10px 11px 6px !important; font-size: 12px !important; letter-spacing: 0 !important; }
+.nav-subgroup .nav-item { padding-left: 20px !important; }
+.sidebar-footer { padding: 12px 11px !important; font-size: 11.5px !important; }
+@media (max-width: 768px) {
+    .sidebar { width: 60px !important; flex: 0 0 60px !important; }
+    .main-content { margin-left: 60px !important; }
+}
