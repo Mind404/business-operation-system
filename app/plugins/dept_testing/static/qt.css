@@ -553,3 +553,15 @@ select.qt-input[multiple] option { padding: 2px 4px; }
 .def-timeline{margin-top:10px;padding:10px 12px;background:#fff;border:1px dashed #d6deea;border-radius:10px}
 .def-tl-list{margin:0;padding-left:18px;font-size:13px;color:#334155;line-height:1.9}
 .def-tl-list b{color:#5d6d84;font-weight:600;margin-right:4px}
+
+/* ===== v17.9.52.0 缺陷列表：边框分明 + 行内容上下居中 =====
+   原来 td 被 .bug-toggle 的 display:flex 变成 flex 容器，vertical-align 失效、高度只等于按钮高，
+   操作按钮才贴顶；改成 table-cell 后与整行等高，居中才真正生效。 */
+.qt-defect-table { border-collapse: collapse; border: 1px solid #cfdaea; }
+.qt-defect-table thead th { background: #e8f0fb; border-bottom: 2px solid #b9cde8; color: #16325f; font-weight: 700; }
+.qt-defect-table tbody td { border-bottom: 1px solid #cfdaea; border-right: 1px solid #e7eef8; vertical-align: middle; }
+.qt-defect-table tbody td:last-child { border-right: 0; }
+.qt-defect-table tbody tr:nth-child(even) td { background: #f7faff; }
+.qt-defect-table tbody tr.bug-row:hover td { background: #eef6ff; }
+.qt-defect-table td.bug-toggle { display: table-cell; vertical-align: middle; }
+.qt-defect-table td.bug-toggle .qt-btn-sm { margin-left: 4px; vertical-align: middle; }

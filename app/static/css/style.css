@@ -1701,3 +1701,15 @@ input::placeholder, textarea::placeholder { color: #6b7a90; opacity: 1; }
     .sidebar { width: 60px !important; flex: 0 0 60px !important; }
     .main-content { margin-left: 60px !important; }
 }
+
+/* ===== v17.9.52.0：左侧导航卡片式 + 全站表格分隔线 ===== */
+.sidebar .nav-item { margin: 2px 7px; border-radius: 9px; border-left: 0;
+    background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.07); }
+.sidebar .nav-item:hover { background: rgba(255,255,255,.13); }
+.sidebar .nav-item.active { background: rgba(255,255,255,.18); border-color: rgba(255,255,255,.24);
+    box-shadow: inset 3px 0 0 #fbbf24, 0 2px 6px rgba(0,0,0,.22); }
+.sidebar .nav-group-title { margin: 10px 7px 4px; padding-top: 14px;
+    border-top: 1px solid rgba(255,255,255,.20); }
+/* 全站列表：表头浅底 + 行分隔线，低分辨率也能看出行列 */
+table thead th { background: #f2f7fd; border-bottom: 1px solid #d8e3f2; }
+table tbody td { border-bottom: 1px solid #e8eff8; }
