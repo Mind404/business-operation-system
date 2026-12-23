@@ -116,6 +116,8 @@
   function scan() {
     document.querySelectorAll('textarea[data-paste-img]').forEach(enable);
   }
+  // v17.9.45.1：局部切换后由 spa-nav 触发重扫
+  window.__bosPasteScan = scan;
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', scan);

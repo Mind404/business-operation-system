@@ -56,7 +56,16 @@
     <script defer src="{{ url_for('static', filename='js/page-state.js') }}?v=17.9.2.0"></script>
     <script defer src="{{ url_for('static', filename='js/form-draft.js') }}?v={{ app_version }}"></script>
     <script defer src="{{ url_for('static', filename='paste-image.js') }}?v={{ app_version }}"></script>
+    <!--bos:page-style:start-->
     {% block styles %}{% endblock %}
+    <!--bos:page-style:end-->
+    <!-- v17.9.45.1：这两层统一收敛样式从 <body> 末尾提前到 <head>。旧位置要等正文解析完
+         才套用，首屏会先按默认字号画一遍再重排（观感就是“闪一下”）。这里仍排在页面自有
+         样式之后，覆盖顺序不变。 -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/readability.css') }}?v={{ app_version }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/ui_unify.css') }}?v={{ app_version }}">
+    <!-- v17.9.45.1：站内切页改为内容区局部切换，消除整页重载的“空壳→填充”与跳屏 -->
+    <script defer src="{{ url_for('static', filename='js/spa-nav.js') }}?v={{ app_version }}"></script>
 </head>
 <body data-draft-user="{{ session.get('username') or current_user or 'anon' }}"{% if request.args.get("embed") == "1" %} class="embed-mode"{% endif %}>
 <script>
@@ -239,11 +248,7 @@
             </div>
         </main>
     </div>
-    <!-- v17.9.18.9：最后加载，统一收敛各插件页面的字号与灰色体系 -->
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/readability.css') }}?v={{ app_version }}">
-    <!-- v17.9.32.0：控件统一层，最后加载，统一按钮高度/圆角/字号与表格字号 -->
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/ui_unify.css') }}?v={{ app_version }}">
-    <script defer src="{{ url_for('static', filename='js/app.js') }}"></script>
+    <script defer src="{{ url_for('static', filename='js/app.js') }}?v={{ app_version }}"></script>
 <script>
     // v13.0.1：iframe 内翻页自动带 embed=1，避免翻页后回退成双层导航
     (function () {
@@ -672,7 +677,9 @@
         }
     });
     </script>
+    <!--bos:page-script:start-->
     {% block scripts %}{% endblock %}
+    <!--bos:page-script:end-->
     <script>
     // v17.9.44.0：滚动位置只在这一处恢复，并且尽量在首屏绘制前落位。
     // 旧版在 load 之后才滚，用户先看到页面顶部、再跳到位，观感就是“闪一下”。

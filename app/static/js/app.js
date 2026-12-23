@@ -1,8 +1,13 @@
 // 业务高效运转系统 - 前端交互脚本
-document.addEventListener('DOMContentLoaded', function() {
+// v17.9.45.1：站内切页改成内容区局部切换后，DOMContentLoaded 只在第一次进站时触发一次。
+// 之后换进来的节点统一由 bosBindPage() 重新绑定，否则第二页起的自动消失提示、
+// 数字框下限、data-confirm 表单确认都会失效。函数做成幂等，重复调用不会重复绑定。
+function bosBindPage() {
     // 自动隐藏提示消息
     const alerts = document.querySelectorAll('.alert-auto');
     alerts.forEach(function(alert) {
+        if (alert.dataset.bosBound === '1') return;
+        alert.dataset.bosBound = '1';
         setTimeout(function() {
             alert.style.opacity = '0';
             setTimeout(function() { alert.remove(); }, 300);
@@ -12,6 +17,8 @@ document.addEventListener('DOMContentLoaded', function() {
     // 表格行点击高亮
     const tableRows = document.querySelectorAll('.data-table tbody tr');
     tableRows.forEach(function(row) {
+        if (row.dataset.bosRowBound === '1') return;
+        row.dataset.bosRowBound = '1';
         row.addEventListener('click', function(e) {
             if (e.target.tagName === 'BUTTON' || e.target.tagName === 'A' || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') {
                 return;
@@ -22,6 +29,8 @@ document.addEventListener('DOMContentLoaded', function() {
     // 数字输入框最小值限制
     const numberInputs = document.querySelectorAll('input[type="number"][min]');
     numberInputs.forEach(function(input) {
+        if (input.dataset.bosMinBound === '1') return;
+        input.dataset.bosMinBound = '1';
         input.addEventListener('blur', function() {
             const min = parseFloat(this.getAttribute('min'));
             if (this.value !== '' && parseFloat(this.value) < min) {
@@ -33,13 +42,21 @@ document.addEventListener('DOMContentLoaded', function() {
     // 表单提交前确认（有data-confirm属性的表单）
     const confirmForms = document.querySelectorAll('form[data-confirm]');
     confirmForms.forEach(function(form) {
+        if (form.dataset.bosConfirmBound === '1') return;
+        form.dataset.bosConfirmBound = '1';
         form.addEventListener('submit', function(e) {
             if (!confirm(this.getAttribute('data-confirm'))) {
                 e.preventDefault();
             }
         });
     });
-});
+}
+
+window.bosBindPage = bosBindPage;
+document.addEventListener('DOMContentLoaded', bosBindPage);
+// 局部切换完成后再绑一次；首次加载时上面那行已经绑过，这里靠幂等标记跳过重复部分。
+document.addEventListener('spa:navigated', bosBindPage);
+if (document.readyState !== 'loading') bosBindPage();
 
 // 通用工具函数
 function formatDate(dateStr) {

@@ -292,7 +292,14 @@
     window.FormDraft = {
         saveNow: function (form) { return save(form, '草稿已保存'); },
         discard: discard,
-        key: formKey
+        key: formKey,
+        // v17.9.45.1：局部切换后重新扫描新插入的表单，避免第二页起的草稿保护失效。
+        // 只对新节点生效（旧表单已被整块替换），不会重复绑定。
+        refresh: function () {
+            USER = document.body.getAttribute('data-draft-user') || (document.querySelector('.user-name') || {}).textContent || 'anon';
+            USER = String(USER).trim().slice(0, 80) || 'anon';
+            document.querySelectorAll('form[data-draft-form]').forEach(initForm);
+        }
     };
 
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
