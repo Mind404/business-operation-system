@@ -1,0 +1,167 @@
+<tr class="bug-detail" id="bd-{{ d.id }}"><td colspan="9">
+<style>
+  .def-bar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:8px 12px;margin-bottom:12px;background:#f8fafc;border:1px solid #e4ebf5;border-radius:10px;font-size:13.5px;color:#334155}
+  .def-bar-item{color:#52637a}
+  .def-bar-item b{color:#0f1b2d}
+  .def-bar-next{margin-left:auto;color:#1d4ed8;font-weight:600}
+  .def-warn{color:#b45309;font-weight:700}
+  .def-actions{align-items:center;gap:8px;flex-wrap:wrap}
+  .def-form{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .def-form select,.def-form input{height:30px;padding:2px 8px;border:1px solid #d6deea;border-radius:8px;font-size:13.5px;background:#fff;color:#0f1b2d}
+  .def-needs{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+  .def-needs[hidden]{display:none}
+  .def-act{display:inline-block}
+  .def-act>summary{list-style:none;cursor:pointer}
+  .def-act>summary::-webkit-details-marker{display:none}
+  .def-act[open]>summary{outline:2px solid #bfd3ff;outline-offset:1px}
+  .def-more-body{display:flex;flex-direction:column;gap:8px;margin-top:8px;padding:10px 12px;background:#fbfcfe;border:1px solid #e4ebf5;border-radius:10px}
+  .def-timeline{margin-top:12px;padding-top:10px;border-top:1px dashed #dfe6f1}
+  .def-tl-list{margin:0;padding-left:18px;font-size:13.5px;line-height:1.9;color:#334155}
+  .def-tl-tag{display:inline-block;margin-right:6px;padding:0 6px;border-radius:6px;background:#eef2f7;color:#52637a;font-size:12.5px}
+</style>
+  {% set st = d.status or '' %}
+  <div class="def-bar">
+    <span class="bug-status {{ 's-todo' if st in ('待定位', '待修复') else ('s-fixing' if st == '修复中' else ('s-verify' if st == '已解决' else ('s-closed' if st == '已关闭' else 's-hold'))) }}">{{ st }}</span>
+    <span class="def-bar-item">停留 <b>{{ d.stay_days or 0 }}</b> 天</span>
+    <span class="def-bar-item">处理人 <b{% if not d.assignee %} class="def-warn"{% endif %}>{{ owner_name or '未指派' }}</b></span>
+    {% if d.reopen_count %}<span class="def-bar-item">重开 <b>{{ d.reopen_count }}</b> 次</span>{% endif %}
+    <span class="def-bar-next">下一步：{% if next_actions %}{{ next_actions[0].label }}{% if next_actions[0].status and next_actions[0].status != st %}（{{ next_actions[0].status }}）{% endif %}{% else %}已闭环{% endif %}</span>
+  </div>
+  <dl class="bug-detail-grid">
+    {% if d.title %}<div style="grid-column:1/-1"><dt>标题</dt><dd style="font-weight:700">{{ d.title }}</dd></div>{% endif %}
+    <div><dt>缺陷描述</dt><dd>{{ (d.description or '—')|paste_render(paste_tokens('defect', d.id, 'description')) }}</dd></div>
+    <div><dt>复现步骤</dt><dd>{{ (d.reproduce_steps or '—')|paste_render(paste_tokens('defect', d.id, 'reproduce_steps')) }}</dd></div>
+    <div><dt>实际结果</dt><dd>{{ d.actual_result or '—' }}</dd></div>
+    <div><dt>预期结果</dt><dd>{{ d.expected_result or '—' }}</dd></div>
+    <div><dt>处理人</dt><dd>{{ owner_name or '未指派' }}</dd></div>
+    <div><dt>发现版本</dt><dd>{{ d.found_version or '—' }}</dd></div>
+    <div><dt>结论</dt><dd>{{ d.resolution_code or '—' }}</dd></div>
+    <div><dt>解决版本</dt><dd>{{ d.resolved_version or '—' }}</dd></div>
+    <div><dt>解决说明</dt><dd>{{ d.resolution or '—' }}{% if d.resolved_by_name %}<div class="qt-small qt-muted" style="margin-top:2px">{{ d.resolved_by_name }} {{ (d.resolved_at or '')[:16] }}</div>{% endif %}</dd></div>
+    <div><dt>关闭原因</dt><dd>{% if d.closed_reason %}{{ d.closed_reason }}{% if d.verified_by_name %}<div class="qt-small qt-muted" style="margin-top:2px">{{ d.verified_by_name }} {{ (d.verified_at or '')[:16] }}</div>{% endif %}{% else %}—{% endif %}</dd></div>
+    <div><dt>所属迭代</dt><dd>{{ d.round_name or d.round_version or '—' }}</dd></div>
+    <div><dt>关联需求</dt><dd>{{ d.req_code or '—' }} {{ d.req_title or '' }}</dd></div>
+    <div><dt>关联用例</dt><dd>{{ d.case_code or '—' }} {{ d.case_title or '' }}</dd></div>
+    <div><dt>禅道原单</dt><dd>{% if zurl %}<a href="{{ zurl }}" target="_blank" rel="noopener">{{ d.zentao_id or zurl }}</a>{% elif d.zentao_id %}{{ d.zentao_id }}{% else %}—{% endif %}</dd></div>
+    <div><dt>最后更新</dt><dd>{{ (d.updated_at or '—')[:16] }}</dd></div>
+  </dl>
+
+  <datalist id="qt-ver-list">{% for v in (defect_versions or []) %}<option value="{{ v }}">{% endfor %}</datalist>
+  {% if can_edit %}
+  <div class="bug-detail-actions def-actions">
+    {# 主按钮：按当前状态只推一个下一步，其他都收进「更多」 #}
+    {% set prim = next_actions[0] if next_actions else none %}
+    {% if prim %}
+    <details class="def-act">
+      <summary class="qt-btn qt-btn-sm qt-btn-primary">{{ prim.label }}</summary>
+      <form method="post" action="{{ url_for('dept_testing.defect_action', bid=d.id) }}" class="def-form">
+        <input type="hidden" name="action" value="{{ prim.action }}">
+        {% if 'assignee' in prim.needs %}
+        <select name="assignee" required style="min-width:150px">
+          <option value="">选处理人…</option>
+          {% for u in users %}<option value="{{ u.username }}" {{ 'selected' if u.username == d.assignee }}>{{ u.text }}</option>{% endfor %}
+        </select>
+        {% endif %}
+        {% if 'resolution' in prim.needs %}
+        <select name="resolution_code" required>
+          <option value="">结论…</option>
+          {% for x in defect_resolution %}{% if x != '转需求' %}<option>{{ x }}</option>{% endif %}{% endfor %}
+        </select>
+        {% endif %}
+        {% if 'version' in prim.needs %}
+        <input name="resolved_version" list="qt-ver-list" value="{{ d.resolved_version or '' }}" placeholder="解决版本" required style="width:110px">
+        {% endif %}
+        {% if 'close_reason' in prim.needs %}
+        <select name="closed_reason" required>
+          {% for r in defect_close_reason %}<option {{ 'selected' if r == '验证通过' }}>{{ r }}</option>{% endfor %}
+        </select>
+        {% endif %}
+        {% if 'note' in prim.needs %}<input name="note" placeholder="一句话说明" required style="width:200px">{% endif %}
+        <button class="qt-btn qt-btn-sm qt-btn-primary">提交</button>
+      </form>
+    </details>
+    {% endif %}
+
+    {# 状态下拉：只列当前能去的状态，选了走对应动作，该填的项就地展开 #}
+    {% if next_actions|length > 1 %}
+    <form method="post" action="{{ url_for('dept_testing.defect_status', bid=d.id) }}" class="def-form def-status-form">
+      <select name="status" class="def-status-select" aria-label="改状态">
+        <option value="">改状态…</option>
+        {% for x in next_actions %}{% if x.status != st %}<option value="{{ x.status }}" data-needs="{{ x.needs|join(',') }}">{{ x.label_ui or x.status }}</option>{% endif %}{% endfor %}
+      </select>
+      <span class="def-needs" hidden>
+        <span data-need="assignee"><select name="assignee"><option value="">处理人…</option>{% for u in users %}<option value="{{ u.username }}" {{ 'selected' if u.username == d.assignee }}>{{ u.text }}</option>{% endfor %}</select></span>
+        <span data-need="resolution"><select name="resolution_code"><option value="">结论…</option>{% for x in defect_resolution %}<option>{{ x }}</option>{% endfor %}</select></span>
+        <span data-need="version"><input name="resolved_version" list="qt-ver-list" placeholder="解决版本" style="width:110px"></span>
+        <span data-need="close_reason"><select name="closed_reason">{% for x in defect_close_reason %}<option>{{ x }}</option>{% endfor %}</select></span>
+        <span data-need="note"><input name="note" placeholder="原因或说明" style="width:200px"></span>
+        <button class="qt-btn qt-btn-sm">确定</button>
+      </span>
+    </form>
+    {% endif %}
+
+    <details class="def-act def-more">
+      <summary class="qt-btn qt-btn-sm">更多</summary>
+      <div class="def-more-body">
+        {% if acts.assign and st not in ('已关闭',) %}
+        <form method="post" action="{{ url_for('dept_testing.defect_action', bid=d.id) }}" class="def-form">
+          <input type="hidden" name="action" value="assign">
+          <select name="assignee" required>
+            <option value="">改派给…</option>
+            {% for u in users %}{% if u.username != (d.assignee or '') %}<option value="{{ u.username }}">{{ u.text }}</option>{% endif %}{% endfor %}
+          </select>
+          <input name="note" placeholder="转派原因（处理人自己转派时必填）" style="width:210px">
+          <button class="qt-btn qt-btn-sm">改派</button>
+        </form>
+        {% endif %}
+        {% if acts.conclusion and st in ('待定位', '待修复', '挂起') %}
+        <form method="post" action="{{ url_for('dept_testing.defect_action', bid=d.id) }}" class="def-form">
+          <input type="hidden" name="action" value="conclusion">
+          <select name="resolution_code" required>
+            <option value="">按结论关闭…</option>
+            {% for x in ['设计如此', '重复缺陷', '外部原因', '无法重现', '延期处理', '不予解决'] %}<option>{{ x }}</option>{% endfor %}
+          </select>
+          <input name="note" placeholder="依据（重复请写主单号）" required style="width:230px">
+          <button class="qt-btn qt-btn-sm">关闭</button>
+        </form>
+        {% endif %}
+        {% if acts.hang and st not in ('挂起', '已关闭') %}
+        <form method="post" action="{{ url_for('dept_testing.defect_action', bid=d.id) }}" class="def-form">
+          <input type="hidden" name="action" value="hang">
+          <input name="note" placeholder="挂起原因 / 计划复看版本" required style="width:230px">
+          <button class="qt-btn qt-btn-sm">挂起</button>
+        </form>
+        {% endif %}
+        {% if acts.back and st == '修复中' %}
+        <form method="post" action="{{ url_for('dept_testing.defect_action', bid=d.id) }}" class="def-form">
+          <input type="hidden" name="action" value="back">
+          <input name="note" placeholder="退回原因（至少 4 个字）" required style="width:240px">
+          <button class="qt-btn qt-btn-sm">退回待修复</button>
+        </form>
+        {% endif %}
+        {% if acts.reopen and st in ('已解决', '已关闭') %}
+        <form method="post" action="{{ url_for('dept_testing.defect_action', bid=d.id) }}" class="def-form">
+          <input type="hidden" name="action" value="reopen">
+          <input name="note" placeholder="重开原因（至少 4 个字）" required style="width:240px">
+          <button class="qt-btn qt-btn-sm">重新打开</button>
+        </form>
+        {% endif %}
+        {% if acts.comment %}
+        <form method="post" action="{{ url_for('dept_testing.defect_action', bid=d.id) }}" class="def-form">
+          <input type="hidden" name="action" value="comment">
+          <input name="note" placeholder="备注（不改状态，只写进流转记录）" required style="width:290px">
+          <button class="qt-btn qt-btn-sm">加备注</button>
+        </form>
+        {% endif %}
+      </div>
+    </details>
+
+    <a class="qt-btn qt-btn-sm" style="border-color:#c7d9ff;color:#1d4ed8;background:#f7faff"
+       href="{{ url_for('demand_order.new', bug=d.display_no) }}" title="新建一条需求并关联此缺陷；提交后此缺陷自动关闭（原因：转出·转需求），两条记录互相可跳">{% if d.test_demand %}转修复需求{% else %}转需求{% endif %}</a>
+    <button type="button" class="qt-btn qt-btn-sm def-timeline-btn"
+            data-bid="{{ d.id }}" data-url="{{ url_for('dept_testing.defect_timeline', bid=d.id) }}">流转记录</button>
+  </div>
+  <div class="def-timeline" id="def-tl-{{ d.id }}" hidden></div>
+  {% endif %}
+
+</td></tr>

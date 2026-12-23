@@ -16,8 +16,8 @@ import shutil
 import zipfile
 
 EXCLUDE_DIRS = {'__pycache__', 'backups', '.git', 'release_archive',
-                'dept_testing_uploads', 'quality_testing_uploads'}
-ZIP_EXCLUDE_DIRS = {'__pycache__', 'backups', '.git', 'release_archive'}
+                'dept_testing_uploads', 'quality_testing_uploads', '.jinja_cache'}
+ZIP_EXCLUDE_DIRS = {'__pycache__', 'backups', '.git', 'release_archive', '.jinja_cache'}
 EXCLUDE_NAMES = {'secret.key', 'https_启动日志.txt', 'business.db',
                  'dept_testing_migration_v22.json', 'open_api_key.txt'}
 EXCLUDE_SUFFIX = ('.pyc', '.db-wal', '.db-shm', '.log')
@@ -78,10 +78,28 @@ def copy_demo(demo_src, app_dir):
                 shutil.copy2(p, os.path.join(data_dir, name))
     # 升级包同时带旧/新两套附件目录：旧目录由启动迁移复制到新 id，不能漏。
     # 有旧目录时不带新目录，避免把上一次测试环境里的新目录一起打进升级包。
-    for up_name in ('dept_testing_uploads', 'quality_testing_uploads', 'paste_uploads'):
-        up = os.path.join(src_data, up_name)
-        if os.path.isdir(up):
-            shutil.copytree(up, os.path.join(app_dir, 'data', up_name), dirs_exist_ok=True)
+    # v17.9.48.0：资料中心的履历快照（traces/*.html）也在 data/ 下，漏了会让演示包“履历打不开”。
+    # 附件目录在历史上出现过两种位置：app 根目录（旧）与 app/data（新），演示库里两种都有。
+    # 只复制一种就会让另一批附件变成死链，所以两处都按原位置搬。
+    for up_name in ('dept_testing_uploads', 'quality_testing_uploads', 'paste_uploads',
+                    'file_center', 'uploads'):
+        for base in (demo_src, src_data):
+            up = os.path.join(base, up_name)
+            if os.path.isdir(up):
+                dst = os.path.join(app_dir, up_name) if base == demo_src \
+                    else os.path.join(app_dir, 'data', up_name)
+                shutil.copytree(up, dst, dirs_exist_ok=True)
+    # v17.9.48.0：插件自己的附件目录（plugins/<pid>/uploads）也要带。
+    # 以前演示包是靠把 demo 的整个 app 目录当 --app 传进去才“顺便”带上的，
+    # 改成 --app 用干净源码后就会漏掉 300 多个附件，演示数据里一堆死链。
+    src_plugins = os.path.join(demo_src, 'plugins')
+    if os.path.isdir(src_plugins):
+        for pid in sorted(os.listdir(src_plugins)):
+            for sub in ('uploads', 'files', 'attachments'):
+                sp = os.path.join(src_plugins, pid, sub)
+                if os.path.isdir(sp):
+                    shutil.copytree(sp, os.path.join(app_dir, 'plugins', pid, sub),
+                                    dirs_exist_ok=True)
 
 
 def copy_converter(root, app_src):
@@ -154,6 +172,33 @@ def remove_plugins(app_dir, plugin_ids):
 
 
 def readme(version, demo, excluded=()):
+    if version in ('17.9.48.0',):
+        lines = [
+            '业务高效运转系统 v' + version,
+            '=' * 56,
+            '',
+            '【启动】双击 启动系统.bat，浏览器访问 http://127.0.0.1:5000',
+            '【停止】双击 停止系统.bat',
+            '【默认账号】admin / admin123（首次登录后请改密）',
+            '',
+            '【本版变化 v' + version + '】只做性能，不改任何业务口径与页面布局。',
+            '',
+            '一、这次慢在哪',
+            '1. 资料中心「版本」页每次打开都要给 56 个版本各查 6 次库，累计 300 多次查询、300 多次开库，Windows 上实测 7 秒。',
+            '2. 每个进程第一次打开某个页面要现场编译模板（单个复杂模板 0.3~0.4 秒），4 个工作进程各来一遍，表现成“刚进系统点哪儿都顿一下”。',
+            '3. 启动 18 秒后自动做完整备份（复制 5 个库 + 打包上千个附件），正好撞上用户第一次点页面，登录 900ms、切页 1 秒多。',
+            '',
+            '二、改了什么',
+            '4. 版本页改成批量取数：一次查完所有版本的需求/WBS/测试/评审节点，只读连接改成线程内复用，实测 471ms → 60ms 左右，30 并发 p95 60ms。',
+            '5. 模板开启字节码缓存，编译结果落盘，之后各进程直接读缓存；首次点页从 1.7 秒降到几十毫秒。',
+            '6. 完整备份改为“没人用的时候再做”：连续 20 秒无请求才开工，最长等 30 分钟；备份日志会打印实际耗时。',
+            '',
+            '三、口径',
+            '7. 页面、按钮、字段、权限、编号规则、关闭/结项口径全部不变；数据不需要迁移，直接覆盖升级即可。',
+        ]
+        if demo:
+            lines += ['', '【演示数据包】账号密码统一 e2e12345（干净包首次初始化才是 admin/admin123）。']
+        return '\n'.join(lines) + '\n'
     if version in ('17.9.47.0',):
         lines = [
             '业务高效运转系统 v' + version,
@@ -1406,8 +1451,10 @@ def main():
     if os.path.exists(app_dir):
         shutil.rmtree(app_dir)
     demo = bool(args.demo_src)
-    copy_app(args.app, app_dir,
-             keep_dirs=('dept_testing_uploads', 'quality_testing_uploads') if demo else ())
+    # v17.9.48.0：源码目录里残留的演示附件一律不进包。
+    # 以前 demo 构建会把源码 app 下的 quality_testing_uploads 一起带上，和 copy_demo
+    # 从演示库复制过来的同名附件互相覆盖，结果演示包完整性核验出现 34 个“大小不一致”。
+    copy_app(args.app, app_dir, keep_dirs=())
     copy_converter(root, args.app)
     install_vendor_python_deps(root)
     excluded = [x.strip() for x in args.exclude_plugins.split(',') if x.strip()]

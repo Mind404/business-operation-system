@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}版本与排期 · 版本规划管理{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('version_plan.vp_css') }}">
+<div class="vp-page-head">
+  <div>
+    <h1>🗓️ 版本与排期</h1>
+    <p>建版本 → 选需求 → 冻结 → 开发/测试 → 发布。新建版本时直接选这个版本要纳入哪些已评审需求，不再建完再去详情页找。</p>
+  </div>
+</div>
+
+{% set active = 'versions' %}
+{% include 'vp_nav.html' with context %}
+
+<form method="get" class="vp-toolbar">
+  <select class="vp-select" name="product" style="max-width:200px" onchange="this.form.submit()">
+    <option value="">全部产品</option>
+    {% for p in products %}<option value="{{ p['code'] }}" {{ 'selected' if product == p['code'] }}>{{ p['name'] }}</option>{% endfor %}
+  </select>
+  <input type="hidden" name="status" value="{{ status }}">
+  <input class="vp-input" type="search" name="q" value="{{ q }}" placeholder="搜版本号 / 产品 / 模块 / 客户"
+         style="width:220px;height:32px;padding:0 10px;border:1px solid #cbd5e1;border-radius:7px;font-size:13.5px"
+         title="在全部版本里搜（不受分页限制）；模块、客户、回归范围、已知问题都会命中">
+  <button class="vp-btn" type="submit">搜索</button>
+  {% if q %}<a class="vp-btn" href="{{ url_for('version_plan.versions', product=product, status=status) }}">清除</a>{% endif %}
+  <a class="vp-btn" href="{{ url_for('version_plan.versions', product=product, status=status, q=q, refresh=1) }}" title="按需求、WBS、测试的实际进度重算版本状态">↻ 刷新状态</a>
+  <span class="vp-muted" style="margin-left:auto;font-size:13px">命中 {{ total }} 个版本</span>
+</form>
+
+<div class="vp-tabs">
+  <a class="vp-tab {{ 'on' if not status }}" href="{{ url_for('version_plan.versions', product=product) }}">全部</a>
+  {% for s in statuses %}
+  <a class="vp-tab {{ 'on' if status == s }}" href="{{ url_for('version_plan.versions', status=s, product=product) }}">{{ s }} {{ counts[s] }}</a>
+  {% endfor %}
+</div>
+
+{% if can_create %}
+<div class="vp-card vp-new-entry">
+  <div>
+    <h3 style="margin:0 0 4px">＋ 新建版本</h3>
+    <p class="vp-muted" style="margin:0">默认至少纳入 1 条同产品、已评审并确认优先级的需求；仅占版本号时走空版本。</p>
+  </div>
+  <a class="vp-btn vp-btn-primary" href="{{ url_for('version_plan.version_new') }}">开始建版本 →</a>
+</div>
+{% else %}
+<div class="vp-note">新建版本仅产品负责人可操作。当前账号不是任何产品的负责人，只能查看版本；如需新建，请联系对应产品负责人创建，或由管理员将该产品负责人设为你。</div>
+{% endif %}
+
+<div class="vp-card">
+  {% if rows %}
+  <div class="vp-table-wrap" style="max-height:none">
+    <table class="vp-table">
+      <thead><tr><th>产品</th><th>版本</th><th>类型</th><th>状态</th><th>需求完成</th><th>冻结日</th><th>提测日</th><th>发布日</th><th></th></tr></thead>
+      <tbody>
+      {% for v in rows %}
+        <tr>
+          <td>{% for p in products %}{% if p['code'] == v['product_code'] %}{{ p['name'] }}{% endif %}{% endfor %}{% if not v['product_code'] %}-{% endif %}</td>
+          <td><b>{{ v['version_no'] }}</b></td>
+          <td>{{ v['vtype'] }}</td>
+          <td><span class="vp-tag {{ STATUS_TAG.get(v['status'], '') }}">{{ v['status'] }}</span></td>
+          <td>{{ v['demand_done'] }} / {{ v['demand_total'] }}</td>
+          <td>{{ v['freeze_date'] or '-' }}</td>
+          <td>{{ v['test_date'] or '-' }}</td>
+          <td>{{ v['release_date'] or '-' }}</td>
+          <td style="white-space:nowrap">
+            <a class="vp-btn vp-btn-sm" href="{{ url_for('version_plan.version_detail', no=v['version_no'], product=v['product_code']) }}">打开</a>
+            {% if is_platform_admin %}
+            <form method="post" action="{{ url_for('version_plan.version_delete', no=v['version_no']) }}" style="display:inline"
+                  onsubmit="return confirm('确认删除版本「{{ v['version_no'] }}」？\n\n仅用于删除误建且没有被需求、WBS、测试任务、客户档案、资料包或其他版本引用的版本；删除后不可恢复。')">
+              <input type="hidden" name="product" value="{{ v['product_code'] or '' }}">
+              <button class="vp-btn vp-btn-sm vp-btn-danger" type="submit" title="平台管理员纠错：删除错误创建的版本">删除</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<div class="vp-empty">{% if q %}没有匹配「{{ q }}」的版本，换个关键词或清除搜索。{% else %}这个筛选下没有版本。{% endif %}</div>{% endif %}
+  {% import '_pager.html' as pg %}
+  {{ pg.pager(total, page, pages, url_for('version_plan.versions'), qs, unit='个版本', size=size) }}
+</div>
+{% endblock %}

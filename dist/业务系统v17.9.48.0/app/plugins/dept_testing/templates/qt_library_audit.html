@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}用例库操作留痕 · 部门测试{% endblock %}
+{% block page_title %}部门测试 · 用例库操作留痕{% endblock %}
+{% block content %}
+{% include 'qt_nav.html' %}
+<div class="qt-wrap">
+  <div class="qt-head">
+    <div>
+      <h1>用例库操作留痕</h1>
+      <p>记录谁在什么时候新增、编辑、删除、恢复、复制了哪条用例；每条记录带上一条哈希，可一键校验是否被改动。</p>
+    </div>
+    <div class="qt-head-actions">
+      <a class="qt-btn" href="{{ url_for('dept_testing.library', kind='cases') }}">返回用例库</a>
+      <form method="post" action="{{ url_for('dept_testing.library_audit_verify') }}" style="display:inline">
+        <button class="qt-btn qt-btn-primary" onclick="return confirm('重新计算全部留痕哈希链？')">校验留痕完整性</button>
+      </form>
+    </div>
+  </div>
+
+  {% if verify %}
+  <div class="qt-note" style="margin-bottom:12px;border-color:{{ '#86efac' if verify.ok else '#fca5a5' }};background:{{ '#f0fdf4' if verify.ok else '#fef2f2' }};color:{{ '#166534' if verify.ok else '#991b1b' }}">
+    <b>{{ '校验通过' if verify.ok else '校验失败' }}</b>
+    <span>{{ verify.detail }}{% if verify.bad_id %}（首个异常记录 #{{ verify.bad_id }}）{% endif %}</span>
+  </div>
+  {% endif %}
+
+  <div class="qt-card">
+    <form method="get" class="qt-toolbar" style="gap:10px;flex-wrap:wrap">
+      <div class="qt-field"><label class="qt-small qt-muted">动作</label>
+        <select class="qt-select" name="type">
+          <option value="">全部动作</option>
+          {% for v, label in [('create','新增'),('update','编辑'),('bulk_update','批量修改'),('copy','复制'),('delete','移入回收站'),('batch_delete','批量删除'),('batch_link','批量关联需求'),('restore','恢复'),('purge','彻底删除'),('permission','授权变更'),('audit','留痕校验')] %}
+          <option value="{{ v }}" {{ 'selected' if item_type == v }}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="qt-field"><label class="qt-small qt-muted">操作人</label>
+        <select class="qt-select" name="operator">
+          <option value="">全部人员</option>
+          {% for u in users %}<option value="{{ u.username }}" {{ 'selected' if operator == u.username }}>{{ u.display_name or u.username }}</option>{% endfor %}
+        </select>
+      </div>
+      <button class="qt-btn">查询</button>
+      <a class="qt-btn qt-btn-ghost" href="{{ url_for('dept_testing.library_audit') }}">重置</a>
+      <span class="qt-small qt-muted" style="margin-left:auto">当前 {{ rows|length }} 条，最多显示 300 条</span>
+    </form>
+
+    <div class="qt-table-wrap" style="max-height:70vh">
+      <table class="qt-table">
+        <thead><tr><th style="width:155px">时间</th><th style="width:90px">动作</th><th style="width:110px">对象</th><th style="width:130px">操作人</th><th>变更摘要</th><th style="width:150px">哈希</th></tr></thead>
+        <tbody>
+        {% for x in rows %}
+          <tr>
+            <td class="qt-muted">{{ x.created_at }}</td>
+            <td><span class="qt-tag {{ 't-green' if x.action in ('create','restore') else ('t-red' if x.action in ('delete','purge','batch_delete') else 't-amber') }}">{{ {'create':'新增','update':'编辑','bulk_update':'批量修改','bulk_import':'Excel导入','copy':'复制','toggle':'启停切换','delete':'移入回收站','batch_delete':'批量删除','batch_link':'批量关联需求','restore':'恢复','purge':'彻底删除','grant':'授权','revoke':'取消授权','permission':'授权变更','audit':'留痕校验'}.get(x.action, x.action) }}</span></td>
+            <td class="qt-small">{{ {'case':'用例','requirement':'需求','point':'测试点','case_batch':'批量用例','permission':'权限','audit':'留痕'}.get(x.item_type, x.item_type) }}{% if x.item_id %} #{{ x.item_id }}{% endif %}</td>
+            <td>{{ x.operator_name or x.operator or '—' }}<div class="qt-small qt-muted">{{ x.operator }}{% if x.ip %} · {{ x.ip }}{% endif %}</div></td>
+            <td class="qt-small">
+              <div>{{ x.reason or '—' }}</div>
+              <details style="margin-top:3px"><summary class="qt-small">查看变更 JSON</summary>
+                <div class="qt-small qt-muted" style="white-space:pre-wrap;word-break:break-all;max-height:180px;overflow:auto;font-family:ui-monospace,Menlo,Consolas,monospace;background:#f8faff;border:1px solid #e3e9f5;border-radius:6px;padding:6px">变更前：{{ x.before_json or '—' }}
+变更后：{{ x.after_json or '—' }}</div>
+              </details>
+            </td>
+            <td class="qt-mono qt-small" title="{{ x.record_hash }}">{{ (x.record_hash or '')[:12] }}…<div class="qt-muted">上链 {{ (x.prev_hash or '')[:8] }}…</div></td>
+          </tr>
+        {% else %}
+          <tr><td colspan="6"><div class="qt-empty">还没有留痕。被授权人编辑、删除、复制用例后会自动记录。</div></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

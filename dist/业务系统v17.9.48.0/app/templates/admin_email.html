@@ -1,0 +1,163 @@
+{% extends "base.html" %}
+{% block title %}邮件服务 - 业务高效运转系统{% endblock %}
+{% block page_title %}邮件服务{% endblock %}
+{% block content %}
+<div style="max-width:1120px;margin:0 auto;padding:20px;">
+  {% with msgs = get_flashed_messages(with_categories=true) %}
+    {% for cat, msg in msgs %}
+    <div style="margin-bottom:12px;padding:10px 14px;border-radius:8px;font-size:13.5px;
+                {% if cat == 'error' %}background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;
+                {% else %}background:#ecfdf5;border:1px solid #a7f3d0;color:#047857;{% endif %}">{{ msg }}</div>
+    {% endfor %}
+  {% endwith %}
+
+  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:14px;">
+    <div>
+      <div style="font-size:13.5px;color:#52637a;line-height:1.8;">
+        只在你工作台出现<b>新待办</b>时发一次入口提醒，邮件里只有数量和登录链接。<br>
+        同一人每天最多 1 封、同一待办只发一次；发过不再发，逾期不催办，不逐条罗列任务。
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <form method="post" action="{{ url_for('admin_email_test') }}" style="margin:0;display:flex;gap:6px;align-items:center;">
+        <input name="test_recipient" value="{{ settings.test_recipient }}" placeholder="测试收件邮箱" style="width:190px;padding:7px 9px;border:1px solid #d1d5db;border-radius:7px;font-size:13px;">
+        <button type="submit" style="padding:8px 12px;border:1px solid #a7f3d0;border-radius:7px;background:#ecfdf5;color:#047857;font-size:13.5px;cursor:pointer;">发送测试邮件</button>
+      </form>
+      <form method="post" action="{{ url_for('admin_email_scan') }}" style="margin:0;">
+        <button type="submit" style="padding:8px 14px;border:1px solid #bfdbfe;border-radius:7px;background:#eff6ff;color:#1d4ed8;font-size:13.5px;cursor:pointer;">立即扫描待办并入队</button>
+      </form>
+      <form method="post" action="{{ url_for('admin_email_retry') }}" style="margin:0;">
+        <button type="submit" style="padding:8px 14px;border:1px solid #e5e7eb;border-radius:7px;background:#fff;color:#374151;font-size:13.5px;cursor:pointer;">重试失败队列</button>
+      </form>
+    </div>
+  </div>
+
+  <div style="display:flex;gap:10px;flex-wrap:wrap;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px 16px;margin-bottom:16px;font-size:13.5px;color:#334155;">
+    <div style="flex:1 1 150px;"><div style="color:#52637a;font-size:13px;">今日已发</div><div style="font-weight:700;margin-top:2px;">{{ stats.sent_today }} 封</div></div>
+    <div style="flex:1 1 150px;"><div style="color:#52637a;font-size:13px;">排队中</div><div style="font-weight:700;margin-top:2px;">{{ stats.pending }} 条</div></div>
+    <div style="flex:1 1 150px;"><div style="color:#52637a;font-size:13px;">失败</div><div style="font-weight:700;margin-top:2px;color:{{ '#b91c1c' if stats.failed else '#334155' }};">{{ stats.failed }} 条</div></div>
+    <div style="flex:1 1 190px;"><div style="color:#52637a;font-size:13px;">最近成功</div><div style="font-weight:600;margin-top:2px;">{{ stats.last_success_at or '暂无' }}</div></div>
+    <div style="flex:1 1 230px;"><div style="color:#52637a;font-size:13px;">最近错误</div><div style="font-weight:600;margin-top:2px;color:#b91c1c;font-size:13px;">{{ stats.last_error or '无' }}</div></div>
+  </div>
+
+  <form method="post" action="{{ url_for('admin_email') }}">
+    <div style="background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:18px 20px;margin-bottom:14px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+        <h3 style="margin:0;font-size:16px;color:#111827;">发件通道</h3>
+        <label style="display:inline-flex;align-items:center;gap:7px;font-size:13.5px;color:#374151;cursor:pointer;">
+          <input type="checkbox" name="enabled" value="1" {% if settings.enabled %}checked{% endif %}>
+          启用邮件提醒
+        </label>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;">
+        <label style="font-size:13px;color:#52637a;">SMTP 服务器
+          <input name="smtp_host" value="{{ settings.smtp_host }}" placeholder="如 10.96.24.10" style="display:block;width:100%;box-sizing:border-box;margin-top:5px;padding:8px 10px;border:1px solid #d1d5db;border-radius:7px;font-size:13.5px;">
+        </label>
+        <label style="font-size:13px;color:#52637a;">端口
+          <input name="smtp_port" type="number" min="1" max="65535" value="{{ settings.smtp_port }}" style="display:block;width:100%;box-sizing:border-box;margin-top:5px;padding:8px 10px;border:1px solid #d1d5db;border-radius:7px;font-size:13.5px;">
+        </label>
+        <label style="font-size:13px;color:#52637a;">加密方式
+          <select name="security" style="display:block;width:100%;box-sizing:border-box;margin-top:5px;padding:8px 10px;border:1px solid #d1d5db;border-radius:7px;font-size:13.5px;">
+            <option value="none" {% if settings.security == 'none' %}selected{% endif %}>不加密（内网 25 端口）</option>
+            <option value="starttls" {% if settings.security == 'starttls' %}selected{% endif %}>STARTTLS</option>
+            <option value="ssl" {% if settings.security == 'ssl' %}selected{% endif %}>SSL/TLS</option>
+          </select>
+        </label>
+        <label style="font-size:13px;color:#52637a;">发件人名称
+          <input name="sender_name" value="{{ settings.sender_name }}" style="display:block;width:100%;box-sizing:border-box;margin-top:5px;padding:8px 10px;border:1px solid #d1d5db;border-radius:7px;font-size:13.5px;">
+        </label>
+        <label style="font-size:13px;color:#52637a;">发件邮箱
+          <input name="sender_email" value="{{ settings.sender_email }}" placeholder="如 yyshangjgl@chinasatnet.com.cn" style="display:block;width:100%;box-sizing:border-box;margin-top:5px;padding:8px 10px;border:1px solid #d1d5db;border-radius:7px;font-size:13.5px;">
+        </label>
+        <label style="font-size:13px;color:#52637a;">回复邮箱（选填）
+          <input name="reply_to" value="{{ settings.reply_to }}" style="display:block;width:100%;box-sizing:border-box;margin-top:5px;padding:8px 10px;border:1px solid #d1d5db;border-radius:7px;font-size:13.5px;">
+        </label>
+        <label style="font-size:13px;color:#52637a;">SMTP 账号（内网免认证可留空）
+          <input name="smtp_user" value="{{ settings.smtp_user }}" style="display:block;width:100%;box-sizing:border-box;margin-top:5px;padding:8px 10px;border:1px solid #d1d5db;border-radius:7px;font-size:13.5px;">
+        </label>
+        <label style="font-size:13px;color:#52637a;">SMTP 授权码 / 密码
+          <input name="smtp_password" type="password" value="" placeholder="{{ '已保存，留空保持不变' if settings.has_password else '内网免认证可留空' }}" style="display:block;width:100%;box-sizing:border-box;margin-top:5px;padding:8px 10px;border:1px solid #d1d5db;border-radius:7px;font-size:13.5px;">
+        </label>
+      </div>
+      <div style="margin-top:10px;font-size:13px;color:#52637a;line-height:1.7;">
+        内网 SMTP 通常填「不加密 + 25 端口 + 发件邮箱」，账号密码留空。如果公司要求认证，再补账号和授权码。
+      </div>
+    </div>
+
+    <div style="background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:18px 20px;margin-bottom:14px;">
+      <h3 style="margin:0 0 14px;font-size:16px;color:#111827;">提醒边界与保险丝</h3>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;">
+        <label style="font-size:13px;color:#52637a;">工作台访问地址
+          <input name="base_url" value="{{ settings.base_url }}" placeholder="如 http://10.96.24.10:5000" style="display:block;width:100%;box-sizing:border-box;margin-top:5px;padding:8px 10px;border:1px solid #d1d5db;border-radius:7px;font-size:13.5px;">
+          <span style="display:block;color:#52637a;font-size:12.5px;margin-top:4px;">邮件里的“登录工作台”链接；必须是同事能打开的局域网地址。</span>
+        </label>
+        <label style="font-size:13px;color:#52637a;">同一人每日上限
+          <input name="max_per_user_per_day" type="number" min="1" max="10" value="{{ settings.max_per_user_per_day }}" style="display:block;width:100%;box-sizing:border-box;margin-top:5px;padding:8px 10px;border:1px solid #d1d5db;border-radius:7px;font-size:13.5px;">
+          <span style="display:block;color:#52637a;font-size:12.5px;margin-top:4px;">建议保持 1；发过后当天新增待办只进站内。</span>
+        </label>
+        <label style="font-size:13px;color:#52637a;">合并窗口（分钟）
+          <input name="merge_minutes" type="number" min="0" max="1440" value="{{ settings.merge_minutes }}" style="display:block;width:100%;box-sizing:border-box;margin-top:5px;padding:8px 10px;border:1px solid #d1d5db;border-radius:7px;font-size:13.5px;">
+          <span style="display:block;color:#52637a;font-size:12.5px;margin-top:4px;">窗口内的新待办合并成 1 封，避免连续发送。</span>
+        </label>
+        <label style="font-size:13px;color:#52637a;">全局每分钟上限
+          <input name="max_per_minute" type="number" min="1" max="60" value="{{ settings.max_per_minute }}" style="display:block;width:100%;box-sizing:border-box;margin-top:5px;padding:8px 10px;border:1px solid #d1d5db;border-radius:7px;font-size:13.5px;">
+        </label>
+        <label style="font-size:13px;color:#52637a;">全局每日上限
+          <input name="max_per_day" type="number" min="1" max="500" value="{{ settings.max_per_day }}" style="display:block;width:100%;box-sizing:border-box;margin-top:5px;padding:8px 10px;border:1px solid #d1d5db;border-radius:7px;font-size:13.5px;">
+        </label>
+        <label style="font-size:13px;color:#52637a;">测试收件人
+          <input name="test_recipient" value="{{ settings.test_recipient }}" placeholder="先填自己的邮箱" style="display:block;width:100%;box-sizing:border-box;margin-top:5px;padding:8px 10px;border:1px solid #d1d5db;border-radius:7px;font-size:13.5px;">
+        </label>
+      </div>
+      <label style="display:inline-flex;align-items:center;gap:7px;font-size:13.5px;color:#374151;margin-top:12px;cursor:pointer;">
+        <input type="checkbox" name="test_mode" value="1" {% if settings.test_mode %}checked{% endif %}>
+        测试模式：真实队列也先发到测试收件人，主题加「[测试]」
+      </label>
+      <div style="margin-top:8px;padding:9px 12px;background:#fffbeb;border:1px solid #fde68a;border-radius:7px;color:#92400e;font-size:13px;line-height:1.7;">
+        建议上线前先开测试模式，用 1 个账号确认收信、链接和正文都正常，再关闭测试模式并勾选“启用邮件提醒”。连续 5 次发送失败会自动暂停，避免打穿内网邮件系统。
+      </div>
+    </div>
+
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:18px;">
+      <button type="submit" style="padding:10px 22px;border:none;border-radius:8px;background:#2455d6;color:#fff;font-size:14px;cursor:pointer;">保存配置</button>
+      <span style="font-size:13px;color:#52637a;">保存后不会立刻群发；只会在下一轮扫描中处理未提醒过的新待办。</span>
+    </div>
+  </form>
+
+  <div style="background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:18px 20px;">
+    <h3 style="margin:0 0 6px;font-size:16px;color:#111827;">最近发送记录</h3>
+    <div style="font-size:13px;color:#52637a;margin-bottom:12px;">只记录入口提醒和测试邮件；不记录正文里的任务明细（正文本来也不列明细）。</div>
+    <div style="overflow:auto;">
+      <table style="width:100%;border-collapse:collapse;font-size:13px;min-width:760px;">
+        <thead><tr style="background:#f8fafc;color:#52637a;text-align:left;">
+          <th style="padding:8px 10px;border-bottom:1px solid #e5e7eb;">时间</th>
+          <th style="padding:8px 10px;border-bottom:1px solid #e5e7eb;">收件人</th>
+          <th style="padding:8px 10px;border-bottom:1px solid #e5e7eb;">类型</th>
+          <th style="padding:8px 10px;border-bottom:1px solid #e5e7eb;">待办数</th>
+          <th style="padding:8px 10px;border-bottom:1px solid #e5e7eb;">状态</th>
+          <th style="padding:8px 10px;border-bottom:1px solid #e5e7eb;">说明</th>
+        </tr></thead>
+        <tbody>
+          {% for r in stats.recent %}
+          <tr style="border-bottom:1px solid #f3f4f6;">
+            <td style="padding:7px 10px;color:#52637a;white-space:nowrap;">{{ r.created_at or '-' }}</td>
+            <td style="padding:7px 10px;">{{ r.to_email or '-' }}</td>
+            <td style="padding:7px 10px;">{{ '测试' if r.is_test or (r.subject or '').startswith('[测试]') else '待办提醒' }}</td>
+            <td style="padding:7px 10px;">{{ r.item_count if not r.is_test else '—' }}</td>
+            <td style="padding:7px 10px;">
+              {% if r.status == 'sent' %}<span style="color:#047857;font-weight:600;">已发送</span>
+              {% elif r.status == 'pending' %}<span style="color:#b45309;font-weight:600;">排队中</span>
+              {% elif r.status == 'failed' %}<span style="color:#b91c1c;font-weight:600;">失败</span>
+              {% else %}<span style="color:#52637a;">{{ r.status }}</span>{% endif %}
+            </td>
+            <td style="padding:7px 10px;color:#52637a;max-width:320px;">{{ r.error or '—' }}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="6" style="padding:26px 10px;text-align:center;color:#52637a;">还没有发送记录。先点上方「立即扫描待办并入队」或发一封测试邮件。</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

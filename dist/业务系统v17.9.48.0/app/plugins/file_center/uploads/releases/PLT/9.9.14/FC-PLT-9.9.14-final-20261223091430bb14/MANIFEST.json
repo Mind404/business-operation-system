@@ -1,0 +1,27 @@
+{
+  "bundle_no": "FC-PLT-9.9.14-final-20261223091430bb14",
+  "note": "演示样例，不代表真实交付凭证",
+  "generated_at": "2026-12-23 16:00:00",
+  "files": [
+    {
+      "path": "plugins/file_center/uploads/releases/PLT/9.9.14/FC-PLT-9.9.14-final-20261223091430bb14/01_版本说明/版本说明.html",
+      "size": 795,
+      "sha256": "7976ea4a664166fd925d4ddf7ea4a34c9f3e4c758ffde5517311b4dc5c9b91cd"
+    },
+    {
+      "path": "plugins/file_center/uploads/releases/PLT/9.9.14/FC-PLT-9.9.14-final-20261223091430bb14/02_版本测试报告/版本测试报告.html",
+      "size": 912,
+      "sha256": "33f6065bda33498ecd0a1da422e319e52e14223553face2298eb08d61310255c"
+    },
+    {
+      "path": "plugins/file_center/uploads/releases/PLT/9.9.14/FC-PLT-9.9.14-final-20261223091430bb14/01_版本说明/版本说明.docx",
+      "size": 37001,
+      "sha256": "35d4abb11da29026762917048f17762fac47c33c7b0005d373508a469ffd339a"
+    },
+    {
+      "path": "plugins/file_center/uploads/releases/PLT/9.9.14/FC-PLT-9.9.14-final-20261223091430bb14/02_版本测试报告/版本测试报告.docx",
+      "size": 37008,
+      "sha256": "cfe1c07913c01e036945689cc75b023ce525cceac5a5f3c24eab5364fa0f6265"
+    }
+  ]
+}

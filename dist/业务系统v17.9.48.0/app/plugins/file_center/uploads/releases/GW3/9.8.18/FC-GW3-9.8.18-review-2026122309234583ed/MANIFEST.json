@@ -1,0 +1,27 @@
+{
+  "bundle_no": "FC-GW3-9.8.18-review-2026122309234583ed",
+  "note": "演示样例，不代表真实交付凭证",
+  "generated_at": "2026-12-23 16:00:00",
+  "files": [
+    {
+      "path": "plugins/file_center/uploads/releases/GW3/9.8.18/FC-GW3-9.8.18-review-2026122309234583ed/01_版本说明/版本说明.html",
+      "size": 795,
+      "sha256": "02030bf47bea0e89dee3166833d34dead4e1969cc1b0fb9884a7d2a946a12d26"
+    },
+    {
+      "path": "plugins/file_center/uploads/releases/GW3/9.8.18/FC-GW3-9.8.18-review-2026122309234583ed/02_版本测试报告/版本测试报告.html",
+      "size": 912,
+      "sha256": "0ea503ac21d5390f6997842ba1750b1077c155fe22015dbd71849ee999b039d8"
+    },
+    {
+      "path": "plugins/file_center/uploads/releases/GW3/9.8.18/FC-GW3-9.8.18-review-2026122309234583ed/01_版本说明/版本说明.docx",
+      "size": 36997,
+      "sha256": "aeec30a3c07684c4392b3f47dd6ae5a38ed991efb7f276253d7eb4ecdca90b7e"
+    },
+    {
+      "path": "plugins/file_center/uploads/releases/GW3/9.8.18/FC-GW3-9.8.18-review-2026122309234583ed/02_版本测试报告/版本测试报告.docx",
+      "size": 37003,
+      "sha256": "fd5b2c9af877854821e2c0e0070af54259f760d8151da9594c92602ffcdf6e9c"
+    }
+  ]
+}

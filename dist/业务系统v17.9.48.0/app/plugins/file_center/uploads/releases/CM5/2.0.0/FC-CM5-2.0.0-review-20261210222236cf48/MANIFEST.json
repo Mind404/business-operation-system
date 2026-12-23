@@ -1,0 +1,162 @@
+{
+  "bundle_no": "FC-CM5-2.0.0-review-20261210222236cf48",
+  "product_code": "CM5",
+  "version_no": "2.0.0",
+  "phase": "review",
+  "status": "评审稿",
+  "review_status": "待评审",
+  "review_submitted_by": "张产品",
+  "review_submitted_at": "2026-12-07 16:20:00",
+  "released_at": "",
+  "generated_at": "2026-12-10 22:22:37",
+  "data_cutoff": "2026-12-10 22:22:37",
+  "missing": [
+    "未找到该版本的 WBS 交付任务",
+    "2.0.0 版本 测试报告.html（部门测试原始报告）"
+  ],
+  "items": [
+    {
+      "role": "说明",
+      "path": "plugins/file_center/uploads/releases/CM5/2.0.0/FC-CM5-2.0.0-review-20261210222236cf48/00_README.txt",
+      "sha256": "306a11a23b68409a1c5df6ac9a53967b0c7845ecc9bd2dc4d96f9baaba0e3282",
+      "size": 647,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "00_README.txt"
+    },
+    {
+      "role": "版本说明HTML",
+      "path": "plugins/file_center/uploads/releases/CM5/2.0.0/FC-CM5-2.0.0-review-20261210222236cf48/01_版本说明/版本说明.html",
+      "sha256": "8c73c712f4b281f0e1b0f6c46f5265946d81c0111eb8336aebd1d9e9720fb6fc",
+      "size": 1401,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "版本说明.html"
+    },
+    {
+      "role": "版本说明Word",
+      "path": "plugins/file_center/uploads/releases/CM5/2.0.0/FC-CM5-2.0.0-review-20261210222236cf48/01_版本说明/版本说明.docx",
+      "sha256": "8717261c2e88d6d128847bcc38a0fdb94571862776f3b4e1c7f104b7e443671e",
+      "size": 3563,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "版本说明.docx"
+    },
+    {
+      "role": "版本测试报告HTML",
+      "path": "plugins/file_center/uploads/releases/CM5/2.0.0/FC-CM5-2.0.0-review-20261210222236cf48/02_版本测试报告/版本测试报告.html",
+      "sha256": "8d3ad8711581a23cf67c29e410843485596779c62ddb4dd7320432ec47337455",
+      "size": 11827,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "版本测试报告.html"
+    },
+    {
+      "role": "版本测试报告Word",
+      "path": "plugins/file_center/uploads/releases/CM5/2.0.0/FC-CM5-2.0.0-review-20261210222236cf48/02_版本测试报告/版本测试报告.docx",
+      "sha256": "d0e539810d4fd8d53c9e70ace57e3c65b194959448845c58d1ff9d972e2df06f",
+      "size": 6080,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "版本测试报告.docx"
+    },
+    {
+      "role": "版本文件",
+      "path": "plugins/file_center/uploads/releases/CM5/2.0.0/FC-CM5-2.0.0-review-20261210222236cf48/03_版本文件/demo_5_5_main.zip",
+      "sha256": "2623b169be1ce5406e3f8280284eb3e5c10ef39d291840e3a3cb2a11e3d77cf5",
+      "size": 84,
+      "status": "ok",
+      "source_url": "/dept_testing/artifacts/9/download",
+      "file_id": 0,
+      "note": "被测版本包",
+      "name": "demo_5_5_main.zip"
+    },
+    {
+      "role": "测试报告",
+      "path": "",
+      "sha256": "",
+      "size": 0,
+      "status": "missing",
+      "source_url": "/dept_testing/reports/3/file",
+      "file_id": 0,
+      "note": "部门测试原始报告",
+      "name": "2.0.0 版本 测试报告.html"
+    },
+    {
+      "role": "证据索引",
+      "path": "plugins/file_center/uploads/releases/CM5/2.0.0/FC-CM5-2.0.0-review-20261210222236cf48/04_测试证据/00_证据索引.txt",
+      "sha256": "1a5ac91aa0a330d072645581a0209e3e7230deaea12e98df582766f78612a385",
+      "size": 192,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "00_证据索引.txt"
+    },
+    {
+      "role": "需求闭环",
+      "path": "plugins/file_center/uploads/releases/CM5/2.0.0/FC-CM5-2.0.0-review-20261210222236cf48/05_闭环清单/需求闭环.csv",
+      "sha256": "c299a02d2911ab6ac622b4d84aa8efe7ea3b60848b759939187145a15f4b9b91",
+      "size": 377,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "需求闭环.csv"
+    },
+    {
+      "role": "缺陷闭环",
+      "path": "plugins/file_center/uploads/releases/CM5/2.0.0/FC-CM5-2.0.0-review-20261210222236cf48/05_闭环清单/缺陷闭环.csv",
+      "sha256": "4abe2a0d054c7c7eb79d6c7588a36a397efa5d0ddac4b800e2e213422bb01956",
+      "size": 799,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "缺陷闭环.csv"
+    },
+    {
+      "role": "完整性说明",
+      "path": "plugins/file_center/uploads/releases/CM5/2.0.0/FC-CM5-2.0.0-review-20261210222236cf48/05_闭环清单/完整性说明.txt",
+      "sha256": "6ce85e54c98fbb3bd82d542d3a4ac613889f4cf9ae54e0505175ca13bcd30c64",
+      "size": 38,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "完整性说明.txt"
+    },
+    {
+      "role": "评审检查项",
+      "path": "plugins/file_center/uploads/releases/CM5/2.0.0/FC-CM5-2.0.0-review-20261210222236cf48/06_评审记录/检查项.csv",
+      "sha256": "238a9f6a543239ab0962e11aa9a26ee9fb8186dd1ea7a3084999921c6cb6cbab",
+      "size": 559,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "检查项.csv"
+    },
+    {
+      "role": "评审签核",
+      "path": "plugins/file_center/uploads/releases/CM5/2.0.0/FC-CM5-2.0.0-review-20261210222236cf48/06_评审记录/签核记录.csv",
+      "sha256": "2e436ee41cf3872cdc3eb2c6f62aca4b67c422d191ff5064d7f4016d2c94bfae",
+      "size": 42,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "签核记录.csv"
+    }
+  ]
+}

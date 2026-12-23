@@ -1,0 +1,767 @@
+{% extends "base.html" %}
+{% block title %}工作台 - 业务运转系统{% endblock %}
+{% block page_title %}工作台{% endblock %}
+
+{% block content %}
+<div class="dashboard-v2">
+    {% if storage_warnings %}
+    <div class="dash-panel" style="border-left:4px solid #dc2626;background:#fef2f2;padding:14px 18px;margin-bottom:14px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <b style="color:#991b1b;font-size:15px;">存储空间提醒</b>
+            <a href="{{ url_for('admin_backup') }}" style="font-size:13px;color:#991b1b;">打开备份管理 →</a>
+        </div>
+        {% for w in storage_warnings %}
+        <div style="margin-top:8px;color:#7f1d1d;font-size:13.5px;line-height:1.65;">
+            <b>{{ w.title }}</b><br>{{ w.detail }}
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+    <!-- v12.7.10.22：WBS 插件停用时不渲染它的入口，避免点进去被拦 -->
+    {% if wbs_on %}
+    <!-- 顶部：一句话欢迎 + 今日焦点（点击跳转 WBS 插件页） -->
+    <div class="hero-bar">
+        <div class="hero-left">
+            <span class="hero-role">{{ current_user or '工作台' }}</span>
+            <span class="hero-date">{{ now_month }}月{{ now_day }}日 {{ now_week }}</span>
+            <span class="hero-focus">从需求到发布：需求 → 版本 → WBS → 转测 → 发布</span>
+        </div>
+        <a class="hero-alert {{ 'is-danger' if my_wbs_overdue > 0 }}" href="{{ url_for('wbs.wbs_alerts', scope='mine') }}"
+           title="统计口径：仅当前用户负责、审批通过的具体任务；不含阶段节点、未审批/已驳回任务">
+            <b>{{ my_wbs_overdue }}</b><span>项我的 WBS 任务逾期</span><i>查看 ›</i>
+        </a>
+    </div>
+    {% endif %}
+
+    {% if current_role == 'platform_admin' and lock_counts is defined %}
+    <!-- v17.8.28.1：锁定变更审批并入工作台，不再单独占左侧导航 -->
+    {% set lock_total = lock_counts.values() | sum %}
+    <div class="dash-panel lock-panel{% if lock_total == 0 %} is-empty{% endif %}" id="lock-approval">
+        {% if lock_total == 0 %}
+        <div class="lock-zero-line">
+            <span class="lock-zero-main">🔒 <b>变更审批</b><em>当前没有待审批申请</em></span>
+            <a class="lock-zero-link" href="{{ url_for('index', lock_status='已通过', _anchor='lock-approval') }}">查看已审批记录 →</a>
+        </div>
+        {% else %}
+        <div class="panel-head">
+            <h3 class="panel-title">🔒 变更审批</h3>
+            <span class="lock-sum">待审批 <b>{{ lock_counts.get('待审批', 0) }}</b> 条</span>
+        </div>
+        <p class="panel-sub">方案、测试方案固定或版本需求冻结后，普通用户只能提交解除申请。批准后才产生限时修改窗口或解冻，改完须重新固定。此面板是快捷处理区，待审批数量同时计入下方「我的待办」。</p>
+        <div class="lock-tabs">
+            {% for s in lock_statuses %}
+            <a class="lock-tab {{ 'on' if lock_status == s }}" href="{{ url_for('index', lock_status=s, _anchor='lock-approval') }}">
+                {{ s }} <b>{{ lock_counts.get(s, 0) }}</b>
+            </a>
+            {% endfor %}
+            <a class="lock-tab {{ 'on' if lock_status == '全部' }}" href="{{ url_for('index', lock_status='全部', _anchor='lock-approval') }}">全部</a>
+        </div>
+        <div class="lock-list">
+            {% for r in lock_rows %}
+            <div class="lock-row">
+                <div class="lock-row-head">
+                    <span class="lock-kind">{{ lock_kind_labels.get(r['kind'], r['kind']) }}</span>
+                    <span class="lock-state {{ 'pending' if r['status'] == '待审批' else 'done' }}">{{ r['status'] }}</span>
+                    <span class="lock-title">{{ r['title'] or r['target_key'] }}</span>
+                    {% if r.get('extra_obj', {}).get('url') %}
+                    <a class="lock-open" href="{{ r['extra_obj']['url'] }}">打开对象 →</a>
+                    {% endif %}
+                </div>
+                <div class="lock-meta">
+                    {{ r['requester'] or '—' }}{% if r['requester_role'] %}（{{ r['requester_role'] }}）{% endif %}
+                    · {{ r['created_at'][:16] if r['created_at'] else '' }}
+                    {% if r['reviewed_at'] %} · 审批 {{ r['reviewed_at'][:16] }}{% endif %}
+                    {% if r['valid_until'] %} · 窗口至 {{ r['valid_until'][:16] }}{% endif %}
+                </div>
+                <div class="lock-reason">{{ r['reason'] or '未填写原因' }}</div>
+                {% if r['review_comment'] %}<div class="lock-meta">审批意见：{{ r['review_comment'] }}</div>{% endif %}
+                {% if r['status'] == '待审批' %}
+                <form class="lock-actions" method="post" action="{{ url_for('admin_lock_request_review', req_id=r['id']) }}">
+                    <input type="hidden" name="next" value="{{ url_for('index', lock_status=lock_status, _anchor='lock-approval') }}">
+                    <input class="lock-input" name="comment" placeholder="审批意见（驳回必填）">
+                    <button class="lock-btn ok" type="submit" name="decision" value="approve" onclick="return confirm('批准后申请人会获得限时修改窗口，确认？')">批准</button>
+                    <button class="lock-btn no" type="submit" name="decision" value="reject" onclick="return confirm('确认驳回这条申请？')">驳回</button>
+                </form>
+                {% endif %}
+            </div>
+            {% else %}
+            <div class="lock-empty">当前筛选下没有申请。普通用户在已固定或已冻结的业务页提交后会出现在这里。</div>
+            {% endfor %}
+        </div>
+        <div class="lock-note">修改窗口默认 72 小时（LOCK_UNLOCK_HOURS）。窗口内可改，改完在业务页重新固定；重新固定后窗口立即失效。</div>
+        {% endif %}
+    </div>
+    {% endif %}
+
+    {% if current_role == 'platform_admin' and admin_approvals is defined %}
+    <!-- v17.9.13.0：全平台待审批总览。只给平台管理员，独立于个人待办，不触发邮件 -->
+    <div class="dash-panel admin-approval-panel" id="admin-approvals">
+        <div class="panel-head">
+            <h3 class="panel-title">🛡️ 全平台待审批总览</h3>
+            <span class="approval-sum">共 <b>{{ admin_approvals.total }}</b> 项待审批</span>
+        </div>
+        <p class="panel-sub">按插件和平台表汇总，只做“有多少、去哪里处理”；总览数字独立统计，不叠加到下方「我的待办」总数。平台注册/锁定变更只放在这里，不再混入下方「我的待办」，避免重复计数；总览不发邮件。</p>
+        {% set ap = namespace(nonzero=0) %}
+        {% for c in admin_approvals.cards %}{% if c.count > 0 %}{% set ap.nonzero = ap.nonzero + 1 %}{% endif %}{% endfor %}
+        {% if ap.nonzero %}
+        <div class="approval-grid">
+            {% for c in admin_approvals.cards %}{% if c.count > 0 %}
+            <a class="approval-card" href="{{ c.url }}">
+                <span class="approval-icon">{{ c.icon }}</span>
+                <span class="approval-main">
+                    <strong>{{ c.name }}</strong>
+                    <em>{{ c.note or '打开处理页' }}</em>
+                </span>
+                <span class="approval-count">{{ c.count }}</span>
+            </a>
+            {% endif %}{% endfor %}
+        </div>
+        {% if admin_approvals.cards|length > ap.nonzero %}
+        <div class="approval-zero-note">其余 {{ admin_approvals.cards|length - ap.nonzero }} 类当前无待审批，需要时从左侧导航进入。</div>
+        {% endif %}
+        {% else %}
+        <div class="approval-zero-line">当前没有待审批事项。</div>
+        {% endif %}
+        <div class="approval-note">口径说明：只统计“等待审批/评审/确认”的单据；任务执行、普通待办、已驳回和已完成不计入。总览只给平台管理员看统计和入口，具体批准/驳回仍在各插件页按原有权限执行，不是越权入口。</div>
+    </div>
+    {% endif %}
+
+    <!-- 我的待办（v13.0.0.18：分组标题 + 可点击筛选统计 + 筛选式清单） -->
+    <div class="dash-panel" id="my-todos">
+        <div class="panel-head">
+            <h3 class="panel-title">📌 我的待办</h3>
+            {% if todo_groups %}
+            <span class="todo-sum">共 {{ todo_stats.total }} 项未完成{% if todo_stats.overdue %} · <em>{{ todo_stats.overdue }} 项已逾期</em>{% endif %}</span>
+            {% endif %}
+        </div>
+        <p class="panel-sub">只显示“当前这件事需要你做的下一步”；完整流程和字段在对应模块里，不必在这里全部看完。</p>
+
+        {% if todo_groups %}
+        {% set group_labels = {'wbs': '任务执行', 'demand_order': '需求流转', 'workflow': '审批确认'} %}
+        {% for g in todo_groups %}
+        <div class="todo-block" data-gid="{{ loop.index0 }}">
+            <div class="todo-block-head">
+                <span class="todo-block-name">{{ g.icon }} {{ group_labels.get(g.plugin_id, g.plugin_name) }} · 待办</span>
+                <span class="todo-block-hint">点数字筛选，点任务行跳转</span>
+            </div>
+
+            <div class="todo-filters">
+                <button type="button" class="todo-filter f-all" onclick="todoFilter(this,'all')" aria-pressed="false">
+                    <span class="tf-num">{{ g.stats.total }}</span>
+                    <span class="tf-label">待办总数</span>
+                </button>
+                <button type="button" class="todo-filter f-overdue" onclick="todoFilter(this,'overdue')">
+                    <span class="tf-num">{{ g.stats.overdue }}</span>
+                    <span class="tf-label">已逾期</span>
+                </button>
+                <button type="button" class="todo-filter f-soon{% if not g.stats.soon %} is-zero{% endif %}" onclick="todoFilter(this,'soon')">
+                    <span class="tf-num">{{ g.stats.soon }}</span>
+                    <span class="tf-label">三天内到期</span>
+                </button>
+                <button type="button" class="todo-filter f-near{% if not g.stats.within7 %} is-zero{% endif %}" onclick="todoFilter(this,'within7')">
+                    <span class="tf-num">{{ g.stats.within7 }}</span>
+                    <span class="tf-label" title="含三天内到期的任务">七天内到期</span>
+                </button>
+            </div>
+
+            <div class="todo-list" id="todoList{{ loop.index0 }}">
+                <div class="todo-list-bar">
+                    <span class="todo-list-cur">全部任务</span>
+                    <span class="todo-list-count"><b class="todo-count-shown">{{ g.stats.total }}</b> 项</span>
+                </div>
+                <table class="todo-table">
+                    <thead>
+                    <tr>
+                        <th class="th-title">任务</th>
+                        <th class="th-action">下一步</th>
+                        <th class="th-proj">来源</th>
+                        <th class="th-status">状态</th>
+                        <th class="th-due">截止</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    {% for t in g['items'] %}
+                    <tr class="todo-tr todo-{{ t['level'] }}" data-level="{{ t['level'] }}" onclick='location.href={{ t["url"]|tojson|safe }}'>
+                        <td class="todo-td-title"><span class="todo-code">{{ t.get('code') or t.get('wbs_code') or '' }}</span>{{ t['title'] }}</td>
+                        <td class="todo-td-action"><span class="todo-action-pill">{{ t.get('action') or '查看处理' }}</span></td>
+                        <td class="todo-td-dim td-proj">{{ t.get('project') or '—' }}</td>
+                        <td class="todo-td-dim todo-td-status"><span class="todo-status-pill">{{ t['status'] }}{% if t.get('approval_status') and t.get('approval_status') not in ('已通过','') %} · {{ t['approval_status'] }}{% endif %}</span></td>
+                        <td class="todo-td-due">
+                            {% if t['days_left'] is not none and t['days_left'] < 0 %}
+                            <span class="due-red">逾期 {{ -t['days_left'] }} 天</span>
+                            {% elif t['due'] %}{{ t['due'][5:] }}{% else %}<span style="color:#52637a">未设</span>{% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+                <div class="todo-empty">该分类下暂无任务</div>
+            </div>
+        </div>
+        {% endfor %}
+        {% else %}
+        <div class="empty-box">
+            <div class="empty-text-lg">当前没有指派给你的未完成任务</div>
+            <div style="font-size:13px;color:#52637a;margin-top:8px;line-height:1.8">
+                只统计“下一步该你动手”的事：WBS 任务是负责人为你的（含父任务汇总），需求是轮到你评审、写方案、写测试方案、产品验收或跟进交付的单子。<br>
+                别人正在处理、或还没轮到你确认的环节不会出现；负责人填账号或姓名都能识别。如果确实归你却没出现，到对应模块核对负责人是否填对。
+            </div>
+        </div>
+        {% endif %}
+    </div>
+
+    <!-- 常用功能 -->
+    <div class="dash-panel">
+        <div class="panel-head">
+            <h3 class="panel-title">⚡ 常用功能</h3>
+        </div>
+        <div class="quick-grid">
+            <a href="{{ url_for('demand_order.new') }}" class="quick-item q-blue">
+                <span class="qi-icon">📝</span>
+                <span class="qi-text">登记需求</span>
+                <small>先登记，再评审</small>
+            </a>
+            <a href="{{ url_for('version_plan.version_new') }}" class="quick-item q-purple">
+                <span class="qi-icon">🗂️</span>
+                <span class="qi-text">新建版本</span>
+                <small>纳入需求与周期</small>
+            </a>
+            {% if wbs_on %}
+            <a href="{{ url_for('wbs.wbs_project_add') }}" class="quick-item q-green">
+                <span class="qi-icon">➕</span>
+                <span class="qi-text">新建 WBS 计划</span>
+                <small>任务分工与交付</small>
+            </a>
+            {% endif %}
+            <a href="{{ url_for('dept_testing.tasks') }}" class="quick-item q-cyan">
+                <span class="qi-icon">🧪</span>
+                <span class="qi-text">部门测试任务</span>
+                <small>转测确认与执行</small>
+            </a>
+            {% if current_role == 'platform_admin' %}
+            <a href="{{ url_for('admin_users') }}" class="quick-item q-orange">
+                <span class="qi-icon">👥</span>
+                <span class="qi-text">用户管理</span>
+                <small>账号与角色</small>
+            </a>
+            {% endif %}
+            <a href="{{ url_for('profile') }}" class="quick-item q-gray">
+                <span class="qi-icon">🔑</span>
+                <span class="qi-text">修改密码</span>
+                <small>账号安全</small>
+            </a>
+        </div>
+    </div>
+
+    <!-- 最近动态（平台管理员可见；面板内分页，可翻到最早一条） -->
+    {% if current_role == 'platform_admin' %}
+    <div class="dash-panel">
+        <div class="panel-head">
+            <h3 class="panel-title">📝 最近动态</h3>
+            <div class="panel-actions">
+                <a class="log-export-btn" href="{{ url_for('logs_export') }}" title="导出全部操作日志（Excel）">⬇ 导出全量</a>
+                <button type="button" class="log-export-btn log-clear-btn" onclick="clearAllLogs()" title="清空全部动态日志（建议先导出备份）">🗑 清空</button>
+            </div>
+        </div>
+        <div class="activity-compact" id="activityList"
+             data-total="{{ log_total }}" data-size="{{ log_page_size }}" data-pages="{{ log_pages }}">
+            {% for log in recent_logs %}
+            <div class="activity-row">
+                <span class="activity-dot"></span>
+                <div class="activity-row-main">
+                    <span class="activity-who">{{ log.operator }}</span>
+                    <span class="activity-mod">{{ log.module }}</span>
+                    <span class="activity-what">{{ log.action }}：{{ log.detail }}</span>
+                </div>
+                <span class="activity-time">{{ log.created_at[5:16] if log.created_at else '' }}</span>
+            </div>
+            {% else %}
+            <div class="empty-box"><div class="empty-text-lg">暂无操作记录</div></div>
+            {% endfor %}
+        </div>
+        <div class="activity-pager" id="activityPager" {% if log_total <= log_page_size %}style="display:none"{% endif %}>
+            <button type="button" class="log-page-btn" id="logPrev" onclick="loadLogPage(-1)">← 上一页</button>
+            <span class="log-page-info" id="logPageInfo">第 1 / {{ log_pages }} 页 · 共 {{ log_total }} 条</span>
+            <button type="button" class="log-page-btn" id="logNext" onclick="loadLogPage(1)">下一页 →</button>
+        </div>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block styles %}
+{{ super() }}
+<style>
+.dashboard-v2 { padding: 4px; }
+
+/* 顶部Hero */
+.hero-bar {
+    background: linear-gradient(135deg, #19357d 0%, #2455d6 58%, #3b76e8 100%);
+    color: #fff; border-radius: 12px; padding: 16px 22px;
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 14px; box-shadow: 0 3px 12px rgba(37,99,235,0.2);
+}
+.hero-greeting { display: flex; align-items: baseline; gap: 12px; margin-bottom: 6px; }
+.hero-role { font-size: 20px; font-weight: 700; letter-spacing: .3px; }
+.hero-date { font-size: 13.5px; opacity: 0.88; white-space: nowrap; }
+.hero-focus { font-size: 13.5px; opacity: 0.92; line-height: 1.5; }
+.hero-todo-card {
+    background: rgba(255,255,255,0.18); backdrop-filter: blur(4px);
+    border-radius: 12px; padding: 10px 22px; text-align: center;
+}
+.hero-todo-num { font-size: 30px; font-weight: 800; line-height: 1; }
+.hero-todo-num-danger { color: #fecaca; }
+.hero-todo-label { font-size: 12.5px; opacity: 0.9; margin-top: 4px; }
+
+/* KPI卡片 */
+.kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 18px; }
+.kpi-card {
+    background: #fff; border-radius: 12px; padding: 18px 20px;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.05); border: 1px solid #e5ebf5; position: relative; overflow: hidden;
+    border-top: 3px solid; transition: transform 0.15s, box-shadow 0.15s;
+}
+.kpi-card:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(0,0,0,0.1); }
+.kpi-blue { border-top-color: #3b82f6; }
+.kpi-green { border-top-color: #10b981; }
+.kpi-orange { border-top-color: #f59e0b; }
+.kpi-purple { border-top-color: #8b5cf6; }
+.kpi-icon { font-size: 22px; margin-bottom: 8px; }
+.kpi-value { font-size: 30px; font-weight: 800; color: #111827; line-height: 1; }
+.kpi-label { font-size: 13px; color: #52637a; margin-top: 6px; }
+
+/* 两栏 */
+.dash-two-col { display: grid; grid-template-columns: 1.1fr 1fr; gap: 14px; margin-bottom: 18px; }
+.dash-panel {
+    background: #fff; border-radius: 12px; padding: 18px 20px;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.05); border: 1px solid #e5ebf5;
+}
+.panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid #f3f4f6; }
+.panel-title { font-size: 16px; font-weight: 700; color: #172033; margin: 0; letter-spacing: .2px; }
+.panel-sub { font-size: 13px; color: #5d6d84; margin: -4px 0 12px; line-height: 1.7; }
+.panel-link { font-size: 13px; color: #2563eb; text-decoration: none; }
+.panel-link:hover { text-decoration: underline; }
+/* v17.9.13.0 全平台待审批总览 */
+.admin-approval-panel { margin-bottom: 18px; border-top: 3px solid #1e3a8a; }
+.approval-sum { font-size: 13px; color: #475569; }
+.approval-sum b { color: #1e3a8a; font-size: 17px; }
+.approval-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(208px, 1fr)); gap: 10px; }
+.approval-card {
+    display: flex; align-items: center; gap: 10px; min-height: 62px;
+    padding: 10px 12px; border: 1px solid #dbe4f0; border-radius: 9px;
+    background: #f8fafc; color: #1f2937; text-decoration: none;
+    transition: border-color .12s, background .12s, transform .12s;
+}
+.approval-card:hover { border-color: #93c5fd; background: #eff6ff; transform: translateY(-1px); }
+.approval-card.is-zero { opacity: .56; }
+.approval-icon { font-size: 20px; flex-shrink: 0; width: 28px; text-align: center; }
+.approval-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.approval-main strong { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.approval-main em { font-style: normal; font-size: 12.5px; color: #52637a; line-height: 1.45; }
+.approval-count { flex-shrink: 0; min-width: 34px; text-align: right; font-size: 23px; font-weight: 800; color: #1e3a8a; line-height: 1; }
+.approval-note { margin-top: 10px; font-size: 12.5px; color: #52637a; line-height: 1.7; }
+@media (max-width: 640px) {
+    .approval-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
+    .approval-card { min-height: 64px; padding: 9px; gap: 7px; }
+    .approval-main strong { font-size: 13px; }
+    .approval-main em { display: none; }
+    .approval-count { font-size: 20px; min-width: 26px; }
+}
+.log-export-btn { font-size: 13px; color: #fff; background: #1e3a8a; padding: 4px 12px; border-radius: 6px; text-decoration: none; }
+.log-export-btn:hover { background: #2563eb; }
+.log-clear-btn { background: #b91c1c; margin-left: 6px; border: none; cursor: pointer; font-size: 13px; }
+.log-clear-btn:hover { background: #dc2626; }
+
+/* 待办紧凑列表 */
+.todo-compact { display: flex; flex-direction: column; gap: 8px; }
+.todo-row {
+    display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+    background: #f9fafb; border-radius: 8px; border-left: 3px solid #d1d5db;
+    transition: background 0.15s;
+}
+.todo-row:hover { background: #f3f4f6; }
+.todo-row-overdue { border-left-color: #ef4444; background: #fef2f2; }
+.todo-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.dot-高 { background: #ef4444; }
+.dot-中 { background: #f59e0b; }
+.dot-低 { background: #10b981; }
+.todo-row-main { flex: 1; min-width: 0; }
+.todo-row-title { font-size: 13.5px; font-weight: 600; color: #111827; margin-bottom: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.todo-row-meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.todo-tag { font-size: 12px; background: #eff6ff; color: #1e40af; padding: 1px 6px; border-radius: 3px; }
+.todo-due { font-size: 12.5px; color: #52637a; }
+.due-red { color: #dc2626 !important; font-weight: 600; }
+.todo-status { font-size: 12px; padding: 1px 6px; border-radius: 3px; font-weight: 500; }
+.status-待处理 { background: #fef3c7; color: #92400e; }
+.status-进行中 { background: #dbeafe; color: #1e40af; }
+.status-已完成 { background: #d1fae5; color: #065f46; }
+.todo-go { font-size: 12.5px; color: #2563eb; text-decoration: none; padding: 3px 10px; border: 1px solid #bfdbfe; border-radius: 5px; flex-shrink: 0; }
+.todo-go:hover { background: #eff6ff; }
+.todo-more { font-size: 13px; color: #52637a; text-align: center; padding-top: 6px; }
+.todo-more a { color: #2563eb; text-decoration: none; }
+
+/* v13.0.0.18 我的待办：分组标题 + 可点击筛选统计 + 筛选式清单 */
+.todo-sum { font-size: 13px; color: #52637a; }
+.todo-sum em { font-style: normal; color: #dc2626; font-weight: 600; }
+
+.todo-block { border-top: 1px solid #eef1f5; padding-top: 16px; margin-top: 6px; }
+.todo-block-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.todo-block-name {
+    font-size: 14.5px; font-weight: 700; color: #1f2937;
+    padding-left: 9px; border-left: 3px solid #1e3a8a; line-height: 1.2;
+}
+.todo-block-hint { font-size: 12.5px; color: #52637a; }
+
+.todo-filters { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+.todo-filter {
+    display: flex; align-items: baseline; gap: 10px; text-align: left;
+    padding: 16px 20px; min-height: 66px; background: #fff; border: 1px solid #e5e7eb;
+    border-left: 3px solid #94a3b8; border-radius: 8px; cursor: pointer;
+    font-family: inherit; transition: all .12s;
+}
+.todo-filter:hover { background: #f8fafc; border-color: #cbd5e1; }
+.tf-num { font-size: 27px; font-weight: 700; color: #111827; line-height: 1; }
+.tf-label { font-size: 14px; color: #52637a; white-space: nowrap; }
+.todo-filter.f-overdue { border-left-color: #dc2626; }
+.todo-filter.f-overdue .tf-num { color: #dc2626; }
+.todo-filter.f-overdue.is-active { background: #fef2f2; border-color: #fca5a5; box-shadow: inset 0 0 0 1px #fca5a5; }
+.todo-filter.f-soon { border-left-color: #f59e0b; }
+.todo-filter.f-soon .tf-num { color: #b45309; }
+.todo-filter.f-soon.is-active { background: #fffbeb; border-color: #fcd34d; box-shadow: inset 0 0 0 1px #fcd34d; }
+.todo-filter.f-near { border-left-color: #2563eb; }
+.todo-filter.is-zero { border-left-color: #d5dde8 !important; background: #fbfcfe; }
+.todo-filter.is-zero .tf-num { color: #64748b !important; font-weight: 500; font-size: 22px; }
+.todo-filter.is-zero .tf-label { color: #7b8798; }
+.todo-filter.f-near .tf-num { color: #1d4ed8; }
+.todo-filter.f-near.is-active { background: #eff6ff; border-color: #93c5fd; box-shadow: inset 0 0 0 1px #93c5fd; }
+.todo-filter.f-all.is-active { background: #f7f9fc; border-color: #64748b; box-shadow: inset 0 0 0 1px #94a3b8; }
+
+.todo-list { display: none; margin-top: 12px; border: 1px solid #e2e8f0; border-radius: 6px; overflow: hidden; }
+.todo-list.open { display: block; }
+.todo-list-bar {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 7px 12px; background: #f3f6fa; border-bottom: 1px solid #dde3ea;
+    font-size: 12.5px; color: #4b5563;
+}
+.todo-list-count b { color: #1e3a8a; font-size: 13px; }
+.todo-empty { display: none; padding: 22px; text-align: center; font-size: 13px; color: #52637a; }
+
+.todo-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.todo-table .th-title { width: 36%; }
+.todo-table .th-action { width: 16%; }
+.todo-table .th-proj { width: 16%; }
+.todo-table .th-status { width: 20%; }
+.todo-table .th-due { width: 12%; }
+.todo-table th {
+    font-size: 12.5px; color: #374151; font-weight: 600; text-align: left;
+    padding: 7px 10px; background: #f3f6fa; border-bottom: 1px solid #cfd6de;
+}
+.todo-tr { cursor: pointer; border-bottom: 1px solid #dde3ea; }
+.todo-tr:hover { background: #eef4ff; }
+.todo-tr td { padding: 11px 12px; font-size: 13.5px; }
+.todo-tr td + td { border-left: 1px solid #e9edf2; }
+.todo-td-title { color: #111827; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todo-code { color: #52637a; font-size: 12.5px; margin-right: 6px; font-family: ui-monospace, SFMono-Regular, monospace; }
+.todo-td-dim { color: #4b5563; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todo-td-due { font-size: 13px; color: #374151; white-space: nowrap; }
+.todo-td-action { white-space: nowrap; }
+.todo-action-pill {
+    display: inline-block; font-size: 12.5px; font-weight: 600; padding: 2px 8px; border-radius: 6px;
+    color: #92400e; background: #fff7ed; border: 1px solid #fed7aa;
+}
+.todo-status-pill {
+    display: inline-block; font-size: 12.5px; padding: 1px 8px; border-radius: 10px; white-space: nowrap;
+    background: #eef1f5; color: #4b5563; border: 1px solid #e2e6ec;
+}
+.todo-overdue { background: #fdf1f1; }
+.todo-overdue:hover { background: #fbe3e3; }
+.todo-soon { background: #fff9ec; }
+.todo-soon:hover { background: #fdf0d5; }
+.todo-near { background: #f8fbff; }
+.todo-more { font-size: 13px; color: #52637a; text-align: center; padding: 10px 0 2px; }
+
+/* 空状态 */
+.empty-box { text-align: center; padding: 28px 16px; }
+.empty-icon-lg { font-size: 36px; margin-bottom: 8px; }
+.empty-text-lg { color: #52637a; font-size: 13.5px; margin-bottom: 12px; }
+
+/* 常用功能网格 */
+.quick-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.quick-item {
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+    padding: 14px 8px; border-radius: 10px; text-decoration: none;
+    border: 1px solid #e5e7eb; transition: all 0.15s;
+}
+.quick-item:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
+.qi-icon { font-size: 22px; line-height: 1; }
+.qi-text { font-size: 14px; font-weight: 700; color: #1f2d45; }
+.quick-item small { font-size: 12.5px; color: #6b7c95; margin-top: -2px; }
+.quick-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.q-blue { background: #eff6ff; border-color: #bfdbfe; }
+.q-green { background: #f0fdf4; border-color: #bbf7d0; }
+.q-orange { background: #fffbeb; border-color: #fde68a; }
+.q-purple { background: #faf5ff; border-color: #e9d5ff; }
+.q-red { background: #fef2f2; border-color: #fecaca; }
+.q-cyan { background: #ecfeff; border-color: #a5f3fc; }
+.q-pink { background: #fdf2f8; border-color: #fbcfe8; }
+.q-gray { background: #f8fafc; border-color: #dfe6ef; }
+
+/* 最近动态紧凑 */
+.activity-compact { display: flex; flex-direction: column; }
+.activity-row {
+    display: flex; align-items: center; gap: 10px; padding: 9px 0;
+    border-bottom: 1px solid #f9fafb;
+}
+.activity-row:last-child { border-bottom: none; }
+.activity-dot { width: 6px; height: 6px; border-radius: 50%; background: #3b82f6; flex-shrink: 0; }
+.activity-row-main { flex: 1; min-width: 0; font-size: 13px; color: #374151; }
+.activity-who { font-weight: 600; color: #111827; }
+.activity-mod { font-size: 12px; background: #f3f4f6; color: #52637a; padding: 1px 5px; border-radius: 3px; margin: 0 4px; }
+.activity-what { color: #4b5563; }
+.activity-time { font-size: 12.5px; color: #52637a; flex-shrink: 0; }
+
+.panel-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.panel-actions .panel-link { margin-right: 4px; }
+
+/* 最近动态分页 */
+.activity-pager {
+    display: flex; align-items: center; justify-content: flex-end; gap: 10px;
+    padding-top: 12px; margin-top: 6px; border-top: 1px solid #eef1f5;
+}
+.log-page-btn {
+    font-size: 13px; color: #1e3a8a; background: #f8fafc;
+    border: 1px solid #dbe3ef; border-radius: 6px; padding: 5px 12px;
+    cursor: pointer; font-family: inherit;
+}
+.log-page-btn:hover:not(:disabled) { background: #eff6ff; border-color: #bfdbfe; }
+.log-page-btn:disabled { color: #52637a; cursor: not-allowed; background: #f9fafb; }
+.log-page-info { font-size: 13px; color: #52637a; min-width: 132px; text-align: center; }
+
+@media (max-width: 900px) {
+    /* 窄屏：筛选项改两列，隐藏项目列，重排列宽 */
+    .todo-filters { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .todo-block-hint { display: none; }
+    .todo-table .th-proj, .td-proj, .todo-table .th-status, .todo-td-status { display: none; }
+    .todo-table .th-title { width: 52%; }
+    .todo-table .th-action { width: 30%; }
+    .todo-table .th-due { width: 18%; }
+    .todo-td-title { white-space: normal; overflow: visible; line-height: 1.45; }
+    .todo-table th, .todo-tr td { padding: 7px 7px; font-size: 13px; }
+    .todo-status-pill { font-size: 12px; padding: 1px 6px; }
+    .todo-tr td + td { border-left: none; }
+
+    .kpi-row { grid-template-columns: repeat(2, 1fr); }
+    .dash-two-col { grid-template-columns: 1fr; }
+    .quick-grid { grid-template-columns: repeat(2, 1fr); }
+    .hero-bar { flex-direction: column; gap: 12px; text-align: center; }
+}
+
+/* v17.8.24.0：横幅压成一行，逾期数字直接是入口；常用功能统一白底，只给图标上色。 */
+.hero-bar { padding: 10px 18px; border-radius: 10px; box-shadow: 0 1px 3px rgba(37,99,235,.18); }
+.hero-left { display: flex; align-items: baseline; gap: 12px; min-width: 0; flex-wrap: wrap; }
+.hero-role { font-size: 16px; }
+.hero-date { font-size: 13.5px; }
+.hero-focus { font-size: 13.5px; opacity: .92; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero-alert { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; padding: 5px 12px; border-radius: 999px; background: rgba(255,255,255,.16); color: #fff; text-decoration: none; font-size: 13.5px; white-space: nowrap; }
+.hero-alert:hover { background: rgba(255,255,255,.26); }
+.hero-alert b { font-size: 17px; font-weight: 800; line-height: 1; }
+.hero-alert i { font-style: normal; opacity: .85; margin-left: 2px; }
+.hero-alert.is-danger { background: #fff; color: #b42318; }
+.hero-alert.is-danger:hover { background: #fef2f2; }
+.quick-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.quick-item, .q-blue, .q-green, .q-orange, .q-purple, .q-red, .q-cyan, .q-pink, .q-gray { background: #fff; border-color: #e3eaf5; }
+.quick-item:hover { border-color: #93c5fd; background: #f8fbff; }
+.qi-icon { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: 9px; font-size: 19px; }
+.q-blue .qi-icon { background: #eef4ff; } .q-green .qi-icon { background: #ecfdf5; } .q-orange .qi-icon { background: #fff7ed; }
+.q-purple .qi-icon { background: #f5f3ff; } .q-cyan .qi-icon { background: #ecfeff; } .q-gray .qi-icon { background: #f1f5f9; }
+.qi-text { font-size: 14px; }
+.quick-item small { font-size: 13px; color: #5d6d84; }
+@media (max-width: 900px) { .hero-focus { display: none; } }
+
+.lock-panel { margin-bottom: 14px; }
+.lock-sum { font-size: 13px; color: #5d6d84; }
+.lock-sum b { color: #b45309; font-size: 15px; }
+.lock-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.lock-tab { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 11px; border: 1px solid #dfe7f2;
+            border-radius: 15px; color: #43536b; background: #fff; font-size: 13px; text-decoration: none; }
+.lock-tab.on { background: #2455d6; border-color: #2455d6; color: #fff; }
+.lock-tab b { font-weight: 700; }
+.lock-list { max-height: 430px; overflow: auto; border: 1px solid #e8edf5; border-radius: 10px; }
+.lock-row { padding: 12px 14px; border-bottom: 1px solid #eef3f9; }
+.lock-row:last-child { border-bottom: 0; }
+.lock-row-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.lock-kind { font-size: 12.5px; color: #2455d6; background: #eff5ff; border-radius: 5px; padding: 2px 7px; }
+.lock-state { font-size: 12.5px; color: #52637a; background: #f1f5f9; border-radius: 5px; padding: 2px 7px; }
+.lock-state.pending { color: #a35c00; background: #fff7e6; }
+.lock-state.done { color: #137a3d; background: #eaf7ef; }
+.lock-title { font-size: 14px; font-weight: 700; color: #16233b; }
+.lock-open { margin-left: auto; font-size: 13px; color: #2455d6; text-decoration: none; }
+.lock-meta { margin-top: 4px; color: #66788f; font-size: 13px; }
+.lock-reason { margin: 7px 0 0; padding: 7px 10px; background: #f8fafc; border-left: 3px solid #cfdcf0;
+               border-radius: 5px; color: #33445c; font-size: 13px; line-height: 1.65; white-space: pre-wrap; }
+.lock-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.lock-input { height: 30px; padding: 0 9px; border: 1px solid #dfe7f2; border-radius: 7px; font-size: 13px; min-width: 240px; }
+.lock-btn { height: 30px; padding: 0 13px; border-radius: 7px; border: 1px solid #cfdcf0; background: #fff;
+            color: #2455d6; font-size: 13px; cursor: pointer; }
+.lock-btn.ok { background: #137a3d; border-color: #137a3d; color: #fff; }
+.lock-btn.no { color: #b42318; border-color: #f3c9c9; }
+.lock-empty { padding: 30px 20px; text-align: center; color: #7b8aa3; font-size: 13px; }
+.lock-note { margin-top: 9px; padding: 8px 11px; border: 1px solid #dfe7f2; border-radius: 8px;
+             background: #f7faff; color: #43536b; font-size: 13px; line-height: 1.65; }
+.lock-zero-line { display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; }
+.lock-zero-main { display:flex; align-items:center; gap:10px; font-size:15px; color:#334155; }
+.lock-zero-main b { font-size:16px; color:#111827; }
+.lock-zero-main em { font-style:normal; font-size:13.5px; color:#52637a; }
+.lock-zero-link { font-size:13.5px; font-weight:600; color:#1d4ed8; text-decoration:none; white-space:nowrap; }
+.lock-zero-link:hover { text-decoration:underline; }
+.approval-zero-note { margin-top:10px; font-size:13px; color:#52637a; line-height:1.6; }
+.approval-zero-line { padding:18px 0 4px; text-align:center; font-size:13.5px; color:#52637a; }
+</style>
+<script>
+// v13.0.0.18 我的待办：四个统计块即四个筛选，点击展开对应清单；再点同一块收起
+function todoFilter(btn, f) {
+    var block = btn.closest('.todo-block');
+    if (!block) return;
+    var list = block.querySelector('.todo-list');
+    var cur = block.querySelector('.todo-list-cur');
+
+    // 再次点击当前选中的块 = 收起清单
+    if (btn.classList.contains('is-active') && list.classList.contains('open')) {
+        list.classList.remove('open');
+        btn.classList.remove('is-active');
+        btn.setAttribute('aria-pressed', 'false');
+        return;
+    }
+
+    block.querySelectorAll('.todo-filter').forEach(function (b) {
+        b.classList.remove('is-active');
+        b.setAttribute('aria-pressed', 'false');
+    });
+    btn.classList.add('is-active');
+    btn.setAttribute('aria-pressed', 'true');
+
+    var rows = block.querySelectorAll('tr.todo-tr');
+    var shown = 0;
+    rows.forEach(function (r) {
+        var lv = r.getAttribute('data-level') || '';
+        var hit = (f === 'all') || (f === 'within7' ? (lv === 'soon' || lv === 'near') : lv === f);
+        r.style.display = hit ? '' : 'none';
+        if (hit) shown++;
+    });
+
+    var names = { all: '全部任务', overdue: '已逾期任务', soon: '三天内到期', within7: '七天内到期' };
+    if (cur) cur.textContent = names[f] || '全部任务';
+    var cnt = block.querySelector('.todo-count-shown');
+    if (cnt) cnt.textContent = shown;
+    var empty = block.querySelector('.todo-empty');
+    if (empty) empty.style.display = shown ? 'none' : 'block';
+    var table = block.querySelector('.todo-table');
+    if (table) table.style.display = shown ? '' : 'none';
+
+    list.classList.add('open');
+}
+
+
+// 最近动态分页：面板内直接翻页，能一直看到最早一条
+var logState = { page: 1, size: 10, total: 0, pages: 1 };
+
+document.addEventListener('DOMContentLoaded', function () {
+    // 待办是工作台主体：默认展开“全部任务”，不用先点统计块才看得到清单。
+    var firstAll = document.querySelector('.todo-block .todo-filter.f-all');
+    if (firstAll) todoFilter(firstAll, 'all');
+    var list = document.getElementById('activityList');
+    if (!list) return;
+    logState.total = parseInt(list.getAttribute('data-total') || '0', 10) || 0;
+    logState.size = parseInt(list.getAttribute('data-size') || '10', 10) || 10;
+    logState.pages = parseInt(list.getAttribute('data-pages') || '1', 10) || 1;
+    refreshLogPager();
+});
+
+function refreshLogPager() {
+    var info = document.getElementById('logPageInfo');
+    var prev = document.getElementById('logPrev');
+    var next = document.getElementById('logNext');
+    if (info) info.textContent = '第 ' + logState.page + ' / ' + logState.pages + ' 页 · 共 ' + logState.total + ' 条';
+    if (prev) prev.disabled = logState.page <= 1;
+    if (next) next.disabled = logState.page >= logState.pages;
+}
+
+function fmtLogTime(v) {
+    if (!v) return '';
+    var s = String(v);
+    return s.length >= 16 ? s.slice(5, 16) : s;
+}
+
+function renderLogRows(rows) {
+    var list = document.getElementById('activityList');
+    if (!list) return;
+    list.replaceChildren();
+    if (!rows || !rows.length) {
+        var box = document.createElement('div');
+        box.className = 'empty-box';
+        var txt = document.createElement('div');
+        txt.className = 'empty-text-lg';
+        txt.textContent = '暂无操作记录';
+        box.appendChild(txt);
+        list.appendChild(box);
+        return;
+    }
+    rows.forEach(function (r) {
+        var row = document.createElement('div');
+        row.className = 'activity-row';
+        var dot = document.createElement('span');
+        dot.className = 'activity-dot';
+        var main = document.createElement('div');
+        main.className = 'activity-row-main';
+        var who = document.createElement('span');
+        who.className = 'activity-who';
+        who.textContent = r.operator || '';
+        var mod = document.createElement('span');
+        mod.className = 'activity-mod';
+        mod.textContent = r.module || '';
+        var what = document.createElement('span');
+        what.className = 'activity-what';
+        what.textContent = (r.action || '') + '：' + (r.detail || '');
+        main.appendChild(who); main.appendChild(mod); main.appendChild(what);
+        var time = document.createElement('span');
+        time.className = 'activity-time';
+        time.textContent = fmtLogTime(r.created_at);
+        row.appendChild(dot); row.appendChild(main); row.appendChild(time);
+        list.appendChild(row);
+    });
+}
+
+function loadLogPage(delta) {
+    var target = logState.page + delta;
+    if (target < 1 || target > logState.pages) return;
+    var prev = document.getElementById('logPrev');
+    var next = document.getElementById('logNext');
+    if (prev) prev.disabled = true;
+    if (next) next.disabled = true;
+    fetch('/admin/logs/page?page=' + target + '&size=' + logState.size, { headers: { 'Accept': 'application/json' } })
+        .then(function (r) { return r.json().then(function (d) { return { status: r.status, data: d }; }); })
+        .then(function (res) {
+            if (!res.data || !res.data.ok) throw new Error((res.data && res.data.msg) || '加载失败');
+            logState.page = res.data.page;
+            logState.pages = res.data.pages;
+            logState.total = res.data.total;
+            renderLogRows(res.data.rows);
+            refreshLogPager();
+        })
+        .catch(function (err) {
+            alert(err.message || '动态翻页失败，请重试');
+            refreshLogPager();
+        });
+}
+
+function clearAllLogs() {
+    if (!confirm('确定清空全部动态日志吗？\n此操作不可恢复，建议先点「导出全量」备份。')) return;
+    fetch('/admin/logs/clear', { method: 'POST' })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+            if (d.ok) { alert(d.msg); location.reload(); }
+            else { alert(d.msg || '清空失败'); }
+        })
+        .catch(function () { alert('清空失败，请重试'); });
+}
+</script>
+{% endblock %}

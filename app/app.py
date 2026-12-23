@@ -52,6 +52,19 @@ sqlite3.connect = _tracked_sqlite_connect
 
 app = Flask(__name__)
 
+# v17.9.48.0：模板字节码落盘缓存。
+# 每个进程第一次渲染某个模板都要现场编译（单个复杂模板 0.3~0.4s，Windows 更慢），
+# 4 个工作进程 × 每个用户第一次点某页 = 一次明显卡顿。开启字节码缓存后只有首次编译，
+# 之后直接读缓存；auto_reload 关闭，避免每次渲染都去 stat 模板文件。
+try:
+    from jinja2 import FileSystemBytecodeCache as _FSBC
+    _JINJA_CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', '.jinja_cache')
+    os.makedirs(_JINJA_CACHE, exist_ok=True)
+    app.jinja_env.bytecode_cache = _FSBC(_JINJA_CACHE)
+    app.jinja_env.auto_reload = False
+except Exception as _e:
+    print('[模板缓存] 初始化跳过: %s' % _e, flush=True)
+
 try:
     from config import (APP_VERSION, BACKUP_DB_KEEP, BACKUP_FILES_KEEP,
                         BACKUP_MANUAL_FILES_KEEP, HEAVY_BACKUP_INTERVAL_HOURS,
@@ -308,10 +321,28 @@ app.register_blueprint(open_api_bp)
 # ============================================================
 # 用户认证
 # ============================================================
+# v17.9.48.0：记录最近一次有请求的时间，后台重活（备份/打包）只在没人使用时才做。
+# 以前是启动后固定 18 秒就开跑，用户一进系统正好撞上完整备份（复制 5 个库 + 1129 个附件打包），
+# 表现为登录 900ms、切页 700~1200ms、资料中心版本页 7 秒。
+_LAST_ACTIVITY = {'t': 0.0}
+
+
+def _mark_activity():
+    _LAST_ACTIVITY['t'] = time.time()
+
+
+def _idle_seconds():
+    return time.time() - (_LAST_ACTIVITY['t'] or 0)
+
+
 @app.before_request
 def _limit_body_size():
     """v12.5.28 安全修复：请求体大小上限（Flask 的 MAX_CONTENT_LENGTH 仅对 form/multipart 生效，
     纯 JSON/原始字节接口不受限，故在此对任意请求显式检查）"""
+    try:
+        _mark_activity()
+    except Exception:
+        pass
     cl = request.content_length
     if cl is not None and cl > app.config.get('MAX_CONTENT_LENGTH', 0):
         return jsonify({'ok': False, 'msg': '请求体过大（超过 64MB 上限）'}), 413
@@ -4760,11 +4791,19 @@ if __name__ == '__main__':
             if not _heavy_backup_due(bdir):
                 print('[数据防护] 本周已完成完整备份，本次跳过插件包/附件打包。', flush=True)
                 return
+            # v17.9.48.0：等到没人用的时候再打包附件，别和用户抢磁盘。
+            _waited = 0.0
+            _limit = 1800.0
+            while _waited < _limit and _idle_seconds() < 20:
+                _time.sleep(3)
+                _waited += 3
+            _bt = _time.time()
             try:
                 ok, msg, _ = perform_backup('启动', heavy=True)
                 if ok:
                     _mark_heavy_backup_done(bdir)
-                    print(f'[数据防护] 后台完整备份完成：{msg}', flush=True)
+                    print(f'[数据防护] 后台完整备份完成（耗时 %.1fs）：{msg}'
+                          % (_time.time() - _bt), flush=True)
             except Exception as e:
                 print(f'[数据防护] 后台完整备份失败（不影响使用）: {e}', flush=True)
 

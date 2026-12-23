@@ -235,6 +235,90 @@ def version_progress(product, version):
     return sum(1 for x in flags if x), len(flags)
 
 
+def version_progress_bulk(rows):
+    """版本列表用：一次把全部版本的 8 个留痕节点算完。
+
+    以前每个版本要开 6 条独立 SQL（56 个版本 = 336 条），在 Windows + 杀软环境里
+    每条查询都伴随文件扫描，整页能拖到 7 秒。这里改成 8 条聚合查询，口径与
+    version_progress 完全一致：只数“已经发生过”的节点。
+    """
+    out = {}
+    if not rows:
+        return out
+    keys = {(r.get('product_code') or '', r.get('version_no') or '') for r in rows}
+    if not any(v for _, v in keys):
+        return {k: (0, 8) for k in keys}
+
+    demand_products = {}
+    for r in _rows(DEMAND_DB, "SELECT version_no, version_product FROM demand_order_orders "
+                             "WHERE COALESCE(version_no,'')<>''"):
+        demand_products.setdefault(r['version_no'] or '', set()).add(r['version_product'] or '')
+
+    task_products = {}
+    for r in _rows(MAIN_DB, "SELECT version_no, version_product FROM wbs_tasks "
+                            "WHERE COALESCE(version_no,'')<>''"):
+        task_products.setdefault(r['version_no'] or '', set()).add(r['version_product'] or '')
+
+    proj_tasks = {}
+    for r in _rows(MAIN_DB, "SELECT p.version_no AS v, p.version_product AS p, COUNT(t.id) AS n "
+                            "FROM wbs_projects p LEFT JOIN wbs_tasks t ON t.project_id=p.id "
+                            "WHERE COALESCE(p.version_no,'')<>'' GROUP BY 1,2"):
+        proj_tasks[(r['p'] or '', r['v'] or '')] = int(r['n'] or 0)
+
+    batches = {}
+    for r in _rows(DEPT_DB, "SELECT * FROM dt_batches WHERE COALESCE(batch_no,'') NOT LIKE '%#%' "
+                            "ORDER BY id DESC"):
+        batches.setdefault((r.get('product_code') or '', r.get('version_no') or ''), r)
+
+    round_ids = sorted({b.get('round_id') for b in batches.values() if b.get('round_id')})
+    rounds, transfers = {}, {}
+    if round_ids:
+        marks = ','.join('?' * len(round_ids))
+        for r in _rows(DEPT_DB, 'SELECT * FROM qt_rounds WHERE id IN (%s)' % marks, tuple(round_ids)):
+            rounds[r['id']] = r
+        for r in _rows(DEPT_DB, 'SELECT * FROM qt_transfers WHERE round_id IN (%s) ORDER BY id DESC' % marks,
+                       tuple(round_ids)):
+            transfers.setdefault(r['round_id'], r)
+
+    finals = {}
+    for r in _rows('data/file_center.db', "SELECT * FROM fc_bundles WHERE phase='final' AND status='frozen' "
+                                         'ORDER BY id DESC'):
+        finals.setdefault((r.get('product_code') or '', r.get('version_no') or ''), r)
+
+    for key in keys:
+        product, version = key
+        if not version:
+            out[key] = (0, 8)
+            continue
+        products = demand_products.get(version, set())
+        demand_n = 1 if (product in products or '' in products) else 0
+        products = task_products.get(version, set())
+        wbs_n = 1 if ((product in products or '' in products) or proj_tasks.get((product, version), 0) > 0) else 0
+        batch = batches.get(key) or {}
+        round_row = rounds.get(batch.get('round_id')) or {}
+        transfer = transfers.get(batch.get('round_id')) or {}
+        conclusion = round_row.get('conclusion') or batch.get('conclusion') or ''
+        test_happened = bool(batch and (batch.get('completed_at') or round_row.get('completed_at')
+                                        or (conclusion and not any(x in conclusion for x in ('待', '中', '未')))))
+        row = next((r for r in rows
+                    if (r.get('product_code') or '') == product and (r.get('version_no') or '') == version), {})
+        review_happened = bool(
+            row.get('release_review_submitted_at') or row.get('release_review_at')
+            or (row.get('release_review_status') or '') in ('已通过', '有条件通过', '待评审', '已驳回'))
+        flags = [
+            bool(_time(row.get('created_at') or row.get('frozen_at'))),
+            bool(demand_n or row.get('scope_frozen_at')),
+            bool(wbs_n),
+            bool(batch),
+            bool(_time(transfer.get('dev_confirm_at')) and _time(transfer.get('test_accept_at'))),
+            test_happened,
+            review_happened,
+            bool(finals.get(key)),
+        ]
+        out[key] = (sum(1 for x in flags if x), len(flags))
+    return out
+
+
 def _integrity_badge(file_ids=(), bundle_ids=(), trace_ids=()):
     """履历头部那一行：这份履历引用的证据，现在是否还是当初那份。"""
     try:

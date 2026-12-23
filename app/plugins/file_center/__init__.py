@@ -371,12 +371,20 @@ def _decorate_versions(rows):
     - 发布终稿：未生成 / 待生成 / 已冻结
     - 履历：未开始 / 记录中 / 已完整
     """
+    # v17.9.48.0：整页一次算完（8 条聚合 SQL），不再每个版本开 6 条查询。
+    # 56 个版本的老做法是 336 次查询 + 336 次开库，Windows 上是 7 秒级的主要来源。
+    bulk = trace_mod.version_progress_bulk(rows) if len(rows) > 1 else {}
+    _ids = []
+    for _v in rows:
+        _ids.append((_v.get('final_bundle') or {}).get('id'))
+        _ids.append((_v.get('review_bundle') or {}).get('id'))
+    item_counts = bundle_mod.bundle_item_counts([x for x in _ids if x]) if len(rows) > 1 else {}
     for v in rows:
         product, version = v.get('product_code') or '', v.get('version_no') or ''
         review_status = v.get('release_review_status') or ''
         v['version_tone'] = _version_tone(v.get('status'))
 
-        done, total = trace_mod.version_progress(product, version)
+        done, total = bulk.get((product, version)) or trace_mod.version_progress(product, version)
         v['trace_done'], v['trace_total'] = done, total
         if done == 0:
             v['trace_tone'], v['trace_label'] = 'muted', '未开始'
@@ -393,12 +401,15 @@ def _decorate_versions(rows):
             except Exception:
                 final_missing = []
             v['final_missing'] = len(final_missing)
+            _fc = item_counts.get(int(final.get('id')))
+            if _fc is None:
+                _fc = bundle_mod.bundle_item_count(final.get('id'))
             if final_missing:
                 v['final_tone'], v['final_label'] = 'amber', '已冻结 · 缺 %d 项' % len(final_missing)
-                v['final_note'] = '%d 件 · 可打开核对或重建终稿' % bundle_mod.bundle_item_count(final.get('id'))
+                v['final_note'] = '%d 件 · 可打开核对或重建终稿' % _fc
             else:
                 v['final_tone'], v['final_label'] = 'green', '已冻结'
-                v['final_note'] = '%d 件 · 已归档' % bundle_mod.bundle_item_count(final.get('id'))
+                v['final_note'] = '%d 件 · 已归档' % _fc
         elif review_status in ('已通过', '有条件通过'):
             v['final_tone'], v['final_label'] = 'amber', '待生成'
             v['final_note'] = ('已发布，可补生成终稿' if v.get('status') in ('已发布', '已归档')
@@ -417,7 +428,8 @@ def _decorate_versions(rows):
                 missing = json.loads(review.get('missing_json') or '[]') or []
             except Exception:
                 missing = []
-            items = bundle_mod.bundle_item_count(review.get('id'))
+            _rc = item_counts.get(int(review.get('id')))
+            items = _rc if _rc is not None else bundle_mod.bundle_item_count(review.get('id'))
             v['review_items'] = items
             v['review_missing'] = len(missing)
             v['review_total'] = items + len(missing)

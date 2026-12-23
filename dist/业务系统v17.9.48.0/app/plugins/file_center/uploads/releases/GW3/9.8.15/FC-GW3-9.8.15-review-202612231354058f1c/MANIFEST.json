@@ -1,0 +1,143 @@
+{
+  "bundle_no": "FC-GW3-9.8.15-review-202612231354058f1c",
+  "product_code": "GW3",
+  "version_no": "9.8.15",
+  "phase": "review",
+  "status": "评审稿",
+  "review_status": "已驳回",
+  "review_submitted_by": "",
+  "review_submitted_at": "2026-12-21",
+  "released_at": "",
+  "generated_at": "2026-12-23 13:54:05",
+  "data_cutoff": "2026-12-23 13:54:05",
+  "missing": [
+    "未找到该版本的部门测试批次",
+    "未找到该版本的 WBS 交付任务",
+    "未找到该版本的需求工单",
+    "未找到版本文件（发布版本包）",
+    "未找到部门测试原始报告",
+    "未找到版本文件（发布版本包）"
+  ],
+  "items": [
+    {
+      "role": "说明",
+      "sha256": "c53ac12959f09fa638352d651bbb4ffe463f079635d57ad7ad7653f77d947684",
+      "size": 804,
+      "bundle_rel": "00_README.txt",
+      "status": "ok",
+      "source_url": "",
+      "note": "",
+      "name": "00_README.txt"
+    },
+    {
+      "role": "版本说明HTML",
+      "sha256": "fdfea10791d4580a7bdf4d21a768f6eed3e14af769172ae5853982d51be6ca70",
+      "size": 1340,
+      "bundle_rel": "01_版本说明/版本说明.html",
+      "status": "ok",
+      "source_url": "",
+      "note": "",
+      "name": "版本说明.html"
+    },
+    {
+      "role": "版本说明Word",
+      "sha256": "88970b56dc2439aa08123a3b4f889159c1557a2a8ad64a9b9047ffa03bfb3bea",
+      "size": 3538,
+      "bundle_rel": "01_版本说明/版本说明.docx",
+      "status": "ok",
+      "source_url": "",
+      "note": "",
+      "name": "版本说明.docx"
+    },
+    {
+      "role": "版本测试报告HTML",
+      "sha256": "bfda877b70c31d411cb5707868af6b2199f132f89ec679f86b96317888510712",
+      "size": 8521,
+      "bundle_rel": "02_版本测试报告/版本测试报告.html",
+      "status": "ok",
+      "source_url": "",
+      "note": "",
+      "name": "版本测试报告.html"
+    },
+    {
+      "role": "版本测试报告Word",
+      "sha256": "a65befaa0999cd9ff49b43f82f516fe71714c275d39901575652bd2ad2ae8c83",
+      "size": 5005,
+      "bundle_rel": "02_版本测试报告/版本测试报告.docx",
+      "status": "ok",
+      "source_url": "",
+      "note": "",
+      "name": "版本测试报告.docx"
+    },
+    {
+      "role": "证据索引",
+      "sha256": "013a48f66e0f8990e320095d6854823c3d7d91f80338dbb74419c497e37aeb4f",
+      "size": 65,
+      "bundle_rel": "04_测试证据/00_证据索引.txt",
+      "status": "ok",
+      "source_url": "",
+      "note": "",
+      "name": "00_证据索引.txt"
+    },
+    {
+      "role": "需求闭环",
+      "sha256": "f8a691acbd4981a8430e33cd38b77b60ecaba5ff7bf0a98aa257e737b399b9fb",
+      "size": 71,
+      "bundle_rel": "05_闭环清单/需求闭环.csv",
+      "status": "ok",
+      "source_url": "",
+      "note": "",
+      "name": "需求闭环.csv"
+    },
+    {
+      "role": "缺陷闭环",
+      "sha256": "dabfeb8648cf31982b6b5deea7ea12931e4e205d38e5595c36e5f0a096afe704",
+      "size": 71,
+      "bundle_rel": "05_闭环清单/缺陷闭环.csv",
+      "status": "ok",
+      "source_url": "",
+      "note": "",
+      "name": "缺陷闭环.csv"
+    },
+    {
+      "role": "WBS交付任务",
+      "sha256": "d0c51561e6a74ea505ce5bf4c143cfcff71a8a6ffaeb58aba00353f6fcf9b7d8",
+      "size": 113,
+      "bundle_rel": "05_闭环清单/WBS交付任务.csv",
+      "status": "ok",
+      "source_url": "",
+      "note": "",
+      "name": "WBS交付任务.csv"
+    },
+    {
+      "role": "完整性说明",
+      "sha256": "c1edfda16d9bcb8c4aa8c60939a2b358a207dec067faf0c6d38ac75ed3753f33",
+      "size": 189,
+      "bundle_rel": "05_闭环清单/完整性说明.txt",
+      "status": "ok",
+      "source_url": "",
+      "note": "",
+      "name": "完整性说明.txt"
+    },
+    {
+      "role": "评审检查项",
+      "sha256": "6d57d430f02dd6ff1d7fb0c890fc3f5fc6dba69eddf8b7470917369cb80728b1",
+      "size": 78,
+      "bundle_rel": "06_评审记录/检查项.csv",
+      "status": "ok",
+      "source_url": "",
+      "note": "",
+      "name": "检查项.csv"
+    },
+    {
+      "role": "评审签核",
+      "sha256": "5fd25b162a709e3b9474343e8cc71ab513b54c51a6d6f20844f071af2c1288d5",
+      "size": 72,
+      "bundle_rel": "06_评审记录/签核记录.csv",
+      "status": "ok",
+      "source_url": "",
+      "note": "",
+      "name": "签核记录.csv"
+    }
+  ]
+}

@@ -1,0 +1,827 @@
+{% extends "base.html" %}
+{% block title %}{{ v['version_no'] }} · 版本规划管理{% endblock %}
+{% block scripts %}{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('version_plan.vp_css') }}">
+{% set prod = products.get(v['product_code'], {}) %}
+<div class="vp-page-head">
+  <div>
+    <h1>{{ prod.get('name', v['product_code'] or '未分配产品') }} · {{ v['version_no'] }}
+      {% if v['release_type'] %}<span class="vp-tag {{ 't-done' if v['release_type'] == '完整发布' else 't-wait' }}" style="vertical-align:2px">{{ v['release_type'] }}</span>{% endif %}
+    </h1>
+    <p>{{ v['vtype'] }}　基线 {{ v['base_version_no'] or '-' }}　冻结 {{ v['freeze_date'] or '-' }}　提测 {{ v['test_date'] or '-' }}　发布 {{ v['release_date'] or '-' }}</p>
+  </div>
+  <div class="vp-head-actions">
+    <a class="vp-btn" href="{{ url_for('version_plan.versions') }}">← 返回版本</a>
+    <a class="vp-btn" href="{{ url_for('file_center.trace_version', product=v['product_code'], version=v['version_no']) }}">查看版本履历 →</a>
+    {% if v['status'] in ('已发布', '已归档') %}<a class="vp-btn" href="{{ url_for('version_plan.version_release_md', no=v['version_no']) }}">⬇ 发布说明 .md</a>{% endif %}
+    {% if is_platform_admin %}
+    <form method="post" action="{{ url_for('version_plan.version_delete', no=v['version_no']) }}" style="display:inline"
+          onsubmit="return confirm('确认删除版本「{{ v['version_no'] }}」？
+
+仅用于删除误建且没有被需求、WBS、测试任务、客户档案、资料包或其他版本引用的版本；删除后不可恢复。')">
+      <input type="hidden" name="product" value="{{ v['product_code'] or '' }}">
+      <button class="vp-btn vp-btn-danger vp-btn-sm" type="submit" title="平台管理员纠错：删除错误创建的版本">删除版本</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+{% set active = 'versions' %}
+{% include 'vp_nav.html' with context %}
+
+{% if unaccepted_demands and (v['status'] == '待发布评审' or (v['status'] in ('已发布', '已归档') and v['release_type'] == '有条件发布')) %}
+<div class="vp-card" style="border-color:#fde68a;background:#fffdf5;padding:13px 16px">
+  <div style="display:flex;gap:14px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap">
+    <div style="min-width:0">
+      <b style="color:#92400e">未验收 {{ unaccepted_demands|length }} 条 · 不阻断发布，验收后自动关闭</b>
+      <div class="vp-muted" style="margin-top:5px;line-height:1.8">
+        {% if v['status'] == '待发布评审' %}发布评审会按当前验收状态判定为「有条件发布」；{% else %}版本已按「有条件发布」发布；{% endif %}
+        已验收需求由发布评审自动关闭，未验收需求保留在需求工单，产品验收通过后再自动关闭，不需要提出人二次确认。
+      </div>
+      <div style="margin-top:7px;display:flex;gap:6px;flex-wrap:wrap">
+        {% for d in unaccepted_demands[:8] %}
+        <a class="vp-tag t-wait" style="text-decoration:none" href="#demand-{{ d['id'] }}">{{ d['no'] or ('#' ~ d['id']) }}</a>
+        {% endfor %}
+        {% if unaccepted_demands|length > 8 %}<span class="vp-muted">等 {{ unaccepted_demands|length }} 条</span>{% endif %}
+      </div>
+    </div>
+    <a class="vp-btn" href="#demand-{{ unaccepted_demands[0]['id'] }}">查看未验收需求 →</a>
+  </div>
+</div>
+{% endif %}
+
+{% if not chain %}
+<div class="vp-card">
+  <div class="vp-card-hd"><h3 style="margin:0">🚦 当前阶段</h3><span class="vp-muted">系统自动推进</span></div>
+  <p class="vp-muted" style="margin:0">当前状态：{{ v['status'] }}。需求、WBS、测试数据尚未形成可判断链路。</p>
+</div>
+{% endif %}
+
+{% if chain %}
+<div class="vp-card vp-chain-card">
+  <div class="vp-card-hd">
+    <h3 style="margin:0">🧭 全链路总控台</h3>
+    <span class="vp-muted">需求范围 → WBS 任务 → 部门测试 → 发布评审</span>
+  </div>
+  <div class="vp-stage-summary">
+    <div class="vp-stage-main">
+      <span class="vp-tag {{ STATUS_TAG.get(v['status'], '') }}">{{ v['status'] }}</span>
+      <b>{{ '发布流程完成' if v['status'] == '已发布' else ('版本已归档' if v['status'] == '已归档' else chain.stage_label) }}</b>
+      {% if v.get('status_override') %}<span class="vp-tag t-hold">人工锁定</span>{% endif %}
+    </div>
+    <p>{{ chain.stage_note }}。下一步：<b>{{ chain.next_action }}</b>。</p>
+    <p class="vp-muted">状态由需求范围、WBS 执行、部门测试和发布评审的实际数据自动推进，不提供手工流转按钮。</p>
+  </div>
+  <div class="vp-chain">
+    <a class="vp-chain-step {{ 'ok' if chain.regression_only or (chain.demand_state.total and chain.demand_state.accepted == chain.demand_state.total) else 'doing' }}" href="#version-demands">
+      <div class="cs-top"><span class="cs-no">1</span><span class="cs-name">需求范围</span><span class="cs-pct" title="按验收/发布数量统计，不是需求范围为空">{{ '纯回归' if chain.regression_only else '验收 ' ~ chain.demand_state.accepted ~ '/' ~ chain.demand_state.total }}</span></div>
+      <div class="cs-main">{{ '纯回归版本（无新增需求）' if chain.regression_only else chain.demand_state.total ~ ' 条需求' }}</div>
+      <div class="cs-sub">{% if chain.regression_only %}{{ chain.regression_reason or '已标记纯回归，可 0 条需求转测' }}{% else %}已验收 {{ chain.demand_state.accepted }} · 已发布 {{ chain.demand_state.published }}{% endif %}</div>
+      <div class="cs-bar"><i style="width:{{ 100 if chain.regression_only else chain.demand_state.percent }}%"></i></div>
+    </a>
+    <a class="vp-chain-step {{ 'ok' if chain.regression_only or (chain.wbs.demand_total and chain.wbs.demand_pending == 0 and chain.wbs.demand_pending_approval == 0) or (not chain.wbs.demand_total and chain.wbs.total and chain.wbs.pending == 0) else ('doing' if chain.wbs.total else 'blocked') }}"
+       href="{{ url_for('wbs.version_delivery', version=v['version_no'], product=v['product_code']) }}">
+      <div class="cs-top"><span class="cs-no">2</span><span class="cs-name">WBS 任务</span><span class="cs-pct">{{ '跳过' if chain.regression_only else chain.wbs.percent ~ '%' }}</span></div>
+      <div class="cs-main">{{ '纯回归不要求需求 WBS' if chain.regression_only else '需求 ' ~ chain.wbs.demand_done ~ '/' ~ chain.wbs.demand_total ~ ' · 版本交付 ' ~ chain.wbs.version_done ~ '/' ~ chain.wbs.version_total }}</div>
+      <div class="cs-sub">需求未完成 {{ chain.wbs.demand_pending }} · 版本交付未完成 {{ chain.wbs.version_pending }} · 待审批 {{ chain.wbs.demand_pending_approval }}</div>
+      <div class="cs-bar"><i style="width:{{ chain.wbs.percent }}%"></i></div>
+    </a>
+    <a class="vp-chain-step {{ 'ok' if chain.test_state.done else ('doing' if chain.test_state.total else 'blocked') }}"
+       href="{% if chain.test_state.latest and chain.test_state.latest.campaign_id %}{{ url_for('dept_testing.task_detail', cid=chain.test_state.latest.campaign_id, tab='transfer') }}{% else %}{{ url_for('dept_testing.index') }}{% endif %}">
+      <div class="cs-top"><span class="cs-no">3</span><span class="cs-name">部门测试</span><span class="cs-pct">{{ chain.test_state.percent }}%</span></div>
+      <div class="cs-main">{{ chain.test_state.done }}/{{ chain.test_state.total }} 批次完成 · 用例执行 {{ chain.test_state.case_executed }}/{{ chain.test_state.case_total }} {{ chain.test_state.case_unit or '用例' }}</div>
+      <div class="cs-sub">{% if chain.test_state.latest %}{{ chain.test_state.latest.batch_no }} · {{ chain.test_state.latest.status }}{% else %}还没有测试批次{% endif %}</div>
+      <div class="cs-bar"><i style="width:{{ chain.test_state.percent }}%"></i></div>
+    </a>
+    {% set review_pending = (chain.review_status or '') == '待评审' %}
+    {% set review_ready_to_submit = chain.test_state.test_complete and (chain.review_status or '') not in ('待评审', '已通过') %}
+    <a class="vp-chain-step {{ 'ok' if v['status'] == '已发布' else ('doing' if v['status'] in ('测试中','待发布评审') else 'blocked') }}" href="#release-review">
+      <div class="cs-top"><span class="cs-no">4</span><span class="cs-name">发布评审</span><span class="cs-pct">{{ '已通过' if v['status'] == '已发布' else ('待产品确认' if review_pending else ('待提交' if review_ready_to_submit else v['status'])) }}</span></div>
+      <div class="cs-main">{% if v['status'] == '已发布' %}发布评审通过{% elif review_pending %}等待产品负责人评审{% elif review_ready_to_submit %}测试完成，待提交{% else %}未到评审阶段{% endif %}</div>
+      <div class="cs-sub">{% if v['status'] == '已发布' %}版本已发布，主流程完成{% elif review_pending %}{% if release_blockers %}{{ release_blockers|length }} 个结构门禁未通过{% elif release_open_demands %}结构门禁已满足，{{ release_open_demands|length }} 条需求未验收（将按有条件发布）{% else %}已提交，结构门禁已满足{% endif %}{% elif review_ready_to_submit %}{% if release_blockers %}{{ release_blockers|length }} 个结构门禁未通过，先处理{% elif not can_submit_release %}等待测试负责人 {{ test_owner_name or '（未指定）' }} 提交{% else %}下一步：填写测试情况并提交{% endif %}{% elif v['status'] == '测试中' %}测试完成后提交{% else %}未到评审阶段{% endif %}</div>
+      <div class="cs-bar"><i style="width:{{ 100 if v['status'] == '已发布' else (60 if v['status'] in ('测试中','待发布评审') else 15) }}%"></i></div>
+    </a>
+  </div>
+  <div class="vp-chain-foot">
+    {% if v['status'] in ('已发布', '已归档') %}
+      <span class="vp-chain-ok">版本状态：{{ v['status'] }}，主发布流程结束{% if v['status'] == '已发布' %}；可在页面底部归档{% endif %}。</span>
+      {% if v['status'] == '已发布' and can_manage %}
+      <a class="vp-btn" href="{{ url_for('dept_testing.task_new', product=v['product_code'], version=v['version_no'], regression=1) }}">发起回归测试 →</a>
+      {% endif %}
+    {% elif v['status'] == '待发布评审' %}
+      {% if chain.review_status == '待评审' %}
+        <span class="vp-chain-ok">测试已完成，已提交发布评审；等待产品负责人 {{ product_owner_name or '（未指定）' }} 确认。{% if release_open_demands %}仍有 {{ release_open_demands|length }} 条需求未验收，发布将按「有条件发布」。{% endif %}无需再发起转测。</span>
+        <a class="vp-btn" href="#release-review">查看发布评审 →</a>
+      {% elif chain.test_state.test_complete %}
+        {% if release_blockers %}
+          <span class="vp-chain-ok">测试已完成，但提交发布评审前还有 {{ release_blockers|length }} 个未闭环项，先在下方处理。</span>
+          <a class="vp-btn" href="#release-review">查看未闭环项 →</a>
+        {% else %}
+          <span class="vp-chain-ok">测试已完成，下一步是提交版本发布评审；无需再发起转测。</span>
+          {% if can_submit_release %}
+            <a class="vp-btn vp-btn-primary" href="#release-review">填写测试情况并提交 →</a>
+          {% else %}
+            <span class="vp-muted">请由测试负责人 {{ test_owner_name or '（未指定）' }} 提交；当前账号只能查看。</span>
+          {% endif %}
+        {% endif %}
+      {% else %}
+        <span class="vp-chain-ok">当前是「待发布评审」，但测试数据还没有全部完成；请先补完测试，系统会自动撤回到测试中。</span>
+      {% endif %}
+    {% elif v['status'] == '测试中' and chain.test_state.test_complete %}
+      {% if release_blockers %}
+        <span class="vp-chain-ok">测试已完成，但提交发布评审前还有 {{ release_blockers|length }} 个未闭环项，先在下方处理。</span>
+        <a class="vp-btn" href="#release-review">查看未闭环项 →</a>
+      {% else %}
+        <span class="vp-chain-ok">测试已完成，下一步是提交版本发布评审。</span>
+        {% if can_submit_release %}
+          <a class="vp-btn vp-btn-primary" href="#release-review">填写测试情况并提交 →</a>
+        {% else %}
+          <span class="vp-muted">请由测试负责人 {{ test_owner_name or '（未指定）' }} 提交；当前账号只能查看。</span>
+        {% endif %}
+      {% endif %}
+    {% elif chain.transfer_ready %}
+      {% if chain.test_state.total and chain.test_state.latest and chain.test_state.latest.campaign_id %}
+      <span class="vp-chain-ok">本版测试任务已创建，尚未完成；继续在原任务里处理，不重复建任务。</span>
+      <a class="vp-btn vp-btn-primary" href="{{ url_for('dept_testing.task_detail', cid=chain.test_state.latest.campaign_id, tab='transfer') }}">继续当前转测 →</a>
+      {% elif v['status'] == '开发中' %}
+      <form method="post" action="{{ url_for('wbs.wbs_version_transfer') }}" style="margin:0" onsubmit="return confirm('确认发起版本转测？将打开部门测试新建页并带入 {{ chain.demand_state.total }} 条需求；测试任务创建后，版本按测试事实自动进入「测试中」。');">
+        <input type="hidden" name="product" value="{{ v['product_code'] }}">
+        <input type="hidden" name="version" value="{{ v['version_no'] }}">
+        <button class="vp-btn vp-btn-primary" type="submit">发起版本转测 → 部门测试</button>
+      </form>
+      {% elif v['status'] == '测试中' %}
+      <form method="post" action="{{ url_for('wbs.wbs_version_transfer') }}" style="margin:0" onsubmit="return confirm('确认补齐部门测试承接？');">
+        <input type="hidden" name="product" value="{{ v['product_code'] }}">
+        <input type="hidden" name="version" value="{{ v['version_no'] }}">
+        <button class="vp-btn" type="submit">补齐部门测试承接</button>
+      </form>
+      {% else %}
+      <span class="vp-chain-ok">需求 WBS 已全部完成；版本交付任务 {{ chain.wbs.version_done }}/{{ chain.wbs.version_total }}{% if chain.wbs.version_total and chain.wbs.version_done < chain.wbs.version_total %} 未完成（不阻塞转测）{% endif %}。</span>
+      {% endif %}
+    {% else %}
+    <div class="vp-chain-block"><b>当前卡点：</b>{{ chain.transfer_blocker }}
+      {% if chain.no_wbs %}<span class="vp-muted"> · 缺 WBS 任务 {{ chain.no_wbs|length }} 条</span>{% endif %}
+      {% if chain.unfinished %}<span class="vp-muted"> · 未完成需求 {{ chain.unfinished|length }} 条</span>{% endif %}
+    </div>
+    {% endif %}
+    {% set needs_wbs_expand = not chain.regression_only and (chain.no_wbs or chain.unfinished or not chain.wbs.total) %}
+    {% if needs_wbs_expand and can_expand_wbs %}
+    <button class="vp-btn vp-btn-primary" type="button" onclick="openExpandWbs()">展开到 WBS →</button>
+    {% endif %}
+    <a class="vp-btn" href="{{ url_for('wbs.version_delivery', version=v['version_no'], product=v['product_code']) }}">查看 WBS 版本交付 →</a>
+    {% if needs_wbs_expand and not can_expand_wbs %}
+    <span class="vp-muted">展开 WBS 需产品负责人 {{ product_owner_name or '（未指定）' }} 操作；测试/研发可先查看任务进度。</span>
+    {% endif %}
+    {% if wbs_project_id %}
+    <a class="vp-btn" href="{{ url_for('wbs.wbs_project_detail', pid=wbs_project_id) }}">打开本次使用的 WBS 项目 #{{ wbs_project_id }} →</a>
+    {% endif %}
+  </div>
+</div>
+
+{% if can_expand_wbs and chain and not chain.regression_only %}
+<div id="expandWbsModal" class="vp-dialog-mask" style="display:none" onclick="if(event.target===this)closeExpandWbs()">
+  <div class="vp-dialog" role="dialog" aria-modal="true" aria-labelledby="expandWbsTitle">
+    <div class="vp-dialog-hd">
+      <div>
+        <h3 id="expandWbsTitle" style="margin:0">展开到 WBS</h3>
+        <p class="vp-muted" style="margin:4px 0 0">把本版 {{ chain.demand_state.total }} 条需求一键生成 WBS 需求交付父任务。选已有项目，或直接按本版新建项目。</p>
+      </div>
+      <button type="button" class="vp-dialog-x" onclick="closeExpandWbs()" aria-label="关闭">×</button>
+    </div>
+    <form id="expandWbsForm" method="post" onsubmit="return lockExpandSubmit(this)" action="{{ url_for('version_plan.version_expand_wbs', no=v['version_no']) }}">
+      <input type="hidden" name="product" value="{{ v['product_code'] or '' }}">
+      <div class="vp-field" style="margin-bottom:10px">
+        <label class="vp-check-line"><input type="radio" name="project_mode" value="existing" {{ 'checked' if not wbs_default_new }} onchange="toggleWbsMode()"> 选已有 WBS 项目</label>
+        <select class="vp-select" name="project_id" id="expandWbsProject" style="margin-top:6px;width:100%">
+          <option value="">请选择项目</option>
+          {% for p in wbs_projects %}
+          <option value="{{ p.id }}" data-same="{{ 1 if p.same_version else 0 }}" {{ 'disabled' if not p.can_use else '' }}
+                  {{ 'selected' if wbs_project_id == p.id or (not wbs_project_id and p.same_version and p.can_use) else '' }}>
+            🗂️ {{ p.name }} · {{ p.owner_disp or '未指定负责人' }}{% if p.same_version %} · 本版已关联{% endif %}{% if not p.can_use %} · 无项目负责人权限{% endif %}
+          </option>
+          {% endfor %}
+        </select>
+        <div class="vp-small vp-muted" style="margin-top:5px">只能导入你是负责人的项目；不是负责人时，请联系项目负责人添加你为负责人。</div>
+      </div>
+      <label class="vp-check-line" style="margin:8px 0 4px"><input type="radio" name="project_mode" value="new" {{ 'checked' if wbs_default_new }} onchange="toggleWbsMode()"> 新建 WBS 项目（推荐）</label>
+      <div id="expandWbsNewBox" style="display:{{ 'block' if wbs_default_new else 'none' }}">
+        <input class="vp-input" name="new_project_name" value="{{ v['product_code'] or '' }} {{ v['version_no'] }} 版本交付" placeholder="项目名称">
+        <div class="vp-small vp-muted" style="margin-top:5px">新项目会自动设为“已通过”，负责人是你；用于立即展开本版需求，不再等二次审批。</div>
+      </div>
+      <div class="vp-dialog-actions">
+        <button class="vp-btn" type="button" onclick="closeExpandWbs()">取消</button>
+        <button class="vp-btn vp-btn-primary" type="submit" id="expandWbsSubmit">展开并回到版本详情</button>
+      </div>
+    </form>
+  </div>
+</div>
+<style>
+.vp-dialog-mask{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:1000;display:flex;align-items:center;justify-content:center;padding:24px}
+.vp-dialog{width:min(620px,100%);max-height:88vh;overflow:auto;background:#fff;border-radius:14px;box-shadow:0 24px 70px rgba(15,23,42,.25);padding:18px 20px}
+.vp-dialog-hd{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;margin-bottom:14px}
+.vp-dialog-x{border:0;background:transparent;font-size:26px;line-height:1;color:#52637a;cursor:pointer;padding:0 4px}
+.vp-dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:16px;padding-top:14px;border-top:1px solid #e5eaf2}
+</style>
+<script>
+function openExpandWbs(){var m=document.getElementById('expandWbsModal');if(m)m.style.display='flex';if(window.uiLockScroll)uiLockScroll(true);var f=document.getElementById('expandWbsSubmit');if(f&&!f.disabled)f.focus();toggleWbsMode();}
+function closeExpandWbs(){var m=document.getElementById('expandWbsModal');if(m)m.style.display='none';if(window.uiLockScroll)uiLockScroll(false);}
+function lockExpandSubmit(form){
+  var mode=(document.querySelector('#expandWbsModal input[name="project_mode"]:checked')||{}).value;
+  var sel=document.getElementById('expandWbsProject');
+  if(mode!=='new'&&(!sel||!sel.value)){alert('请先选择一个 WBS 项目，或改成「新建 WBS 项目」。');return false;}
+  if(form.dataset.submitting==='1') return false;
+  form.dataset.submitting='1';
+  var btn=document.getElementById('expandWbsSubmit');
+  if(btn){btn.disabled=true;btn.textContent='正在展开…请稍候';}
+  setTimeout(function(){if(btn){btn.disabled=false;btn.textContent='展开并回到版本详情';}form.dataset.submitting='0';},8000);
+  return true;
+}
+function toggleWbsMode(){
+  var mode=(document.querySelector('#expandWbsModal input[name="project_mode"]:checked')||{}).value;
+  var box=document.getElementById('expandWbsNewBox');var sel=document.getElementById('expandWbsProject');
+  if(box) box.style.display=mode==='new'?'block':'none';
+  if(sel) sel.disabled=mode==='new';
+}
+document.addEventListener('DOMContentLoaded',function(){
+  var sel=document.getElementById('expandWbsProject');
+  if(sel){var first=Array.from(sel.options).find(function(o){return o.value&&!o.disabled;});if(first&&!sel.value)sel.value=first.value;
+    if(!first){var nr=document.querySelector('#expandWbsModal input[name="project_mode"][value="new"]');if(nr)nr.checked=true;}}
+  if({{ 'true' if request.args.get('expand_wbs') and not wbs_project_id else 'false' }}) openExpandWbs();
+  toggleWbsMode();
+  document.addEventListener('keydown',function(e){if(e.key==='Escape'){var m=document.getElementById('expandWbsModal');if(m&&m.style.display!=='none')closeExpandWbs();}});
+});
+</script>
+{% endif %}
+{% endif %}
+
+{% if v['status'] == '待发布评审' or (v['status'] == '测试中' and chain and chain.test_state.test_complete) %}
+<div class="vp-card" id="release-review" style="border-color:#c7d2fe;background:#fbfcff">
+  <div class="vp-card-hd">
+    <h3 style="margin:0">🚦 发布评审</h3>
+    <span class="vp-muted">
+      {% if (v['release_review_status'] or '') == '待评审' %}
+        评审人 {{ v['release_reviewer']|disp or product_owner_name or '未指定' }} · 待产品负责人确认
+      {% elif (v['release_review_status'] or '') in ('已驳回', '已撤回') %}
+        发布评审{{ v['release_review_status'] }}，整改后重新提交
+      {% elif chain and chain.test_state.test_complete %}
+        测试已完成，等待测试负责人 {{ test_owner_name or '（未指定）' }} 提交
+      {% else %}测试完成后由测试负责人提交，产品负责人确认{% endif %}
+    </span>
+  </div>
+  <div class="vp-note" style="border-color:#e2e8f0;background:#fff;color:#475569;margin-bottom:12px">
+    <b>发布与关闭口径</b><span style="margin-left:8px">已验收需求在发布评审通过时自动关闭；未验收需求不阻断发布，保留在需求工单，产品验收通过后再自动关闭，不需要提出人二次确认。发布说明、遗留需求清单、验收关闭快照共用这一口径。</span>
+  </div>
+  {% set need_submit = v['status'] == '测试中' or (v['status'] == '待发布评审' and (v['release_review_status'] or '') not in ('待评审', '已通过')) %}
+  {% set review_submitted = (v['release_review_status'] or '') in ('待评审', '已通过') %}
+  <div class="vp-review-flow">
+    <div class="vp-review-step {{ 'done' if review_submitted else 'active' }}">
+      <span class="vp-review-no">1</span>
+      <div>
+        <b>测试负责人提交评审{% if review_submitted %}<span class="vp-review-lock">已提交 · 已锁定</span>{% endif %}</b>
+        <small>{% if review_submitted %}提交于 {{ v['release_review_submitted_at'] or '—' }}，不能重复提交{% elif need_submit and can_submit_release %}填写测试情况，提交后进入产品确认{% elif need_submit %}等待测试负责人 {{ test_owner_name or '（未指定）' }} 提交{% else %}测试完成并补齐门禁后开放{% endif %}</small>
+      </div>
+    </div>
+    <span class="vp-review-arrow">→</span>
+    <div class="vp-review-step {{ 'active' if review_submitted and can_review_release else ('waiting' if review_submitted else 'locked') }}">
+      <span class="vp-review-no">2</span>
+      <div>
+        <b>产品负责人确认{% if review_submitted and not can_review_release %}<span class="vp-review-lock">等待确认</span>{% endif %}</b>
+        <small>{% if review_submitted and can_review_release %}已提交，轮到你确认发布类型{% elif review_submitted %}等待 {{ (product_owner_name or v['release_reviewer'])|disp or '产品负责人' }} 确认{% else %}第一步提交后开放，未提交前不能确认{% endif %}</small>
+      </div>
+    </div>
+  </div>
+
+  {% if release_package %}
+  <div style="padding:10px 14px;border:1px solid #bbf7d0;background:#f0fdf4;border-radius:8px;margin-bottom:12px;font-size:13.5px;color:#166534;line-height:1.8">
+    <b>发布版本包（来自测试迭代，不重复上传）</b>
+    <div style="margin-top:4px">
+      {{ release_package.bundle.bundle_no or '-' }} · {{ release_package.file_name or '未命名文件' }}
+      {% if release_package.version_no %}（{{ release_package.version_no }}）{% endif %}
+    </div>
+    <div style="margin-top:2px;font-family:ui-monospace,monospace;font-size:13px;word-break:break-all">
+      SHA256：{{ release_package.sha256 or '未登记' }}
+    </div>
+    <div style="margin-top:6px">
+      {% if release_package.download_url %}<a href="{{ release_package.download_url }}" style="color:#15803d;font-weight:600">下载版本包 →</a>{% endif %}
+      {% if release_package.external_link %}<a href="{{ release_package.external_link }}" target="_blank" rel="noopener" style="color:#15803d;font-weight:600;margin-left:12px">外部链接 →</a>{% endif %}
+      <span style="color:#4d7c0f;margin-left:10px">发布评审通过时会把包号、文件名和 SHA256 写入发布说明。</span>
+    </div>
+  </div>
+  {% else %}
+  <div style="padding:10px 14px;border:1px solid #fed7aa;background:#fff7ed;border-radius:8px;margin-bottom:12px;font-size:13.5px;color:#9a3412">
+    还没有可复用的发布版本包。请到部门测试的迭代里上传被测版本包；发布页不再单独上传。
+  </div>
+  {% endif %}
+
+  {% if release_blockers %}
+  <div style="padding:10px 14px;border:1px solid #fecaca;background:#fff7f7;border-radius:8px;margin-bottom:12px">
+    <b style="color:#b91c1c">提交/通过前还有未闭环项</b>
+    <ul style="margin:8px 0 0 18px;color:#7f1d1d;font-size:13.5px;line-height:1.8">
+      {% for b in release_blockers %}<li>{{ b }}</li>{% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% if need_submit and can_submit_release and not release_blockers %}
+  <form method="post" action="{{ url_for('version_plan.version_release_submit', no=v['version_no'], product=v['product_code']) }}" onsubmit="return lockReleaseSubmit(this)">
+    <div class="vp-note" style="border-color:#bfdbfe;background:#f8fbff;color:#1e3a8a;margin-bottom:12px">
+      <b>测试侧提交，产品负责人审批</b>
+      <span style="margin-left:8px">审批人：{{ product_owner_name or '未指定产品负责人' }}。提交后由产品负责人按需求验收状态和缺陷关闭状态确认，系统据此判定完整发布或有条件发布。</span>
+    </div>
+    <div style="border:1px solid #dbe4ef;background:#fff;border-radius:8px;padding:10px 12px;margin-bottom:12px">
+      <div style="font-weight:700;color:#1e3a5f;margin-bottom:6px">提交前检查（缺项可在本卡直接补）</div>
+      <div style="font-size:13px;line-height:1.9">
+        <div>{% if release_package %}<span class="vp-ok">✓</span> 发布包：{{ release_package.bundle.bundle_no or '-' }} / {{ release_package.file_name or '未命名' }}{% else %}<span class="vp-missing">✗ 缺少发布包</span>，先到部门测试上传{% endif %}</div>
+        <div>{% if chain and chain.test_state.test_complete %}<span class="vp-ok">✓</span> 测试批次：{{ chain.test_state.done }}/{{ chain.test_state.total }} 完成{% else %}<span class="vp-missing">✗ 测试尚未全部完成</span>（{{ chain.test_state.done if chain else 0 }}/{{ chain.test_state.total if chain else 0 }}）{% endif %}</div>
+        <div>{% if release_open_demands %}<span class="vp-missing">!</span> 需求：{{ release_demands|length }} 条，{{ release_open_demands|length }} 条未验收，将按有条件发布{% else %}<span class="vp-ok">✓</span> 需求：{{ release_demands|length }} 条，均已验收{% endif %}</div>
+        <div>{% if release_open_defects %}<span class="vp-missing">!</span> 缺陷：{{ release_defects|length }} 条，{{ release_open_defects|length }} 条未关闭{% else %}<span class="vp-ok">✓</span> 缺陷：{{ release_defects|length }} 条，均已关闭{% endif %}</div>
+        <div>{% if v['rollback_plan'] %}<span class="vp-ok">✓</span> 回滚方案：已填写{% else %}<span class="vp-missing">✗ 回滚方案未填写</span>，请在下方补齐{% endif %}</div>
+      </div>
+    </div>
+    {% if not v['rollback_plan'] %}
+    <div class="vp-field"><label class="vp-label">回滚方案 *（当前缺失，提交前必填）</label>
+      <textarea class="vp-textarea" name="rollback_plan" required style="min-height:64px" placeholder="出问题怎么退、退到哪个版本、谁执行、多久完成"></textarea>
+    </div>
+    {% endif %}
+    <div class="vp-field"><label class="vp-label">测试情况确认 *</label>
+      <textarea class="vp-textarea" name="note" required style="min-height:80px" placeholder="如：本版 6 条需求已完成测试，部门测试批次 DT-20261202-001 完成；遗留 2 条缺陷转下版，建议有条件发布"></textarea>
+      <div class="vp-muted" style="font-size:13px;margin-top:5px">测试负责人确认测试范围、执行结论和遗留风险后，再转产品负责人审批。</div>
+    </div>
+    <div class="vp-actions"><button class="vp-btn vp-btn-primary" type="submit" id="releaseSubmitBtn">提交版本发布审批 → 产品负责人确认</button></div>
+  </form>
+  {% elif need_submit and can_submit_release and release_blockers %}
+  <p class="vp-muted" style="margin:0">上面的结构门禁处理完，提交按钮才会出现。</p>
+  {% elif need_submit %}
+  <p class="vp-muted" style="margin:0">测试完成后由这个版本的测试负责人 <b>{{ test_owner_name or '（未指定）' }}</b> 提交发布评审；当前账号只能查看，可联系测试负责人或平台管理员。</p>
+  {% elif v['status'] == '待发布评审' %}
+    {% if can_review_release %}
+    <div class="vp-note" style="border-color:#fde68a;background:#fffbeb;color:#92400e;margin-bottom:10px">
+      <b>发布只看真实状态，不在这里替需求验收/关闭</b>
+      <span style="margin-left:8px">需求是否验收通过取需求工单状态，缺陷是否关闭取部门测试状态。未验收的需求保留在需求工单，版本按「有条件发布」；已验收需求在评审通过时自动关闭，不再由提出人二次确认，版本页也不提供“勾选即关闭”。</span>
+    </div>
+    <form method="post" action="{{ url_for('version_plan.version_release_review', no=v['version_no'], product=v['product_code']) }}" onsubmit="return lockReleaseReviewSubmit(this, event)">
+      <div class="vp-card-hd" style="margin:6px 0 4px"><h3 style="margin:0;font-size:14px">版本关联需求 · {{ release_demands|length }} 条</h3></div>
+      <div class="vp-table-wrap">
+        <table class="vp-table">
+          <thead><tr><th style="width:90px">验收状态</th><th style="width:120px">需求编号</th><th>需求标题</th><th style="width:150px">当前状态</th></tr></thead>
+          <tbody>
+          {% for dm in release_demands %}
+            <tr>
+              <td><span class="vp-tag {{ 't-done' if dm.accept_ok else 't-wait' }}">{{ dm.accept_label or '未验收' }}</span></td>
+              <td><b>{{ dm.no }}</b></td>
+              <td>{{ dm.title }}</td>
+              <td>
+                <span class="vp-tag {{ 't-done' if dm.status in ORDER_DONE else ('t-wait' if not dm.accept_ok else '') }}">{{ dm.status }}</span>
+                {% if not dm.accept_ok %}<div class="vp-muted" style="font-size:13px;margin-top:3px">未验收，不能勾</div>{% endif %}
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="4"><div class="vp-empty">本版没有关联需求。</div></td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="vp-card-hd" style="margin:16px 0 4px"><h3 style="margin:0;font-size:14px">本版缺陷 · {{ release_defects|length }} 条</h3></div>
+      <div class="vp-table-wrap">
+        <table class="vp-table">
+          <thead><tr><th style="width:90px">关闭状态</th><th style="width:160px">缺陷编号</th><th>描述</th><th style="width:110px">处理人</th><th style="width:100px">当前状态</th></tr></thead>
+          <tbody>
+          {% for df in release_defects %}
+            <tr>
+              <td><span class="vp-tag {{ 't-done' if df.status == '已关闭' else 't-wait' }}">{{ df.status }}</span></td>
+              <td style="white-space:nowrap"><b>{{ df.bug_no or ('BUG-%04d'|format(df.id)) }}</b></td>
+              <td>{{ df.description or '—' }}</td>
+              <td>{{ df.assignee or '未指定' }}</td>
+              <td><span class="vp-tag {{ 't-done' if df.status == '已关闭' else 't-wait' }}">{{ df.status }}</span></td>
+            </tr>
+          {% else %}
+            <tr><td colspan="5"><div class="vp-empty">本版没有缺陷。</div></td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="vp-field" style="margin-top:14px"><label class="vp-label">版本说明（按真实验收/关闭状态自动生成，可微调）</label>
+        <textarea class="vp-textarea" name="release_content" id="releaseContent" style="min-height:150px" placeholder="系统会按需求/缺陷勾选结果自动生成闭环摘要">{{ release_draft }}</textarea>
+        <div class="vp-muted" style="font-size:13px;margin-top:5px">块内「系统自动生成·闭环摘要」会随勾选自动更新；产品负责人可在块外补充发布范围、客户影响和风险说明。</div>
+      </div>
+      <div class="vp-field" style="margin-top:10px"><label class="vp-label">产品负责人确认意见 *</label>
+        <textarea class="vp-textarea" name="note" style="min-height:70px" required placeholder="如：3 条需求已验收并自动关闭，1 条缺陷转下版，按有条件发布"></textarea>
+      </div>
+      <div class="vp-actions" style="gap:10px">
+        <button class="vp-btn vp-btn-green" type="submit" name="result" value="pass">确认发布（按真实验收/关闭状态判定）</button>
+        <button class="vp-btn" type="submit" name="result" value="reject">驳回，退回测试中</button>
+      </div>
+    </form>
+    {% else %}
+    <p class="vp-muted" style="margin:0">等待产品负责人 <b>{{ (product_owner_name or v['release_reviewer'])|disp or '未指定' }}</b> 逐项确认。提交人 {{ v['release_review_submitted_by']|disp or '—' }} · {{ v['release_review_submitted_at'] or '' }}{% if v['release_review_submit_note'] %}<br>测试情况：{{ v['release_review_submit_note'] }}{% endif %}</p>
+    {% endif %}
+  {% endif %}
+</div>
+<script>
+function lockReleaseSubmit(form){
+  if(form.dataset.submitting==='1') return false;
+  form.dataset.submitting='1';
+  var btn=document.getElementById('releaseSubmitBtn');
+  if(btn){btn.disabled=true;btn.textContent='正在提交，锁定第一步…';}
+  return true;
+}
+function lockReleaseReviewSubmit(form, event){
+  if(form.dataset.submitting==='1') return false;
+  var submitter = event && event.submitter;
+  var action = submitter && submitter.value === 'reject' ? '驳回' : '确认发布';
+  if(!confirm(action + '后版本评审即生效；确认发布后版本进入已发布状态。确定提交？')) return false;
+  form.dataset.submitting='1';
+  var btns = form.querySelectorAll('button[type="submit"]');
+  for(var i=0;i<btns.length;i++){btns[i].style.pointerEvents='none';}
+  if(submitter){submitter.textContent='正在提交…';}
+  return true;
+}
+document.addEventListener('DOMContentLoaded',function(){
+  document.querySelectorAll('.vp-review-step.done').forEach(function(el){el.title='已提交，第一步已锁定，不能重复提交';});
+});
+</script>
+{% endif %}
+
+{% if v['status'] in ('已发布', '已归档') and v['release_type'] == '有条件发布' %}
+<div class="vp-card" id="release-leftover" style="border-color:#fde68a;background:#fffdf5">
+  <div class="vp-card-hd">
+    <h3 style="margin:0">📌 发布后待办</h3>
+    <span class="vp-muted">发布不等于验收；已验收需求由发布评审自动关闭，这里只导航待验收需求和遗留缺陷</span>
+  </div>
+  <div class="vp-note" style="border-color:#fde68a;background:#fffbeb;color:#92400e;margin-bottom:12px">
+    {% if leftover_demands %}需求 {{ leftover_demands|length }} 条待产品验收；{% endif %}
+    {% if leftover_defects %}缺陷 {{ leftover_defects|length }} 条待关闭。{% endif %}
+    满足关系：本版共 {{ release_demands|length }} 条需求，已验收 {{ release_demands|length - release_open_demands|length }} 条（已自动关闭）；未验收 {{ release_open_demands|length }} 条（不计为已满足，验收后才自动关闭）。
+  </div>
+  {% if leftover_demands %}
+  <div class="vp-card-hd" style="margin:4px 0"><h3 style="margin:0;font-size:14px">待产品验收 · {{ leftover_demands|length }} 条</h3></div>
+  <div class="vp-table-wrap"><table class="vp-table">
+    <thead><tr><th style="width:120px">需求编号</th><th>标题</th><th style="width:120px">状态</th><th style="width:130px">操作</th></tr></thead>
+    <tbody>{% for d in leftover_demands %}
+      <tr><td><b>{{ d.no }}</b></td><td>{{ d.title }}</td><td><span class="vp-tag t-wait">{{ d.status_ui or d.status }}</span></td>
+        <td><a class="vp-btn" href="{{ url_for('demand_order.detail', order_id=d.id, tab='confirm') }}">去产品验收 →</a></td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+  {% if leftover_defects %}
+  <div class="vp-card-hd" style="margin:14px 0 4px"><h3 style="margin:0;font-size:14px">遗留缺陷 · {{ leftover_defects|length }} 条</h3></div>
+  <div class="vp-table-wrap"><table class="vp-table">
+    <thead><tr><th style="width:150px">缺陷编号</th><th>描述</th><th style="width:100px">状态</th><th style="width:110px">操作</th></tr></thead>
+    <tbody>{% for d in leftover_defects %}
+      <tr><td><b>{{ d.bug_no or ('BUG-%04d'|format(d.id)) }}</b></td><td>{{ d.description or '—' }}</td><td><span class="vp-tag t-wait">{{ d.status_ui or d.status }}</span></td>
+        <td><form method="post" action="{{ url_for('version_plan.version_release_leftover_close', no=v['version_no'], product=v['product_code']) }}" onsubmit="return confirm('确认关闭这条遗留缺陷？')">
+          <input type="hidden" name="kind" value="defect"><input type="hidden" name="item_id" value="{{ d.id }}">
+          <button class="vp-btn" type="submit">关闭缺陷</button></form></td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+  {% if not leftover_demands and not leftover_defects %}
+    <p class="vp-muted" style="margin:0">当前没有发布后待办。已验收需求自动关闭；未验收需求完成产品验收后，版本才是业务意义上的完整收口。</p>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="vp-card" id="test-batches">
+  <div class="vp-card-hd">
+    <h3 style="margin:0">🧪 部门测试概览</h3>
+    <span class="vp-muted" style="font-size:13px">发布前测试与发布后回归分开统计；用例、执行明细、批次结论统一到部门测试查看</span>
+  </div>
+  <table class="vp-test-split">
+    <thead><tr><th>阶段</th><th>批次</th><th>用例执行</th><th>通过 / 失败 / 阻塞</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><b>发布前测试</b></td>
+        <td>{{ test_split.pre.done }}/{{ test_split.pre.batches }}</td>
+        <td><b>{{ test_split.pre.case_executed }}/{{ test_split.pre.case_total }}</b></td>
+        <td>{{ test_split.pre.case_pass }} / <span class="{{ 'vp-missing' if test_split.pre.case_fail else '' }}">{{ test_split.pre.case_fail }}</span> / {{ test_split.pre.case_block }}</td>
+        <td class="vp-muted">{% if test_split.pre.batches %}转测批次与主测试轮{% else %}尚未发起转测{% endif %}</td>
+      </tr>
+      <tr>
+        <td><b>发布后回归</b></td>
+        <td>{{ test_split.post.done }}/{{ test_split.post.batches }}</td>
+        <td><b>{{ test_split.post.case_executed }}/{{ test_split.post.case_total }}</b></td>
+        <td>{{ test_split.post.case_pass }} / <span class="{{ 'vp-missing' if test_split.post.case_fail else '' }}">{{ test_split.post.case_fail }}</span> / {{ test_split.post.case_block }}</td>
+        <td class="vp-muted">{% if test_split.post.batches %}{{ '已单独完成' if test_split.post.done == test_split.post.batches else '回归进行中，不改发布状态' }}{% else %}尚未发起回归{% endif %}</td>
+      </tr>
+    </tbody>
+  </table>
+  <div class="vp-test-summary">
+    <div>
+      <b>{% if test_batches %}最近批次 {{ test_batches[0]['batch_no'] }} · {{ test_batches[0]['status'] }}{% else %}还没有测试批次{% endif %}</b>
+      <div class="vp-muted">{% if test_batches %}本次查看的是最近创建的批次；发布前与回归分阶段计数，不把两轮合成一个通过率。{% else %}版本到测试中后，去部门测试选版本建批次。{% endif %}</div>
+    </div>
+    <div class="vp-test-summary-actions">
+      {% if chain and chain.test_state.latest and chain.test_state.latest.campaign_id %}
+      <a class="vp-btn" href="{{ url_for('dept_testing.task_detail', cid=chain.test_state.latest.campaign_id, tab='exec', rid=chain.test_state.latest.round_id) }}" title="打开最近批次对应的迭代；其他迭代可在任务页切换">查看当前迭代执行（{{ chain.test_state.latest.version_no or '最近轮次' }}）→</a>
+      {% endif %}
+      <a class="vp-btn" href="{{ url_for('dept_testing.tasks') }}">打开部门测试 →</a>
+    </div>
+  </div>
+  {% set bad_batches = test_batches|selectattr('case_fail', 'greaterthan', 0)|list + test_batches|selectattr('case_block', 'greaterthan', 0)|list %}
+  {% set unfinished_batches = test_batches|rejectattr('status', 'equalto', '测试完成')|list %}
+  {% if bad_batches or unfinished_batches %}
+  <div class="{{ 'vp-test-bad' if unfinished_batches else 'vp-test-risk' }}">
+    <b>{{ '含未完成批次' if unfinished_batches else '含遗留风险批次' }}</b>
+    <div>
+    {% for b in test_batches if (b['case_fail'] or 0) > 0 or (b['case_block'] or 0) > 0 or b['status'] != '测试完成' %}
+      <a href="{{ url_for('dept_testing.batch_detail', bid=b['id']) }}">{{ b['batch_no'] }} · {{ b['status'] }}{% if b['case_fail'] %} · 失败 {{ b['case_fail'] }}{% endif %}{% if b['case_block'] %} · 阻塞 {{ b['case_block'] }}{% endif %} →</a>
+    {% endfor %}
+    </div>
+    <div class="vp-muted" style="margin-top:4px;color:inherit;opacity:.85">失败/阻塞是遗留风险，不等于批次异常；条件通过批次仍可作为发布依据，风险写在发布说明和回归结论里。</div>
+  </div>
+  {% elif test_batches %}
+  <p class="vp-ok" style="margin:10px 0 0">✓ 当前批次无失败、无阻塞，均已测试完成。</p>
+  {% endif %}
+</div>
+
+<div class="vp-card" id="version-demands">
+  <div class="vp-card-hd">
+    <h3 style="margin:0">📌 本版需求（{{ demand_total }}）</h3>
+    <span class="vp-muted">当前进行 {{ demands|length }} · 已完成 {{ done_demands|length }}（已完成默认折叠）</span>
+  </div>
+  {% if demands %}
+  <div class="vp-table-wrap" style="max-height:none">
+    <table class="vp-table vp-version-demands">
+      <thead><tr><th style="width:120px">工单</th><th>需求标题 + 摘要</th><th style="width:150px">产品 / 来源</th><th style="width:190px">实现方案 / 测试用例</th><th style="width:58px">优先级</th><th style="width:130px">状态 / 资料</th><th style="width:90px">负责人</th><th style="width:116px">期望 / 承诺</th>{% if can_withdraw_demand and can_manage %}<th style="width:62px"></th>{% endif %}</tr></thead>
+      <tbody>
+      {% for d in demands %}
+        <tr id="demand-{{ d['id'] }}">
+          <td><a class="vp-code" href="{{ url_for('demand_order.detail', order_id=d['id'], return_to=request.full_path) }}" data-vp-return="1">{{ d['no'] or ('#' ~ d['id']) }}</a>{% if d.plan_state %}<div class="vp-muted" style="margin-top:3px">{{ d.plan_state }}</div>{% endif %}</td>
+          <td><b>{{ d['title'] }}</b>{% if d['level'] %} <span class="vp-tag">{{ d['level'] }}</span>{% endif %}{% if d['description'] %}<div class="vp-pool-summary" title="{{ d['description'] }}">{{ d['description'] }}</div>{% endif %}</td>
+          <td>{{ d['product_code'] or '-' }}<div class="vp-muted">{{ d['customer_name'] or d['source_ref'] or d['source'] or '-' }}</div></td>
+          <td>
+            {% if d.dev_plan %}<div class="vp-pool-summary" title="{{ d.dev_plan }}">方案：{{ d.dev_plan[:46] }}{% if d.dev_plan|length > 46 %}…{% endif %}</div>{% else %}<div class="vp-muted">方案：未同步</div>{% endif %}
+            <div class="vp-muted" style="margin-top:3px">用例 {{ d.test_case_count }} 条{% if d.test_case_locked %} · <span class="vp-ok">已锁定</span>{% endif %}</div>
+            <a class="vp-code" href="{{ url_for('demand_order.detail', order_id=d['id'], tab='test_design', return_to=request.full_path) }}" data-vp-return="1" style="font-size:12.5px">查看测试方案</a>
+          </td>
+          <td>{{ d['priority'] or '-' }}</td>
+          <td><span class="vp-tag {{ 't-done' if d['status'] in ORDER_DONE else '' }}">{{ d['status'] }}</span>{% if d.get('hard_missing') %}<div class="vp-missing" style="margin-top:3px">缺 {{ d['hard_missing']|join('、') }}（会挡排期）</div>{% elif d['missing'] %}<div class="vp-muted" style="margin-top:3px">建议补 {{ d['missing']|join('、') }}</div>{% else %}<div class="vp-ok" style="margin-top:3px">✓ 资料齐</div>{% endif %}</td>
+          <td>{{ (d['owner'] or d['scheme_owner'])|disp or '-' }}</td>
+          <td><div class="vp-date">{{ d['expected_date'] or '-' }}</div><div class="vp-muted">承诺 {{ d['complete_date'] or '-' }}</div></td>
+          {% if can_withdraw_demand and can_manage %}
+          <td>
+            <form method="post" action="{{ url_for('version_plan.version_remove_demand', no=v['version_no'], product=v['product_code']) }}" style="margin:0" {% if v['status'] != '规划中' %}onsubmit="return confirm('版本尚未转测，确认把这条需求撤回？已展开的 WBS 任务会标注「已移出版本」并保留。')"{% endif %}>
+              <input type="hidden" name="order_id" value="{{ d['id'] }}">
+              <button class="vp-btn vp-btn-sm" type="submit"{% if v['status'] != '规划中' %} title="版本尚未转测，可撤回需求"{% endif %}>移出</button>
+            </form>
+          </td>
+          {% endif %}
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<div class="vp-empty">本版没有进行中的需求。{% if done_demands %}已完成 {{ done_demands|length }} 条，见下方折叠。{% endif %}</div>{% endif %}
+
+  {% if done_demands %}
+  <details class="vp-history-fold"{% if v['status'] in ('已发布', '已归档') %} open{% endif %}>
+    <summary>已完成 {{ done_demands|length }} 条 <span>验收通过 / 已发布 / 已关闭，默认收起</span></summary>
+    <div class="vp-table-wrap" style="max-height:360px;margin-top:8px">
+      <table class="vp-table vp-history-table">
+        <thead><tr><th style="width:120px">工单</th><th>需求</th><th style="width:90px">负责人</th><th style="width:100px">状态</th><th style="width:110px">承诺完成</th></tr></thead>
+        <tbody>{% for d in done_demands %}<tr><td><a class="vp-code" href="{{ url_for('demand_order.detail', order_id=d['id'], return_to=request.full_path) }}" data-vp-return="1">{{ d['no'] }}</a></td><td>{{ d['title'] }}</td><td>{{ d['owner']|disp or '-' }}</td><td>{{ d['status'] }}</td><td>{{ d['complete_date'] or '-' }}</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+  </details>
+  {% endif %}
+
+  {% if v['status'] == '规划中' and can_manage %}
+  <form method="post" action="{{ url_for('version_plan.version_add_demand', no=v['version_no'], product=v['product_code']) }}" style="margin:14px 0 0">
+    {% if unplanned %}
+    <div class="vp-table-wrap" style="max-height:320px">
+      <table class="vp-table">
+        <thead><tr>
+          <th style="width:40px"><input type="checkbox" onclick="document.querySelectorAll('input[name=order_ids]:not(:disabled)').forEach(c=>c.checked=this.checked)"></th>
+          <th>工单</th><th>产品</th><th>状态</th><th>优先级</th><th>标题</th><th>资料</th>
+        </tr></thead>
+        <tbody>
+        {% for d in unplanned %}
+          <tr>
+            <td><input type="checkbox" name="order_ids" value="{{ d['id'] }}" {{ 'disabled' if d.get('hard_missing') else '' }}></td>
+            <td><b>{{ d['no'] or ('#' ~ d['id']) }}</b></td>
+            <td>{{ d['product_code'] }}</td>
+            <td>{{ d['status'] }}{% if d.get('risk') %} <span class="vp-tag t-no">补排期</span>{% endif %}</td>
+            <td>{{ d['priority'] }}</td>
+            <td>{{ d['title'] }}</td>
+            <td>{% if d.get('hard_missing') %}<span class="vp-missing">缺 {{ d['hard_missing']|join('、') }}</span>{% elif d.get('missing') %}<span class="vp-muted">建议补 {{ d['missing']|join('、') }}</span>{% else %}<span class="vp-ok">✓ 齐全</span>{% endif %}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="vp-toolbar" style="margin:10px 0 0">
+      <button class="vp-btn vp-btn-green" type="submit">纳入选中需求</button>
+      {% if risk_count %}
+      <label class="vp-check-line"><input type="checkbox" name="risk_ack" value="1"> 我确认补排期风险（{{ risk_count }} 条已进入开发/验收但未排期）</label>
+      {% endif %}
+      <span class="vp-muted">只列同产品、已进入方案/开发阶段且未排期的需求；产品和验收标准缺失才禁用，来源/业务价值可后补。</span>
+    </div>
+    {% else %}
+    <div class="vp-empty">本产品暂无可排期需求。先到「需求工单」完成评审和优先级确认，且工单产品必须选为「{{ v['product_code'] }}」。</div>
+    {% endif %}
+  </form>
+  {% elif v['status'] == '规划中' %}
+  <p class="vp-muted" style="margin:14px 0 0;font-size:13px">只有产品负责人可以往本版本拉需求。</p>
+  {% endif %}
+</div>
+
+<div class="vp-card" id="version-composition">
+  <div class="vp-card-hd"><h3 style="margin:0">🧾 版本构成</h3><span class="vp-muted">自动汇总 · 新建或冻结时确认一次</span></div>
+  <div class="vp-note" style="border-color:#dbeafe;background:#f8fbff;color:#1e3a8a;margin-bottom:12px">
+    版本号、基线、冻结/提测/发布日来自新建版本；需求、模块、客户、修改范围、测试范围和未关闭缺陷从需求工单、测试用例与缺陷台账自动汇总。<b>这里不再重复填写</b>，冻结时确认“本版本就这些内容”即可。
+  </div>
+  <div class="vp-comp-stats">
+    <div><b>{{ composition.demand_count }}</b><span>需求</span></div>
+    <div><b>{{ composition.modules|length }}</b><span>模块</span></div>
+    <div><b>{{ composition.customers|length }}</b><span>客户</span></div>
+    <div><b>{{ composition.case_total }}</b><span>测试用例</span></div>
+    <div><b>{{ composition.open_defects|length }}</b><span>未关闭缺陷</span></div>
+  </div>
+  <div class="vp-row3">
+    <div class="vp-field"><label class="vp-label">基线版本</label><div class="vp-comp-ro">{{ composition.base_version_no or '—' }}</div></div>
+    <div class="vp-field"><label class="vp-label">需求冻结日</label><div class="vp-comp-ro">{{ composition.freeze_date or '—' }}</div></div>
+    <div class="vp-field"><label class="vp-label">提测日 / 计划发布日</label><div class="vp-comp-ro">{{ composition.test_date or '—' }} / {{ composition.release_date or '—' }}</div></div>
+  </div>
+  <div class="vp-row2">
+    <div class="vp-field"><label class="vp-label">涉及模块 <span class="vp-muted">自动去重</span></label>
+      <div class="vp-comp-chips">{% for x in composition.modules %}<span class="vp-tag">{{ x }}</span>{% else %}<span class="vp-missing">未从需求/用例识别到模块，去需求工单补方案或用例模块</span>{% endfor %}</div>
+    </div>
+    <div class="vp-field"><label class="vp-label">目标客户 <span class="vp-muted">自动去重</span></label>
+      <div class="vp-comp-chips">{% for x in composition.customers %}<span class="vp-tag">{{ x }}</span>{% else %}<span class="vp-muted">未关联客户</span>{% endfor %}</div>
+    </div>
+  </div>
+  <div class="vp-row2">
+    <div class="vp-field"><label class="vp-label">修改范围 <span class="vp-muted">来自需求方案，共 {{ composition.changes|length }} 条{% if composition.missing_change %}，{{ composition.missing_change }} 条需求缺方案{% endif %}</span></label>
+      <div class="vp-comp-list">{% for x in composition.changes[:20] %}<div>• {{ x }}</div>{% else %}<div class="vp-missing">暂无需求方案修改范围，先去需求工单补齐方案。</div>{% endfor %}{% if composition.changes|length > 20 %}<div class="vp-muted">还有 {{ composition.changes|length - 20 }} 条，见下方需求清单。</div>{% endif %}</div>
+    </div>
+    <div class="vp-field"><label class="vp-label">测试覆盖 <span class="vp-muted">只留汇总，明细去部门测试</span></label>
+      <div class="vp-comp-ro" style="margin-bottom:8px"><b>{{ composition.case_total }}</b> 条用例 · <b>{{ composition.tests|length }}</b> 条测试范围{% if composition.missing_test %} · <span class="vp-missing">{{ composition.missing_test }} 条需求缺测试范围</span>{% endif %}</div>
+      <a class="vp-btn" href="{{ url_for('dept_testing.tasks') }}">查看用例与批次 →</a>
+    </div>
+  </div>
+  <div class="vp-field"><label class="vp-label">未关闭缺陷 <span class="vp-muted">只留数量与异常入口</span></label>
+    <div class="vp-comp-ro">{% if composition.open_defects %}<span class="vp-missing"><b>{{ composition.open_defects|length }}</b> 条未关闭，发布前需逐条确认</span> <a class="vp-btn" href="{{ url_for('dept_testing.defects', q=v['version_no']) }}">打开缺陷台账 →</a>{% else %}<span class="vp-ok">✓ 当前版本没有未关闭缺陷</span>{% endif %}</div>
+  </div>
+
+  {% if can_manage and v['status'] not in ('已发布', '已归档') %}
+  <details class="vp-comp-risk">
+    <summary>补充信息（可选：日期校正 / 发布风险，不改变版本构成）</summary>
+    <div class="vp-small vp-muted" style="margin:8px 0 0">已知问题优先看上方“未关闭缺陷”自动汇总；只有台账之外的客户约束、升级注意事项才需要手填。</div>
+    <form method="post" action="{{ url_for('version_plan.version_detail', no=v['version_no'], product=v['product_code']) }}">
+      <div class="vp-row2" style="margin-top:10px">
+        <div class="vp-field"><label class="vp-label">已知问题 <span class="vp-muted">台账外补充，可不填</span></label><textarea class="vp-textarea" name="known_issues" style="min-height:56px" placeholder="缺陷台账之外的已知风险，可不填">{{ v['known_issues'] }}</textarea></div>
+        <div class="vp-field"><label class="vp-label">升级路径 <span class="vp-muted">仅升级交付需要</span></label><textarea class="vp-textarea" name="upgrade_path" style="min-height:56px" placeholder="仅升级交付需要，可不填">{{ v['upgrade_path'] }}</textarea></div>
+      </div>
+      <div class="vp-row2">
+        <div class="vp-field"><label class="vp-label">回滚方案</label><textarea class="vp-textarea" name="rollback_plan" style="min-height:56px" placeholder="出问题退到哪个版本，可不填">{{ v['rollback_plan'] }}</textarea></div>
+        <div class="vp-field"><label class="vp-label">纯回归版本</label>
+          <div class="vp-inline" style="gap:8px;align-items:center">
+            <select class="vp-select" name="regression_only" style="max-width:120px"><option value="0" {{ 'selected' if not v.get('regression_only') }}>否</option><option value="1" {{ 'selected' if v.get('regression_only') }}>是（允许 0 条需求）</option></select>
+            <input class="vp-input" name="regression_reason" value="{{ v.get('regression_reason') or '' }}" placeholder="纯回归原因/范围">
+          </div>
+        </div>
+      </div>
+      {% if v['vtype'] == '定制' %}
+      <div class="vp-row2">
+        <div class="vp-field"><label class="vp-label">定制合回目标</label><input class="vp-input" name="merge_target_no" value="{{ v['merge_target_no'] }}" placeholder="合回主线的版本号"></div>
+        <div class="vp-field"><label class="vp-label">合回期限</label><input class="vp-input" type="date" name="merge_deadline" value="{{ v['merge_deadline'] }}"></div>
+      </div>
+      {% endif %}
+      <div class="vp-actions" style="margin-top:8px"><button class="vp-btn" type="submit">保存补充信息</button></div>
+    </form>
+
+    <div class="vp-comp-state">
+      {% if composition.confirmed %}
+        <span class="vp-ok">✓ 版本构成已确认</span>
+        <span class="vp-muted">{{ composition.confirmed_at[:16] }} · {{ composition.confirmed_by|disp }} · {{ composition.demand_count }} 条需求 / {{ composition.case_total }} 条用例</span>
+      {% elif composition.changed %}
+        <span class="vp-missing">⚠ 版本构成已变化</span>
+        <span class="vp-muted">需求或方案有增减，请在冻结时重新确认；转测会使用最后一次确认的快照。</span>
+      {% else %}
+        <span class="vp-muted">尚未确认；新建带需求版本或冻结需求范围时，系统会要求确认“本版本就这些内容”。</span>
+      {% endif %}
+    </div>
+
+    <div class="vp-subsep">计划日期校正 <span class="vp-muted">只改日期，不动需求构成</span></div>
+    <form method="post" action="{{ url_for('version_plan.version_detail', no=v['version_no'], product=v['product_code']) }}">
+      <div class="vp-row4" style="margin-top:10px">
+        <div class="vp-field"><label class="vp-label">基线版本</label><input class="vp-input" name="base_version_no" value="{{ v['base_version_no'] }}"></div>
+        <div class="vp-field"><label class="vp-label">需求冻结日</label><input class="vp-input" type="date" name="freeze_date" value="{{ v['freeze_date'] }}"></div>
+        <div class="vp-field"><label class="vp-label">提测日</label><input class="vp-input" type="date" name="test_date" value="{{ v['test_date'] }}"></div>
+        <div class="vp-field"><label class="vp-label">计划发布日</label><input class="vp-input" type="date" name="release_date" value="{{ v['release_date'] }}"></div>
+      </div>
+      <div class="vp-actions" style="margin-top:8px"><button class="vp-btn" type="submit">只保存日期</button></div>
+    </form>
+  </details>
+  {% endif %}
+</div>
+
+<div class="vp-card" id="release-note">
+  <div class="vp-card-hd"><h3 style="margin:0">📝 发布说明（系统生成）</h3>
+    <span class="vp-muted">{% if v['status'] in ('已发布', '已归档') %}已随发布评审生成{% else %}发布评审通过后才生成{% endif %}</span>
+  </div>
+  {% if v['status'] in ('已发布', '已归档') %}
+    <p class="vp-muted" style="margin:0 0 10px">发布说明由真实验收/关闭状态和测试批次结论自动生成，不在版本规划里提前手写。可直接导出 Markdown 交付客户。</p>
+    <div class="vp-release-preview">{{ release['content'] if release and release['content'] else '发布说明尚未生成。请确认发布评审时已填写版本说明。' }}</div>
+    <div class="vp-field" style="margin-top:12px"><label class="vp-label">回滚方案</label>
+      <div class="vp-release-preview">{{ (release['rollback_plan'] if release and release['rollback_plan'] else v['rollback_plan']) or '未填写' }}</div></div>
+    <div class="vp-actions" style="margin-top:12px;flex-wrap:wrap">
+      <a class="vp-btn" href="#version-demands">需求清单（{{ demand_total }} 条）→</a>
+      <a class="vp-btn" href="#test-batches">部门测试概览（{{ test_batches|length }} 个批次）→</a>
+      <a class="vp-btn" href="{{ url_for('dept_testing.defects', q=v['version_no']) }}">缺陷台账 →</a>
+      <a class="vp-btn" href="{{ url_for('file_center.versions') }}">资料包 →</a>
+    </div>
+  {% else %}
+    <div class="vp-note" style="border-color:#e2e8f0;background:#f8fafc;color:#475569;margin:0">
+      <b>尚未生成，当前不可编辑。</b>
+      {% if v['status'] == '待发布评审' and (v['release_review_status'] or '') != '待评审' %}
+        测试已经完成；测试负责人提交发布评审后，产品负责人逐项确认需求与缺陷，系统再生成发布说明。
+      {% elif v['status'] == '待发布评审' %}
+        发布评审正在等待产品负责人确认；确认通过时系统按勾选结果生成发布说明。
+      {% elif v['status'] == '测试中' %}
+        当前还在测试中。测试完成并提交发布评审、评审通过后，系统自动生成发布说明。
+      {% else %}
+        当前还在{{ v['status'] }}阶段。版本构成不是发布说明；必须等测试完成并通过发布评审后才生成。
+      {% endif %}
+    </div>
+  {% endif %}
+</div>
+
+{% if can_manage or is_admin %}
+<div class="vp-card" id="version-boundary">
+  <div class="vp-card-hd"><h3 style="margin:0">🧱 流程边界操作</h3><span class="vp-muted">低频动作，放在页面底部</span></div>
+  <p class="vp-muted" style="margin:0 0 10px">日常阶段由全链路数据自动推进。这里只保留两件必须人工确认的边界动作：冻结需求范围、发布后归档；管理员可处理强制解冻与恢复自动流转。</p>
+  <div class="vp-boundary-actions">
+    {% if v['status'] in ('规划中', '开发中', '测试中', '待发布评审') and can_manage and not v['frozen_at'] %}
+      <form method="post" action="{{ url_for('version_plan.version_status', no=v['version_no'], product=v['product_code']) }}" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <input type="hidden" name="to" value="已冻结">
+        <label class="vp-check-line"><input type="checkbox" name="composition_confirm" value="1" required> 我已确认：本版本就是 {{ composition.demand_count }} 条需求 / {{ composition.modules|length }} 个模块 / {{ composition.case_total }} 条用例</label>
+        <button class="vp-btn vp-btn-primary" type="submit"
+          {{ 'disabled' if (not demand_total and not v['regression_only']) }}>冻结需求范围</button>
+        <span class="vp-muted">{% if not demand_total and not v['regression_only'] %}先纳入至少 1 条需求{% elif v['status'] == '规划中' %}冻结后需求构成锁定，冻结日按当天记录{% else %}本版已进入{{ v['status'] }}，可补做冻结；只登记冻结时间，不回退状态{% endif %}</span>
+      </form>
+    {% elif v['status'] in ('规划中', '开发中', '测试中', '待发布评审') and can_manage and v['frozen_at'] %}
+      <span class="vp-muted">需求范围已于 {{ v['frozen_at'][:16] }} 冻结{% if v['frozen_by'] %}（{{ v['frozen_by']|disp }}）{% endif %}，构成已锁定</span>
+      {% if not is_admin and v['status'] != '规划中' %}
+        {% if unfreeze_info.pending %}
+        <span class="vp-muted">解除申请 #{{ unfreeze_info.pending['id'] }} 待审批：{{ unfreeze_info.pending['reason'] }}</span>
+        <form method="post" action="{{ url_for('version_plan.version_unfreeze_cancel', no=v['version_no'], product=v['product_code']) }}">
+          <input type="hidden" name="request_id" value="{{ unfreeze_info.pending['id'] }}">
+          <button class="vp-btn" type="submit">撤回申请</button>
+        </form>
+        {% else %}
+        <form method="post" action="{{ url_for('version_plan.version_unfreeze_request', no=v['version_no'], product=v['product_code']) }}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <input class="vp-input" name="reason" required minlength="5" placeholder="解除冻结原因（要增删哪些需求）" style="max-width:260px">
+          <button class="vp-btn vp-btn-danger-solid" type="submit">⚠ 申请解除冻结</button>
+        </form>
+        <span class="vp-muted">普通用户只能申请，系统管理员审批通过后才回到「规划中」并允许增删需求</span>
+        {% endif %}
+        {% if unfreeze_info.latest and unfreeze_info.latest['status'] in ('已驳回', '已失效') %}
+        <span class="vp-muted">上次申请 #{{ unfreeze_info.latest['id'] }}：{{ unfreeze_info.latest['status'] }}{% if unfreeze_info.latest['review_comment'] %} · {{ unfreeze_info.latest['review_comment'] }}{% endif %}</span>
+        {% endif %}
+      {% endif %}
+    {% elif v['status'] == '已发布' and can_manage %}
+      <form method="post" action="{{ url_for('version_plan.version_status', no=v['version_no'], product=v['product_code']) }}" onsubmit="return confirm('确认归档这个已发布版本？归档后流程结束。')">
+        <input type="hidden" name="to" value="已归档">
+        <button class="vp-btn" type="submit">归档版本</button>
+        <span class="vp-muted">归档只用于流程收尾，不影响历史数据</span>
+      </form>
+    {% else %}
+      <span class="vp-muted">当前阶段没有需要人工确认的边界动作。</span>
+    {% endif %}
+    {% if v.get('status_override') %}
+      <form method="post" action="{{ url_for('version_plan.version_auto_status', no=v['version_no'], product=v['product_code']) }}">
+        <button class="vp-btn" type="submit">恢复自动流转</button>
+        <span class="vp-muted">当前为人工锁定，恢复后按需求/WBS/测试事实对齐</span>
+      </form>
+    {% endif %}
+    {% if is_admin and v['status'] not in ('规划中', '已发布', '已归档') %}
+      <form method="post" action="{{ url_for('version_plan.version_unfreeze', no=v['version_no'], product=v['product_code']) }}">
+        <input class="vp-input" name="reason" placeholder="强制解冻原因（必填）" style="max-width:210px">
+        <button class="vp-btn vp-btn-danger" type="submit">强制解冻</button>
+      </form>
+    {% endif %}
+  </div>
+  {% if v['unfreeze_log'] %}<pre class="vp-pre" style="max-height:120px;margin-top:10px">{{ v['unfreeze_log'] }}</pre>{% endif %}
+</div>
+{% endif %}
+<script>
+document.querySelectorAll('a[data-vp-return]').forEach(function(a) {
+  a.addEventListener('click', function() {
+    try { sessionStorage.setItem('vp_version_return', JSON.stringify({url: location.pathname + location.search, y: window.scrollY})); } catch (e) {}
+  });
+});
+(function restoreVersionScroll() {
+  try {
+    var raw = sessionStorage.getItem('vp_version_return');
+    if (!raw) return;
+    var info = JSON.parse(raw);
+    if (info.url === location.pathname + location.search) {
+      window.scrollTo(0, info.y || 0);
+      sessionStorage.removeItem('vp_version_return');
+    }
+  } catch (e) {}
+})();
+</script>
+{% endblock %}

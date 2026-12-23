@@ -33,13 +33,68 @@ _SHA_LOCK = threading.Lock()
 SKIP_EXT = {'.db', '.sqlite', '.sqlite3', '.log', '.pyc', '.pem', '.key', '.crt', '.cer'}
 
 
+# v17.9.48.0：只读连接池。
+# 以前每次查询都新开一个 SQLite 连接（版本列表一页 316 次），Windows 上每次开库都要
+# 走一遍文件打开 + 杀软扫描，单这一项就吃掉几秒。这里按“线程 + 库文件”复用连接：
+# 调用方照旧 con.close()，实际是归还到池里，不真正关闭文件句柄。
+_POOL = {}
+_POOL_LOCK = threading.Lock()
+_POOL_MAX = 6
+
+
+class _PooledConnection(sqlite3.Connection):
+    _pool_key = None
+    _in_pool = False
+
+    def close(self):
+        if self._in_pool:
+            return
+        try:
+            self.rollback()
+        except Exception:
+            pass
+        key = self._pool_key
+        try:
+            with _POOL_LOCK:
+                bucket = _POOL.setdefault(key, [])
+                if len(bucket) < _POOL_MAX:
+                    self._in_pool = True
+                    bucket.append(self)
+                    return
+        except Exception:
+            pass
+        sqlite3.Connection.close(self)
+
+
 def _ro(path):
     p = Path(rel_path(path)).resolve()
     if not p.exists():
         raise FileNotFoundError(p)
-    con = sqlite3.connect(p.as_uri() + '?mode=ro', uri=True, timeout=10)
+    key = (threading.get_ident(), str(p))
+    with _POOL_LOCK:
+        bucket = _POOL.get(key)
+        if bucket:
+            con = bucket.pop()
+            con._in_pool = False
+            return con
+    con = sqlite3.connect(p.as_uri() + '?mode=ro', uri=True, timeout=10,
+                          factory=_PooledConnection)
+    con._pool_key = key
     con.row_factory = sqlite3.Row
     return con
+
+
+def close_pool():
+    """进程退出/线程回收时释放池里的句柄（测试与打包自检用）。"""
+    with _POOL_LOCK:
+        buckets = list(_POOL.values())
+        _POOL.clear()
+    for bucket in buckets:
+        for con in bucket:
+            try:
+                sqlite3.Connection.close(con)
+            except Exception:
+                pass
 
 
 def rel_path(path):

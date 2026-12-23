@@ -917,6 +917,26 @@ def version_list():
     return out
 
 
+def bundle_item_counts(ids):
+    """批量取资料包入包文件数：版本列表一次查完，避免每行两条 COUNT。"""
+    ids = sorted({int(x) for x in (ids or []) if x})
+    if not ids:
+        return {}
+    con = sqlite3.connect(rel('data/file_center.db'))
+    try:
+        marks = ','.join('?' * len(ids))
+        rows = con.execute('SELECT bundle_id, COUNT(*) FROM fc_bundle_items WHERE bundle_id IN (%s) '
+                           'GROUP BY bundle_id' % marks, tuple(ids)).fetchall()
+        return {int(r[0]): int(r[1] or 0) for r in rows}
+    except Exception:
+        return {}
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
+
+
 def bundle_item_count(bundle_id):
     """资料包内实际入包的文件数；缺失项不在 fc_bundle_items 里。"""
     if not bundle_id:

@@ -1,0 +1,27 @@
+{
+  "bundle_no": "FC-NB2-9.8.19-review-20261223092131863b",
+  "note": "演示样例，不代表真实交付凭证",
+  "generated_at": "2026-12-23 16:00:00",
+  "files": [
+    {
+      "path": "plugins/file_center/uploads/releases/NB2/9.8.19/FC-NB2-9.8.19-review-20261223092131863b/01_版本说明/版本说明.html",
+      "size": 795,
+      "sha256": "4610db37d9a5bd253abb01d8ff4cd579f11a73c8c3b592e3db458e8668cff452"
+    },
+    {
+      "path": "plugins/file_center/uploads/releases/NB2/9.8.19/FC-NB2-9.8.19-review-20261223092131863b/02_版本测试报告/版本测试报告.html",
+      "size": 912,
+      "sha256": "a2d841bfb080bf7152f44853728f652fb2899d38fd6a3308fa8dbd15db63b61d"
+    },
+    {
+      "path": "plugins/file_center/uploads/releases/NB2/9.8.19/FC-NB2-9.8.19-review-20261223092131863b/01_版本说明/版本说明.docx",
+      "size": 36997,
+      "sha256": "35eba7fd7f545f2d21d1f34ceaaefee3ec5c3ac44d461d55a31469c16e90b4fa"
+    },
+    {
+      "path": "plugins/file_center/uploads/releases/NB2/9.8.19/FC-NB2-9.8.19-review-20261223092131863b/02_版本测试报告/版本测试报告.docx",
+      "size": 37003,
+      "sha256": "7929deee0354c33711740e86700b021f9328448409a31ae12fbb6007230ead7a"
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "bundle_no": "FC-CM6-9.9.18-review-202612230913004c9f",
+  "note": "演示样例，不代表真实交付凭证",
+  "generated_at": "2026-12-23 16:00:00",
+  "files": [
+    {
+      "path": "plugins/file_center/uploads/releases/CM6/9.9.18/FC-CM6-9.9.18-review-202612230913004c9f/01_版本说明/版本说明.html",
+      "size": 795,
+      "sha256": "2eb527bb15f5d3b32978048c592ff1232a72d62f0dc7a1511630c559665ad42d"
+    },
+    {
+      "path": "plugins/file_center/uploads/releases/CM6/9.9.18/FC-CM6-9.9.18-review-202612230913004c9f/02_版本测试报告/版本测试报告.html",
+      "size": 912,
+      "sha256": "00abe6b5bd83b3623302debe079c926b96452ad7c507ab3f71869723706a7d87"
+    },
+    {
+      "path": "plugins/file_center/uploads/releases/CM6/9.9.18/FC-CM6-9.9.18-review-202612230913004c9f/01_版本说明/版本说明.docx",
+      "size": 36998,
+      "sha256": "4af2e9df55aac248c4a92f618df7b7ca19315836f5bbab3154cb8df67b3bce46"
+    },
+    {
+      "path": "plugins/file_center/uploads/releases/CM6/9.9.18/FC-CM6-9.9.18-review-202612230913004c9f/02_版本测试报告/版本测试报告.docx",
+      "size": 37005,
+      "sha256": "2910698e29c42ea6231b6e4fbf414f93e6e580c872af61b0ccb1cfa41fb43c06"
+    }
+  ]
+}

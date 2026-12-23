@@ -1,0 +1,27 @@
+{
+  "bundle_no": "FC-NB3-9.8.20-review-202612230920246af4",
+  "note": "演示样例，不代表真实交付凭证",
+  "generated_at": "2026-12-23 16:00:00",
+  "files": [
+    {
+      "path": "plugins/file_center/uploads/releases/NB3/9.8.20/FC-NB3-9.8.20-review-202612230920246af4/01_版本说明/版本说明.html",
+      "size": 795,
+      "sha256": "342fede9386fa88b360967ff9dabb72a4831aa3cfab5d089a81f47691ae71f21"
+    },
+    {
+      "path": "plugins/file_center/uploads/releases/NB3/9.8.20/FC-NB3-9.8.20-review-202612230920246af4/02_版本测试报告/版本测试报告.html",
+      "size": 912,
+      "sha256": "ea31ea04dc2e43a999572e9ce58e95542c5743289960c455371811a506ebc8f8"
+    },
+    {
+      "path": "plugins/file_center/uploads/releases/NB3/9.8.20/FC-NB3-9.8.20-review-202612230920246af4/01_版本说明/版本说明.docx",
+      "size": 36996,
+      "sha256": "e320bbe06d6f3704bb51f765c6d722c1d6a4c7d41975f86b4f670b08c0e36ef9"
+    },
+    {
+      "path": "plugins/file_center/uploads/releases/NB3/9.8.20/FC-NB3-9.8.20-review-202612230920246af4/02_版本测试报告/版本测试报告.docx",
+      "size": 37002,
+      "sha256": "f8eb1e2622da4bb02b0be04129e3a0d751580e2867c7d91702671e7a3f856458"
+    }
+  ]
+}

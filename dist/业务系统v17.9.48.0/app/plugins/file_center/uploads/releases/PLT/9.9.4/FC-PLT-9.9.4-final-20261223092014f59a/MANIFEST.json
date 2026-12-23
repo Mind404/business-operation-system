@@ -1,0 +1,152 @@
+{
+  "bundle_no": "FC-PLT-9.9.4-final-20261223092014f59a",
+  "product_code": "PLT",
+  "version_no": "9.9.4",
+  "phase": "final",
+  "status": "发布终稿",
+  "review_status": "已通过",
+  "review_submitted_by": "",
+  "review_submitted_at": "",
+  "released_at": "2026-12-24 10:00:00",
+  "generated_at": "2026-12-23 14:01:41",
+  "data_cutoff": "2026-12-23 14:01:41",
+  "missing": [
+    "未找到该版本的部门测试批次",
+    "未找到该版本的需求工单",
+    "未找到版本文件（发布版本包）",
+    "未找到部门测试原始报告",
+    "未找到版本文件（发布版本包）"
+  ],
+  "items": [
+    {
+      "role": "说明",
+      "sha256": "2caba78be60f57dfc4dcf0408b7c704b0d66101a8eea34aeb8d6a22e54dc7765",
+      "size": 804,
+      "bundle_rel": "00_README.txt",
+      "status": "ok",
+      "source_url": "",
+      "note": "",
+      "name": "00_README.txt"
+    },
+    {
+      "role": "版本说明HTML",
+      "sha256": "e507a20536f79c5b43cfc9d76c01f900e0a22a02d398f3d7e00fae14dfe115f4",
+      "size": 1323,
+      "bundle_rel": "01_版本说明/版本说明.html",
+      "status": "ok",
+      "source_url": "",
+      "note": "",
+      "name": "版本说明.html"
+    },
+    {
+      "role": "版本说明Word",
+      "sha256": "f5ea565d7e95f7a7480e7b60191a1c51568a15586731bcd4162cb82bfbbbf925",
+      "size": 3517,
+      "bundle_rel": "01_版本说明/版本说明.docx",
+      "status": "ok",
+      "source_url": "",
+      "note": "",
+      "name": "版本说明.docx"
+    },
+    {
+      "role": "版本测试报告HTML",
+      "sha256": "53228a9b57b458b9d9682e501afb75a03b5c95a3f6d2eb2216a6d3a5d1147b9b",
+      "size": 40215,
+      "bundle_rel": "02_版本测试报告/版本测试报告.html",
+      "status": "ok",
+      "source_url": "",
+      "note": "",
+      "name": "版本测试报告.html"
+    },
+    {
+      "role": "版本测试报告Word",
+      "sha256": "15dac60e624c84a722e302593c4696ba6b74ca9fde0958881810c108bdd865a9",
+      "size": 9658,
+      "bundle_rel": "02_版本测试报告/版本测试报告.docx",
+      "status": "ok",
+      "source_url": "",
+      "note": "",
+      "name": "版本测试报告.docx"
+    },
+    {
+      "role": "证据索引",
+      "sha256": "013a48f66e0f8990e320095d6854823c3d7d91f80338dbb74419c497e37aeb4f",
+      "size": 65,
+      "bundle_rel": "04_测试证据/00_证据索引.txt",
+      "status": "ok",
+      "source_url": "",
+      "note": "",
+      "name": "00_证据索引.txt"
+    },
+    {
+      "role": "需求闭环",
+      "sha256": "f8a691acbd4981a8430e33cd38b77b60ecaba5ff7bf0a98aa257e737b399b9fb",
+      "size": 71,
+      "bundle_rel": "05_闭环清单/需求闭环.csv",
+      "status": "ok",
+      "source_url": "",
+      "note": "",
+      "name": "需求闭环.csv"
+    },
+    {
+      "role": "缺陷闭环",
+      "sha256": "dabfeb8648cf31982b6b5deea7ea12931e4e205d38e5595c36e5f0a096afe704",
+      "size": 71,
+      "bundle_rel": "05_闭环清单/缺陷闭环.csv",
+      "status": "ok",
+      "source_url": "",
+      "note": "",
+      "name": "缺陷闭环.csv"
+    },
+    {
+      "role": "WBS交付任务",
+      "sha256": "775db58261507bbfeee09ccb4f59795bd5d27b5ab31601f9faef97ab7848ed30",
+      "size": 21114,
+      "bundle_rel": "05_闭环清单/WBS交付任务.csv",
+      "status": "ok",
+      "source_url": "",
+      "note": "",
+      "name": "WBS交付任务.csv"
+    },
+    {
+      "role": "完整性说明",
+      "sha256": "820d57be9bebb111dd9f085addc87abba19420e7e653f63a98908a9cb71d34e6",
+      "size": 150,
+      "bundle_rel": "05_闭环清单/完整性说明.txt",
+      "status": "ok",
+      "source_url": "",
+      "note": "",
+      "name": "完整性说明.txt"
+    },
+    {
+      "role": "评审检查项",
+      "sha256": "f21c9327d06d2317b759271958486acd9828d59eba8815ba45575e0498ba2754",
+      "size": 90,
+      "bundle_rel": "06_评审记录/检查项.csv",
+      "status": "ok",
+      "source_url": "",
+      "note": "",
+      "name": "检查项.csv"
+    },
+    {
+      "role": "评审签核",
+      "sha256": "982b196fd48543d5b180dc765f31b04ca03496b8b6873d2ce99145a29d0180e7",
+      "size": 72,
+      "bundle_rel": "06_评审记录/签核记录.csv",
+      "status": "ok",
+      "source_url": "",
+      "note": "",
+      "name": "签核记录.csv"
+    },
+    {
+      "role": "版本履历",
+      "sha256": "d3af8d784c1ca81276eca54d57fa10e9b13de942f260491f89a771fad3edfafe",
+      "size": 56962,
+      "status": "ok",
+      "source_url": "",
+      "note": "",
+      "name": "版本履历_9.9.4.html",
+      "bundle_rel": "07_履历/版本履历_9.9.4.html"
+    }
+  ]
+}
