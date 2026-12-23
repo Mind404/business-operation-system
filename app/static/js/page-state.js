@@ -13,7 +13,6 @@
     var SCROLL_PREFIX = '__bos_scroll:';
     var PREV_KEY = '__bos_prev_url';
     var CURRENT_KEY = '__bos_current_url';
-    var SKIP_RESTORE = /(?:^|[?&])(task_highlight|highlight|hl|month|scroll_to|scroll)(?:=|&|$)/.test(location.search);
     var lastKnownY = 0;
     var leaving = false;
 
@@ -36,28 +35,6 @@
         }
     }
 
-    function restoreScroll() {
-        if (SKIP_RESTORE || location.hash) return;
-        var raw = null;
-        try { raw = sessionStorage.getItem(scrollKey()); } catch (e) { return; }
-        var y = parseInt(raw, 10);
-        if (!y || y < 1) return;
-
-        var apply = function () {
-            try { window.scrollTo(0, y); } catch (e) { /* ignore */ }
-        };
-        /* v17.9.39.1：先按瞬时滚动落位，再看是否真的到位。
-           旧版固定 120ms / 350ms 各补一次，页面会先在上方画一帧再跳下去，
-           长列表上看起来就是“闪一下/跳一下”。只有高度还没撑开时才补一次复位。 */
-        apply();
-        requestAnimationFrame(apply);
-        setTimeout(function () {
-            if (Math.abs(currentY() - y) > 4 && (document.documentElement.scrollHeight - window.innerHeight) >= y) {
-                apply();
-            }
-        }, 180);
-    }
-
     /* 记录“从哪一页来”。表单提交到同一 URL 时不覆盖上一页。 */
     try {
         var previousCurrent = sessionStorage.getItem(CURRENT_KEY);
@@ -67,11 +44,8 @@
         sessionStorage.setItem(CURRENT_KEY, location.href);
     } catch (e) { /* ignore */ }
 
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', function () { setTimeout(restoreScroll, 0); });
-    } else {
-        setTimeout(restoreScroll, 0);
-    }
+    /* v17.9.44.0：滚动恢复统一收到 base.html 的同步脚本里（首屏绘制前落位）。
+       这里只负责保存位置和「返回」链接改写，避免两套逻辑各自滚一次造成跳动。 */
 
     window.addEventListener('pagehide', function () {
         /* 页面卸载时浏览器可能已把滚动位置归零，0 不覆盖之前有效的位置。 */
@@ -145,6 +119,7 @@
             if (targetUrl.searchParams.has(key)) finalUrl.searchParams.set(key, targetUrl.searchParams.get(key));
             else finalUrl.searchParams.delete(key);
         });
+        try { sessionStorage.setItem('__bos_restore_next', finalUrl.href); } catch (err) {}
         location.href = finalUrl.href;
     }, true);
 })();

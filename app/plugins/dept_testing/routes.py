@@ -5205,7 +5205,14 @@ def _campaign_report_data(cid):
         res = {'pass': 0, 'fail': 0, 'blocked': 0, 'notrun': 0}
         for cs in rcs:
             e = execs.get(cs['id']) or {}
-            res[e.get('result') or 'notrun'] += 1
+            # v17.9.44.0：历史导入可能留下 passed/failed、或界面中文值，先归一到结果码，
+            # 否则报告生成会因未知键直接 500（KeyError: 'passed'）。
+            _r = (e.get('result') or '').strip()
+            _r = {'passed': 'pass', 'failed': 'fail', '通过': 'pass', '不通过': 'fail',
+                  '阻塞': 'blocked', '待测试': 'notrun', '未执行': 'notrun'}.get(_r, _r)
+            if _r not in res:
+                _r = 'notrun'
+            res[_r] += 1
         req_rows.append([rq['code'], rq['title'], rq.get('req_type') or rq.get('source') or '-', rq.get('module') or '-',
                          len(rcs), res['pass'], res['fail'], res['blocked'], res['notrun']])
     defects = D.q('SELECT d.*, r.version_no AS version_no FROM %s d LEFT JOIN %s r ON r.id=d.round_id '

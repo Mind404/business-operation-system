@@ -13,6 +13,26 @@
         var embedded = false;
         try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
         if (embedded) { document.documentElement.className += ' embed-mode'; }
+        /* 需要“落位后再显示”的跳转：带 #锚点，或同页提交且原来滚得比较深。
+           其它情况不遮，保持正常逐段渲染。 */
+        try {
+            var needMask = false;
+            if (location.hash && location.hash.length > 1) { needMask = true; }
+            else {
+                var _raw = sessionStorage.getItem('sys_scroll_restore');
+                if (_raw) {
+                    var _i = JSON.parse(_raw);
+                    var _cur = location.pathname + location.search;
+                    needMask = !!(_i && _i.url === _cur && (_i.y || 0) > 400 && (Date.now() - (_i.t || 0) < 900000));
+                }
+            }
+            if (needMask) {
+                document.documentElement.className += ' sys-boot';
+                window.setTimeout(function () {
+                    document.documentElement.className = document.documentElement.className.replace(/\s*sys-boot/g, '');
+                }, 1200);
+            }
+        } catch (e) {}
     })();
 </script>
 <style>
@@ -28,6 +48,9 @@
     body.embed-mode .readonly-banner, html.embed-mode .readonly-banner { margin: 0 0 10px; }
 
         .sidebar { width: 232px; flex: 0 0 232px; background: #0f172a; }
+        /* v17.9.44.0：这次跳转需要恢复滚动/落锚点时，先把内容区遮住，
+           等滚到位再显示，用户就不会看到“先画顶部再跳下去”。 */
+        html.sys-boot .content-body { visibility: hidden; }
         /* v17.9.39.1：取消跨文档 View Transition。
            旧做法会把整页先压到 55% 透明度再淡回来，用户感受就是“点一下屏幕闪一下”，
            列表越长越明显。页面底色已由 <html> 内联背景保证，切页直接换，不再做整屏淡入淡出。 */
@@ -369,23 +392,28 @@
             });
         });
     });
-    // 导航栏自动定位到当前选中项（居中显示）
-    document.addEventListener('DOMContentLoaded', function() {
-        setTimeout(function() {
-            var navMenu = document.querySelector('.nav-menu');
-            var activeItem = document.querySelector('.nav-item.active');
-            if (navMenu && activeItem) {
-                var navRect = navMenu.getBoundingClientRect();
-                var itemRect = activeItem.getBoundingClientRect();
-                var itemCenter = itemRect.top - navRect.top + itemRect.height / 2;
-                var targetScrollTop = navMenu.scrollTop + itemCenter - navRect.height / 2;
-                navMenu.scrollTo({
-                    top: Math.max(0, targetScrollTop),
-                    behavior: 'auto'
-                });
+    // v17.9.44.0：侧栏定位改成「首屏前、只在需要时滚」。
+    // 旧版 150ms 后再居中，侧栏内容超高时每次换页菜单都会自己动一下；现在记住上次
+    // 的侧栏位置，只有当前项确实被挡住时才滚一格，且不改变页面滚动。
+    (function () {
+        var navMenu = document.querySelector('.nav-menu');
+        if (!navMenu) { return; }
+        try {
+            var saved = sessionStorage.getItem('sys_nav_top');
+            if (saved !== null) { navMenu.scrollTop = parseInt(saved, 10) || 0; }
+        } catch (e) {}
+        var activeItem = navMenu.querySelector('.nav-item.active');
+        if (activeItem) {
+            var navRect = navMenu.getBoundingClientRect();
+            var itemRect = activeItem.getBoundingClientRect();
+            if (itemRect.top < navRect.top || itemRect.bottom > navRect.bottom) {
+                activeItem.scrollIntoView({block: 'nearest'});
             }
-        }, 150);
-    });
+        }
+        window.addEventListener('pagehide', function () {
+            try { sessionStorage.setItem('sys_nav_top', String(navMenu.scrollTop || 0)); } catch (e) {}
+        });
+    })();
 
     // ===== 分步表单通用函数（降低认知负荷） =====
     window.StepForm = {
@@ -650,41 +678,66 @@
     </script>
     {% block scripts %}{% endblock %}
     <script>
-    // v17.9.43.0：同页刷新（保存/引用/改状态后 POST→302→GET）保持滚动位置，
-    // 不再整页跳回顶部。只对「同一个 URL、15 秒内」的刷新生效，正常跳页不受影响。
+    // v17.9.44.0：滚动位置只在这一处恢复，并且尽量在首屏绘制前落位。
+    // 旧版在 load 之后才滚，用户先看到页面顶部、再跳到位，观感就是“闪一下”。
+    // 规则：①同 URL 的刷新/表单提交 → 回原位；②浏览器后退/刷新 → 按路径回原位；
+    //       ③点「返回」链接回来 → 由 page-state.js 打标记，按目标页回原位；
+    //       ④其它情况（点导航换插件）→ 从顶部开始，不做任何滚动。
     (function () {
-        var KEY = 'sys_scroll_restore';
+        var K = 'sys_scroll_restore';
+        var PATH_K = '__bos_scroll:';
         try { if ('scrollRestoration' in history) { history.scrollRestoration = 'manual'; } } catch (e) {}
+        var cur = location.pathname + location.search;
         var save = function () {
             try {
-                sessionStorage.setItem(KEY, JSON.stringify({
-                    url: location.pathname + location.search, y: window.scrollY || window.pageYOffset || 0, t: Date.now()
-                }));
+                var y = window.scrollY || window.pageYOffset || 0;
+                sessionStorage.setItem(K, JSON.stringify({ url: cur, y: y, t: Date.now() }));
+                sessionStorage.setItem(PATH_K + location.pathname, String(y));
             } catch (e) {}
         };
         window.addEventListener('beforeunload', save);
         window.addEventListener('pagehide', save);
         document.addEventListener('submit', save, true);
+
+        var y = 0;
         try {
-            var raw = sessionStorage.getItem(KEY);
-            sessionStorage.removeItem(KEY);
-            if (!raw) { return; }
-            var info = JSON.parse(raw);
-            if (!info || info.url !== location.pathname + location.search) { return; }
-            if (Date.now() - (info.t || 0) > 15000) { return; }
-            var y = info.y || 0;
-            if (y < 8) { return; }
-            // 等首屏渲染完再落位；hash 锚点优先（例如保存用例后停在表单）
-            var put = function () {
-                if (location.hash) {
-                    var el = document.querySelector(location.hash);
-                    if (el) { el.scrollIntoView({block: 'start'}); return; }
+            var nav = (performance.getEntriesByType && performance.getEntriesByType('navigation')[0]) || {};
+            var type = nav.type || '';
+            var flag = sessionStorage.getItem('__bos_restore_next');
+            if (flag) {
+                sessionStorage.removeItem('__bos_restore_next');
+                if (flag.indexOf(location.pathname) === 0 || flag.indexOf(cur) === 0) {
+                    y = parseInt(sessionStorage.getItem(PATH_K + location.pathname) || '0', 10) || 0;
                 }
-                window.scrollTo(0, y);
-            };
-            if (document.readyState === 'complete') { put(); }
-            else { window.addEventListener('load', put, {once: true}); }
+            } else {
+                var info = JSON.parse(sessionStorage.getItem(K) || 'null');
+                sessionStorage.removeItem(K);
+                var sameUrl = info && info.url === cur && (Date.now() - (info.t || 0) < 900000);
+                if (sameUrl) { y = info.y || 0; }
+                else if (type === 'reload' || type === 'back_forward') {
+                    y = parseInt(sessionStorage.getItem(PATH_K + location.pathname) || '0', 10) || 0;
+                }
+            }
         } catch (e) {}
+
+        /* 带 #锚点 的跳转（保存用例回表单、引用用例回列表）交给浏览器原生锚点滚动：
+           浏览器在首次排版时就直接落到锚点，比脚本更快，也不会先画顶部再跳。
+           这里只把“旧滚动位置”清掉，避免两套逻辑互相拽。 */
+        var reveal = function () {
+            document.documentElement.className = document.documentElement.className.replace(/\s*sys-boot/g, '');
+        };
+        if (location.hash) {
+            /* 原生锚点已经滚到位（锚点元素解析时就滚了），这里只负责把内容显示出来。 */
+            try { sessionStorage.removeItem(K); } catch (e) {}
+            reveal();
+            return;
+        }
+        if (y > 0) { window.scrollTo(0, y); }
+        reveal();
+        requestAnimationFrame(function () {
+            if (y > 0 && Math.abs((window.scrollY || 0) - y) > 4) { window.scrollTo(0, y); }
+            reveal();
+        });
     })();
     </script>
     <script>
