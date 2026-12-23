@@ -22,10 +22,32 @@ def _now():
 
 
 def _main_db():
-    con = sqlite3.connect(current_app.config['DATABASE'], timeout=5.0)
-    con.row_factory = sqlite3.Row
-    con.execute('PRAGMA busy_timeout = 5000')
-    return con
+    # v17.9.50.0：原来每次调用都新开一条主库连接（一页里被 wbs_tasks_all / 快照反复调到）。
+    # 改成复用请求级连接，close() 变空操作，由请求结束统一释放。
+    try:
+        return get_plugin_db(None)
+    except Exception:
+        con = sqlite3.connect(current_app.config['DATABASE'], timeout=5.0)
+        con.row_factory = sqlite3.Row
+        con.execute('PRAGMA busy_timeout = 5000')
+        return con
+
+
+def _memo(key, factory):
+    """同一请求内只算一次（版本快照、WBS 全表这类重复调用）。"""
+    try:
+        from flask import g, has_app_context
+        if not has_app_context():
+            return factory()
+        store = getattr(g, '_vc_memo', None)
+        if store is None:
+            store = {}
+            setattr(g, '_vc_memo', store)
+        if key not in store:
+            store[key] = factory()
+        return store[key]
+    except Exception:
+        return factory()
 
 
 def _rows(cur):
@@ -119,6 +141,10 @@ def demand_version_map(demand_nos):
 
 def wbs_tasks_all():
     """全部 WBS 任务（含未挂需求的版本交付任务），用于按版本汇总。"""
+    return [dict(t) for t in _memo('wbs_tasks_all', _wbs_tasks_all_raw)]
+
+
+def _wbs_tasks_all_raw():
     con = _main_db()
     try:
         rows = con.execute(
@@ -167,6 +193,11 @@ def _task_demand_no(t, by_id):
 
 def wbs_tasks_of_version(version_no, product_code=''):
     """本版本的全部 WBS 任务：需求交付任务 + 直接挂版本的交付任务，按父子继承版本。"""
+    key = ('wbs_of_version', (version_no or '').strip(), (product_code or '').strip())
+    return [dict(t) for t in _memo(key, lambda: _wbs_tasks_of_version_raw(version_no, product_code))]
+
+
+def _wbs_tasks_of_version_raw(version_no, product_code=''):
     tasks = wbs_tasks_all()
     if not tasks:
         return []

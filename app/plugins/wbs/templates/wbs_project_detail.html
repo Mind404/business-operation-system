@@ -37,9 +37,28 @@
     .wbs-lv-4{background:#fcfdff;font-weight:500;}
     .wbs-lv-4 > td:first-child{border-left:3px solid #bfdbfe !important;}
     /* v17.9.31.1：工作内容 / 交付物标准 最多显示 3 行，超出省略，点击在弹窗里看全文并编辑 */
-    #wbsTable td.wbs-long{white-space:normal;vertical-align:top;}
+    #wbsTable td.wbs-long{white-space:normal;vertical-align:middle;}
     #wbsTable td.wbs-long > span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;cursor:pointer;}
     #wbsTable td.wbs-long > span.wbs-ro:hover{color:#1d4ed8;}
+    /* v17.9.50.0：行内重复样式收成类。200 行任务的表格原来每格都写一遍 padding/border，
+       1.3MB 页面里约 300KB 是这些重复字符串；收类后同样样式，体积和浏览器样式计算都降下来。 */
+    #wbsTable td.wbs-td{padding:7px 6px;border:1px solid #d0d7e5;}
+    #wbsTable td.wbs-td-top{vertical-align:middle;}
+    #wbsTable td.wbs-td-c{padding:7px 4px;border:1px solid #d0d7e5;text-align:center;}
+    #wbsTable td.wbs-td-ci{padding:6px 3px;border:1px solid #d0d7e5;text-align:center;vertical-align:middle;}
+    #wbsTable td.wbs-ell{overflow:hidden;text-overflow:ellipsis;}
+    #wbsTable td.wbs-nowrap{white-space:nowrap;}
+    #wbsTable td.wbs-sub-td{font-size:13px;color:#52637a;}
+    #wbsTable .wbs-sub{margin-top:3px;font-size:12.5px;color:#52637a;line-height:1.5;}
+    #wbsTable .wbs-tag-type{background:#eef2ff;color:#3730a3;padding:1px 5px;border-radius:4px;}
+    #wbsTable .wbs-dno{margin-left:4px;color:#1d4ed8;text-decoration:none;}
+    #wbsTable .wbs-ver{margin-left:6px;color:#3730a3;white-space:nowrap;}
+    #wbsTable .wbs-ver-off{margin-left:6px;color:#b45309;white-space:nowrap;}
+    #wbsTable .wbs-ver-wait{margin-left:6px;color:#6d28d9;white-space:nowrap;}
+    #wbsTable .wbs-plain{font-size:13.5px;}
+    #wbsTable thead th{white-space:nowrap;}
+    #wbsTable.prog-compact .prog-range{display:none;}
+    #wbsTable.prog-compact .prog-val{min-width:0;}
 </style>
 <div style="margin-bottom:14px;display:flex;gap:8px;flex-wrap:wrap;">
     <a href="{{ url_for('wbs.wbs_projects') }}" style="display:inline-flex;align-items:center;height:30px;padding:0 13px;font-size:13.5px;border:1px solid #ccd2e0;border-radius:6px;background:#fff;color:#33415c;text-decoration:none;transition:background .12s,border-color .12s;" onmouseover="this.style.background='#f3f6fb'" onmouseout="this.style.background='#fff'">← 返回项目列表</a>
@@ -291,16 +310,21 @@ function toggleWbsLegend(){
 </style>
 <!-- v12.7.10.25 折叠与状态筛选已并入上方工具栏（wbs-toolbar） -->
 
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="wbs-i-note" viewBox="0 0 16 16" fill="none"><rect x="3" y="2.4" width="10" height="11.2" rx="1.2" stroke="currentColor" stroke-width="1.3"/><path d="M5.4 5.6h5.2M5.4 8h5.2M5.4 10.4h3.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+<symbol id="wbs-i-att" viewBox="0 0 16 16" fill="none"><path d="M11.3 7.2 7.5 11a2.45 2.45 0 0 1-3.5-3.5l4.4-4.4a1.72 1.72 0 0 1 2.43 2.43L6.5 9.9a.85.85 0 0 1-1.2-1.2l3.6-3.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
 <!-- WBS表格 -->
 <div id="wbsWrap" style="overflow-x:auto;padding-bottom:96px;">
-<table id="wbsTable" data-basew="1232"
+<table id="wbsTable" data-basew="1314"
        style="width:100%;border-collapse:collapse;font-size:13.8px;background:#fff;border:1px solid #dce6f3;table-layout:fixed;">
     <!-- v17.9.39.0：15 列压到 12 列，基准宽 1232px。自适应档按容器宽度等比伸缩，1366 屏不再左右拖动。
          版本并入「阶段/任务」副行；开始+结束合并为「计划起止」；协作/支撑并入「负责人」副行；产出物独立成图标列（点开小弹窗）。 -->
     <colgroup>
-        <col style="width:82px"><col style="width:184px"><col style="width:184px"><col style="width:86px">
-        <col style="width:100px"><col style="width:146px"><col style="width:84px"><col style="width:102px">
-        <col style="width:60px"><col style="width:70px"><col style="width:90px">
+        <col style="width:82px"><col style="width:176px"><col style="width:168px"><col style="width:78px">
+        <col style="width:92px"><col style="width:78px"><col style="width:78px"><col style="width:130px">
+        <col style="width:84px"><col style="width:96px"><col style="width:58px"><col style="width:66px">
+        <col style="width:84px">
         {% if can_delete_tasks %}<col style="width:44px">{% endif %}
     </colgroup>
     <thead>
@@ -308,14 +332,16 @@ function toggleWbsLegend(){
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:82px;">WBS</th>
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:184px;" title="任务名称，副行显示任务类型、关联需求与版本">阶段/任务</th>
             <th style="padding:9px 6px;border:1px solid #d0d7e5;width:184px;">工作内容</th>
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:86px;" title="负责人；副行显示协作/支撑">负责人</th>
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:100px;" title="上行计划开始、下行计划结束，都可点开修改">计划起止</th>
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:146px;">交付物标准</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:78px;" title="任务负责人（单人）">负责人</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:92px;" title="参与人 / 协作支撑（纯文本）">参与人</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:78px;" title="计划开始，可点开修改">开始</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:78px;" title="计划结束，可点开修改">结束</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:130px;">交付物标准</th>
             <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:84px;">状态</th>
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:102px;">进度</th>
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:60px;" title="进展记录条数，点开登记/查看">进展</th>
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:70px;" title="产出物附件，点图标上传/下载/删除">产出物</th>
-            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:90px;">备注</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:96px;">进度</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:58px;" title="进展记录条数，点开登记/查看">进展</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:66px;" title="产出物附件，点图标上传/下载/删除">产出物</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:84px;">备注</th>
             {% if can_delete_tasks %}<th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:44px;">操作</th>{% endif %}
         </tr>
     </thead>
@@ -332,7 +358,7 @@ function toggleWbsLegend(){
                 <span class="cell" data-field="wbs_code" data-tid="{{ t.id }}">{{ t.wbs_code }}</span>
                 {% else %}{{ t.wbs_code }}{% endif %}
             </td>
-            <td style="padding:7px 6px;border:1px solid #d0d7e5;">
+            <td class="wbs-td">
                 {% if t.can_struct %}
                 <span class="cell" data-field="name" data-tid="{{ t.id }}">{{ t.name }}</span>
                 {% else %}{{ t.name }}{% endif %}
@@ -343,64 +369,54 @@ function toggleWbsLegend(){
                 <span title="{{ t.remark }}" style="margin-left:5px;font-size:12px;color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;border-radius:4px;padding:0 4px;">已移出版本</span>
                 {% endif %}
                 {% if t.task_type or t.version_no_display or t.demand_no or t.version_mode == 'none' %}
-                <div style="margin-top:3px;font-size:12.5px;color:#52637a;line-height:1.5;">
-                  {% if t.task_type %}<span style="background:#eef2ff;color:#3730a3;padding:1px 5px;border-radius:4px;">{{ t.task_type }}</span>{% endif %}
-                  {% if t.demand_no %}<a href="{{ url_for('demand_order.detail_by_no', no=t.demand_no, return_to=request.full_path) }}" style="margin-left:4px;color:#1d4ed8;text-decoration:none;">{{ t.demand_no }}</a>{% endif %}
+                <div class="wbs-sub">
+                  {% if t.task_type %}<span class="wbs-tag-type">{{ t.task_type }}</span>{% endif %}
+                  {% if t.demand_no %}<a href="{{ url_for('demand_order.detail_by_no', no=t.demand_no, return_to=request.full_path) }}" class="wbs-dno">{{ t.demand_no }}</a>{% endif %}
                   {# v17.9.39.0：原「版本」独立列并入副行，来源用随需/指定符号，hover 看完整说明，避免行高被撑高 #}
                   {% if t.version_no_display %}
-                  <span style="margin-left:6px;color:#3730a3;white-space:nowrap;"
+                  <span class="wbs-ver"
                         title="版本：{{ t.version_product_display or '未指定产品' }} · {{ t.version_no_display }}（{% if t.version_inherited %}跟随需求自动关联{% else %}任务单独指定{% endif %}）">{{ t.version_no_display }}<span style="font-size:12px;color:#7c8aa5;">{% if t.version_inherited %} ↳{% else %} ⚑{% endif %}</span></span>
                   {% elif t.version_mode == 'none' %}
-                  <span style="margin-left:6px;color:#b45309;white-space:nowrap;" title="该任务明确不关联版本">不关联版本</span>
+                  <span class="wbs-ver-off" title="该任务明确不关联版本">不关联版本</span>
                   {% elif t.demand_no %}
-                  <span style="margin-left:6px;color:#6d28d9;white-space:nowrap;" title="需求尚未纳入版本；纳入后任务会自动跟随，不需要重新挂版本">待排版本</span>
+                  <span class="wbs-ver-wait" title="需求尚未纳入版本；纳入后任务会自动跟随，不需要重新挂版本">待排版本</span>
                   {% endif %}
                 </div>
                 {% endif %}
             </td>
-            <td class="wbs-long" style="padding:7px 6px;border:1px solid #d0d7e5;">
+            <td class="wbs-long wbs-td">
                 {% if t.can_content %}
                 <span class="cell" data-field="work_content" data-tid="{{ t.id }}" data-paste-tokens="{{ paste_tokens('wbs', t.id, 'work_content')|join(',') }}">{{ (t.work_content or '')|paste_render(paste_tokens('wbs', t.id, 'work_content')) }}</span>
                 {% else %}<span class="wbs-ro" data-field="work_content" data-tid="{{ t.id }}" data-ro-title="工作内容（只读）" title="工作内容仅项目负责人 / 管理员可修改；点此查看全文">{{ (t.work_content or '')|paste_render(paste_tokens('wbs', t.id, 'work_content')) }}</span>{% endif %}
             </td>
-            {# v17.9.39.0：原「负责人」「协作/支撑」两列合并，协作做副行小字（纯文本，仍不关联用户） #}
-            <td style="padding:7px 6px;border:1px solid #d0d7e5;vertical-align:top;">
+            {# v17.9.50.0：按用户要求把「负责人 / 参与人」拆成两列，不再挤在一格里 #}
+            <td class="wbs-td wbs-td-top wbs-ell">
                 {% if t.can_struct %}
                 <span class="cell" data-field="owner" data-tid="{{ t.id }}">{{ t.owner_disp or '' }}</span>
                 {% else %}{{ t.owner_disp or '' }}{% endif %}
-                {% set collab = (t.collaborators|disp or '')|trim %}
-                {% if collab %}
-                <div style="margin-top:2px;font-size:12px;color:#7c8aa5;line-height:1.45;word-break:break-word;"
-                     title="协作/支撑：{{ collab }}">
-                    {% if t.can_struct %}
-                    <span class="cell" data-field="collaborators" data-tid="{{ t.id }}">{{ collab }}</span>
-                    {% else %}{{ collab }}{% endif %}
-                </div>
-                {% elif t.can_struct %}
-                <div style="margin-top:2px;font-size:12px;color:#b6c2d4;">
-                    <span class="cell" data-field="collaborators" data-tid="{{ t.id }}"></span>
-                </div>
-                {% endif %}
             </td>
-            {# v17.9.39.0：原「开始」「结束」两列合并为一列，上行开始、下行结束，仍是两个可点开编辑的单元格 #}
-            <td style="padding:7px 6px;border:1px solid #d0d7e5;vertical-align:top;white-space:nowrap;">
-                <div style="font-size:13px;">
-                    {% if t.can_struct %}
-                    <span class="cell" data-field="plan_start" data-tid="{{ t.id }}" title="计划开始">{{ t.plan_start or '' }}</span>
-                    {% else %}{{ t.plan_start or '' }}{% endif %}
-                </div>
-                <div style="font-size:13px;color:#52637a;margin-top:2px;">
-                    {% if t.can_struct %}
-                    <span class="cell" data-field="plan_end" data-tid="{{ t.id }}" title="计划结束">{{ t.plan_end or '' }}</span>
-                    {% else %}{{ t.plan_end or '' }}{% endif %}
-                </div>
+            <td class="wbs-td wbs-td-top wbs-sub-td wbs-ell">
+                {% if t.can_struct %}
+                <span class="cell" data-field="collaborators" data-tid="{{ t.id }}" title="参与人 / 协作支撑（纯文本）">{{ (t.collaborators|disp or '')|trim }}</span>
+                {% else %}{{ (t.collaborators|disp or '')|trim }}{% endif %}
             </td>
-            <td class="wbs-long" style="padding:7px 6px;border:1px solid #d0d7e5;">
+            {# v17.9.50.0：计划起止拆成「开始」「结束」两列，各自可点开修改 #}
+            <td class="wbs-td wbs-td-top wbs-nowrap">
+                {% if t.can_struct %}
+                <span class="cell" data-field="plan_start" data-tid="{{ t.id }}" title="计划开始">{{ t.plan_start or '' }}</span>
+                {% else %}{{ t.plan_start or '' }}{% endif %}
+            </td>
+            <td class="wbs-td wbs-td-top wbs-nowrap wbs-sub-td">
+                {% if t.can_struct %}
+                <span class="cell" data-field="plan_end" data-tid="{{ t.id }}" title="计划结束">{{ t.plan_end or '' }}</span>
+                {% else %}{{ t.plan_end or '' }}{% endif %}
+            </td>
+            <td class="wbs-long wbs-td">
                 {% if t.can_content %}
                 <span class="cell" data-field="deliverable" data-tid="{{ t.id }}" data-paste-tokens="{{ paste_tokens('wbs', t.id, 'deliverable')|join(',') }}">{{ (t.deliverable or '')|paste_render(paste_tokens('wbs', t.id, 'deliverable')) }}</span>
                 {% else %}<span class="wbs-ro" data-field="deliverable" data-tid="{{ t.id }}" data-ro-title="交付物标准（只读）" title="交付物标准仅项目负责人 / 管理员可修改；点此查看全文">{{ (t.deliverable or '')|paste_render(paste_tokens('wbs', t.id, 'deliverable')) }}</span>{% endif %}
             </td>
-            <td style="padding:7px 4px;border:1px solid #d0d7e5;text-align:center;" title="{% if t.has_kids %}父任务状态由子任务自动汇总，手动修改会在下次打开时被算回{% elif current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后才能修改状态{% endif %}">
+            <td class="wbs-td-c" title="{% if t.has_kids %}父任务状态由子任务自动汇总，手动修改会在下次打开时被算回{% elif current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后才能修改状态{% endif %}">
                 {% if t.can_exec %}
                 <select class="status-select{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %} locked{% endif %}" data-tid="{{ t.id }}" {% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}data-lock="1"{% endif %} style="width:100%;padding:3px 2px;font-size:12.5px;border:1px solid #ccd;border-radius:4px;
                     {% if t.status == '已完成' %}background:#d4edda;{% elif t.status == '进行中' %}background:#cce5ff;{% elif t.status == '阻塞' %}background:#f8d7da;{% else %}background:#fff;{% endif %}">
@@ -421,19 +437,19 @@ function toggleWbsLegend(){
                 <span class="prog-val" data-tid="{{ t.id }}" {% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}data-lock="1"{% endif %} style="font-size:12.5px;{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}color:#bbb;{% endif %}">{{ t.progress }}%</span>
                 {% else %}<span style="font-size:13.5px;">{{ t.progress }}%</span>{% endif %}
             </td>
-            <td style="padding:6px 3px;border:1px solid #d0d7e5;text-align:center;vertical-align:middle;">
+            <td class="wbs-td-ci">
                 {% set notes_count = (t.notes|from_json|length) if t.notes else 0 %}
                 {% if t.can_note %}
                 <button type="button" class="wbs-ico-btn{% if notes_count > 0 %} has{% endif %}{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %} muted{% endif %}"
                         onclick="{% if current_role in ('admin','platform_admin') or t.approval_status=='已通过' %}showNotes({{ t.id }}, this){% else %}alert('任务审批通过后才能登记进展');{% endif %}"
                         title="{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后才能登记进展{% else %}查看/登记进展{% endif %}（{{ notes_count }} 条）">
-                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3" y="2.4" width="10" height="11.2" rx="1.2" stroke="currentColor" stroke-width="1.3"/><path d="M5.4 5.6h5.2M5.4 8h5.2M5.4 10.4h3.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                    <svg class="wbs-ico" width="13" height="13" aria-hidden="true"><use href="#wbs-i-note"></use></svg>
                     <b>{{ notes_count }}</b>
                 </button>
                 {% else %}<span title="仅项目负责人、任务负责人或任务协作人可登记进展" style="font-size:12.5px;color:#8a97a8;">{{ notes_count }}</span>{% endif %}
             </td>
             {# v17.9.39.0：产出物不再在列内铺文件名，收成一个 📎n 图标；点开小弹窗看清单、下载、删除、继续上传 #}
-            <td style="padding:6px 3px;border:1px solid #d0d7e5;text-align:center;vertical-align:middle;">
+            <td class="wbs-td-ci">
                 {% set files = (t.attachment_path or '').split(';') if t.attachment_path else [] %}
                 {% set ns = namespace(items=[]) %}
                 {% for f in files if f %}
@@ -449,17 +465,17 @@ function toggleWbsLegend(){
                         data-candownload="{{ 1 if t.can_download else 0 }}"
                         onclick="openAttModal(this)"
                         title="{% if ns.items %}产出物 {{ ns.items|length }} 个：点开查看、下载、删除{% if t.can_attach %}，也可继续上传{% endif %}{% elif t.can_attach %}还没有产出物，点此上传{% else %}暂无产出物{% endif %}">
-                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M11.3 7.2 7.5 11a2.45 2.45 0 0 1-3.5-3.5l4.4-4.4a1.72 1.72 0 0 1 2.43 2.43L6.5 9.9a.85.85 0 0 1-1.2-1.2l3.6-3.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    <svg class="wbs-ico" width="13" height="13" aria-hidden="true"><use href="#wbs-i-att"></use></svg>
                     <b>{{ ns.items|length }}</b>
                 </button>
             </td>
-            <td style="padding:7px 6px;border:1px solid #d0d7e5;" title="{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后可编辑备注{% endif %}">
+            <td class="wbs-td" title="{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后可编辑备注{% endif %}">
                 {% if t.can_exec %}
                 <span class="cell" data-field="remark" data-tid="{{ t.id }}">{{ t.remark or '' }}</span>
                 {% else %}<span style="font-size:13px;color:#52637a;">{{ t.remark or '' }}</span>{% endif %}
             </td>
             {% if can_delete_tasks %}
-            <td style="padding:7px 4px;border:1px solid #d0d7e5;text-align:center;">
+            <td class="wbs-td-c">
                 <form method="post" action="{{ url_for('wbs.wbs_task_delete', tid=t.id) }}" style="display:inline;" onsubmit="return confirm('确认删除？')">
                     <button type="submit" style="background:none;border:none;color:#c0392b;cursor:pointer;font-size:13px;">删</button>
                 </form>
@@ -514,9 +530,9 @@ function toggleWbsLegend(){
             <tbody id="wbsLogBody">
             {% for r in project_logs %}
                 <tr>
-                    <td style="padding:9px 6px;border-bottom:1px solid #f1f5f9;color:#64748b;white-space:nowrap;vertical-align:top;">{{ r.created_at or '—' }}</td>
-                    <td style="padding:9px 6px;border-bottom:1px solid #f1f5f9;color:#334155;vertical-align:top;">{{ r.operator_name or r.operator or '—' }}</td>
-                    <td style="padding:9px 6px;border-bottom:1px solid #f1f5f9;color:#334155;vertical-align:top;white-space:nowrap;">{{ r.action or '—' }}</td>
+                    <td style="padding:9px 6px;border-bottom:1px solid #f1f5f9;color:#64748b;white-space:nowrap;vertical-align:middle;">{{ r.created_at or '—' }}</td>
+                    <td style="padding:9px 6px;border-bottom:1px solid #f1f5f9;color:#334155;vertical-align:middle;">{{ r.operator_name or r.operator or '—' }}</td>
+                    <td style="padding:9px 6px;border-bottom:1px solid #f1f5f9;color:#334155;vertical-align:middle;white-space:nowrap;">{{ r.action or '—' }}</td>
                     <td style="padding:9px 6px;border-bottom:1px solid #f1f5f9;color:#334155;line-height:1.55;word-break:break-word;">
                         {{ r.detail or '' }}
                         {% if r.task_id %}
@@ -1907,12 +1923,12 @@ function bumpNoteBadge() {
 <script>
 // v17.9.39.0：表格显示档位。默认「自适应」= 按容器宽度等比分配列宽，永远不出横向滚动；
 // 100%/125%/150%/200% 仍是原尺寸档，窗口不够时允许横向滚动（给需要放大的场景）。
-var WBS_COLW = [82, 184, 184, 86, 100, 146, 84, 102, 60, 70, 90, 44];
+var WBS_COLW = [82, 176, 168, 78, 92, 78, 78, 130, 84, 96, 58, 66, 84, 44];
 /* v17.9.39.1：每列的可用下限。等比压缩到 38px 时状态下拉会被截成“进行i”、操作列竖排，
    所以窄屏改为“压到各列下限为止，仍不够就允许横向滚动”，不把内容挤坏。 */
-var WBS_COLMIN = [56, 118, 140, 66, 80, 88, 76, 58, 42, 42, 52, 42];
+var WBS_COLMIN = [54, 120, 140, 62, 58, 72, 72, 96, 74, 92, 42, 50, 52, 40];
 // 富余宽度优先给这三列（阶段/任务、工作内容、交付物标准），其余列保持基准宽
-var WBS_FLEX = {1: 0.16, 2: 0.52, 5: 0.32};
+var WBS_FLEX = {1: 0.34, 2: 0.40, 7: 0.26};
 var wbsZoomMode = 'fit';
 
 function wbsApplyZoom(mode) {
@@ -1947,7 +1963,7 @@ function wbsApplyZoom(mode) {
             if (sum > avail) {
                 // 有列仍高于下限：按“先长文本列、后其他列”的顺序把超出的像素退回去，尽量正好铺满
                 var deficit = sum - avail;
-                [2, 1, 5, 0, 3, 4, 6, 7, 8, 9, 10, 11].forEach(function (i) {
+                [2, 1, 7, 0, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13].forEach(function (i) {
                     if (deficit <= 0 || i >= w.length) return;
                     var slack = w[i] - (WBS_COLMIN[i] != null ? WBS_COLMIN[i] : 38);
                     if (slack > 0) { var cut = Math.min(slack, deficit); w[i] -= cut; deficit -= cut; }
@@ -1974,9 +1990,11 @@ function wbsApplyZoom(mode) {
     tbl.style.tableLayout = 'fixed';
     if (wrap) wrap.style.overflowX = (tableW > avail + 1) ? 'auto' : 'hidden';
     // 进度条按「进度」列实际宽减掉百分比文本后自适应（最小 40px，避免拖不动）
-    var rangeW = Math.max(36, w[7] - 54);
+    var rangeW = Math.max(36, w[9] - 54);
     tbl.querySelectorAll('.prog-range').forEach(function (r) { r.style.width = rangeW + 'px'; });
     tbl.querySelectorAll('.prog-auto .track').forEach(function (t) { t.style.width = rangeW + 'px'; });
+    // v17.9.50.0：窄屏（进度列 < 80px）时滑块会把百分比挤掉，只留数字；宽屏仍是滑块+数字。
+    tbl.classList.toggle('prog-compact', w[9] < 80);
 
     var zsel = document.getElementById('wbsZoomSel');
     if (zsel) zsel.value = String(mode);

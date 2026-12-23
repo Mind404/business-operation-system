@@ -16,7 +16,9 @@ ul, ol { list-style: none; }
 
 /* ===== 侧边栏 ===== */
 .sidebar {
-    width: 240px;
+    /* v17.9.50.0：240→196。用户反馈左侧导航占得太宽；196px 仍能一行放下最长插件名
+       （「WBS计划管理」「共享信息列表」「数据开放接口」都在 160px 内），名字不再换行。 */
+    width: 196px;
     background: linear-gradient(180deg, #1e3a8a 0%, #1e40af 100%);
     color: #fff;
     display: flex;
@@ -73,8 +75,11 @@ ul, ol { list-style: none; }
 .nav-item {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 10px 20px;
+    gap: 8px;
+    padding: 10px 14px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-size: 13.5px;
     color: rgba(255,255,255,0.8);
     transition: all 0.2s;
@@ -94,6 +99,12 @@ ul, ol { list-style: none; }
     font-weight: 600;
 }
 .nav-icon { font-size: 16px; }
+
+/* v17.9.50.0：全站列表单元格内容上下居中（横向仍是左对齐）。
+   原来很多表 td 写着 vertical-align:top，一行里出现两行小字时内容贴在顶部，
+   看上去像没对齐；统一成 middle，长文本列也居中，视觉基线一致。 */
+table tbody td,
+table thead th { vertical-align: middle; }
 
 /* ===== 模块内子页切换 Tab（v8.7.0 归口收敛） ===== */
 .module-tabs {
@@ -163,7 +174,7 @@ ul, ol { list-style: none; }
 /* ===== 主内容区 ===== */
 .main-content {
     flex: 1;
-    margin-left: 240px;
+    margin-left: 196px;
     display: flex;
     flex-direction: column;
     min-height: 100vh;

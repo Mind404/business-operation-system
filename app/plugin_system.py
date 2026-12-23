@@ -268,9 +268,31 @@ def _shared_plugin_conn(key, conn):
         return conn
 
 
+def _cached_plugin_conn(key):
+    """命中请求级连接缓存就直接返回，不再新建连接。
+
+    v17.9.50.0：_shared_plugin_conn 只在「新建完连接之后」才查缓存，
+    于是循环里调 1050 次 get_plugin_db() 就真开了 1050 条连接再逐条丢掉
+    （部门测试任务详情页实测开库 1074 次、2.3s）。这里提前查缓存。
+    """
+    try:
+        from flask import g, has_app_context
+        if not has_app_context():
+            return None
+        cache = getattr(g, '_plugin_conn_cache', None)
+        if cache and key in cache:
+            return cache[key]
+    except Exception:
+        pass
+    return None
+
+
 def get_plugin_db(plugin_id):
     """当前请求的数据库连接：上传插件的请求自动路由到其独立库，其余走主库"""
     pdb = _plugin_db_path(plugin_id)
+    _hit = _cached_plugin_conn(plugin_id or ('main' if pdb is None else pdb))
+    if _hit is not None:
+        return _hit
     if pdb is None:
         try:
             db_path = current_app.config['DATABASE']
