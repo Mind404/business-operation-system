@@ -63,14 +63,48 @@ CLOSE_SOURCE_VERSION = 'version_plan_drop'
 CLOSE_SOURCE_MANUAL = 'manual_close'
 CLOSE_SOURCE_LOOP = 'loop_confirm'
 CLOSE_SOURCE_RELEASE_AUTO = 'release_auto'
-CLOSE_SOURCES = [CLOSE_SOURCE_REVIEW, CLOSE_SOURCE_VERSION, CLOSE_SOURCE_MANUAL, CLOSE_SOURCE_RELEASE_AUTO]
+# v17.9.46.0：计划外需求——不排版本，直接进 WBS 交付，干完回需求工单结项。
+CLOSE_SOURCE_WBS = 'wbs_done'
+CLOSE_SOURCES = [CLOSE_SOURCE_REVIEW, CLOSE_SOURCE_VERSION, CLOSE_SOURCE_MANUAL,
+                 CLOSE_SOURCE_WBS, CLOSE_SOURCE_RELEASE_AUTO, CLOSE_SOURCE_LOOP]
 CLOSE_SOURCE_LABELS = {
     CLOSE_SOURCE_REVIEW: '需求评审不做',
     CLOSE_SOURCE_VERSION: '版本规划不做',
     CLOSE_SOURCE_MANUAL: '人工关闭',
+    CLOSE_SOURCE_WBS: '纳入WBS完成·未进版本',
     CLOSE_SOURCE_LOOP: '需求闭环确认',
     CLOSE_SOURCE_RELEASE_AUTO: '版本发布自动关闭',
 }
+
+# 关闭类型只有两种，避免“关了但不知道为什么关”：做到的结项、不做的取消。
+CLOSE_TYPE_DONE = 'done'
+CLOSE_TYPE_CANCEL = 'cancel'
+CLOSE_TYPE_LABELS = {CLOSE_TYPE_DONE: '完成结项', CLOSE_TYPE_CANCEL: '取消结项'}
+# 结项类型由关闭来源推导，老数据没有 close_type 也能正确归档。
+CLOSE_TYPE_BY_SOURCE = {
+    CLOSE_SOURCE_WBS: CLOSE_TYPE_DONE,
+    CLOSE_SOURCE_RELEASE_AUTO: CLOSE_TYPE_DONE,
+    CLOSE_SOURCE_LOOP: CLOSE_TYPE_DONE,
+    CLOSE_SOURCE_MANUAL: CLOSE_TYPE_CANCEL,
+    CLOSE_SOURCE_REVIEW: CLOSE_TYPE_CANCEL,
+    CLOSE_SOURCE_VERSION: CLOSE_TYPE_CANCEL,
+}
+
+
+def close_type_of(order):
+    """取结项类型：优先用库里显式写的 close_type，缺省按关闭来源推导。"""
+    raw = ''
+    try:
+        raw = (order['close_type'] or '').strip()
+    except Exception:
+        raw = ''
+    if raw in CLOSE_TYPE_LABELS:
+        return raw
+    try:
+        src = (order['close_source'] or '').strip()
+    except Exception:
+        src = ''
+    return CLOSE_TYPE_BY_SOURCE.get(src, '')
 
 # ---------------------------------------------------------------- 列表页阶段导航
 # 需求工单主页面只暴露 5 个阶段，避免把内部状态铺成按钮墙。
@@ -116,8 +150,8 @@ STAGE_GROUPS = [
 STAGE_CLOSED = {
     'key': 'closed', 'no': '—', 'name': '已关闭', 'short': '最终归档',
     'statuses': [STATUS_CLOSED],
-    'desc': '评审不做、版本不做、人工关闭，或版本发布后需求提出人确认关闭；关闭来源和依据在工单里留痕。',
-    'next': '查看关闭来源 / 验收记录 · 必要时恢复',
+    'desc': '两种结项：做到的（纳入 WBS 完成 / 版本发布自动关闭）和取消的（评审不做、版本不做、人工取消）；依据在工单里留痕。',
+    'next': '查看结项依据与履历 · 取消的由管理员恢复',
 }
 
 STAGE_BY_STATUS = {}
@@ -135,6 +169,7 @@ WORKFLOW_VIEWS = [
     {'key': 'scheme', 'label': '待制定方案', 'hint': '评审已通过，等待方案负责人写方案与验收标准'},
     {'key': 'test_design', 'label': '待测试方案', 'hint': '方案已锁定，等待测试方案确认人编写并锁定测试用例'},
     {'key': 'version', 'label': '待排版本', 'hint': '方案已锁定，等待版本规划纳入版本'},
+    {'key': 'wbs_done', 'label': '待结项', 'hint': '未排版本但 WBS 已全部完成，等需求负责人结项'},
     {'key': 'developing', 'label': '正在开发', 'hint': '已进入交付，WBS 还有未完成任务'},
     {'key': 'testing', 'label': '正在测试', 'hint': '已转测或在部门测试执行中'},
     {'key': 'confirm', 'label': '待闭环', 'hint': '测试完成，等待需求提出人/确认人闭环'},
@@ -280,8 +315,12 @@ def plan_bucket_info(order, plan_record=None, version_status='', missing=None):
 
     # 评审驳回、人工关闭、闭环关闭等：不属于「不做」，也不进入规划 5 桶。
     if status == STATUS_CLOSED:
+        ctype = close_type_of(order)
+        if ctype == CLOSE_TYPE_DONE:
+            return {'bucket': '', 'reason': 'WBS 完成·未进版本', 'history': True,
+                    'excluded': True, 'status': status, 'close_type': ctype}
         return {'bucket': '', 'reason': '不纳入规划', 'history': True,
-                'excluded': True, 'status': status}
+                'excluded': True, 'status': status, 'close_type': ctype}
 
     # 已写入版本号：已排期；版本已发布/归档的降级为灰色历史。
     # 已发布但没有版本号属于历史脏数据，仍放在“已排期·版本异常”，避免历史需求消失。

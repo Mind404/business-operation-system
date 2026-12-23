@@ -42,7 +42,7 @@
       <div style="font-size:12.5px;color:#52637a;margin-bottom:8px">{{ back_breadcrumb }} / {{ row['no'] or '未编号' }}</div>
       <h1>{{ row['title'] }}</h1>
       <p><span class="do-no">{{ row['no'] or '未编号（评审通过后生成）' }}</span>
-        <span class="do-pill s-{{ row['status'] }}" style="margin-left:8px">{{ STATUS_LABELS.get(row['status'], row['status']) }}</span>
+        <span class="do-pill s-{{ row['status'] }}" style="margin-left:8px">{{ status_label_cn }}</span>
         {% if plan_meta %}<span class="do-pill" style="margin-left:6px" title="规划归属由需求状态、版本和资料完整度自动计算">规划：{{ plan_meta.plan_bucket }}{% if plan_meta.plan_reason %} · {{ plan_meta.plan_reason }}{% endif %}</span>{% endif %}
         {% if row['version_no'] %}<span class="do-pill" style="margin-left:6px">{{ row['version_product'] or '' }} · {{ row['version_no'] }}</span>{% endif %}
       </p>
@@ -66,6 +66,14 @@
       {% if row['status'] != STATUS_CLOSED and row['version_no'] %}
       <span class="do-pill" style="background:#eef4ff;color:#1d4ed8;border-color:#c7d9ff">已纳入版本</span>
       {% endif %}
+      {% if can_close %}
+      <button type="button" class="do-btn ghost" onclick="return dcOpen()" title="做到的结项 / 不做的取消，依据会写进需求履历">关闭需求</button>
+      {% endif %}
+      {% if can_reopen %}
+      <form method="post" action="{{ url_for('demand_order.reopen', order_id=row['id']) }}" onsubmit="return confirm('确认恢复这条需求？\n\n恢复后回到结项前的状态，可以继续排版本或继续在 WBS 干活；本次恢复会写入履历。')" style="display:inline">
+        <button class="do-btn" type="submit" title="仅管理员可恢复已结项的需求">恢复需求</button>
+      </form>
+      {% endif %}
       <a class="do-btn" href="{{ url_for('file_center.trace_demand', no=row['no']) }}" target="_blank" rel="noopener">查看需求履历 →</a>
       {% if is_platform_admin %}
       <form method="post" action="{{ url_for('demand_order.admin_delete', order_id=row['id']) }}" onsubmit="return confirm('确认删除这条需求工单？\n\n仅用于删除错误登记的需求。若已进入版本、WBS 或测试任务，系统会拒绝；请先撤销下游关联。删除后本工单的方案、时间线、附件和测试方案用例都会一并清除，不可恢复。')" style="display:inline">
@@ -74,6 +82,28 @@
       {% endif %}
     </div>
   </div>
+
+  {% if row['status'] == STATUS_CLOSED %}
+  <div class="do-card" id="dcCard" style="border-color:{{ '#f0c9cf' if close_type_value == 'cancel' else '#c7e3d0' }};background:{{ '#fffafb' if close_type_value == 'cancel' else '#f8fdfa' }}">
+    <h2 style="margin-bottom:6px">
+      结项：{{ close_type_label or '已关闭' }}
+      {% if close_forced %}<span class="do-tag no" title="WBS 还有未完成任务，由管理员强制结项">管理员强制</span>{% endif %}
+      <span class="do-muted" style="font-weight:400">{{ close_source_labels.get(row['close_source'], row['close_source']) }}{% if row['accept_by'] %} · 验收 {{ row['accept_by'] }} {{ row['accept_at'] }}{% endif %}</span>
+    </h2>
+    <div style="font-size:14px;line-height:1.7;color:#213047;white-space:pre-wrap">{{ row['close_reason']|paste_render(paste_tokens('demand', row['id'], 'close_reason')) }}</div>
+    {% if close_log and close_log['detail'] %}
+    <div class="loop-callout" style="margin-top:10px;background:#fff"><b>结项依据</b><span style="white-space:pre-wrap">{{ close_log['detail'] }}</span></div>
+    {% endif %}
+    {% if wbs_evidence and wbs_evidence.total %}
+    <div class="do-muted" style="margin-top:8px">关联 WBS：{{ wbs_evidence.project_name or '未命名项目' }} · 任务 {{ wbs_evidence.done }}/{{ wbs_evidence.total }} 完成
+      {% if wbs_evidence.done_rows %}· 交付物 {{ wbs_evidence.deliverables|length }} 项{% endif %}</div>
+    {% endif %}
+    <div class="do-actions" style="margin-top:10px">
+      <a class="do-btn" href="{{ url_for('file_center.trace_demand', no=row['no']) }}" target="_blank" rel="noopener">看完整需求履历</a>
+      {% if can_reopen %}<span class="do-muted">关错了可以点右上「恢复需求」，管理员操作，会留痕。</span>{% endif %}
+    </div>
+  </div>
+  {% endif %}
 
   {% if row['status'] == '待验收确认' %}
   <div class="do-attention" style="border-color:#f5c76b;background:#fff9ec">
@@ -512,7 +542,7 @@
     {% if not scheme_locked %}
     <div class="do-card" style="border-color:#e2e8f0;background:#fcfdff">
       <h2>测试方案尚未开始</h2>
-      <p class="do-muted" style="margin:0 0 8px">当前工单状态「{{ STATUS_LABELS.get(row['status'], row['status']) }}」。方案评审通过并锁定后，系统才会把测试方案交给确认人编写；此时不展示历史用例、锁定状态或缺口，避免把后续阶段的数据误读成当前卡点。</p>
+      <p class="do-muted" style="margin:0 0 8px">当前工单状态「{{ status_label_cn }}」。方案评审通过并锁定后，系统才会把测试方案交给确认人编写；此时不展示历史用例、锁定状态或缺口，避免把后续阶段的数据误读成当前卡点。</p>
       <p class="do-muted" style="margin:0">下一步：{% if row['status'] == '待评审' %}需求确认人完成评审并指定方案负责人{% elif row['status'] == '待方案' %}方案负责人完成方案并锁定{% else %}按当前工单状态推进{% endif %}。</p>
     </div>
     {% else %}
@@ -522,7 +552,7 @@
         <div class="do-field"><label class="do-label">测试方案确认人</label><div class="do-readonly">{{ row['test_plan_owner']|disp or '未指定' }}</div></div>
         <div class="do-field"><label class="do-label">参与人</label><div class="do-readonly">{{ row['test_plan_participants'] or '—' }}</div></div>
         <div class="do-field"><label class="do-label">测试方案输出时间</label><div class="do-readonly">{{ row['test_plan_output_date'] or row['scheme_output_date'] or '—' }}</div></div>
-        <div class="do-field"><label class="do-label">当前状态</label><div class="do-readonly">{% if row['test_plan_locked_at'] %}已锁定 · {{ row['test_plan_locked_by']|disp }} · {{ row['test_plan_locked_at'] }}{% elif row['status'] == '待测试方案' %}待编写/锁定{% else %}{{ STATUS_LABELS.get(row['status'], row['status']) }}{% endif %}</div></div>
+        <div class="do-field"><label class="do-label">当前状态</label><div class="do-readonly">{% if row['test_plan_locked_at'] %}已锁定 · {{ row['test_plan_locked_by']|disp }} · {{ row['test_plan_locked_at'] }}{% elif row['status'] == '待测试方案' %}待编写/锁定{% else %}{{ status_label_cn }}{% endif %}</div></div>
       </div>
       {% if test_unlock.grant %}
       <div class="do-flow-note" style="border-color:#f59e0b;background:#fffbeb">
@@ -841,7 +871,7 @@
     {% if not scheme_locked and row['status'] in ('待评审', '待方案') %}
     <div class="do-card" style="border-color:#e2e8f0;background:#fcfdff">
       <h2>需求闭环确认尚未开始</h2>
-      <p class="do-muted" style="margin:0 0 8px">当前工单还在「{{ STATUS_LABELS.get(row['status'], row['status']) }}」阶段，尚未进入版本规划、WBS 和部门测试。这里不展示后续阶段的缺口红卡，避免把“还没开始”误读成“流程已出问题”。</p>
+      <p class="do-muted" style="margin:0 0 8px">当前工单还在「{{ status_label_cn }}」阶段，尚未进入版本规划、WBS 和部门测试。这里不展示后续阶段的缺口红卡，避免把“还没开始”误读成“流程已出问题”。</p>
       <p class="do-muted" style="margin:0">评审通过、方案锁定并进入交付后，这里会自动汇总版本、WBS 和测试结论。</p>
     </div>
     {% else %}
@@ -1012,7 +1042,7 @@
         <span class="loop-badge {{ loop['tone'] }}">{{ loop['badge'] }}</span>
       </div>
       {% if row['status'] in ['已关闭', '已发布'] %}
-      <div class="loop-callout ok" style="margin-top:12px"><b>已闭环</b><span>{{ STATUS_LABELS.get(row['status'], row['status']) }}{% if row['accept_by'] %} · 验收 {{ row['accept_by'] }} {{ row['accept_at'] }}{% endif %}{% if row['close_reason'] %} · 关闭依据：{{ row['close_reason'] }}{% endif %}</span></div>
+      <div class="loop-callout ok" style="margin-top:12px"><b>已闭环</b><span>{{ status_label_cn }}{% if row['accept_by'] %} · 验收 {{ row['accept_by'] }} {{ row['accept_at'] }}{% endif %}{% if row['close_reason'] %} · 关闭依据：{{ row['close_reason']|paste_render(paste_tokens('demand', row['id'], 'close_reason')) }}{% endif %}</span></div>
       {% elif row['status'] == '待验收确认' %}
         {% if not can_accept %}
         <div class="loop-callout"><b>等待产品负责人验收</b><span>测试结论为「{{ lq['conclusion'] or lq['result'] or '待定' }}」。只有产品负责人、需求确认人或管理员可以决定是否接受风险；关单由版本发布自动完成。</span></div>
@@ -1039,7 +1069,13 @@
         <div class="do-actions"><a class="do-btn" href="{{ url_for('version_plan.version_detail', no=lv['version_no'], product=lv['product_code']) }}">去版本详情查看发布评审</a></div>
         {% endif %}
       {% else %}
-      <div class="loop-callout" style="margin-top:12px"><b>未到验收阶段</b><span>当前状态「{{ STATUS_LABELS.get(row['status'], row['status']) }}」。先在 WBS 推进交付，部门测试完成并回填本需求结论后，才会进入「待验收确认」。</span></div>
+      <div class="loop-callout" style="margin-top:12px"><b>未到验收阶段</b><span>当前状态「{{ status_label_cn }}」。先在 WBS 推进交付，部门测试完成并回填本需求结论后，才会进入「待验收确认」。</span></div>
+      {% endif %}
+      {% if can_close and row['status'] in ('方案已定', '交付中', '待验收确认') %}
+      <div class="do-actions" style="margin-top:12px;border-top:1px dashed #e2e8f2;padding-top:12px">
+        <button type="button" class="do-btn primary" onclick="return dcOpen()">关闭需求（结项）</button>
+        <span class="do-muted">不排版本、直接在 WBS 干完的，在这里收尾；WBS 完成情况会自动带进依据，不用手填。</span>
+      </div>
       {% endif %}
       {% if urge_logs %}
       <div class="loop-urge-log">
@@ -1115,16 +1151,116 @@
     </div>
   {% endif %}
 </div>
+
+{% if can_close %}
+<div class="dc-mask" id="dcMask" aria-hidden="true">
+  <div class="dc-box" role="dialog" aria-modal="true" aria-labelledby="dcTitle">
+    <div class="dc-head">
+      <b id="dcTitle">关闭需求（结项）</b>
+      <button type="button" class="dc-x" onclick="return dcClose()" aria-label="关闭">×</button>
+    </div>
+    <form method="post" action="{{ url_for('demand_order.close', order_id=row['id']) }}" id="dcForm">
+      <div class="dc-body">
+        <div class="dc-ev">
+          <div class="dc-ev-t">结项依据（系统已核对，只读）</div>
+          {% if row['version_no'] %}
+          <div class="dc-warn">这条需求已排入版本「{{ row['version_product'] or '未记录产品' }} / {{ row['version_no'] }}」，不能在这里结项。已进版本的需求由版本发布评审自动关闭；如果确实不做，请到版本规划标记不做。</div>
+          {% elif wbs_evidence and wbs_evidence.total %}
+          <div class="dc-ev-row"><span>WBS 项目</span><b>{{ wbs_evidence.project_name or '未命名项目' }}</b></div>
+          <div class="dc-ev-row"><span>任务完成</span><b>{{ wbs_evidence.done }} / {{ wbs_evidence.total }}{% if wbs_evidence.pending %} · 未完成 {{ wbs_evidence.pending }} 个{% endif %}</b></div>
+          {% if wbs_evidence.done_rows %}
+          <div class="dc-ev-row"><span>已完成</span><b>{% for x in wbs_evidence.done_rows[:5] %}{{ x.label }}（{{ x.owner or '未指派' }}）{% if not loop.last %}、{% endif %}{% endfor %}</b></div>
+          {% endif %}
+          {% if wbs_evidence.deliverables %}
+          <div class="dc-ev-row"><span>交付物</span><b>{% for d in wbs_evidence.deliverables[:3] %}{{ d }}{% if not loop.last %}；{% endif %}{% endfor %}</b></div>
+          {% endif %}
+          {% if wbs_evidence.pending_rows %}
+          <div class="dc-warn" style="margin-top:6px">
+            还有 {{ wbs_evidence.pending }} 个任务没完成：{% for x in wbs_evidence.pending_rows[:5] %}{{ x.label }}（{{ x.owner or '未指派' }}）{% if not loop.last %}、{% endif %}{% endfor %}
+            {% if not is_admin %}。请先在 WBS 做到已完成再来结项；确实要强行结项请联系管理员。{% else %}。你是管理员，可以强制结项，但说明必须写清为什么。{% endif %}
+          </div>
+          {% endif %}
+          {% else %}
+          <div class="dc-warn">这条需求还没有关联 WBS 任务，只能选「取消」。如果本来要做，请先到 WBS 导入这条需求并派任务。</div>
+          {% endif %}
+        </div>
+
+        <div class="dc-sec">
+          <div class="dc-lbl">结项类型 <em>*</em></div>
+          <label class="dc-opt"><input type="radio" name="close_type" value="done" {{ 'checked' if (wbs_evidence and wbs_evidence.total and not wbs_evidence.pending) and not row['version_no'] }} {{ 'disabled' if (not wbs_evidence or not wbs_evidence.total or wbs_evidence.pending) or row['version_no'] }}>
+            <span><b>完成</b><i>纳入 WBS 并做完，不排版本</i></span></label>
+          <label class="dc-opt"><input type="radio" name="close_type" value="cancel" {{ 'checked' if (not wbs_evidence or not wbs_evidence.total or wbs_evidence.pending) or row['version_no'] }}>
+            <span><b>取消</b><i>不做了 / 转别的需求 / 需求本身作废</i></span></label>
+        </div>
+
+        <div class="dc-sec">
+          <div class="dc-lbl">结项说明 <em>*</em><span class="dc-hint">至少 4 个字；做完的写交付了什么，取消的写为什么不做</span></div>
+          <textarea class="do-textarea" name="close_reason" id="dcReason" data-paste-img="1" required minlength="4" rows="4"
+                    placeholder="{{ '例：WBS 任务全部完成，交付物已归档，现场已按新方案验收。' if (wbs_evidence and wbs_evidence.total and not wbs_evidence.pending) else '例：需求方确认本期不做，转由下一年度版本统一考虑。' }}"></textarea>
+          <input type="hidden" name="close_reason__paste" value="">
+          <div class="dc-hint" style="margin-top:6px">可以在文本框里直接 Ctrl+V 贴截图（现场照片、验证结果、会议结论都行）。</div>
+        </div>
+      </div>
+      <div class="dc-foot">
+        <button type="button" class="do-btn ghost" onclick="return dcClose()">取消</button>
+        <button type="submit" class="do-btn primary" onclick="return dcSubmit(this)">确认结项</button>
+      </div>
+    </form>
+  </div>
+</div>
+<style>
+.dc-mask{position:fixed;inset:0;background:rgba(15,23,42,.38);z-index:120;display:none;align-items:center;justify-content:center;padding:24px;}
+.dc-mask.on{display:flex;}
+.dc-box{width:100%;max-width:620px;max-height:88vh;overflow:auto;background:#fff;border-radius:14px;box-shadow:0 24px 60px rgba(15,23,42,.28);}
+.dc-head{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid #eef2f8;font-size:15px;color:#0f172a;}
+.dc-x{border:0;background:transparent;font-size:20px;line-height:1;color:#7b8aa0;cursor:pointer;padding:0 4px;}
+.dc-body{padding:14px 18px 4px;}
+.dc-ev{background:#f7f9fd;border:1px solid #e6edf8;border-radius:10px;padding:10px 12px;margin-bottom:12px;}
+.dc-ev-t{font-size:12.5px;color:#52637a;font-weight:700;margin-bottom:6px;}
+.dc-ev-row{display:flex;gap:10px;font-size:13px;line-height:1.7;color:#213047;}
+.dc-ev-row span{flex:0 0 62px;color:#52637a;}
+.dc-warn{margin-top:6px;background:#fff8ec;border:1px solid #f5dfb8;border-radius:8px;padding:8px 10px;font-size:12.5px;color:#8a5a12;line-height:1.6;}
+.dc-sec{margin-bottom:14px;}
+.dc-lbl{font-size:13px;font-weight:700;color:#213047;margin-bottom:6px;}
+.dc-lbl em{color:#c0392b;font-style:normal;}
+.dc-hint{font-weight:400;color:#667085;font-size:12.5px;margin-left:6px;}
+.dc-opt{display:flex;gap:8px;align-items:flex-start;border:1px solid #e3eaf5;border-radius:10px;padding:9px 11px;margin-bottom:8px;cursor:pointer;font-size:13.5px;}
+.dc-opt:hover{border-color:#c7d9ff;background:#f8fbff;}
+.dc-opt input{margin-top:3px;}
+.dc-opt b{font-weight:700;color:#0f172a;}
+.dc-opt i{display:block;font-style:normal;color:#667085;font-size:12.5px;margin-top:2px;}
+.dc-foot{display:flex;gap:8px;justify-content:flex-end;padding:12px 18px 16px;border-top:1px solid #eef2f8;}
+</style>
 <script>
-function openCloseBox() {
-  var box = document.getElementById('closeBox');
-  if (!box) return;
-  box.style.display = 'block';
-  var input = box.querySelector('input[name="close_reason"]');
-  if (input) {
-    if (window.uiReveal) uiReveal(box, 90); else if (box.scrollIntoView) box.scrollIntoView({behavior:'smooth', block:'center'});
-    setTimeout(function(){ input.focus(); }, 50);
-  }
+function dcOpen(){
+  var m=document.getElementById('dcMask'); if(!m) return false;
+  m.classList.add('on'); m.setAttribute('aria-hidden','false');
+  var t=document.getElementById('dcReason');
+  if(t){ setTimeout(function(){ try{t.focus();}catch(e){} },60); }
+  return false;
 }
+function dcClose(){
+  var m=document.getElementById('dcMask'); if(!m) return false;
+  m.classList.remove('on'); m.setAttribute('aria-hidden','true');
+  return false;
+}
+function dcSubmit(btn){
+  var f=document.getElementById('dcForm');
+  if(!f) return true;
+  var type=(f.querySelector('input[name=close_type]:checked')||{}).value;
+  if(!type){ alert('请先选结项类型：完成 或 取消'); return false; }
+  var r=document.getElementById('dcReason');
+  if(!r || (r.value||'').trim().length<4){ alert('请写清结项说明（至少 4 个字）'); if(r) r.focus(); return false; }
+  // 禁用提交按钮会让浏览器取消这次提交（Chrome 上表现为点了没反应），所以手动提交。
+  btn.disabled=true; btn.textContent='提交中…';
+  setTimeout(function(){ try{f.submit();}catch(e){ btn.disabled=false; btn.textContent='确认结项'; } }, 0);
+  return false;
+}
+document.addEventListener('keydown', function(e){ if(e.key==='Escape'){ dcClose(); } });
+(function(){
+  var m=document.getElementById('dcMask');
+  if(m){ m.addEventListener('click', function(e){ if(e.target===m){ dcClose(); } }); }
+})();
 </script>
+{% endif %}
 {% endblock %}

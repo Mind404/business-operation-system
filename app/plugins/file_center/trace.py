@@ -798,14 +798,58 @@ def build_demand(no, admin=False):
                  (_chip('评审已驳回', 'red') if review_status == '驳回' else _chip('尚未发布', 'amber')))],
                missing_note='需求已关闭，但找不到发布评审或关闭来源' if is_closed and not review_status else ''),
     ]
+    # 计划外需求：不排版本、直接进 WBS 交付，做完回需求工单结项。
+    # 这条线上不该出现“未纳入版本”“等发布评审”的缺口提示，否则履历看着像没走完。
+    close_source = (order.get('close_source') or '').strip()
+    close_type = (order.get('close_type') or '').strip()
+    wbs_all_done = bool(wbs) and all((w.get('status') or '').strip() in ('已完成', '已取消') for w in wbs)
+    wbs_close = bool(wbs) and not version and (
+        close_source == 'wbs_done' or (close_type == 'done' and is_closed) or wbs_all_done)
+    close_tl = next((x for x in reversed(timeline) if '结项' in (x.get('action') or '')), {})
+    if wbs_close:
+        stages[4] = _stage(
+            5, '是否纳入版本规划', '确认不进版本，改为计划外直接交付', '不纳入版本',
+            '', order.get('reviewed_by') or order.get('confirmer') or '',
+            '评审结论为要做，但经确认不排版本；转由 WBS 直接交付，做完在需求工单结项。',
+            [('版本', '未纳入（计划外）'), ('WBS 任务', '%d 个' % len(wbs)),
+             ('关闭来源', '纳入WBS完成·未进版本' if is_closed else '待结项'),
+             ('工单', order.get('no'))],
+            [_chip('计划外·不进版本', 'blue'), _chip('WBS 直接交付', 'green'),
+             _chip('不需要版本发布评审', 'muted')])
+        if not batch:
+            stages[6] = _stage(
+                7, '按需求用例验收', '未进版本，没有版本测试批次可跑', '不适用（计划外）',
+                wbs_end, '、'.join(sorted({w.get('owner') or '' for w in wbs if w.get('owner')})) or '',
+                '这条需求没进版本，因此没有部门测试批次；验收依据为 WBS 交付物与需求用例（%d 条）。' % len(cases),
+                [('需求用例', '%d 条' % len(cases)), ('测试批次', '无（计划外需求）'),
+                 ('WBS 实际完成', wbs_end)],
+                [_chip('无版本批次属正常', 'muted'), _chip('以交付物和用例为准', 'blue')],
+                missing_note='' if wbs_end != '缺失' else 'WBS 实际完成时间缺失，未补造')
+        if is_closed:
+            stages[7] = _stage(
+                8, '需求结项', '交付完成后由需求负责人在需求工单结项', '已关闭',
+                _time(close_tl.get('created_at')) or _time(order.get('updated_at')), close_tl.get('operator') or '',
+                '结项方式：完成（纳入 WBS，未进版本）。' + (('说明：' + (order.get('close_reason') or '')) if order.get('close_reason') else ''),
+                [('结项类型', '完成结项'), ('关闭来源', '纳入WBS完成·未进版本'),
+                 ('结项人', close_tl.get('operator')), ('结项时间', _time(close_tl.get('created_at'))),
+                 ('版本', '未纳入')],
+                [_chip('已完成并结项', 'green')],
+                missing_note='需求已结项，但没有找到结项记录' if not close_tl else '')
+        else:
+            stages[7] = _stage(
+                8, '需求结项', 'WBS 已交付，等需求负责人结项', '待结项',
+                wbs_end, '', 'WBS 任务已全部完成，还差一步：回到需求工单点「关闭需求」做结项，履历才闭环。',
+                [('结项类型', '待选择'), ('关闭来源', '—'), ('版本', '未纳入')],
+                [_chip('待需求负责人结项', 'amber')])
+
     happened = [
         bool(_time(order.get('created_at') or order.get('raised_at'))),
         bool(review_at and order.get('review_result')),
         bool(scheme_lock),
         bool(plan_lock),
-        bool(version),
+        bool(version) or (wbs_close and bool(wbs)),
         bool(wbs),
-        bool(batch),
+        bool(batch) or wbs_close,
         bool(is_closed or review_status in ('已通过', '驳回')),
     ]
     for stage, ok in zip(stages, happened):

@@ -2239,6 +2239,23 @@ def wbs_task_delete(tid):
             return ids
 
         ids = collect(tid, (t['wbs_code'] or '').strip())
+        # 需求已经在需求工单结项（含 WBS 完成结项）时，任务就是结项依据的一部分，不允许删。
+        _dnos = {(r['demand_no'] or '').strip() for r in db.execute(
+            'SELECT demand_no FROM wbs_tasks WHERE id IN (%s)' % ','.join('?' * len(ids)), tuple(ids)).fetchall()}
+        _dnos.discard('')
+        if _dnos:
+            try:
+                _dcon = get_plugin_db('demand_order')
+                _hit = _dcon.execute(
+                    "SELECT no FROM demand_order_orders WHERE TRIM(COALESCE(no,'')) IN (%s) "
+                    "AND (status='已关闭' OR COALESCE(status,'')='已发布')" % ','.join('?' * len(_dnos)),
+                    tuple(sorted(_dnos))).fetchall()
+                if _hit:
+                    flash('任务关联的需求「%s」已经结项，任务不能再删：结项依据要能追溯回这些交付。'
+                          '如确需调整，请先到需求工单恢复需求。' % '、'.join(sorted({r['no'] for r in _hit})), 'error')
+                    return redirect(request.referrer or url_for('wbs.wbs_project_detail', pid=t['project_id']))
+            except Exception:
+                pass
         _init_recycle_tables()
         child_rows = db.execute('SELECT * FROM wbs_tasks WHERE id IN (%s) AND id != ? ORDER BY id'
                                 % ','.join('?' * len(ids)), tuple(ids) + (tid,)).fetchall()

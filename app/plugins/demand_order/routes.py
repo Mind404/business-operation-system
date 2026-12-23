@@ -47,6 +47,8 @@ from demand_status import (ACTIVE_STATUSES, CLOSE_SOURCE_LABELS, CLOSE_SOURCE_MA
                            STAGE_CLOSED, STAGE_GROUPS, STATUS_CLOSED, STATUS_FLOW, STATUS_HOLD,
                            STATUS_NEW, STATUS_TEST_PLAN, WORKFLOW_VIEWS, WORKFLOW_VIEW_KEYS,
                            PLAN_BUCKETS, PLAN_BUCKET_HINTS, PLAN_BUCKET_TAG, PLAN_EXCLUDED,
+                           CLOSE_SOURCE_WBS, CLOSE_SOURCE_RELEASE_AUTO, CLOSE_TYPE_DONE, CLOSE_TYPE_CANCEL,
+                           CLOSE_TYPE_LABELS, close_type_of,
                            missing_plan_fields, plan_bucket_info)
 
 import test_assets
@@ -333,7 +335,11 @@ _NEW_COLUMNS = {
                ('close_source', "TEXT DEFAULT ''"),
                ('dev_start_note', "TEXT DEFAULT ''"),
                ('ready_test_note', "TEXT DEFAULT ''"),
-               ('review_batch', "TEXT DEFAULT ''")],
+               ('review_batch', "TEXT DEFAULT ''"),
+               # v17.9.46.0 结项：完成/取消两类，强制关闭标记，恢复用的原状态
+               ('close_type', "TEXT DEFAULT ''"),
+               ('close_force', 'INTEGER DEFAULT 0'),
+               ('close_prev_status', "TEXT DEFAULT ''")],
     L_SCHEMES: [('test_scope', "TEXT DEFAULT ''"),
                 ('test_plan_note', "TEXT DEFAULT ''"),
                 ('test_plan_owner', "TEXT DEFAULT ''"),
@@ -514,16 +520,21 @@ def _version_status_lookup():
         except Exception:
             pass
 
-def _plan_meta(row, version_status_map=None):
+def _plan_meta(row, version_status_map=None, wbs_info=None):
     """把需求工单映射成与版本规划需求池一致的规划归属。"""
     version_status_map = version_status_map or {}
     key = ((row.get('version_no') or '').strip(),
            (row.get('version_product') or row.get('product_code') or '').strip())
     missing = missing_plan_fields(row)
     info = plan_bucket_info(row, None, version_status=version_status_map.get(key, ''), missing=missing)
+    reason = info.get('reason') or ('不纳入规划' if info.get('excluded') else '')
+    # 计划外需求：没排版本但已经在 WBS 交付。规划池还是规划池，只是原因不能再写“可排期”，
+    # 否则计划的人会以为这条还等着排期。
+    if wbs_info and (row.get('status') or '').strip() == '方案已定' and not (row.get('version_no') or '').strip():
+        reason = 'WBS 交付中（未排版本）' if wbs_info.get('pending') else 'WBS 已完成（未排版本）'
     return {
         'plan_bucket': info.get('bucket') or PLAN_EXCLUDED,
-        'plan_reason': info.get('reason') or ('不纳入规划' if info.get('excluded') else ''),
+        'plan_reason': reason,
         'plan_history': bool(info.get('history')),
         'plan_excluded': bool(info.get('excluded')),
         'plan_missing': missing,
@@ -532,7 +543,7 @@ def _plan_meta(row, version_status_map=None):
     }
 
 
-def _demand_table_view(row, product_names=None):
+def _demand_table_view(row, product_names=None, node_key=''):
     """需求工单列表的 11 列口径：把内部状态翻译成业务表能直接看懂的列。
 
     不改库存字段，只在展示层做映射，保证旧数据、导出 Excel 和列表口径一致。
@@ -566,10 +577,20 @@ def _demand_table_view(row, product_names=None):
     elif (row['version_no'] or '').strip():
         vp = (row['version_product'] or code or '').strip()
         response_main, response_sub, response_kind = '已响应', ('%s %s · %s' % (vp, row['version_no'], status_label)).strip(), 'yes'
+    elif status in ('交付中', '待验收确认') and node_key == 'wbs_done':
+        # 计划外需求本来就没有版本，不能按“版本缺失”报错。
+        response_main, response_sub, response_kind = 'WBS 已完成', '未进版本 · 待结项', 'yes'
+    elif status in ('交付中', '待验收确认') and node_key == 'developing':
+        response_main, response_sub, response_kind = 'WBS 交付中', '未进版本 · 按 WBS 推进', 'wait'
     elif status in ('交付中', '待验收确认'):
         response_main, response_sub, response_kind = '版本缺失', '需补版本后继续', 'no'
     elif status == STATUS_TEST_PLAN:
         response_main, response_sub, response_kind = '待响应', '待锁定测试方案', 'wait'
+    elif status == '方案已定' and node_key == 'wbs_done':
+        # 计划外需求：WBS 干完了，不该再显示“待版本规划排期”催人排版本。
+        response_main, response_sub, response_kind = 'WBS 已完成', '未进版本 · 待结项', 'yes'
+    elif status == '方案已定' and node_key == 'developing':
+        response_main, response_sub, response_kind = 'WBS 交付中', '未进版本 · 按 WBS 推进', 'wait'
     elif status == '方案已定':
         response_main, response_sub, response_kind = '待响应', '待版本规划排期', 'wait'
     elif status == '待方案':
@@ -2172,6 +2193,16 @@ def _workflow_node(row, maps):
         return ''
 
     if status == STATUS_CLOSED:
+        _ctype = ''
+        try:
+            _ctype = (row['close_type'] or '').strip() if 'close_type' in row.keys() else ''
+        except Exception:
+            _ctype = ''
+        if close_source == CLOSE_SOURCE_WBS or _ctype == CLOSE_TYPE_DONE and not (row['version_no'] or '').strip():
+            # 计划外需求：WBS 干完就结项，卡点应该是“已结项”，而不是“已闭环等验收”。
+            return {'key': 'closed', 'label': '已结项',
+                    'owner': first(row['accept_by'], row['owner']),
+                    'role': '结项人', 'action': '纳入 WBS 完成、未进版本，已在需求工单结项（依据见履历）'}
         if close_source == CLOSE_SOURCE_REVIEW or review_result in ('rejected', '不做', '不通过'):
             return {'key': 'review_reject', 'label': '评审不做',
                     'owner': first(row['reviewed_by'], row['confirmer'], row['owner']),
@@ -2205,6 +2236,20 @@ def _workflow_node(row, maps):
                 'action': '编写测试用例与测试方法并锁定'}
 
     if status == '方案已定':
+        # v17.9.46.0：计划外需求不排版本，直接进 WBS 干；干完了就该结项，
+        # 不能再拿“去排版本”催人，否则这条需求会永远挂在待排版本里没人收尾。
+        w = wbs_map.get(no) if no else None
+        if w and w.get('total'):
+            if w.get('pending'):
+                dev = first(*(w['pending_owners'] if w.get('pending_owners') else []))
+                return {'key': 'developing', 'label': 'WBS 交付中（未排版本）',
+                        'owner': dev or '未指定',
+                        'role': 'WBS 任务负责人' if dev else 'WBS 任务负责人未指定',
+                        'action': '在 WBS 完成剩余 %d 个任务' % w['pending']}
+            return {'key': 'wbs_done', 'label': 'WBS 已完成，待结项',
+                    'owner': first(row['owner'], row['confirmer']) or '未指定',
+                    'role': '需求负责人 / 需求确认人',
+                    'action': '核对 WBS 交付物并结项'}
         # v17.8.22：还没排版本时 version_product 为空，原来会退化成方案负责人；
         # 改为按需求产品码取产品负责人，取不到才回落到需求负责人。
         plan_product = (row['version_product'] or row['product_code'] or '').strip()
@@ -2226,6 +2271,12 @@ def _workflow_node(row, maps):
             or bool(t.get('tested_at')))
         # WBS 已全部完成 → 已进入转测/测试；WBS 仍有未完成 → 仍在开发。
         wbs_done = bool(w and w['total'] and w['pending'] == 0)
+        # 未排版本的计划外需求不会有部门测试批次，WBS 干完就是待结项。
+        if wbs_done and not (row['version_no'] or '').strip() and not (t and (t.get('result') or '') == '通过'):
+            return {'key': 'wbs_done', 'label': 'WBS 已完成，待结项',
+                    'owner': first(row['owner'], row['confirmer']) or '未指定',
+                    'role': '需求负责人 / 需求确认人',
+                    'action': '核对 WBS 交付物并结项'}
         # 部门测试已通过但需求状态还没写回时，先归到「待闭环」，避免误显示为正在开发。
         if (t and (t.get('result') or '').strip() == '通过'
                 and (t.get('batch_status') or '').strip() in ('测试完成', '已完成')
@@ -2414,10 +2465,13 @@ def index():
         if where:
             light_sql += ' WHERE ' + ' AND '.join(where)
         scope_rows = [dict(r) for r in db.execute(light_sql + order_sql, tuple(args)).fetchall()]
+        # 交付中要算 WBS 进展；“方案已定”也要算——计划外需求可能已经在 WBS 干着，
+        # 不带上的话列表会一直显示“待排版本”。
+        _wbs_states = ('交付中', '方案已定')
         dev_nos = sorted({(r.get('no') or '').strip() for r in scope_rows
-                          if (r.get('status') or '').strip() == '交付中' and (r.get('no') or '').strip()})
+                          if (r.get('status') or '').strip() in _wbs_states and (r.get('no') or '').strip()})
         dev_ids = sorted({int(r['id']) for r in scope_rows
-                          if (r.get('status') or '').strip() == '交付中' and r.get('id')})
+                          if (r.get('status') or '').strip() in _wbs_states and r.get('id')})
         maps = _workflow_maps(demand_nos=dev_nos if dev_ids else [], order_ids=dev_ids if dev_ids else [])
         vstatus = _version_status_lookup()
 
@@ -2430,7 +2484,7 @@ def index():
             r['_node'] = node
             r['_node_key'] = node['key']
             wf_counts[node['key']] = wf_counts.get(node['key'], 0) + 1
-            meta = _plan_meta(r, vstatus)
+            meta = _plan_meta(r, vstatus, wbs_info=(maps[0].get((r.get('no') or '').strip()) if maps else None))
             r.update(meta)
             if meta['plan_excluded']:
                 plan_excluded_rows.append(r)
@@ -2472,13 +2526,13 @@ def index():
         light_sql = (
             'SELECT id, no, status, close_source, review_result, proposer, confirmer, owner, '
             'dev_owner, scheme_owner, test_plan_owner, reviewed_by, accept_by, product_code, version_product, '
-            'scheme_participants, test_plan_participants FROM %s' % _t(L_ORDERS))
+            'version_no, close_type, scheme_participants, test_plan_participants FROM %s' % _t(L_ORDERS))
         if where:
             light_sql += ' WHERE ' + ' AND '.join(where)
         light_rows = db.execute(light_sql + order_sql, tuple(args)).fetchall()
         # 只有“交付中”节点需要 WBS/部门测试进展；按这些需求的编号和 id 定向取，
         # 不再把全量 WBS 任务和全量测试项读进来。
-        dev_rows = [dict(r) for r in light_rows if (r['status'] or '').strip() == '交付中']
+        dev_rows = [dict(r) for r in light_rows if (r['status'] or '').strip() in ('交付中', '方案已定')]
         dev_nos = sorted({(r['no'] or '').strip() for r in dev_rows if (r['no'] or '').strip()})
         dev_ids = sorted({int(r['id']) for r in dev_rows if r['id']})
         maps = _workflow_maps(demand_nos=dev_nos if dev_ids else [], order_ids=dev_ids if dev_ids else [])
@@ -2520,13 +2574,16 @@ def index():
         vstatus = _version_status_lookup() if rows else {}
         rows = [dict(r) for r in rows]
         for r in rows:
-            r.update(_plan_meta(r, vstatus))
+            r.update(_plan_meta(r, vstatus, wbs_info=(maps[0].get((r.get('no') or '').strip()) if maps else None)))
             node = _workflow_node(r, maps)
             r['node_key'] = node['key']
             r['node_label'] = node['label']
             r['node_owner'] = node['owner']
             r['node_role'] = node['role']
             r['node_action'] = node['action']
+            if node['key'] == 'wbs_done' and r['status'] != STATUS_CLOSED:
+                # 活干完了就该收口：把“去排版本”换成“去结项”，别让人一直以为还得排版本。
+                r['node_action'] = '确认交付并结项'
         plan_counts = {s: 0 for s in PLAN_BUCKETS}
         plan_history_rows, plan_excluded_rows = [], []
 
@@ -2538,7 +2595,7 @@ def index():
         if r['status'] == '待方案' and not (r['acceptance'] or '').strip():
             step['label'] = '补资料'
         if r['status'] == '方案已定':
-            step['label'] = '查看版本' if (r['version_no'] or '').strip() else '去排版本'
+            step['label'] = '查看版本' if (r['version_no'] or '').strip() else ('结项' if r.get('node_key') == 'wbs_done' else '去排版本')
             step['tab'] = 'scheme'
         due_text, due_state, days = '', 'none', None
         expected = (r['expected_date'] or '').strip()
@@ -2561,7 +2618,9 @@ def index():
         r.update({'next_label': step['label'], 'next_tab': step['tab'],
                   'next_kind': step['kind'], 'due_text': due_text,
                   'due_state': due_state, 'days_left': days,
-                  'status_label': STATUS_LABELS.get(r['status'], r['status']),
+                  'status_label': ('待结项' if r.get('node_key') == 'wbs_done' and r['status'] != STATUS_CLOSED
+                                   else ('WBS 交付中' if r.get('node_key') == 'developing' and r['status'] == '方案已定'
+                                         else STATUS_LABELS.get(r['status'], r['status']))),
                   # v17.8.22：列表展示全部需求，但无权限的行不再给链接（避免点开 403 裸页）
                   'can_view': bool(_can_view(r))})
         result.append(r)
@@ -2570,7 +2629,7 @@ def index():
     _all_products = _product_options(active_only=False)
     _product_names = {p['code']: p['name'] for p in _all_products}
     for r in result:
-        r.update(_demand_table_view(r, _product_names))
+        r.update(_demand_table_view(r, _product_names, node_key=r.get('node_key') or ''))
 
     stats = {
         'total': total,
@@ -3840,8 +3899,29 @@ def detail(order_id):
     transfer_users = [u for u in _users()
                       if not _same_user(u['username'], effective_confirmer)]
     back_ctx = _return_context(request.args.get('return_to'), highlight_id=row['id'])
-    plan_meta = _plan_meta(dict(row), _version_status_lookup())
+    _one_maps = _workflow_maps(demand_nos=[(row['no'] or '').strip()] if (row['no'] or '').strip() else [],
+                               order_ids=[int(order_id)])
+    plan_meta = _plan_meta(dict(row), _version_status_lookup(),
+                           wbs_info=_one_maps[0].get((row['no'] or '').strip()))
+    wbs_ev = _wbs_evidence(row)
+    closed_now = row['status'] == STATUS_CLOSED
+    close_log = next((t for t in reversed(timeline or [])
+                      if (t['action'] or '').strip() in ('结项：完成', '结项：取消')), None)
+    can_close = _can_close(row)
+    # 状态展示与节点口径统一：WBS 干完了就不再挂“待排版本”，否则用户会一直以为还得去排版本。
+    _node_key = ((_one_maps[2] or {}).get(int(order_id)) or {}).get('key') if len(_one_maps) > 2 else ''
+    _node_key = _node_key or ((plan_meta or {}).get('node_key') or '')
+    status_label_cn = STATUS_LABELS.get(row['status'], row['status'])
+    if not closed_now and row['status'] == '方案已定' and wbs_ev.get('total'):
+        status_label_cn = '待结项' if not wbs_ev.get('pending') else 'WBS 交付中'
     return render_template('do_detail.html', row=row, tab=tab, default_tab=default_tab, scheme=scheme,
+                           wbs_evidence=wbs_ev, can_close=can_close, status_label_cn=status_label_cn,
+                           can_reopen=bool(closed_now and _is_admin()),
+                           close_log=close_log,
+                           close_type_value=close_type_of(dict(row)),
+                           close_type_label=CLOSE_TYPE_LABELS.get(close_type_of(dict(row)), ''),
+                           close_type_labels=CLOSE_TYPE_LABELS,
+                           close_forced=bool(int(row['close_force'] or 0)) if 'close_force' in row.keys() else False,
                            timeline=timeline, can_edit=can_edit_basic, can_edit_role=can_edit_role,
                            edit_status_locked=bool(can_edit_role and not can_edit_basic),
                            can_review=can_review, can_report_defect=can_report_defect,
@@ -4979,34 +5059,197 @@ def advance(order_id):
     return redirect(url_for('demand_order.detail', order_id=order_id))
 
 
+# ---------------------------------------------------------------- 结项（关闭需求）
+def _wbs_evidence(order):
+    """把关联 WBS 任务的完成情况收成一份结项依据。
+
+    只读主库 wbs_tasks（按需求单号关联），不改 WBS 任何数据；查不到就返回空结构，
+    调用方按“没有关联任务”处理，WBS 停用也不能把结项入口带崩。
+    """
+    out = {'total': 0, 'done': 0, 'pending': 0, 'pending_rows': [], 'done_rows': [],
+           'deliverables': [], 'progress': [], 'project_name': '', 'project_ids': []}
+    if not order:
+        return out
+    no = (order['no'] or '').strip()
+    if not no:
+        return out
+    con = None
+    try:
+        con = _main_db()
+        rows = [dict(r) for r in con.execute(
+            "SELECT wbs_code, name, owner, status, progress, deliverable, remark, notes, project_id "
+            "FROM wbs_tasks WHERE TRIM(COALESCE(demand_no,''))=? ORDER BY wbs_code", (no,)).fetchall()]
+        pid = 0
+        for r in rows:
+            if not pid and r.get('project_id'):
+                pid = int(r['project_id'])
+        if pid:
+            proj = con.execute('SELECT name FROM wbs_projects WHERE id=?', (pid,)).fetchone()
+            out['project_name'] = (proj['name'] or '') if proj else ''
+        for r in rows:
+            st = (r.get('status') or '').strip()
+            code = (r.get('wbs_code') or '').strip()
+            name = (r.get('name') or '').strip()
+            label = ('任务%s' % code) if code else '任务'
+            out['total'] += 1
+            if st in ('已完成', '已取消'):
+                out['done'] += 1
+                out['done_rows'].append({'label': label, 'name': name,
+                                         'owner': _display_name(r.get('owner')) or r.get('owner') or '',
+                                         'status': st, 'deliverable': (r.get('deliverable') or '').strip()})
+            else:
+                out['pending'] += 1
+                out['pending_rows'].append({'label': label, 'name': name,
+                                            'owner': _display_name(r.get('owner')) or r.get('owner') or '',
+                                            'status': st or '未开始'})
+            dv = (r.get('deliverable') or '').strip()
+            if dv:
+                out['deliverables'].append('%s：%s' % (label, dv))
+            note = (r.get('remark') or '').strip() or (r.get('notes') or '').strip()
+            if note:
+                out['progress'].append('%s：%s' % (label, note))
+    except Exception:
+        return out
+    finally:
+        try:
+            if con is not None:
+                con.close()
+        except Exception:
+            pass
+    return out
+
+
+def _wbs_close_note(ev, reason='', forced=False):
+    """结项依据写成一句能看懂、能进履历、能导出的话。"""
+    bits = []
+    if ev.get('total'):
+        bits.append('WBS 项目「%s」任务 %d/%d 完成' % (ev.get('project_name') or '未命名', ev.get('done') or 0, ev.get('total')))
+    if ev.get('done_rows'):
+        _names = '、'.join((x.get('name') or '')[:28] for x in ev['done_rows'][:4] if x.get('name'))
+        if _names:
+            bits.append('已完成：' + _names)
+    if ev.get('deliverables'):
+        bits.append('交付物：' + '；'.join(d[:80] for d in ev['deliverables'][:6]))
+    if ev.get('progress'):
+        bits.append('进展：' + '；'.join(t[:80] for t in ev['progress'][:3]))
+    if ev.get('pending_rows'):
+        bits.append('未完成：' + '、'.join('%s（%s）' % (x['label'], x['owner'] or '未指派') for x in ev['pending_rows'][:6]))
+    if forced:
+        bits.append('管理员强制结项（WBS 未全部完成）')
+    if reason:
+        bits.append('结项说明：' + reason)
+    return '｜'.join(bits)
+
+
+def _can_close(row):
+    """结项权限：需求负责人、需求确认人、需求产品负责人、管理员。"""
+    if not row or row['status'] in (STATUS_CLOSED, '已发布'):
+        return False
+    if _is_admin():
+        return True
+    me = _me()
+    if _same_user(me, row['owner']) or _same_user(me, row['confirmer']):
+        return True
+    return any(_same_user(me, name) for name in _product_owner_aliases(row['product_code']))
+
+
 @blueprint.route('/<int:order_id>/close', methods=['POST'])
 def close(order_id):
+    """结项：只分“完成”和“取消”两类，依据必须留痕。"""
     _ensure_tables()
     row = _get(order_id)
-    if not (_is_admin() or _same_user(_me(), row['owner'])):
-        flash('只有牵头人或管理员可以关闭工单', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id))
+    if not row:
+        abort(404)
+    back = redirect(url_for('demand_order.detail', order_id=order_id))
     if row['status'] in (STATUS_CLOSED, '已发布'):
-        flash('工单已闭环，不能重复关闭', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id))
+        flash('这条需求已经结项了，不用重复关闭', 'warning')
+        return back
+    if not _can_close(row):
+        flash('只有需求负责人、需求确认人、产品负责人或管理员可以结项', 'error')
+        return back
     version_no = (row['version_no'] or '').strip()
     if version_no:
-        flash('工单已排入版本「%s / %s」，不能直接关闭。请先到版本规划把需求移出版本，'
+        flash('工单已排入版本「%s / %s」，不能直接结项。请先到版本规划把需求移出版本，'
               '或在需求池标记不做' % (row['version_product'] or '未记录产品', version_no), 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id))
-    reason = _form('close_reason')
-    if not reason:
-        flash('请填写关闭原因', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id))
+        return back
+
+    ctype = (_form('close_type') or '').strip() or CLOSE_TYPE_CANCEL
+    if ctype not in (CLOSE_TYPE_DONE, CLOSE_TYPE_CANCEL):
+        flash('请选择结项类型：完成 或 取消', 'error')
+        return back
+    reason = (_form('close_reason') or '').strip()
+    if len(reason) < 4:
+        flash('请写清结项说明（至少 4 个字）：做完了什么，或为什么不做了', 'error')
+        return back
+
+    ev = _wbs_evidence(row)
+    forced = False
+    if ctype == CLOSE_TYPE_DONE:
+        if not ev['total']:
+            flash('这条需求没有关联 WBS 任务，不能按「完成」结项。'
+                  '如果确实不做了，请选「取消」；如果还要做，请先到 WBS 导入该需求并派任务。', 'error')
+            return back
+        if ev['pending']:
+            if not _is_admin():
+                flash('还有 %d 个 WBS 任务未完成（%s），不能按「完成」结项。'
+                      '请先在 WBS 把任务做到已完成；确实要强行结项请联系管理员。'
+                      % (ev['pending'], '、'.join('%s·%s' % (x['label'], x['owner'] or '未指派')
+                                                  for x in ev['pending_rows'][:4])), 'error')
+                return back
+            forced = True
+
+    close_source = CLOSE_SOURCE_WBS if ctype == CLOSE_TYPE_DONE else CLOSE_SOURCE_MANUAL
     db = get_db()
-    db.execute('UPDATE %s SET status=?, close_reason=?, close_source=?, updated_at=? WHERE id=?'
+    db.execute('UPDATE %s SET status=?, close_reason=?, close_source=?, close_type=?, close_force=?, '
+               'close_prev_status=?, updated_at=? WHERE id=?'
                % _t(L_ORDERS),
-               (STATUS_CLOSED, reason, CLOSE_SOURCE_MANUAL, _now(), order_id))
+               (STATUS_CLOSED, reason, close_source, ctype, 1 if forced else 0,
+                (row['status'] or '').strip(), _now(), order_id))
     db.commit()
-    _tl(order_id, '关闭', reason)
-    log_operation('demand_order', 'close', '工单 %s 关闭：%s' % (row['no'] or order_id, reason), operator=_my_name())
-    flash('工单已关闭', 'success')
-    return redirect(url_for('demand_order.detail', order_id=order_id))
+    try:
+        from paste_images import bind_form as _paste_bind
+        _paste_bind(request.form, 'demand', order_id, ('close_reason',))
+    except Exception:
+        pass
+    label = '结项：完成' if ctype == CLOSE_TYPE_DONE else '结项：取消'
+    _tl(order_id, label, _wbs_close_note(ev, reason, forced=forced))
+    log_operation('demand_order', 'close',
+                  '工单 %s 结项（%s）：%s' % (row['no'] or order_id, CLOSE_TYPE_LABELS.get(ctype, ctype), reason),
+                  operator=_my_name())
+    flash('已结项：%s' % CLOSE_TYPE_LABELS.get(ctype, ctype), 'success')
+    return back
+
+
+@blueprint.route('/<int:order_id>/reopen', methods=['POST'])
+def reopen(order_id):
+    """恢复结项：只有管理员能撤销，撤销后回到结项前的状态并留痕。"""
+    _ensure_tables()
+    row = _get(order_id)
+    if not row:
+        abort(404)
+    back = redirect(url_for('demand_order.detail', order_id=order_id))
+    if not _is_admin():
+        flash('只有管理员可以恢复已结项的需求', 'error')
+        return back
+    if row['status'] != STATUS_CLOSED:
+        flash('只有已关闭的需求才需要恢复', 'error')
+        return back
+    prev = (row['close_prev_status'] or '').strip()
+    valid = [x for x in STATUS_FLOW if x != STATUS_CLOSED]
+    if prev not in valid:
+        prev = '方案已定'
+    reason = (_form('reopen_reason') or '').strip() or '管理员恢复结项'
+    db = get_db()
+    db.execute('UPDATE %s SET status=?, close_reason="", close_source="", close_type="", '
+               'close_force=0, close_prev_status="", updated_at=? WHERE id=?'
+               % _t(L_ORDERS), (prev, _now(), order_id))
+    db.commit()
+    _tl(order_id, '恢复结项', '由「%s」恢复为「%s」：%s'
+        % (CLOSE_TYPE_LABELS.get(close_type_of(row), '已关闭'), STATUS_LABELS.get(prev, prev), reason))
+    log_operation('demand_order', 'reopen', '工单 %s 恢复为 %s：%s'
+                  % (row['no'] or order_id, prev, reason), operator=_my_name())
+    flash('已恢复为「%s」' % STATUS_LABELS.get(prev, prev), 'success')
+    return back
 
 
 # ---------------------------------------------------------------- 外部质量系统对接（v16.0.4.0）
@@ -5591,7 +5834,12 @@ def _export_rows(rows):
     names = {p['code']: p['name'] for p in _product_options(active_only=False)}
     out = []
     for r in rows:
-        c = _demand_table_view(r, names)
+        _nk = ''
+        try:
+            _nk = (r['node_key'] or '') if 'node_key' in r.keys() else ''
+        except Exception:
+            _nk = ''
+        c = _demand_table_view(r, names, node_key=_nk)
         prod = c['product_name']
         if r['product_code'] and prod != r['product_code']:
             prod = '%s（%s）' % (prod, r['product_code'])
@@ -5731,6 +5979,23 @@ body{margin:0;background:#f4f7fb;color:#172033;font:15px/1.65 "微软雅黑","Mi
     parts.append('<div class="kv"><span>需求描述</span><b style="white-space:pre-wrap">%s</b></div>' % esc(row['description'] or '—'))
     parts.append('<div class="kv" style="margin-top:12px"><span>验收标准</span><b style="white-space:pre-wrap">%s</b></div>' % esc(row['acceptance'] or '—'))
     parts.append('</div>')
+
+    if (row['status'] or '') == STATUS_CLOSED:
+        ctype = close_type_of(dict(row))
+        parts.append('<div class="card"><h2><span class="idx">★</span>结项依据</h2>'
+                     '<p class="sub">这条需求是怎么收尾的：谁关的、凭什么关。</p>')
+        parts.append('<div class="kv"><span>结项类型</span><b>%s</b></div>'
+                     % esc(CLOSE_TYPE_LABELS.get(ctype, '已关闭') + ('（管理员强制）' if (row['close_force'] or 0) else '')))
+        parts.append('<div class="kv" style="margin-top:10px"><span>关闭来源</span><b>%s</b></div>'
+                     % esc(CLOSE_SOURCE_LABELS.get((row['close_source'] or '').strip(), row['close_source'] or '—')))
+        if row['close_reason']:
+            parts.append('<div class="kv" style="margin-top:10px"><span>结项说明</span><b style="white-space:pre-wrap">%s</b></div>'
+                         % esc(row['close_reason']))
+        _close_tl = next((t for t in reversed(timeline) if (t['action'] or '').strip() in ('结项：完成', '结项：取消')), None)
+        if _close_tl and _close_tl['detail']:
+            parts.append('<div class="kv" style="margin-top:10px"><span>WBS 交付依据</span><b style="white-space:pre-wrap">%s</b></div>'
+                         % esc(_close_tl['detail']))
+        parts.append('</div>')
 
     parts.append('<div class="card"><h2><span class="idx">2</span>流程档案</h2><p class="sub">按节点顺序记录谁提交、谁审批、提交了什么。</p>')
     if not steps:
