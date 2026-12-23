@@ -1,0 +1,2267 @@
+{% extends "base.html" %}
+{% block title %}{{ p.name }} - WBS项目{% endblock %}
+{% block content %}
+<style>
+    .cell{display:block;min-height:22px;width:100%;cursor:pointer;padding:2px 0;}
+    .cell:hover{background:#f0f5ff;border-radius:3px;}
+    .prog-val{cursor:pointer;border-bottom:1px dashed transparent;min-width:34px;display:inline-block;text-align:left;}
+    .prog-val:hover{border-bottom-color:#2563eb;color:#2563eb;}
+    .prog-range{-webkit-appearance:none;appearance:none;width:48px;height:8px;border-radius:4px;
+        background:linear-gradient(to right,#2563eb 0%,#2563eb var(--fill,0%),#d0d7e5 var(--fill,0%),#d0d7e5 100%);
+        outline:none;vertical-align:middle;cursor:pointer;margin-right:6px;}
+    .prog-range::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:16px;height:16px;border-radius:50%;
+        background:#fff;border:3px solid #2563eb;box-shadow:0 1px 3px rgba(0,0,0,.25);cursor:pointer;}
+    .prog-range::-moz-range-thumb{width:12px;height:12px;border-radius:50%;background:#fff;border:3px solid #2563eb;cursor:pointer;}
+    .prog-range::-moz-range-track{height:8px;border-radius:4px;background:#d0d7e5;}
+    .prog-range:disabled{opacity:.4;cursor:default;}
+    .prog-range.locked{opacity:.4;cursor:default;}
+    .status-select.locked{opacity:.5;cursor:default;}
+    /* v13.0.0.30：父任务的进度条只读，数值由子任务自动汇总 */
+    .prog-auto{display:inline-flex;align-items:center;gap:6px;vertical-align:middle;}
+    .prog-auto .track{display:inline-block;width:48px;height:8px;border-radius:4px;background:#d0d7e5;overflow:hidden;}
+    .prog-auto .fill{display:block;height:100%;background:#2563eb;border-radius:4px;transition:width .2s;}
+    .prog-auto .pct{font-size:12.5px;color:#2563eb;min-width:34px;display:inline-block;text-align:left;}
+    /* v17.9.26：多级父任务用由深到浅的底色 + 左侧层级线区分，叶子任务保持白底 */
+    .wbs-parent > td{transition:background .12s;}
+    /* v17.9.31.1：加深层级底色。原四档对白底对比度只有 1.25/1.14/1.08/1.04，
+       相邻层差 1.10/1.06/1.04，低于人眼可辨阈值（约 1.15），实际用起来“看不出父任务”。
+       新四档 1.48/1.26/1.13/1.05，相邻层差 1.17/1.12/1.08，左竖条同步加粗，拉开层次。 */
+    .wbs-lv-0{background:#bfd7f0;font-weight:700;}
+    .wbs-lv-0 > td:first-child{border-left:6px solid #1d4ed8 !important;}
+    .wbs-lv-1{background:#d8e7f8;font-weight:650;}
+    .wbs-lv-1 > td:first-child{border-left:5px solid #3b82f6 !important;}
+    .wbs-lv-2{background:#eaf2fc;font-weight:600;}
+    .wbs-lv-2 > td:first-child{border-left:4px solid #60a5fa !important;}
+    .wbs-lv-3{background:#f7fafd;font-weight:550;}
+    .wbs-lv-3 > td:first-child{border-left:3px solid #93c5fd !important;}
+    .wbs-lv-4{background:#fcfdff;font-weight:500;}
+    .wbs-lv-4 > td:first-child{border-left:3px solid #bfdbfe !important;}
+    /* v17.9.31.1：工作内容 / 交付物标准 最多显示 3 行，超出省略，点击在弹窗里看全文并编辑 */
+    #wbsTable td.wbs-long{white-space:normal;vertical-align:top;}
+    #wbsTable td.wbs-long > span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;cursor:pointer;}
+    #wbsTable td.wbs-long > span.wbs-ro:hover{color:#1d4ed8;}
+</style>
+<div style="margin-bottom:14px;display:flex;gap:8px;flex-wrap:wrap;">
+    <a href="{{ url_for('wbs.wbs_projects') }}" style="display:inline-flex;align-items:center;height:30px;padding:0 13px;font-size:13.5px;border:1px solid #ccd2e0;border-radius:6px;background:#fff;color:#33415c;text-decoration:none;transition:background .12s,border-color .12s;" onmouseover="this.style.background='#f3f6fb'" onmouseout="this.style.background='#fff'">← 返回项目列表</a>
+    <a href="{{ url_for('wbs.version_delivery') }}" style="display:inline-flex;align-items:center;height:30px;padding:0 13px;font-size:13.5px;border:1px solid #ccd2e0;border-radius:6px;background:#f8fafc;color:#33415c;text-decoration:none;">版本交付任务 →</a>
+</div>
+
+<div style="margin-bottom:10px;">
+    <h1 style="margin:0;font-size:22px;">🗓️ {{ p.name }}</h1>
+    <p style="color:#666;font-size:13.5px;margin:6px 0 0;">
+        负责人：{{ p.owner_disp or '-' }} · 参与人：{{ p.participants_disp or '-' }} · {{ p.start_date or '' }} ~ {{ p.end_date or '' }}
+        · 版本口径：<b style="color:#3730a3;">按具体任务关联</b>
+        {% if p.description %}<br>{{ p.description }}{% endif %}
+    </p>
+    {% if can_edit_project is defined and can_edit_project and current_role not in ('admin','platform_admin') %}
+    <p style="color:#52637a;font-size:12.5px;margin:6px 0 0;">
+        你是项目负责人：可修改本项目所有已审批任务的负责人、协作人、计划时间、工作内容和交付标准；待审批/已驳回任务只读。结构字段和执行变更都会记入本项目“操作记录”。
+    </p>
+    {% endif %}
+</div>
+
+<style>
+/* v17.9.39.0：工具栏固定两行分工——第一行动作、第二行筛选；统一 28px 高、6px 圆角、13px 字。
+   旧版是一条 flex 任意换行，右侧功能区靠 margin-left:auto 被独自挤到第二行，看起来像碎块。 */
+.wbs-toolbar{background:#fff;border:1px solid #e2e8f0;border-radius:10px;margin-bottom:10px;
+    box-shadow:0 1px 2px rgba(16,24,40,.04);overflow:visible;}
+.wbs-tb-row{display:flex;align-items:center;gap:6px;padding:8px 10px;flex-wrap:wrap;}
+.wbs-tb-row + .wbs-tb-row{border-top:1px solid #f0f4f9;}
+.wbs-tb-row2{background:#fcfdff;border-radius:0 0 10px 10px;}
+.wbs-tb-group{display:flex;align-items:center;gap:5px;flex-wrap:wrap;}
+.wbs-tb-right{margin-left:auto;display:flex;align-items:center;gap:5px;flex-wrap:nowrap;}
+.wbs-tb-sep{width:1px;height:20px;background:#e5e7eb;margin:0 3px;flex:none;}
+.wbs-tb-btn{display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 10px;background:#fff;
+    border:1px solid #cbd5e1;border-radius:6px;color:#33415c;font-size:13px;line-height:1;text-decoration:none;
+    cursor:pointer;white-space:nowrap;box-sizing:border-box;transition:background .12s,border-color .12s,color .12s;}
+.wbs-tb-btn:hover{background:#f1f5fb;border-color:#b6c6dd;}
+.wbs-tb-btn.primary{background:#2563eb;border-color:#2563eb;color:#fff;font-weight:600;}
+.wbs-tb-btn.primary:hover{background:#1d4ed8;border-color:#1d4ed8;}
+.wbs-tb-btn.tint-blue{background:#eff6ff;border-color:#bcd7ff;color:#1d4ed8;}
+.wbs-tb-btn.tint-blue:hover{background:#e0efff;}
+.wbs-tb-btn.tint-purple{background:#f5f3ff;border-color:#ddd6fe;color:#6d28d9;}
+.wbs-tb-btn.tint-purple:hover{background:#ede9fe;}
+.wbs-tb-btn.tint-gray{background:#f8fafc;border-color:#cbd5e1;color:#334155;}
+.wbs-tb-btn.tint-red{background:#fff;border-color:#fecaca;color:#dc2626;}
+.wbs-tb-btn.sm{height:28px;padding:0 9px;font-size:12.5px;}
+.wbs-tb-input{height:28px;padding:0 8px;font-size:13px;border:1px solid #c7d2e5;border-radius:6px;color:#33415c;box-sizing:border-box;}
+.wbs-tb-input:focus{outline:none;border-color:#2563eb;box-shadow:0 0 0 2px #dbeafe;}
+.wbs-month-select{height:28px;padding:0 24px 0 7px;border:1px solid #c7d2e5;border-radius:6px;background:#fff;color:#33415c;font-size:13px;max-width:168px;cursor:pointer;}
+.wbs-month-select:focus{outline:none;border-color:#2563eb;box-shadow:0 0 0 2px #dbeafe;}
+</style>
+
+<div class="wbs-toolbar" id="wbsToolbar">
+    <!-- v17.9.39.0 第一行：动作区（主按钮蓝底 = 导入类；白底 = 模板/导出），右侧放统计与表格工具 -->
+    <div class="wbs-tb-row">
+        <div class="wbs-tb-group">
+            {% if can_edit_project %}
+            <a class="wbs-tb-btn" href="{{ url_for('wbs.wbs_project_edit', pid=p.id) }}">编辑项目</a>
+            {% endif %}
+            {% if can_import %}
+            <button type="button" class="wbs-tb-btn primary" onclick="tryImport()" title="按模板导入 Excel：已存在编号同步更新，新编号自动新增。模板含状态/进度列；日期支持 2026-11-05、2026/11/05、2026.11.05、2026年11月5日 等格式，格式无法识别时整表不导入并提示行号。">导入Excel</button>
+            <a class="wbs-tb-btn tint-blue" href="{{ url_for('wbs.wbs_import_version', pid=p.id) }}" title="从版本规划导入已冻结需求">从版本导入</a>
+            <a class="wbs-tb-btn tint-purple" href="{{ url_for('wbs.wbs_import_demand', pid=p.id) }}" title="项目负责人直接导入需求（免审批）">直接导入</a>
+            {% endif %}
+            <span class="wbs-tb-sep"></span>
+            <a class="wbs-tb-btn" href="{{ url_for('wbs.wbs_template') }}" title="下载 Excel 导入模板">下载模板</a>
+            <a class="wbs-tb-btn" href="{{ url_for('wbs.wbs_export', pid=p.id) }}" title="导出本项目全部任务（列与导入模板一致）">导出Excel</a>
+        </div>
+        <div class="wbs-tb-right">
+            {% if current_role in ('admin','platform_admin') and pending_count > 0 %}
+            <button type="button" onclick="batchApprove('approve')" title="批量通过待审批任务" style="height:28px;padding:0 11px;background:#16a34a;border:1px solid #16a34a;border-radius:6px;cursor:pointer;font-size:13px;color:#fff;white-space:nowrap;">✓ 通过 {{ pending_count }}</button>
+            <button type="button" onclick="batchApprove('reject')" title="批量驳回待审批任务" style="height:28px;padding:0 11px;background:#fff;border:1px solid #fca5a5;border-radius:6px;cursor:pointer;font-size:13px;color:#dc2626;white-space:nowrap;">✗ 驳回</button>
+            <span class="wbs-tb-sep"></span>
+            {% endif %}
+            <button type="button" class="wbs-tb-btn tint-gray" onclick="openWbsLogs()" title="本项目操作记录">操作记录{% if log_count %} {{ log_count }}{% endif %}</button>
+            <span style="font-size:12.5px;color:#52637a;white-space:nowrap;"
+                  title="系统所有 WBS 附件占用的磁盘空间（单文件上限 50MB，单任务最多 10 个附件）">📎 {{ attach_count }} · {{ attach_mb }}MB</span>
+            <select id="wbsZoomSel" class="wbs-month-select" onchange="setZoom(this.value)"
+                    title="表格显示方式：自适应会让全部列自动收进窗口，不出现左右滚动" style="max-width:100px;width:100px;flex:none;padding-right:20px;">
+                <option value="fit">自适应</option>
+                <option value="1">100%</option>
+                <option value="1.25">125%</option>
+                <option value="1.5">150%</option>
+                <option value="2">200%</option>
+            </select>
+            <button type="button" id="btnLegend" onclick="toggleWbsLegend()" class="wbs-tb-btn sm" title="父任务底色说明">配色</button>
+        </div>
+    </div>
+    <!-- v17.9.39.0 第二行：筛选区（月份 / 状态 / 折叠 / 搜索），筛选条件都写进 URL，刷新或新建任务后不丢 -->
+    <div class="wbs-tb-row wbs-tb-row2">
+        <div class="wbs-tb-group" id="wbsCollapseBar" title="按状态筛选，可多选">
+            <select id="wbsMonthFilter" class="wbs-month-select" style="width:110px;max-width:110px;" onchange="wbsMonthChange(this.value)" title="按任务结束日期所属月份筛选">
+                <option value="">全部月份</option>
+            </select>
+            <button type="button" id="btnClearMonth" onclick="wbsClearMonth()" title="清除月份筛选"
+                    class="wbs-tb-btn tint-red sm" style="display:none;padding:0 7px;">✕</button>
+            <span class="wbs-tb-sep"></span>
+            <button type="button" class="wbs-st-btn" data-st="进行中" onclick="wbsToggleStatus('进行中')" title="只看进行中的任务">进行中 <b class="wbs-st-n">0</b></button>
+            <button type="button" class="wbs-st-btn" data-st="未开始" onclick="wbsToggleStatus('未开始')" title="只看未开始的任务">未开始 <b class="wbs-st-n">0</b></button>
+            <button type="button" class="wbs-st-btn" data-st="阻塞" onclick="wbsToggleStatus('阻塞')" title="只看阻塞的任务">阻塞 <b class="wbs-st-n">0</b></button>
+            <button type="button" class="wbs-st-btn" data-st="已完成" onclick="wbsToggleStatus('已完成')" title="只看已完成的任务">已完成 <b class="wbs-st-n">0</b></button>
+            <button type="button" id="btnClearStatus" onclick="wbsClearStatus()" title="清除状态筛选"
+                    class="wbs-tb-btn tint-red sm" style="display:none;padding:0 7px;">✕ 清除</button>
+        </div>
+        <span class="wbs-tb-sep"></span>
+        <div class="wbs-tb-group">
+            <button type="button" id="btnCollapseDone" onclick="wbsToggleDone()" class="wbs-tb-btn sm" title="收起所有已完成任务">⊟ 折叠完成</button>
+            <button type="button" onclick="wbsExpandAll()" class="wbs-tb-btn sm" title="展开全部任务">⊞ 展开全部</button>
+        </div>
+        <div class="wbs-tb-right">
+            <form method="get" action="{{ url_for('wbs.wbs_project_detail', pid=p.id) }}"
+                  style="display:flex;align-items:center;gap:5px;margin:0;">
+              <input type="search" name="kw" value="{{ kw }}" placeholder="搜编号 / 任务 / 负责人" class="wbs-tb-input"
+                     title="按 WBS 编号、工作内容、负责人、需求编号搜索（查全库，不受筛选和分页影响）；命中行会连同上级一起保留"
+                     style="width:158px;">
+              <button type="submit" class="wbs-tb-btn sm">搜索</button>
+              {% if kw %}<a class="wbs-tb-btn tint-red sm" href="{{ url_for('wbs.wbs_project_detail', pid=p.id) }}" title="清除搜索" style="padding:0 8px;">✕</a>{% endif %}
+            </form>
+            {% if kw %}<span style="font-size:12.5px;color:#1d4ed8;white-space:nowrap;">命中 {{ matched_count }} 条{% if matched_count != tasks_total %}（本计划 {{ tasks_total }} 条）{% endif %}</span>{% endif %}
+            <span id="wbsCollapseInfo" style="font-size:12.5px;color:#52637a;white-space:nowrap;"></span>
+        </div>
+    </div>
+</div>
+<div id="wbsNewTaskHint" style="display:none;margin:-4px 0 10px;padding:8px 12px;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;font-size:13px;color:#92400e;">
+    <span id="wbsNewTaskHintText">新建的任务不在当前筛选结果里。</span>
+    <a href="#" onclick="wbsClearAllFilters();return false;" style="color:#b45309;font-weight:600;text-decoration:underline;">清除筛选，定位到新任务</a>
+    <button type="button" onclick="document.getElementById('wbsNewTaskHint').style.display='none';" style="float:right;background:none;border:none;color:#a16207;cursor:pointer;font-size:13px;">✕</button>
+</div>
+<div id="wbsLegendPop" style="display:none;margin:-6px 0 8px;padding:8px 12px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;gap:14px;flex-wrap:wrap;font-size:12.5px;color:#64748b;box-shadow:0 4px 12px rgba(16,24,40,.08);">
+    <span>父任务底色：</span>
+    <span style="display:inline-flex;align-items:center;gap:4px;"><i style="width:14px;height:10px;background:#bfd7f0;border-left:5px solid #1d4ed8;display:inline-block;"></i>1级</span>
+    <span style="display:inline-flex;align-items:center;gap:4px;"><i style="width:14px;height:10px;background:#d8e7f8;border-left:5px solid #3b82f6;display:inline-block;"></i>2级</span>
+    <span style="display:inline-flex;align-items:center;gap:4px;"><i style="width:14px;height:10px;background:#eaf2fc;border-left:4px solid #60a5fa;display:inline-block;"></i>3级</span>
+    <span style="display:inline-flex;align-items:center;gap:4px;"><i style="width:14px;height:10px;background:#f7fafd;border-left:3px solid #93c5fd;display:inline-block;"></i>4级及以下</span>
+    <span style="display:inline-flex;align-items:center;gap:4px;"><i style="width:14px;height:10px;background:#fff;border:1px solid #d0d7e5;display:inline-block;"></i>末级任务</span>
+</div>
+<script>
+function toggleWbsLegend(){
+    var pop=document.getElementById('wbsLegendPop'); if(!pop) return;
+    var show=pop.style.display==='none';
+    pop.style.display=show?'flex':'none';
+    try{ localStorage.setItem('wbsLegendOpen', show?'1':'0'); }catch(e){}
+}
+(function(){ try{ if(localStorage.getItem('wbsLegendOpen')==='1'){ var p=document.getElementById('wbsLegendPop'); if(p) p.style.display='flex'; } }catch(e){} })();
+</script>
+
+{% if pending_count > 0 %}
+<div style="padding:12px 16px;margin:8px 0;background:#fff8e6;border:1px solid #ffd591;border-radius:6px;display:flex;align-items:center;gap:10px;">
+    <span style="font-size:16px;">⚠️</span>
+    <span style="font-size:13.5px;color:#856404;">
+        本项目有 <b>{{ pending_count }}</b> 条任务正在等待审批，审批通过后才能编辑状态、进度、进展和产出物。
+    </span>
+</div>
+{% endif %}
+
+{% if rejected_count > 0 and current_role not in ('admin','platform_admin') and can_resubmit_tasks %}
+<div style="padding:12px 16px;margin:8px 0;background:#fde6e6;border:1px solid #f5b5b5;border-radius:6px;display:flex;align-items:center;gap:10px;">
+    <span style="font-size:16px;">⛔</span>
+    <span style="font-size:13.5px;color:#a33;">
+        本项目的任务未通过审批，重新提交后由管理员整体审批。
+    </span>
+    <button type="button" onclick="resubmitTasks()" style="padding:6px 14px;background:#2563eb;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:13.5px;">重新提交审批</button>
+</div>
+{% endif %}
+
+{% if p.approval_status == '已驳回' and current_role not in ('admin','platform_admin') and can_resubmit_project %}
+<div style="padding:12px 16px;margin:8px 0;background:#fde6e6;border:1px solid #f5b5b5;border-radius:6px;display:flex;align-items:center;gap:10px;">
+    <span style="font-size:16px;">⛔</span>
+    <span style="font-size:13.5px;color:#a33;">该项目已被管理员驳回，需重新提交审批，通过后才能导入任务。</span>
+    <button type="button" onclick="resubmitProject()" style="padding:6px 14px;background:#2563eb;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:13.5px;">重新提交审批</button>
+</div>
+{% endif %}
+
+{% if code_gap_count > 0 %}
+<div style="padding:12px 16px;margin:8px 0;background:#f6f8ff;border:1px solid #c7d2fe;border-radius:6px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+    <span style="font-size:16px;">ℹ️</span>
+    <span style="font-size:13.5px;color:#3730a3;line-height:1.7;">
+        检测到 WBS 编号或父子关系需要整理：
+        {% for g in code_gaps[:3] %}<b>{{ g.label }}</b>{% if not loop.last %}、{% endif %}{% endfor %}{% if code_gaps|length > 3 %} 等 {{ code_gaps|length }} 处{% endif %}。
+        编号会影响页面缩进和阅读顺序，任务内容不受影响。
+    </span>
+    {% if can_quickadd %}
+    <form method="post" action="{{ url_for('wbs.wbs_compact_codes', pid=p.id) }}" style="margin:0;"
+          onsubmit="return confirm('按当前父子关系重排全部 WBS 编号？任务、负责人、进度和附件都不变，只改编号。');">
+        <button type="submit" style="padding:6px 14px;background:#4338ca;color:#fff;border:none;border-radius:5px;cursor:pointer;font-size:13.5px;">整理编号</button>
+    </form>
+    {% endif %}
+</div>
+{% endif %}
+
+<form method="post" action="{{ url_for('wbs.wbs_import', pid=p.id) }}" enctype="multipart/form-data" style="display:none;">
+    <input type="file" name="file" id="importRealFile" accept=".xlsx,.xls" onchange="onImportFileChosen(this)">
+</form>
+
+<!-- v13.0.0.22（P0）：导入前差异预览，确认后才真正写库 -->
+<div id="importPreviewMask"
+     onclick="if(event.target===this)closeImportPreview()"
+     style="display:none;position:fixed;inset:0;background:rgba(15,23,42,.5);z-index:9300;align-items:center;justify-content:center;">
+    <div style="background:#fff;border-radius:12px;width:720px;max-width:94vw;max-height:86vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.3);">
+        <div style="padding:15px 20px;border-bottom:1px solid #e5e7eb;">
+            <div style="font-size:15px;font-weight:600;color:#111827;">导入前确认</div>
+            <div style="font-size:13px;color:#52637a;margin-top:3px;word-break:break-all;">文件：<span id="importPreviewFile">—</span></div>
+        </div>
+        <div id="importPreviewBody" style="padding:14px 20px;overflow:auto;font-size:13.5px;line-height:1.75;color:#334155;"></div>
+        <div style="padding:12px 20px;border-top:1px solid #e5e7eb;display:flex;justify-content:flex-end;gap:10px;">
+            <button type="button" onclick="closeImportPreview()"
+                style="padding:8px 16px;background:#eef2f7;border:1px solid #ccd;border-radius:6px;cursor:pointer;font-size:13.5px;">取消</button>
+            <button type="button" id="importConfirmBtn" onclick="doImportNow()"
+                style="padding:8px 18px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13.5px;">确认导入</button>
+        </div>
+    </div>
+</div>
+
+<!-- v13.0.0.21：导入前的快照提示（先自动下载当前计划，用户在快照上改） -->
+<div id="importTipMask" onclick="if(event.target===this)importTipClose()"
+     style="display:none;position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:9200;align-items:center;justify-content:center;">
+    <div style="background:#fff;border-radius:12px;padding:20px 24px;width:560px;max-width:92vw;box-shadow:0 20px 60px rgba(0,0,0,.28);">
+        <div style="font-size:16px;font-weight:600;color:#111827;margin-bottom:8px;">已开始下载当前计划快照</div>
+        <div style="font-size:13.5px;color:#475569;line-height:1.8;">
+            文件：<b id="importSnapName" style="color:#2563eb;word-break:break-all;">—</b><br>
+            1）先打开刚下载的快照，在它上面改任务（改数量、改负责人、改时间）；<b>编号列请勿修改</b>，要调编号请在系统表格里行内改。<br>
+            2）保存后直接导入这份文件；系统按 WBS 编号匹配：已有编号更新、新编号新增，不会重复建任务。<br>
+            3）没收到下载？点工具栏「导出Excel」可再下一份，或到本页顶部提示条里下载服务器留存的快照。
+        </div>
+        <div style="margin-top:16px;display:flex;justify-content:flex-end;gap:10px;">
+            <button type="button" onclick="importTipClose()"
+                style="padding:8px 16px;background:#eef2f7;border:1px solid #ccd;border-radius:6px;cursor:pointer;font-size:13.5px;">取消</button>
+            <button type="button" onclick="importTipContinue()"
+                style="padding:8px 18px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13.5px;">选择改好的文件导入</button>
+        </div>
+    </div>
+</div>
+
+<style>
+.wbs-st-btn{height:28px;padding:0 9px;font-size:13px;border:1px solid #cbd5e1;background:#fff;color:#2b579a;border-radius:6px;cursor:pointer;transition:background .12s,color .12s;}
+.wbs-st-btn:hover{background:#eef3fb;}
+.wbs-st-btn.on{background:#2b579a;color:#fff;border-color:#2b579a;}
+.wbs-st-btn.on .wbs-st-n{background:rgba(255,255,255,.28);color:#fff;}
+.wbs-st-btn .wbs-st-n{display:inline-block;min-width:16px;margin-left:2px;padding:0 3px;border-radius:8px;background:#eef2f7;color:#374151;font-weight:600;}
+/* 只作为层级上下文保留的父级阶段行：淡化显示，提示它不是筛选结果 */
+.wbs-ctx td{color:#9aa3af;}
+/* v17.9.39.0：产出物收成图标按钮，点开小弹窗看清单 */
+.wbs-ico-btn{display:inline-flex;align-items:center;justify-content:center;gap:3px;height:24px;min-width:38px;max-width:100%;
+    padding:0 5px;background:#fff;border:1px solid #d5dfee;border-radius:6px;color:#54657f;cursor:pointer;line-height:1;
+    box-sizing:border-box;vertical-align:middle;white-space:nowrap;overflow:hidden;}
+.wbs-ico-btn:hover{background:#f1f5fb;border-color:#b6c6dd;color:#1d4ed8;}
+.wbs-ico-btn b{font-size:12.5px;font-weight:600;color:#54657f;}
+.wbs-ico-btn.has{background:#eaf2ff;border-color:#b9d3fb;color:#1d4ed8;}
+.wbs-ico-btn.has b{color:#1d4ed8;}
+.wbs-ico-btn.muted{opacity:.45;cursor:default;}
+</style>
+<!-- v12.7.10.25 折叠与状态筛选已并入上方工具栏（wbs-toolbar） -->
+
+<!-- WBS表格 -->
+<div id="wbsWrap" style="overflow-x:auto;padding-bottom:96px;">
+<table id="wbsTable" data-basew="1232"
+       style="width:100%;border-collapse:collapse;font-size:13.8px;background:#fff;border:1px solid #dce6f3;table-layout:fixed;">
+    <!-- v17.9.39.0：15 列压到 12 列，基准宽 1232px。自适应档按容器宽度等比伸缩，1366 屏不再左右拖动。
+         版本并入「阶段/任务」副行；开始+结束合并为「计划起止」；协作/支撑并入「负责人」副行；产出物独立成图标列（点开小弹窗）。 -->
+    <colgroup>
+        <col style="width:82px"><col style="width:184px"><col style="width:184px"><col style="width:86px">
+        <col style="width:100px"><col style="width:146px"><col style="width:84px"><col style="width:102px">
+        <col style="width:60px"><col style="width:70px"><col style="width:90px">
+        {% if can_delete_tasks %}<col style="width:44px">{% endif %}
+    </colgroup>
+    <thead>
+        <tr style="background:#f7faff;color:#33455f;">
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:82px;">WBS</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:184px;" title="任务名称，副行显示任务类型、关联需求与版本">阶段/任务</th>
+            <th style="padding:9px 6px;border:1px solid #d0d7e5;width:184px;">工作内容</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:86px;" title="负责人；副行显示协作/支撑">负责人</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:100px;" title="上行计划开始、下行计划结束，都可点开修改">计划起止</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:146px;">交付物标准</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:84px;">状态</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:102px;">进度</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:60px;" title="进展记录条数，点开登记/查看">进展</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:70px;" title="产出物附件，点图标上传/下载/删除">产出物</th>
+            <th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:90px;">备注</th>
+            {% if can_delete_tasks %}<th style="padding:9px 6px;border-bottom:1px solid #dce6f3;border-right:1px solid #edf2f8;width:44px;">操作</th>{% endif %}
+        </tr>
+    </thead>
+    <tbody>
+    {% for t in tasks %}
+        {% set is_phase = t.has_kids %}
+        {% set depth = 0 if t.orphan else (t.depth if t.depth is defined else ((t.wbs_code or '').split('.')|length - 1)) %}
+        {% set pad = (depth if depth < 5 else 5) * 9 %}
+        {% set lv = depth if depth < 4 else 4 %}
+        <tr id="task-{{ t.id }}" data-tid="{{ t.id }}" data-code="{{ t.wbs_code or '' }}" data-status="{{ t.status or '' }}" data-end="{{ t.plan_end or '' }}"
+            class="{% if is_phase %}phase-row wbs-parent wbs-lv-{{ lv }}{% else %}task-row{% endif %}">
+            <td data-pl="{{ pad + 8 }}" style="padding:7px 6px 7px {{ pad + 8 }}px;border:1px solid #d0d7e5;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                {% if current_role in ('admin','platform_admin') %}
+                <span class="cell" data-field="wbs_code" data-tid="{{ t.id }}">{{ t.wbs_code }}</span>
+                {% else %}{{ t.wbs_code }}{% endif %}
+            </td>
+            <td style="padding:7px 6px;border:1px solid #d0d7e5;">
+                {% if t.can_struct %}
+                <span class="cell" data-field="name" data-tid="{{ t.id }}">{{ t.name }}</span>
+                {% else %}{{ t.name }}{% endif %}
+                {% if t.orphan %}
+                <span title="编号带父级前缀，但对应父任务不存在，当前挂在根级" style="margin-left:5px;font-size:12px;color:#b45309;background:#fff7e6;border:1px solid #fcd9a0;border-radius:4px;padding:0 4px;">父任务缺失</span>
+                {% endif %}
+                {% if '已移出版本' in (t.remark or '') %}
+                <span title="{{ t.remark }}" style="margin-left:5px;font-size:12px;color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;border-radius:4px;padding:0 4px;">已移出版本</span>
+                {% endif %}
+                {% if t.task_type or t.version_no_display or t.demand_no or t.version_mode == 'none' %}
+                <div style="margin-top:3px;font-size:12.5px;color:#52637a;line-height:1.5;">
+                  {% if t.task_type %}<span style="background:#eef2ff;color:#3730a3;padding:1px 5px;border-radius:4px;">{{ t.task_type }}</span>{% endif %}
+                  {% if t.demand_no %}<a href="{{ url_for('demand_order.detail_by_no', no=t.demand_no, return_to=request.full_path) }}" style="margin-left:4px;color:#1d4ed8;text-decoration:none;">{{ t.demand_no }}</a>{% endif %}
+                  {# v17.9.39.0：原「版本」独立列并入副行，来源用随需/指定符号，hover 看完整说明，避免行高被撑高 #}
+                  {% if t.version_no_display %}
+                  <span style="margin-left:6px;color:#3730a3;white-space:nowrap;"
+                        title="版本：{{ t.version_product_display or '未指定产品' }} · {{ t.version_no_display }}（{% if t.version_inherited %}跟随需求自动关联{% else %}任务单独指定{% endif %}）">{{ t.version_no_display }}<span style="font-size:12px;color:#7c8aa5;">{% if t.version_inherited %} ↳{% else %} ⚑{% endif %}</span></span>
+                  {% elif t.version_mode == 'none' %}
+                  <span style="margin-left:6px;color:#b45309;white-space:nowrap;" title="该任务明确不关联版本">不关联版本</span>
+                  {% elif t.demand_no %}
+                  <span style="margin-left:6px;color:#6d28d9;white-space:nowrap;" title="需求尚未纳入版本；纳入后任务会自动跟随，不需要重新挂版本">待排版本</span>
+                  {% endif %}
+                </div>
+                {% endif %}
+            </td>
+            <td class="wbs-long" style="padding:7px 6px;border:1px solid #d0d7e5;">
+                {% if t.can_content %}
+                <span class="cell" data-field="work_content" data-tid="{{ t.id }}" data-paste-tokens="{{ paste_tokens('wbs', t.id, 'work_content')|join(',') }}">{{ (t.work_content or '')|paste_render(paste_tokens('wbs', t.id, 'work_content')) }}</span>
+                {% else %}<span class="wbs-ro" data-field="work_content" data-tid="{{ t.id }}" data-ro-title="工作内容（只读）" title="工作内容仅项目负责人 / 管理员可修改；点此查看全文">{{ (t.work_content or '')|paste_render(paste_tokens('wbs', t.id, 'work_content')) }}</span>{% endif %}
+            </td>
+            {# v17.9.39.0：原「负责人」「协作/支撑」两列合并，协作做副行小字（纯文本，仍不关联用户） #}
+            <td style="padding:7px 6px;border:1px solid #d0d7e5;vertical-align:top;">
+                {% if t.can_struct %}
+                <span class="cell" data-field="owner" data-tid="{{ t.id }}">{{ t.owner_disp or '' }}</span>
+                {% else %}{{ t.owner_disp or '' }}{% endif %}
+                {% set collab = (t.collaborators|disp or '')|trim %}
+                {% if collab %}
+                <div style="margin-top:2px;font-size:12px;color:#7c8aa5;line-height:1.45;word-break:break-word;"
+                     title="协作/支撑：{{ collab }}">
+                    {% if t.can_struct %}
+                    <span class="cell" data-field="collaborators" data-tid="{{ t.id }}">{{ collab }}</span>
+                    {% else %}{{ collab }}{% endif %}
+                </div>
+                {% elif t.can_struct %}
+                <div style="margin-top:2px;font-size:12px;color:#b6c2d4;">
+                    <span class="cell" data-field="collaborators" data-tid="{{ t.id }}"></span>
+                </div>
+                {% endif %}
+            </td>
+            {# v17.9.39.0：原「开始」「结束」两列合并为一列，上行开始、下行结束，仍是两个可点开编辑的单元格 #}
+            <td style="padding:7px 6px;border:1px solid #d0d7e5;vertical-align:top;white-space:nowrap;">
+                <div style="font-size:13px;">
+                    {% if t.can_struct %}
+                    <span class="cell" data-field="plan_start" data-tid="{{ t.id }}" title="计划开始">{{ t.plan_start or '' }}</span>
+                    {% else %}{{ t.plan_start or '' }}{% endif %}
+                </div>
+                <div style="font-size:13px;color:#52637a;margin-top:2px;">
+                    {% if t.can_struct %}
+                    <span class="cell" data-field="plan_end" data-tid="{{ t.id }}" title="计划结束">{{ t.plan_end or '' }}</span>
+                    {% else %}{{ t.plan_end or '' }}{% endif %}
+                </div>
+            </td>
+            <td class="wbs-long" style="padding:7px 6px;border:1px solid #d0d7e5;">
+                {% if t.can_content %}
+                <span class="cell" data-field="deliverable" data-tid="{{ t.id }}" data-paste-tokens="{{ paste_tokens('wbs', t.id, 'deliverable')|join(',') }}">{{ (t.deliverable or '')|paste_render(paste_tokens('wbs', t.id, 'deliverable')) }}</span>
+                {% else %}<span class="wbs-ro" data-field="deliverable" data-tid="{{ t.id }}" data-ro-title="交付物标准（只读）" title="交付物标准仅项目负责人 / 管理员可修改；点此查看全文">{{ (t.deliverable or '')|paste_render(paste_tokens('wbs', t.id, 'deliverable')) }}</span>{% endif %}
+            </td>
+            <td style="padding:7px 4px;border:1px solid #d0d7e5;text-align:center;" title="{% if t.has_kids %}父任务状态由子任务自动汇总，手动修改会在下次打开时被算回{% elif current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后才能修改状态{% endif %}">
+                {% if t.can_exec %}
+                <select class="status-select{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %} locked{% endif %}" data-tid="{{ t.id }}" {% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}data-lock="1"{% endif %} style="width:100%;padding:3px 2px;font-size:12.5px;border:1px solid #ccd;border-radius:4px;
+                    {% if t.status == '已完成' %}background:#d4edda;{% elif t.status == '进行中' %}background:#cce5ff;{% elif t.status == '阻塞' %}background:#f8d7da;{% else %}background:#fff;{% endif %}">
+                    {% for s in ['未开始','进行中','已完成','阻塞'] %}
+                    <option value="{{ s }}" {% if t.status==s %}selected{% endif %}>{{ s }}</option>
+                    {% endfor %}
+                </select>
+                {% else %}<span style="font-size:13.5px;">{{ t.status }}</span>{% endif %}
+            </td>
+            <td style="padding:7px 4px;border:1px solid #d0d7e5;text-align:center;white-space:nowrap;" title="{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后才能调整进度{% endif %}">
+                {% if t.has_kids %}
+                <span class="prog-auto" title="父任务进度由子任务自动汇总（子任务进度均值），不需要手动拖">
+                    <span class="track"><span class="fill" style="width:{{ t.progress }}%;"></span></span>
+                    <span class="pct prog-val" data-tid="{{ t.id }}">{{ t.progress }}%</span>
+                </span>
+                {% elif t.can_exec %}
+                <input type="range" class="prog-range{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %} locked{% endif %}" data-tid="{{ t.id }}" min="0" max="100" value="{{ t.progress }}" style="--fill:{{ t.progress }}%;" {% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}data-lock="1"{% endif %}>
+                <span class="prog-val" data-tid="{{ t.id }}" {% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}data-lock="1"{% endif %} style="font-size:12.5px;{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}color:#bbb;{% endif %}">{{ t.progress }}%</span>
+                {% else %}<span style="font-size:13.5px;">{{ t.progress }}%</span>{% endif %}
+            </td>
+            <td style="padding:6px 3px;border:1px solid #d0d7e5;text-align:center;vertical-align:middle;">
+                {% set notes_count = (t.notes|from_json|length) if t.notes else 0 %}
+                {% if t.can_note %}
+                <button type="button" class="wbs-ico-btn{% if notes_count > 0 %} has{% endif %}{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %} muted{% endif %}"
+                        onclick="{% if current_role in ('admin','platform_admin') or t.approval_status=='已通过' %}showNotes({{ t.id }}, this){% else %}alert('任务审批通过后才能登记进展');{% endif %}"
+                        title="{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后才能登记进展{% else %}查看/登记进展{% endif %}（{{ notes_count }} 条）">
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3" y="2.4" width="10" height="11.2" rx="1.2" stroke="currentColor" stroke-width="1.3"/><path d="M5.4 5.6h5.2M5.4 8h5.2M5.4 10.4h3.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+                    <b>{{ notes_count }}</b>
+                </button>
+                {% else %}<span title="仅项目负责人、任务负责人或任务协作人可登记进展" style="font-size:12.5px;color:#8a97a8;">{{ notes_count }}</span>{% endif %}
+            </td>
+            {# v17.9.39.0：产出物不再在列内铺文件名，收成一个 📎n 图标；点开小弹窗看清单、下载、删除、继续上传 #}
+            <td style="padding:6px 3px;border:1px solid #d0d7e5;text-align:center;vertical-align:middle;">
+                {% set files = (t.attachment_path or '').split(';') if t.attachment_path else [] %}
+                {% set ns = namespace(items=[]) %}
+                {% for f in files if f %}
+                {% set fname = f.split('/')[-1] %}
+                {% set show_name = fname[15:] if (fname|length >= 15 and fname[:14].isdigit() and fname[14:15] == '_') else fname %}
+                {% set ns.items = ns.items + [{'raw': f, 'name': show_name}] %}
+                {% endfor %}
+                <button type="button" class="wbs-ico-btn wbs-att-btn{% if ns.items %} has{% endif %}" data-tid="{{ t.id }}"
+                        data-task="{{ t.wbs_code or '' }} {{ t.name or '' }}"
+                        data-files='{{ ns.items|tojson }}'
+                        data-candel="{{ 1 if t.can_del_attach else 0 }}"
+                        data-canupload="{{ 1 if t.can_attach else 0 }}"
+                        data-candownload="{{ 1 if t.can_download else 0 }}"
+                        onclick="openAttModal(this)"
+                        title="{% if ns.items %}产出物 {{ ns.items|length }} 个：点开查看、下载、删除{% if t.can_attach %}，也可继续上传{% endif %}{% elif t.can_attach %}还没有产出物，点此上传{% else %}暂无产出物{% endif %}">
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M11.3 7.2 7.5 11a2.45 2.45 0 0 1-3.5-3.5l4.4-4.4a1.72 1.72 0 0 1 2.43 2.43L6.5 9.9a.85.85 0 0 1-1.2-1.2l3.6-3.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    <b>{{ ns.items|length }}</b>
+                </button>
+            </td>
+            <td style="padding:7px 6px;border:1px solid #d0d7e5;" title="{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后可编辑备注{% endif %}">
+                {% if t.can_exec %}
+                <span class="cell" data-field="remark" data-tid="{{ t.id }}">{{ t.remark or '' }}</span>
+                {% else %}<span style="font-size:13px;color:#52637a;">{{ t.remark or '' }}</span>{% endif %}
+            </td>
+            {% if can_delete_tasks %}
+            <td style="padding:7px 4px;border:1px solid #d0d7e5;text-align:center;">
+                <form method="post" action="{{ url_for('wbs.wbs_task_delete', tid=t.id) }}" style="display:inline;" onsubmit="return confirm('确认删除？')">
+                    <button type="submit" style="background:none;border:none;color:#c0392b;cursor:pointer;font-size:13px;">删</button>
+                </form>
+            </td>
+            {% endif %}
+        </tr>
+    {% endfor %}
+
+    </tbody>
+</table>
+</div>
+
+<!-- v17.9.27：项目操作记录（复用工作台 operation_logs，按 project_id 过滤） -->
+<style>
+@media (max-width: 680px){
+    #wbsLogDrawer table thead{display:none;}
+    #wbsLogBody tr{display:block;padding:10px 2px;border-bottom:1px solid #eef2f7;}
+    #wbsLogBody td{display:block;border-bottom:none !important;padding:1px 4px !important;white-space:normal !important;}
+    #wbsLogBody td:nth-child(1){font-size:12px;color:#94a3b8;}
+    #wbsLogBody td:nth-child(2),#wbsLogBody td:nth-child(3){display:inline-block;font-size:12.5px;color:#64748b;}
+    #wbsLogBody td:nth-child(2)::after{content:" · ";}
+    #wbsLogBody td:nth-child(4){margin-top:3px;font-size:13px;}
+}
+</style>
+<div id="wbsLogMask" onclick="closeWbsLogs()" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,.38);z-index:10000;"></div>
+<aside id="wbsLogDrawer" style="position:fixed;top:0;right:0;height:100vh;width:680px;max-width:96vw;background:#fff;z-index:10001;
+    box-shadow:-8px 0 28px rgba(15,23,42,.18);transform:translateX(102%);transition:transform .18s ease;display:flex;flex-direction:column;">
+    <div style="padding:16px 18px;border-bottom:1px solid #e5e9f0;display:flex;align-items:center;justify-content:space-between;gap:12px;">
+        <div>
+            <div style="font-size:16px;font-weight:600;color:#1e293b;">项目操作记录</div>
+            <div style="font-size:12.5px;color:#64748b;margin-top:3px;">本项目 {{ log_count }} 条{% if log_count > project_logs|length %}（显示最近 {{ project_logs|length }} 条）{% endif %} · 与工作台“最近动态”是同一份记录</div>
+        </div>
+        <button type="button" onclick="closeWbsLogs()" aria-label="关闭" style="border:none;background:#f1f5f9;color:#475569;width:30px;height:30px;border-radius:6px;cursor:pointer;font-size:18px;line-height:1;">×</button>
+    </div>
+    <div style="padding:10px 16px;border-bottom:1px solid #eef2f7;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <input id="wbsLogSearch" type="search" oninput="filterWbsLogs()" placeholder="搜任务、操作人、变更内容"
+               style="flex:1;min-width:180px;height:32px;border:1px solid #cbd5e1;border-radius:6px;padding:0 10px;font-size:13px;">
+        <a href="{{ url_for('wbs.wbs_project_logs_csv', pid=p.id) }}"
+           style="height:32px;display:inline-flex;align-items:center;padding:0 11px;border:1px solid #bfdbfe;background:#eff6ff;color:#1d4ed8;border-radius:6px;text-decoration:none;font-size:13px;">导出 CSV</a>
+    </div>
+    <div style="flex:1;overflow:auto;padding:0 16px 18px;">
+        {% if project_logs %}
+        <table style="width:100%;border-collapse:collapse;font-size:13px;">
+            <thead style="position:sticky;top:0;background:#f8fafc;z-index:1;">
+                <tr>
+                    <th style="text-align:left;padding:9px 6px;border-bottom:1px solid #e2e8f0;width:126px;color:#475569;font-weight:600;">时间</th>
+                    <th style="text-align:left;padding:9px 6px;border-bottom:1px solid #e2e8f0;width:86px;color:#475569;font-weight:600;">操作人</th>
+                    <th style="text-align:left;padding:9px 6px;border-bottom:1px solid #e2e8f0;width:92px;color:#475569;font-weight:600;">动作</th>
+                    <th style="text-align:left;padding:9px 6px;border-bottom:1px solid #e2e8f0;color:#475569;font-weight:600;">内容</th>
+                </tr>
+            </thead>
+            <tbody id="wbsLogBody">
+            {% for r in project_logs %}
+                <tr>
+                    <td style="padding:9px 6px;border-bottom:1px solid #f1f5f9;color:#64748b;white-space:nowrap;vertical-align:top;">{{ r.created_at or '—' }}</td>
+                    <td style="padding:9px 6px;border-bottom:1px solid #f1f5f9;color:#334155;vertical-align:top;">{{ r.operator_name or r.operator or '—' }}</td>
+                    <td style="padding:9px 6px;border-bottom:1px solid #f1f5f9;color:#334155;vertical-align:top;white-space:nowrap;">{{ r.action or '—' }}</td>
+                    <td style="padding:9px 6px;border-bottom:1px solid #f1f5f9;color:#334155;line-height:1.55;word-break:break-word;">
+                        {{ r.detail or '' }}
+                        {% if r.task_id %}
+                        <a href="#task-{{ r.task_id }}" onclick="closeWbsLogs()" style="margin-left:6px;color:#1d4ed8;text-decoration:none;white-space:nowrap;">定位任务</a>
+                        {% endif %}
+                    </td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        <div id="wbsLogEmpty" style="display:none;padding:18px 4px;color:#94a3b8;font-size:13px;">没有匹配的记录。</div>
+        {% else %}
+        <div style="margin-top:14px;padding:12px;background:#f8fafc;border:1px dashed #d8e0ec;border-radius:8px;font-size:13px;color:#64748b;">
+            本项目暂无记录。修改任务负责人、计划时间、交付标准，或直接导入需求后，会显示在这里。
+        </div>
+        {% endif %}
+    </div>
+    <div style="padding:9px 16px;border-top:1px solid #eef2f7;font-size:12px;color:#94a3b8;">
+        只显示本项目 WBS 动作；父任务自动汇总不在这里刷屏，仍保留在工作台“最近动态”。
+    </div>
+</aside>
+<script>
+function openWbsLogs(){
+    document.getElementById('wbsLogMask').style.display='block';
+    document.getElementById('wbsLogDrawer').style.transform='translateX(0)';
+    setTimeout(function(){ var q=document.getElementById('wbsLogSearch'); if(q) q.focus(); }, 180);
+}
+function closeWbsLogs(){
+    document.getElementById('wbsLogMask').style.display='none';
+    document.getElementById('wbsLogDrawer').style.transform='translateX(102%)';
+}
+function filterWbsLogs(){
+    var q=(document.getElementById('wbsLogSearch').value||'').trim().toLowerCase();
+    var rows=document.querySelectorAll('#wbsLogBody tr');
+    var shown=0;
+    rows.forEach(function(tr){
+        var hit=!q || tr.textContent.toLowerCase().indexOf(q)>=0;
+        tr.style.display=hit?'':'none';
+        if(hit) shown++;
+    });
+    var empty=document.getElementById('wbsLogEmpty');
+    if(empty) empty.style.display=(rows.length && !shown)?'block':'none';
+}
+document.addEventListener('keydown', function(e){ if(e.key==='Escape') closeWbsLogs(); });
+</script>
+
+{% if can_quickadd %}
+<!-- 悬浮球：新建任务（v13.0.0.21：管理员 + 项目负责人可用；v13.0.0.22 起纯悬浮，不再预留页面高度） -->
+<button id="fabNewTask" type="button" onclick="openNewTaskDrawer()" title="新建任务" aria-label="新建任务"
+    style="position:fixed;right:22px;bottom:22px;width:52px;height:52px;border-radius:50%;border:none;
+    background:#2563eb;color:#fff;font-size:27px;line-height:1;cursor:pointer;z-index:9000;
+    box-shadow:0 6px 16px rgba(37,99,235,.32);display:flex;align-items:center;justify-content:center;
+    opacity:.9;transition:opacity .15s,transform .15s;">+</button>
+
+<!-- 新建任务抽屉 -->
+<div id="newTaskMask" onclick="if(event.target===this)closeNewTaskDrawer()"
+    style="display:none;position:fixed;inset:0;background:rgba(15,23,42,.38);z-index:9100;">
+    <div id="newTaskDrawer" role="dialog" aria-modal="true" aria-labelledby="newTaskTitle"
+        style="position:absolute;top:0;right:0;height:100%;width:min(480px,92vw);background:#fff;box-shadow:-8px 0 24px rgba(0,0,0,.16);display:flex;flex-direction:column;">
+        <div style="padding:16px 20px;border-bottom:1px solid #e5e9f0;display:flex;align-items:center;justify-content:space-between;">
+            <div>
+                <h3 id="newTaskTitle" style="margin:0;font-size:16px;">新建任务</h3>
+                <div style="margin-top:4px;font-size:13px;color:#52637a;">编号填 1 为阶段，填 1.1 会自动挂到 1 下面</div>
+                {% if current_role not in ('admin','platform_admin') %}
+                <div style="margin-top:4px;font-size:13px;color:#b45309;">提交后进入「待审批」，管理员通过后才能编辑状态、进度和产出物</div>
+                {% endif %}
+            </div>
+            <button type="button" onclick="closeNewTaskDrawer()" title="关闭"
+                style="border:none;background:transparent;font-size:22px;line-height:1;color:#52637a;cursor:pointer;">×</button>
+        </div>
+        <div style="padding:16px 20px;overflow-y:auto;flex:1;">
+            <div style="display:flex;gap:12px;">
+                <div style="flex:0 0 110px;">
+                    <label style="font-size:13px;color:#475569;">WBS 编号 *</label>
+                    <input id="nt_wbs" placeholder="如 2.3" autocomplete="off"
+                        style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;box-sizing:border-box;">
+                </div>
+                <div style="flex:1;">
+                    <label style="font-size:13px;color:#475569;">任务名称 *</label>
+                    <input id="nt_name" placeholder="一句话说清要做什么" autocomplete="off"
+                        style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;box-sizing:border-box;">
+                </div>
+            </div>
+            <div style="margin-top:12px;">
+                <label style="font-size:13px;color:#475569;">工作内容</label>
+                <textarea id="nt_work" rows="3" placeholder="具体做什么、交付到哪一步"
+                    style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;box-sizing:border-box;resize:vertical;"></textarea>
+            </div>
+            <div style="display:flex;gap:12px;margin-top:12px;">
+                <div style="flex:1;">
+                    <label style="font-size:13px;color:#475569;">负责人</label>
+                    <input id="nt_owner" placeholder="可搜索姓名" autocomplete="off"
+                        style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;box-sizing:border-box;">
+                </div>
+                <div style="flex:1;">
+                    <label style="font-size:13px;color:#475569;">协作/支撑</label>
+                    <input id="nt_collab" placeholder="多人用、分隔" autocomplete="off"
+                        style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;box-sizing:border-box;">
+                </div>
+            </div>
+            <div style="display:flex;gap:12px;margin-top:12px;">
+                <div style="flex:1;">
+                    <label style="font-size:13px;color:#475569;">任务类型</label>
+                    <select id="nt_task_type" style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;box-sizing:border-box;background:#fff;">
+                        <option value="">普通任务</option>
+                        <option value="需求交付">需求交付</option>
+                        <option value="方案确认">方案确认</option>
+                        <option value="开发实现">开发实现</option>
+                        <option value="构建">构建</option>
+                        <option value="冒烟">冒烟</option>
+                        <option value="转测准备">转测准备</option>
+                    </select>
+                </div>
+                <div style="flex:1;">
+                    <label style="font-size:13px;color:#475569;">关联版本</label>
+                    <select id="nt_version" data-searchable style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;box-sizing:border-box;background:#fff;">
+                        <option value="" data-mode="demand" selected>跟随来源需求（填了需求单号自动取版本）</option>
+                        <option value="__none__" data-mode="none">不关联版本（管理/支持类任务）</option>
+                        {% for v in versions %}
+                        <option value="{{ v.version_no }}" data-product="{{ v.product_code }}" data-mode="explicit" {{ 'disabled' if v.readonly }}>{{ v.product_code or '未指定产品' }} · {{ v.version_no }}（{{ v.status }}{{ ' · 只读' if v.readonly }}）</option>
+                        {% endfor %}
+                    </select>
+                    <div style="font-size:12.5px;color:#52637a;margin-top:3px;">默认跟随需求工单上的版本；没有来源需求、又确实属于某个版本时，再手动指定。</div>
+                </div>
+            </div>
+            <div style="margin-top:12px;">
+                <label style="font-size:13px;color:#475569;">关联需求单号</label>
+                <input id="nt_demand" placeholder="如 DO-20261202-018，可不填"
+                    style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;box-sizing:border-box;">
+            </div>
+            <div style="display:flex;gap:12px;margin-top:12px;">
+                <div style="flex:1;">
+                    <label style="font-size:13px;color:#475569;">计划开始</label>
+                    <input type="date" id="nt_start"
+                        style="width:100%;margin-top:4px;padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;box-sizing:border-box;">
+                </div>
+                <div style="flex:1;">
+                    <label style="font-size:13px;color:#475569;">计划结束</label>
+                    <input type="date" id="nt_end"
+                        style="width:100%;margin-top:4px;padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;box-sizing:border-box;">
+                </div>
+            </div>
+            <div style="margin-top:12px;">
+                <label style="font-size:13px;color:#475569;">交付物/判定标准</label>
+                <input id="nt_deliv" placeholder="验收时看什么"
+                    style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;box-sizing:border-box;">
+            </div>
+            <div style="margin-top:12px;">
+                <label style="font-size:13px;color:#475569;">备注</label>
+                <textarea id="nt_remark" rows="3" placeholder="风险、依赖、前置条件等"
+                    style="width:100%;margin-top:4px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:13.5px;box-sizing:border-box;resize:vertical;"></textarea>
+            </div>
+            <div id="nt_msg" style="margin-top:10px;font-size:13px;color:#c0392b;display:none;"></div>
+        </div>
+        <div style="padding:12px 20px;border-top:1px solid #e5e9f0;display:flex;gap:10px;justify-content:flex-end;">
+            <button type="button" onclick="closeNewTaskDrawer()"
+                style="padding:8px 16px;background:#eef2f7;border:1px solid #ccd;border-radius:6px;cursor:pointer;font-size:13.5px;">取消</button>
+            <button type="button" onclick="saveNewTaskDraft()"
+                style="padding:8px 16px;background:#fff;border:1px solid #93c5fd;color:#1d4ed8;border-radius:6px;cursor:pointer;font-size:13.5px;" title="只保存在本机浏览器，不创建任务">保存草稿</button>
+            <button type="button" id="nt_submit" onclick="submitNewTask()"
+                style="padding:8px 18px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13.5px;">创建任务</button>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<!-- 进展流水弹窗 -->
+<div id="attModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:9600;" onclick="if(event.target===this)closeAttModal()">
+    <div style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:520px;max-width:94vw;background:#fff;border-radius:12px;box-shadow:0 20px 60px rgba(0,0,0,.28);overflow:hidden;">
+        <div style="display:flex;align-items:center;padding:14px 18px;border-bottom:1px solid #eef2f7;">
+            <div style="font-size:15px;font-weight:600;color:#111827;">📎 产出物</div>
+            <div id="attModalTask" style="margin-left:8px;font-size:12.5px;color:#64748b;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></div>
+            <button type="button" onclick="closeAttModal()" style="background:none;border:none;font-size:18px;color:#94a3b8;cursor:pointer;line-height:1;">✕</button>
+        </div>
+        <div id="attModalList" style="padding:10px 14px;max-height:46vh;overflow:auto;"></div>
+        <div id="attModalFoot" style="padding:12px 16px;border-top:1px solid #eef2f7;background:#fbfdff;display:flex;align-items:center;gap:10px;">
+            <label id="attModalUploadLbl" style="display:none;cursor:pointer;height:32px;padding:0 14px;background:#2563eb;color:#fff;border-radius:6px;font-size:13px;display:none;align-items:center;">
+                ＋ 上传产出物
+                <input type="file" id="attModalFile" style="display:none;">
+            </label>
+            <span style="font-size:12.5px;color:#8a97a8;flex:1;">单文件 ≤ 50MB，单任务最多 10 个附件</span>
+            <button type="button" onclick="closeAttModal()" style="height:32px;padding:0 16px;background:#fff;border:1px solid #cbd5e1;border-radius:6px;cursor:pointer;font-size:13px;color:#334155;">关闭</button>
+        </div>
+    </div>
+</div>
+<div id="noteModal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.4);z-index:9999;" onclick="if(event.target===this)closeNotes()">
+    <div style="background:#fff;max-width:520px;margin:60px auto;border-radius:10px;padding:20px;max-height:70vh;overflow-y:auto;">
+        <h3 style="margin:0 0 12px;font-size:16px;">进展流水</h3>
+        <div id="noteList" style="margin-bottom:12px;font-size:13.5px;"></div>
+        <textarea id="noteInput" rows="2" placeholder="写一句今天的进展..." style="width:100%;padding:8px;border:1px solid #ccd;border-radius:6px;font-size:13.5px;box-sizing:border-box;"></textarea>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;">
+            <button type="button" onclick="closeNotes()" style="padding:7px 14px;background:#eef2f7;border:1px solid #ccd;border-radius:6px;cursor:pointer;font-size:13.5px;">关闭</button>
+            <button type="button" onclick="submitNote()" style="padding:7px 14px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13.5px;">提交</button>
+        </div>
+    </div>
+</div>
+
+<script>
+const IS_ADMIN = {{ 'true' if current_role in ('admin','platform_admin') else 'false' }};
+const PID = {{ p.id }};
+const PROJECT_NAME = {{ project_name_json|safe }};
+const PROJECT_APPROVAL = '{{ p.approval_status or "已通过" }}';
+let currentTid = null;
+
+// v13.0.0.21：导入前快照提示条（?snapshot=<文件名>）
+(function(){
+    try {
+        const snap = new URLSearchParams(location.search).get('snapshot');
+        if (!snap) return;
+        const bar = document.createElement('div');
+        bar.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);top:14px;z-index:9500;'
+            + 'background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;padding:10px 14px;border-radius:8px;'
+            + 'box-shadow:0 6px 20px rgba(0,0,0,.12);font-size:13.5px;display:flex;gap:12px;align-items:center;max-width:92vw;';
+        const txt = document.createElement('span');
+        txt.textContent = '导入前的计划已自动备份：' + snap;
+        const dl = document.createElement('a');
+        dl.href = '/wbs/' + PID + '/snapshot/' + encodeURIComponent(snap);
+        dl.textContent = '下载快照';
+        dl.style.cssText = 'color:#047857;font-weight:600;text-decoration:underline;white-space:nowrap;';
+        const x = document.createElement('span');
+        x.textContent = '×';
+        x.style.cssText = 'cursor:pointer;color:#52637a;font-size:16px;line-height:1;';
+        x.onclick = function(){ bar.remove(); };
+        bar.appendChild(txt); bar.appendChild(dl); bar.appendChild(x);
+        document.body.appendChild(bar);
+    } catch(e) {}
+})();
+
+// v13.0.0.21：非管理员新建任务后提示待审批（?pending=1）
+(function(){
+    try {
+        if (!new URLSearchParams(location.search).get('pending')) return;
+        const hasSnap = !!new URLSearchParams(location.search).get('snapshot');
+        const t = document.createElement('div');
+        t.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);top:' + (hasSnap ? '70px' : '14px') + ';z-index:9500;'
+            + 'background:#fffbeb;border:1px solid #fde68a;color:#92400e;padding:10px 16px;border-radius:8px;'
+            + 'box-shadow:0 6px 20px rgba(0,0,0,.12);font-size:13.5px;';
+        t.textContent = '任务已创建，等待管理员审批通过后才能编辑状态、进度和产出物';
+        t.title = '鼠标悬停暂停，移开后继续计时';
+        document.body.appendChild(t);
+        var remain = 12000, startedAt = 0, timer = null, closed = false;
+        function hide(){ if (closed) return; closed = true; t.style.transition = 'opacity .35s ease'; t.style.opacity = '0'; setTimeout(function(){ t.remove(); }, 350); }
+        function start(){ if (closed || timer) return; startedAt = Date.now(); timer = setTimeout(hide, remain); }
+        function pause(){ if (closed || !timer) return; clearTimeout(timer); timer = null; remain = Math.max(remain - (Date.now() - startedAt), 0); t.style.borderColor = '#f59e0b'; }
+        t.addEventListener('mouseenter', pause);
+        t.addEventListener('mouseleave', function(){ t.style.borderColor = '#fde68a'; start(); });
+        t.addEventListener('pointerenter', pause);
+        t.addEventListener('pointerleave', function(){ t.style.borderColor = '#fde68a'; start(); });
+        start();
+    } catch(e) {}
+})();
+
+// 到期预警跳转定位：?task_highlight=<任务id> → 自动滚动到该行（停在上方工具栏下、视口中部）并闪烁高亮几次
+(function(){
+    try {
+        const m = new URLSearchParams(location.search).get('task_highlight');
+        if (!m) return;
+        // v17.9.39.0：URL 上的 task_highlight 后面会被摘掉（防刷新重复跳转），
+        // 新建任务后判断“这条是否被筛选挡住”需要它，所以先存到全局。
+        window.__WBS_HL_TID = m;
+        const row = document.querySelector('tr[data-tid="' + m + '"]');
+        if (!row) return;
+        const style = document.createElement('style');
+        style.textContent = '@keyframes rowFlash{0%,100%{background:transparent;}50%{background:#fff3b0;}}';
+        document.head.appendChild(style);
+        // 精确滚动定位：任务行停在页面顶部操作栏（约90px）下方，一眼可见
+        const goToRow = (instant) => {
+            try {
+                const top = row.getBoundingClientRect().top + window.scrollY - 90;
+                // 末次校正用瞬时定位：多次 smooth 动画会互相打断，长表格里容易停在半路
+                window.scrollTo({top: Math.max(0, top), behavior: instant ? 'auto' : 'smooth'});
+            } catch(e) {
+                row.scrollIntoView({block: 'center'});
+            }
+        };
+        goToRow();
+        // v13.0.0.27：定位参数用完即摘掉。否则用户在这个页面按 F5 / 刷新，会再次跳转并闪一次，
+        // 看起来像"刷新后自己跳走了"。只保留跳转时的一次定位与高亮。
+        try {
+            const u = new URL(location.href);
+            u.searchParams.delete('task_highlight');
+            const qs = u.searchParams.toString();
+            history.replaceState(null, '', u.pathname + (qs ? '?' + qs : '') + (u.hash || ''));
+        } catch (e) {}
+        // v13.0.0.13：目标行若被折叠（父阶段收起 / 折叠完成 / 状态筛选）先展开，否则滚动落点为空
+        const ensureVisible = () => {
+            try {
+                for (let guard = 0; guard < 8 && row.style.display === 'none'; guard++) {
+                    const code = (row.getAttribute('data-code') || '').trim();
+                    const parts = code.split('.');
+                    let opened = false;
+                    for (let i = 1; i < parts.length && !opened; i++) {
+                        const anc = parts.slice(0, i).join('.');
+                        const ancRow = document.querySelector('tr[data-code="' + anc + '"]');
+                        const btn = ancRow && ancRow.querySelector('.wbs-toggle');
+                        if (btn && btn.textContent.trim() === '▶') { btn.click(); opened = true; }
+                    }
+                    if (!opened) break;
+                }
+                if (row.style.display === 'none' && typeof window.wbsExpandAll === 'function') {
+                    window.wbsExpandAll();
+                }
+            } catch (e) {}
+        };
+        const boot = (instant) => { ensureVisible(); goToRow(instant); };
+        // 页面渲染/缩放布局可能影响定位：兜底再补几次，末次瞬时校正确保最终落在可视区
+        setTimeout(function(){ boot(false); }, 120);
+        setTimeout(function(){ boot(false); }, 350);
+        setTimeout(function(){ boot(true); }, 800);
+        let n = 0;
+        const timer = setInterval(() => {
+            row.style.background = (n % 2 === 0) ? '#fff3b0' : '';
+            if (++n >= 7) { clearInterval(timer); row.style.background = ''; }
+        }, 400);
+    } catch(e) {}
+})();
+
+// 普通用户：表格里的只读字段（无编辑控件、纯文本的格子）给出悬停提示，避免"点了没反应"
+if (!IS_ADMIN) {
+    document.querySelectorAll('#wbsTable td').forEach(td => {
+        if (!td.querySelector('.cell,.status-select,.prog-range,.prog-val,button,input,label,a') && !td.title && td.textContent.trim()) {
+            td.title = '该字段由项目负责人或管理员维护；如需调整请联系项目负责人';
+        }
+    });
+}
+
+function tryImport() {
+    if (!IS_ADMIN && PROJECT_APPROVAL !== '已通过') {
+        alert('项目正在等待管理员审批，审批通过后才能导入任务。');
+        return;
+    }
+    // v13.0.0.21：导入前先自动下载当前计划快照，用户在快照基础上改，避免忘记留底
+    const snapUrl = '/wbs/' + PID + '/export?tag=preimport&_=' + Date.now();
+    const stamp = new Date();
+    const pad = n => (n < 10 ? '0' : '') + n;
+    const name = 'WBS_' + PROJECT_NAME + '_导入前快照_' + stamp.getFullYear() + pad(stamp.getMonth() + 1)
+        + pad(stamp.getDate()) + '_' + pad(stamp.getHours()) + pad(stamp.getMinutes()) + pad(stamp.getSeconds()) + '.xlsx';
+    const a = document.createElement('a');
+    a.href = snapUrl; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    const label = document.getElementById('importSnapName');
+    if (label) label.textContent = name;
+    const mask = document.getElementById('importTipMask');
+    if (mask) mask.style.display = 'flex';
+    if (window.uiLockScroll) uiLockScroll(true);
+}
+
+function importTipContinue() {
+    const mask = document.getElementById('importTipMask');
+    if (mask) mask.style.display = 'none';
+    if (window.uiLockScroll) uiLockScroll(false);
+    document.getElementById('importRealFile').click();
+}
+
+// ===== v13.0.0.22（P0）：导入先预览差异，确认后才写库 =====
+let pendingImportFile = null;
+
+function onImportFileChosen(input) {
+    const f = input.files && input.files[0];
+    if (!f) return;
+    pendingImportFile = f;
+    input.value = '';
+    const fd = new FormData();
+    fd.append('file', f);
+    fd.append('preview', '1');
+    fetch('/wbs/' + PID + '/import', { method: 'POST', body: fd })
+        .then(r => r.json())
+        .then(res => renderImportPreview(res, f.name))
+        .catch(() => {
+            if (confirm('差异预览没取到，是否直接导入？')) doImportNow();
+        });
+}
+
+function renderImportPreview(res, fname) {
+    res = res || {};
+    res.counts = res.counts || {};
+    res.add = res.add || [];
+    res.update = res.update || [];
+    res.missing = res.missing || [];
+    res.errors = res.errors || [];
+    document.getElementById('importPreviewFile').textContent = fname || '—';
+    const body = document.getElementById('importPreviewBody');
+    const btn = document.getElementById('importConfirmBtn');
+    const c = res.counts || {};
+    let html = '';
+
+    if (!res.ok) {
+        btn.disabled = true; btn.style.opacity = '.5'; btn.textContent = '请先修正文件';
+        html = '<div style="background:#fef2f2;border:1px solid #fecaca;color:#991b1b;padding:10px 12px;border-radius:6px;margin-bottom:10px;">'
+             + '文件有问题，本次不会导入：'
+             + (res.errors || []).map(e => '<div style="margin-top:4px;">· ' + e + '</div>').join('')
+             + (res.moreErrors ? '<div style="margin-top:4px;">· …共 ' + (res.errors.length + res.moreErrors) + ' 处</div>' : '')
+             + '</div>';
+    } else {
+        btn.disabled = false; btn.style.opacity = '1'; btn.textContent = '确认导入';
+        html = '<div style="display:flex;gap:10px;margin-bottom:12px;">'
+             + '<span style="flex:1;background:#eff6ff;border:1px solid #bfdbfe;border-radius:6px;padding:8px 10px;text-align:center;">新增 <b style="color:#1d4ed8;">' + (c.add || 0) + '</b> 条</span>'
+             + '<span style="flex:1;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:8px 10px;text-align:center;">更新 <b style="color:#b45309;">' + (c.update || 0) + '</b> 条</span>'
+             + '<span style="flex:1;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:8px 10px;text-align:center;">不会删除 <b>' + (c.missing || 0) + '</b> 条</span>'
+             + '</div>';
+
+        if (res.risky > 0) {
+            html += '<div style="background:#fffbeb;border:1px solid #fde68a;color:#92400e;padding:9px 12px;border-radius:6px;margin-bottom:10px;">'
+                 + '有 <b>' + res.risky + '</b> 条更新会影响已有数据，请逐条确认（尤其是已有产出物的任务）：'
+                 + '</div>';
+        }
+        if (res.suspects && res.suspects.length) {
+            html += '<div style="background:#fef2f2;border:1px solid #fecaca;color:#991b1b;padding:9px 12px;border-radius:6px;margin-bottom:10px;">'
+                 + '疑似改编号：' + res.suspects.map(x => '「' + x.from + '」→「' + x.to + '」（' + x.name + '）').join('；')
+                 + '。系统会当作「新增一条 + 老编号原样保留」，老任务的产出物不会跟过去。'
+                 + '</div>';
+        }
+
+        if (res.add && res.add.length) {
+            html += '<div style="margin:8px 0 4px;font-weight:600;color:#166534;">新增</div>';
+            html += res.add.map(a => '<div style="padding:3px 0;border-bottom:1px dashed #eef2f7;">· ' + a.code + '　' + a.name + '</div>').join('');
+        }
+        if (res.update && res.update.length) {
+            html += '<div style="margin:12px 0 4px;font-weight:600;color:#b45309;">更新（按编号覆盖这些任务的内容）</div>';
+            html += res.update.map(u => '<div style="padding:4px 0;border-bottom:1px dashed #eef2f7;">· ' + u.code + '　' + u.name
+                 + (u.warn && u.warn.length ? '<div style="color:#92400e;font-size:13px;padding-left:12px;">⚠ ' + u.warn.join('；') + '</div>' : '')
+                 + '</div>').join('');
+        }
+        if (res.missing && res.missing.length) {
+            html += '<div style="margin:12px 0 4px;font-weight:600;color:#475569;">文件里没有、系统里保留（导入不会删除任务）</div>';
+            html += res.missing.map(m => '<div style="padding:3px 0;border-bottom:1px dashed #eef2f7;color:#52637a;">· ' + m.code + '　' + m.name
+                 + (m.has_att ? '　（有产出物，会继续保留）' : '') + '</div>').join('');
+        }
+        if (!res.add.length && !res.update.length) {
+            html += '<div style="color:#52637a;">这份文件和系统里的计划没有差异。</div>';
+        }
+    }
+    body.innerHTML = html;
+    document.getElementById('importPreviewMask').style.display = 'flex';
+    if (window.uiLockScroll) uiLockScroll(true);
+    if (btn && !btn.disabled) btn.focus();
+}
+
+function closeImportPreview() {
+    document.getElementById('importPreviewMask').style.display = 'none';
+    pendingImportFile = null;
+    if (window.uiLockScroll) uiLockScroll(false);
+}
+
+function doImportNow() {
+    if (!pendingImportFile) return;
+    const btn = document.getElementById('importConfirmBtn');
+    if (btn) { btn.disabled = true; btn.textContent = '导入中…'; }
+    const fd = new FormData();
+    fd.append('file', pendingImportFile);
+    fetch('/wbs/' + PID + '/import', { method: 'POST', body: fd })
+        .then(r => { window.location.href = r.url || ('/wbs/' + PID); })
+        .catch(() => { alert('导入失败，请重试'); if (btn) { btn.disabled = false; btn.textContent = '确认导入'; } });
+}
+
+function importTipClose() {
+    const mask = document.getElementById('importTipMask');
+    if (mask) mask.style.display = 'none';
+    if (window.uiLockScroll) uiLockScroll(false);
+}
+
+document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') return;
+    const preview = document.getElementById('importPreviewMask');
+    if (preview && preview.style.display === 'flex') { closeImportPreview(); return; }
+    const tip = document.getElementById('importTipMask');
+    if (tip && tip.style.display === 'flex') { importTipClose(); return; }
+    const notes = document.getElementById('noteModal');
+    if (notes && notes.style.display === 'block') closeNotes();
+});
+
+function batchApprove(action) {
+    const tip = action === 'approve' ? '确认通过本项目所有待审批任务？' : '确认驳回本项目所有待审批任务？';
+    if (!confirm(tip)) return;
+    fetch(`/wbs/project/${PID}/tasks/approve`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: `action=${action}`
+    }).then(r => r.json()).then(d => {
+        if (d.ok) location.reload();
+        else alert(d.msg || '操作失败');
+    });
+}
+
+function resubmitTasks() {
+    if (!confirm('确认重新提交本项目所有被驳回的任务？')) return;
+    fetch(`/wbs/project/${PID}/tasks/resubmit`, {method: 'POST'})
+    .then(r => r.json()).then(d => {
+        if (d.ok) { alert(`已重新提交 ${d.count} 条任务，等待管理员审批`); location.reload(); }
+        else alert(d.msg || '操作失败');
+    });
+}
+
+function resubmitProject() {
+    if (!confirm('确认重新提交该项目审批？')) return;
+    fetch(`/wbs/project/${PID}/resubmit`, {method: 'POST'})
+    .then(r => r.json()).then(d => {
+        if (d.ok) location.reload();
+        else alert(d.msg || '操作失败');
+    });
+}
+
+// WBS 长文本编辑：统一走居中弹窗，避免窄单元格里只看到一小条内容。
+// v17.9.31.0：备注、阶段/任务、工作内容、交付物标准共用同一套多行编辑器；
+// 遮罩误点不关闭，Esc/取消在有改动时二次确认，刷新/崩溃可从本地草稿恢复。
+const WBS_TEXT_FIELDS = {
+    name: {
+        title: '编辑阶段/任务',
+        height: 120,
+        placeholder: '一句话说清这条任务要做什么',
+        tip: '名称会显示在 WBS 列表、待办和导出表中'
+    },
+    work_content: {
+        title: '编辑工作内容',
+        height: 280,
+        placeholder: '具体做什么、做到哪一步，可分多行写',
+        tip: '可写目标、范围、关键动作；支持多行'
+    },
+    deliverable: {
+        title: '编辑交付物标准',
+        height: 180,
+        placeholder: '交付什么、格式要求、达到什么验收标准',
+        tip: '写清交付物名称、格式和验收标准'
+    },
+    remark: {
+        title: '编辑备注',
+        height: 260,
+        placeholder: '补充说明，支持多行',
+        tip: '补充说明，支持多行'
+    }
+};
+
+function openTextEditor(el, tid, field, old, opts) {
+    if (document.querySelector('[data-wbs-text-editor]')) return;
+    const readonly = !!(opts && opts.readOnly);
+    const cfg = WBS_TEXT_FIELDS[field] || WBS_TEXT_FIELDS.remark;
+    const draftKey = `wbsTextDraft:${tid}:${field}`;
+    const mask = document.createElement('div');
+    mask.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px;box-sizing:border-box;';
+    const box = document.createElement('div');
+    box.style.cssText = 'background:#fff;border-radius:12px;padding:20px 22px 16px;width:720px;max-width:94vw;max-height:88vh;box-shadow:0 20px 60px rgba(0,0,0,.3);box-sizing:border-box;display:flex;flex-direction:column;';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.setAttribute('aria-labelledby', 'wbsEditorTitle');
+
+    const head = document.createElement('div');
+    head.style.cssText = 'display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:10px;';
+    const headText = document.createElement('div');
+    const h = document.createElement('div');
+    h.id = 'wbsEditorTitle';
+    h.textContent = readonly ? (cfg.title + '（只读）') : cfg.title;
+    h.style.cssText = 'font-size:16px;font-weight:600;color:#111827;line-height:1.4;';
+    const sub = document.createElement('div');
+    sub.textContent = readonly ? '只读查看 · 需要修改请联系项目负责人 / 管理员' : cfg.tip + ' · Ctrl+Enter 保存';
+    sub.style.cssText = 'font-size:13px;color:#52637a;margin-top:3px;';
+    headText.appendChild(h); headText.appendChild(sub);
+
+    const xBtn = document.createElement('button');
+    xBtn.type = 'button';
+    xBtn.textContent = '×';
+    xBtn.title = '关闭';
+    xBtn.setAttribute('aria-label', '关闭');
+    xBtn.style.cssText = 'border:none;background:transparent;color:#64748b;font-size:24px;line-height:1;cursor:pointer;padding:0 2px;margin-top:-4px;';
+    head.appendChild(headText); head.appendChild(xBtn);
+
+    const row = el.closest('tr');
+    const code = row ? (row.dataset.code || '') : '';
+    if (code) {
+        const ctx = document.createElement('div');
+        ctx.textContent = `任务 ${code}`;
+        ctx.style.cssText = 'display:inline-block;align-self:flex-start;background:#eef2ff;color:#3730a3;border-radius:5px;padding:2px 8px;font-size:12.5px;margin-bottom:8px;';
+        box.appendChild(head);
+        box.appendChild(ctx);
+    } else {
+        box.appendChild(head);
+    }
+
+    const ta = document.createElement('textarea');
+    // v17.9.40.0：工作内容 / 交付物标准支持直接贴图
+    const pasteTokens = (el.dataset && el.dataset.pasteTokens) ? el.dataset.pasteTokens.split(',').filter(Boolean) : [];
+    const canPaste = !readonly && (field === 'work_content' || field === 'deliverable' || field === 'remark');
+    if (canPaste) {
+        ta.addEventListener('paste', ev => {
+            const dt = ev.clipboardData || window.clipboardData;
+            if (!dt || !dt.files || !dt.files.length) return;
+            const imgs = Array.prototype.filter.call(dt.files, f => /^image\/(png|jpeg|gif|webp)$/i.test(f.type || ''));
+            if (!imgs.length) return;
+            ev.preventDefault();
+            if (pasteTokens.length + imgs.length > 5) { alert('一个字段最多贴 5 张图'); return; }
+            imgs.forEach(f => {
+                if (f.size > 5 * 1024 * 1024) { alert('单张图不能超过 5MB'); return; }
+                const fd = new FormData();
+                fd.append('file', f, f.name || 'paste.png');
+                status.textContent = '正在上传图片…';
+                status.style.color = '#52637a';
+                fetch('/api/paste-image', {method: 'POST', body: fd, credentials: 'same-origin'})
+                    .then(r => r.json()).then(j => {
+                        if (!j.ok) { status.textContent = '贴图失败：' + (j.msg || '请重试'); status.style.color = '#b91c1c'; return; }
+                        pasteTokens.push(j.token);
+                        const s0 = ta.selectionStart == null ? ta.value.length : ta.selectionStart;
+                        const s1 = ta.selectionEnd == null ? s0 : ta.selectionEnd;
+                        const tag = '[图' + pasteTokens.length + ']';
+                        ta.value = ta.value.slice(0, s0) + tag + ta.value.slice(s1);
+                        ta.selectionStart = ta.selectionEnd = s0 + tag.length;
+                        ta.dispatchEvent(new Event('input'));
+                        status.textContent = '图片已插入 ' + tag + '，保存后才会写进系统';
+                        status.style.color = '#b45309';
+                    }).catch(() => {
+                        status.textContent = '贴图失败：网络异常，请重试';
+                        status.style.color = '#b91c1c';
+                    });
+            });
+        });
+    }
+    ta.style.cssText = `width:100%;height:${cfg.height}px;min-height:110px;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:8px;padding:10px 12px;font-size:15px;line-height:1.7;resize:vertical;outline:none;font-family:inherit;color:#111827;background:#fff;`;
+    ta.placeholder = cfg.placeholder;
+    ta.value = old;
+    if (readonly) { ta.readOnly = true; ta.style.background = '#f8fafc'; ta.style.cursor = 'default'; ta.style.height = Math.max(cfg.height + 60, 200) + 'px'; }
+    ta.addEventListener('focus', () => { ta.style.borderColor = '#2563eb'; ta.style.boxShadow = '0 0 0 3px #dbeafe'; });
+    ta.addEventListener('blur', () => { ta.style.borderColor = '#cbd5e1'; ta.style.boxShadow = 'none'; });
+
+    const status = document.createElement('div');
+    status.style.cssText = 'min-height:20px;font-size:12.5px;color:#64748b;margin-top:7px;line-height:1.45;';
+    status.textContent = readonly ? '此字段只有项目负责人 / 管理员可修改' : '点击空白处不会关闭，避免误触丢失内容';
+
+    const btns = document.createElement('div');
+    btns.style.cssText = 'margin-top:10px;display:flex;justify-content:flex-end;align-items:center;gap:10px;';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = readonly ? '关闭' : '取消';
+    cancel.style.cssText = 'padding:8px 20px;border:1px solid #cbd5e1;background:#fff;border-radius:8px;font-size:14px;cursor:pointer;color:#374151;';
+    const save = document.createElement('button');
+    save.type = 'button';
+    save.textContent = '保存';
+    save.style.cssText = 'padding:8px 24px;border:none;background:#2563eb;color:#fff;border-radius:8px;font-size:14px;cursor:pointer;';
+    btns.appendChild(cancel);
+    if (!readonly) btns.appendChild(save);
+    box.appendChild(ta); box.appendChild(status); box.appendChild(btns);
+    mask.appendChild(box);
+    mask.setAttribute('data-wbs-text-editor', '1');
+    document.body.appendChild(mask);
+    if (window.uiLockScroll) uiLockScroll(true);
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+
+    // 恢复同一任务+字段的未保存草稿；只有“打开弹窗时的原值”仍一致才恢复，避免旧草稿覆盖新内容
+    if (!readonly) try {
+        const raw = localStorage.getItem(draftKey);
+        if (raw) {
+            const obj = JSON.parse(raw);
+            const fresh = obj && typeof obj.v === 'string' && obj.base === old
+                && (Date.now() - Number(obj.ts || 0) < 7 * 24 * 3600 * 1000);
+            if (fresh && obj.v !== old) {
+                ta.value = obj.v;
+                status.textContent = '已恢复上次未保存的草稿；保存后才会写入系统';
+                status.style.color = '#b45309';
+            } else {
+                localStorage.removeItem(draftKey);
+            }
+        }
+    } catch (e) {}
+
+    let closed = false, saving = false, saved = false;
+    const isDirty = () => !readonly && ta.value !== old;
+    const beforeUnload = e => {
+        if (closed || !isDirty()) return;
+        e.preventDefault();
+        e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', beforeUnload);
+
+    const clearDraft = () => { try { localStorage.removeItem(draftKey); } catch (e) {} };
+    const close = () => {
+        if (closed) return;
+        closed = true;
+        mask.remove();
+        document.removeEventListener('keydown', escClose, true);
+        window.removeEventListener('beforeunload', beforeUnload);
+        if (window.uiLockScroll) uiLockScroll(false);
+        if (saved) clearDraft();
+    };
+    const requestClose = () => {
+        if (saving || closed) return;
+        if (isDirty() && !confirm('当前修改尚未保存，确定关闭并放弃吗？')) return;
+        clearDraft();
+        close();
+    };
+    function escClose(e) {
+        if (e.key !== 'Escape') return;
+        e.preventDefault(); e.stopPropagation();
+        requestClose();
+    }
+    document.addEventListener('keydown', escClose, true);
+    cancel.onclick = requestClose;
+    xBtn.onclick = requestClose;
+    // 遮罩点击刻意不关闭：长文本编辑最容易在拖动选择文字时误触
+    mask.addEventListener('click', e => {
+        if (e.target === mask) {
+            status.textContent = '点击空白处不会关闭；请用“保存”或“取消”退出';
+            status.style.color = '#b45309';
+        }
+    });
+
+    const submit = () => {
+        if (readonly || saving || closed) return;
+        if (!isDirty()) { clearDraft(); close(); return; }
+        saving = true;
+        save.disabled = true;
+        save.style.opacity = '0.65';
+        status.textContent = '正在保存…';
+        status.style.color = '#52637a';
+        const v = ta.value;
+        fetch(`/wbs/task/${tid}/inline`, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({field, value: v, tokens: canPaste ? pasteTokens : undefined})
+        }).then(r => r.json()).then(res => {
+            if (res.ok) {
+                saved = true;
+                if (res.disp_html) { el.innerHTML = res.disp_html; }
+                else { el.textContent = (res.disp !== undefined && res.disp !== null) ? res.disp : v; }
+                if (canPaste) { el.dataset.pasteTokens = pasteTokens.join(','); }
+                close();
+            } else {
+                status.textContent = res.msg || '保存失败，内容已保留，请重试';
+                status.style.color = '#b91c1c';
+                saving = false; save.disabled = false; save.style.opacity = '1';
+            }
+        }).catch(() => {
+            status.textContent = '网络异常，保存失败；内容已保留，请重试';
+            status.style.color = '#b91c1c';
+            saving = false; save.disabled = false; save.style.opacity = '1';
+        });
+    };
+    save.onclick = submit;
+    ta.addEventListener('input', () => {
+        status.textContent = '未保存 · 点击空白处不会关闭';
+        status.style.color = '#b45309';
+        try { localStorage.setItem(draftKey, JSON.stringify({v: ta.value, base: old, ts: Date.now()})); } catch (e) {}
+    });
+    ta.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); }
+    });
+}
+
+// ===== v13.0.0.13 负责人选择器：输入即筛（显示名/用户名均可命中），候选区灰字标唯一 username =====
+const PICK_USERS = {{ pick_users_json|safe }};
+const pickEsc = (function(){
+    const d = document.createElement('div');
+    return function(s){ d.textContent = (s == null ? '' : String(s)); return d.innerHTML; };
+})();
+
+function attachPicker(input, onPick, multi) {
+    if (!input || !input.parentNode) return null;
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'position:relative;width:100%;';
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+    input.autocomplete = 'off';
+    const list = document.createElement('ul');
+    list.style.cssText = 'position:absolute;z-index:9999;left:0;right:0;top:100%;max-height:220px;overflow:auto;'
+        + 'background:#fff;border:1px solid #cbd5e1;border-radius:6px;box-shadow:0 6px 16px rgba(0,0,0,.12);'
+        + 'margin:2px 0 0;padding:4px 0;list-style:none;display:none;';
+    wrap.appendChild(list);
+
+    let items = [], active = -1, picked = null;
+    const close = () => { list.style.display = 'none'; active = -1; };
+
+    function render(q) {
+        const key = (q || '').trim().toLowerCase();
+        items = (PICK_USERS || []).filter(u => {
+            if (!key) return true;
+            const dn = (u.display_name || '').toLowerCase();
+            return dn.indexOf(key) >= 0 || (u.username || '').toLowerCase().indexOf(key) >= 0;
+        }).slice(0, 20);
+        list.innerHTML = items.length
+            ? items.map((u, i) => '<li data-i="' + i + '" style="display:flex;justify-content:space-between;gap:10px;'
+                + 'padding:6px 10px;cursor:pointer;font-size:13.5px;">'
+                + '<span>' + pickEsc(u.display_name || u.username) + '</span>'
+                + '<span style="color:#52637a;font-size:12.5px;">' + pickEsc(u.username) + '</span></li>').join('')
+            : '<li style="padding:6px 10px;color:#52637a;font-size:13px;">无匹配人员（可直接保留原文）</li>';
+        list.style.display = 'block';
+        active = -1;
+    }
+
+    function choose(i) {
+        const u = items[i];
+        if (!u) return;
+        picked = u;
+        const name = u.display_name || u.username;
+        if (multi) {
+            const parts = (input.value || '').split(/[,，、;；]/).map(x => x.trim()).filter(Boolean);
+            if (!parts.includes(name)) parts.push(name);
+            input.value = parts.join('、');
+        } else {
+            input.value = name;
+        }
+        close();
+        if (onPick) onPick(u);
+    }
+
+    input.addEventListener('focus', () => {
+        // 行内编辑负责人时输入框里已有“李研发”，直接键入会拼成“李研发李”。
+        // 聚焦即全选：键入直接替换旧值；同时展示全部候选人。
+        input.dataset.baseValue = input.value || '';
+        try { input.select(); } catch (e) {}
+        render('');
+    });
+    input.addEventListener('click', () => { try { input.select(); } catch (e) {} });
+    input.addEventListener('input', () => {
+        const base = input.dataset.baseValue || '';
+        if (base && input.value.length > base.length && input.value.slice(0, base.length) === base) {
+            input.value = input.value.slice(base.length);
+        }
+        input.dataset.baseValue = '';
+        picked = null;
+        render(input.value);
+    });
+    input.addEventListener('beforeinput', e => {
+        // insertText 不一定带 keydown（中文输入法/移动端），这里直接替换旧值。
+        if (e.inputType === 'insertText' && input.dataset.baseValue) {
+            e.preventDefault();
+            input.value = e.data || '';
+            input.dataset.baseValue = '';
+            input.dispatchEvent(new Event('input', {bubbles: true}));
+        }
+    });
+    input.addEventListener('compositionstart', () => {
+        if (input.dataset.baseValue) { input.value = ''; input.dataset.baseValue = ''; }
+    });
+    input.addEventListener('keydown', e => {
+        // 已有负责人时直接键入＝换人：先清空旧值，避免光标停在中间插入成“李研李发”。
+        if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && input.value) {
+            input.value = ''; input.dataset.baseValue = '';
+        }
+        if (list.style.display === 'none') { if (e.key === 'ArrowDown') render(input.value); return; }
+        if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(active + 1, items.length - 1); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(active - 1, 0); }
+        else if (e.key === 'Enter') {
+            // 候选打开时 Enter 只负责选人；没有高亮项也不要让外层表单抢去提交。
+            if (list.style.display !== 'none') e.preventDefault();
+            if (active >= 0) choose(active);
+        }
+        else if (e.key === 'Escape') {
+            // 候选打开时 Esc 只收候选，不关闭新建任务抽屉。
+            if (list.style.display !== 'none') {
+                e.preventDefault();
+                e.stopPropagation();
+                close();
+            }
+        }
+        Array.from(list.children).forEach((li, i) => { li.style.background = (i === active) ? '#eff6ff' : ''; });
+    });
+    list.addEventListener('mousedown', e => {
+        const li = e.target.closest ? e.target.closest('li[data-i]') : null;
+        if (!li) return;
+        e.preventDefault();
+        choose(parseInt(li.getAttribute('data-i'), 10));
+    });
+    input.addEventListener('blur', () => setTimeout(close, 150));
+    return { picked: () => picked };
+}
+
+// ===== v13.0.0.19 悬浮球新建任务 =====
+const ntOwnerEl = document.getElementById('nt_owner');
+if (ntOwnerEl) attachPicker(ntOwnerEl);
+// v17.9.32.0：协作/支撑按用户要求只做文本，不再挂人员选择器（写人名、部门、供应商都行）
+const ntCollabEl = document.getElementById('nt_collab');
+if (ntCollabEl) {
+    ntCollabEl.autocomplete = 'off';
+    ntCollabEl.placeholder = '如：研发协助、供应商支持（多人用、分隔）';
+}
+function ntEscHandler(e){ if(e.key === 'Escape') closeNewTaskDrawer(); }
+(function () {
+    const fab = document.getElementById('fabNewTask');
+    if (!fab) return;
+    fab.addEventListener('mouseenter', function () { fab.style.opacity = '1'; fab.style.transform = 'scale(1.06)'; });
+    fab.addEventListener('mouseleave', function () { fab.style.opacity = '.9'; fab.style.transform = 'scale(1)'; });
+})();
+
+const NT_DRAFT_KEY = '__bos_wbs_task_new:{{ session.get("username") or "anon" }}:' + PID;
+function ntDraftFields(){
+    return ['nt_wbs','nt_name','nt_work','nt_owner','nt_collab','nt_task_type','nt_version','nt_demand','nt_start','nt_end','nt_deliv','nt_remark'];
+}
+function saveNewTaskDraft(){
+    const data = {};
+    ntDraftFields().forEach(function(id){ const el=document.getElementById(id); if(el) data[id]=el.value; });
+    try { localStorage.setItem(NT_DRAFT_KEY, JSON.stringify({ts:Date.now(), data:data})); } catch(e) {}
+    const msg = document.getElementById('nt_msg');
+    if (msg) { msg.textContent = '草稿已保存（仅本机浏览器，不创建任务）'; msg.style.display='block'; msg.style.color='#166534'; }
+}
+function restoreNewTaskDraft(){
+    let draft = null;
+    try { draft = JSON.parse(localStorage.getItem(NT_DRAFT_KEY) || 'null'); } catch(e) {}
+    if (!draft || !draft.data) return false;
+    ntDraftFields().forEach(function(id){ const el=document.getElementById(id); if(el && Object.prototype.hasOwnProperty.call(draft.data,id)) el.value=draft.data[id]; });
+    const msg = document.getElementById('nt_msg');
+    if (msg) { msg.textContent = '已恢复上次保存的任务草稿'; msg.style.display='block'; msg.style.color='#1d4ed8'; }
+    return true;
+}
+function openNewTaskDrawer(){
+    const mask = document.getElementById('newTaskMask');
+    if (!mask) return;
+    mask.style.display = 'block';
+    if (window.uiLockScroll) uiLockScroll(true);
+    const msg = document.getElementById('nt_msg');
+    if (msg) { msg.style.display = 'none'; msg.textContent = ''; msg.style.color='#c0392b'; }
+    restoreNewTaskDraft();
+    document.addEventListener('keydown', ntEscHandler);
+    setTimeout(function(){ const el = document.getElementById('nt_wbs'); if (el) el.focus(); }, 60);
+}
+function closeNewTaskDrawer(){
+    const mask = document.getElementById('newTaskMask');
+    if (mask) mask.style.display = 'none';
+    document.removeEventListener('keydown', ntEscHandler);
+    if (window.uiLockScroll) uiLockScroll(false);
+}
+function submitNewTask(){
+    const val = function(id){ const el = document.getElementById(id); return el ? el.value : ''; };
+    const code = (val('nt_wbs') || '').trim();
+    const name = (val('nt_name') || '').trim();
+    const msg = document.getElementById('nt_msg');
+    const show = function(t){ if (msg) { msg.textContent = t; msg.style.display = 'block'; } };
+    if (!code || !name) { show('WBS 编号和任务名称必填'); return; }
+    const btn = document.getElementById('nt_submit');
+    if (btn) { btn.disabled = true; btn.textContent = '创建中…'; }
+    const fd = new FormData();
+    fd.append('wbs_code', code);
+    fd.append('name', name);
+    fd.append('work_content', val('nt_work'));
+    fd.append('owner', val('nt_owner'));
+    fd.append('collaborators', val('nt_collab'));
+    fd.append('plan_start', val('nt_start'));
+    fd.append('plan_end', val('nt_end'));
+    fd.append('deliverable', val('nt_deliv'));
+    fd.append('remark', val('nt_remark'));
+    fd.append('task_type', val('nt_task_type'));
+    var verEl = document.getElementById('nt_version');
+    var verMode = 'demand';
+    var verValue = '';
+    var verProduct = '';
+    if (verEl) {
+        var opt = verEl.options[verEl.selectedIndex];
+        verMode = (opt && opt.getAttribute('data-mode')) || (verEl.value === '__none__' ? 'none' : (verEl.value ? 'explicit' : 'demand'));
+        if (verMode === 'explicit') {
+            verValue = verEl.value;
+            verProduct = opt ? (opt.getAttribute('data-product') || '') : '';
+        }
+    }
+    fd.append('version_mode', verMode);
+    fd.append('version_no', verValue);
+    fd.append('version_product', verProduct);
+    fd.append('demand_no', val('nt_demand'));
+    fetch('/wbs/' + PID + '/task/quickadd', { method: 'POST', body: fd })
+        .then(r => r.json())
+        .then(res => {
+            if (res.ok) {
+                try { localStorage.removeItem(NT_DRAFT_KEY); } catch(e) {}
+                closeNewTaskDrawer();
+                // v17.9.39.0：跳回时带上当前的搜索词、月份、状态筛选，否则新建一条任务就把用户的筛选全清掉，
+                // 任务一多就很难接着看原来的视图（这是用户反馈的第 3 个问题）。
+                var q = new URLSearchParams(location.search);
+                q.delete('task_highlight'); q.delete('pending');
+                if (res.tid) q.set('task_highlight', res.tid);
+                if (res.pending) q.set('pending', '1');
+                var qs = q.toString();
+                location.href = '/wbs/' + PID + (qs ? ('?' + qs) : '');
+            } else {
+                show(res.msg || '创建失败');
+            }
+        })
+        .catch(() => show('创建失败，请检查网络后重试'))
+        .finally(() => { if (btn) { btn.disabled = false; btn.textContent = '创建任务'; } });
+}
+
+// 行内编辑已有任务（页面只给有权编辑的字段挂 .cell，最终以后端权限校验为准）
+document.querySelectorAll('.cell').forEach(el => {
+    el.addEventListener('click', () => {
+        if (el.dataset.editing) return;
+        const tid = el.dataset.tid, field = el.dataset.field;
+        const old = el.textContent;
+        // 长文本字段：阶段/任务、工作内容、交付物标准、备注统一走多行弹窗
+        if (WBS_TEXT_FIELDS[field]) { openTextEditor(el, tid, field, old); return; }
+        const input = document.createElement('input');
+        input.value = old;
+        input.style.cssText = 'width:100%;padding:4px;border:1px solid #2563eb;border-radius:4px;font-size:13.5px;box-sizing:border-box;';
+        let pickedDisplay = '';
+        // v16.0.8.2：先把 input 挂进单元格，再初始化选人控件。
+        // 之前 owner 分支先 attachPicker 再挂载，input.parentNode 为 null，
+        // 选人控件 insertBefore 直接抛错，整段脚本中断，管理员点负责人没有任何反应。
+        el.innerHTML = ''; el.appendChild(input);
+        if (field === 'owner') {
+            attachPicker(input, u => { pickedDisplay = u.display_name || u.username; });
+        }
+        el.dataset.editing = '1'; input.focus();
+        const save = () => {
+            const v = input.value;
+            fetch(`/wbs/task/${tid}/inline`, {
+                method:'POST', headers:{'Content-Type':'application/json'},
+                body: JSON.stringify({field, value:v})
+            }).then(r=>r.json()).then(res => {
+                if (res.ok) {
+                    // 编号变更会改变层级、排序和缩进，必须刷新整页才能让行归位
+                    if (res.reload) { location.reload(); return; }
+                    el.textContent = res.disp || pickedDisplay || v;
+                }
+                else { alert(res.msg||'保存失败'); el.textContent = old; }
+                el.dataset.editing = '';
+            }).catch(()=>{ el.textContent = old; el.dataset.editing=''; });
+        };
+        input.onblur = save;
+        input.onkeydown = e => { if(e.key==='Enter') input.blur(); };
+    });
+});
+
+
+// v17.9.31.1：工作内容 / 交付物标准 列宽有限、最多显示 3 行；无编辑权的人点开只读弹窗看全文
+document.querySelectorAll('.wbs-ro').forEach(el => {
+    el.addEventListener('click', () => {
+        openTextEditor(el, el.dataset.tid, el.dataset.field, el.textContent, {readOnly: true});
+    });
+});
+// 被截断的单元格补 title，鼠标悬停能看全文，避免“只剩三行 + 省略号”看不出后面写了什么
+requestAnimationFrame(() => {
+    document.querySelectorAll('#wbsTable td.wbs-long > span').forEach(sp => {
+        if (sp.scrollHeight > sp.clientHeight + 2) sp.title = sp.textContent.trim();
+    });
+});
+
+// v13.0.0.29：把某个任务行的状态/进度直接刷成给定值（用于自身联动与父任务上卷的即时回显）
+function wbsSetRow(tid, st, pg) {
+    var tr = document.querySelector('tr[data-tid="' + tid + '"]');
+    if (!tr) return;
+    if (st) {
+        var sel = tr.querySelector('.status-select');
+        if (sel) {
+            sel.value = st; sel.dataset.prev = st;
+            sel.style.background = st === '已完成' ? '#d4edda' : st === '进行中' ? '#cce5ff' : st === '阻塞' ? '#f8d7da' : '#fff';
+        }
+        tr.setAttribute('data-status', st);
+    }
+    if (pg !== null && pg !== undefined) {
+        var rg = tr.querySelector('.prog-range');
+        if (rg) { rg.value = pg; rg.style.setProperty('--fill', pg + '%'); }
+        var fl = tr.querySelector('.prog-auto .fill');
+        if (fl) { fl.style.width = pg + '%'; }
+        var pv = tr.querySelector('.prog-val');
+        if (pv) { pv.textContent = pg + '%'; }
+    }
+}
+
+// 状态下拉
+document.querySelectorAll('.status-select').forEach(sel => {
+    sel.addEventListener('change', () => {
+        const oldVal = sel.dataset.prev || sel.value;
+        fetch(`/wbs/task/${sel.dataset.tid}/inline`, {
+            method:'POST', headers:{'Content-Type':'application/json'},
+            body: JSON.stringify({field:'status', value:sel.value})
+        }).then(r=>r.json()).then(res => {
+            if(res.ok) {
+                sel.dataset.prev = sel.value;
+                sel.style.background = sel.value==='已完成'?'#d4edda':sel.value==='进行中'?'#cce5ff':sel.value==='阻塞'?'#f8d7da':'#fff';
+                // v12.7.10.22 修复：同步这一行的 data-status，否则筛选/计数还按改之前的旧状态算
+                var trRow = sel.closest('tr');
+                if (trRow) { trRow.setAttribute('data-status', sel.value); }
+                // v13.0.0.29：后端会做状态↔进度联动与父任务上卷，这里直接回显，不用刷新页面
+                if (res.linked) {
+                    if (res.linked.status) { sel.value = res.linked.status; sel.dataset.prev = res.linked.status; sel.style.background = res.linked.status==='已完成'?'#d4edda':res.linked.status==='进行中'?'#cce5ff':res.linked.status==='阻塞'?'#f8d7da':'#fff'; }
+                    if (res.linked.progress !== undefined) wbsSetRow(sel.dataset.tid, null, res.linked.progress);
+                }
+                if (res.ancestors) { res.ancestors.forEach(a => wbsSetRow(a.id, a.status, a.progress)); }
+                else if (res.parent) wbsSetRow(res.parent.id, res.parent.status, res.parent.progress);
+                if (window.wbsRefreshStatus) window.wbsRefreshStatus();
+            } else {
+                alert(res.msg || '保存失败');
+                sel.value = oldVal;
+                sel.style.background = sel.value==='已完成'?'#d4edda':sel.value==='进行中'?'#cce5ff':sel.value==='阻塞'?'#f8d7da':'#fff';
+            }
+        }).catch(()=>{ sel.value = oldVal; alert('保存失败，请重试'); });
+    });
+});
+
+// 进度条
+document.querySelectorAll('.prog-range').forEach(r => {
+    r.addEventListener('input', () => {
+        const v = r.parentElement.querySelector('.prog-val');
+        if (v) v.textContent = r.value + '%';
+        r.style.setProperty('--fill', r.value + '%');
+    });
+    r.addEventListener('change', () => {
+        fetch(`/wbs/task/${r.dataset.tid}/inline`, {
+            method:'POST', headers:{'Content-Type':'application/json'},
+            body: JSON.stringify({field:'progress', value:r.value})
+        }).then(res=>res.json()).then(d=>{
+            if (!d.ok) { alert(d.msg||'保存失败'); return; }
+            // v13.0.0.29：进度到 100 会自动转已完成；0-100 之间会把未开始转进行中；父任务同步上卷
+            if (d.linked && d.linked.status) wbsSetRow(r.dataset.tid, d.linked.status, null);
+            if (d.linked && d.linked.progress !== undefined) wbsSetRow(r.dataset.tid, null, d.linked.progress);
+            if (d.ancestors) { d.ancestors.forEach(a => wbsSetRow(a.id, a.status, a.progress)); }
+            else if (d.parent) wbsSetRow(d.parent.id, d.parent.status, d.parent.progress);
+            if (window.wbsRefreshStatus) window.wbsRefreshStatus();
+        });
+    });
+});
+
+// 待审批任务进度条：点击/拖动/键盘均给提示，阻止修改（此前disabled无反馈，用户以为没反应）
+document.querySelectorAll('.prog-range.locked').forEach(r => {
+    ['mousedown','touchstart','keydown'].forEach(ev => {
+        r.addEventListener(ev, e => {
+            e.preventDefault();
+            e.stopPropagation();
+            alert('任务审批通过后才能调整进度');
+        });
+    });
+});
+
+// 待审批任务状态下拉：点击给提示（此前disabled无反馈）
+document.querySelectorAll('.status-select.locked').forEach(s => {
+    ['mousedown','touchstart','keydown'].forEach(ev => {
+        s.addEventListener(ev, e => {
+            e.preventDefault();
+            e.stopPropagation();
+            alert('任务审批通过后才能修改状态');
+        });
+    });
+});
+
+// 进度数字：点击直接输入
+document.querySelectorAll('.prog-val').forEach(el => {
+    el.addEventListener('click', () => {
+        const tid = el.dataset.tid;
+        if (el.dataset.lock) { alert('任务审批通过后才能调整进度'); return; }
+        if (!tid || el.dataset.editing) return;
+        const old = el.textContent;
+        const input = document.createElement('input');
+        input.type = 'number';
+        input.min = 0; input.max = 100;
+        input.value = old.replace('%','');
+        input.style.cssText = 'width:52px;padding:2px 4px;border:1px solid #2563eb;border-radius:4px;font-size:13px;text-align:center;';
+        el.innerHTML = ''; el.appendChild(input);
+        el.dataset.editing = '1'; input.focus();
+        input.onblur = () => {
+            let v = parseInt(input.value, 10);
+            if (isNaN(v)) v = 0;
+            v = Math.max(0, Math.min(100, v));
+            fetch(`/wbs/task/${tid}/inline`, {
+                method:'POST', headers:{'Content-Type':'application/json'},
+                body: JSON.stringify({field:'progress', value:v})
+            }).then(res=>res.json()).then(d=>{
+                if (d.ok) {
+                    el.textContent = v + '%';
+                    const r = el.parentElement.querySelector('.prog-range');
+                    if (r) { r.value = v; r.style.setProperty('--fill', v + '%'); }
+                } else { alert(d.msg||'保存失败'); el.textContent = old; }
+                el.dataset.editing = '';
+            }).catch(()=>{ el.textContent = old; el.dataset.editing=''; alert('保存失败，请重试'); });
+        };
+        input.onkeydown = e => { if(e.key==='Enter') input.blur(); };
+    });
+});
+
+// 产出物上传
+document.querySelectorAll('.file-input').forEach(inp => {
+    inp.addEventListener('change', () => {
+        if (!inp.files[0]) return;
+        const fd = new FormData();
+        fd.append('file', inp.files[0]);
+        fetch(`/wbs/task/${inp.dataset.tid}/upload`, {method:'POST', body:fd})
+        .then(r=>r.json()).then(res => { if(res.ok) location.reload(); else alert(res.msg||'上传失败'); });
+    });
+});
+
+// 产出物删除（传错文件后替换）
+function delFile(tid, filename, show_name) {
+    if (!confirm('确认删除产出物「' + show_name + '」？删除后可重新上传替换。')) return;
+    const body = 'filename=' + encodeURIComponent(filename);
+    fetch(`/wbs/task/${tid}/del_attachment`, {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body})
+    .then(r=>r.json()).then(res => {
+        if (!res.ok) { alert(res.msg || '删除失败'); return; }
+        // v17.9.39.1：原位摘掉这一条，不再整页 reload（reload 会让长表格闪一下、还丢滚动位置）
+        var files = attFiles().filter(function (f) { return (f.raw || f.name) !== filename; });
+        attSetFiles(files);
+        attRenderList();
+    })
+    .catch(()=> alert('删除失败，请重试'));
+}
+
+// v17.9.39.0：产出物弹窗——列表里有文件名、下载、删除；底部可继续上传。列内只留 📎n 图标。
+var attCurBtn = null;
+function attFiles() {
+    if (!attCurBtn) return [];
+    try { return JSON.parse(attCurBtn.dataset.files || '[]'); } catch (e) { return []; }
+}
+function attSetFiles(files) {
+    if (!attCurBtn) return;
+    attCurBtn.dataset.files = JSON.stringify(files);
+    var b = attCurBtn.querySelector('b');
+    if (b) b.textContent = files.length;
+    attCurBtn.classList.toggle('has', files.length > 0);
+}
+function attStripPrefix(name) {
+    if (!name) return '';
+    return (name.length >= 15 && /^\d{14}_/.test(name)) ? name.slice(15) : name;
+}
+function openAttModal(btn) {
+    attCurBtn = btn;
+    var taskLbl = document.getElementById('attModalTask');
+    if (taskLbl) taskLbl.textContent = ' · ' + (btn.dataset.task || '').replace(/\s+/g, ' ').trim();
+    attRenderList();
+    var modal = document.getElementById('attModal');
+    if (modal) modal.style.display = 'block';
+}
+function attRenderList() {
+    var btn = attCurBtn; if (!btn) return;
+    var files = attFiles();
+    var canDel = btn.dataset.candel === '1';
+    var canUp = btn.dataset.canupload === '1';
+    var canDl = btn.dataset.candownload === '1';
+    var list = document.getElementById('attModalList');
+    list.innerHTML = '';
+    if (!files.length) {
+        var empty = document.createElement('div');
+        empty.style.cssText = 'padding:12px 2px;font-size:13px;color:#94a3b8;';
+        empty.textContent = canUp ? '还没有产出物，点下方「上传产出物」添加。' : '还没有产出物。';
+        list.appendChild(empty);
+    } else {
+        files.forEach(function (f) {
+            var row = document.createElement('div');
+            row.style.cssText = 'display:flex;align-items:center;gap:8px;padding:8px 4px;border-bottom:1px solid #f1f5f9;';
+            var icon = document.createElement('span');
+            icon.textContent = '📎';
+            icon.style.cssText = 'flex:none;font-size:14px;';
+            var name = document.createElement('span');
+            name.textContent = f.name || '';
+            name.title = f.name || '';
+            name.style.cssText = 'flex:1;font-size:13px;color:#334155;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+            row.appendChild(icon); row.appendChild(name);
+            if (canDl) {
+                var dl = document.createElement('a');
+                dl.href = '/wbs/download/' + encodeURIComponent(f.raw || f.name || '');
+                dl.download = f.name || '';
+                dl.textContent = '下载';
+                dl.style.cssText = 'flex:none;font-size:12.5px;color:#2563eb;text-decoration:none;padding:0 6px;';
+                row.appendChild(dl);
+            }
+            if (canDel) {
+                var del = document.createElement('button');
+                del.type = 'button';
+                del.textContent = '删除';
+                del.style.cssText = 'flex:none;background:none;border:none;color:#c0392b;cursor:pointer;font-size:12.5px;padding:0 4px;';
+                del.onclick = function () { delFile(btn.dataset.tid, f.raw, f.name); };
+                row.appendChild(del);
+            }
+            list.appendChild(row);
+        });
+    }
+    var lbl = document.getElementById('attModalUploadLbl');
+    if (lbl) lbl.style.display = canUp ? 'inline-flex' : 'none';
+}
+function closeAttModal() {
+    var modal = document.getElementById('attModal');
+    if (modal) modal.style.display = 'none';
+    var inp = document.getElementById('attModalFile');
+    if (inp) inp.value = '';
+}
+(function () {
+    var inp = document.getElementById('attModalFile');
+    if (!inp) return;
+    inp.addEventListener('change', function () {
+        if (!inp.files[0] || !attCurBtn) return;
+        var fd = new FormData();
+        fd.append('file', inp.files[0]);
+        fetch('/wbs/task/' + attCurBtn.dataset.tid + '/upload', { method: 'POST', body: fd })
+            .then(r => r.json())
+            .then(res => {
+                if (!res.ok) { alert(res.msg || '上传失败'); return; }
+                // v17.9.39.1：上传后原位补进清单并刷新图标数字，不整页 reload
+                var files = attFiles();
+                files.push({ raw: res.path, name: attStripPrefix(res.name) });
+                attSetFiles(files);
+                attRenderList();
+                inp.value = '';
+            })
+            .catch(() => alert('上传失败，请检查网络后重试'));
+    });
+})();
+
+// 进展流水
+let currentNoteBtn = null;
+function showNotes(tid, btn) {
+    currentTid = tid;
+    if (btn) currentNoteBtn = btn;
+    document.getElementById('noteModal').style.display = 'block';
+    if (window.uiLockScroll) uiLockScroll(true);
+    document.getElementById('noteInput').value = '';
+    fetch(`/wbs/task/${tid}/notes_data`).then(r=>r.json()).then(data => {
+        const list = document.getElementById('noteList');
+        if (data.ok === false) {
+            list.innerHTML = '<div style="color:#b42318;line-height:1.7;">' + (data.msg || '没有权限查看该任务进展') +
+                (data.entry ? '<br><a href="' + data.entry + '" style="color:#175cd3;">' + (data.entry_label || '打开所属项目') + ' →</a>' : '') + '</div>';
+            return;
+        }
+        if (!data.notes || data.notes.length===0) {
+            list.innerHTML = '<div style="color:#52637a;">暂无进展记录</div>';
+            return;
+        }
+        list.innerHTML = data.notes.map((n, i) =>
+            `<div style="padding:8px;border-bottom:1px solid #eef;margin-bottom:6px;" id="note-item-${i}">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                    <div style="color:#888;font-size:12.5px;">${n.date} · ${n.author}</div>
+                    ${n.can_edit ? `<button type="button" onclick="editNote(${currentTid}, ${i}, this)" title="编辑" style="border:none;background:#eef2f7;border-radius:4px;cursor:pointer;font-size:13px;padding:2px 8px;">✏️ 编辑</button>` : ''}
+                </div>
+                <div style="margin-top:2px;">${n.content}</div>
+            </div>`).join('');
+    });
+}
+function closeNotes(){ document.getElementById('noteModal').style.display='none'; if (window.uiLockScroll) uiLockScroll(false); }
+
+// 行内编辑进展记录：把内容变成输入框，保存后调用更新接口
+function editNote(tid, idx, btn) {
+    const item = document.getElementById('note-item-' + idx);
+    const contentDiv = item.querySelectorAll('div')[2];
+    const oldText = contentDiv.textContent.trim();
+    contentDiv.innerHTML = `<textarea id="note-edit-${idx}" rows="2" style="width:100%;padding:8px;border:1px solid #ccd;border-radius:6px;font-size:13.5px;box-sizing:border-box;">${oldText.replace(/</g, '&lt;')}</textarea>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px;">
+            <button type="button" onclick="cancelEdit(${idx}, '${oldText.replace(/'/g, "\\'").replace(/</g, '&lt;')}')" style="padding:4px 10px;background:#eef2f7;border:1px solid #ccd;border-radius:6px;cursor:pointer;font-size:13px;">取消</button>
+            <button type="button" onclick="saveNote(${tid}, ${idx})" style="padding:4px 10px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;">保存</button>
+        </div>`;
+    btn.style.display = 'none';
+    document.getElementById('note-edit-' + idx).focus();
+}
+function cancelEdit(idx, oldText) {
+    const item = document.getElementById('note-item-' + idx);
+    item.querySelectorAll('div')[2].textContent = oldText;
+    item.querySelector('button[title="编辑"]').style.display = '';
+}
+function saveNote(tid, idx) {
+    const v = document.getElementById('note-edit-' + idx).value.trim();
+    if (!v) { alert('内容不能为空'); return; }
+    fetch(`/wbs/task/${tid}/note/update`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({index: idx, content: v})
+    }).then(r=>r.json()).then(res => {
+        if (res.ok) { showNotes(tid); }
+        else alert(res.msg || '更新失败');
+    }).catch(() => alert('更新失败'));
+}
+function submitNote() {
+    const v = document.getElementById('noteInput').value.trim();
+    if (!v) return;
+    fetch(`/wbs/task/${currentTid}/note`, {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({content:v})
+    }).then(r=>r.json()).then(res => {
+        if (res.ok) {
+            document.getElementById('noteInput').value = '';
+            bumpNoteBadge();
+            showNotes(currentTid);   // 只刷新弹窗内的进展列表，页面与滚动位置保持不动
+        }
+        else alert(res.msg||'提交失败');
+    });
+}
+// 进展数角标 +1（提交成功后就地更新，不刷新整页）
+function bumpNoteBadge() {
+    const btn = currentNoteBtn;
+    if (!btn) return;
+    let badge = btn.querySelector('span');
+    if (!badge) {
+        badge = document.createElement('span');
+        badge.style.cssText = 'position:absolute;top:-6px;right:-8px;background:#c0392b;color:#fff;font-size:12px;border-radius:8px;padding:0 4px;';
+        btn.style.position = 'relative';
+        btn.appendChild(badge);
+    }
+    badge.textContent = (parseInt(badge.textContent, 10) || 0) + 1;
+}
+</script>
+<style>
+#wbsTable td, #wbsTable th {
+    word-wrap: break-word;
+    word-break: break-word;
+    white-space: normal;
+    vertical-align: middle;
+    line-height: 1.4;
+    padding: 6px 8px;
+}
+#wbsTable td { overflow: visible; text-overflow: clip; }
+</style>
+<script>
+// v17.9.39.0：表格显示档位。默认「自适应」= 按容器宽度等比分配列宽，永远不出横向滚动；
+// 100%/125%/150%/200% 仍是原尺寸档，窗口不够时允许横向滚动（给需要放大的场景）。
+var WBS_COLW = [82, 184, 184, 86, 100, 146, 84, 102, 60, 70, 90, 44];
+/* v17.9.39.1：每列的可用下限。等比压缩到 38px 时状态下拉会被截成“进行i”、操作列竖排，
+   所以窄屏改为“压到各列下限为止，仍不够就允许横向滚动”，不把内容挤坏。 */
+var WBS_COLMIN = [56, 118, 140, 66, 80, 88, 76, 58, 42, 42, 52, 42];
+// 富余宽度优先给这三列（阶段/任务、工作内容、交付物标准），其余列保持基准宽
+var WBS_FLEX = {1: 0.16, 2: 0.52, 5: 0.32};
+var wbsZoomMode = 'fit';
+
+function wbsApplyZoom(mode) {
+    var tbl = document.getElementById('wbsTable');
+    var wrap = document.getElementById('wbsWrap');
+    if (!tbl) return;
+    var cols = tbl.querySelectorAll('colgroup col');
+    if (!cols.length) return;
+    var base = WBS_COLW.slice(0, cols.length);
+    var total = base.reduce(function (a, b) { return a + b; }, 0);
+    var avail = Math.max(320, (wrap ? wrap.clientWidth : tbl.parentNode.clientWidth) - 4);
+    var w = base.slice(), fontPx = 13.8, tableW = total;
+
+    // 100% 档在宽屏上也铺满容器（多出来的宽度给长文本列），只是永远不把列压到基准宽以下
+    var expand = (mode === 'fit') || (parseFloat(mode) === 1 && avail > total);
+    if (expand) {
+        if (avail >= total) {
+            var extra = avail - total;
+            var used = 0;
+            Object.keys(WBS_FLEX).forEach(function (i) {
+                if (i < w.length) { var add = Math.round(extra * WBS_FLEX[i]); w[i] += add; used += add; }
+            });
+            w[2] += (extra - used); // 余数补给工作内容，避免差几像素
+            tableW = avail;
+        } else {
+            var k = avail / total;
+            w = base.map(function (x, i) {
+                var floorW = WBS_COLMIN[i] != null ? WBS_COLMIN[i] : 38;
+                return Math.max(floorW, Math.floor(x * k));
+            });
+            var sum = w.reduce(function (a, b) { return a + b; }, 0);
+            if (sum > avail) {
+                // 有列仍高于下限：按“先长文本列、后其他列”的顺序把超出的像素退回去，尽量正好铺满
+                var deficit = sum - avail;
+                [2, 1, 5, 0, 3, 4, 6, 7, 8, 9, 10, 11].forEach(function (i) {
+                    if (deficit <= 0 || i >= w.length) return;
+                    var slack = w[i] - (WBS_COLMIN[i] != null ? WBS_COLMIN[i] : 38);
+                    if (slack > 0) { var cut = Math.min(slack, deficit); w[i] -= cut; deficit -= cut; }
+                });
+                sum = w.reduce(function (a, b) { return a + b; }, 0);
+            } else {
+                w[2] += (avail - sum);   // 还有富余，补给工作内容
+                sum = avail;
+            }
+            // 全部列都已到下限仍放不下，才允许横向滚动（1366 及以上不会走到这里）
+            tableW = sum;
+        }
+    } else {
+        var z = parseFloat(mode) || 1;
+        w = base.map(function (x) { return Math.round(x * z); });
+        tableW = Math.round(total * z);
+        fontPx = 13.8 * z;
+    }
+
+    cols.forEach(function (c, i) { c.style.width = w[i] + 'px'; });
+    tbl.style.width = tableW + 'px';
+    tbl.style.minWidth = '0';
+    tbl.style.fontSize = fontPx + 'px';
+    tbl.style.tableLayout = 'fixed';
+    if (wrap) wrap.style.overflowX = (tableW > avail + 1) ? 'auto' : 'hidden';
+    // 进度条按「进度」列实际宽减掉百分比文本后自适应（最小 40px，避免拖不动）
+    var rangeW = Math.max(36, w[7] - 54);
+    tbl.querySelectorAll('.prog-range').forEach(function (r) { r.style.width = rangeW + 'px'; });
+    tbl.querySelectorAll('.prog-auto .track').forEach(function (t) { t.style.width = rangeW + 'px'; });
+
+    var zsel = document.getElementById('wbsZoomSel');
+    if (zsel) zsel.value = String(mode);
+    try { localStorage.setItem('wbsZoomMode', String(mode)); } catch (e) {}
+}
+
+// 兼容旧调用名
+function setZoom(v) { wbsZoomMode = (v === 'fit' ? 'fit' : String(v)); wbsApplyZoom(wbsZoomMode); }
+
+(function () {
+    var mode = 'fit';
+    try { mode = localStorage.getItem('wbsZoomMode') || 'fit'; } catch (e) { mode = 'fit'; }
+    wbsZoomMode = mode;
+    wbsApplyZoom(mode);
+    var t = null;
+    window.addEventListener('resize', function () {
+        if (wbsZoomMode !== 'fit') return;
+        clearTimeout(t);
+        t = setTimeout(function () { wbsApplyZoom('fit'); }, 120);
+    });
+})();
+</script>
+<script>
+// v12.7.10.10 WBS 层级折叠：父任务点 ▶/▼ 收起子任务；一键折叠已完成；全部展开
+(function () {
+    var table = document.getElementById('wbsTable');
+    if (!table) return;
+    var rows = [].slice.call(table.querySelectorAll('tbody tr'));
+    // 只把带 data-status 的行算作“数据行”；表格底部的“新增任务”表单行不参与统计
+    var dataRows = rows.filter(function (tr) { return tr.getAttribute('data-status') !== null; });
+    var collapsed = {};      // 被收起的父任务编号集合
+    var hideDone = false;    // 是否折叠已完成
+    var statusSel = {};      // v12.7.10.20 状态多选筛选：{ '进行中': true }
+    var monthFilter = '';    // v17.9.8.3 按结束月份筛选：'YYYY-MM'，空=全部
+    // v17.9.39.0：月份和状态都从 URL 恢复。以前只恢复月份，且新建任务跳转会丢掉全部筛选参数。
+    try {
+        var usp = new URLSearchParams(location.search);
+        monthFilter = usp.get('month') || '';
+        (usp.get('status') || '').split(',').forEach(function (v) {
+            v = (v || '').trim();
+            if (v) statusSel[v] = true;
+        });
+        if (selectedStatuses().length) hideDone = false;
+    } catch (e) { monthFilter = ''; }
+
+    function statusOf(tr) { return (tr.getAttribute('data-status') || '').trim(); }
+    function selectedStatuses() {
+        return Object.keys(statusSel).filter(function (k) { return statusSel[k]; });
+    }
+    // 状态按钮上的数量徽标（v12.7.10.22：改为每次重算，行内改状态后数字立即跟上）
+    function recount() {
+        var c = {};
+        dataRows.forEach(function (tr) { var s2 = statusOf(tr); if (s2) c[s2] = (c[s2] || 0) + 1; });
+        [].forEach.call(document.querySelectorAll('.wbs-st-btn'), function (b) {
+            var n = b.querySelector('.wbs-st-n');
+            if (n) n.textContent = c[b.getAttribute('data-st')] || 0;
+        });
+    }
+
+    function codeOf(tr) { return (tr.getAttribute('data-code') || '').trim(); }
+    function monthOf(tr) {
+        var raw = (tr.getAttribute('data-end') || '').trim();
+        var m = raw.match(/(\d{4})[-/.](\d{1,2})/);
+        return m ? m[1] + '-' + (m[2].length === 1 ? '0' + m[2] : m[2]) : '';
+    }
+    function buildMonthOptions() {
+        var sel = document.getElementById('wbsMonthFilter');
+        if (!sel) return;
+        var months = {}, counts = {};
+        dataRows.forEach(function (tr) {
+            var m = monthOf(tr);
+            if (!m) return;
+            months[m] = true;
+            counts[m] = (counts[m] || 0) + 1;
+        });
+        var list = Object.keys(months).sort();
+        var html = '<option value="">全部月份</option>';
+        list.forEach(function (m) {
+            html += '<option value="' + m + '">' + m + '（' + counts[m] + ' 项）</option>';
+        });
+        sel.innerHTML = html;
+        sel.value = monthFilter;
+        if (monthFilter && months[monthFilter] === undefined) {
+            // URL 里的月份在本计划中不存在：回到全部，避免页面看起来“空表”
+            monthFilter = '';
+            sel.value = '';
+        }
+        syncMonthUi();
+    }
+    function syncMonthUi() {
+        var cb = document.getElementById('btnClearMonth');
+        if (cb) cb.style.display = monthFilter ? '' : 'none';
+    }
+    function isDone(tr) { return (tr.getAttribute('data-status') || '').indexOf('已完成') === 0; }
+    function ancestors(code) {
+        var parts = code.split('.'), out = [];
+        for (var i = 1; i < parts.length; i++) out.push(parts.slice(0, i).join('.'));
+        return out;
+    }
+    function descendants(code) {
+        if (!code) return [];
+        return rows.filter(function (r) { return codeOf(r).indexOf(code + '.') === 0; });
+    }
+    function hasChild(code) { return descendants(code).length > 0; }
+
+    // 已完成行是否可整体收起：自己已完成，且所有子孙都已完成（不把未完成子任务藏起来）
+    function canCollapseDone(tr) {
+        if (!isDone(tr)) return false;
+        var kids = descendants(codeOf(tr));
+        return kids.every(isDone);
+    }
+
+    function refresh() {
+        var sel = selectedStatuses();
+        var anySel = sel.length > 0;
+        var anyMonth = !!monthFilter;
+        var anyFilter = anySel || anyMonth;
+        var keep = null, ctxRows = 0;
+        if (anyFilter) {
+            // 命中的行 + 它的所有祖先行（祖先是层级上下文，必须保留，否则会出现挂在缺失父下的孤儿行）
+            keep = {};
+            dataRows.forEach(function (tr) {
+                var okStatus = !anySel || sel.indexOf(statusOf(tr)) >= 0;
+                var okMonth = !anyMonth || monthOf(tr) === monthFilter;
+                if (okStatus && okMonth) {
+                    var c0 = codeOf(tr);
+                    keep[c0] = 'match';
+                    ancestors(c0).forEach(function (a) { if (!keep[a]) keep[a] = 'ctx'; });
+                }
+            });
+        }
+        var hidden = 0, matchRows = 0;
+        rows.forEach(function (tr) {
+            var code = codeOf(tr);
+            var byParent = ancestors(code).some(function (a) { return collapsed[a]; });
+            // 用户显式选了状态/月份时，以筛选为准，“折叠已完成”让位（否则选了已完成却看不到）
+            var byDone = hideDone && !anyFilter && canCollapseDone(tr);
+            var byFilter = anyFilter && !keep[code];
+            var hide = byParent || byDone || byFilter;
+            tr.style.display = hide ? 'none' : '';
+            if (hide && tr.getAttribute('data-status') !== null) hidden++;
+            var token = anyFilter && !hide ? keep[code] : '';
+            var isCtx = token === 'ctx';
+            if (token === 'match' && tr.getAttribute('data-status') !== null) matchRows++;
+            if (tr.classList) tr.classList.toggle('wbs-ctx', !!isCtx);
+            if (isCtx) ctxRows++;
+            var btn = tr.querySelector('.wbs-toggle');
+            if (btn) {
+                var c = !!collapsed[code];
+                btn.textContent = c ? '▶' : '▼';
+                btn.title = c ? '展开子任务' : '收起子任务';
+            }
+        });
+        var info = document.getElementById('wbsCollapseInfo');
+        if (info) {
+            var parts = [];
+            if (anyFilter) parts.push('命中 ' + matchRows + ' 行');
+            if (anyMonth) parts.push('结束 ' + monthFilter);
+            if (anySel) parts.push('状态 ' + sel.join('/'));
+            if (hidden) parts.push('隐藏 ' + hidden + ' 行');
+            if (Object.keys(collapsed).length) parts.push('收起 ' + Object.keys(collapsed).length + ' 个');
+            if (hideDone && !anyFilter) parts.push('已折叠完成项');
+            if (anyFilter && ctxRows) parts.push('父级 ' + ctxRows + ' 行（灰）');
+            info.textContent = parts.length ? parts.join(' · ') : '';
+        }
+        // 按钮选中态 / 清除按钮显隐
+        [].forEach.call(document.querySelectorAll('.wbs-st-btn'), function (b) {
+            if (b.classList) b.classList.toggle('on', !!statusSel[b.getAttribute('data-st')]);
+        });
+        var cb = document.getElementById('btnClearStatus');
+        if (cb) cb.style.display = anySel ? '' : 'none';
+        syncMonthUi();
+        recount();
+        var btnDone = document.getElementById('btnCollapseDone');
+        if (btnDone) btnDone.textContent = hideDone ? '⊞ 显示完成' : '⊟ 折叠完成';
+    }
+
+    // 给有子任务的父行插入折叠按钮（按钮插在 WBS 编号单元格最前，父行本身始终保留）
+    rows.forEach(function (tr) {
+        var code = codeOf(tr);
+        if (!code || !hasChild(code)) return;
+        var firstCell = tr.querySelector('td');
+        if (!firstCell || firstCell.querySelector('.wbs-toggle')) return;
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'wbs-toggle';
+        btn.textContent = '▼';
+        btn.title = '收起子任务';
+        btn.style.cssText = 'border:none;background:transparent;cursor:pointer;color:#2b579a;font-size:13px;padding:0 3px;line-height:1;';
+        btn.onclick = function (e) {
+            e.stopPropagation();
+            if (collapsed[code]) delete collapsed[code]; else collapsed[code] = true;
+            refresh();
+        };
+        firstCell.insertBefore(btn, firstCell.firstChild);
+    });
+
+    window.wbsToggleDone = function () { hideDone = !hideDone; refresh(); };
+    // v12.7.10.20 状态多选筛选：点一次加入，再点一次取消；可同时选多个状态
+    // v17.9.39.0：状态筛选同步写进 URL，刷新 / 新建任务 / 从详情页返回都还在
+    function syncStatusUrl() {
+        try {
+            var u = new URL(location.href);
+            var sel = selectedStatuses();
+            if (sel.length) u.searchParams.set('status', sel.join(','));
+            else u.searchParams.delete('status');
+            history.replaceState(null, '', u.pathname + u.search + u.hash);
+        } catch (e) {}
+    }
+    window.wbsToggleStatus = function (st) {
+        statusSel[st] = !statusSel[st];
+        if (selectedStatuses().length) hideDone = false;
+        syncStatusUrl();
+        refresh();
+    };
+    window.wbsClearStatus = function () { statusSel = {}; syncStatusUrl(); refresh(); };
+    // 「清除筛选，定位到新任务」：月份 + 状态 + 搜索词一起清掉，保留新任务高亮
+    window.wbsClearAllFilters = function () {
+        statusSel = {}; monthFilter = ''; hideDone = false;
+        var sel = document.getElementById('wbsMonthFilter');
+        if (sel) sel.value = '';
+        try {
+            var u = new URL(location.href);
+            u.searchParams.delete('status'); u.searchParams.delete('month'); u.searchParams.delete('kw');
+            history.replaceState(null, '', u.pathname + u.search + u.hash);
+        } catch (e) {}
+        refresh();
+        var hint = document.getElementById('wbsNewTaskHint');
+        if (hint) hint.style.display = 'none';
+        // 清完筛选把视线送到那条新任务上，别让用户自己翻
+        var hl = window.__WBS_HL_TID;
+        var tr = hl ? document.querySelector('tr[data-tid="' + hl + '"]') : null;
+        if (tr) {
+            try {
+                var top = tr.getBoundingClientRect().top + window.scrollY - 120;
+                window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+            } catch (e) {}
+            var n = 0;
+            var tick = setInterval(function () {
+                tr.style.background = (n % 2 === 0) ? '#fff3b0' : '';
+                if (++n >= 6) { clearInterval(tick); tr.style.background = ''; }
+            }, 320);
+        }
+    };
+    // v17.9.8.3 按结束月份筛选：写入 URL，返回/刷新/从需求详情返回都能保留
+    window.wbsMonthChange = function (val) {
+        monthFilter = val || '';
+        var u = new URL(location.href);
+        if (monthFilter) u.searchParams.set('month', monthFilter);
+        else u.searchParams.delete('month');
+        history.replaceState(null, '', u.pathname + u.search + u.hash);
+        refresh();
+    };
+    window.wbsClearMonth = function () {
+        monthFilter = '';
+        var sel = document.getElementById('wbsMonthFilter');
+        if (sel) sel.value = '';
+        var u = new URL(location.href);
+        u.searchParams.delete('month');
+        history.replaceState(null, '', u.pathname + u.search + u.hash);
+        refresh();
+    };
+    // v12.7.10.22：行内改状态后同步行上的 data-status，并重算按钮数字与筛选结果
+    window.wbsRefreshStatus = function () { refresh(); };
+    window.wbsExpandAll = function () { collapsed = {}; hideDone = false; refresh(); };
+    buildMonthOptions();
+    refresh();
+    // v17.9.39.0：新建任务后若它不满足当前筛选，顶部黄条提示并给一键清除，避免“刚建完怎么就没了”的错觉
+    try {
+        var hl = window.__WBS_HL_TID || new URLSearchParams(location.search).get('task_highlight');
+        if (hl) {
+            var hlTr = document.querySelector('tr[data-tid="' + hl + '"]');
+            if (hlTr && hlTr.style.display === 'none') {
+                var hint = document.getElementById('wbsNewTaskHint');
+                var txt = document.getElementById('wbsNewTaskHintText');
+                if (hint) {
+                    var hlCode = hlTr.getAttribute('data-code') || '';
+                    if (txt) txt.textContent = hlCode
+                        ? ('新建的任务 ' + hlCode + ' 不在当前筛选结果里（列表正按状态或月份过滤）。')
+                        : '新建的任务不在当前筛选结果里（列表正按状态或月份过滤）。';
+                    hint.style.display = 'block';
+                }
+            }
+        }
+    } catch (e) {}
+})();
+</script>
+{% endblock %}

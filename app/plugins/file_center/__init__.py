@@ -737,13 +737,27 @@ def bundle_detail(bid):
         abort(404)
     items = bundle_mod.bundle_files(bid)
     missing = json_load(b.get('missing_json'), [])
+    # v17.9.47.0：资料包记录在、文件被删/没落盘时，详情页不能给出能点进 404 的按钮。
+    file_state, lost = {}, []
+    for key, col, lab in (('zip', 'zip_path', 'ZIP 包'),
+                          ('report', 'report_html_path', '测试报告 HTML'),
+                          ('report_docx', 'report_docx_path', '测试报告 Word'),
+                          ('notes', 'notes_html_path', '版本说明 HTML'),
+                          ('notes_docx', 'notes_docx_path', '版本说明 Word')):
+        rel = (b.get(col) or '').strip()
+        ok = bool(rel) and os.path.isfile(_safe_local(rel))
+        file_state[key] = ok
+        if rel and not ok:
+            lost.append(lab)
+    if lost:
+        missing = list(missing) + ['文件已丢失：' + '、'.join(lost)]
     # v17.9.39.2：详情页加返回条。只接受本站相对路径，避免被拿来当跳转板。
     back = (request.args.get('back') or '').strip().rstrip('?')
     if not back.startswith('/') or back.startswith('//'):
         back = url_for('file_center.bundles')
     back_label = '版本与资料包' if back.startswith('/file_center/versions') or back.startswith('/fc/versions') else '发布资料包'
     return render_template('fc_bundle.html', b=b, items=items, missing=missing,
-                           back_url=back, back_label=back_label)
+                           file_state=file_state, back_url=back, back_label=back_label)
 
 
 @blueprint.route('/bundles/<int:bid>/download')

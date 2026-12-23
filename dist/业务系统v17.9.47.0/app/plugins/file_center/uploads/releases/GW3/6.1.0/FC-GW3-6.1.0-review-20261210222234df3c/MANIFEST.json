@@ -1,0 +1,151 @@
+{
+  "bundle_no": "FC-GW3-6.1.0-review-20261210222234df3c",
+  "product_code": "GW3",
+  "version_no": "6.1.0",
+  "phase": "review",
+  "status": "评审稿",
+  "review_status": "已撤回",
+  "review_submitted_by": "张产品",
+  "review_submitted_at": "2026-12-07 16:20:00",
+  "released_at": "",
+  "generated_at": "2026-12-10 22:22:35",
+  "data_cutoff": "2026-12-10 22:22:35",
+  "missing": [
+    "未找到该版本的 WBS 交付任务",
+    "未找到部门测试原始报告"
+  ],
+  "items": [
+    {
+      "role": "说明",
+      "path": "plugins/file_center/uploads/releases/GW3/6.1.0/FC-GW3-6.1.0-review-20261210222234df3c/00_README.txt",
+      "sha256": "ca9bf3fd6f9db94625a2a8bb8de934c292347dda92f76bbbba9a5ca43fb0f611",
+      "size": 647,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "00_README.txt"
+    },
+    {
+      "role": "版本说明HTML",
+      "path": "plugins/file_center/uploads/releases/GW3/6.1.0/FC-GW3-6.1.0-review-20261210222234df3c/01_版本说明/版本说明.html",
+      "sha256": "571549aa7f37c775dd06ae8352f77b8f81d51fcbe59383cd2f437c48677d621b",
+      "size": 1375,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "版本说明.html"
+    },
+    {
+      "role": "版本说明Word",
+      "path": "plugins/file_center/uploads/releases/GW3/6.1.0/FC-GW3-6.1.0-review-20261210222234df3c/01_版本说明/版本说明.docx",
+      "sha256": "87769e4dd0a4e90d3d1487f8144844670ab2868c782aacebd781ed29e7524a0d",
+      "size": 3551,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "版本说明.docx"
+    },
+    {
+      "role": "版本测试报告HTML",
+      "path": "plugins/file_center/uploads/releases/GW3/6.1.0/FC-GW3-6.1.0-review-20261210222234df3c/02_版本测试报告/版本测试报告.html",
+      "sha256": "d7704ebed2523644cdfefe632d0118bd00dbad5f14e6cd1b02c42c32737d992c",
+      "size": 10919,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "版本测试报告.html"
+    },
+    {
+      "role": "版本测试报告Word",
+      "path": "plugins/file_center/uploads/releases/GW3/6.1.0/FC-GW3-6.1.0-review-20261210222234df3c/02_版本测试报告/版本测试报告.docx",
+      "sha256": "b7ac1523101913257a53ce82469b647964134d171bdab291041c193f53c00da6",
+      "size": 5771,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "版本测试报告.docx"
+    },
+    {
+      "role": "版本文件",
+      "path": "plugins/file_center/uploads/releases/GW3/6.1.0/FC-GW3-6.1.0-review-20261210222234df3c/03_版本文件/demo_11_11_main.zip",
+      "sha256": "98c877be14385d5dcd3812507c719798e7a7d988554df7f6e61c4c65dfb63611",
+      "size": 84,
+      "status": "ok",
+      "source_url": "/dept_testing/artifacts/21/download",
+      "file_id": 0,
+      "note": "被测版本包",
+      "name": "demo_11_11_main.zip"
+    },
+    {
+      "role": "证据索引",
+      "path": "plugins/file_center/uploads/releases/GW3/6.1.0/FC-GW3-6.1.0-review-20261210222234df3c/04_测试证据/00_证据索引.txt",
+      "sha256": "1996b94d0c4ec8ccda5a291a31adcf087ab1e8fbb3a1e769603f0b6c50f4fd7e",
+      "size": 157,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "00_证据索引.txt"
+    },
+    {
+      "role": "需求闭环",
+      "path": "plugins/file_center/uploads/releases/GW3/6.1.0/FC-GW3-6.1.0-review-20261210222234df3c/05_闭环清单/需求闭环.csv",
+      "sha256": "fff7a1ff3325abd914ef027e3247b25ec105033a42eff183f6eaa95078f172b2",
+      "size": 357,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "需求闭环.csv"
+    },
+    {
+      "role": "缺陷闭环",
+      "path": "plugins/file_center/uploads/releases/GW3/6.1.0/FC-GW3-6.1.0-review-20261210222234df3c/05_闭环清单/缺陷闭环.csv",
+      "sha256": "be2b50c5b08295a0a59a1a7edbde0454e2155aeb48b009c88ad3081e6c7b1ccb",
+      "size": 430,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "缺陷闭环.csv"
+    },
+    {
+      "role": "完整性说明",
+      "path": "plugins/file_center/uploads/releases/GW3/6.1.0/FC-GW3-6.1.0-review-20261210222234df3c/05_闭环清单/完整性说明.txt",
+      "sha256": "a27ae3ec56efcbd42bc8e12fcedddafef8f5a140db6d83600780c1194ce028c7",
+      "size": 72,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "完整性说明.txt"
+    },
+    {
+      "role": "评审检查项",
+      "path": "plugins/file_center/uploads/releases/GW3/6.1.0/FC-GW3-6.1.0-review-20261210222234df3c/06_评审记录/检查项.csv",
+      "sha256": "238a9f6a543239ab0962e11aa9a26ee9fb8186dd1ea7a3084999921c6cb6cbab",
+      "size": 559,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "检查项.csv"
+    },
+    {
+      "role": "评审签核",
+      "path": "plugins/file_center/uploads/releases/GW3/6.1.0/FC-GW3-6.1.0-review-20261210222234df3c/06_评审记录/签核记录.csv",
+      "sha256": "2e436ee41cf3872cdc3eb2c6f62aca4b67c422d191ff5064d7f4016d2c94bfae",
+      "size": 42,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "签核记录.csv"
+    }
+  ]
+}

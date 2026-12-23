@@ -1,0 +1,23 @@
+{# 统一分页条（v17.9.37.0）
+   用法：{% import '_pager.html' as pg %}  {{ pg.pager(total, page, pages, base_url, qs, unit='条', size=0) }}
+   - base_url 不带 query；qs 是除 page 之外要保留的筛选串（listkit.pager_qs 生成）
+   - 文案口径固定：命中 N 条 · 第 x/y 页，和执行页一致，不用「共」冒充总数 #}
+{% macro pager(total, page, pages, base, qs='', unit='条', size=0) -%}
+{%- set span = 2 -%}
+{%- set lo = page - span if page - span > 1 else 1 -%}
+{%- set hi = page + span if page + span < pages else pages -%}
+{%- set sep = ('?' ~ qs ~ '&') if qs else '?' -%}
+<div class="pager-bar" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid #eef2f7;font-size:13px;color:#64748b">
+  <span>命中 {{ total }} {{ unit }}{% if size %} · 每页 {{ size }} {{ unit }}{% endif %} · 第 {{ page }}/{{ pages }} 页</span>
+  <span style="margin-left:auto;display:flex;align-items:center;gap:6px">
+    {% if page > 1 %}<a class="pager-btn" style="padding:3px 10px;border:1px solid #e2e8f0;border-radius:6px;background:#fff;color:#334155;text-decoration:none" href="{{ base }}{{ sep }}page={{ page - 1 }}">上一页</a>{% else %}<span style="padding:3px 10px;border:1px solid #f1f5f9;border-radius:6px;color:#cbd5e1">上一页</span>{% endif %}
+    {% if lo > 1 %}<a class="pager-btn" style="padding:3px 9px;border:1px solid #e2e8f0;border-radius:6px;background:#fff;color:#334155;text-decoration:none" href="{{ base }}{{ sep }}page=1">1</a>{% if lo > 2 %}<span>…</span>{% endif %}{% endif %}
+    {% for p in range(lo, hi + 1) %}
+      {% if p == page %}<span style="padding:3px 9px;border-radius:6px;background:#2563eb;color:#fff;font-weight:600">{{ p }}</span>
+      {% else %}<a class="pager-btn" style="padding:3px 9px;border:1px solid #e2e8f0;border-radius:6px;background:#fff;color:#334155;text-decoration:none" href="{{ base }}{{ sep }}page={{ p }}">{{ p }}</a>{% endif %}
+    {% endfor %}
+    {% if hi < pages %}{% if hi < pages - 1 %}<span>…</span>{% endif %}<a class="pager-btn" style="padding:3px 9px;border:1px solid #e2e8f0;border-radius:6px;background:#fff;color:#334155;text-decoration:none" href="{{ base }}{{ sep }}page={{ pages }}">{{ pages }}</a>{% endif %}
+    {% if page < pages %}<a class="pager-btn" style="padding:3px 10px;border:1px solid #e2e8f0;border-radius:6px;background:#fff;color:#334155;text-decoration:none" href="{{ base }}{{ sep }}page={{ page + 1 }}">下一页</a>{% else %}<span style="padding:3px 10px;border:1px solid #f1f5f9;border-radius:6px;color:#cbd5e1">下一页</span>{% endif %}
+  </span>
+</div>
+{%- endmacro %}

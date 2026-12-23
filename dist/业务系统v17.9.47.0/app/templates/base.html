@@ -1,0 +1,1373 @@
+<!DOCTYPE html>
+<html lang="zh-CN" style="background:#eef2f7">
+<head>
+    <style>html{background:#eef2f7}</style>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}业务高效运转系统{% endblock %}</title>
+    <script>
+    /* v13.0.0.7：只要页面处在 iframe 内就自动去壳（隐藏侧栏/顶栏）。
+       不再依赖 ?embed=1 参数 —— 表单提交、服务端 redirect 后参数会丢，
+       旧做法会让 iframe 里又冒出一套平台导航，看起来像"双层外壳"。 */
+    (function () {
+        var embedded = false;
+        try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
+        if (embedded) { document.documentElement.className += ' embed-mode'; }
+        /* v17.9.44.1：不再在加载阶段把内容区藏起来。
+           旧做法要等 load + 还原滚动后再显示，机器慢/图片多时会看到“内容区空一下再出现”，
+           这就是用户说的闪。带 #锚点 的跳转由浏览器在首次排版时直接落位，本来就不需要遮；
+           同页提交的滚动还原在 body 末尾同步执行，也在首帧之前。 */
+        try { /* 保留空块：遮罩相关样式仍被历史页面引用，但不再主动加 class */ } catch (e) {}
+    })();
+</script>
+<style>
+        /* v12.7.10.16：先落底色与骨架，样式表到达前不再露白 */
+        html, body { margin: 0; padding: 0; background: #eef2f7; color: #111827; }
+        html { scrollbar-gutter: stable; }
+        .app-layout { display: flex; min-height: 100vh; }
+    /* v13.0.1 去壳模式：插件被平台外壳 iframe 嵌入时不渲染侧栏与顶栏，避免双层导航 */
+    body.embed-mode .sidebar, html.embed-mode .sidebar { display: none !important; }
+    body.embed-mode .page-header, html.embed-mode .page-header { display: none !important; }
+    body.embed-mode .content-body, html.embed-mode .content-body { padding: 14px 18px 22px !important; }
+    body.embed-mode .app-layout, html.embed-mode .app-layout { display: block !important; }
+    body.embed-mode .readonly-banner, html.embed-mode .readonly-banner { margin: 0 0 10px; }
+
+        .sidebar { width: 232px; flex: 0 0 232px; background: #0f172a; }
+        /* v17.9.44.0：这次跳转需要恢复滚动/落锚点时，先把内容区遮住，
+           等滚到位再显示，用户就不会看到“先画顶部再跳下去”。 */
+        html.sys-boot .content-body { visibility: hidden; }
+        /* v17.9.39.1：取消跨文档 View Transition。
+           旧做法会把整页先压到 55% 透明度再淡回来，用户感受就是“点一下屏幕闪一下”，
+           列表越长越明显。页面底色已由 <html> 内联背景保证，切页直接换，不再做整屏淡入淡出。 */
+        @view-transition { navigation: none; }
+
+    /* 必填星号统一红色：覆盖各插件历史遗留的灰星、em/span/b 写法 */
+    label .req, label .vp-req, label .do-req, label .qt-req,
+    label .required-mark, label .req-star,
+    .do-label .do-req, .vp-label .vp-req, .qt-label .qt-req,
+    label b.req-star { color: #dc2626 !important; font-style: normal; font-weight: 600; }
+    .req-star { color: #dc2626 !important; font-weight: 600; }
+    </style>
+    <!-- v12.7.10.16：鼠标悬停/按下导航时，浏览器预渲染目标页，点击后直接切换（省掉整页等待） -->
+    <script type="speculationrules">
+    {"prerender":[{"where":{"href_matches":["/","/wbs/*","/demand_orders/*","/dept_testing/*","/univer/*","/version_plan/*","/plugin-shell/*","/profile"]},"eagerness":"moderate"}]}
+    </script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script defer src="{{ url_for('static', filename='js/page-state.js') }}?v=17.9.2.0"></script>
+    <script defer src="{{ url_for('static', filename='js/form-draft.js') }}?v={{ app_version }}"></script>
+    <script defer src="{{ url_for('static', filename='paste-image.js') }}?v={{ app_version }}"></script>
+    <!--bos:page-style:start-->
+    {% block styles %}{% endblock %}
+    <!--bos:page-style:end-->
+    <!-- v17.9.45.1：这两层统一收敛样式从 <body> 末尾提前到 <head>。旧位置要等正文解析完
+         才套用，首屏会先按默认字号画一遍再重排（观感就是“闪一下”）。这里仍排在页面自有
+         样式之后，覆盖顺序不变。 -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/readability.css') }}?v={{ app_version }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/ui_unify.css') }}?v={{ app_version }}">
+    <!-- v17.9.45.1：站内切页改为内容区局部切换，消除整页重载的“空壳→填充”与跳屏 -->
+    <script defer src="{{ url_for('static', filename='js/spa-nav.js') }}?v={{ app_version }}"></script>
+</head>
+<body data-draft-user="{{ session.get('username') or current_user or 'anon' }}"{% if request.args.get("embed") == "1" %} class="embed-mode"{% endif %}>
+<script>
+// v17.9.21.0：全局 fetch 兜底。会话被挤下线/恢复数据/账号停用后，
+// 后端对 AJAX 返回 401 JSON；这里统一提示并回登录页，避免按钮“点了没反应”。
+(function () {
+    if (!window.fetch) { return; }
+    var originalFetch = window.fetch;
+    var loginShown = false;
+    function showLoginExpired(msg) {
+        if (loginShown) { return; }
+        loginShown = true;
+        var text = msg || '登录已失效，请重新登录';
+        try { alert(text); } catch (e) {}
+        var next = encodeURIComponent(location.pathname + location.search);
+        location.href = '/login?next=' + next;
+    }
+    window.fetch = function (input, init) {
+        init = init || {};
+        try {
+            var headers = new Headers(init.headers || {});
+            if (!headers.has('X-Requested-With')) {
+                headers.set('X-Requested-With', 'XMLHttpRequest');
+            }
+            init.headers = headers;
+        } catch (e) {}
+        return originalFetch.call(this, input, init).then(function (resp) {
+            var redirectedToLogin = resp.redirected && /\/login(?:[?#]|$)/.test(resp.url || '');
+            if (resp.status === 401) {
+                return resp.clone().json().then(function (data) {
+                    if (data && (data.need_login || data.code === 'NEED_LOGIN')) {
+                        showLoginExpired(data.error || data.msg);
+                    }
+                    return resp;
+                }).catch(function () {
+                    showLoginExpired('登录已失效，请重新登录');
+                    return resp;
+                });
+            }
+            if (redirectedToLogin) {
+                showLoginExpired('登录已失效，请重新登录');
+            }
+            return resp;
+        });
+    };
+})();
+</script>
+    <div class="app-layout">
+        <!-- 侧边导航 -->
+        <aside class="sidebar">
+            <div class="sidebar-header">
+                <div class="logo-icon">⚙</div>
+                <div class="logo-text">
+                    <h1>业务运转系统</h1>
+                    <span>单点登录 · 信息聚合 · 统一权限</span>
+                </div>
+            </div>
+            <nav class="nav-menu">
+                {# 核心插件：个人中心 + 我的工作台（常驻） #}
+                <div class="nav-group">
+                    {% for p in nav_core %}
+                    {% set np = p.nav_path %}
+                    {% set is_active = (np == '/' and request.path == '/') or (np != '/' and (request.path.startswith(np) or request.path.startswith('/plugin-shell/' ~ p.id))) %}
+                    <a href="{{ url_for('plugin_shell', pid=p.id) if p.external else url_for(p.endpoint) }}" data-nav-key="{{ p.id }}" class="nav-item {% if is_active %}active{% endif %}">
+                        <span class="nav-icon">{{ p.icon }}</span> {{ p.name }}
+                    </a>
+                    {% endfor %}
+                </div>
+
+                {# 业务插件：WBS（所有登录用户常驻显示） #}
+                {% if nav_biz %}
+                <div class="nav-group">
+                    <div class="nav-group-title">我的工作</div>
+                    {% for p in nav_biz %}
+                    {% set np = p.nav_path %}
+                    {% set is_active = (np == '/' and request.path == '/') or (np != '/' and request.path.startswith(np)) %}
+                    <a href="{{ url_for('plugin_shell', pid=p.id) if p.external else url_for(p.endpoint) }}" data-nav-key="{{ p.id }}" class="nav-item {% if is_active %}active{% endif %}">
+                        <span class="nav-icon">{{ p.icon }}</span> {{ p.name }}
+                    </a>
+                    {% endfor %}
+                </div>
+                {% endif %}
+
+                {# v12.7.10.17：不再展示「外部插件」分区，来源只体现在插件管理页 #}                {# 系统管理（仅平台管理员可见）：顺序可在页面上拖拽调整 #}
+                {% if current_role == 'platform_admin' %}
+                <div class="nav-group" id="navAdminGroup">
+                    <div class="nav-group-title">系统管理</div>
+                    {% for p in nav_admin %}
+                    {% set np = p.nav_path %}
+                    {% set is_active = request.path.startswith(np) %}
+                    <a href="{{ url_for(p.endpoint) }}" data-nav-key="{{ p.id }}" class="nav-item {% if is_active %}active{% endif %}">
+                        <span class="nav-icon">{{ p.icon }}</span> {{ p.name }}
+                    </a>
+                    {% endfor %}
+                    <a href="/workflow/admin" data-nav-key="workflow" class="nav-item {% if request.path.startswith('/workflow') %}active{% endif %}">
+                        <span class="nav-icon">🧭</span> 流程配置
+                    </a>
+                    <a href="/admin/open-api" data-nav-key="open_api" class="nav-item {% if request.path.startswith('/admin/open-api') %}active{% endif %}">
+                        <span class="nav-icon">🔌</span> 数据开放接口
+                    </a>
+                </div>
+                <div class="nav-admin-tools" style="padding:6px 12px 10px;">
+                    {% if session.get('user_role') == 'platform_admin' %}
+                    <button type="button" id="navEditBtn" onclick="toggleNavEdit()"
+                            style="width:100%;padding:6px 8px;font-size:13px;color:#93a4c4;background:transparent;border:1px dashed rgba(255,255,255,.18);border-radius:6px;cursor:pointer;">
+                        ✥ 调整导航顺序
+                    </button>
+                    <div id="navEditHint" style="display:none;font-size:12.5px;color:#9fb0cc;line-height:1.5;margin-top:6px;">
+                        拖动左侧项目到目标位置，完成后点上方按钮保存。顺序对所有用户生效。
+                    </div>
+                    <button type="button" id="navResetBtn" onclick="resetNavOrder()"
+                            style="width:100%;padding:5px 8px;font-size:13px;color:#93a4c4;background:transparent;border:1px solid rgba(255,255,255,.12);border-radius:6px;cursor:pointer;margin-top:6px;">
+                        ↺ 恢复默认顺序
+                    </button>
+                    {% endif %}
+                </div>
+                {% endif %}
+
+                {# 审批后台化：不再单独设「流程与审批」分组，平台管理员入口收进系统管理 #}
+
+                {# 插件中心（v10.5.0 软下线：系统仅保留 WBS，订阅机制无实际意义，代码保留可恢复） #}
+                {% if false %}
+                <div class="nav-group">
+                    <a href="{{ url_for('plugin_center') }}" class="nav-item {% if request.endpoint == 'plugin_center' %}active{% endif %}">
+                        <span class="nav-icon">🧩</span> 插件中心
+                    </a>
+                </div>
+                {% endif %}
+            </nav>
+            <div class="sidebar-footer">
+                <div class="data-flow-hint">
+                    <span class="dot dot-blue"></span> WBS计划 → 任务执行 → 交付物
+                    <span class="dot dot-orange"></span> 数据闭环反哺
+                </div>
+                <div style="font-size:12.5px;color:#7f92b5;margin-top:6px;letter-spacing:.2px;">v{{ app_version }}</div>
+            </div>
+        </aside>
+
+        <!-- 主内容区 -->
+        <main class="main-content">
+            <header class="page-header">
+                <h2>{% block page_title %}{% endblock %}</h2>
+                {% if current_role != 'guest' %}
+                <div class="global-search-container">
+                    <span class="global-search-icon">🔍</span>
+                    <input type="text" class="global-search-input" id="globalSearchInput" placeholder="全局搜索：WBS、需求、版本、测试、共享表格..." oninput="handleGlobalSearch(this.value)" onfocus="handleGlobalSearch(this.value)">
+                    <div class="global-search-results" id="globalSearchResults"></div>
+                </div>
+                {% endif %}
+                <div class="header-actions">
+                    {% block header_actions %}{% endblock %}
+                    <div class="user-info">
+                        <span class="user-avatar">{{ current_user[0] if current_user else 'U' }}</span>
+                        <span class="user-name">{{ current_user or '未登录' }}</span>
+                        <span class="user-role">{{ current_role|role_cn or '' }}</span>
+                        <a href="{{ url_for('logout') }}" class="logout-btn">退出</a>
+                    </div>
+                </div>
+            </header>
+            <div class="content-body">
+                {% if not can_write(request.endpoint or '') %}
+                <div class="readonly-banner">
+                    <span class="readonly-icon">🔒</span>
+                    <span>当前模块为<strong>只读模式</strong>，您只能查看数据，无法进行新增、编辑、删除、审批等修改操作。如需修改权限，请联系管理员。</span>
+                </div>
+                {% endif %}
+                {% with messages = get_flashed_messages(with_categories=true) %}
+                {% if messages %}
+                <div class="flash-messages">
+                    {% for category, message in messages %}
+                    <div class="flash-message flash-{{ category }}">
+                        <span class="flash-text">{{ message }}</span>
+                        <span class="flash-close" onclick="this.parentElement.style.display='none'">×</span>
+                    </div>
+                    {% endfor %}
+                </div>
+                {% endif %}
+                {% endwith %}
+                {% block content %}{% endblock %}
+            </div>
+        </main>
+    </div>
+    <script defer src="{{ url_for('static', filename='js/app.js') }}?v={{ app_version }}"></script>
+<script>
+    // v13.0.1：iframe 内翻页自动带 embed=1，避免翻页后回退成双层导航
+    (function () {
+      if (!document.body.classList.contains('embed-mode')) return;
+      document.addEventListener('click', function (e) {
+        var a = e.target && e.target.closest ? e.target.closest('a') : null;
+        if (!a) return;
+        var href = a.getAttribute('href') || '';
+        if (!href || href.charAt(0) === '#' || href.indexOf('javascript:') === 0) return;
+        if (a.target === '_blank' || a.target === '_top') return;
+        if (href.indexOf('embed=') >= 0) return;
+        a.setAttribute('href', href + (href.indexOf('?') >= 0 ? '&' : '?') + 'embed=1');
+      }, true);
+    })();
+    </script>
+    <script>
+    // 全局只读模式：拦截所有修改操作
+    (function() {
+        var isReadonly = document.querySelector('.readonly-banner') !== null;
+        if (isReadonly) {
+            // 拦截所有form提交
+            document.addEventListener('submit', function(e) {
+                var form = e.target;
+                // 排除搜索、筛选、导出表单
+                var action = form.querySelector('[name="action"]');
+                if (action && ['search', 'filter', 'export'].indexOf(action.value) >= 0) {
+                    return;
+                }
+                e.preventDefault();
+                alert('当前模块为只读模式，您没有修改权限。如需修改，请联系管理员。');
+            }, true);
+            // 禁用所有提交按钮和操作按钮
+            document.addEventListener('DOMContentLoaded', function() {
+                var buttons = document.querySelectorAll('button[type="submit"], input[type="submit"], .btn-action');
+                buttons.forEach(function(btn) {
+                    btn.style.opacity = '0.5';
+                    btn.style.cursor = 'not-allowed';
+                    btn.title = '只读模式，无法操作';
+                });
+            });
+        }
+    })();
+
+    // 通用：关键操作二次确认
+    function confirmAction(message, callback) {
+        if (confirm(message)) {
+            if (callback) callback();
+            return true;
+        }
+        return false;
+    }
+    // 删除确认
+    function confirmDelete(itemName) {
+        return confirmAction('确定要删除「' + (itemName || '该项') + '」吗？此操作不可恢复！');
+    }
+    // 提交确认
+    function confirmSubmit(itemName) {
+        return confirmAction('确定要提交「' + (itemName || '该项') + '」吗？提交后将进入审批流程。');
+    }
+    // 审批确认
+    function confirmApprove(action) {
+        return confirmAction('确定要' + (action || '审批通过') + '吗？');
+    }
+    // 通用表单校验
+    function validateForm(form) {
+        var valid = true;
+        var firstError = null;
+        // 清除之前的错误样式
+        form.querySelectorAll('.form-error').forEach(function(el) { el.remove(); });
+        form.querySelectorAll('.input-error').forEach(function(el) { el.classList.remove('input-error'); });
+        // 校验必填项
+        form.querySelectorAll('[required]').forEach(function(input) {
+            if (!input.value || input.value.trim() === '') {
+                valid = false;
+                input.classList.add('input-error');
+                var error = document.createElement('div');
+                error.className = 'form-error';
+                error.textContent = '此项为必填项';
+                error.style.color = '#ef4444';
+                error.style.fontSize = '12px';
+                error.style.marginTop = '4px';
+                input.parentNode.appendChild(error);
+                if (!firstError) firstError = input;
+            }
+        });
+        // 校验数字为正数
+        form.querySelectorAll('[data-positive]').forEach(function(input) {
+            var val = parseFloat(input.value);
+            if (input.value && (isNaN(val) || val <= 0)) {
+                valid = false;
+                input.classList.add('input-error');
+                var error = document.createElement('div');
+                error.className = 'form-error';
+                error.textContent = '请输入大于0的数字';
+                error.style.color = '#ef4444';
+                error.style.fontSize = '12px';
+                error.style.marginTop = '4px';
+                input.parentNode.appendChild(error);
+                if (!firstError) firstError = input;
+            }
+        });
+        // 校验日期格式
+        form.querySelectorAll('[data-date]').forEach(function(input) {
+            if (input.value && !/^\d{4}-\d{2}-\d{2}$/.test(input.value)) {
+                valid = false;
+                input.classList.add('input-error');
+                var error = document.createElement('div');
+                error.className = 'form-error';
+                error.textContent = '日期格式应为 YYYY-MM-DD';
+                error.style.color = '#ef4444';
+                error.style.fontSize = '12px';
+                error.style.marginTop = '4px';
+                input.parentNode.appendChild(error);
+                if (!firstError) firstError = input;
+            }
+        });
+        if (!valid && firstError) {
+            firstError.focus();
+            alert('请检查表单中的错误项');
+        }
+        return valid;
+    }
+    // 绑定所有表单的校验
+    document.addEventListener('DOMContentLoaded', function() {
+        document.querySelectorAll('form[data-validate]').forEach(function(form) {
+            form.addEventListener('submit', function(e) {
+                if (!validateForm(form)) {
+                    e.preventDefault();
+                    return false;
+                }
+            });
+        });
+    });
+    // v17.9.44.1：侧栏定位改到首帧后再算，且只动侧栏自己的 scrollTop。
+    // 旧版在解析阶段同步读 getBoundingClientRect + scrollIntoView，会强制整页重排，
+    // 低配机器上就是“点一下卡一下”；scrollIntoView 还可能把整页一起滚走（跳屏幕）。
+    (function () {
+        var navMenu = document.querySelector('.nav-menu');
+        if (!navMenu) { return; }
+        var apply = function () {
+            try {
+                var saved = sessionStorage.getItem('sys_nav_top');
+                if (saved !== null) { navMenu.scrollTop = parseInt(saved, 10) || 0; }
+            } catch (e) {}
+            var activeItem = navMenu.querySelector('.nav-item.active');
+            if (!activeItem) { return; }
+            /* 用偏移量算，不调 scrollIntoView：不会连带滚动 document。 */
+            var top = activeItem.offsetTop;
+            var bottom = top + activeItem.offsetHeight;
+            var viewTop = navMenu.scrollTop;
+            var viewBottom = viewTop + navMenu.clientHeight;
+            if (top < viewTop) { navMenu.scrollTop = top - 8; }
+            else if (bottom > viewBottom) { navMenu.scrollTop = bottom - navMenu.clientHeight + 8; }
+        };
+        /* 放到 load 之后的空闲帧再算：那时布局是干净的，读 offsetTop 不会触发整页重排。
+           首帧前读一次会强制浏览器把整页先排一遍（长列表页可达上百毫秒），正是“点一下卡一下”。 */
+        var kick = function () {
+            if (window.requestIdleCallback) { requestIdleCallback(apply, {timeout: 400}); }
+            else { setTimeout(apply, 60); }
+        };
+        if (document.readyState === 'complete') { kick(); }
+        else { window.addEventListener('load', kick); }
+        window.addEventListener('pagehide', function () {
+            try { sessionStorage.setItem('sys_nav_top', String(navMenu.scrollTop || 0)); } catch (e) {}
+        });
+    })();
+
+    // ===== 分步表单通用函数（降低认知负荷） =====
+    window.StepForm = {
+        currentStep: 1,
+        totalSteps: 3,
+        init: function(totalSteps) {
+            this.totalSteps = totalSteps || 3;
+            this.currentStep = 1;
+            this.updateUI();
+        },
+        next: function() {
+            if (this.currentStep < this.totalSteps) {
+                // 校验当前步骤的必填项
+                if (!this.validateStep(this.currentStep)) {
+                    alert('请完成当前步骤的必填项后再继续');
+                    return false;
+                }
+                this.currentStep++;
+                this.updateUI();
+            }
+            return false;
+        },
+        prev: function() {
+            if (this.currentStep > 1) {
+                this.currentStep--;
+                this.updateUI();
+            }
+            return false;
+        },
+        goTo: function(step) {
+            if (step >= 1 && step <= this.totalSteps) {
+                this.currentStep = step;
+                this.updateUI();
+            }
+            return false;
+        },
+        validateStep: function(step) {
+            var stepContent = document.querySelector('.step-content[data-step="' + step + '"]');
+            if (!stepContent) return true;
+            var requiredFields = stepContent.querySelectorAll('[required]');
+            for (var i = 0; i < requiredFields.length; i++) {
+                var field = requiredFields[i];
+                if (!field.value || field.value.trim() === '') {
+                    field.focus();
+                    field.style.borderColor = '#ef4444';
+                    field.style.boxShadow = '0 0 0 3px rgba(239,68,68,0.1)';
+                    setTimeout(function() {
+                        field.style.borderColor = '';
+                        field.style.boxShadow = '';
+                    }, 2000);
+                    return false;
+                }
+            }
+            return true;
+        },
+        updateUI: function() {
+            // 更新步骤指示器
+            var stepItems = document.querySelectorAll('.step-item');
+            stepItems.forEach(function(item, index) {
+                var stepNum = index + 1;
+                item.classList.remove('active', 'completed');
+                if (stepNum < this.currentStep) {
+                    item.classList.add('completed');
+                } else if (stepNum === this.currentStep) {
+                    item.classList.add('active');
+                }
+            }.bind(this));
+            // 更新步骤内容
+            var stepContents = document.querySelectorAll('.step-content');
+            stepContents.forEach(function(content) {
+                content.classList.remove('active');
+                if (parseInt(content.getAttribute('data-step')) === this.currentStep) {
+                    content.classList.add('active');
+                }
+            }.bind(this));
+            // 更新进度条
+            var progressFill = document.querySelector('.step-progress-fill');
+            if (progressFill) {
+                var progress = (this.currentStep / this.totalSteps) * 100;
+                progressFill.style.width = progress + '%';
+            }
+            // 更新按钮状态
+            var prevBtn = document.querySelector('.btn-prev');
+            var nextBtn = document.querySelector('.btn-next');
+            var submitBtn = document.querySelector('.btn-submit');
+            if (prevBtn) prevBtn.style.display = this.currentStep === 1 ? 'none' : 'inline-block';
+            if (nextBtn) nextBtn.style.display = this.currentStep === this.totalSteps ? 'none' : 'inline-block';
+            if (submitBtn) submitBtn.style.display = this.currentStep === this.totalSteps ? 'inline-block' : 'none';
+        }
+    };
+
+    // ===== 列表页列设置通用函数（降低认知负荷） =====
+    window.ColumnSettings = {
+        init: function(tableId, storageKey) {
+            this.tableId = tableId;
+            this.storageKey = storageKey || 'column_visibility_' + tableId;
+            this.loadSettings();
+            this.createSettingsPanel();
+        },
+        loadSettings: function() {
+            try {
+                var saved = localStorage.getItem(this.storageKey);
+                if (saved) {
+                    var hiddenColumns = JSON.parse(saved);
+                    var table = document.getElementById(this.tableId);
+                    if (table) {
+                        hiddenColumns.forEach(function(index) {
+                            var cells = table.querySelectorAll('th:nth-child(' + (index + 1) + '), td:nth-child(' + (index + 1) + ')');
+                            cells.forEach(function(cell) { cell.style.display = 'none'; });
+                        });
+                    }
+                }
+            } catch(e) {}
+        },
+        saveSettings: function(hiddenColumns) {
+            try {
+                localStorage.setItem(this.storageKey, JSON.stringify(hiddenColumns));
+            } catch(e) {}
+        },
+        createSettingsPanel: function() {
+            var table = document.getElementById(this.tableId);
+            if (!table) return;
+            var wrapper = table.parentElement;
+            wrapper.style.position = 'relative';
+            // 创建设置按钮
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn btn-sm btn-outline';
+            btn.style.cssText = 'position:absolute; top:-40px; right:0; z-index:10;';
+            btn.innerHTML = '⚙ 列设置';
+            btn.onclick = function(e) {
+                e.stopPropagation();
+                var panel = document.getElementById('columnSettingsPanel_' + this.tableId);
+                panel.classList.toggle('show');
+            }.bind(this);
+            wrapper.appendChild(btn);
+            // 创建设置面板
+            var panel = document.createElement('div');
+            panel.id = 'columnSettingsPanel_' + this.tableId;
+            panel.className = 'column-settings-panel';
+            var headers = table.querySelectorAll('thead th');
+            var html = '<h4>显示/隐藏列</h4>';
+            headers.forEach(function(th, index) {
+                var text = th.textContent.trim();
+                if (text) {
+                    var isVisible = th.style.display !== 'none';
+                    html += '<label class="column-option"><input type="checkbox" value="' + index + '" ' + (isVisible ? 'checked' : '') + ' onchange="ColumnSettings.toggleColumn(' + index + ', this.checked)"> ' + text + '</label>';
+                }
+            });
+            panel.innerHTML = html;
+            wrapper.appendChild(panel);
+            // 点击外部关闭面板
+            document.addEventListener('click', function(e) {
+                if (!panel.contains(e.target) && e.target !== btn) {
+                    panel.classList.remove('show');
+                }
+            });
+        },
+        toggleColumn: function(index, show) {
+            var table = document.getElementById(this.tableId);
+            if (!table) return;
+            var cells = table.querySelectorAll('th:nth-child(' + (index + 1) + '), td:nth-child(' + (index + 1) + ')');
+            cells.forEach(function(cell) {
+                cell.style.display = show ? '' : 'none';
+            });
+            // 保存设置
+            var hiddenColumns = [];
+            var headers = table.querySelectorAll('thead th');
+            headers.forEach(function(th, i) {
+                if (th.style.display === 'none') {
+                    hiddenColumns.push(i);
+                }
+            });
+            this.saveSettings(hiddenColumns);
+        }
+    };
+
+    // ===== 全局搜索功能（降低认知负荷，快速定位信息） =====
+    var globalSearchTimeout = null;
+    function handleGlobalSearch(keyword) {
+        var resultsDiv = document.getElementById('globalSearchResults');
+        if (!keyword || keyword.trim().length < 2) {
+            resultsDiv.classList.remove('show');
+            resultsDiv.innerHTML = '';
+            return;
+        }
+        // 防抖
+        clearTimeout(globalSearchTimeout);
+        globalSearchTimeout = setTimeout(function() {
+            fetch('/api/global-search?q=' + encodeURIComponent(keyword.trim()))
+                .then(r => r.json())
+                .then(data => {
+                    if (data.success && data.results && data.results.length > 0) {
+                        var html = '';
+                        var groups = {};
+                        data.results.forEach(function(item) {
+                            if (!groups[item.type]) {
+                                groups[item.type] = [];
+                            }
+                            groups[item.type].push(item);
+                        });
+                        function escHtml(v) {
+                            return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+                                return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+                            });
+                        }
+                        var typeNames = {
+                            'requirement': '📋 需求',
+                            'bug': '🐛 Bug',
+                            'task': '💻 任务',
+                            'contract': '📄 合同',
+                            'device': '📱 设备',
+                            'product': '📦 产品',
+                            'version': '📦 软件版本',
+                            'order': '🏭 生产订单',
+                            'WBS 项目': '🗂️ WBS 项目',
+                            'WBS 任务': '🗓️ WBS 任务',
+                            '需求工单': '🧾 需求工单',
+                            '版本': '📦 版本',
+                            '产品': '🧩 产品',
+                            '测试任务': '🧪 测试任务',
+                            '缺陷': '🐞 缺陷',
+                            '用例': '🧪 用例',
+                            '共享信息列表': '📋 共享信息列表'
+                        };
+                        for (var type in groups) {
+                            html += '<div class="search-result-group">';
+                            html += '<div class="search-result-group-title">' + (typeNames[type] || type) + ' (' + groups[type].length + ')</div>';
+                            groups[type].slice(0, 5).forEach(function(item) {
+                                html += '<div class="search-result-item" onclick="window.location.href=\'' + item.url + '\'">';
+                                html += escHtml(item.title);
+                                if (item.subtitle) {
+                                    html += '<span class="result-type">' + escHtml(item.subtitle) + '</span>';
+                                }
+                                html += '</div>';
+                            });
+                            if (groups[type].length > 5) {
+                                html += '<div class="search-result-item" style="color:#52637a; font-size:13px;">还有 ' + (groups[type].length - 5) + ' 条结果...</div>';
+                            }
+                            html += '</div>';
+                        }
+                        resultsDiv.innerHTML = html;
+                        resultsDiv.classList.add('show');
+                    } else {
+                        resultsDiv.innerHTML = '<div class="search-result-group"><div class="search-result-item" style="color:#52637a;">未找到相关结果</div></div>';
+                        resultsDiv.classList.add('show');
+                    }
+                })
+                .catch(() => {
+                    resultsDiv.classList.remove('show');
+                });
+        }, 300);
+    }
+    // 点击外部关闭搜索结果
+    document.addEventListener('click', function(e) {
+        var searchContainer = document.querySelector('.global-search-container');
+        if (searchContainer && !searchContainer.contains(e.target)) {
+            var resultsDiv = document.getElementById('globalSearchResults');
+            if (resultsDiv) resultsDiv.classList.remove('show');
+        }
+    });
+    </script>
+    <!--bos:page-script:start-->
+    {% block scripts %}{% endblock %}
+    <!--bos:page-script:end-->
+    <script>
+    // v17.9.44.0：滚动位置只在这一处恢复，并且尽量在首屏绘制前落位。
+    // 旧版在 load 之后才滚，用户先看到页面顶部、再跳到位，观感就是“闪一下”。
+    // 规则：①同 URL 的刷新/表单提交 → 回原位；②浏览器后退/刷新 → 按路径回原位；
+    //       ③点「返回」链接回来 → 由 page-state.js 打标记，按目标页回原位；
+    //       ④其它情况（点导航换插件）→ 从顶部开始，不做任何滚动。
+    (function () {
+        var K = 'sys_scroll_restore';
+        var PATH_K = '__bos_scroll:';
+        try { if ('scrollRestoration' in history) { history.scrollRestoration = 'manual'; } } catch (e) {}
+        var cur = location.pathname + location.search;
+        var save = function () {
+            try {
+                var y = window.scrollY || window.pageYOffset || 0;
+                sessionStorage.setItem(K, JSON.stringify({ url: cur, y: y, t: Date.now() }));
+                sessionStorage.setItem(PATH_K + location.pathname, String(y));
+            } catch (e) {}
+        };
+        window.addEventListener('beforeunload', save);
+        window.addEventListener('pagehide', save);
+        document.addEventListener('submit', save, true);
+        /* v17.9.44.1：筛选/页签切换（同路径、换 query）也在这里记一份，
+           由本块统一还原，避免 app.js 与这里各滚一次、看起来“跳两下”。 */
+        var saveFilterNav = function (nextUrl, fromForm) {
+            try {
+                var u = new URL(nextUrl, location.href);
+                if (u.pathname !== location.pathname) { return; }
+                if (u.searchParams.has('page')) { return; }
+                if (u.hash) { return; }
+                /* 表单 GET 提交时 action 里没有字段，最终 query 由浏览器拼，
+                   不能在这里比较 search，否则“点筛选”永远记不上位置。 */
+                if (!fromForm && u.search === location.search) { return; }
+                sessionStorage.setItem('__bos_filter_from', JSON.stringify({
+                    p: location.pathname, from: location.search, y: Math.max(0, window.scrollY || 0), t: Date.now()
+                }));
+            } catch (e) {}
+        };
+        document.addEventListener('submit', function (e) {
+            var f = e.target;
+            if (!f || !f.getAttribute) { return; }
+            var m = (f.getAttribute('method') || 'get').toLowerCase();
+            if (m !== 'get') { return; }
+            saveFilterNav(f.getAttribute('action') || location.pathname + location.search, true);
+        }, true);
+        document.addEventListener('click', function (e) {
+            var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+            if (!a || a.target === '_blank' || a.target === '_top') { return; }
+            var href = a.getAttribute('href') || '';
+            if (!href || href.charAt(0) === '#' || href.indexOf('javascript:') === 0) { return; }
+            saveFilterNav(a.href);
+        }, true);
+
+        var y = 0;
+        try {
+            var nav = (performance.getEntriesByType && performance.getEntriesByType('navigation')[0]) || {};
+            var type = nav.type || '';
+            var flag = sessionStorage.getItem('__bos_restore_next');
+            if (flag) {
+                sessionStorage.removeItem('__bos_restore_next');
+                if (flag.indexOf(location.pathname) === 0 || flag.indexOf(cur) === 0) {
+                    y = parseInt(sessionStorage.getItem(PATH_K + location.pathname) || '0', 10) || 0;
+                }
+            } else {
+                var info = JSON.parse(sessionStorage.getItem(K) || 'null');
+                sessionStorage.removeItem(K);
+                var sameUrl = info && info.url === cur && (Date.now() - (info.t || 0) < 900000);
+                if (sameUrl) { y = info.y || 0; }
+                else if (type === 'reload' || type === 'back_forward') {
+                    y = parseInt(sessionStorage.getItem(PATH_K + location.pathname) || '0', 10) || 0;
+                } else {
+                    /* 同路径换筛选条件：回到刚才那一行附近 */
+                    var f = JSON.parse(sessionStorage.getItem('__bos_filter_from') || 'null');
+                    sessionStorage.removeItem('__bos_filter_from');
+                    if (f && f.p === location.pathname && (Date.now() - (f.t || 0) < 30000)
+                            && f.from !== location.search) {
+                        y = f.y || 0;
+                    }
+                }
+            }
+        } catch (e) {}
+
+        /* 带 #锚点 的跳转（保存用例回表单、引用用例回列表）交给浏览器原生锚点滚动：
+           浏览器在首次排版时就直接落到锚点，比脚本更快，也不会先画顶部再跳。
+           这里只把“旧滚动位置”清掉，避免两套逻辑互相拽。 */
+        var reveal = function () {
+            document.documentElement.className = document.documentElement.className.replace(/\s*sys-boot/g, '');
+        };
+        if (location.hash) {
+            /* 原生锚点已经滚到位（锚点元素解析时就滚了），这里只负责把内容显示出来。 */
+            try { sessionStorage.removeItem(K); } catch (e) {}
+            reveal();
+            return;
+        }
+        if (y > 0) {
+            window.scrollTo(0, y);
+            /* 行高可能在样式/图片到位后变化，只校正一次，且只在偏出 24px 才动，避免来回跳。 */
+            requestAnimationFrame(function () {
+                if (Math.abs((window.scrollY || 0) - y) > 24) { window.scrollTo(0, y); }
+            });
+        }
+        reveal();
+    })();
+    </script>
+    <script>
+    // 全局：flash 提示条幅默认停留 8 秒（错误/警告 12 秒），鼠标悬停或键盘聚焦时暂停计时。
+    // 任何模板渲染的 flash 都生效，可手动点 × 提前关闭；剩余时间在鼠标移开后继续，不重置。
+    (function(){
+        var arm = function(m){
+            var base = (m.classList.contains('flash-error') || m.classList.contains('flash-warning')) ? 12000 : 8000;
+            var remain = base, startedAt = 0, timer = null, closed = false;
+            function hide(){
+                if (closed) { return; }
+                closed = true;
+                m.style.transition = 'opacity .45s ease';
+                m.style.opacity = '0';
+                setTimeout(function(){ m.style.display = 'none'; }, 450);
+            }
+            function start(){
+                if (closed || timer) { return; }
+                m.classList.remove('flash-paused');
+                var hint = m.querySelector('.flash-hover-hint');
+                if (hint) { hint.textContent = '悬停暂停'; }
+                startedAt = Date.now();
+                timer = setTimeout(hide, Math.max(remain, 0));
+            }
+            function pause(){
+                if (closed) { return; }
+                if (timer) {
+                    clearTimeout(timer); timer = null;
+                    remain = Math.max(remain - (Date.now() - startedAt), 0);
+                }
+                m.classList.add('flash-paused');
+                var hint = m.querySelector('.flash-hover-hint');
+                if (hint) { hint.textContent = '已暂停，移开继续'; }
+            }
+            m.addEventListener('mouseenter', pause);
+            m.addEventListener('pointerenter', pause);
+            m.addEventListener('mouseleave', start);
+            m.addEventListener('pointerleave', start);
+            m.addEventListener('focusin', pause);
+            m.addEventListener('focusout', start);
+            var close = m.querySelector('.flash-close');
+            if (close) {
+                close.addEventListener('click', function(){
+                    closed = true;
+                    if (timer) { clearTimeout(timer); timer = null; }
+                    m.style.display = 'none';
+                });
+            }
+            start();
+        };
+        var autoHide = function(){
+            document.querySelectorAll('.flash-message').forEach(arm);
+            // 悬停时鼠标在条幅上、但页面切换后 DOM 重建，hover 状态会丢；给条幅一个可读的停留提示。
+            document.querySelectorAll('.flash-message').forEach(function(m){
+                if (!m.querySelector('.flash-hover-hint')) {
+                    var hint = document.createElement('span');
+                    hint.className = 'flash-hover-hint';
+                    hint.textContent = '悬停暂停';
+                    var closeBtn = m.querySelector('.flash-close');
+                    if (closeBtn) { m.insertBefore(hint, closeBtn); } else { m.appendChild(hint); }
+                }
+            });
+        };
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', autoHide);
+        } else {
+            autoHide();
+        }
+    })();
+    </script>
+    <script>
+    // v12.7.10.10 导航顺序拖拽（仅平台管理员可见该入口，后端另有角色校验）
+    (function () {
+        var editing = false;
+        function saveNavOrder() {
+            var keys = [].map.call(document.querySelectorAll('.nav-menu .nav-item'), function (a) {
+                return a.getAttribute('data-nav-key');
+            }).filter(Boolean);
+            fetch('/admin/nav/order', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({keys: keys})
+            }).then(function (r) { return r.json(); }).then(function (d) {
+                if (!d || !d.ok) alert((d && d.msg) || '导航顺序保存失败');
+            }).catch(function () { alert('导航顺序保存失败（网络异常）'); });
+        }
+        window.resetNavOrder = function () {
+            if (!confirm('恢复系统默认的左侧导航顺序？当前自定义顺序会被清除。')) return;
+            fetch('/admin/nav/order/reset', {method: 'POST'}).then(function (r) { return r.json(); }).then(function (d) {
+                if (!d || !d.ok) { alert((d && d.msg) || '恢复默认顺序失败'); return; }
+                location.reload();
+            }).catch(function () { alert('恢复默认顺序失败（网络异常）'); });
+        };
+        window.toggleNavEdit = function () {
+            editing = !editing;
+            document.querySelectorAll('.nav-menu .nav-item').forEach(function (a) {
+                a.draggable = editing;
+                a.style.cursor = editing ? 'grab' : '';
+                a.style.outline = editing ? '1px dashed rgba(255,255,255,.28)' : '';
+            });
+            var btn = document.getElementById('navEditBtn');
+            var hint = document.getElementById('navEditHint');
+            if (btn) btn.textContent = editing ? '✓ 完成并保存' : '✥ 调整导航顺序';
+            if (hint) hint.style.display = editing ? 'block' : 'none';
+            if (!editing) saveNavOrder();
+        };
+        var dragging = null;
+        document.addEventListener('dragstart', function (e) {
+            var a = e.target.closest && e.target.closest('.nav-item');
+            if (!a || !editing) return;
+            dragging = a; a.style.opacity = '.4';
+            try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', 'x'); } catch (x) {}
+        });
+        document.addEventListener('dragend', function () {
+            if (dragging) dragging.style.opacity = '';
+            dragging = null;
+        });
+        document.addEventListener('dragover', function (e) {
+            if (!dragging) return;
+            var a = e.target.closest && e.target.closest('.nav-item');
+            if (!a || a === dragging) return;
+            if (a.parentElement !== dragging.parentElement) return;  // 只允许同组内调整
+            e.preventDefault();
+            var rect = a.getBoundingClientRect();
+            var after = (e.clientY - rect.top) > rect.height / 2;
+            a.parentElement.insertBefore(dragging, after ? a.nextSibling : a);
+        });
+    })();
+    </script>
+
+    <script>
+    // 全局：把 label 里的 * 统一包成红色必填星，兼容历史模板的纯文本/span/em/b 写法。
+    (function () {
+        function paintRequiredStars() {
+            document.querySelectorAll('label, .do-label, .vp-label, .qt-label, .form-label').forEach(function (label) {
+                var walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT, null);
+                var nodes = [], n;
+                while ((n = walker.nextNode())) {
+                    if (n.nodeValue && n.nodeValue.indexOf('*') >= 0) nodes.push(n);
+                }
+                nodes.forEach(function (node) {
+                    var text = node.nodeValue;
+                    if (!text || text.indexOf('*') < 0) return;
+                    var frag = document.createDocumentFragment();
+                    text.split('*').forEach(function (part, i) {
+                        if (part) frag.appendChild(document.createTextNode(part));
+                        if (i < text.split('*').length - 1) {
+                            var star = document.createElement('span');
+                            star.className = 'req-star';
+                            star.textContent = '*';
+                            frag.appendChild(star);
+                        }
+                    });
+                    node.parentNode.replaceChild(frag, node);
+                });
+            });
+        }
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', paintRequiredStars);
+        } else {
+            paintRequiredStars();
+        }
+    })();
+    </script>
+
+    <script>
+    // 全局长候选搜索：单选用可输入过滤的组合框；多选保留筛选框（任务范围 Ctrl 多选）。
+    (function () {
+        function build() {
+            document.querySelectorAll('select[data-searchable], select').forEach(function (sel) {
+                if (sel.dataset.searchReady === '1') return;
+                var rawCount = sel.options.length;
+                var forced = sel.hasAttribute('data-searchable');
+                if (!forced && rawCount < 12) return;
+                sel.dataset.searchReady = '1';
+                var wrap = document.createElement('div');
+                wrap.className = 'global-searchable';
+                wrap.style.cssText = 'position:relative;display:block;min-width:0;' + (sel.style.width || '');
+                sel.parentNode.insertBefore(wrap, sel);
+                wrap.appendChild(sel);
+                if (sel.multiple || sel.size > 1) {
+                    // 多选：保留原生框，在框上方提供筛选条。
+                    wrap.style.display = 'flex';
+                    wrap.style.flexDirection = 'column';
+                    wrap.style.gap = '4px';
+                    var filter = document.createElement('input');
+                    filter.type = 'text';
+                    filter.className = 'global-searchable-input';
+                    filter.placeholder = '输入关键词筛选（编号 / 标题 / 模块）';
+                    filter.autocomplete = 'off';
+                    filter.style.cssText = 'width:100%;padding:7px 10px;border:1px solid #cbd5e1;border-radius:7px;font-size:13px;background:#fff;';
+                    wrap.insertBefore(filter, sel);
+                    filter.addEventListener('input', function () {
+                        var q = filter.value.trim().toLowerCase();
+                        opts.forEach(function (o) {
+                            o.hidden = !!q && o.text.toLowerCase().indexOf(q) < 0;
+                        });
+                    });
+                    filter.addEventListener('keydown', function (e) {
+                        if (e.key === 'Enter') { e.preventDefault(); }
+                    });
+                    return;
+                }
+                // 单选：隐藏原生 select，用一个可输入文本框 + 候选菜单，表单值仍提交到 select。
+                var wasRequired = sel.hasAttribute('required');
+                var originalWidth = sel.style.width || sel.style.maxWidth || '';
+                sel.style.display = 'none';
+                sel.required = false;
+                var input = document.createElement('input');
+                input.type = 'text';
+                input.className = 'global-searchable-input';
+                input.autocomplete = 'off';
+                input.style.cssText = 'width:100%;padding:8px 28px 8px 10px;border:1px solid #cbd5e1;border-radius:7px;font-size:13.5px;background:#fff;cursor:pointer;';
+                if (originalWidth) input.style.maxWidth = originalWidth;
+                var caret = document.createElement('span');
+                caret.textContent = '▾';
+                caret.style.cssText = 'position:absolute;right:10px;top:50%;transform:translateY(-50%);color:#52637a;font-size:13px;pointer-events:none;';
+                var menu = document.createElement('div');
+                menu.style.cssText = 'display:none;position:absolute;left:0;right:0;top:100%;z-index:3000;max-height:260px;overflow:auto;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 8px 24px rgba(15,23,42,.14);margin-top:4px;';
+                wrap.appendChild(input);
+                wrap.appendChild(caret);
+                wrap.appendChild(menu);
+                wrap.appendChild(sel);
+                function selectedText() {
+                    var o = sel.options[sel.selectedIndex];
+                    return o ? (o.textContent || '').trim() : '';
+                }
+                function syncText() {
+                    var o = sel.options[sel.selectedIndex];
+                    if (!sel.value && o && !o.value) {
+                        // 空选项不把“请选择…”写进输入框，改成真正的 placeholder，
+                        // 否则用户直接键入会拼成“请选择需求确认人李产品”，搜不到任何人。
+                        input.value = '';
+                        input.placeholder = (o.textContent || '请选择').trim() + '（输入关键词可搜索）';
+                        return;
+                    }
+                    input.placeholder = '';
+                    input.value = selectedText();
+                }
+                var menuItems = [];
+                var hits = [];
+                var activeIdx = 0;
+                function liveOptions() {
+                    // 每次展开都重新读：候选可能被别的下拉联动过滤，也可能由页面脚本动态追加。
+                    return Array.prototype.slice.call(sel.options).filter(function (o) {
+                        return !o.hidden && (!o.disabled || o.selected);
+                    });
+                }
+                // 有些页面会根据“产品”联动清空“版本”等下游 select，但程序改 value
+                // 不会触发 change。监听候选的 hidden/disabled/增删，非聚焦时同步显示文字，
+                // 避免产品已切换、版本框还显示上一个产品的旧版本。
+                if (window.MutationObserver) {
+                    new MutationObserver(function () {
+                        if (document.activeElement !== input) syncText();
+                    }).observe(sel, {subtree: true, childList: true, attributes: true,
+                                     attributeFilter: ['hidden', 'disabled', 'selected']});
+                }
+                function chooseOption(o) {
+                    if (!o) return;
+                    sel.value = o.value;
+                    sel.dispatchEvent(new Event('change', {bubbles: true}));
+                    syncText();
+                    menu.style.display = 'none';
+                }
+                function paintActive() {
+                    menuItems.forEach(function (item, i) {
+                        item.style.background = i === activeIdx ? '#eff6ff' : '#fff';
+                    });
+                    if (menuItems[activeIdx] && menuItems[activeIdx].scrollIntoView) {
+                        menuItems[activeIdx].scrollIntoView({block: 'nearest'});
+                    }
+                }
+                function openMenu(q) {
+                    q = (q || '').trim().toLowerCase();
+                    var all = liveOptions();
+                    var matched = all.filter(function (o) {
+                        return !q || (o.textContent || '').toLowerCase().indexOf(q) >= 0
+                            || (o.value || '').toLowerCase().indexOf(q) >= 0;
+                    });
+                    hits = matched;
+                    menu.innerHTML = '';
+                    menuItems = [];
+                    if (!hits.length) {
+                        var empty = document.createElement('div');
+                        empty.textContent = q ? '没有匹配的候选，换个姓名/账号关键词试试' : '暂无可选项';
+                        empty.style.cssText = 'padding:10px 12px;color:#52637a;font-size:13px;line-height:1.6;';
+                        menu.appendChild(empty);
+                        menu.style.display = 'block';
+                        return;
+                    }
+                    hits.forEach(function (o, idx) {
+                        var item = document.createElement('div');
+                        var txt = (o.textContent || '').trim();
+                        item.textContent = txt + (o.value && txt.indexOf(o.value) < 0 ? '（' + o.value + '）' : '');
+                        item.style.cssText = 'padding:8px 12px;font-size:13.5px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+                        if (o.value === sel.value) item.style.fontWeight = '600';
+                        item.addEventListener('mouseenter', function () { activeIdx = idx; paintActive(); });
+                        item.addEventListener('mousedown', function (e) {
+                            e.preventDefault();
+                            chooseOption(o);
+                        });
+                        menu.appendChild(item);
+                        menuItems.push(item);
+                    });
+                    activeIdx = Math.max(0, hits.findIndex(function (o) { return o.value === sel.value; }));
+                    paintActive();
+                    menu.style.display = 'block';
+                }
+                input.title = sel.getAttribute('data-search-title') || '输入关键词搜索；↑↓ 选择，Enter 确认';
+                input.addEventListener('focus', function () {
+                    // 空值时把“请选择…”占位文字清掉，否则用户直接输入会把占位文字带上，搜不到人。
+                    if (!sel.value) input.value = '';
+                    openMenu('');
+                });
+                input.addEventListener('input', function () {
+                    sel.value = '';
+                    openMenu(input.value);
+                });
+                input.addEventListener('beforeinput', function (e) {
+                    // insertText 不一定带 keydown（中文输入法/移动端），这里直接替换旧值。
+                    if (e.inputType === 'insertText' && sel.value) {
+                        e.preventDefault();
+                        input.value = e.data || '';
+                        sel.value = '';
+                        openMenu(input.value);
+                    }
+                });
+                input.addEventListener('compositionstart', function () {
+                    // 中文输入法在已有选中项上直接输入时，先清空旧文字，避免拼成“张三李四”。
+                    if (sel.value) input.value = '';
+                });
+                input.addEventListener('keydown', function (e) {
+                    // 已选项的文字不是输入内容：开始键入时先清空，避免在“张三”后面追加成“张三李四”。
+                    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey
+                        && input.value && input.value === selectedText()) {
+                        input.value = '';
+                    }
+                    if (e.key === 'Escape') {
+                        // 候选菜单打开时，Esc 只关候选，不关闭外层弹窗/抽屉。
+                        // 否则用户想收起候选项，整个编辑框会一起消失。
+                        if (menu.style.display !== 'none') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                        }
+                        menu.style.display = 'none';
+                        syncText();
+                        return;
+                    }
+                    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                        if (menu.style.display !== 'block') openMenu(input.value);
+                        if (menuItems.length) {
+                            e.preventDefault();
+                            activeIdx = (activeIdx + (e.key === 'ArrowDown' ? 1 : -1) + menuItems.length) % menuItems.length;
+                            paintActive();
+                        }
+                        return;
+                    }
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        if (menu.style.display !== 'block') openMenu(input.value);
+                        chooseOption(hits[activeIdx]);
+                    }
+                });
+                input.addEventListener('blur', function () {
+                    setTimeout(function () { syncText(); menu.style.display = 'none'; }, 150);
+                });
+                sel.addEventListener('change', function () {
+                    if (menu.style.display !== 'block') syncText();
+                });
+                if (sel.form) {
+                    sel.form.addEventListener('submit', function (e) {
+                        if (input.dataset.wasRequired === '1' && !sel.value) {
+                            e.preventDefault();
+                            input.focus();
+                            openMenu(input.value);
+                        }
+                    });
+                }
+                if (wasRequired) {
+                    input.dataset.wasRequired = '1';
+                    input.required = true;
+                }
+                syncText();
+            });
+        }
+        function isCandidateNode(n) {
+            if (!n || n.nodeType !== 1) return false;
+            return (n.matches && n.matches('select')) || (n.querySelector && !!n.querySelector('select'));
+        }
+        var scheduled = false;
+        function scheduleBuild() {
+            if (scheduled) return;
+            scheduled = true;
+            requestAnimationFrame(function () { scheduled = false; build(); });
+        }
+        if (window.MutationObserver && document.body) {
+            new MutationObserver(function (muts) {
+                for (var i = 0; i < muts.length; i++) {
+                    var nodes = muts[i].addedNodes;
+                    for (var j = 0; j < nodes.length; j++) {
+                        if (isCandidateNode(nodes[j])) { scheduleBuild(); return; }
+                    }
+                }
+            }).observe(document.body, {childList: true, subtree: true});
+        }
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', build);
+        } else {
+            build();
+        }
+    })();
+    </script>
+
+    <script>
+    // 全局 datalist 搜索：把 input[list] 升级为可输入过滤的候选下拉，避免只能滚轮找。
+    (function () {
+        function enhance(input) {
+            if (input.dataset.searchReady === '1') return;
+            var listId = input.getAttribute('list');
+            var list = listId ? document.getElementById(listId) : null;
+            if (!list) return;
+            input.dataset.searchReady = '1';
+            input.removeAttribute('list');
+            input.autocomplete = 'off';
+            input.title = '输入姓名/账号/关键词过滤；↑↓ 选择，Enter 确认';
+            var wrap = document.createElement('div');
+            wrap.className = 'global-datalist';
+            wrap.style.cssText = 'position:relative;display:block;min-width:0;';
+            input.parentNode.insertBefore(wrap, input);
+            wrap.appendChild(input);
+            var menu = document.createElement('div');
+            menu.style.cssText = 'display:none;position:absolute;left:0;right:0;top:100%;z-index:3000;max-height:280px;overflow:auto;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 8px 24px rgba(15,23,42,.14);margin-top:4px;';
+            wrap.appendChild(menu);
+            var menuItems = [], hits = [], activeIdx = 0, choosing = false;
+            function liveOptions() {
+                // 不缓存：datalist 可能由页面脚本动态填充（如审批人候选）。
+                return Array.prototype.slice.call(list.options).map(function (o) {
+                    return {v: o.value, label: (o.textContent || o.value || '').trim(), disabled: o.disabled};
+                }).filter(function (o) { return !o.disabled && (o.v || o.label); });
+            }
+            function choose(o) {
+                if (!o) return;
+                choosing = true;
+                input.value = o.v;
+                input.dispatchEvent(new Event('input', {bubbles: true}));
+                input.dispatchEvent(new Event('change', {bubbles: true}));
+                choosing = false;
+                menu.style.display = 'none';
+            }
+            function paintActive() {
+                menuItems.forEach(function (item, i) {
+                    item.style.background = i === activeIdx ? '#eff6ff' : '#fff';
+                });
+                if (menuItems[activeIdx] && menuItems[activeIdx].scrollIntoView) {
+                    menuItems[activeIdx].scrollIntoView({block: 'nearest'});
+                }
+            }
+            function render(q) {
+                q = (q || '').trim().toLowerCase();
+                var all = liveOptions();
+                var matched = all.filter(function (o) {
+                    return !q || o.label.toLowerCase().indexOf(q) >= 0 || o.v.toLowerCase().indexOf(q) >= 0;
+                });
+                hits = matched;
+                menu.innerHTML = '';
+                menuItems = [];
+                if (!hits.length) {
+                    var empty = document.createElement('div');
+                    empty.textContent = all.length ? '没有匹配的候选，换个姓名/账号关键词试试' : '暂无可选项';
+                    empty.style.cssText = 'padding:10px 12px;color:#52637a;font-size:13px;line-height:1.6;';
+                    menu.appendChild(empty);
+                    menu.style.display = 'block';
+                    return;
+                }
+                hits.forEach(function (o, idx) {
+                    var item = document.createElement('div');
+                    item.textContent = o.label + (o.v && o.v !== o.label ? '（' + o.v + '）' : '');
+                    item.style.cssText = 'padding:8px 12px;font-size:13.5px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+                    if (o.v === input.value) item.style.fontWeight = '600';
+                    item.addEventListener('mouseenter', function () { activeIdx = idx; paintActive(); });
+                    item.addEventListener('mousedown', function (e) {
+                        e.preventDefault();
+                        choose(o);
+                    });
+                    menu.appendChild(item);
+                    menuItems.push(item);
+                });
+                activeIdx = Math.max(0, hits.findIndex(function (o) { return o.v === input.value; }));
+                paintActive();
+                menu.style.display = 'block';
+            }
+            input.addEventListener('focus', function () {
+                input.dataset.searchBase = input.value || '';
+                render('');
+            });
+            input.addEventListener('input', function () {
+                if (choosing) return;
+                // 中文输入法/直接插入文本不会触发可识别的单个按键 keydown，
+                // 这里兜底剥掉聚焦时已有的候选文字，避免“周计划李”这种拼接。
+                var base = input.dataset.searchBase || '';
+                if (base && input.value.length > base.length && input.value.slice(0, base.length) === base) {
+                    input.value = input.value.slice(base.length);
+                }
+                input.dataset.searchBase = '';
+                render(input.value);
+            });
+            input.addEventListener('beforeinput', function (e) {
+                // insertText 不一定带 keydown（中文输入法/移动端），这里直接替换旧值。
+                if (e.inputType === 'insertText' && input.value
+                    && liveOptions().some(function (o) { return o.v === input.value || o.label === input.value; })) {
+                    e.preventDefault();
+                    input.value = e.data || '';
+                    input.dataset.searchBase = '';
+                    render(input.value);
+                }
+            });
+            input.addEventListener('compositionstart', function () {
+                // 中文输入法在已有候选值上直接输入时，先清空旧文字（含光标停在中间的情况）。
+                if (input.value && liveOptions().some(function (o) { return o.v === input.value || o.label === input.value; })) {
+                    input.value = '';
+                    input.dataset.searchBase = '';
+                }
+            });
+            input.addEventListener('keydown', function (e) {
+                // 字段里已经是某个候选时，直接键入视为“换一个人”，先清空再搜；
+                // 否则“周计划”后面会拼成“周计划李”，搜不到任何候选。
+                if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && input.value
+                    && liveOptions().some(function (o) { return o.v === input.value || o.label === input.value; })) {
+                    input.value = '';
+                }
+                if (e.key === 'Escape') {
+                    // 候选菜单打开时只收起候选，保留外层弹窗/抽屉。
+                    if (menu.style.display !== 'none') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                    }
+                    menu.style.display = 'none';
+                    return;
+                }
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                    if (menu.style.display !== 'block') render(input.value);
+                    if (menuItems.length) {
+                        e.preventDefault();
+                        activeIdx = (activeIdx + (e.key === 'ArrowDown' ? 1 : -1) + menuItems.length) % menuItems.length;
+                        paintActive();
+                    }
+                    return;
+                }
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (menu.style.display !== 'block') render(input.value);
+                    choose(hits[activeIdx]);
+                }
+            });
+            input.addEventListener('blur', function () {
+                setTimeout(function () { menu.style.display = 'none'; }, 150);
+            });
+            document.addEventListener('click', function (e) {
+                if (!wrap.contains(e.target)) menu.style.display = 'none';
+            });
+        }
+        function build() { document.querySelectorAll('input[list]').forEach(enhance); }
+        function isListInputNode(n) {
+            if (!n || n.nodeType !== 1) return false;
+            return (n.matches && n.matches('input[list]')) || (n.querySelector && !!n.querySelector('input[list]'));
+        }
+        var scheduled = false;
+        function scheduleBuild() {
+            if (scheduled) return;
+            scheduled = true;
+            requestAnimationFrame(function () { scheduled = false; build(); });
+        }
+        if (window.MutationObserver && document.body) {
+            new MutationObserver(function (muts) {
+                for (var i = 0; i < muts.length; i++) {
+                    var nodes = muts[i].addedNodes;
+                    for (var j = 0; j < nodes.length; j++) {
+                        if (isListInputNode(nodes[j])) { scheduleBuild(); return; }
+                    }
+                }
+            }).observe(document.body, {childList: true, subtree: true});
+        }
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', build);
+        } else {
+            build();
+        }
+    })();
+    </script>
+</body>
+</html>

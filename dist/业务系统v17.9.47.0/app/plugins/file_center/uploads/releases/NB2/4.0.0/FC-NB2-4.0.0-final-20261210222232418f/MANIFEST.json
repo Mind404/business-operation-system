@@ -1,0 +1,159 @@
+{
+  "bundle_no": "FC-NB2-4.0.0-final-20261210222232418f",
+  "product_code": "NB2",
+  "version_no": "4.0.0",
+  "phase": "final",
+  "status": "发布终稿",
+  "review_status": "已通过",
+  "review_submitted_by": "admin",
+  "review_submitted_at": "2026-12-10 22:18:00",
+  "released_at": "2026-12-10 22:18:03",
+  "generated_at": "2026-12-10 22:22:33",
+  "data_cutoff": "2026-12-10 22:22:33",
+  "missing": [],
+  "items": [
+    {
+      "role": "说明",
+      "path": "plugins/file_center/uploads/releases/NB2/4.0.0/FC-NB2-4.0.0-final-20261210222232418f/00_README.txt",
+      "sha256": "afab17307a6013888fdbbb39a9756fe84062c529d85b7cf9f869638ec8ea8708",
+      "size": 649,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "00_README.txt"
+    },
+    {
+      "role": "版本说明HTML",
+      "path": "plugins/file_center/uploads/releases/NB2/4.0.0/FC-NB2-4.0.0-final-20261210222232418f/01_版本说明/版本说明.html",
+      "sha256": "dd393f508da35332d43a9221a6741b4e6a62ae2759940b0d3cc05e1573547363",
+      "size": 1833,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "版本说明.html"
+    },
+    {
+      "role": "版本说明Word",
+      "path": "plugins/file_center/uploads/releases/NB2/4.0.0/FC-NB2-4.0.0-final-20261210222232418f/01_版本说明/版本说明.docx",
+      "sha256": "4a7b94bc33686b77770007154776072d3ac4e47e9045f6a4b3ca398a6933b658",
+      "size": 3886,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "版本说明.docx"
+    },
+    {
+      "role": "版本测试报告HTML",
+      "path": "plugins/file_center/uploads/releases/NB2/4.0.0/FC-NB2-4.0.0-final-20261210222232418f/02_版本测试报告/版本测试报告.html",
+      "sha256": "9a74552519d2c982907e0e2018be8b8ec519cc2f67790548838edbd1170d56e2",
+      "size": 10318,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "版本测试报告.html"
+    },
+    {
+      "role": "版本测试报告Word",
+      "path": "plugins/file_center/uploads/releases/NB2/4.0.0/FC-NB2-4.0.0-final-20261210222232418f/02_版本测试报告/版本测试报告.docx",
+      "sha256": "913fddfb99d60cd3eb436e569de8b29d8b034287c9a3ec4235a6cf1c812a68d2",
+      "size": 5824,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "版本测试报告.docx"
+    },
+    {
+      "role": "版本文件",
+      "path": "plugins/file_center/uploads/releases/NB2/4.0.0/FC-NB2-4.0.0-final-20261210222232418f/03_版本文件/20261210221713_1_2686a0.zip",
+      "sha256": "a14346f47f71c1d718aa6d45d20d41b25f85607129f762e59bc7940481eec712",
+      "size": 15,
+      "status": "ok",
+      "source_url": "/dept_testing/artifacts/45/download",
+      "file_id": 0,
+      "note": "被测版本包",
+      "name": "20261210221713_1_2686a0.zip"
+    },
+    {
+      "role": "测试报告",
+      "path": "plugins/file_center/uploads/releases/NB2/4.0.0/FC-NB2-4.0.0-final-20261210222232418f/04_测试证据/测试报告/NB2 4.0.0 测试报告.html",
+      "sha256": "f3cef79cc85e3c2560f6e7a56f500e11267d701040e9f346ffce1e6256c13927",
+      "size": 8361,
+      "status": "ok",
+      "source_url": "/dept_testing/reports/21/file",
+      "file_id": 0,
+      "note": "部门测试原始报告",
+      "name": "NB2 4.0.0 测试报告.html"
+    },
+    {
+      "role": "证据索引",
+      "path": "plugins/file_center/uploads/releases/NB2/4.0.0/FC-NB2-4.0.0-final-20261210222232418f/04_测试证据/00_证据索引.txt",
+      "sha256": "5e204610521923e760689fc8b9a0069e5c07a390966099f7d0b2de3abd7abc62",
+      "size": 184,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "00_证据索引.txt"
+    },
+    {
+      "role": "需求闭环",
+      "path": "plugins/file_center/uploads/releases/NB2/4.0.0/FC-NB2-4.0.0-final-20261210222232418f/05_闭环清单/需求闭环.csv",
+      "sha256": "38624092a9dfb366c7d0c762c6676a55be379dba2fa19a104f22f0b9ae414f11",
+      "size": 296,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "需求闭环.csv"
+    },
+    {
+      "role": "缺陷闭环",
+      "path": "plugins/file_center/uploads/releases/NB2/4.0.0/FC-NB2-4.0.0-final-20261210222232418f/05_闭环清单/缺陷闭环.csv",
+      "sha256": "f30d8d433d890cdf0818a3a23480f4bf31e76182e279d1ba20c8cb0835049a7c",
+      "size": 158,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "缺陷闭环.csv"
+    },
+    {
+      "role": "完整性说明",
+      "path": "plugins/file_center/uploads/releases/NB2/4.0.0/FC-NB2-4.0.0-final-20261210222232418f/05_闭环清单/完整性说明.txt",
+      "sha256": "fac2130660fdb85de56e52d78d7213f47bd554c0a41c74ad8afdf236264106ea",
+      "size": 15,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "完整性说明.txt"
+    },
+    {
+      "role": "评审检查项",
+      "path": "plugins/file_center/uploads/releases/NB2/4.0.0/FC-NB2-4.0.0-final-20261210222232418f/06_评审记录/检查项.csv",
+      "sha256": "8b87d34c87bb10b33754501c4af09698e65058f982f5ec4d78a5355997513974",
+      "size": 51,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "检查项.csv"
+    },
+    {
+      "role": "评审签核",
+      "path": "plugins/file_center/uploads/releases/NB2/4.0.0/FC-NB2-4.0.0-final-20261210222232418f/06_评审记录/签核记录.csv",
+      "sha256": "2e436ee41cf3872cdc3eb2c6f62aca4b67c422d191ff5064d7f4016d2c94bfae",
+      "size": 42,
+      "status": "ok",
+      "source_url": "",
+      "file_id": 0,
+      "note": "",
+      "name": "签核记录.csv"
+    }
+  ]
+}

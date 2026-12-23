@@ -1,0 +1,152 @@
+/* ==========================================================================
+   ui_unify.css — v17.9.32.0 全站控件视觉统一层
+   目的：把各插件各写一套的按钮高度 / 圆角 / 字号收敛到同一套口径。
+   原则：
+     1) 只统一「控件」（按钮族、输入框、下拉、标签徽章、表单标签、表格正文字号），
+        不动布局结构、不动颜色语义（主/次/危险仍由各自类决定）。
+     2) 表格行内的小图标按钮（▲▼、✕ 这类裸 <button>）不参与统一，避免撑高行。
+     3) 明确写了 inline style 的尺寸仍然优先，本层不强行覆盖。
+   口径：
+     按钮 32px / 圆角 8 / 字号 13.5；小按钮 28px / 圆角 6 / 字号 12.5
+     输入框、下拉 圆角 8 / 字号 13.5（高度维持各自 padding，不硬改）
+     表单标签 13.5；标签徽章 12.5 / 圆角 6；表格正文 13.5
+   ========================================================================== */
+
+:root {
+  --ui-radius: 8px;
+  --ui-radius-sm: 6px;
+  --ui-radius-lg: 10px;
+  --ui-h: 32px;
+  --ui-h-sm: 28px;
+  --ui-fs-body: 15px;
+  --ui-fs: 13.5px;
+  --ui-fs-sm: 12.5px;
+}
+
+/* ---------- 1. 按钮族：高度 / 圆角 / 字号 ---------- */
+.btn,
+.wbs-btn,
+.do-btn,
+.qt-btn,
+.fc-btn,
+.log-page-btn,
+.log-export-btn,
+.vp-btn,
+.ov2-btn,
+.pc-btn,
+.wbs-tb-btn,
+.wbs-st-btn,
+.wvd-btn,
+.dimp-btn,
+.vimp-btn,
+.tr-btn,
+.fv-btn,
+.oa-btn,
+.lk-btn,
+.do-transfer-btn,
+.lock-btn,
+.qt-approver-btn {
+  height: var(--ui-h) !important;
+  min-height: var(--ui-h);
+  border-radius: var(--ui-radius) !important;
+  font-size: var(--ui-fs) !important;
+  line-height: 1.2;
+  padding-left: 14px;
+  padding-right: 14px;
+}
+
+/* 小号按钮（类名带 -sm 或 .sm）保持紧凑，但仍统一到一套值 */
+.btn-sm,
+.wbs-btn-sm,
+.do-btn-sm,
+.qt-btn-sm,
+.fc-btn-sm,
+.vp-btn-sm,
+.ov2-btn-sm,
+.pc-btn-sm,
+.wbs-btn.sm {
+  height: var(--ui-h-sm) !important;
+  min-height: var(--ui-h-sm);
+  border-radius: var(--ui-radius-sm) !important;
+  font-size: var(--ui-fs-sm) !important;
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
+/* ---------- 2. 输入框 / 下拉 / 文本域：圆角与字号 ---------- */
+input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"]):not([type="color"]),
+select,
+textarea {
+  border-radius: var(--ui-radius) !important;
+  font-size: var(--ui-fs) !important;
+}
+
+/* 表格里的行内小输入不套大圆角，避免挤压单元格 */
+td input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]),
+td select {
+  border-radius: var(--ui-radius-sm) !important;
+  font-size: var(--ui-fs) !important;
+}
+
+/* ---------- 3. 表单标签 ---------- */
+label {
+  font-size: var(--ui-fs);
+}
+
+/* ---------- 4. 标签 / 徽章 ---------- */
+.badge,
+.tag,
+.chip,
+.pill,
+.status-tag,
+.role-tag {
+  border-radius: var(--ui-radius-sm) !important;
+  font-size: var(--ui-fs-sm) !important;
+}
+
+/* ---------- 5. 表格正文：13 / 13.5 / 14 收敛到 13.5 ---------- */
+table {
+  font-size: var(--ui-fs);
+}
+table th {
+  font-size: var(--ui-fs);
+}
+
+/* 表头文字再小一档，和正文拉开层级 */
+thead th {
+  font-size: var(--ui-fs-sm) !important;
+  font-weight: 600;
+  letter-spacing: .2px;
+}
+
+/* ---------- 6. 卡片 / 面板圆角收敛 ---------- */
+.card,
+.panel,
+.box,
+.section-box {
+  border-radius: var(--ui-radius-lg);
+}
+
+/* ---------- 7. 弹窗标题统一 ---------- */
+[role="dialog"] h3,
+.modal-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+/* v17.9.40.0 文本框贴图：正文里的 [图N] 与编辑时的缩略图条 */
+.qt-paste-fig{display:inline-flex;flex-direction:column;align-items:flex-start;gap:2px;margin:4px 6px 4px 0;
+  vertical-align:top;text-decoration:none}
+.qt-paste-fig img{max-width:240px;max-height:180px;border:1px solid #d6deea;border-radius:8px;background:#fff}
+.qt-paste-fig span{font-size:12px;color:#5d6d84}
+.qt-paste-missing{display:inline-block;padding:1px 6px;border-radius:6px;background:#fff4e5;color:#b45309;font-size:12.5px}
+.qt-paste-strip{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.qt-paste-thumb{position:relative;display:inline-flex;align-items:flex-end;border:1px solid #d6deea;
+  border-radius:8px;background:#fff;padding:4px;text-decoration:none}
+.qt-paste-thumb img{width:64px;height:48px;object-fit:cover;border-radius:5px;display:block}
+.qt-paste-thumb b{font-size:11.5px;color:#5d6d84;font-weight:600;margin-left:4px}
+.qt-paste-del{position:absolute;top:-6px;right:-6px;width:18px;height:18px;line-height:16px;border-radius:50%;
+  border:1px solid #d6deea;background:#fff;color:#64748b;font-size:13px;cursor:pointer;padding:0}
+.qt-paste-del:hover{background:#fee2e2;border-color:#fca5a5;color:#b91c1c}
+.qt-paste-inline{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.qt-paste-inline:empty{display:none}

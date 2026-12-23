@@ -1,0 +1,260 @@
+{% extends "base.html" %}
+{% block title %}部门测试 · 缺陷管理{% endblock %}
+{% block page_title %}缺陷管理{% endblock %}
+{% block content %}
+{% include 'qt_nav.html' %}
+<style>
+  /* v17.8.28.6：按测试任务归集缺陷；列表字段对齐经典版，状态在行内直接流转。 */
+  .bug-sev { display:inline-block;border-radius:999px;padding:2px 9px;font-size:13px;font-weight:700; }
+  .bug-sev.致命 { background:#fde8e8;color:#b42318; }
+  .bug-sev.严重 { background:#ffedd5;color:#9a3412; }
+  .bug-sev.一般 { background:#eef4ff;color:#24529a; }
+  .bug-sev.提示 { background:#f1f5f9;color:#52637a; }
+  .bug-meta { display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:6px; }
+  .bug-meta .qt-tag { font-weight:600; }
+  .bug-meta .bug-owner { color:#52637a;font-size:13px; }
+  .qt-defect-table { table-layout:fixed; width:100%; min-width:860px; font-size:13.5px; }
+  .qt-defect-table th { white-space:nowrap; text-align:left !important; }
+  .qt-defect-table th, .qt-defect-table td { padding:9px 5px; }
+  .qt-defect-table td { vertical-align:middle; }
+  .qt-defect-table tbody tr.bug-row { cursor:pointer; }
+  .qt-defect-table tbody tr.bug-row:hover td { background:#f8fbff; }
+  .qt-defect-table tbody tr.bug-row.is-highlight td { animation:bugReturnFlash 1.5s ease-in-out 2; background:#fff6d8 !important; }
+  @keyframes bugReturnFlash { 0%,100% { background:#fff6d8; } 50% { background:#ffe3a3; } }
+  .qt-defect-table .desc { line-height:1.55; overflow-wrap:anywhere; color:#0f1b2d; font-weight:600; }
+  .bug-no-cell { min-width:0; }
+  .bug-no-cell .bug-id { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:13px; line-height:1.45; font-weight:650; color:#0f1b2d; white-space:normal; overflow-wrap:anywhere; }
+  .bug-link-cell { min-width:0; }
+  .bug-link-cell .bug-main { overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#0f1b2d;font-weight:600; }
+  .bug-link-cell .bug-sub { overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#52637a;font-size:13px;margin-top:2px; }
+  .bug-version { font-size:13px;color:#0f1b2d;font-weight:600;white-space:nowrap; }
+  .bug-version-camp { font-size:12.5px;color:#52637a;line-height:1.35;margin-top:3px;overflow-wrap:anywhere; }
+  .bug-status { display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;font-size:13px;font-weight:700;white-space:nowrap; }
+  .bug-status::before { content:"";width:7px;height:7px;border-radius:50%;background:currentColor; }
+  .bug-status.s-todo { background:#fef2f2;color:#b42318; }
+  .bug-status.s-fixing { background:#fff7ed;color:#c2410c; }
+  .bug-status.s-verify { background:#eff6ff;color:#1d4ed8; }
+  .bug-status.s-closed { background:#ecfdf5;color:#047857; }
+  .bug-status.s-reopen { background:#fdf2f8;color:#be185d; }
+  .bug-status.s-hold { background:#f1f5f9;color:#52637a; }
+  .bug-status-form { width:100%;display:grid;grid-template-columns:minmax(0,1fr) 24px;align-items:center;gap:4px;margin-top:6px; }
+  .st-inline{width:100%;height:30px;border:1px solid #d6deea;border-radius:8px;font-size:13px;padding:1px 6px;background:#fff;color:#0f1b2d;font-weight:600}
+  .bug-status-form select { width:100%;min-width:0;height:26px;padding:1px 3px;border:1px solid #d6deea;border-radius:7px;background:#fff;font-size:12.5px;color:#334155; }
+  .bug-status-form button { width:24px;height:24px;padding:0;border:1px solid #d6deea;border-radius:7px;background:#f8fafc;color:#334155;font-size:12.5px;cursor:pointer; }
+  .bug-status-form button:hover { border-color:#93b4f4;color:#1d4ed8;background:#eff6ff; }
+  .bug-detail td { background:#fbfcfe;border-top:1px dashed #dfe6f1;padding:14px 16px 16px 150px; cursor:default; }
+  .bug-detail-grid { display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:12px 24px; }
+  .bug-detail-grid dt { font-size:13px;font-weight:700;color:#5d6d84;margin-bottom:3px; }
+  .bug-detail-grid dd { font-size:13.5px;color:#0f1b2d;line-height:1.6;white-space:pre-wrap;word-break:break-word; }
+  .bug-toggle { display:flex; gap:4px; flex-wrap:wrap; align-items:flex-start; }
+  @media(max-width:1280px){ .qt-defect-table{font-size:13px} .qt-defect-table th,.qt-defect-table td{padding:8px 4px} .qt-defect-table .c-ops .qt-btn-sm{padding:4px 5px;font-size:12.5px} }
+  @media(max-width:1100px){ .bug-detail td{padding-left:16px} .bug-detail-grid{grid-template-columns:1fr 1fr} }
+</style>
+<div class="qt-wrap">
+  <div class="qt-head">
+    <div><h1>缺陷管理</h1><p>状态按 待修复 → 修复中 → 待验证 → 已关闭 流转（挂起＝延期）。列表里可以直接改状态；处理、贴图、交接都在详情页的处理区，谁做的、什么时候做的系统自动留痕。<span class="qt-small qt-muted" style="display:inline-block;margin-left:4px">「转需求」会打开需求工单登记页并把这条缺陷的事实带过去，提交后缺陷自动关闭（原因：转出），两边互相可跳。</span></p></div>
+    <div class="qt-head-actions">
+      {% if qt_can_register_defect %}<a class="qt-btn qt-btn-primary" href="{{ url_for('dept_testing.defect_new', ref=ref) if ref else url_for('dept_testing.defect_new') }}">＋ 登记缺陷</a>{% endif %}
+      <a class="qt-btn" href="{{ url_for('dept_testing.bug_export', campaign=campaign, q=keyword, status=status) }}" title="导出当前筛选的缺陷，含严重程度、处理人、复现步骤与解决说明">导出 Excel</a>
+    </div>
+  </div>
+  {% if ref_order %}
+  <div class="qt-card" style="margin-bottom:12px;padding:11px 14px;border-color:#c7d9ff;background:#f7faff">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13.5px;color:#334155">
+      <span class="qt-tag t-blue">来源需求</span>
+      <a href="{{ url_for('demand_order.detail', order_id=ref_order.id, return_to=request.full_path) }}" style="font-weight:700;color:#1d4ed8;text-decoration:none">{{ ref_order.no or ('需求 #' ~ ref_order.id) }}</a>
+      <span style="color:#52637a">{{ ref_order.title or '' }}</span>
+      <span class="qt-small qt-muted" style="margin-left:auto">新登记的缺陷会自动回写到这条需求的关联信息里</span>
+    </div>
+  </div>
+  {% endif %}
+  <div class="qt-card">
+    <form method="get" class="qt-inline" style="margin-bottom:12px;align-items:flex-end">
+      {% if ref %}<input type="hidden" name="ref" value="{{ ref }}">{% endif %}
+      <select class="qt-input" name="campaign" style="max-width:250px" title="按测试任务筛选">
+        <option value="">全部测试任务</option>
+        <option value="0" {{ 'selected' if campaign|string == '0' }}>独立缺陷（未关联测试任务）</option>
+        {% for c in campaigns %}
+        <option value="{{ c.id }}" {{ 'selected' if campaign|string == c.id|string }}>{{ c.target_version or '未标版本' }} · {{ c.name }}{% if c.defect_count %}（{{ c.defect_count }}）{% endif %}</option>
+        {% endfor %}
+      </select>
+      <input class="qt-input" name="q" value="{{ keyword }}" placeholder="缺陷号 / 描述 / 需求 / 用例" style="max-width:260px">
+      <select class="qt-input" name="status" style="max-width:130px">
+        <option value="">全部状态</option>{% for s in defect_status %}<option value="{{ s }}" {{ 'selected' if s==status_label }}>{{ s }}</option>{% endfor %}
+      </select>
+      <button class="qt-btn">筛选</button>
+      {% if keyword or status or campaign %}<a class="qt-btn" href="{{ url_for('dept_testing.defects', ref=ref) if ref else url_for('dept_testing.defects') }}" style="margin-left:4px">清除筛选</a>{% endif %}
+      <span class="qt-small qt-muted" style="margin-left:auto">共 {{ total }} 条 · 第 {{ page_no }} / {{ pages }} 页</span>
+    </form>
+    <div class="qt-table-wrap">
+      <table class="qt-defect-table">
+        <colgroup>
+          <col class="c-no" style="width:10%"><col class="c-desc" style="width:23%"><col class="c-owner" style="width:8.5%"><col class="c-req" style="width:12%"><col class="c-case" style="width:9.5%"><col class="c-ver" style="width:7.5%"><col class="c-exec" style="width:6%"><col class="c-status" style="width:10.5%"><col class="c-ops" style="width:13%">
+        </colgroup>
+        <thead><tr>
+          <th class="c-no">缺陷编号</th><th class="c-desc">缺陷描述</th><th class="c-owner">处理人</th>
+          <th class="c-req">关联需求</th><th class="c-case">关联用例</th>
+          <th class="c-ver">所属版本</th><th class="c-exec">执行结果</th>
+          <th class="c-status">缺陷状态</th><th class="c-ops">操作</th>
+        </tr></thead>
+        <tbody>
+        {% for d in rows %}
+        {% set st = d.status or '待修复' %}
+        {% set st_cls = 's-todo' if st in ('待定位', '待修复') else ('s-fixing' if st == '修复中' else ('s-verify' if st == '已解决' else ('s-closed' if st in ('已关闭', '已解决') else ('s-hold' if st == '挂起' else 's-reopen')))) %}
+        {% set zurl = d.zentao_url or ((d.bug_no or '') if (d.bug_no or '').startswith('http') else '') %}
+        {% set ver = d.round_version or d.found_version or d.target_version or '—' %}
+        {% set hl = highlight|int if highlight else 0 %}
+          <tr id="bug-hit-{{ d.id }}" class="bug-row{{ ' is-highlight' if hl and d.id|int == hl }}" data-href="{{ url_for('dept_testing.defect_page', bid=d.id) }}">
+            <td class="bug-no-cell">
+              <div class="bug-id">{{ d.display_no }}</div>
+              <div class="qt-small qt-muted">{{ (d.created_at or '')[:16] }}</div>
+            </td>
+            <td class="desc c-desc">
+              {% if d.title %}<div style="font-weight:700;margin-bottom:2px">{{ d.title }}</div>
+              <div style="font-weight:400;color:#334155">{{ (d.description or '')|paste_render(paste_tokens('defect', d.id, 'description')) }}</div>
+              {% else %}{{ (d.description or '—')|paste_render(paste_tokens('defect', d.id, 'description')) }}{% endif %}
+              <div class="bug-meta">
+                <span class="bug-sev {{ d.severity or '一般' }}">{{ d.severity or '一般' }}</span>
+                <span class="qt-tag {{ 't-red' if (d.priority or 'P2') in ('P0', 'P1') else 't-gray' }}">{{ d.priority or 'P2' }}</span>
+                <span class="qt-tag t-gray">{{ d.defect_type or '功能' }}</span>
+                {% if d.environment %}<span class="qt-tag t-gray">{{ d.environment }}</span>{% endif %}
+                {% if d.reopen_count %}<span class="qt-tag t-amber">重开 {{ d.reopen_count }} 次</span>{% endif %}
+              </div>
+            </td>
+            <td class="qt-small c-owner">
+              {% set owner = user_names.get(d.assignee or '') or (d.assignee or '') %}
+              {% if owner %}<span style="white-space:nowrap">{{ owner }}</span>{% else %}<span class="def-warn">未指派</span>{% endif %}
+            </td>
+            <td class="qt-small bug-link-cell c-req">
+              {% if d.test_demand %}
+              <div class="bug-main" title="{{ d.req_code }} {{ d.test_demand.title or '' }}"><a href="{{ url_for('demand_order.detail', order_id=d.test_demand.id, return_to=request.full_path) }}" style="color:#1d4ed8;text-decoration:none">{{ d.req_code or d.test_demand.no }}</a></div>
+              <div class="bug-sub"><span class="qt-tag t-blue">已归属需求</span></div>
+              {% elif d.req_code %}
+              <div class="bug-main" title="{{ d.req_code }} {{ d.req_title or '' }}">{{ d.req_code }}</div><div class="bug-sub" title="{{ d.req_title or '' }}">{{ d.req_title or '' }}</div>
+              {% endif %}
+              {% if d.linked_demands %}
+              <div class="bug-main" style="{% if d.req_code %}margin-top:4px{% endif %}" title="{% for dm in d.linked_demands %}关联需求 {{ dm.no or '' }} {{ dm.title or '' }}{% endfor %}">
+                {% for dm in d.linked_demands %}<a href="{{ url_for('demand_order.detail', order_id=dm.id, return_to=request.full_path) }}" style="color:#1d4ed8;text-decoration:none">{{ dm.no or ('#' ~ dm.id) }}</a>{% endfor %}
+              </div>
+              <div class="bug-sub"><span class="qt-tag t-blue">已关联需求</span></div>
+              {% endif %}
+              {% if not d.req_code and not d.linked_demands %}<span class="qt-muted">—</span>{% endif %}
+            </td>
+            <td class="qt-small bug-link-cell c-case">{% if d.case_code %}<div class="bug-main" title="{{ d.case_code }} {{ d.case_title or '' }}">{{ d.case_code }}</div><div class="bug-sub" title="{{ d.case_title or '' }}">{{ d.case_title or '' }}</div>{% else %}<span class="qt-muted">—</span>{% endif %}</td>
+            <td class="qt-small c-ver">
+              <div class="bug-version">{{ ver }}</div>
+              {% if d.campaign_name %}<div class="bug-version-camp" title="{{ d.campaign_name }}">{{ d.campaign_name }}</div>{% endif %}
+            </td>
+            <td class="qt-small c-exec"><span class="qt-tag {{ 't-green' if (d.exec_result or '')=='pass' else ('t-red' if (d.exec_result or '')=='fail' else ('t-amber' if (d.exec_result or '')=='blocked' else 't-gray')) }}">{{ {'pass':'PASS','fail':'FAIL','blocked':'BLOCKED'}.get(d.exec_result or '', '—') }}</span></td>
+            <td class="c-status">
+              {% if st == '已关闭' %}
+              <span class="bug-status s-closed">{{ d.st_label }}</span>
+              {% else %}
+              <form method="post" action="{{ url_for('dept_testing.defect_status', bid=d.id) }}" class="bug-status-form">
+                <select name="status" class="st-inline" data-cur="{{ d.st_label }}" title="直接改状态；要走对应动作、该填的项会在详情里补">
+                  <option value="">{{ d.st_label }}</option>
+                  {% for tgt in defect_status %}{% if tgt != d.st_label and tgt != '已关闭' %}
+                  <option value="{{ tgt }}">{{ tgt }}</option>
+                  {% endif %}{% endfor %}
+                </select>
+              </form>
+              {% endif %}
+            </td>
+            <td class="bug-toggle c-ops" style="white-space:nowrap">
+              <a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.defect_page', bid=d.id) }}">打开</a>
+              {% if d.can_edit %}<a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.task_defect_edit', cid=d.campaign_id, bid=d.id, return_to=request.full_path) if d.campaign_id else url_for('dept_testing.defect_standalone_edit', bid=d.id, return_to=request.full_path) }}">修改</a>{% endif %}
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="9"><div class="qt-empty">没有符合条件的缺陷。{% if campaign or keyword or status %}可清除筛选后查看全部。{% endif %}</div></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if pages > 1 %}
+    <div class="qt-pager" style="display:flex;gap:8px;align-items:center;justify-content:center;padding:12px 0 2px">
+      {% if page_no > 1 %}<a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.defects', campaign=campaign, q=keyword, status=status, ref=ref, page=page_no-1) }}">上一页</a>{% endif %}
+      <span class="qt-small qt-muted">第 {{ page_no }} / {{ pages }} 页</span>
+      {% if page_no < pages %}<a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.defects', campaign=campaign, q=keyword, status=status, ref=ref, page=page_no+1) }}">下一页</a>{% endif %}
+    </div>
+    {% endif %}
+  </div>
+</div>
+<script>
+/* 行内状态下拉：选了就提交，走同一套动作内核（该填的项去详情页补） */
+document.addEventListener('change', function (e) {
+  var sel = e.target;
+  if (!sel.classList || !sel.classList.contains('st-inline')) { return; }
+  if (!sel.value) { return; }
+  sel.closest('form').submit();
+});
+document.addEventListener('click', function (e) {
+  var b = e.target.closest ? e.target.closest('.def-timeline-btn') : null;
+  if (!b) { return; }
+});
+/* 状态下拉：只列可达状态；选中后露出该动作必填项，提交仍走动作接口 */
+document.addEventListener('change', function (e) {
+  var sd = e.target;
+  if (!sd.classList || !sd.classList.contains('def-status-select')) { return; }
+  var form = sd.closest('form');
+  var wrap = form && form.querySelector('.def-needs');
+  if (!wrap) { return; }
+  var opt = sd.options[sd.selectedIndex];
+  var needs = (opt.getAttribute('data-needs') || '').split(',').filter(Boolean);
+  if (!sd.value) { wrap.hidden = true; return; }
+  wrap.hidden = false;
+  wrap.querySelectorAll('[data-need]').forEach(function (sp) {
+    var need = sp.getAttribute('data-need');
+    var on = needs.indexOf(need) >= 0;
+    sp.hidden = !on;
+    sp.querySelectorAll('input,select').forEach(function (f) { f.disabled = !on; f.required = on; });
+  });
+});
+/* 详情行是 fetch 后 insertAdjacentHTML 插进来的，内联 <script> 不会执行，
+   所以“流转记录”按钮统一在这里做事件委托，避免点了没反应。 */
+document.addEventListener('click', function (e) {
+  var b = e.target.closest ? e.target.closest('.def-timeline-btn') : null;
+  if (!b) { return; }
+  var box = document.getElementById('def-tl-' + b.getAttribute('data-bid'));
+  if (!box) { return; }
+  if (!box.hidden) { box.hidden = true; return; }
+  box.hidden = false;
+  if (box.getAttribute('data-loaded')) { return; }
+  fetch(b.getAttribute('data-url'), {credentials: 'same-origin'})
+    .then(function (r) { return r.json(); })
+    .then(function (j) {
+      var rows = (j.items || []).map(function (x) {
+        var move = x.from && x.to ? ('（' + x.from + ' → ' + x.to + '）') : '';
+        return '<li><b>' + (x.at || '') + '</b> ' + (x.who || '') + ' · ' + (x.action || '') + move +
+               (x.note ? '：' + x.note : '') + '</li>';
+      });
+      box.innerHTML = rows.length ? '<ul class="def-tl-list">' + rows.join('') + '</ul>'
+                                  : '<div class="qt-small qt-muted">还没有流转记录</div>';
+      box.setAttribute('data-loaded', '1');
+    })
+    .catch(function () { box.innerHTML = '<div class="qt-small qt-muted">流转记录加载失败，刷新重试</div>'; });
+});
+document.querySelectorAll('.bug-row[data-href]').forEach(function (tr) {
+  var href = tr.getAttribute('data-href');
+  if (!href) { return; }
+  tr.addEventListener('click', function (e) {
+    if (e.target.closest('a,button,select,option,form,label')) { return; }
+    window.location.href = href;
+  });
+});
+(function () {
+  var id = '{{ hl or "" }}';
+  if (!id) return;
+  var row = document.getElementById('bug-hit-' + id);
+  if (!row) return;
+  var _rr=row.getBoundingClientRect();if(_rr.top<72||_rr.bottom>(window.innerHeight-72))row.scrollIntoView({behavior:'smooth',block:'center'});
+  setTimeout(function () {
+    try {
+      var u = new URL(location.href);
+      u.searchParams.delete('hl');
+      history.replaceState(null, '', u.pathname + u.search + u.hash);
+    } catch (e) {}
+  }, 3200);
+})();
+</script>
+{% endblock %}

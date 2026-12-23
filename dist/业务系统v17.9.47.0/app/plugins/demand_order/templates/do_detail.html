@@ -1,0 +1,1266 @@
+{% extends "base.html" %}
+{% block title %}{{ row['no'] or '需求' }} · 需求工单管理{% endblock %}
+{% block content %}
+{% include 'do_css.html' %}
+
+{% macro scheme_attachment(key, label, files, order_id, editable, hint) %}
+<div style="margin-top:8px;padding:10px 12px;border:1px solid #dce8f7;border-left:3px solid #7aa7e0;border-radius:8px;background:#f8fbff">
+  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
+    <span style="font-size:13.5px;font-weight:600;color:#1f3b63">补充附件到「{{ label }}」</span>
+    <span style="font-size:12.5px;color:#475467;background:#fff;border:1px solid #e4e7ec;border-radius:10px;padding:0 7px;line-height:18px">可选</span>
+    <span class="do-muted" style="font-size:12.5px">已有 {{ files|length }} 个</span>
+  </div>
+  <div style="font-size:13px;color:#667085;line-height:1.5;margin-bottom:8px">{{ hint }}</div>
+  {% for f in files %}
+  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0">
+    <a href="{{ url_for('demand_order.scheme_file', order_id=order_id, file_id=f['id']) }}" style="font-size:13px">{{ f['original_name'] }}</a>
+    <span class="do-muted" style="font-size:12.5px">{{ (f['size'] / 1024)|round(1) }} KB · {{ f['uploaded_by'] }} · {{ f['uploaded_at'] }}</span>
+    {% if editable %}
+    <form method="post" action="{{ url_for('demand_order.scheme_file_delete', order_id=order_id, file_id=f['id']) }}" onsubmit="return confirm('删除这个附件？')" style="display:inline">
+      <button class="do-btn" type="submit" style="padding:2px 8px;font-size:12.5px">删除</button>
+    </form>
+    {% endif %}
+  </div>
+  {% else %}
+  <div class="do-muted" style="font-size:13px;margin:2px 0 4px">暂无附件</div>
+  {% endfor %}
+  {% if editable %}
+  <form method="post" enctype="multipart/form-data" action="{{ url_for('demand_order.scheme_upload', order_id=order_id) }}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px">
+    <input type="hidden" name="field" value="{{ key }}">
+    <input type="file" name="files" multiple style="font-size:13px;max-width:190px">
+    <button class="do-btn" type="submit" style="font-size:13px">上传到「{{ label }}」</button>
+  </form>
+  {% endif %}
+</div>
+{% endmacro %}
+<div class="do-wrap">
+  <div class="do-head">
+    <div>
+      <h1 style="font-size:17px;color:#52637a;margin-bottom:4px">
+        <a href="{{ back_url }}" style="color:#52637a;text-decoration:none">{{ back_label }}</a>
+      </h1>
+      <div style="font-size:12.5px;color:#52637a;margin-bottom:8px">{{ back_breadcrumb }} / {{ row['no'] or '未编号' }}</div>
+      <h1>{{ row['title'] }}</h1>
+      <p><span class="do-no">{{ row['no'] or '未编号（评审通过后生成）' }}</span>
+        <span class="do-pill s-{{ row['status'] }}" style="margin-left:8px">{{ status_label_cn }}</span>
+        {% if plan_meta %}<span class="do-pill" style="margin-left:6px" title="规划归属由需求状态、版本和资料完整度自动计算">规划：{{ plan_meta.plan_bucket }}{% if plan_meta.plan_reason %} · {{ plan_meta.plan_reason }}{% endif %}</span>{% endif %}
+        {% if row['version_no'] %}<span class="do-pill" style="margin-left:6px">{{ row['version_product'] or '' }} · {{ row['version_no'] }}</span>{% endif %}
+      </p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      {% if row['status'] == '待评审' %}
+        {% if can_review %}<a class="do-btn primary" href="#review">去评审 →</a>
+        {% else %}<span class="do-btn ghost" style="cursor:default" title="{{ review_blocked_reason or '等待当前需求确认人评审' }}">待 {{ reviewer_label }} 评审</span>{% endif %}
+      {% endif %}
+      {% if can_report_defect %}
+      <a class="do-btn defect" href="{{ url_for('dept_testing.defect_new', ref=row['id'], origin='demand') }}" title="发现这条需求相关的问题？直接登记到部门测试缺陷库">＋ 缺陷登记</a>
+      {% else %}
+      <details class="do-more">
+        <summary class="do-btn ghost" title="更多低频操作">更多操作 ▾</summary>
+        <div class="do-more-panel">
+          <a href="{{ url_for('dept_testing.defect_new', ref=row['id'], origin='demand') }}">缺陷登记</a>
+          <p>只登记到部门测试缺陷库，不新建需求。测试、研发日常可直接使用。</p>
+        </div>
+      </details>
+      {% endif %}
+      {% if row['status'] != STATUS_CLOSED and row['version_no'] %}
+      <span class="do-pill" style="background:#eef4ff;color:#1d4ed8;border-color:#c7d9ff">已纳入版本</span>
+      {% endif %}
+      {% if can_close %}
+      <button type="button" class="do-btn ghost" onclick="return dcOpen()" title="做到的结项 / 不做的取消，依据会写进需求履历">关闭需求</button>
+      {% endif %}
+      {% if can_reopen %}
+      <form method="post" action="{{ url_for('demand_order.reopen', order_id=row['id']) }}" onsubmit="return confirm('确认恢复这条需求？\n\n恢复后回到结项前的状态，可以继续排版本或继续在 WBS 干活；本次恢复会写入履历。')" style="display:inline">
+        <button class="do-btn" type="submit" title="仅管理员可恢复已结项的需求">恢复需求</button>
+      </form>
+      {% endif %}
+      <a class="do-btn" href="{{ url_for('file_center.trace_demand', no=row['no']) }}" target="_blank" rel="noopener">查看需求履历 →</a>
+      {% if is_platform_admin %}
+      <form method="post" action="{{ url_for('demand_order.admin_delete', order_id=row['id']) }}" onsubmit="return confirm('确认删除这条需求工单？\n\n仅用于删除错误登记的需求。若已进入版本、WBS 或测试任务，系统会拒绝；请先撤销下游关联。删除后本工单的方案、时间线、附件和测试方案用例都会一并清除，不可恢复。')" style="display:inline">
+        <button class="do-btn danger" type="submit" title="平台管理员纠错：删除错误登记的需求">删除工单</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if row['status'] == STATUS_CLOSED %}
+  <div class="do-card" id="dcCard" style="border-color:{{ '#f0c9cf' if close_type_value == 'cancel' else '#c7e3d0' }};background:{{ '#fffafb' if close_type_value == 'cancel' else '#f8fdfa' }}">
+    <h2 style="margin-bottom:6px">
+      结项：{{ close_type_label or '已关闭' }}
+      {% if close_forced %}<span class="do-tag no" title="WBS 还有未完成任务，由管理员强制结项">管理员强制</span>{% endif %}
+      <span class="do-muted" style="font-weight:400">{{ close_source_labels.get(row['close_source'], row['close_source']) }}{% if row['accept_by'] %} · 验收 {{ row['accept_by'] }} {{ row['accept_at'] }}{% endif %}</span>
+    </h2>
+    <div style="font-size:14px;line-height:1.7;color:#213047;white-space:pre-wrap">{{ row['close_reason']|paste_render(paste_tokens('demand', row['id'], 'close_reason')) }}</div>
+    {% if close_log and close_log['detail'] %}
+    <div class="loop-callout" style="margin-top:10px;background:#fff"><b>结项依据</b><span style="white-space:pre-wrap">{{ close_log['detail'] }}</span></div>
+    {% endif %}
+    {% if wbs_evidence and wbs_evidence.total %}
+    <div class="do-muted" style="margin-top:8px">关联 WBS：{{ wbs_evidence.project_name or '未命名项目' }} · 任务 {{ wbs_evidence.done }}/{{ wbs_evidence.total }} 完成
+      {% if wbs_evidence.done_rows %}· 交付物 {{ wbs_evidence.deliverables|length }} 项{% endif %}</div>
+    {% endif %}
+    <div class="do-actions" style="margin-top:10px">
+      <a class="do-btn" href="{{ url_for('file_center.trace_demand', no=row['no']) }}" target="_blank" rel="noopener">看完整需求履历</a>
+      {% if can_reopen %}<span class="do-muted">关错了可以点右上「恢复需求」，管理员操作，会留痕。</span>{% endif %}
+    </div>
+  </div>
+  {% endif %}
+
+  {% if row['status'] == '待验收确认' %}
+  <div class="do-attention" style="border-color:#f5c76b;background:#fff9ec">
+    <div>
+      <b>下一步：产品验收</b>
+      <p>开发与测试已完成，请产品负责人对照验收标准确认是否接受风险；通过后进入版本发布，发布评审通过后系统自动关闭工单。</p>
+      <a class="do-btn primary" style="margin-top:8px;display:inline-flex" href="?tab=confirm{% if request.args.get('return_to') %}&return_to={{ request.args.get('return_to')|urlencode }}{% endif %}">去产品验收 →</a>
+    </div>
+  </div>
+  {% elif row['status'] == '验收通过' %}
+  <div class="do-attention" style="border-color:#86efac;background:#f0fdf4">
+    <div>
+      <b>下一步：等待版本发布自动关闭</b>
+      <p>产品负责人已验收达成，所属版本尚未发布；发布评审通过后系统会自动关闭此需求，不需要提出人再确认。</p>
+      <a class="do-btn" style="margin-top:8px;display:inline-flex" href="{{ url_for('version_plan.version_detail', no=row['version_no'], product=row['version_product']) if row['version_product'] else url_for('version_plan.versions') }}">去版本规划 →</a>
+    </div>
+  </div>
+  {% endif %}
+
+  {% if row['status'] == STATUS_HOLD %}
+  <div class="do-attention" style="border-color:#fcd34d;background:#fffbeb">
+    <div>
+      <b>这条需求已在版本规划中被挂起</b>
+      <p>挂起期间不能评审、排期、转测或提交需求闭环确认。请到「版本规划 → 需求池 → 挂起」恢复，恢复后回到挂起前的状态。</p>
+    </div>
+  </div>
+  {% endif %}
+  {% if not row['product_code'] %}
+  <div class="do-attention" style="border-color:#fecaca;background:#fff7f7">
+    <div>
+      <b>缺少产品，无法进入任何版本候选</b>
+      <p>需求工单允许先登记，但方案锁定和排版本前必须补齐产品。请在「基本信息」里选择产品档案中的产品。</p>
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="do-kv" style="background:#fff;border:1px solid #e8edf5;border-radius:12px;padding:14px 20px;margin-bottom:14px">
+    <div>优先级<b><span class="do-pill p-{{ row['priority'] }}">{{ row['priority'] }}</span></b></div>
+    <div>提出人<b>{{ (row['proposer'] or row['created_by'])|disp or '—' }}</b></div>
+    <div>需求确认人<b>{{ (row['confirmer'] or row['owner'])|disp or '—' }}</b></div>
+    <div>方案负责人<b>{% if row['scheme_owner'] %}{{ row['scheme_owner']|disp }}{% elif row['status'] == '待评审' %}待评审指定{% else %}未指定{% endif %}</b></div>
+    <div>测试方案确认人<b>{% if row['test_plan_owner'] %}{{ row['test_plan_owner']|disp }}{% else %}待方案锁定时指定{% endif %}</b></div>
+    <div>产品<b>{{ row['product_code'] or '—' }}</b></div>
+    <div>客户 / 来源<b>{{ row['customer_name'] or row['source'] or '—' }}</b></div>
+    {% if linked_defects %}
+    <div>关联缺陷<b>
+      {% for d in linked_defects %}<a href="{{ url_for('dept_testing.task_defect_edit', cid=d.campaign_id, bid=d.id) if d.campaign_id else url_for('dept_testing.defect_standalone_edit', bid=d.id) }}" style="color:#1d4ed8;text-decoration:none;margin-right:8px" title="{{ d.description or '' }}">{{ d.bug_no or ('BUG #' ~ d.id) }}</a><span class="do-muted" style="font-weight:400;margin-right:10px">{{ d.status or '' }}</span>{% endfor %}
+    </b></div>
+    {% elif row['source_ref'] %}
+    <div>来源引用<b>{{ row['source_ref'] }}</b></div>
+    {% endif %}
+    <div>预计需求时间<b>{{ row['expected_date'] or '—' }}</b></div>
+    <div>承诺完成<b>{{ row['complete_date'] or '—' }}</b></div>
+    <div>规划归属<b>{{ plan_meta.plan_bucket }}{% if plan_meta.plan_reason %} · {{ plan_meta.plan_reason }}{% endif %}</b></div>
+    <div>资料完整度<b>{% if plan_meta.plan_hard_missing %}缺 {{ plan_meta.plan_hard_missing|join('、') }}（会挡排期）{% elif plan_meta.plan_soft_missing %}建议补 {{ plan_meta.plan_soft_missing|join('、') }}（不挡排期）{% else %}齐全{% endif %}</b></div>
+    <div>版本<b>{% if row['version_product'] %}{{ row['version_product'] }} · {% endif %}{{ row['version_no'] or '—' }}</b></div>
+    <div>评审结论<b>{% if row['review_result'] in ('passed', '做') %}要做（通过）{% elif row['review_result'] in ('rejected', '不做') %}不做（关闭）{% else %}—{% endif %}</b></div>
+    <div>当前卡点<b>{{ current_node.label }} · {{ current_node.owner or '未指定' }}{% if current_node.role %}<span class="do-muted" style="font-weight:400">（{{ current_node.role }}）</span>{% endif %}</b>
+      <div class="do-muted" style="font-size:12.5px;font-weight:400;margin-top:2px">{{ current_node.action }}</div>
+    </div>
+    {% if row['status'] == STATUS_CLOSED and row['close_source'] %}
+    <div>关闭来源<b>{{ close_source_labels.get(row['close_source'], row['close_source']) }}</b></div>
+    {% endif %}
+    <div>验收标准<b>{{ '已填写' if row['acceptance'] else '缺，需补齐' }}</b></div>
+  </div>
+
+  {% if pending_step %}
+  <div class="do-attention">
+    <div>
+      <b>当前有一步审批未完成：{{ pending_step.action_label }}</b>
+      <p>提交人 {{ pending_step.submitter }} · 审批人 {{ pending_step.approver_names|join('、') }} · {{ pending_step.status_label }}</p>
+      {% if pending_step.approval_status == 'error' %}
+      <p style="color:#b91c1c">审批已通过但业务执行失败：{{ pending_step.decision_note or '请到审批记录查看错误' }}。</p>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="do-tabs">
+    <a class="do-tab {{ 'on' if tab=='overview' }}" href="?tab=overview{% if request.args.get('return_to') %}&return_to={{ request.args.get('return_to')|urlencode }}{% endif %}">概览</a>
+    <a class="do-tab {{ 'on' if tab=='scheme' }}" href="?tab=scheme{% if request.args.get('return_to') %}&return_to={{ request.args.get('return_to')|urlencode }}{% endif %}">方案与验收</a>
+    <a class="do-tab {{ 'on' if tab=='test_design' }}" href="?tab=test_design{% if request.args.get('return_to') %}&return_to={{ request.args.get('return_to')|urlencode }}{% endif %}">测试方案{% if scheme_locked and test_summary and test_summary.case_total %}<span class="do-tab-count">{{ test_summary.case_total }}</span>{% endif %}</a>
+    <a class="do-tab {{ 'on' if tab=='confirm' }}" href="?tab=confirm{% if request.args.get('return_to') %}&return_to={{ request.args.get('return_to')|urlencode }}{% endif %}">需求闭环确认</a>
+    <a class="do-tab {{ 'on' if tab=='records' }}" href="?tab=records{% if request.args.get('return_to') %}&return_to={{ request.args.get('return_to')|urlencode }}{% endif %}">历史明细</a>
+  </div>
+
+  {% if tab == 'overview' %}
+    <form method="post" action="{{ url_for('demand_order.edit', order_id=row['id']) }}" class="do-card">
+      <input type="hidden" name="section" value="basic">
+      <h2>需求定义 <span class="do-muted" style="font-weight:400">{% if can_edit %}可直接修改，保存后留痕{% elif edit_status_locked %}只读（方案已固定或工单已交付，需求定义冻结；需管理员审批解除）{% else %}只读（无编辑权）{% endif %}</span></h2>
+      <div class="do-grid">
+        <div class="do-field do-span2">
+          <label class="do-label">需求标题</label>
+          {% if can_edit %}<input class="do-input" name="title" value="{{ row['title'] }}" required>
+          {% else %}<div class="do-readonly">{{ row['title'] }}</div>{% endif %}
+        </div>
+        <div class="do-field">
+          <label class="do-label">优先级</label>
+          {% if can_edit and not can_review %}<select class="do-select" name="priority">
+            {% for p in PRIORITIES %}<option value="{{ p }}" {{ 'selected' if row['priority']==p }}>{{ p }}</option>{% endfor %}
+          </select>{% else %}<div class="do-readonly">{{ row['priority'] }}{% if can_review %}<span class="do-muted" style="font-size:12.5px;margin-left:6px">本轮由评审区调整</span>{% endif %}</div>{% endif %}
+        </div>
+        <div class="do-field">
+          <label class="do-label">来源</label>
+          {% if can_edit %}<select class="do-select" name="source"><option value="">—</option>
+            {% for s in SOURCES %}<option value="{{ s }}" {{ 'selected' if row['source']==s }}>{{ s }}</option>{% endfor %}
+          </select>{% else %}<div class="do-readonly">{{ row['source'] or '—' }}</div>{% endif %}
+        </div>
+        <div class="do-field">
+          <label class="do-label">需求类型</label>
+          {% if can_edit %}<select class="do-select" name="demand_type"><option value="">—</option>
+            {% for t in DEMAND_TYPES %}<option value="{{ t }}" {{ 'selected' if row['demand_type']==t }}>{{ t }}</option>{% endfor %}
+          </select>{% else %}<div class="do-readonly">{{ row['demand_type'] or '—' }}</div>{% endif %}
+        </div>
+        <div class="do-field">
+          <label class="do-label">产品 / 模组</label>
+          {% if can_edit %}
+          {% set cur_prod = row['product_code'] or '' %}
+          {% set codes = products|map(attribute='code')|list if products else [] %}
+          <select class="do-select" name="product_code" {% if products and not cur_prod %}required{% endif %}>
+            <option value="">未指定产品</option>
+            {% for p in products or [] %}<option value="{{ p['code'] }}" {{ 'selected' if cur_prod == p['code'] }}>{{ p['name'] }}（{{ p['code'] }}）</option>{% endfor %}
+          </select>
+          {% else %}<div class="do-readonly">{{ row['product_code'] or '—' }}</div>{% endif %}
+        </div>
+        <div class="do-field">
+          <label class="do-label">需求单位/科室</label>
+          {% if can_edit %}<input class="do-input" name="customer_name" value="{{ row['customer_name'] }}">
+          {% else %}<div class="do-readonly">{{ row['customer_name'] or '—' }}</div>{% endif %}
+        </div>
+        <div class="do-field">
+          <label class="do-label">需求联络人</label>
+          {% if can_edit %}<input class="do-input" name="contact_name" value="{{ row['contact_name'] }}" placeholder="姓名 / 电话 / 邮箱">
+          {% else %}<div class="do-readonly">{{ row['contact_name'] or row['proposer'] or '—' }}</div>{% endif %}
+        </div>
+        <div class="do-field">
+          <label class="do-label">预计需求时间</label>
+          {% if can_edit %}<input class="do-input" type="date" name="expected_date" value="{{ row['expected_date'] }}">
+          {% else %}<div class="do-readonly">{{ row['expected_date'] or '—' }}</div>{% endif %}
+        </div>
+        <div class="do-field">
+          <label class="do-label">版本排期</label>
+          <div class="do-readonly">{{ (row['version_product'] or '') ~ (' · ' if row['version_product'] and row['version_no'] else '') ~ (row['version_no'] or '未排期') }}
+            {% if row['version_no'] %}<a href="{{ url_for('version_plan.version_detail', no=row['version_no'], product=row['version_product']) }}" style="margin-left:6px">查看版本</a>{% endif %}
+          </div>
+          <div class="do-muted" style="margin-top:4px">排期只能由版本规划写入，工单内不可手改。</div>
+        </div>
+        <div class="do-field do-span3">
+          <label class="do-label">需求描述</label>
+          {% if can_edit %}<textarea class="do-textarea" name="description" data-paste-img="1">{{ row['description'] }}</textarea>
+          <input type="hidden" name="description__paste" value="{{ paste_tokens('demand', row['id'], 'description')|join(',') }}">
+          <div class="qt-paste-inline">{{ (row['description'] or '')|paste_render(paste_tokens('demand', row['id'], 'description')) if paste_tokens('demand', row['id'], 'description') else '' }}</div>
+          {% else %}<div class="do-readonly">{{ (row['description'] or '—')|paste_render(paste_tokens('demand', row['id'], 'description')) }}</div>{% endif %}
+        </div>
+        <div class="do-field do-span3">
+          <label class="do-label">验收标准（需求闭环确认的依据）</label>
+          {% if can_edit %}<textarea class="do-textarea" name="acceptance" style="min-height:64px">{{ row['acceptance'] }}</textarea>
+          {% else %}<div class="do-readonly">{{ row['acceptance'] or '—' }}</div>{% endif %}
+        </div>
+        <div class="do-field do-span3">
+          <label class="do-label">备注</label>
+          {% if can_edit %}<textarea class="do-textarea" name="remark" style="min-height:56px" placeholder="补充说明、特殊约定等">{{ row['remark'] }}</textarea>
+          {% else %}<div class="do-readonly">{{ row['remark'] or '—' }}</div>{% endif %}
+        </div>
+      </div>
+      {% if can_edit %}<div class="do-actions"><button class="do-btn primary" type="submit">保存需求定义</button></div>{% endif %}
+    </form>
+
+    {% if row['status'] == '待评审' %}
+    <div class="do-card" id="review" style="border-color:#fed7aa;background:#fffdf7">
+      <h2>评审分流 · 结论：做 / 不做</h2>
+      <p class="do-muted" style="margin:-4px 0 12px">先看上面完整需求，再由需求确认人判断是否要做、方案等级与优先级。评审通过后，指定方案与验收标准的负责人、参与人和输出时间。</p>
+      <datalist id="userlist">{% for u in users %}<option value="{{ u.username }}">{{ u.display_name }}</option>{% endfor %}</datalist>
+      {% if can_review %}
+      {% if admin_override_review %}
+      <div class="do-attention" style="border-color:#bfdbfe;background:#eff6ff;margin-bottom:12px">
+        <div><b>管理员代评审</b><p>你当前不是这条需求的需求确认人。系统管理员可以代为评审，但本次操作会写入时间线和操作日志，记录原确认人及操作时间。</p></div>
+      </div>
+      {% endif %}
+      <form id="reviewForm" method="post" action="{{ url_for('demand_order.review', order_id=row['id']) }}">
+        <div class="do-grid">
+          <div class="do-field">
+            <label class="do-label">评审方式（登记时已固定）</label>
+            <div class="do-readonly" style="background:#f8fafc">{{ REVIEW_MODE_MAP.get(row['review_mode'], row['review_mode'] or '未设置') }}</div>
+          </div>
+          <div class="do-field">
+            <label class="do-label">需求确认人</label>
+            <div class="do-readonly" style="background:#f8fafc">{{ (row['confirmer'] or row['owner'])|disp or '—' }}</div>
+          </div>
+          <div class="do-field">
+            <label class="do-label">优先级</label>
+            <select class="do-select" name="priority">
+              {% for p in PRIORITIES %}<option value="{{ p }}" {{ 'selected' if row['priority']==p }}>{{ p }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="do-field">
+            <label class="do-label">方案等级初判</label>
+            <select class="do-select" name="level">
+              <option value="">评审后定</option>
+              {% for code,label,decider in LEVELS %}<option value="{{ code }}" {{ 'selected' if row['level']==code }}>{{ label }}（{{ decider }}）</option>{% endfor %}
+            </select>
+          </div>
+          <div class="do-field do-span2">
+            <label class="do-label">评审结论 / 意见（选「不做」时必填原因）</label>
+            <textarea class="do-textarea" name="review_note" style="min-height:64px" placeholder="普通需求按调度会结论填，紧急需求填临时组会结论；判「不做」必须写清原因">{{ row['review_note'] or '' }}</textarea>
+          </div>
+        </div>
+
+        <div style="margin-top:14px;padding:12px 14px;border:1px solid #e2e8f0;border-radius:10px;background:#fff">
+          <h3 style="margin:0 0 4px;font-size:14px">通过后安排「方案与验收标准」</h3>
+          <p class="do-muted" style="margin:0 0 10px">只有这里指定的人能进入方案页填写；不指定就无法进入下一步。</p>
+          <div class="do-grid">
+            <div class="do-field">
+              <label class="do-label">方案负责人（通过时必填）</label>
+              <input class="do-input" name="scheme_owner" list="userlist" value="{{ row['scheme_owner'] or row['owner'] or '' }}">
+            </div>
+            <div class="do-field">
+              <label class="do-label">参与人（逗号分隔）</label>
+              <input class="do-input" name="scheme_participants" value="{{ row['scheme_participants'] or '' }}" placeholder="多人用逗号或顿号分隔">
+            </div>
+            <div class="do-field">
+              <label class="do-label">方案输出时间（可选，先记录）</label>
+              <input class="do-input" type="date" name="scheme_output_date" value="{{ row['scheme_output_date'] or row['expected_date'] or '' }}">
+            </div>
+          </div>
+        </div>
+      </form>
+
+      <div class="do-actions">
+        <button class="do-btn primary" type="submit" form="reviewForm" name="result" value="pass">要做 · 评审通过，生成工单</button>
+        <button class="do-btn danger" type="submit" form="reviewForm" name="result" value="reject"
+                onclick="return confirm('判「不做」后需求直接关闭，确定？')">不做 · 关闭需求</button>
+      </div>
+      {% else %}
+      <div class="do-grid">
+        <div class="do-field"><label class="do-label">评审方式</label><div class="do-readonly">{{ REVIEW_MODE_MAP.get(row['review_mode'], row['review_mode'] or '未设置') }}</div></div>
+        <div class="do-field"><label class="do-label">需求确认人</label><div class="do-readonly">{{ reviewer_label }}</div></div>
+        <div class="do-field"><label class="do-label">优先级</label><div class="do-readonly">{{ row['priority'] or '—' }}</div></div>
+        <div class="do-field"><label class="do-label">方案等级初判</label><div class="do-readonly">{{ row['level'] or '评审后定' }}</div></div>
+        <div class="do-field do-span2"><label class="do-label">评审结论 / 意见</label><div class="do-readonly" style="min-height:64px">{{ row['review_note'] or '待当前需求确认人填写' }}</div></div>
+        <div class="do-field"><label class="do-label">方案负责人</label><div class="do-readonly">{{ row['scheme_owner']|disp or '评审通过时指定' }}</div></div>
+        <div class="do-field"><label class="do-label">参与人</label><div class="do-readonly">{{ row['scheme_participants'] or '—' }}</div></div>
+        <div class="do-field"><label class="do-label">方案输出时间</label><div class="do-readonly">{{ row['scheme_output_date'] or '评审通过时指定' }}</div></div>
+      </div>
+      <p class="do-muted" style="margin:10px 0 0">{% if review_blocked_reason %}{{ review_blocked_reason }}，请转交给其他人继续评审。{% else %}当前由 {{ reviewer_label }} 评审；如需更换确认人请先转交。系统管理员保留代评审权限，代评审会留操作记录。{% endif %}</p>
+      {% endif %}
+      {% if can_transfer %}
+      <div style="margin-top:14px;padding:12px 14px;border:1px dashed #cbd5e1;border-radius:10px;background:#f8fafc">
+        <h3 style="margin:0 0 4px;font-size:14px">判断不了？转交给其他需求确认人</h3>
+        <p class="do-muted" style="margin:0 0 10px">转交后你立即只读，由新确认人继续评审；转交动作会留记录。</p>
+        <form method="post" action="{{ url_for('demand_order.transfer_confirmer', order_id=row['id']) }}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <datalist id="transferlist">{% for u in transfer_users %}<option value="{{ u.username }}">{{ u.display_name }}</option>{% endfor %}</datalist>
+          <input class="do-input" name="new_confirmer" list="transferlist" required placeholder="转交给谁" style="max-width:240px">
+          <input class="do-input" name="transfer_note" placeholder="转交原因（可选）" style="max-width:360px">
+          <button class="do-btn" type="submit">确认转交</button>
+        </form>
+      </div>
+
+      {% endif %}
+      {% if confirmer_logs %}
+      <div style="margin-top:14px;border-top:1px dashed #e2e8f0;padding-top:10px">
+        <h3 style="margin:0 0 6px;font-size:13.5px">确认人流转记录</h3>
+        {% for log in confirmer_logs %}
+        <div class="do-muted" style="margin:2px 0">{{ log['created_at'] }} · {{ log['operator'] }}：{{ log['detail'] }}</div>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+
+  {% elif tab == 'scheme' %}
+    <div class="do-card" style="border-color:#dbeafe;background:#f8fbff">
+      <h2>方案编制任务 <span class="do-muted" style="font-weight:400">评审通过时已指定</span></h2>
+      <div class="do-grid" style="grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 18px">
+        <div class="do-field"><label class="do-label">需求确认人</label><div class="do-readonly">{{ (row['confirmer'] or row['owner'])|disp or '—' }}</div></div>
+        <div class="do-field"><label class="do-label">方案负责人</label><div class="do-readonly">{{ row['scheme_owner']|disp or '评审通过时指定' }}</div></div>
+        <div class="do-field"><label class="do-label">参与人</label><div class="do-readonly">{{ row['scheme_participants'] or '—' }}</div></div>
+        <div class="do-field"><label class="do-label">方案输出时间</label><div class="do-readonly">{{ row['scheme_output_date'] or (scheme['scheme_output_date'] if scheme else '') or '评审时未指定' }}</div></div>
+      </div>
+      {% if scheme_unlock.grant %}
+      <div class="do-flow-note" style="border-color:#f59e0b;background:#fffbeb">
+        <b>管理员已批准临时修改</b>
+        <span>修改窗口至 {{ scheme_unlock.grant['expires_at'][:16] }}（审批人 {{ scheme_unlock.grant['granted_by'] }}）。窗口内普通用户可以改方案与需求定义；改完请点「重新固定方案」，窗口立即收回，逾期自动失效。</span>
+      </div>
+      {% elif scheme_locked and scheme_role_ok and not can_scheme_edit %}
+      <div class="do-flow-note" style="border-color:#e2e8f0;background:#f8fafc">
+        <b>方案已固定，普通用户只读</b>
+        <span>标题、产品、客户、需求描述、验收标准与实现方案都已冻结。需要调整时提交「申请解除方案固定」，由系统管理员审批通过后才进入限时修改窗口。</span>
+      </div>
+      {% elif not can_scheme_edit %}<p class="do-muted" style="margin:10px 0 0">{% if scheme_status_locked %}方案已锁定，方案与验收标准只读；需要修改请提交「申请解除方案固定」。{% else %}当前账号不是这条需求的方案负责人/参与人，方案内容只读；需要调整责任人请联系需求确认人或管理员。{% endif %}</p>{% endif %}
+    </div>
+
+    {% if can_scheme_transfer %}
+    <div class="do-card" style="border-color:#e2e8f0;background:#fcfdff">
+      <h2>负责人转派 <span class="do-muted" style="font-weight:400">内部流转时不用重开工单，写清原因即可交接</span></h2>
+      <form method="post" action="{{ url_for('demand_order.assign_plan', order_id=row['id']) }}" class="do-transfer-row">
+        <input type="hidden" name="kind" value="scheme">
+        <div class="do-transfer-meta">
+          <span>当前方案负责人</span>
+          <b>{{ row['scheme_owner']|disp or '未指定' }}</b>
+          <small>接收人会在「我的待办」看到待方案</small>
+        </div>
+        <label class="do-transfer-field">
+          <span>接收人</span>
+          <select class="do-select" name="target" required data-searchable>
+            <option value="">选择接收人</option>
+            {% for u in users if u.username != row['scheme_owner'] %}<option value="{{ u.username }}">{{ u.display_name or u.username }}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="do-transfer-field">
+          <span>转派原因</span>
+          <input class="do-input" name="reason" required minlength="5" placeholder="写清交接原因（至少 5 个字）">
+        </label>
+        <button class="do-btn do-transfer-btn" type="submit">转派方案负责人</button>
+      </form>
+    </div>
+    {% endif %}
+
+    <div class="do-card">
+      <h2>方案与验收标准 <span class="do-muted" style="font-weight:400">方案定稿 · 验收标准可执行</span></h2>
+      <p class="do-muted" style="margin:-4px 0 12px">需求工单只负责把「怎么做、做到什么程度算完成」写清楚。方案锁定后不会直接进入版本规划，必须先由测试方案确认人补齐测试用例并锁定测试方案；版本纳入与开发工作计划分别在「版本规划管理」「WBS 计划管理」维护。</p>
+      <div class="do-flow-note">
+        <b>当前流程</b>
+        <span>需求登记 → 需求确认人评审并指定方案制定人 → 方案制定人锁定方案并指定测试方案确认人 → 测试方案确认人编写/锁定测试用例 → 进入版本规划</span>
+      </div>
+      <form id="schemeForm" method="post" action="{{ url_for('demand_order.scheme', order_id=row['id']) }}"></form>
+
+      <div class="do-sec">
+        <div class="do-sec-head"><span class="do-sec-no">1</span><div><b>方案定义</b><span>怎么做、什么时候做完；等级和实现方案是后续排版本的前提</span></div></div>
+        <div class="do-grid">
+          <div class="do-field"><label class="do-label">方案等级</label>
+            <select class="do-select" name="level" form="schemeForm" {{ 'disabled' if not can_scheme_edit }}>
+              <option value="">未定</option>
+              {% for code,label,decider in LEVELS %}<option value="{{ code }}" {{ 'selected' if (scheme and scheme['level']==code) or ((not scheme or not scheme['level']) and row['level']==code) }}>{{ label }} · {{ decider }}</option>{% endfor %}
+            </select></div>
+          <div class="do-field"><label class="do-label">方案输出时间（评审已定）</label>
+            <div class="do-readonly" style="background:#f8fafc">{{ row['scheme_output_date'] or (scheme['scheme_output_date'] if scheme else '') or '未指定' }}</div>
+          </div>
+          <div class="do-field"><label class="do-label">计划开发完成</label><input class="do-input" type="date" name="dev_done_date" form="schemeForm" value="{{ scheme['dev_done_date'] if scheme else '' }}" {{ 'disabled' if not can_scheme_edit }}></div>
+          <div class="do-field do-span3"><label class="do-label">实现方案 <em class="do-req">*</em><span class="do-hint">锁定前必填</span></label><textarea class="do-textarea" name="dev_plan" form="schemeForm" data-paste-img="1" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['dev_plan'] if scheme else '' }}</textarea>
+            {% if can_scheme_edit %}<input type="hidden" name="dev_plan__paste" form="schemeForm" value="{{ paste_tokens('demand', row['id'], 'dev_plan')|join(',') }}">{% endif %}
+            <div class="qt-paste-inline">{{ (scheme['dev_plan'] if scheme else '')|paste_render(paste_tokens('demand', row['id'], 'dev_plan')) if (scheme['dev_plan'] if scheme else '')|trim else '' }}</div>
+            {{ scheme_attachment('dev_plan', '实现方案', scheme_files.get('dev_plan', []), row['id'], can_scheme_edit, '可上传：方案文档、流程图、接口说明；只填上方文本也可以。') }}</div>
+          <div class="do-field do-span3"><label class="do-label">变更范围</label><textarea class="do-textarea" name="change_scope" form="schemeForm" style="min-height:64px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['change_scope'] if scheme else '' }}</textarea></div>
+        </div>
+      </div>
+
+      <div class="do-sec">
+        <div class="do-sec-head"><span class="do-sec-no">2</span><div><b>验收与自测</b><span>验收标准要能逐条判断；自测点一行一条，后续转测直接引用</span></div></div>
+        <div class="do-grid">
+          <div class="do-field do-span3"><label class="do-label">验收标准 <em class="do-req">*</em><span class="do-hint">需求人逐条确认，锁定前必填</span></label><textarea class="do-textarea" name="acceptance" form="schemeForm" style="min-height:{{ 96 if can_scheme_edit else 200 }}px" {{ 'disabled' if not can_scheme_edit }}>{{ row['acceptance'] or '' }}</textarea></div>
+          <div class="do-field"><label class="do-label">开发自测点 <em class="do-req">*</em><span class="do-hint">一行一条，附件可选</span></label><textarea class="do-textarea" name="self_test_points" form="schemeForm" style="min-height:140px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['self_test_points'] if scheme else '' }}</textarea>
+            {{ scheme_attachment('self_test_points', '开发自测点', scheme_files.get('self_test_points', []), row['id'], can_scheme_edit, '可上传：自测清单、自测截图、运行日志；只填上方文本也可以。') }}</div>
+          <div class="do-field do-span2"><label class="do-label">测试要点摘要（可选，详细用例在「测试方案」页）</label><textarea class="do-textarea" name="qa_test_points" form="schemeForm" style="min-height:140px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['qa_test_points'] if scheme else '' }}</textarea>
+            {{ scheme_attachment('qa_test_points', '测试要点', scheme_files.get('qa_test_points', []), row['id'], can_scheme_edit, '可上传：测试用例、验收脚本、测试数据说明；详细用例请在「测试方案」页录入，部门测试会直接引用。') }}</div>
+          <div class="do-field do-span2"><label class="do-label">备注</label><input class="do-input" name="note" form="schemeForm" value="{{ scheme['note'] if scheme else '' }}" {{ 'disabled' if not can_scheme_edit }}></div>
+        </div>
+      </div>
+      <div class="do-sec">
+        <div class="do-sec-head"><span class="do-sec-no">3</span><div><b>测试方案交接</b><span>{% if scheme_locked %}方案已固定，交接人只读；换人走转派{% elif can_scheme_edit %}固定方案时在此指定，未固定前不占用下一步{% else %}方案固定时一次性指定，未固定前不占用下一步{% endif %}</span></div></div>
+        <div class="do-grid">
+          <div class="do-field"><label class="do-label">测试方案确认人</label>
+            {% if can_scheme_edit and not scheme_locked %}
+            <select class="do-select" name="test_plan_owner" form="schemeForm" data-searchable data-draft-ignore="1">
+              <option value="">请选择测试方案确认人</option>
+              {% for u in assignable_users %}<option value="{{ u['username'] }}" {{ 'selected' if current_test_owner and current_test_owner == u['username'] }}>{{ u['display_name'] or u['username'] }}</option>{% endfor %}
+            </select>
+            {% elif current_test_owner %}
+            <div class="do-readonly">{{ current_test_owner|disp }}</div>
+            {% else %}
+            <div class="do-readonly" style="color:#52637a">方案固定时选择</div>
+            {% endif %}
+            <div class="do-muted" style="font-size:12.5px;margin-top:4px">点「固定方案并交接」时才生效；一人多岗时可与方案制定人、需求提出人、登记人相同（会留操作记录）。</div>
+          </div>
+          <div class="do-field"><label class="do-label">测试方案参与人</label>
+            {% if can_scheme_edit and not scheme_locked %}
+            <input class="do-input" name="test_plan_participants" form="schemeForm" value="{{ current_test_participants }}" placeholder="多人用逗号分隔" data-draft-ignore="1">
+            {% else %}
+            <div class="do-readonly">{{ current_test_participants or '—' }}</div>
+            {% endif %}
+          </div>
+          <div class="do-field"><label class="do-label">测试方案输出时间</label>
+            {% if can_scheme_edit and not scheme_locked %}
+            <input class="do-input" type="date" name="test_plan_output_date" form="schemeForm" value="{{ current_test_output_date }}" data-draft-ignore="1">
+            {% else %}
+            <div class="do-readonly">{{ current_test_output_date or '—' }}</div>
+            {% endif %}
+          </div>
+        </div>
+        {% if scheme_locked %}
+        <p class="do-muted" style="margin:8px 0 0">方案固定后不能再从本页更换测试方案确认人；如需换人，请在「待测试方案」阶段使用下方「测试方案负责人转派」并写明原因。</p>
+        {% endif %}
+      </div>
+
+        {% if can_scheme_edit %}
+        <div class="do-actions">
+          <button class="do-btn" type="submit" form="schemeForm" name="lock" value="">保存方案（不固定）</button>
+          {% if row['status'] == '待方案' and not scheme_locked %}
+          <button class="do-btn primary" type="submit" form="schemeForm" name="lock" value="1">固定方案并交接</button>
+          {% elif scheme_unlock.grant %}
+          <button class="do-btn primary" type="submit" form="schemeForm" name="lock" value="1">重新固定方案（收回修改窗口）</button>
+          {% endif %}
+          <span class="do-muted" style="font-size:12.5px;align-self:center">「保存方案」只保存内容，不改变阶段；点「固定方案并交接」才锁定并交给测试方案确认人。</span>
+        </div>
+        {% elif scheme_locked and row['status'] != '已关闭' and (scheme_role_ok or is_admin) %}
+        <div class="do-actions" style="align-items:flex-start">
+          {% if scheme_unlock.pending %}
+          <div style="flex:1;min-width:260px">
+            <div class="do-flow-note" style="border-color:#f59e0b;background:#fffbeb;margin:0">
+              <b>解除申请待审批 · #{{ scheme_unlock.pending['id'] }}</b>
+              <span>{{ scheme_unlock.pending['requester'] }} 提交：{{ scheme_unlock.pending['reason'] }}。管理员审批前方案保持只读。</span>
+            </div>
+          </div>
+          <form method="post" action="{{ url_for('demand_order.cancel_unlock', order_id=row['id']) }}">
+            <input type="hidden" name="scope" value="scheme">
+            <input type="hidden" name="request_id" value="{{ scheme_unlock.pending['id'] }}">
+            <button class="do-btn" type="submit">撤回申请</button>
+          </form>
+          {% else %}
+          <form method="post" action="{{ url_for('demand_order.request_unlock', order_id=row['id']) }}" style="flex:1;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <input type="hidden" name="scope" value="scheme">
+            <input class="do-input" name="reason" required minlength="5" placeholder="{{ '写清管理员修改原因（至少 5 个字，会留时间线）' if is_admin else '写清为什么要改方案（影响范围/原因）' }}" style="flex:1;min-width:260px">
+            <button class="do-btn danger-solid" type="submit">{% if is_admin %}⚠ 管理员开启修改窗口{% else %}⚠ 申请解除方案固定{% endif %}</button>
+          </form>
+          {% if scheme_unlock.latest and scheme_unlock.latest['status'] in ('已驳回', '已失效') %}
+          <div class="do-muted" style="width:100%">上次申请 #{{ scheme_unlock.latest['id'] }}：{{ scheme_unlock.latest['status'] }}{% if scheme_unlock.latest['review_comment'] %} · {{ scheme_unlock.latest['review_comment'] }}{% endif %}</div>
+          {% endif %}
+          {% endif %}
+        </div>
+        {% endif %}
+      </form>
+      {% if scheme %}<p class="do-muted" style="margin-top:12px">当前方案：{{ (scheme['level'] or row['level'])|default('未定', true) }}{% if scheme['locked_at'] %} · 由 {{ scheme['locked_by']|disp }} 于 {{ scheme['locked_at'] }} 锁定{% else %} · 未锁定{% endif %}</p>{% endif %}
+    </div>
+
+  {% elif tab == 'test_design' %}
+    {% if not scheme_locked %}
+    <div class="do-card" style="border-color:#e2e8f0;background:#fcfdff">
+      <h2>测试方案尚未开始</h2>
+      <p class="do-muted" style="margin:0 0 8px">当前工单状态「{{ status_label_cn }}」。方案评审通过并锁定后，系统才会把测试方案交给确认人编写；此时不展示历史用例、锁定状态或缺口，避免把后续阶段的数据误读成当前卡点。</p>
+      <p class="do-muted" style="margin:0">下一步：{% if row['status'] == '待评审' %}需求确认人完成评审并指定方案负责人{% elif row['status'] == '待方案' %}方案负责人完成方案并锁定{% else %}按当前工单状态推进{% endif %}。</p>
+    </div>
+    {% else %}
+    <div class="do-card" style="border-color:#dbeafe;background:#f8fbff">
+      <h2>测试方案确认任务 <span class="do-muted" style="font-weight:400">方案锁定后由方案制定人指定</span></h2>
+      <div class="do-grid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+        <div class="do-field"><label class="do-label">测试方案确认人</label><div class="do-readonly">{{ row['test_plan_owner']|disp or '未指定' }}</div></div>
+        <div class="do-field"><label class="do-label">参与人</label><div class="do-readonly">{{ row['test_plan_participants'] or '—' }}</div></div>
+        <div class="do-field"><label class="do-label">测试方案输出时间</label><div class="do-readonly">{{ row['test_plan_output_date'] or row['scheme_output_date'] or '—' }}</div></div>
+        <div class="do-field"><label class="do-label">当前状态</label><div class="do-readonly">{% if row['test_plan_locked_at'] %}已锁定 · {{ row['test_plan_locked_by']|disp }} · {{ row['test_plan_locked_at'] }}{% elif row['status'] == '待测试方案' %}待编写/锁定{% else %}{{ status_label_cn }}{% endif %}</div></div>
+      </div>
+      {% if test_unlock.grant %}
+      <div class="do-flow-note" style="border-color:#f59e0b;background:#fffbeb">
+        <b>修改窗口已开启</b>
+        <span>测试方案修改窗口至 {{ test_unlock.grant['expires_at'][:16] }}（开启人 {{ test_unlock.grant['granted_by'] }}）。改完请点「重新固定测试方案」，窗口立即收回。</span>
+      </div>
+      {% elif not test_design_form_editable %}
+      <p class="do-muted" style="margin:10px 0 0">{% if test_locked %}测试方案已固定，用例只读，部门测试转测时会自动带出这批判例；需要调整请走解除固定审批。{% elif test_design_role_ok %}当前账号暂时没有测试方案编辑权，测试方案只读；需要调整请联系方案制定人或管理员。{% else %}当前账号不是测试方案确认人/参与人，测试方案只读；需要调整请联系方案制定人或管理员。{% endif %}</p>
+      {% if test_locked and row['status'] != '已关闭' and (test_design_role_ok or is_admin) %}
+      <div class="do-actions" style="align-items:flex-start;margin-top:10px">
+        {% if test_unlock.pending %}
+        <div style="flex:1;min-width:260px">
+          <div class="do-flow-note" style="border-color:#f59e0b;background:#fffbeb;margin:0">
+            <b>解除申请待审批 · #{{ test_unlock.pending['id'] }}</b>
+            <span>{{ test_unlock.pending['requester'] }} 提交：{{ test_unlock.pending['reason'] }}。管理员审批前测试方案保持只读。</span>
+          </div>
+        </div>
+        <form method="post" action="{{ url_for('demand_order.cancel_unlock', order_id=row['id']) }}">
+          <input type="hidden" name="scope" value="test_plan">
+          <input type="hidden" name="request_id" value="{{ test_unlock.pending['id'] }}">
+          <button class="do-btn" type="submit">撤回申请</button>
+        </form>
+        {% else %}
+        <form method="post" action="{{ url_for('demand_order.request_unlock', order_id=row['id']) }}" style="flex:1;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <input type="hidden" name="scope" value="test_plan">
+          <input class="do-input" name="reason" required minlength="5" placeholder="{{ '写清管理员修改原因（至少 5 个字，会留时间线）' if is_admin else '写清为什么要改测试方案（新增场景/需求变更）' }}" style="flex:1;min-width:260px">
+          <button class="do-btn danger-solid" type="submit">{% if is_admin %}⚠ 管理员开启修改窗口{% else %}⚠ 申请解除测试方案固定{% endif %}</button>
+        </form>
+        {% endif %}
+      </div>
+      {% endif %}
+      {% endif %}
+    </div>
+
+    {% if can_test_transfer %}
+    <div class="do-card" style="border-color:#e2e8f0;background:#fcfdff">
+      <h2>测试方案负责人转派 <span class="do-muted" style="font-weight:400">内部流转不用重开工单；方案已锁定，只转测试方案编写/确认责任</span></h2>
+      <form method="post" action="{{ url_for('demand_order.assign_plan', order_id=row['id']) }}" class="do-transfer-row">
+        <input type="hidden" name="kind" value="test">
+        <div class="do-transfer-meta">
+          <span>当前测试方案确认人</span>
+          <b>{{ row['test_plan_owner']|disp or '未指定' }}</b>
+          <small>接收人会在「我的待办」看到待测试方案</small>
+        </div>
+        <label class="do-transfer-field">
+          <span>接收人</span>
+          <select class="do-select" name="target" required data-searchable>
+            <option value="">选择接收人</option>
+            {% for u in users if u.username != row['test_plan_owner'] %}<option value="{{ u.username }}">{{ u.display_name or u.username }}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="do-transfer-field">
+          <span>转派原因</span>
+          <input class="do-input" name="reason" required minlength="5" placeholder="写清交接原因（至少 5 个字）">
+        </label>
+        <button class="do-btn do-transfer-btn" type="submit">转派测试方案确认人</button>
+      </form>
+    </div>
+    {% endif %}
+
+    <div class="do-card" style="border-color:#e6edf7;background:#fbfcff">
+      <h2>方案约定（只读参考） <span class="do-muted" style="font-weight:400">写测试方案时直接对照，不用来回切页</span></h2>
+      {% if scheme %}
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">
+        <div>
+          <div class="do-label">变更范围 / 变更点</div>
+          <div class="do-readonly" style="white-space:pre-wrap;line-height:1.7">{{ scheme['change_scope'] or '方案未填写变更范围' }}</div>
+        </div>
+        <div>
+          <div class="do-label">验收标准</div>
+          <div class="do-readonly" style="white-space:pre-wrap;line-height:1.7">{{ row['acceptance'] or '方案未填写验收标准' }}</div>
+        </div>
+        <div>
+          <div class="do-label">开发自测点</div>
+          <div class="do-readonly" style="white-space:pre-wrap;line-height:1.7">{{ scheme['self_test_points'] or '方案未填写开发自测点' }}</div>
+        </div>
+        <div>
+          <div class="do-label">测试要点摘要</div>
+          <div class="do-readonly" style="white-space:pre-wrap;line-height:1.7">{{ scheme['qa_test_points'] or '方案未填写测试要点' }}</div>
+        </div>
+      </div>
+      <p class="do-muted" style="margin:10px 0 0">这里是方案页的只读副本；需要修改时回「方案与验收」，由方案负责人按解除审批流程处理。</p>
+      {% else %}
+      <p class="do-muted" style="margin:0">方案还没生成，暂时没有可对照的变更点和验收信息。</p>
+      {% endif %}
+    </div>
+
+    <div class="do-card" id="test-plan-card" style="border-color:#dbeafe;background:#f8fbff">
+      <h2>测试方案 <span class="do-muted" style="font-weight:400">测试方案确认人编写 · 正文必填，附件可选</span></h2>
+      <div class="do-flow-note">
+        <b>锁定前必须完成</b>
+        <span>写清测试范围、测试策略、环境与数据准备、准入/准出标准；锁定测试方案前正文不能为空。附件会同步进入资料中心审计索引，可追溯上传人和时间。</span>
+      </div>
+      {% if test_design_form_editable %}
+      <form method="post" enctype="multipart/form-data" action="{{ url_for('demand_order.test_plan_save', order_id=row['id']) }}">
+        <div class="do-field">
+          <label class="do-label">测试方案正文 <em class="do-req">*</em><span class="do-hint">锁定测试方案前必填</span></label>
+          <textarea class="do-textarea" name="test_plan_note" required style="min-height:150px" data-paste-img="1" placeholder="示例：1. 测试范围：…；2. 测试策略：…；3. 环境与数据：…；4. 准入/准出标准：…">{{ test_plan_text }}</textarea>
+          <input type="hidden" name="test_plan_note__paste" value="{{ paste_tokens('demand', row['id'], 'test_plan_note')|join(',') }}">
+          <div class="qt-paste-inline">{{ (test_plan_text or '')|paste_render(paste_tokens('demand', row['id'], 'test_plan_note')) if paste_tokens('demand', row['id'], 'test_plan_note') else '' }}</div>
+        </div>
+        <div style="margin-top:10px;padding:10px 12px;border:1px solid #dce8f7;border-left:3px solid #7aa7e0;border-radius:8px;background:#fff">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+            <span style="font-size:13.5px;font-weight:600;color:#1f3b63">补充附件到「测试方案」</span>
+            <span style="font-size:12.5px;color:#475467;background:#f8fafc;border:1px solid #e4e7ec;border-radius:10px;padding:0 7px;line-height:18px">可选</span>
+            <span class="do-muted" style="font-size:12.5px">已有 {{ test_plan_files|length }} 个</span>
+          </div>
+          <div class="do-muted" style="font-size:13px;margin-bottom:6px">可上传：测试方案文档、测试数据说明、环境拓扑、脚本清单；单个文件不超过 20MB。</div>
+          {% for f in test_plan_files %}
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0">
+            <a href="{{ url_for('demand_order.scheme_file', order_id=row['id'], file_id=f['id']) }}" style="font-size:13px">{{ f['original_name'] }}</a>
+            <span class="do-muted" style="font-size:12.5px">{{ (f['size'] / 1024)|round(1) }} KB · {{ f['uploaded_by'] }} · {{ f['uploaded_at'] }}</span>
+            <form method="post" action="{{ url_for('demand_order.test_plan_file_delete', order_id=row['id'], file_id=f['id']) }}" onsubmit="return confirm('删除这个测试方案附件？')" style="display:inline">
+              <button class="do-btn" type="submit" style="padding:2px 8px;font-size:12.5px">删除</button>
+            </form>
+          </div>
+          {% else %}
+          <div class="do-muted" style="font-size:13px;margin:2px 0 4px">暂无附件</div>
+          {% endfor %}
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
+            <input type="file" name="files" multiple style="font-size:13px;max-width:220px">
+            <button class="do-btn" type="submit">保存测试方案</button>
+            <span class="do-muted" style="font-size:12.5px">正文和附件一起保存；保存后仍可在锁定前继续修改。</span>
+          </div>
+        </div>
+      </form>
+      {% else %}
+      <div class="do-label">测试方案正文</div>
+      <div class="do-readonly" style="white-space:pre-wrap;line-height:1.7;min-height:64px">{{ (test_plan_text|paste_render(paste_tokens('demand', row['id'], 'test_plan_note'))) if test_plan_text else '未填写测试方案正文' }}</div>
+      <div style="margin-top:10px;padding:10px 12px;border:1px solid #e4e7ec;border-radius:8px;background:#fff">
+        <div style="font-size:13.5px;font-weight:600;color:#1f3b63;margin-bottom:6px">测试方案附件（{{ test_plan_files|length }} 个）</div>
+        {% for f in test_plan_files %}
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0">
+          <a href="{{ url_for('demand_order.scheme_file', order_id=row['id'], file_id=f['id']) }}" style="font-size:13px">{{ f['original_name'] }}</a>
+          <span class="do-muted" style="font-size:12.5px">{{ (f['size'] / 1024)|round(1) }} KB · {{ f['uploaded_by'] }} · {{ f['uploaded_at'] }}</span>
+        </div>
+        {% else %}
+        <div class="do-muted" style="font-size:13px">暂无附件</div>
+        {% endfor %}
+        <p class="do-muted" style="margin:8px 0 0;font-size:12.5px">测试方案已固定，正文和附件只读；需要修改请走「申请解除测试方案固定」。</p>
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="do-card">
+      <h2>需求用例 <span class="do-muted" style="font-weight:400">按需求/变更点编写 · 自动归集到部门测试用例库</span></h2>
+      <div class="do-flow-note">
+        <b>只在这里录入一次</b>
+        <span>本页用例直接写入部门测试「公共资产库」，版本转测时按版本复制快照到测试任务；版本规划、WBS、部门测试都读取同一份需求/方案/用例，不再重复填写。</span>
+      </div>
+      <div class="do-test-kpis">
+        <div class="do-test-kpi"><b>{{ test_summary.custom_count }}</b><span>需求用例</span></div>
+        <div class="do-test-kpi"><b>{{ test_summary.locked_count }}</b><span>已锁定</span></div>
+        <div class="do-test-kpi"><b>{{ test_cases|selectattr('case_type','equalto','性能')|list|length }}</b><span>性能类用例</span></div>
+        <div class="do-test-kpi"><b>{{ test_cases|selectattr('priority','equalto','高')|list|length }}</b><span>高优先级</span></div>
+      </div>
+
+      <div id="case-list"></div>
+      {% if test_cases %}
+      <div style="overflow-x:auto">
+        <table class="do-case-table">
+          <thead><tr><th style="width:110px">编号</th><th>用例标题</th><th style="width:54px">优先级</th><th style="width:64px">类型</th><th style="width:76px">环境</th><th style="width:92px">步骤 / 预期</th>{% if test_design_form_editable %}<th style="width:104px">操作</th>{% endif %}</tr></thead>
+          <tbody>
+          {% for c in test_cases %}
+            <tr>
+              <td class="do-no">{{ c['code'] }}</td>
+              <td><div class="do-case-title">{{ c['title'] }}</div>{% if c['precondition'] %}<div class="do-case-sub">前置：{{ c['precondition'][:80] }}{% if c['precondition']|length > 80 %}…{% endif %}</div>{% endif %}</td>
+              <td><span class="do-pill p-{{ c['priority'] }}">{{ c['priority'] }}</span></td>
+              <td>{{ c['case_type'] or '—' }}</td>
+              <td>{{ c['test_env'] or '—' }}</td>
+              <td><details><summary>查看</summary><div class="do-pre">{{ c['steps'] }}{% if c['expected'] %}
+
+预期：{{ c['expected'] }}{% endif %}</div></details></td>
+              {% if test_design_form_editable %}
+              <td><div class="do-case-actions">
+                {% if c.get('is_linked') %}
+                <form method="post" action="{{ url_for('demand_order.test_case_ref_remove', order_id=row['id'], case_id=c['id']) }}" onsubmit="return confirm('移除这条引用？公共用例库中的原用例不会删除。')" style="display:inline">
+                  <button class="do-btn" type="submit" style="padding:3px 8px;font-size:12.5px">移除引用</button>
+                </form>
+                {% elif c['design_status'] != 'locked' %}
+                <a class="do-btn" style="padding:3px 8px;font-size:12.5px" href="?tab=test_design&edit_case={{ c['id'] }}#case-form">编辑</a>
+                <form method="post" action="{{ url_for('demand_order.test_case_delete', order_id=row['id'], case_id=c['id']) }}" onsubmit="return confirm('删除这条用例？')" style="display:inline">
+                  <button class="do-btn danger" type="submit" style="padding:3px 8px;font-size:12.5px">删除</button>
+                </form>
+                {% else %}<span class="do-muted">只读</span>{% endif %}
+              </div></td>
+              {% endif %}
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="do-empty" style="padding:24px">还没有需求用例。可以按本需求新增，也可以从下方用例库选择成熟用例引用进来。</div>
+      {% endif %}
+
+      <div class="do-flow-note" id="case-lib" style="margin-top:14px">
+        <b>从公共用例库引用</b>
+        <span>只登记引用关系，不复制用例正文，用例库不会因多个需求选用同一条用例而膨胀。引用后可移除；转测时按版本快照复制到测试任务，之后源用例再改也不影响已转测版本。</span>
+      </div>
+      {% if test_design_form_editable %}
+      <form method="get" action="{{ url_for('demand_order.detail', order_id=row['id']) }}" style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <input type="hidden" name="tab" value="test_design">
+        <input class="do-input" name="baseline_q" value="{{ baseline_keyword }}" placeholder="在全部公共用例中搜索：编号 / 标题 / 模块 / 需求" style="flex:1;min-width:260px">
+        <select class="do-select" name="baseline_type" style="max-width:150px">
+          <option value="">用例分类：全部</option>
+          {% for t in test_case_types %}<option value="{{ t }}" {{ 'selected' if baseline_type==t }}>{{ t }}</option>{% endfor %}
+        </select>
+        <select class="do-select" name="baseline_env" style="max-width:150px">
+          <option value="">测试环境：全部</option>
+          {% for e in test_envs %}<option value="{{ e }}" {{ 'selected' if baseline_env==e }}>{{ e }}</option>{% endfor %}
+        </select>
+        <button class="do-btn" type="submit">搜索用例</button>
+        {% if baseline_keyword or baseline_type or baseline_env %}<a class="do-btn" href="{{ url_for('demand_order.detail', order_id=row['id'], tab='test_design') }}">清除</a>{% endif %}
+        <span class="do-muted" style="font-size:13px">共 {{ baseline_total }} 条匹配，第 {{ baseline_page }} / {{ baseline_pages }} 页</span>
+      </form>
+      {% endif %}
+      {% if test_design_form_editable and baseline_cases %}
+      <div style="margin-top:10px;padding:12px;border:1px dashed #cbd5e1;border-radius:8px;background:#f8fafc">
+        <div style="overflow:auto">
+        <table class="do-table" style="width:100%;min-width:760px">
+          <thead><tr><th style="width:145px">编号</th><th>标题</th><th style="width:90px">分类</th><th style="width:90px">环境</th><th style="width:110px">模块</th><th style="width:120px">关联需求</th><th style="width:60px"></th></tr></thead>
+          <tbody>
+          {% for b in baseline_cases %}
+            <tr>
+              <td><b>{{ b.code }}</b></td>
+              <td>{{ b.title }}</td>
+              <td>{{ b.case_type or '—' }}</td>
+              <td>{{ b.test_env or '—' }}</td>
+              <td>{{ b.module_name or b.module or '—' }}</td>
+              <td>{{ b.demand_no_show or '—' }}</td>
+              <td>
+                <form method="post" action="{{ url_for('demand_order.test_case_ref_add', order_id=row['id']) }}" style="display:inline">
+                  <input type="hidden" name="case_id" value="{{ b.id }}">
+                  <button class="do-btn" type="submit" style="padding:3px 8px;font-size:12.5px">引用</button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap">
+          <div class="do-muted" style="font-size:13px">搜索覆盖全部公共用例；结果按页展示，不是只查前几百条。</div>
+          <div style="display:flex;gap:8px;align-items:center">
+            {% if baseline_page > 1 %}
+            <a class="do-btn" href="{{ url_for('demand_order.detail', order_id=row['id'], tab='test_design', baseline_q=baseline_keyword, baseline_type=baseline_type, baseline_env=baseline_env, baseline_page=baseline_page-1) }}">上一页</a>
+            {% endif %}
+            <span class="do-muted" style="font-size:13px">{{ baseline_page }} / {{ baseline_pages }}</span>
+            {% if baseline_page < baseline_pages %}
+            <a class="do-btn" href="{{ url_for('demand_order.detail', order_id=row['id'], tab='test_design', baseline_q=baseline_keyword, baseline_type=baseline_type, baseline_env=baseline_env, baseline_page=baseline_page+1) }}">下一页</a>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+      {% elif test_design_form_editable %}
+      <div class="do-empty" style="padding:18px;margin-top:10px">没有匹配的公共用例。换个编号 / 标题关键词，或清除分类和环境筛选。</div>
+      {% endif %}
+    </div>
+
+    {% if test_design_form_editable %}
+    <div class="do-card" id="case-form">
+      {% if test_design_admin_override %}
+      <div style="margin-bottom:10px;padding:9px 12px;border:1px solid #fde68a;background:#fffbeb;border-radius:8px;color:#92400e;font-weight:600">
+        管理员强制编辑：测试方案已固定（或工单已关闭），本次改动仍会保存，并写入需求流转记录和操作日志。
+      </div>
+      {% endif %}
+      <h2>{{ '编辑测试用例' if edit_case else '新增测试用例' }} <span class="do-muted" style="font-weight:400">用例编号保存后自动生成</span></h2>
+      <form method="post" action="{{ url_for('demand_order.test_case_save', order_id=row['id']) }}" class="do-case-form"
+            id="caseForm">
+        <input type="hidden" name="case_id" value="{{ edit_case['id'] if edit_case else '' }}">
+        <div class="do-grid">
+          <div class="do-field do-span3"><label class="do-label">用例标题 *</label><input class="do-input" name="title" value="{{ edit_case['title'] if edit_case else '' }}" placeholder="例如：远程控制响应超时后自动重连" required></div>
+          <div class="do-field"><label class="do-label">用例分类 <span class="do-muted">（可自由填写）</span></label><input class="do-input" name="case_type" list="doCaseTypeOptions" value="{{ edit_case['case_type'] if edit_case else '' }}" placeholder="如：功能 / 接口 / 回归"></div>
+          <div class="do-field"><label class="do-label">测试环境 <span class="do-muted">（可自由填写）</span></label><input class="do-input" name="test_env" list="doTestEnvOptions" value="{{ edit_case['test_env'] if edit_case else '' }}" placeholder="如：内场 / 外场 / 客户环境"></div>
+          <div class="do-field"><label class="do-label">优先级</label><select class="do-select" name="priority">{% for p in test_priorities %}<option value="{{ p }}" {{ 'selected' if (edit_case and edit_case['priority']==p) or (not edit_case and p=='中') }}>{{ p }}</option>{% endfor %}</select></div>
+          <div class="do-field do-span3"><label class="do-label">前置条件</label><textarea class="do-textarea" name="precondition" style="min-height:54px" placeholder="账号、设备、网络、数据准备等">{{ edit_case['precondition'] if edit_case else '' }}</textarea></div>
+          <div class="do-field do-span2"><label class="do-label">操作步骤 <span class="do-muted">（锁定前补齐）</span></label><textarea class="do-textarea" name="steps" style="min-height:120px" placeholder="一行一步，建议写清操作对象和判断点">{{ edit_case['steps'] if edit_case else '' }}</textarea></div>
+          <div class="do-field"><label class="do-label">预期结果 <span class="do-muted">（锁定前补齐）</span></label><textarea class="do-textarea" name="expected" style="min-height:120px" placeholder="可观察、可判定的结果">{{ edit_case['expected'] if edit_case else '' }}</textarea></div>
+        </div>
+        <div class="do-actions">
+          <button class="do-btn primary" type="submit">{{ '保存修改' if edit_case else '保存用例' }}</button>
+          {% if edit_case %}<a class="do-btn" href="?tab=test_design">取消编辑</a>{% endif %}
+        </div>
+      </form>
+      <datalist id="doCaseTypeOptions">{% for t in test_case_types %}<option value="{{ t }}"></option>{% endfor %}{% if edit_case and edit_case['case_type'] and edit_case['case_type'] not in test_case_types %}<option value="{{ edit_case['case_type'] }}"></option>{% endif %}</datalist>
+      <datalist id="doTestEnvOptions">{% for e in test_envs %}<option value="{{ e }}"></option>{% endfor %}{% if edit_case and edit_case['test_env'] and edit_case['test_env'] not in test_envs %}<option value="{{ edit_case['test_env'] }}"></option>{% endif %}</datalist>
+    </div>
+
+    {% if can_test_design_edit and (row['status'] == '待测试方案' or test_unlock.grant) %}
+    <div class="do-card" style="border-color:#bbf7d0;background:#f7fffb">
+      <h2>{{ '重新固定测试方案' if test_unlock.grant else '固定测试方案' }} <span class="do-muted" style="font-weight:400">{{ '改完立即收回修改窗口' if test_unlock.grant else '固定后需求才进入版本规划候选' }}</span></h2>
+      <p class="do-muted" style="margin:-4px 0 10px">固定前请确认：至少 1 条用例；每条用例都有标题、优先级、操作步骤、预期结果；用例分类、测试环境可后补，前置条件可空。固定后部门测试转测会直接带出这批判例；普通用户如需再改，必须走管理员审批。</p>
+      <form method="post" action="{{ url_for('demand_order.test_design_lock', order_id=row['id']) }}" onsubmit="return confirm('固定测试方案后用例只读，普通用户需管理员审批才能再改，确定？')">
+        <button class="do-btn primary" type="submit" {{ 'disabled' if not test_summary.case_total }}>{{ '重新固定测试方案' if test_unlock.grant else '固定测试方案' }}（共 {{ test_summary.custom_count }} 条）</button>
+        {% if not test_summary.case_total %}<span class="do-muted" style="margin-left:8px">先保存至少一条需求用例</span>{% endif %}
+      </form>
+    </div>
+    {% endif %}
+    {% endif %}
+
+    {% if row['status'] == '方案已定' and test_summary.locked %}
+    <div class="do-card" style="border-color:#bbf7d0;background:#f7fffb">
+      <h2>测试方案已锁定 <span class="do-muted" style="font-weight:400">版本规划已可见</span></h2>
+      <p class="do-muted" style="margin:0 0 10px">测试方案已锁定：共 {{ test_summary.locked_count }} 条用例{% set ref_n = test_cases|selectattr('is_linked')|list|length %}{% if ref_n %}（其中 {{ ref_n }} 条为公共用例引用，公共库不产生副本）{% endif %}；转测时按版本快照复制到对应测试任务。</p>
+      <div class="do-actions">
+        <a class="do-btn" href="{{ url_for('version_plan.pool') }}">去版本规划需求池</a>
+        <a class="do-btn" href="{{ url_for('dept_testing.assets') }}">查看部门测试资产库</a>
+      </div>
+    </div>
+    {% endif %}
+
+    {% endif %}
+
+  {% elif tab == 'confirm' %}
+    {% if not scheme_locked and row['status'] in ('待评审', '待方案') %}
+    <div class="do-card" style="border-color:#e2e8f0;background:#fcfdff">
+      <h2>需求闭环确认尚未开始</h2>
+      <p class="do-muted" style="margin:0 0 8px">当前工单还在「{{ status_label_cn }}」阶段，尚未进入版本规划、WBS 和部门测试。这里不展示后续阶段的缺口红卡，避免把“还没开始”误读成“流程已出问题”。</p>
+      <p class="do-muted" style="margin:0">评审通过、方案锁定并进入交付后，这里会自动汇总版本、WBS 和测试结论。</p>
+    </div>
+    {% else %}
+    {% set lv = loop['version'] %}{% set lw = loop['wbs'] %}{% set lq = loop['quality'] %}
+    <div class="do-card loop-hero">
+      <div class="loop-hero-top">
+        <div>
+          <h2 style="margin-bottom:4px">需求闭环确认 <span class="do-muted" style="font-weight:400">只汇总信息，不在这里排版本 / 拆任务</span></h2>
+          <p class="do-muted" style="margin:0">把「版本规划、WBS、部门测试」三处结论汇到一屏。只读查看，可跳转对应条目，也可在原插件催办后再回来确认。</p>
+        </div>
+        <span class="loop-badge {{ loop['tone'] }}">{{ loop['badge'] }}</span>
+      </div>
+      <div class="loop-checks">
+        <div class="loop-check {{ 'ok' if lv['released'] and not lv['missing_version'] else ('wait' if lv['included'] else 'warn') }}">
+          <span class="loop-check-label">版本规划</span>
+          <b>{% if lv['missing_version'] %}版本记录缺失{% elif lv['included'] %}{{ lv['version_no'] }}{% else %}未纳入版本{% endif %}</b>
+          <small>{% if lv['missing_version'] %}需求填了版本号，但版本库里查不到{% elif lv['included'] %}{{ lv['status'] }}{% if lv['release_status'] and lv['release_status'] != lv['status'] %} · 发布{{ lv['release_status'] }}{% endif %}{% elif lv['pool_state'] %}需求池{{ lv['pool_state'] }}{% else %}未进入版本规划需求池{% endif %}</small>
+        </div>
+        <div class="loop-check {{ 'ok' if lw['all_done'] else ('wait' if lw['has_tasks'] else 'warn') }}">
+          <span class="loop-check-label">WBS 开发</span>
+          <b>{% if lw['has_tasks'] %}{{ lw['done_count'] }}/{{ lw['work']|length }} 项完成{% else %}没有开发任务{% endif %}</b>
+          <small>{% if lw['has_tasks'] %}负责人：{{ lw['owners'] }}{% if lw['pending_count'] %} · 还有 {{ lw['pending_count'] }} 项未完成{% endif %}{% else %}按需求单号 {{ row['no'] or '—' }} 未查到 WBS 任务{% endif %}</small>
+        </div>
+        <div class="loop-check {{ 'ok' if lq['passed'] else ('warn' if lq['failed'] or not lq['has_item'] else 'wait') }}">
+          <span class="loop-check-label">部门测试</span>
+          <b>{% if lq['has_item'] %}{{ lq['result'] }}{% elif lq['batches'] %}批次已建 · 无本需求条目{% else %}未进入测试{% endif %}</b>
+          <small>{% if lq['has_item'] %}{{ lq['batch_no'] or '测试批次' }}{% if lq['batch_status'] %} · {{ lq['batch_status'] }}{% endif %}{% else %}{{ lq['summary'] }}{% endif %}</small>
+        </div>
+      </div>
+      {% if loop['blockers'] and loop['tone'] == 'ok' %}
+      {# v17.8.22：已闭环的单子不再显示“闭环前还需处理”，否则同一屏里“已闭环”和“还需处理”互相打脸 #}
+      <div class="loop-callout"><b>已闭环，以下记录与闭环状态不一致</b><span>{{ loop['blockers']|join('；') }}。多为闭环之后数据被改动，仅供核对，不影响已闭环结论。</span></div>
+      {% elif loop['blockers'] %}
+      <div class="loop-callout warn"><b>闭环前还需处理</b><span>{{ loop['blockers']|join('；') }}</span></div>
+      {% elif loop['warnings'] %}
+      <div class="loop-callout"><b>提示</b><span>{{ loop['warnings']|join('；') }}</span></div>
+      {% endif %}
+    </div>
+
+    <div class="do-card">
+      <div class="loop-source-head">
+        <div><h2 style="margin:0">版本规划 <span class="do-muted" style="font-weight:400">这条需求有没有被纳入？纳入了哪个版本？</span></h2></div>
+        <div class="loop-source-actions">
+          {% if lv['included'] and not lv['missing_version'] %}
+          <a class="do-btn" href="{{ url_for('version_plan.version_detail', no=lv['version_no'], product=lv['product_code']) }}">打开版本详情</a>
+          {% endif %}
+          <a class="do-btn ghost" href="/version_plan/pool">打开版本需求池</a>
+          {% if can_loop %}<form method="post" action="{{ url_for('demand_order.urge', order_id=row['id']) }}" class="loop-urge-form">
+            <input type="hidden" name="target" value="version">
+            <input class="do-input loop-urge-input" name="urge_note" placeholder="催办说明（可不填）">
+            <button class="do-btn" type="submit">催办版本</button>
+          </form>{% endif %}
+        </div>
+      </div>
+      {% if lv['included'] and not lv['missing_version'] %}
+      <div class="loop-meta">
+        <div><span>版本号</span><b class="do-no">{{ lv['version_no'] }}</b></div>
+        <div><span>产品</span><b>{{ lv['product_code'] or '—' }}</b></div>
+        <div><span>版本状态</span><b><span class="loop-state {{ 'ok' if lv['released'] else 'wait' }}">{{ lv['status'] }}</span></b></div>
+        <div><span>发布状态</span><b>{{ lv['release_status'] or '未提交' }}</b></div>
+        <div><span>版本负责人</span><b>{{ lv['owner']|disp or '—' }}</b></div>
+        <div><span>冻结日期</span><b>{{ lv['freeze_date'] or '—' }}</b></div>
+        <div><span>计划发布</span><b>{{ lv['release_date'] or '—' }}</b></div>
+        <div><span>需求池状态</span><b>{{ lv['pool_state'] or '—' }}</b></div>
+      </div>
+      {% else %}
+      <div class="loop-empty">
+        {% if lv['missing_version'] %}
+        <b style="color:#b91c1c">版本记录缺失</b>
+        <p>需求填了版本号 <span class="do-no">{{ lv['version_no'] }}</span>，但版本规划里查不到对应版本。先补版本记录或修正需求版本号，否则不能闭环。</p>
+        {% else %}
+        <b>还没有纳入正式版本</b>
+        <p>{% if lv['pool_state'] %}当前在版本需求池里是「{{ lv['pool_state'] }}」{% if lv['pool_note'] %}：{{ lv['pool_note'] }}{% endif %}。{% else %}版本需求池里也没有这条需求。{% endif %}未纳入版本的需求仍可推进 WBS 和测试，但不能随版本发布闭环。</p>
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="do-card">
+      <div class="loop-source-head">
+        <div><h2 style="margin:0">WBS 开发任务 <span class="do-muted" style="font-weight:400">有没有对应开发任务？负责人是谁？进展怎么样？</span></h2></div>
+        <div class="loop-source-actions">
+          {% if lw['project_id'] %}<a class="do-btn" href="{{ url_for('wbs.wbs_project_detail', pid=lw['project_id']) }}">打开 WBS 项目</a>{% endif %}
+          <a class="do-btn ghost" href="/wbs">打开 WBS 列表</a>
+          {% if can_loop %}<form method="post" action="{{ url_for('demand_order.urge', order_id=row['id']) }}" class="loop-urge-form">
+            <input type="hidden" name="target" value="wbs">
+            <input class="do-input loop-urge-input" name="urge_note" placeholder="催办说明（可不填）">
+            <button class="do-btn" type="submit">催办开发</button>
+          </form>{% endif %}
+        </div>
+      </div>
+      {% if lw['has_tasks'] %}
+      <div class="loop-meta compact">
+        <div><span>项目</span><b>{{ lw['project_name'] or '未归属项目' }}</b></div>
+        <div><span>负责人</span><b>{{ lw['owners'] }}</b></div>
+        <div><span>完成情况</span><b>{{ lw['done_count'] }}/{{ lw['work']|length }} 项 · 平均 {{ lw['progress'] }}%</b></div>
+        <div><span>超期</span><b class="{{ 'loop-text-warn' if lw['overdue'] }}">{{ lw['overdue'] }} 项</b></div>
+      </div>
+      <table class="do-table loop-task-table">
+        <thead><tr><th style="width:74px">编号</th><th>任务</th><th style="width:96px">类型</th><th style="width:110px">负责人</th><th style="width:96px">计划完成</th><th style="width:86px">状态</th><th style="width:130px">进度</th></tr></thead>
+        <tbody>
+          {% for t in lw['tasks'] %}
+          <tr>
+            <td><span class="do-no">{{ t['wbs_code'] }}</span></td>
+            <td>{{ t['name'] }}{% if t['is_child'] %}<span class="loop-child">子任务</span>{% endif %}</td>
+            <td>{{ t['task_type'] or '—' }}</td>
+            <td>{{ t['owner_name'] }}</td>
+            <td class="{{ 'loop-text-warn' if t['is_overdue'] }}">{{ t['plan_end'] or '—' }}</td>
+            <td><span class="loop-state {{ 'ok' if t['status']=='已完成' else ('wait' if t['status']=='进行中' else '') }}">{{ t['status'] }}</span></td>
+            <td><div class="loop-progress"><span style="width:{{ t['progress'] }}%"></span></div><em>{{ t['progress'] }}%</em></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <div class="loop-empty"><b>没有查到对应开发任务</b><p>按需求单号 <span class="do-no">{{ row['no'] or '—' }}</span> 在 WBS 里没有任务。需要先在 WBS 建项目并按需求单号拆任务，否则闭环会一直卡住。</p></div>
+      {% endif %}
+    </div>
+
+    <div class="do-card">
+      <div class="loop-source-head">
+        <div><h2 style="margin:0">部门测试 <span class="do-muted" style="font-weight:400">对应版本测试到哪一步？本需求是否测试通过？</span></h2></div>
+        <div class="loop-source-actions">
+          {% if lq['batch_id'] %}<a class="do-btn" href="{{ url_for('dept_testing.batch_detail', bid=lq['batch_id']) }}">打开测试批次</a>{% endif %}
+          <a class="do-btn ghost" href="/dept_testing/">打开测试列表</a>
+          {% if can_loop %}<form method="post" action="{{ url_for('demand_order.urge', order_id=row['id']) }}" class="loop-urge-form">
+            <input type="hidden" name="target" value="test">
+            <input class="do-input loop-urge-input" name="urge_note" placeholder="催办说明（可不填）">
+            <button class="do-btn" type="submit">催办测试</button>
+          </form>{% endif %}
+        </div>
+      </div>
+      {% if lq['has_item'] %}
+      <div class="loop-meta">
+        <div><span>测试批次</span><b class="do-no">{{ lq['batch_no'] or '—' }}</b></div>
+        <div><span>批次状态</span><b>{{ lq['batch_status'] or '—' }}</b></div>
+        <div><span>本需求结论</span><b><span class="loop-state {{ 'ok' if lq['passed'] else 'warn' }}">{{ lq['result'] }}</span></b></div>
+        <div><span>批次通过 / 失败 / 阻塞</span><b>{{ lq['passed_n'] }} / {{ lq['failed_n'] }} / {{ lq['blocked_n'] }}</b></div>
+        <div><span>测试负责人</span><b>{{ lq['owner']|disp or '—' }}</b></div>
+        <div><span>测试时间</span><b>{{ lq['tested_at'] or '—' }}</b></div>
+        <div class="loop-span2"><span>测试结论</span><b>{{ lq['conclusion'] or '—' }}</b></div>
+      </div>
+      {% else %}
+      <div class="loop-empty">
+        {% if lq['batches'] %}<b>已有版本测试批次，但本需求没有条目</b><p>批次 {{ lq['batch_no'] or '—' }} 状态「{{ lq['batch_status'] or '未知' }}」，但没有本需求测试结论，不能判定通过。</p>
+        {% else %}<b>还没有进入部门测试</b><p>没有查到本需求的测试批次或条目。WBS 完成后先在部门测试建批次并录入本需求。</p>{% endif %}
+      </div>
+      {% endif %}
+      {% if lq['batches'] and lq['batches']|length > 1 %}
+      <div class="loop-batch-line">
+        <span class="do-muted">同版本其他批次：</span>
+        {% for b in lq['batches'][:4] %}<a href="{{ url_for('dept_testing.batch_detail', bid=b['id']) }}">{{ b['batch_no'] }} · {{ b['status'] }}</a>{% endfor %}
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="do-card">
+      <h2>验收标准 <span class="do-muted" style="font-weight:400">闭环确认时逐条对照</span></h2>
+      <div class="do-readonly" style="white-space:pre-wrap;line-height:1.7">{{ row['acceptance'] or '未填写验收标准' }}</div>
+    </div>
+
+    <div class="do-card loop-action-card">
+      <div class="loop-action-head">
+        <div>
+          <h2 style="margin:0">产品验收与自动关闭</h2>
+          <p class="do-muted" style="margin:4px 0 0">产品负责人决定是否接受风险；版本发布评审通过后系统自动关闭已满足需求，不再需要提出人二次确认。</p>
+        </div>
+        <span class="loop-badge {{ loop['tone'] }}">{{ loop['badge'] }}</span>
+      </div>
+      {% if row['status'] in ['已关闭', '已发布'] %}
+      <div class="loop-callout ok" style="margin-top:12px"><b>已闭环</b><span>{{ status_label_cn }}{% if row['accept_by'] %} · 验收 {{ row['accept_by'] }} {{ row['accept_at'] }}{% endif %}{% if row['close_reason'] %} · 关闭依据：{{ row['close_reason']|paste_render(paste_tokens('demand', row['id'], 'close_reason')) }}{% endif %}</span></div>
+      {% elif row['status'] == '待验收确认' %}
+        {% if not can_accept %}
+        <div class="loop-callout"><b>等待产品负责人验收</b><span>测试结论为「{{ lq['conclusion'] or lq['result'] or '待定' }}」。只有产品负责人、需求确认人或管理员可以决定是否接受风险；关单由版本发布自动完成。</span></div>
+        {% else %}
+        {% if lq['conditional'] %}
+        <div class="loop-callout warn" style="margin-top:12px"><b>有条件通过，需要明确接受风险</b><span>测试存在失败用例，但批次结论为「有条件通过」。接受风险请写清接受哪些风险、上线后如何兜底；不接受请退回重做。</span></div>
+        {% endif %}
+        {% if loop['blockers'] %}
+        <div class="loop-callout warn" style="margin-top:12px"><b>验收前仍有缺口</b><span>{{ loop['blocker_text'] }}。可以先退回重做，不建议直接接受风险。</span></div>
+        {% endif %}
+        <form method="post" action="{{ url_for('demand_order.accept', order_id=row['id']) }}" style="margin-top:12px">
+          <label class="do-label">产品验收意见 *（对照验收标准逐条说明是否达成、接受/不接受什么风险）</label>
+          <textarea class="do-textarea" name="accept_note" required placeholder="如：3 条验收标准已达成；已知问题 1 项为低概率唤醒延迟，接受该风险，上线后按灰度策略兜底"></textarea>
+          <div class="do-actions">
+            <button class="do-btn primary" type="submit" name="result" value="pass" onclick="return confirm('确认接受当前测试结论和风险，完成产品验收？验收后还要等版本发布评审，通过后系统自动关闭工单。')">接受风险并验收</button>
+            <button class="do-btn danger" type="submit" name="result" value="rework" onclick="return confirm('确认不接受风险并退回 WBS 重做？旧测试批次会作废，WBS 任务会重开。')">不接受风险，退回重做</button>
+          </div>
+          <p class="do-muted" style="margin:8px 0 0">验收通过只代表产品接受风险；版本发布评审通过后系统自动关闭，不需要提出人二次确认。</p>
+        </form>
+        {% endif %}
+      {% elif row['status'] == '验收通过' %}
+        <div class="loop-callout ok" style="margin-top:12px"><b>已验收，等待自动关闭</b><span>{% if lv['included'] and not lv['released'] %}所属版本 {{ lv['version_no'] }} 还未发布；发布评审通过后系统会自动关闭，不需要人工确认。{% elif lv['released'] %}版本 {{ lv['version_no'] }} 已发布，系统正在自动关闭；若页面仍显示此状态，刷新后会变为「已关闭」。{% else %}本条需求没有关联正式版本，不能自动关闭；请到版本规划纳入版本后走发布评审。{% endif %}</span></div>
+        {% if lv['included'] and not lv['released'] %}
+        <div class="do-actions"><a class="do-btn" href="{{ url_for('version_plan.version_detail', no=lv['version_no'], product=lv['product_code']) }}">去版本详情查看发布评审</a></div>
+        {% endif %}
+      {% else %}
+      <div class="loop-callout" style="margin-top:12px"><b>未到验收阶段</b><span>当前状态「{{ status_label_cn }}」。先在 WBS 推进交付，部门测试完成并回填本需求结论后，才会进入「待验收确认」。</span></div>
+      {% endif %}
+      {% if can_close and row['status'] in ('方案已定', '交付中', '待验收确认') %}
+      <div class="do-actions" style="margin-top:12px;border-top:1px dashed #e2e8f2;padding-top:12px">
+        <button type="button" class="do-btn primary" onclick="return dcOpen()">关闭需求（结项）</button>
+        <span class="do-muted">不排版本、直接在 WBS 干完的，在这里收尾；WBS 完成情况会自动带进依据，不用手填。</span>
+      </div>
+      {% endif %}
+      {% if urge_logs %}
+      <div class="loop-urge-log">
+        <span class="do-muted">最近催办记录</span>
+        <ul class="do-tl" style="margin-top:8px">
+          {% for t in urge_logs[:5] %}
+          <li><span class="dot"></span><b>{{ t['operator'] or '系统' }}</b><span>{{ t['created_at'] or '' }}</span><p>{{ t['detail'] or '' }}</p></li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+    </div>
+
+    {% endif %}
+
+  {% elif tab == 'records' %}
+    <div class="do-card">
+      <h2>历史明细 <span class="do-muted" style="font-weight:400">只读 · 每一步谁提交、填了什么、谁审批、什么结论</span></h2>
+      <p class="do-muted" style="margin:-4px 0 12px">需求工单只保留需求自身的历史；开发、构建、转测、测试明细分别在 WBS、部门测试、版本规划里回看。</p>
+      {% for s in steps %}
+      <div class="do-step-card">
+        <div class="do-step-head">
+          <div>
+            <b>{{ s.action_label or s.action }}</b>
+            <span class="do-step-flow">{{ s.from_status }} → {{ s.to_status }}</span>
+          </div>
+          <span class="do-step-status {{ s.approval_status }}">{{ s.status_label }}</span>
+        </div>
+        <div class="do-step-meta">
+          <span>提交人</span><b>{{ s.submitter or '—' }}</b>
+          <span>提交时间</span><b>{{ s.submitted_at or '—' }}</b>
+          <span>审批人</span><b>{{ s.approver_names|join('、') or '—' }}</b>
+          <span>实际审批</span><b>{{ s.decided_by or '—' }}</b>
+          <span>审批时间</span><b>{{ s.decided_at or '—' }}</b>
+        </div>
+        {% if s.payload %}
+        <table class="do-table do-step-payload">
+          <tr><th style="width:160px">填写项</th><th>内容</th></tr>
+          {% for k, v in s.payload.items() %}
+          <tr><td>{{ step_payload_labels.get(k, k) }}</td><td style="white-space:pre-wrap">{{ v if v not in (None, '') else '—' }}</td></tr>
+          {% endfor %}
+        </table>
+        {% endif %}
+        {% if s.approval_log %}
+        <div class="do-approval-log">
+          <div class="do-approval-log-title">审批记录</div>
+          {% for a in s.approval_log %}
+          <div class="do-approval-log-row">
+            <b>{{ a.assignee }}</b><span class="do-approval-log-decision">{{ a.decision }}</span>
+            <span class="do-muted">{{ a.at }}</span>
+            <p>{{ a.comment or '未填写意见' }}</p>
+          </div>
+          {% endfor %}
+        </div>
+        {% endif %}
+        {% if s.decision_note and (not s.approval_log or s.approval_status == 'legacy') %}<p class="do-step-note">{{ '说明' if s.approval_status == 'legacy' else '审批意见' }}：{{ s.decision_note }}</p>{% endif %}
+      </div>
+      {% else %}
+      <div class="do-empty">还没有流程档案。评审、方案锁定、需求闭环确认后，这里会出现完整记录。</div>
+      {% endfor %}
+    </div>
+
+    <div class="do-card">
+      <h2>原始时间线 <a class="do-btn" style="margin-left:auto;padding:5px 11px;font-size:13px" href="{{ url_for('demand_order.timeline_html', order_id=row['id']) }}" target="_blank" rel="noopener">导出流转记录 HTML</a></h2>
+      <ul class="do-tl">
+        {% for t in timeline %}
+        <li><span class="dot"></span><b>{{ t['action'] }}</b><span>{{ t['created_at'] }} · {{ t['operator'] }}</span>
+          {% if t['detail'] %}<p>{{ t['detail'] }}</p>{% endif %}</li>
+        {% else %}
+        <li><span class="dot"></span><b>还没有记录</b></li>
+        {% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+</div>
+
+{% if can_close %}
+<div class="dc-mask" id="dcMask" aria-hidden="true">
+  <div class="dc-box" role="dialog" aria-modal="true" aria-labelledby="dcTitle">
+    <div class="dc-head">
+      <b id="dcTitle">关闭需求（结项）</b>
+      <button type="button" class="dc-x" onclick="return dcClose()" aria-label="关闭">×</button>
+    </div>
+    <form method="post" action="{{ url_for('demand_order.close', order_id=row['id']) }}" id="dcForm">
+      <div class="dc-body">
+        <div class="dc-ev">
+          <div class="dc-ev-t">结项依据（系统已核对，只读）</div>
+          {% if row['version_no'] %}
+          <div class="dc-warn">这条需求已排入版本「{{ row['version_product'] or '未记录产品' }} / {{ row['version_no'] }}」，不能在这里结项。已进版本的需求由版本发布评审自动关闭；如果确实不做，请到版本规划标记不做。</div>
+          {% elif wbs_evidence and wbs_evidence.total %}
+          <div class="dc-ev-row"><span>WBS 项目</span><b>{{ wbs_evidence.project_name or '未命名项目' }}</b></div>
+          <div class="dc-ev-row"><span>任务完成</span><b>{{ wbs_evidence.done }} / {{ wbs_evidence.total }}{% if wbs_evidence.pending %} · 未完成 {{ wbs_evidence.pending }} 个{% endif %}</b></div>
+          {% if wbs_evidence.done_rows %}
+          <div class="dc-ev-row"><span>已完成</span><b>{% for x in wbs_evidence.done_rows[:5] %}{{ x.label }}（{{ x.owner or '未指派' }}）{% if not loop.last %}、{% endif %}{% endfor %}</b></div>
+          {% endif %}
+          {% if wbs_evidence.deliverables %}
+          <div class="dc-ev-row"><span>交付物</span><b>{% for d in wbs_evidence.deliverables[:3] %}{{ d }}{% if not loop.last %}；{% endif %}{% endfor %}</b></div>
+          {% endif %}
+          {% if wbs_evidence.pending_rows %}
+          <div class="dc-warn" style="margin-top:6px">
+            还有 {{ wbs_evidence.pending }} 个任务没完成：{% for x in wbs_evidence.pending_rows[:5] %}{{ x.label }}（{{ x.owner or '未指派' }}）{% if not loop.last %}、{% endif %}{% endfor %}
+            {% if not is_admin %}。请先在 WBS 做到已完成再来结项；确实要强行结项请联系管理员。{% else %}。你是管理员，可以强制结项，但说明必须写清为什么。{% endif %}
+          </div>
+          {% endif %}
+          {% else %}
+          <div class="dc-warn">这条需求还没有关联 WBS 任务，只能选「取消」。如果本来要做，请先到 WBS 导入这条需求并派任务。</div>
+          {% endif %}
+        </div>
+
+        <div class="dc-sec">
+          <div class="dc-lbl">结项类型 <em>*</em></div>
+          <label class="dc-opt"><input type="radio" name="close_type" value="done" {{ 'checked' if (wbs_evidence and wbs_evidence.total and not wbs_evidence.pending) and not row['version_no'] }} {{ 'disabled' if (not wbs_evidence or not wbs_evidence.total or wbs_evidence.pending) or row['version_no'] }}>
+            <span><b>完成</b><i>纳入 WBS 并做完，不排版本</i></span></label>
+          <label class="dc-opt"><input type="radio" name="close_type" value="cancel" {{ 'checked' if (not wbs_evidence or not wbs_evidence.total or wbs_evidence.pending) or row['version_no'] }}>
+            <span><b>取消</b><i>不做了 / 转别的需求 / 需求本身作废</i></span></label>
+        </div>
+
+        <div class="dc-sec">
+          <div class="dc-lbl">结项说明 <em>*</em><span class="dc-hint">至少 4 个字；做完的写交付了什么，取消的写为什么不做</span></div>
+          <textarea class="do-textarea" name="close_reason" id="dcReason" data-paste-img="1" required minlength="4" rows="4"
+                    placeholder="{{ '例：WBS 任务全部完成，交付物已归档，现场已按新方案验收。' if (wbs_evidence and wbs_evidence.total and not wbs_evidence.pending) else '例：需求方确认本期不做，转由下一年度版本统一考虑。' }}"></textarea>
+          <input type="hidden" name="close_reason__paste" value="">
+          <div class="dc-hint" style="margin-top:6px">可以在文本框里直接 Ctrl+V 贴截图（现场照片、验证结果、会议结论都行）。</div>
+        </div>
+      </div>
+      <div class="dc-foot">
+        <button type="button" class="do-btn ghost" onclick="return dcClose()">取消</button>
+        <button type="submit" class="do-btn primary" onclick="return dcSubmit(this)">确认结项</button>
+      </div>
+    </form>
+  </div>
+</div>
+<style>
+.dc-mask{position:fixed;inset:0;background:rgba(15,23,42,.38);z-index:120;display:none;align-items:center;justify-content:center;padding:24px;}
+.dc-mask.on{display:flex;}
+.dc-box{width:100%;max-width:620px;max-height:88vh;overflow:auto;background:#fff;border-radius:14px;box-shadow:0 24px 60px rgba(15,23,42,.28);}
+.dc-head{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid #eef2f8;font-size:15px;color:#0f172a;}
+.dc-x{border:0;background:transparent;font-size:20px;line-height:1;color:#7b8aa0;cursor:pointer;padding:0 4px;}
+.dc-body{padding:14px 18px 4px;}
+.dc-ev{background:#f7f9fd;border:1px solid #e6edf8;border-radius:10px;padding:10px 12px;margin-bottom:12px;}
+.dc-ev-t{font-size:12.5px;color:#52637a;font-weight:700;margin-bottom:6px;}
+.dc-ev-row{display:flex;gap:10px;font-size:13px;line-height:1.7;color:#213047;}
+.dc-ev-row span{flex:0 0 62px;color:#52637a;}
+.dc-warn{margin-top:6px;background:#fff8ec;border:1px solid #f5dfb8;border-radius:8px;padding:8px 10px;font-size:12.5px;color:#8a5a12;line-height:1.6;}
+.dc-sec{margin-bottom:14px;}
+.dc-lbl{font-size:13px;font-weight:700;color:#213047;margin-bottom:6px;}
+.dc-lbl em{color:#c0392b;font-style:normal;}
+.dc-hint{font-weight:400;color:#667085;font-size:12.5px;margin-left:6px;}
+.dc-opt{display:flex;gap:8px;align-items:flex-start;border:1px solid #e3eaf5;border-radius:10px;padding:9px 11px;margin-bottom:8px;cursor:pointer;font-size:13.5px;}
+.dc-opt:hover{border-color:#c7d9ff;background:#f8fbff;}
+.dc-opt input{margin-top:3px;}
+.dc-opt b{font-weight:700;color:#0f172a;}
+.dc-opt i{display:block;font-style:normal;color:#667085;font-size:12.5px;margin-top:2px;}
+.dc-foot{display:flex;gap:8px;justify-content:flex-end;padding:12px 18px 16px;border-top:1px solid #eef2f8;}
+</style>
+<script>
+function dcOpen(){
+  var m=document.getElementById('dcMask'); if(!m) return false;
+  m.classList.add('on'); m.setAttribute('aria-hidden','false');
+  var t=document.getElementById('dcReason');
+  if(t){ setTimeout(function(){ try{t.focus();}catch(e){} },60); }
+  return false;
+}
+function dcClose(){
+  var m=document.getElementById('dcMask'); if(!m) return false;
+  m.classList.remove('on'); m.setAttribute('aria-hidden','true');
+  return false;
+}
+function dcSubmit(btn){
+  var f=document.getElementById('dcForm');
+  if(!f) return true;
+  var type=(f.querySelector('input[name=close_type]:checked')||{}).value;
+  if(!type){ alert('请先选结项类型：完成 或 取消'); return false; }
+  var r=document.getElementById('dcReason');
+  if(!r || (r.value||'').trim().length<4){ alert('请写清结项说明（至少 4 个字）'); if(r) r.focus(); return false; }
+  // 禁用提交按钮会让浏览器取消这次提交（Chrome 上表现为点了没反应），所以手动提交。
+  btn.disabled=true; btn.textContent='提交中…';
+  setTimeout(function(){ try{f.submit();}catch(e){ btn.disabled=false; btn.textContent='确认结项'; } }, 0);
+  return false;
+}
+document.addEventListener('keydown', function(e){ if(e.key==='Escape'){ dcClose(); } });
+(function(){
+  var m=document.getElementById('dcMask');
+  if(m){ m.addEventListener('click', function(e){ if(e.target===m){ dcClose(); } }); }
+})();
+</script>
+{% endif %}
+{% endblock %}

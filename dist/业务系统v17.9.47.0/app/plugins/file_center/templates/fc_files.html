@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}全部资料 · 资料中心{% endblock %}
+{% block page_title %}🗂️ 全部资料{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('file_center.static', filename='fc.css') }}?v={{ app_version }}">
+<div class="fc-page">
+  <div class="fc-head">
+    <div>
+      <h1>全部资料</h1>
+      <p>先按业务插件分页签（页签上直接标出在库/缺失），默认只看在库；要查缺失资料，把状态切到「缺失」或「全部状态」。目录兜底文件默认收起。</p>
+    </div>
+    <form method="post" action="{{ url_for('file_center.sync') }}"><button class="fc-btn primary" type="submit">立即同步</button></form>
+  </div>
+  {% set active = 'files' %}{% include 'fc_nav.html' %}
+
+  <div class="fc-source-tabs" aria-label="按业务来源筛选">
+    <a class="{{ 'on' if not plugin }}" href="{{ url_for('file_center.files', q=q, category=category, status=status, product=product, version=version) }}">全部业务 <span class="n">{{ business_total }}</span><span class="split">在库 {{ business_active }} / 缺失 {{ business_missing }}</span></a>
+    {% for s in source_tabs %}
+    <a class="{{ 'on' if plugin == s.v }} {{ 'zero' if not s.n else '' }}" title="{{ s.label }}：{{ '在库 %d / 缺失 %d'|format(s.active, s.missing) if s.n else '当前筛选下 0 条' }}" href="{{ url_for('file_center.files', plugin=s.v, q=q, category=category, status=status, product=product, version=version) }}">{{ s.label }} <span class="n">{{ s.n }}</span><span class="split">在库 {{ s.active }} / 缺失 {{ s.missing }}</span></a>
+    {% endfor %}
+    {% if fallback_count %}
+    <a class="fc-source-more {{ 'on' if plugin == 'file_system' }}" href="{{ url_for('file_center.files', plugin='file_system', q=q, category=category, status=status, product=product, version=version) }}">目录兜底 <span class="n">{{ fallback_count }}</span></a>
+    {% endif %}
+  </div>
+
+  <form method="get" class="fc-filters">
+    <input type="hidden" name="plugin" value="{{ plugin }}">
+    <div class="fc-field"><label>关键词</label>
+      <input class="fc-input" name="q" value="{{ q }}" placeholder="文件名 / 单号 / 负责人 / 上下文"></div>
+    <div class="fc-field"><label>分类</label>
+      <select class="fc-select" name="category" onchange="this.form.submit()">
+        <option value="">全部分类</option>
+        {% for c in cats %}<option value="{{ c.v }}" {{ 'selected' if category == c.v }}>{{ c.v }}</option>{% endfor %}
+      </select></div>
+    <div class="fc-field"><label>产品</label>
+      <select class="fc-select" name="product" onchange="document.querySelector('[name=version]').value='';this.form.submit()">
+        <option value="">全部产品</option>
+        {% for p in products %}<option value="{{ p.v }}" {{ 'selected' if product == p.v }}>{{ p.v }}</option>{% endfor %}
+      </select></div>
+    <div class="fc-field"><label>版本</label>
+      <select class="fc-select" name="version" onchange="this.form.submit()">
+        <option value="">全部版本</option>
+        {% for v in product_versions %}<option value="{{ v.v }}" {{ 'selected' if version == v.v }}>{{ v.v }}</option>{% endfor %}
+      </select></div>
+    <div class="fc-field"><label>状态</label>
+      <select class="fc-select" name="status" onchange="this.form.submit()">
+        <option value="active" {{ 'selected' if status == 'active' }}>在库（{{ status_counts.active }}）</option>
+        <option value="missing" {{ 'selected' if status == 'missing' }}>缺失（{{ status_counts.missing }}）</option>
+        <option value="" {{ 'selected' if not status }}>全部（{{ status_counts.all }}）</option>
+      </select></div>
+    <button class="fc-btn sm primary" type="submit">搜索</button>
+  </form>
+  <div class="fc-picked">
+    {% if q or category or product or version %}<span>已筛：</span>{% endif %}
+    {% if q %}<a href="{{ url_for('file_center.files', plugin=plugin, category=category, status=status, product=product, version=version) }}">关键词“{{ q }}”<span class="x">×</span></a>{% endif %}
+    {% if category %}<a href="{{ url_for('file_center.files', plugin=plugin, q=q, status=status, product=product, version=version) }}">{{ category }}<span class="x">×</span></a>{% endif %}
+    {% if product %}<a href="{{ url_for('file_center.files', plugin=plugin, q=q, category=category, status=status, version=version) }}">产品 {{ product }}<span class="x">×</span></a>{% endif %}
+    {% if version %}<a href="{{ url_for('file_center.files', plugin=plugin, q=q, category=category, status=status, product=product) }}">版本 {{ version }}<span class="x">×</span></a>{% endif %}
+    <span class="fc-total">共 {{ total }} 项</span>
+    {% if q or category or product or version or status != 'active' %}
+    <a class="fc-clear" href="{{ url_for('file_center.files', plugin=plugin) }}">清空筛选</a>{% endif %}
+  </div>
+
+  {% if rows %}
+  <table class="fc-table">
+    <thead><tr><th>文件</th><th>来源 / 分类</th><th>归属</th><th>负责人 / 上传</th><th>时间</th><th>状态</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for f in rows %}
+      <tr>
+        <td class="break">
+          <a href="{{ url_for('file_center.file_detail', fid=f.id, back=request.path if not request.query_string else request.full_path) }}"><b>{{ f.title or f.original_name }}</b></a><br>
+          <span class="fc-muted">{{ f.original_name }}</span>
+          {% if f.note %}<br><span class="fc-muted" style="font-size:12.5px">{{ f.note }}</span>{% endif %}
+        </td>
+        <td><span class="fc-chip blue">{{ fc_source_label(f.source_plugin) }}</span><br><span class="fc-muted" style="font-size:12.5px">{{ f.source_type or '' }}{% if f.category and f.category != f.source_type %} · {{ f.category }}{% endif %}</span></td>
+        <td>{{ f.product_code or '' }} {{ f.version_no or '' }}<br><span class="fc-muted">{{ f.business_no or '' }}</span></td>
+        <td>{{ f.owner or '未指定' }}{% if f.participants %}<br><span class="fc-muted" style="font-size:12.5px">参与：{{ f.participants }}</span>{% endif %}<br><span class="fc-muted" style="font-size:12.5px">上传：{{ f.uploader or '—' }}</span></td>
+        <td class="fc-muted">{{ f.source_time or f.first_seen or '' }}</td>
+        <td>{% if f.status == 'active' %}<span class="fc-chip green">在库</span>{% else %}<span class="fc-chip red">缺失</span>{% endif %}</td>
+        <td>
+          <a class="fc-btn sm" href="{{ url_for('file_center.file_detail', fid=f.id, back=request.path if not request.query_string else request.full_path) }}">详情</a>
+          {% if f.status == 'active' %}<a class="fc-btn sm" href="{{ url_for('file_center.file_download', fid=f.id) }}">下载</a>{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <div class="fc-pager">
+    {% if page > 1 %}<a class="fc-btn sm" href="{{ url_for('file_center.files', q=q, plugin=plugin, category=category, status=status, product=product, version=version, page=page-1) }}">上一页</a>{% endif %}
+    <span>第 {{ page }} / {{ pages }} 页</span>
+    {% if page < pages %}<a class="fc-btn sm" href="{{ url_for('file_center.files', q=q, plugin=plugin, category=category, status=status, product=product, version=version, page=page+1) }}">下一页</a>{% endif %}
+  </div>
+  {% else %}
+  <div class="fc-empty">没有匹配的资料。可以清空筛选，或点「立即同步」。</div>
+  {% endif %}
+</div>
+{% endblock %}

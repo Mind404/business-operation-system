@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<script>
+/* Polyfill: ES2023 array methods for old browsers */
+if (!Array.prototype.toSorted) {
+  Array.prototype.toSorted = function(compareFn) {
+    return this.slice().sort(compareFn);
+  };
+}
+if (!Array.prototype.findLast) {
+  Array.prototype.findLast = function(predicate) {
+    for (var i = this.length - 1; i >= 0; i--) {
+      if (predicate(this[i], i, this)) return this[i];
+    }
+    return undefined;
+  };
+}
+if (!Array.prototype.findLastIndex) {
+  Array.prototype.findLastIndex = function(predicate) {
+    for (var i = this.length - 1; i >= 0; i--) {
+      if (predicate(this[i], i, this)) return i;
+    }
+    return -1;
+  };
+}
+if (!Array.prototype.at) {
+  Array.prototype.at = function(n) {
+    n = Math.trunc(n) || 0;
+    if (n < 0) n += this.length;
+    if (n < 0 || n >= this.length) return undefined;
+    return this[n];
+  };
+}
+if (!Object.hasOwn) {
+  Object.hasOwn = function(obj, prop) {
+    return Object.prototype.hasOwnProperty.call(obj, prop);
+  };
+}
+/* verify polyfill works */
+console.log('[polyfill] toSorted supported:', typeof Array.prototype.toSorted);
+</script>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>{{ room.name }} - 共享信息列表</title>
+<link rel="stylesheet" type="text/css" href="{{ url_for('univer_sheet.static', filename='univer/assets/univer-design.css') }}?v=12667">
+<link rel="stylesheet" type="text/css" href="{{ url_for('univer_sheet.static', filename='univer/assets/univer-ui.css') }}?v=12667">
+<link rel="stylesheet" type="text/css" href="{{ url_for('univer_sheet.static', filename='univer/assets/univer-docs.css') }}?v=12667">
+<link rel="stylesheet" type="text/css" href="{{ url_for('univer_sheet.static', filename='univer/assets/univer-sheets.css') }}?v=12667">
+<link rel="stylesheet" type="text/css" href="{{ url_for('univer_sheet.static', filename='univer/assets/univer-sheets-formula.css') }}?v=12667">
+<link rel="stylesheet" type="text/css" href="{{ url_for('univer_sheet.static', filename='univer/assets/univer-sheets-filter.css') }}?v=12667">
+<link rel="stylesheet" type="text/css" href="{{ url_for('univer_sheet.static', filename='univer/assets/univer-sheets-numfmt.css') }}?v=12667">
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; }
+  #uv-header {
+    background: #1f2937; color: #e5e7eb; padding: 8px 16px;
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    font-size: 13px; position: relative; z-index: 20; height: 36px; box-sizing: border-box;
+  }
+  #uv-header a { color: #93c5fd; text-decoration: none; }
+  #uv-header a:hover { text-decoration: underline; }
+  #uv-title { font-size: 14px; font-weight: 600; color: #fff; }
+  #uv-status { margin-left: auto; color: #52637a; }
+  #uv-status .ok { color: #4ade80; }
+  #uv-status .warn { color: #fbbf24; }
+  #uv-sync { background: #2563eb; color: #fff; border: none; border-radius: 5px;
+             padding: 4px 12px; font-size: 13px; cursor: pointer; }
+  #uv-sync:hover { background: #1d4ed8; }
+  #uv-save { background: #059669; color: #fff; border: none; border-radius: 5px;
+             padding: 4px 12px; font-size: 13px; cursor: pointer; }
+  #uv-save:hover { background: #047857; }
+  #uv-save:disabled { background: #6b7280; cursor: not-allowed; }
+  #uv-hint { color: #52637a; font-size: 12.5px; }
+  /* Univer 容器占满剩余高度 */
+  #univer-container { position: fixed; top: 36px; left: 0; right: 0; bottom: 0; background:#fff; }
+  #uv-loading-box { position:absolute; inset:0; z-index:99; background:#fff;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px;
+    color:#52637a; font-size:14px; }
+  #uv-loading-box .uv-spinner { width:26px; height:26px; border:3px solid #e5e7eb; border-top-color:#2563eb;
+    border-radius:50%; animation:uvspin .8s linear infinite; }
+  @keyframes uvspin { to { transform:rotate(360deg); } }
+</style>
+<style>@view-transition { navigation: none; }</style>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/readability.css') }}?v={{ app_version }}">
+</head>
+<body>
+<div id="uv-header">
+  <a href="{{ url_for('univer_sheet.index') }}">← 返回列表</a>
+  <span id="uv-title">📊 {{ room.name }}</span>
+  {% if can_write %}<button id="uv-save" type="button">💾 保存</button>{% endif %}
+  <button id="uv-sync" type="button">⟳ 同步</button>
+  <a id="uv-export" href="{{ url_for('univer_sheet.export_room', rid=room.id, fmt='xlsx') }}"
+     style="background:#059669;color:#fff;border:none;border-radius:5px;padding:4px 12px;font-size:13px;text-decoration:none;cursor:pointer;">⬇ 导出 Excel</a>
+  <span id="uv-status">加载中…</span>
+  <span id="uv-hint">👤 {{ room.created_by|disp }} 创建 · 全员可编辑 · 5 秒轮询同步</span>
+</div>
+<div id="univer-container"><div id="uv-loading-box"><div class="uv-spinner"></div><div>正在加载表格引擎与数据…</div><div style="font-size:13px;color:#52637a">首次打开约 5–10 秒，请稍候</div></div></div>
+
+<script>
+/* v12.6.9 诊断：window.__uvDiag 实时记录加载状态 */
+window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0, head: '', manifestLoaded: false, fallback: '' };
+</script>
+<!-- v12668 内网防净化方案：所有 JS 打包进 manifest.json（EDR 只扫 .js 不扫 .json），前端解码为 Blob URL 动态加载 -->
+<script src="/univer/static/univer/static-probe.js?v=12668"></script>
+<script>
+/* v12.7.6 双通道加载：
+   主通道 = Blob URL（manifest base64 → import map → 动态 import），绕 EDR 净化；
+   回退通道 = 静态直发（<script type="module" src=engine.js> + 物理相对 chunk），
+   兼容不支持 import map 的旧浏览器（Chrome<89 / 旧版 Edge）与 manifest 获取失败的场景。
+   两条通道都失败才显示诊断弹窗。 */
+(function () {
+  window.__uvStaticInjected = false;
+  window.__uvStaticLoaded = false;
+  function loadStaticFallback(reason) {
+    if (window.__uvStaticInjected) return;
+    window.__uvStaticInjected = true;
+    window.__uvDiag.fallback = reason;
+    var st = document.getElementById('uv-status');
+    if (st) st.innerHTML = '<span class="warn">Blob 模式不可用，切换静态加载…</span>';
+    var s = document.createElement('script');
+    s.type = 'module';
+    s.src = '/univer/static/univer/engine.js?v=12670';
+    s.onerror = function () {
+      window.__uvStaticLoaded = false;
+      var msg = '表格引擎加载失败：' + reason + '；静态直发也被安全软件/网络拦截。'
+        + '<br><br>请把本页「自检信息」整段截图发开发人员。';
+      if (window.__uvFatal) { window.__uvFatal(msg); }
+    };
+    document.head.appendChild(s);
+  }
+  window.__uvLoadStaticFallback = loadStaticFallback;
+  /* 看门狗：Blob 通道 8 秒内无进展（浏览器不支持 dynamic import 时该段脚本整体不执行/报错），
+     自动切静态直发，避免一直转圈。 */
+  setTimeout(function () {
+    if (!window.__uvDiag.manifestLoaded && !window.__uvStaticInjected && !window.__uvFatalShown) {
+      loadStaticFallback('浏览器不支持动态加载（8 秒看门狗触发）');
+    }
+  }, 8000);
+})();
+</script>
+<script>
+/* v12668 Blob URL 加载：fetch manifest → base64 解码 → import map → 动态 import */
+(function () {
+  var loadingBox = document.getElementById('uv-loading-box');
+  function showFatal(msg) {
+    if (window.__uvFatal) { window.__uvFatal(msg); return; }
+    if (loadingBox && !loadingBox.dataset.dead) {
+      loadingBox.dataset.dead = '1';
+      window.__uvFatalShown = true;
+      loadingBox.innerHTML = '<div style="max-width:600px;padding:20px;border:1px solid #fca5a5;background:#fef2f2;border-radius:8px;color:#991b1b;font-size:13.5px;line-height:1.7;">' + msg + '</div>';
+    }
+  }
+  /* 旧浏览器不支持 import map（Chrome 89+ 才有）：直接走静态直发，省去 15MB 下载后白失败 */
+  var supportsImportMap = typeof HTMLScriptElement !== 'undefined'
+    && typeof HTMLScriptElement.supports === 'function'
+    && HTMLScriptElement.supports('importmap');
+  if (!supportsImportMap) {
+    window.__uvLoadStaticFallback('当前浏览器不支持 import map（Chrome 89 以下/旧版 Edge）');
+    return;
+  }
+  window.__uvDiag.manifestLoading = true;
+  var st = document.getElementById('uv-status');
+  if (st) st.innerHTML = '<span class="warn">引擎清单下载中（约 15MB，首次稍慢）…</span>';
+  var ctrl = new AbortController();
+  var timer = setTimeout(function () { ctrl.abort(); }, 30000);  // 30 秒超时，防内网慢速/卡死
+  fetch('/univer/static/univer/engine-manifest.json?v=12668&t=' + Date.now(), { signal: ctrl.signal })
+    .then(function (r) { if (!r.ok) throw new Error('manifest HTTP ' + r.status); return r.json(); })
+    .then(function (manifest) {
+      clearTimeout(timer);
+      var importMap = { imports: {} };
+      var engineBlobUrl = null;
+      var chunkCount = 0;
+      for (var path in manifest) {
+        var bin = atob(manifest[path]);
+        // atob 返回 Latin1 字符串，需要转成 UTF-8 才能正确处理中文
+        var bytes = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        var code = new TextDecoder('utf-8').decode(bytes);
+        var blob = new Blob([code], { type: 'application/javascript' });
+        var url = URL.createObjectURL(blob);
+        if (path === 'engine.js') { engineBlobUrl = url; }
+        else if (path.indexOf('chunks/') === 0) {
+          var name = path.substring('chunks/'.length);
+          importMap.imports['chunk:' + name] = url;
+          chunkCount++;
+        }
+      }
+      window.__uvDiag.chunkCount = chunkCount;
+      window.__uvDiag.manifestLoaded = true;
+      if (st) st.innerHTML = '<span class="warn">引擎解码中…</span>';
+      // 注入 import map（所有 chunk:xxx.js → blob URL）
+      var im = document.createElement('script');
+      im.type = 'importmap';
+      im.textContent = JSON.stringify(importMap);
+      document.head.appendChild(im);
+      // 动态 import engine
+      return import(engineBlobUrl);
+    })
+    .catch(function (e) {
+      clearTimeout(timer);
+      var msg = (e && e.message) ? e.message : String(e);
+      if (e && e.name === 'AbortError') msg = '引擎清单下载超时（30 秒）';
+      // Blob 通道失败 → 自动回退静态直发（engine.js + chunks 物理文件）
+      window.__uvLoadStaticFallback('Blob 模式不可用：' + msg);
+    });
+})();
+</script>
+<!-- v17.9.39.1：删除重复的第二份引擎加载块（同一份 manifest 解码两次、import map 冲突告警） -->
+<script>
+/* 全局捕获引擎加载/初始化阶段的 JS 错误，直接打到容器中央，避免白屏无信息 */
+(function () {
+  var box = document.getElementById('uv-loading-box');
+  function showFatal(msg) {
+    if (!box || box.dataset.dead) return;
+    box.dataset.dead = '1';
+    window.__uvFatalShown = true;
+    var diag = window.__uvDiag || {};
+    var diagHtml = '';
+    if (diag.bytes || diag.httpStatus) {
+      diagHtml = '<div style="margin-top:10px;padding:8px;background:#fff;border:1px solid #fecaca;border-radius:4px;font-size:12.5px;color:#7f1d1d;word-break:break-all;">'
+        + '<b>自检信息：</b><br>'
+        + '协议: ' + (location.protocol.replace(':', '')) + '<br>'
+        + '静态script探测: ' + (window.__staticProbeOK ? 'YES ✓（静态JS未被净化，静态直发方案可行）' : 'FAIL ✗（普通script也被净化/拦截）') + '<br>'
+        + 'HTTP ' + (diag.httpStatus || '?') + ' · Content-Type: ' + (diag.contentType || '?') + '<br>'
+        + '引擎加载: ' + (window.__uvApp ? 'OK ✓' : '加载中…') + '<br>'
+        + '前200字符: <code>' + (diag.head || '(空)').replace(/</g,'&lt;') + '</code>'
+        + '</div>';
+    }
+    box.innerHTML = '<div style="max-width:680px;padding:20px;border:1px solid #fca5a5;background:#fef2f2;border-radius:8px;color:#991b1b;font-size:13.5px;line-height:1.7;">'
+      + '<b>表格引擎未能启动：</b><br><span style="word-break:break-all;">' + msg + '</span>'
+      + diagHtml + '<br>'
+      + '<a href="javascript:location.reload()" style="color:#2563eb;">点此强制刷新重试</a>（如仍失败，请把上面「自检信息」整段截图发开发人员）'
+      + '</div>';
+  }
+  window.__uvFatal = showFatal;
+  // v12.7.10.19：页面切换动画被打断时浏览器会抛“Transition was aborted / ViewTransition opt-in disabled”，
+  // 这不是引擎问题。原来会立刻弹出“表格引擎未能启动”，几秒后引擎加载完成又自动消失（用户看到闪一下红框）。
+  function isTransitionNoise(msg) {
+    return /Transition was aborted|ViewTransition|view transition/i.test(msg || '');
+  }
+  function reportLater(msg) {
+    if (isTransitionNoise(msg)) return;
+    setTimeout(function () { if (!window.__uvApp) showFatal(msg); }, 1500);
+  }
+  window.addEventListener('error', function (e) {
+    var m = (e && e.message) ? (e.message + (e.filename ? ' @ ' + e.filename.split('/').pop() + ':' + e.lineno : '')) : '未知脚本错误';
+    reportLater(m);
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    var r = e && e.reason;
+    var m = r ? (r.message || String(r)) : '未处理的 Promise 错误';
+    reportLater(m);
+  });
+})();
+</script>
+<script>
+(function () {
+  var RID = {{ room.id }};
+  var initVersion = {{ room.version }};
+  var CAN_WRITE = {{ 'true' if can_write else 'false' }};
+  var app = null;
+  var lastSaved = null;      // 本地基准快照 JSON 字符串
+  var lastSynced = initVersion;   // 本地已同步到的服务端版本
+  var dirty = false;
+  var saving = false;        // v12.7.5：保存请求进行中标记（离开拦截用）
+  var saveTimer = null;
+  var booted = false;
+  var started = false;
+  var $status = document.getElementById('uv-status');
+
+  function setStatus(msg, cls) {
+    $status.innerHTML = '<span class="' + (cls || '') + '">' + msg + '</span>';
+  }
+
+  /* 初始化/重建 Univer 实例：加载服务端快照（JSON），空则新建空白表 */
+  function lockEditing(container) {
+    /* 只读：在捕获阶段拦截编辑类事件，保留滚轮/触控板滚动。服务端 save 还有 403 兜底。 */
+    ['pointerdown','mousedown','touchstart','keydown','keypress','paste','cut','drop','contextmenu','dblclick']
+      .forEach(function (evt) {
+        container.addEventListener(evt, function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+        }, true);
+      });
+  }
+
+  var fallbackBlank = false;
+  function bootEditor(snapshotStr) {
+    if (app) { try { app.dispose(); } catch (e) {} app = null; }
+    var container = document.getElementById('univer-container');
+    if (!container) return;
+    container.innerHTML = '';
+    var snapshot = null;
+    /* v17.9.39.1：历史/异常数据（不是合法快照）不再把页面直接打死。
+       按空白表打开，明确告知原因，并禁止自动保存，避免一保存就把原数据覆盖成空表。 */
+    if (snapshotStr) {
+      try { snapshot = JSON.parse(snapshotStr); }
+      catch (e) {
+        snapshot = null;
+        fallbackBlank = true;
+        window.__uvBootError = '原文档数据不是有效的表格快照（可能来自旧版本或数据损坏），已按空白表打开；未做修改前不会写回服务端。';
+      }
+    }
+    try {
+      app = window.UniverSheetApp.create({ container: container, snapshot: snapshot });
+      window.__uvApp = app; // 调试/自动化钩子
+      if (!CAN_WRITE) lockEditing(container);
+    } catch (e) {
+      var em = '表格初始化失败：' + (e.message || e);
+      setStatus(em, 'warn');
+      if (window.__uvFatal) window.__uvFatal(em);
+      return;
+    }
+    app.onDirty(function () {
+      if (!booted) return;
+      if (fallbackBlank) { setStatus('原文档数据异常，已按空白表打开：不会自动保存，点「保存」才会覆盖服务端内容', 'warn'); return; }
+      if (!CAN_WRITE) { setStatus('只读权限：修改不会保存，请联系创建者申请编辑权限', 'warn'); return; }
+      var t = serialize();
+      if (lastSaved !== null && t === lastSaved) return; // 内容未变（初始化命令），不触发保存
+      if (!dirty) setStatus('编辑中…（3 秒后自动保存）');
+      dirty = true;
+      scheduleSave();
+    });
+    // 以规范化快照为本地基准，避免加载即"编辑中"误报
+    try { lastSaved = JSON.stringify(app.getSnapshot()); } catch (e) { lastSaved = snapshotStr || ''; }
+    booted = true;
+  }
+
+  function serialize() {
+    if (!app) return '';
+    try { return JSON.stringify(app.getSnapshot()); } catch (e) { return ''; }
+  }
+
+  /* 拉取最新状态；force=true 时强制加载 */
+  function fetchState(force) {
+    fetch('/univer/' + RID + '/state')
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d.ok) { setStatus('状态获取失败', 'warn'); return; }
+        if (d.version === lastSynced && !force) return;
+        if (dirty && !force) {
+          setStatus('⚠ 检测到他人更新（v' + d.version + '），编辑完成后点「同步」合并', 'warn');
+          return;
+        }
+        bootEditor(d.state);
+        if (!booted) {
+          if (!window.__uvBootError) setStatus('表格引擎初始化失败（v' + d.version + '），请点「同步」重试或刷新页面', 'warn');
+          return;
+        }
+        lastSynced = d.version;
+        if (fallbackBlank) { setStatus('⚠ ' + window.__uvBootError, 'warn'); return; }
+        var t = (d.updated_at || '').slice(5, 16);
+        var syncMsg = d.updated_by ? ('已同步 · ' + d.updated_by + ' ' + t) : ('已同步（v' + d.version + '）');
+        setStatus((CAN_WRITE ? '' : '只读 · ') + syncMsg, 'ok');
+      })
+      .catch(function () { setStatus('网络异常，稍后重试', 'warn'); });
+  }
+
+  function doSave(force) {
+    if (!CAN_WRITE) { setStatus('只读权限，不能保存', 'warn'); return; }
+    if (!app) return;
+    if (fallbackBlank && !force) { setStatus('原文档数据异常：要覆盖成这张空白表，请点上方「保存」再确认', 'warn'); return; }
+    if (fallbackBlank && force) {
+      var okOver = window.confirm('当前打开的是空白表（原文档数据无法解析）。继续保存会把服务端原内容覆盖成空白表，确定吗？');
+      if (!okOver) return;
+    }
+    if (!force && !dirty) return;
+    var t = serialize();
+    saving = true;
+    if (force) setStatus('正在保存…');
+    fetch('/univer/' + RID + '/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ state: t, base_version: lastSynced })
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        saving = false;
+        if (d.ok) {
+          lastSaved = t; dirty = false; lastSynced = d.version;
+          setStatus('已保存 · ' + (d.updated_at || '').slice(5, 16), 'ok');
+        } else if (d.conflict) {
+          setStatus('⚠ 他人已更新（v' + d.version + '），点「同步」合并', 'warn');
+        } else {
+          setStatus('保存失败：' + (d.msg || d.error || '未知错误'), 'warn');
+        }
+      })
+      .catch(function () { saving = false; setStatus('保存失败（网络）', 'warn'); });
+  }
+
+  function scheduleSave() {
+    if (!CAN_WRITE) return;
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(function () { doSave(false); }, 3000);
+  }
+
+  /* 手动保存：立即把当前内容提交保存（v12.5.39 新增「💾 保存」按钮 + Ctrl/Cmd+S） */
+  function manualSave() {
+    if (!CAN_WRITE) { setStatus('只读权限，不能保存', 'warn'); return; }
+    if (!app) { setStatus('表格未就绪，请稍候', 'warn'); return; }
+    var t = serialize();
+    if (!dirty && lastSaved !== null && t === lastSaved) {
+      setStatus('已是最新，无需保存', 'ok');
+      return;
+    }
+    if (saveTimer) clearTimeout(saveTimer);
+    setStatus('正在保存…');
+    doSave(true);
+  }
+
+  function start() {
+    if (started) return;
+    started = true;
+    /* 周期：检测本地编辑 + 轮询他人更新 */
+    setInterval(function () {
+      if (booted && app && CAN_WRITE) {
+        var t = serialize();
+        if (lastSaved !== null && t !== lastSaved) {
+          if (!dirty) setStatus('编辑中…（3 秒后自动保存）');
+          dirty = true;
+          scheduleSave();
+        }
+      }
+      fetchState(false);
+    }, 5000);
+
+    if (CAN_WRITE) {
+      document.getElementById('uv-save').addEventListener('click', function () {
+        manualSave();
+      });
+    }
+    document.getElementById('uv-sync').addEventListener('click', function () {
+      if (dirty && !confirm('当前有未保存的本地修改，强制同步将丢弃这些修改。确认继续？')) return;
+      dirty = false; lastSaved = null;
+      fetchState(true);
+    });
+
+    /* Ctrl+S / Cmd+S：拦截浏览器默认「保存网页」，改为保存表格 */
+    document.addEventListener('keydown', function (e) {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
+        e.preventDefault();
+        if (!CAN_WRITE) { setStatus('只读权限，不能保存', 'warn'); return; }
+        if (booted) manualSave();
+      }
+    });
+
+    /* v12.7.5 离开保护：
+       ① 有未保存修改或保存请求进行中时，阻止静默离开（防「保存后立刻点返回列表」丢数据）；
+       ② 同时用 sendBeacon 尽力兜底发送最后一次快照——页面卸载时普通 fetch 会被浏览器取消，
+          sendBeacon 不受影响（服务端乐观锁 base_version 会防冲突覆盖）。 */
+    window.addEventListener('beforeunload', function (e) {
+      if (CAN_WRITE && booted && app && dirty) {
+        try {
+          var payload = JSON.stringify({ state: serialize(), base_version: lastSynced });
+          navigator.sendBeacon('/univer/' + RID + '/save',
+            new Blob([payload], { type: 'application/json' }));
+        } catch (err) {}
+      }
+      if (CAN_WRITE && (dirty || saving)) {
+        e.preventDefault();
+        e.returnValue = '有未保存的修改，确定离开？';
+      }
+    });
+
+    if (!CAN_WRITE) {
+      var sb = document.getElementById('uv-save');
+      if (sb) { sb.style.display = 'none'; }
+      setStatus('只读权限：可查看和导出，修改不会被保存', 'warn');
+    }
+    fetchState(true);
+    setTimeout(function () { if (!booted) setStatus('加载超时，请刷新', 'warn'); }, 15000);
+  }
+
+  /* 等待 Univer 引擎（module 脚本异步加载）就绪后启动 */
+  var _t0 = Date.now();
+  (function waitEngine() {
+    if (window.UniverSheetApp) { start(); return; }
+    if (Date.now() - _t0 > 20000) {
+      setStatus('表格引擎加载超时，请刷新', 'warn');
+      if (window.__uvFatal) window.__uvFatal('Univer 引擎脚本加载超时（20 秒未就绪）。通常是浏览器缓存了旧版文件——请按 Ctrl+F5 强制刷新，或清缓存后重开本页。');
+      return;
+    }
+    setTimeout(waitEngine, 200);
+  })();
+})();
+</script>
+</body>
+</html>

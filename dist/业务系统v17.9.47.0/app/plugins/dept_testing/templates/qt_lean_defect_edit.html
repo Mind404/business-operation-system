@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}编辑缺陷 {{ defect.bug_no or defect.id }} · {{ camp.name }}{% endblock %}
+{% block page_title %}编辑缺陷{% endblock %}
+{% block content %}
+{% include 'qt_nav.html' %}
+<style>
+.qt-def-edit { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.qt-def-edit .full { grid-column:1 / -1; }
+.qt-def-edit .three { grid-column:span 2; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+</style>
+<div class="qt-wrap">
+  <div class="qt-head">
+    <div>
+      <h1>编辑缺陷 · {{ defect.bug_no or ('BUG-%04d' % defect.id) }}</h1>
+      <p>{{ camp.name }} · {{ defect.round_name or '跨轮次' }} · 创建 {{ defect.created_at or '—' }}</p>
+    </div>
+    <div class="qt-head-actions">
+      {% if linked_demands %}
+      <a class="qt-btn" href="{{ url_for('demand_order.detail', order_id=linked_demands[0].id) }}">查看关联需求</a>
+      {% endif %}
+      {% if test_demand %}
+      <a class="qt-btn" href="{{ url_for('demand_order.detail', order_id=test_demand.id) }}">查看归属需求</a>
+      {% endif %}
+      {% if not linked_demands %}
+      <a class="qt-btn qt-btn-primary" href="{{ url_for('demand_order.new', bug=defect.bug_no or ('BUG-%04d' % defect.id)) }}" title="新建一条需求并关联此缺陷；缺陷仍保留在部门测试">{% if test_demand %}转修复需求{% else %}转需求{% endif %}</a>
+      {% endif %}
+      <a class="qt-btn" href="{{ return_url }}">← 返回缺陷页</a>
+    </div>
+  </div>
+  {% if test_demand and not linked_demands %}
+  <div class="qt-card" style="margin-bottom:12px;padding:11px 14px;border-color:#c7d9ff;background:#f7faff">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13.5px;color:#334155">
+      <span class="qt-tag t-blue">已归属需求</span>
+      <a href="{{ url_for('demand_order.detail', order_id=test_demand.id) }}" style="font-weight:700;color:#1d4ed8;text-decoration:none">{{ test_demand.no or ('需求 #' ~ test_demand.id) }}</a>
+      <span style="color:#52637a">{{ test_demand.title or '' }}</span>
+      <span class="qt-small qt-muted">这条缺陷由测试任务带入，已有需求归属；如判定需要独立排期、方案和测试用例，仍可转一条修复需求。缺陷本身继续留在部门测试。</span>
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="qt-card">
+    <div class="qt-card-hd"><h3>缺陷信息</h3><span class="qt-sub">改完保存后，任务内列表和报告会同步更新</span></div>
+    <form method="post" action="{{ url_for('dept_testing.task_defect_edit', cid=camp.id, bid=defect.id) }}" class="qt-def-edit">
+      <input type="hidden" name="return_to" value="{{ return_to }}">
+      <div class="qt-field full"><label>标题</label><input class="qt-input" name="title" value="{{ defect.title or '' }}" maxlength="120" placeholder="列表里显示的一句话；留空取描述首行"></div>
+      <div class="qt-field full"><label>缺陷描述 *</label><textarea class="qt-input" name="description" rows="3" data-paste-img="1" required>{{ defect.description or '' }}</textarea>
+        <input type="hidden" name="description__paste" value="{{ paste_tokens('defect', defect.id, 'description')|join(',') }}">
+        <div class="qt-paste-inline">{{ (defect.description or '')|paste_render(paste_tokens('defect', defect.id, 'description')) if paste_tokens('defect', defect.id, 'description') else '' }}</div>
+        <div class="qt-small qt-muted">可以直接 Ctrl+V 贴截图，正文里会显示成 [图1] 这样的占位符。</div></div>
+      <div class="three">
+        <div class="qt-field"><label>严重程度</label><select class="qt-input" name="severity">{% for x in defect_severity %}<option {{ 'selected' if (defect.severity or '一般') == x }}>{{ x }}</option>{% endfor %}</select></div>
+        <div class="qt-field"><label>优先级</label><select class="qt-input" name="priority">{% for x in defect_priority %}<option {{ 'selected' if (defect.priority or 'P2') == x }}>{{ x }}</option>{% endfor %}</select></div>
+        <div class="qt-field"><label>缺陷类型</label><select class="qt-input" name="defect_type">{% for x in defect_type %}<option {{ 'selected' if (defect.defect_type or '功能') == x }}>{{ x }}</option>{% endfor %}</select></div>
+      </div>
+      <div class="qt-field"><label>当前状态</label><div class="qt-input" style="display:flex;align-items:center;min-height:34px;color:#52637a;background:#f8fafc">{{ defect.status or '待定位' }}<span class="qt-small qt-muted" style="margin-left:6px">状态在缺陷详情的「改状态」里改</span></div></div>
+      <div class="qt-field"><label>处理人</label>
+        {% if can_change_assignee %}
+        <select class="qt-input" name="assignee"><option value="">不指定</option>{% for u in users %}<option value="{{ u.username }}" {{ 'selected' if defect.assignee == u.username }}>{{ u.text }}</option>{% endfor %}</select>
+        {% else %}
+        <input class="qt-input" value="{{ defect.assignee or '未指派' }}" readonly title="处理人只能由测试负责人改派">
+        {% endif %}
+      </div>
+      <div class="qt-field"><label>发现版本</label><input class="qt-input" name="found_version" value="{{ defect.found_version or '' }}"></div>
+      <div class="qt-field"><label>测试环境</label><input class="qt-input" name="environment" value="{{ defect.environment or '' }}"></div>
+      <div class="qt-field"><label>缺陷编号</label><input class="qt-input" name="bug_no" value="{{ defect.bug_no or '' }}"></div>
+      <div class="qt-field"><label>禅道 / 外部链接</label><input class="qt-input" name="zentao_url" value="{{ defect.zentao_url or '' }}"></div>
+      <div class="qt-field"><label>关联需求</label><select class="qt-input" name="requirement_id"><option value="0">不关联</option>{% for r in reqs %}<option value="{{ r.id }}" {{ 'selected' if defect.requirement_id == r.id }}>{{ r.code }} · {{ r.title }}</option>{% endfor %}</select></div>
+      <div class="qt-field"><label>关联测试点</label><select class="qt-input" name="point_id"><option value="0">不关联</option>{% for p in points %}<option value="{{ p.id }}" {{ 'selected' if defect.point_id == p.id }}>{{ p.code or '' }} · {{ p.title }}</option>{% endfor %}</select></div>
+      <div class="qt-field"><label>关联用例</label><select class="qt-input" name="case_id"><option value="0">不关联</option>{% for c in cases %}<option value="{{ c.id }}" {{ 'selected' if defect.case_id == c.id }}>{{ c.code }} · {{ c.title }}{% if c.campaign_id == 0 %}（公共）{% endif %}</option>{% endfor %}</select></div>
+      <div class="qt-field full"><label>复现步骤</label><textarea class="qt-input" name="reproduce_steps" rows="3" data-paste-img="1">{{ defect.reproduce_steps or '' }}</textarea>
+        <input type="hidden" name="reproduce_steps__paste" value="{{ paste_tokens('defect', defect.id, 'reproduce_steps')|join(',') }}">
+        <div class="qt-paste-inline">{{ (defect.reproduce_steps or '')|paste_render(paste_tokens('defect', defect.id, 'reproduce_steps')) if paste_tokens('defect', defect.id, 'reproduce_steps') else '' }}</div></div>
+      <div class="qt-field"><label>期望结果</label><textarea class="qt-input" name="expected_result" rows="3">{{ defect.expected_result or '' }}</textarea></div>
+      <div class="qt-field"><label>实际结果</label><textarea class="qt-input" name="actual_result" rows="3">{{ defect.actual_result or '' }}</textarea></div>
+      <div class="qt-field full"><label>解决方案 / 备注</label><textarea class="qt-input" name="resolution" rows="3">{{ defect.resolution or '' }}</textarea></div>
+      <div class="qt-field full"><button class="qt-btn qt-btn-primary">保存缺陷</button> <a class="qt-btn" href="{{ return_url }}">取消</a></div>
+    </form>
+  </div>
+</div>
+{% endblock %}

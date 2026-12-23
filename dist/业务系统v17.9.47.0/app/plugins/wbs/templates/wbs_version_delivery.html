@@ -1,0 +1,198 @@
+{% extends "base.html" %}
+{% block title %}版本交付任务 · 计划管理{% endblock %}
+{% block content %}
+<style>
+.wvd{max-width:1200px;margin:0 auto;padding:22px 20px 46px;color:#1f2937}
+.wvd-head{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:16px}
+.wvd-head h1{margin:0;font-size:22px}
+.wvd-head p{margin:6px 0 0;color:#52637a;font-size:13.5px}
+.wvd-card{background:#fff;border:1px solid #e5eaf2;border-radius:12px;padding:16px 18px;margin-bottom:16px}
+.wvd-card h2{margin:0 0 10px;font-size:16px;display:flex;align-items:center;gap:8px}
+.wvd-kv{display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 12px}
+.wvd-kv span{background:#f6f8fc;border:1px solid #e8edf5;border-radius:7px;padding:4px 9px;font-size:13px;color:#475569}
+.wvd-table{width:100%;border-collapse:collapse;font-size:13.5px}
+.wvd-table th{background:#f6f8fc;color:#475569;text-align:left;padding:8px;border-bottom:1px solid #e5eaf2;font-weight:600;white-space:nowrap}
+.wvd-table td{padding:8px;border-bottom:1px solid #eef2f7;vertical-align:top}
+.wvd-code{font-family:ui-monospace,Consolas,monospace;color:#2563eb;font-size:13px}
+.wvd-tag{display:inline-block;padding:1px 7px;border-radius:4px;background:#eef2ff;color:#3730a3;font-size:12.5px}
+.wvd-tag.ok{background:#dcfce7;color:#166534}
+.wvd-tag.wait{background:#fef3c7;color:#92400e}
+.wvd-input,.wvd-select{height:34px;padding:0 9px;border:1px solid #d0d7e5;border-radius:7px;background:#fff;font-size:13.5px}
+.wvd-btn{display:inline-flex;align-items:center;height:34px;padding:0 13px;border:1px solid #d0d7e5;border-radius:7px;background:#f8fafc;color:#334155;text-decoration:none;font-size:13.5px}
+.wvd-empty{padding:30px;text-align:center;color:#52637a;border:1px dashed #d8e0ec;border-radius:10px;background:#fbfcff}
+.wvd-pager{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:4px 0 14px;color:#52637a;font-size:13px}
+.wvd-pager .links{display:flex;gap:6px;align-items:center}
+.wvd-pager a,.wvd-progress-mini{height:4px;background:#eef2f7;border-radius:3px;margin-top:3px;overflow:hidden}
+.wvd-progress-mini span{display:block;height:100%;background:#2563eb}
+.wvd-pager span.cur{display:inline-flex;align-items:center;height:30px;padding:0 11px;border:1px solid #d0d7e5;border-radius:7px;background:#fff;color:#334155;text-decoration:none}
+.wvd-pager span.cur{background:#eef2ff;border-color:#c7d2fe;color:#3730a3}
+</style>
+<div class="wvd">
+  <div class="wvd-head">
+    <div>
+      <h1>🗂️ 版本交付任务</h1>
+      <p>按具体任务关联的版本汇总 WBS 交付任务：需求跟随、开发实现、构建、冒烟、转测准备。主列表和序号仍在项目详情里维护。</p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <a class="wvd-btn" href="{{ url_for('wbs.wbs_projects') }}">← 返回项目列表</a>
+      <form method="get" style="display:flex;gap:6px;align-items:center">
+        <select class="wvd-select" id="wvd_product" name="product" title="先选产品，可缩小版本范围">
+          <option value="">全部产品</option>
+          {% for code in products %}
+          <option value="{{ code }}" {{ 'selected' if current_product == code }}>{{ code or '未指定产品' }}</option>
+          {% endfor %}
+        </select>
+        <select class="wvd-select" id="wvd_version" name="version" title="选择该产品下的版本">
+          <option value="" data-product="">全部版本</option>
+          {% for v in versions %}
+          <option value="{{ v.version_no }}" data-product="{{ v.product_code }}" {{ 'selected' if current_version==v.version_no and current_product==(v.product_code or '') }} {{ 'disabled' if v.readonly and not (current_version==v.version_no and current_product==(v.product_code or '')) }}>{{ v.version_no }}（{{ v.status }}{{ ' · 只读' if v.readonly }}）</option>
+          {% endfor %}
+        </select>
+        <button class="wvd-btn" type="submit">筛选</button>
+      </form>
+    </div>
+  </div>
+
+  <div style="display:flex;gap:8px;align-items:flex-start;padding:10px 12px;margin-bottom:14px;border:1px solid #e2e8f0;background:#f8fafc;border-radius:9px;font-size:13px;color:#475569;line-height:1.7;">
+    <span style="flex:none;font-weight:600;color:#334155;">统计口径</span>
+    <span>这里只统计<b>关联到本版本</b>的任务（跟随需求或指定版本）。未关联版本的预研、试验、能力提升等任务不计入本页，也不进转测门禁；要看实际人力投入，请回到具体 WBS 项目。完成率按该版本内的任务数计算。</span>
+  </div>
+
+  {% if chain %}
+  {% set can_transfer = chain.transfer_ready and version_status in ('开发中', '测试中') %}
+  <div class="wvd-card" style="border-color:#c7d2fe;background:linear-gradient(180deg,#fbfcff,#fff)">
+    <h2 style="justify-content:space-between;flex-wrap:wrap">
+      <span>🚀 {{ current_product or '未指定产品' }} · {{ current_version }} 转测门禁</span>
+      {% if can_transfer %}
+      <span class="wvd-tag ok">{{ '已转测 · 可同步需求' if chain.test_state.latest else '已具备转测条件' }}</span>
+      {% elif not chain.version_exists %}
+      <span class="wvd-tag wait">版本不存在</span>
+      {% elif version_status not in ('开发中','测试中') %}
+      <span class="wvd-tag wait">版本状态不可转测 · {{ version_status or '未知' }}</span>
+      {% else %}
+      <span class="wvd-tag wait">还有未闭环项</span>
+      {% endif %}
+    </h2>
+    <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0">
+      <div style="border:1px solid #e5eaf2;border-radius:9px;padding:10px 12px;background:#fff">
+        <div style="font-size:12.5px;color:#52637a">需求范围</div>
+        <div style="font-size:22px;font-weight:700;color:#0f172a;margin:3px 0">{{ chain.demand_state.total }}</div>
+        <div style="font-size:12.5px;color:#52637a">已验收 {{ chain.demand_state.accepted }} · {{ chain.demand_state.percent }}%</div>
+      </div>
+      <div style="border:1px solid #e5eaf2;border-radius:9px;padding:10px 12px;background:#fff">
+        <div style="font-size:12.5px;color:#52637a">WBS 执行任务</div>
+        <div style="font-size:22px;font-weight:700;color:#0f172a;margin:3px 0">{{ chain.wbs.done }}/{{ chain.wbs.total }}</div>
+        <div style="font-size:12.5px;color:#52637a">完成 {{ chain.wbs.percent }}% · 待审批 {{ chain.wbs.pending_approval }}</div>
+      </div>
+      <div style="border:1px solid #e5eaf2;border-radius:9px;padding:10px 12px;background:#fff">
+        <div style="font-size:12.5px;color:#52637a">部门测试批次</div>
+        <div style="font-size:22px;font-weight:700;color:#0f172a;margin:3px 0">{{ chain.test_state.total }}</div>
+        <div style="font-size:12.5px;color:#52637a">已完成 {{ chain.test_state.done }}{% if chain.test_state.latest %} · 最新 {{ chain.test_state.latest.status }}{% endif %}</div>
+      </div>
+      <div style="border:1px solid #e5eaf2;border-radius:9px;padding:10px 12px;background:#fff">
+        <div style="font-size:12.5px;color:#52637a">版本状态</div>
+        <div style="font-size:18px;font-weight:700;color:#0f172a;margin:6px 0 2px">{{ version_status or '未知' }}</div>
+        <div style="font-size:12.5px;color:#52637a">转测后自动进入「测试中」</div>
+      </div>
+    </div>
+    {% if can_transfer and not chain.test_state.latest %}
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 12px;border:1px solid #bfdbfe;background:#eff6ff;border-radius:8px">
+      <a class="wvd-btn" href="{{ url_for('dept_testing.task_new', product=current_product, version=current_version) }}" style="background:#2563eb;border-color:#2563eb;color:#fff;font-weight:600">去部门测试发起转测 →</a>
+      <span style="font-size:13px;color:#475569">版本转测统一在“部门测试管理 → 新建测试任务”完成：选版本、带需求、上传被测文件、填写转测单并提交研发确认。WBS 不再单独创建测试任务。</span>
+    </div>
+    {% elif chain.transfer_ready %}
+    <div style="padding:10px 12px;border:1px solid #fde68a;background:#fffbeb;border-radius:8px;color:#92400e;font-size:13.5px">
+      版本当前是「{{ version_status or '未知' }}」，只有「开发中 / 测试中」可以发起转测；请先在版本详情里推进版本状态。
+    </div>
+    {% else %}
+    <div style="padding:10px 12px;border:1px solid #fde68a;background:#fffbeb;border-radius:8px;color:#92400e;font-size:13.5px">
+      <b>还不能转测：</b>{{ chain.transfer_blocker }}
+      {% if chain.no_wbs %}<div style="font-size:13px;margin-top:4px">缺 WBS 任务：{{ chain.no_wbs[:6]|join('、') }}{{ ' 等' if chain.no_wbs|length > 6 }}</div><a class="wvd-btn" style="margin-top:8px;background:#b42318;border-color:#b42318;color:#fff" href="{{ url_for('version_plan.version_detail', no=current_version, product=current_product, expand_wbs=1) }}">去版本详情展开到 WBS →</a>{% endif %}
+      {% if chain.unfinished %}<div style="font-size:13px;margin-top:4px">未完成：{% for u in chain.unfinished[:5] %}{{ u.no }}（{{ u.pending }} 个任务）{{ '、' if not loop.last }}{% endfor %}</div>{% endif %}
+    </div>
+    {% endif %}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      <a class="wvd-btn" href="{{ url_for('version_plan.version_detail', no=current_version, product=current_product) }}">打开版本详情总控台 →</a>
+      {% if chain.test_state.latest and chain.test_state.latest.round_id %}
+      <a class="wvd-btn" href="{{ url_for('dept_testing.task_detail', cid=chain.test_state.latest.campaign_id, rid=chain.test_state.latest.round_id, tab='transfer') }}">打开部门测试任务 →</a>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+
+  {% if not total_tasks %}
+  <div class="wvd-empty">
+      <div>还没有可汇总的 WBS 任务。</div>
+      <div style="font-size:13px;margin-top:6px">先在项目详情 → 新建任务时选择“跟随来源需求”或“指定版本”；需求类任务建议从“从版本导入需求”批量生成父任务，任务类型选「开发实现 / 构建 / 冒烟 / 转测准备」。</div>
+      {% if current_version %}<a class="wvd-btn" style="margin-top:10px;background:#b42318;border-color:#b42318;color:#fff" href="{{ url_for('version_plan.version_detail', no=current_version, product=current_product, expand_wbs=1) }}">去版本详情展开到 WBS →</a>{% else %}<a class="wvd-btn" style="margin-top:10px" href="{{ url_for('wbs.wbs_projects') }}">先打开 WBS 项目 →</a>{% endif %}
+    </div>
+  {% endif %}
+
+  {% for key, items in grouped.items() %}
+  {% set st = stats.get(key, {}) %}
+  {% set parts = key.split('|') %}
+  <div class="wvd-card">
+    <h2>📦 {% if parts[0] %}{{ parts[0] }} · {% endif %}{{ parts[1] }}
+      <span class="wvd-kv" style="margin:0">
+        <span>任务 {{ st.total }}</span><span>完成 {{ st.done }}</span>
+        <span>构建 {{ st.build }}</span><span>冒烟 {{ st.smoke }}</span><span>转测准备 {{ st.transfer }}</span>
+      </span>
+    </h2>
+    <table class="wvd-table">
+      <thead><tr><th>WBS</th><th>任务</th><th>类型</th><th>项目</th><th>负责人</th><th>状态</th><th>进度</th><th>计划</th><th>需求</th></tr></thead>
+      <tbody>
+      {% for t in items %}
+      <tr>
+        <td><span class="wvd-code">{{ t.wbs_code }}</span></td>
+        <td><a href="{{ url_for('wbs.wbs_project_detail', pid=t.project_id) }}?task_highlight={{ t.id }}" style="color:#1f2937;text-decoration:none">{{ t.name }}</a>
+          {% if t.version_inherited %}<span style="color:#52637a;font-size:12.5px;margin-left:6px;">跟随需求</span>{% endif %}
+          {% if t.deliverable %}<div style="color:#52637a;font-size:13px;margin-top:3px">{{ t.deliverable }}</div>{% endif %}
+        </td>
+        <td>{% if t.task_type %}<span class="wvd-tag">{{ t.task_type }}</span>{% else %}—{% endif %}</td>
+        <td>{{ t.project_name or '' }}</td>
+        <td>{{ t.owner_disp or t.owner or '' }}</td>
+        <td><span class="wvd-tag {{ 'ok' if t.status=='已完成' else 'wait' }}">{{ t.status or '未开始' }}</span></td>
+        <td>{{ t.progress or 0 }}%</td>
+        <td style="white-space:nowrap">{{ t.plan_start or '' }} ~ {{ t.plan_end or '' }}</td>
+        <td>{% if t.demand_no %}<a class="wvd-code" href="{{ url_for('demand_order.detail_by_no', no=t.demand_no, return_to=request.full_path) }}" style="text-decoration:none;">{{ t.demand_no }}</a>{% else %}—{% endif %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endfor %}
+
+  {% if pages > 1 %}
+  <div class="wvd-pager" style="justify-content:flex-end">
+    <div class="links">
+      {% if page > 1 %}<a href="{{ url_for('wbs.version_delivery', page=page-1) ~ ('&version=' ~ (current_key|urlencode) if current_key else '') ~ ('&group=' ~ (current_group|urlencode) if current_group else '') }}">← 上一页</a>{% endif %}
+      <span class="cur">{{ page }} / {{ pages }}</span>
+      {% if page < pages %}<a href="{{ url_for('wbs.version_delivery', page=page+1) ~ ('&version=' ~ (current_key|urlencode) if current_key else '') ~ ('&group=' ~ (current_group|urlencode) if current_group else '') }}">下一页 →</a>{% endif %}
+    </div>
+  </div>
+  {% endif %}
+</div>
+<script>
+(function () {
+  var product = document.getElementById('wvd_product');
+  var version = document.getElementById('wvd_version');
+  if (!product || !version) return;
+  function filterVersions() {
+    var code = product.value;
+    var selectedOk = !version.value;
+    Array.prototype.forEach.call(version.options, function (o) {
+      if (!o.value) { o.hidden = false; return; }
+      var show = !code || (o.getAttribute('data-product') || '') === code;
+      o.hidden = !show;
+      if (show && o.value === version.value) selectedOk = true;
+    });
+    if (version.value && !selectedOk) {
+      version.value = '';
+      version.dispatchEvent(new Event('change', {bubbles: true}));
+    }
+  }
+  product.addEventListener('change', filterVersions);
+  filterVersions();
+})();
+</script>
+{% endblock %}

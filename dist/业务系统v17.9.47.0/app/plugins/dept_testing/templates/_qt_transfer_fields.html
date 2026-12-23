@@ -1,0 +1,270 @@
+<div class="qt-grid" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+  <div class="qt-field"><label>软件版本编号 * <span class="qt-muted">默认规划版本，可改成构建号；全公司唯一</span></label>
+    <input class="qt-input" name="software_version_code" value="{{ transfer.software_version_code or '' }}" data-auto-value="{{ transfer.software_version_code or '' }}" maxlength="64" {{ 'disabled' if not can_edit_transfer }} required></div>
+  <div class="qt-field"><label>转测包（自动带出）</label>
+    <div class="qt-note" style="margin:0;padding:7px 9px;font-size:13px">
+      {% if bundle and bundle_files %}
+      <b>{{ bundle.bundle_no }}</b> · {{ bundle_files[0].file_name }}{% if bundle_files[0].sha256 %}<div class="qt-small qt-muted">SHA256 {{ bundle_files[0].sha256[:24] }}…</div>{% endif %}
+      {% elif new_task_mode %}<span class="qt-muted">创建后自动生成包号与 SHA256，不需要在这里再选一次文件</span>
+      {% else %}<span class="qt-muted">上传被测文件后自动带出包号与 SHA256，不需要人工抄校验值</span>{% endif %}
+    </div>
+  </div>
+  <div class="qt-field"><label>下载地址 <span class="qt-muted">构建产物 / 外部链接</span></label>
+    {% if new_task_mode %}
+    <div class="qt-note" style="margin:0;padding:7px 9px;font-size:13px">
+      <span id="transfer-download-preview">{% if external_link_value %}{{ external_link_value }}{% else %}<span class="qt-muted">同第 2 段「文件获取方式 / 下载地址」；未填可创建后在任务详情补充</span>{% endif %}</span>
+    </div>
+    {% else %}<input class="qt-input" name="download_url" value="{{ transfer.download_url or (bundle.external_link if bundle else '') }}" data-auto-value="{{ transfer.download_url or (bundle.external_link if bundle else '') }}" placeholder="版本规划未维护构建地址，请填构建产物链接" {{ 'disabled' if not can_edit_transfer }}>{% endif %}
+  </div>
+  <div class="qt-field"><label>产品负责人 <span class="qt-muted">对版本负责</span></label><input class="qt-input" name="product_manager" value="{{ transfer.product_manager or '' }}" data-auto-value="{{ transfer.product_manager or '' }}" {{ 'disabled' if not can_edit_transfer }}></div>
+  <div class="qt-field"><label>测试负责人 / 接测人</label>
+    {% if new_task_mode %}
+    <div class="qt-note" style="margin:0;padding:7px 9px;font-size:13px">
+      {{ owner_value or transfer.test_manager or '未填写' }}
+      <div class="qt-small qt-muted">同第 1 段「测试负责人（接测人）」，保存后自动带入转测单</div>
+    </div>
+    {% else %}
+    {% set tm = transfer.test_manager or camp.owner or '' %}
+    <select class="qt-input" name="test_manager" data-tester-input {{ 'disabled' if not can_edit_transfer }}>
+      <option value="">请选择接测人</option>
+      {% for u in dev_users %}
+      <option value="{{ u.username }}" {{ 'selected' if tm in (u.username, u.display_name) }}>{{ u.display_name or u.username }}</option>
+      {% endfor %}
+      {% if tm and tm not in (dev_users | map(attribute='username') | list) and tm not in (dev_users | map(attribute='display_name') | list) %}
+      <option value="{{ tm }}" selected>{{ tm }}（历史填写）</option>
+      {% endif %}
+    </select>
+    {% endif %}
+  </div>
+  <div class="qt-field"><label>重点关注 <span class="qt-muted">本轮测试风险点</span></label><input class="qt-input" name="focus_points" value="{{ transfer.focus_points or '' }}" data-auto-value="{{ transfer.focus_points or '' }}" placeholder="如：重连时序、低温启动、现场兼容性" {{ 'disabled' if not can_edit_transfer }}></div>
+</div>
+
+<div class="qt-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-top:10px">
+  <div class="qt-field">
+    <label>新增设计 <span class="qt-muted">需求范围在第 3 段确认一次</span></label>
+    {% if new_task_mode %}
+    <div class="qt-note" style="margin:0;padding:7px 9px;font-size:13px">
+      已纳入 <b>{{ new_feature_codes|length }}</b> 条需求
+      <div class="qt-small qt-muted">需要排除某条需求，回第 3 段取消勾选即可；这里只写临时新增或例外情况，不再重复列一遍需求。</div>
+    </div>
+    {% else %}
+    <input type="hidden" name="new_feature_present" value="1">
+    <input type="hidden" name="new_feature_scope" value="{{ product or product_code or (camp.product_code if camp else '') or '' }}|{{ version or version_no or '' }}">
+    <div class="qt-pick-list">
+      {% for r in (transfer_reqs or []) %}
+      <label class="qt-pick-item">
+        <input type="checkbox" name="{{ 'new_feature_req_ids' if r.id else 'new_feature_codes' }}" value="{{ r.id or r.code }}"
+          {{ 'checked' if (r.id and r.id in new_req_ids) or (new_feature_codes is defined and r.code in new_feature_codes) else '' }} {{ 'disabled' if not can_edit_transfer }}>
+        <span class="code">{{ r.code }}</span>
+        <span class="desc">{{ r.title }}
+          {% if r.module %}<span class="qt-tag t-gray">{{ r.module }}</span>{% endif %}
+          <span class="qt-muted" style="display:block;font-size:12.5px;margin-top:2px">{{ version }} · {{ r.source or '版本规划' }}{% if r.demand_no %} · 需求单 {{ r.demand_no }}{% endif %}{% if r.change_scope %} · 修改范围：{{ r.change_scope[:46] }}{% if r.change_scope|length > 46 %}…{% endif %}{% endif %}</span>
+        </span>
+      </label>
+      {% else %}<div class="qt-pick-empty">当前版本规划里还没有需求；可在下方“临时新增/说明”记录例外情况。</div>{% endfor %}
+    </div>
+    {% endif %}
+    <textarea class="qt-input" name="new_features" rows="2" style="margin-top:6px" {{ 'disabled' if not can_edit_transfer }}
+      placeholder="临时新增 / 说明（非常规情况）：一行一条，例如 现场临时补丁、客户定制配置">{{ transfer.new_feature_note or '' }}</textarea>
+    <div class="qt-small qt-muted">常规新增设计在第 3 段勾选；临时新增只作例外说明，不参与需求范围统计。</div>
+  </div>
+
+  <div class="qt-field">
+    <label>回归缺陷 / 本迭代修复项 <span class="qt-muted">从缺陷台账勾选或搜索</span></label>
+    <input type="hidden" name="regression_present" value="1">
+    <input type="hidden" name="regression_keep_ids" id="defect-keep-ids" value="{{ regression_selected_ids|join(',') }}">
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap">
+      <input class="qt-input" type="search" id="defect-picker-q" style="flex:1;min-width:190px"
+             placeholder="搜索缺陷号 / 描述 / 状态 / 发现版本" autocomplete="off"
+             aria-label="搜索缺陷">
+      <button class="qt-btn qt-btn-sm" type="button" id="defect-picker-clear">清空搜索</button>
+      <button class="qt-btn qt-btn-sm" type="button" id="defect-picker-all" title="一次显示全部未关闭缺陷">显示全部</button>
+      <span class="qt-small qt-muted" id="defect-picker-summary">已选 {{ regression_selected_ids|length }} 条</span>
+    </div>
+    <div id="defect-selected-chips" class="qt-small" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"></div>
+    <div class="qt-pick-list" id="defect-picker-list">
+      {% for d in (transfer_pick_defects or []) %}
+      <label class="qt-pick-item">
+        <input type="checkbox" name="regression_defect_ids" value="{{ d.id }}"
+          data-no="{{ d.display_no }}" data-desc="{{ d.description or '' }}" data-status="{{ d.status or '' }}" data-ver="{{ d.found_version or '' }}"
+          {{ 'checked' if d.id in regression_selected_ids }} {{ 'disabled' if not can_edit_transfer }}>
+        <span class="code">{{ d.display_no }}</span>
+        <span class="desc">{{ d.description[:90] }}{% if d.description|length > 90 %}…{% endif %}
+          <span class="qt-tag {{ 't-green' if d.status in ('已关闭','已解决') else 't-amber' }}">{{ d.status|st_label }}</span>
+          {% if d.found_version %}<span class="qt-tag t-gray">{{ d.found_version }}</span>{% endif %}
+        </span>
+      </label>
+      {% else %}<div class="qt-pick-empty">本任务还没有缺陷。可先在“缺陷台账”登记，或到执行页对失败用例直接登记。</div>{% endfor %}
+    </div>
+    <div class="qt-small qt-muted" id="defect-picker-hint">共 {{ defect_total }} 条缺陷，其中未关闭 {{ defect_open_total or 0 }} 条；已列出全部未关闭缺陷（最多 500 条，超出请搜索）。</div>
+    <textarea class="qt-input" name="regression_defects" rows="2" style="margin-top:6px" {{ 'disabled' if not can_edit_transfer }}
+      placeholder="补充说明（可选），如：协议栈重连时序、低温启动">{{ transfer.regression_note or '' }}</textarea>
+    <div class="qt-small qt-muted">选中项自动进入测试范围「回归缺陷」；缺陷描述和状态以缺陷台账为准。</div>
+    <script>
+    (function () {
+      var list = document.getElementById('defect-picker-list');
+      if (!list) { return; }
+      var input = document.getElementById('defect-picker-q');
+      var clearBtn = document.getElementById('defect-picker-clear');
+      var summary = document.getElementById('defect-picker-summary');
+      var chips = document.getElementById('defect-selected-chips');
+      var hint = document.getElementById('defect-picker-hint');
+      var hidden = document.getElementById('defect-keep-ids');
+      var canEdit = {{ 'true' if can_edit_transfer else 'false' }};
+      var cid = {{ camp.get('id', 0) or 0 }};
+      var total = {{ defect_total or 0 }};
+      var openTotal = {{ defect_open_total or 0 }};
+      var defaultTotal = {{ (transfer_pick_defects or [])|length }};
+      var searchUrl = '{{ url_for("dept_testing.task_defect_picker", cid=(camp.get('id', 0) or 0)) }}';
+      var selected = new Map();
+      var seq = 0, timer = null;
+      ({{ selected_defect_rows|tojson }}).forEach(function (d) {
+        selected.set(String(d.id), d);
+      });
+      function syncHidden() { hidden.value = Array.from(selected.keys()).join(','); }
+      function chip(d) {
+        var box = document.createElement('span');
+        box.className = 'qt-tag t-blue';
+        box.style.display = 'inline-flex';
+        box.style.alignItems = 'center';
+        box.style.gap = '5px';
+        box.appendChild(document.createTextNode(d.display_no || ('#' + d.id)));
+        if (canEdit) {
+          var x = document.createElement('button');
+          x.type = 'button';
+          x.textContent = '×';
+          x.title = '取消选择';
+          x.style.cssText = 'border:0;background:transparent;color:#245e9c;cursor:pointer;font-size:13.5px;padding:0;line-height:1';
+          x.addEventListener('click', function () {
+            selected.delete(String(d.id));
+            var cb = list.querySelector('input[name="regression_defect_ids"][value="' + d.id + '"]');
+            if (cb) { cb.checked = false; }
+            syncHidden(); drawChips(); drawSummary();
+          });
+          box.appendChild(x);
+        }
+        return box;
+      }
+      function drawChips() {
+        chips.innerHTML = '';
+        if (!selected.size) {
+          var empty = document.createElement('span');
+          empty.className = 'qt-muted';
+          empty.textContent = '未选择回归缺陷';
+          chips.appendChild(empty);
+          return;
+        }
+        selected.forEach(function (d) { chips.appendChild(chip(d)); });
+      }
+      function drawSummary() {
+        summary.textContent = '已选 ' + selected.size + ' 条';
+        syncHidden();
+      }
+      function statusTag(status) {
+        var tag = document.createElement('span');
+        tag.className = 'qt-tag ' + (status === '已关闭' || status === '已解决' ? 't-green' : 't-amber');
+        tag.textContent = status || '—';
+        return tag;
+      }
+      function item(d) {
+        var label = document.createElement('label');
+        label.className = 'qt-pick-item';
+        var cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.name = 'regression_defect_ids';
+        cb.value = d.id;
+        cb.checked = selected.has(String(d.id));
+        cb.disabled = !canEdit;
+        cb.dataset.no = d.display_no || '';
+        cb.dataset.desc = d.description || '';
+        cb.dataset.status = d.status || '';
+        cb.dataset.ver = d.found_version || '';
+        var code = document.createElement('span');
+        code.className = 'code';
+        code.textContent = d.display_no || ('#' + d.id);
+        var desc = document.createElement('span');
+        desc.className = 'desc';
+        var text = (d.description || '').slice(0, 90) + ((d.description || '').length > 90 ? '…' : '');
+        desc.appendChild(document.createTextNode(text));
+        desc.appendChild(document.createTextNode(' '));
+        desc.appendChild(statusTag(d.status));
+        if (d.found_version) {
+          desc.appendChild(document.createTextNode(' '));
+          var ver = document.createElement('span');
+          ver.className = 'qt-tag t-gray';
+          ver.textContent = d.found_version;
+          desc.appendChild(ver);
+        }
+        label.appendChild(cb); label.appendChild(code); label.appendChild(desc);
+        return label;
+      }
+      function render(items) {
+        list.innerHTML = '';
+        if (!items.length) {
+          var empty = document.createElement('div');
+          empty.className = 'qt-pick-empty';
+          empty.textContent = '没有匹配的缺陷。可换缺陷号或描述关键词。';
+          list.appendChild(empty);
+        } else {
+          items.forEach(function (d) { list.appendChild(item(d)); });
+        }
+      }
+      var allMode = false;
+      function runSearch(forceAll) {
+        var q = input.value.trim();
+        var useAll = typeof forceAll === 'boolean' ? forceAll : (allMode && !q);
+        var my = ++seq;
+        hint.textContent = q ? '正在搜索…' : '正在加载…';
+        fetch(searchUrl + '?q=' + encodeURIComponent(q) + (useAll ? '&all=1' : ''), {headers: {'Accept': 'application/json'}})
+          .then(function (r) { return r.json(); })
+          .then(function (data) {
+            if (my !== seq || !data || !data.ok) { return; }
+            render(data.items || []);
+            hint.textContent = q
+              ? '匹配 ' + data.matched + ' 条' + (data.truncated ? '，已显示前 ' + data.shown + ' 条，请再精确些' : '')
+              : (data.all
+                 ? '共 ' + data.total + ' 条缺陷，其中未关闭 ' + data.open_total + ' 条；已显示全部未关闭缺陷' + (data.truncated ? '（前 ' + data.shown + ' 条）' : '') + '。'
+                 : '共 ' + data.total + ' 条缺陷，其中未关闭 ' + data.open_total + ' 条；已显示全部未关闭缺陷（最多 500 条）。');
+            drawSummary();
+          })
+          .catch(function () {
+            hint.textContent = '搜索失败，请重试；已选项不会被清空。';
+          });
+      }
+      list.addEventListener('change', function (e) {
+        var cb = e.target.closest('input[name="regression_defect_ids"]');
+        if (!cb) { return; }
+        if (cb.checked) {
+          selected.set(cb.value, {id: cb.value, display_no: cb.dataset.no, description: cb.dataset.desc,
+                                  status: cb.dataset.status, found_version: cb.dataset.ver});
+        } else {
+          selected.delete(cb.value);
+        }
+        drawChips(); drawSummary();
+      });
+      input.addEventListener('input', function () {
+        clearTimeout(timer);
+        timer = setTimeout(runSearch, 260);
+      });
+      input.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); runSearch(); }
+      });
+      clearBtn.addEventListener('click', function () {
+        allMode = false; input.value = ''; clearTimeout(timer); runSearch(false); input.focus();
+      });
+      var allBtn = document.getElementById('defect-picker-all');
+      if (allBtn) {
+        allBtn.addEventListener('click', function () {
+          allMode = true; clearTimeout(timer); runSearch(true);
+        });
+      }
+      // 初始页签一次渲染全部未关闭缺陷（最多 500 条）；搜索会替换列表，但已选项由 keep 隐藏字段保留，不会因搜索丢失。
+      drawChips(); drawSummary();
+      if (total > defaultTotal) { hint.textContent = '共 ' + total + ' 条缺陷，其中未关闭 ' + openTotal + ' 条；已列出全部未关闭缺陷（最多 500 条，超出请搜索）。'; }
+    })();
+    </script>
+  </div>
+
+  <div class="qt-field"><label>基线功能</label><textarea class="qt-input" name="basic_features" rows="3" data-auto-value="{{ transfer.basic_features or '' }}" {{ 'disabled' if not can_edit_transfer }}>{{ transfer.basic_features or '' }}</textarea></div>
+  <div class="qt-field"><label>临时新增区 <span class="qt-muted">一行一项：分类|内容|备注</span></label><textarea class="qt-input" name="extra_items" rows="3" placeholder="协议栈|新增远程控制指令|需回归重连" {{ 'disabled' if not can_edit_transfer }}>{{ extra_text or '' }}</textarea></div>
+</div>

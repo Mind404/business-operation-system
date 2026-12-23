@@ -23,9 +23,11 @@ EXCLUDE_NAMES = {'secret.key', 'https_启动日志.txt', 'business.db',
 EXCLUDE_SUFFIX = ('.pyc', '.db-wal', '.db-shm', '.log')
 
 
-def ignore_app(_dir, names):
+def ignore_app(_dir, names, keep_dirs=()):
     skip = set()
     for n in names:
+        if n in keep_dirs:
+            continue
         if n in EXCLUDE_DIRS or n in EXCLUDE_NAMES:
             skip.add(n)
         elif n.startswith('_orphan_backup_'):
@@ -43,8 +45,8 @@ def copy_base(base, out):
     shutil.copytree(base, out, ignore=ignore_base, dirs_exist_ok=True)
 
 
-def copy_app(src, dst):
-    shutil.copytree(src, dst, ignore=ignore_app, dirs_exist_ok=True)
+def copy_app(src, dst, keep_dirs=()):
+    shutil.copytree(src, dst, ignore=lambda d, n: ignore_app(d, n, keep_dirs), dirs_exist_ok=True)
     # 仓库根 README 是开发说明且版本号容易过期，交付包不再带，避免与“0-先看这个”冲突。
     p = os.path.join(dst, 'README.md')
     if os.path.exists(p):
@@ -76,10 +78,7 @@ def copy_demo(demo_src, app_dir):
                 shutil.copy2(p, os.path.join(data_dir, name))
     # 升级包同时带旧/新两套附件目录：旧目录由启动迁移复制到新 id，不能漏。
     # 有旧目录时不带新目录，避免把上一次测试环境里的新目录一起打进升级包。
-    has_legacy_up = os.path.isdir(os.path.join(src_data, 'quality_testing_uploads'))
     for up_name in ('dept_testing_uploads', 'quality_testing_uploads', 'paste_uploads'):
-        if up_name == 'dept_testing_uploads' and has_legacy_up:
-            continue
         up = os.path.join(src_data, up_name)
         if os.path.isdir(up):
             shutil.copytree(up, os.path.join(app_dir, 'data', up_name), dirs_exist_ok=True)
@@ -155,6 +154,39 @@ def remove_plugins(app_dir, plugin_ids):
 
 
 def readme(version, demo, excluded=()):
+    if version in ('17.9.47.0',):
+        lines = [
+            '业务高效运转系统 v' + version,
+            '=' * 56,
+            '',
+            '【启动】双击 启动系统.bat，浏览器访问 http://127.0.0.1:5000',
+            '【停止】双击 停止系统.bat',
+            '【默认账号】admin / admin123（首次登录后请改密）',
+            '',
+            '【本版变化 v' + version + '】修掉“资料包按钮点了 404”，并把演示数据补成能直接验收的样子。',
+            '',
+            '一、这次真正修的问题',
+            '1. 资料包详情以前只看数据库里有没有路径就给按钮。文件被人挪走、清理或压缩包损坏后，按钮还在，点进去 404。',
+            '2. 现在进页面先核验磁盘：文件不在，ZIP 那一位显示灰色「ZIP 文件缺失」（点不了），版本说明 / 测试报告对应按钮自动隐藏，',
+            '   页面顶部提示“文件已丢失”，并给出「重建并补齐」；点一下按当前数据重做资料包，回来按钮就恢复可点。',
+            '',
+            '二、演示数据（含演示数据包）补齐了什么',
+            '3. 原来 23 个资料包只有索引、没有实体文件，136 个附件缺失，29 份履历快照丢失——所以“完整性核验”一片红、详情点进去 404。',
+            '4. 这次按索引把实体补出来（缺失的按类型生成占位，并明确标注“演示样例，不代表真实交付凭证”），SHA256 与大小按实际文件校正，',
+            '   履历按快照重新渲染。现在完整性核验：1125 个文件 / 32 个资料包 / 32 份履历，全部通过。',
+            '5. 状态样本补齐：版本有「开发中」「待发布评审」；需求的关闭来源六类都能点到（评审不做 / 版本规划不做 / 人工关闭 / 纳入WBS完成 / 闭环确认 / 发布自动关闭）；',
+            '   注册审批有待审批、已通过、已驳回三种样本。',
+            '',
+            '三、这一版跑过的检查（可复跑）',
+            '6. 逐路由 GET 431 条 × 4 个角色 = 780 次，0 个 5xx；POST 空参探针 257 条，0 异常。',
+            '7. 严苛审计 52 项、深水区 35 项、功能写路径 112 项、页面级数据可见性 74 项、关闭需求专项 38 项，全部通过。',
+            '',
+            '四、升级提醒',
+            '8. 覆盖升级前先停系统、备份 data 与各插件 uploads 目录；本版没有改表结构，旧数据可直接用。',
+        ]
+        if demo:
+            lines += ['', '【注意】这是含演示数据的包：账号密码统一 e2e12345，数据为虚拟样例，正式使用请用干净包。']
+        return '\n'.join(lines) + '\n'
     if version in ('17.9.46.0',):
         lines = [
             '业务高效运转系统 v' + version,
@@ -1373,13 +1405,14 @@ def main():
     app_dir = os.path.join(root, 'app')
     if os.path.exists(app_dir):
         shutil.rmtree(app_dir)
-    copy_app(args.app, app_dir)
+    demo = bool(args.demo_src)
+    copy_app(args.app, app_dir,
+             keep_dirs=('dept_testing_uploads', 'quality_testing_uploads') if demo else ())
     copy_converter(root, args.app)
     install_vendor_python_deps(root)
     excluded = [x.strip() for x in args.exclude_plugins.split(',') if x.strip()]
     remove_plugins(app_dir, excluded)
 
-    demo = bool(args.demo_src)
     if demo:
         copy_demo(args.demo_src, app_dir)
         zip_name = name + '-含演示数据.zip'

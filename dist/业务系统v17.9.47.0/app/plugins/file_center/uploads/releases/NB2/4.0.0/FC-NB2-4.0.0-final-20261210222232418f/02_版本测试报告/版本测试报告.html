@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NB2 4.0.0 版本测试报告</title>
+<style>
+  :root{--ink:#172033;--muted:#5b6884;--line:#dfe6f2;--bg:#f3f5fa;--card:#fff;--blue:#2457d6;--blue2:#eaf0ff;--green:#15803d;--amber:#b45309;--red:#b42318}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.75 "Microsoft YaHei","PingFang SC",Arial,sans-serif}
+  .page{max-width:1080px;margin:0 auto;background:var(--card);padding:46px 54px 64px}
+  h1{font-size:30px;line-height:1.35;margin:0 0 8px}
+  .sub{color:var(--muted);font-size:14px;margin-bottom:28px}
+  .hero{border-left:6px solid var(--blue);background:#f8faff;padding:18px 22px;margin:18px 0 30px}
+  .badges span{display:inline-block;border:1px solid var(--line);background:#fff;border-radius:999px;padding:2px 10px;margin:3px 6px 3px 0;font-size:13.5px;color:var(--muted)}
+  h2{font-size:19px;margin:34px 0 12px;padding-bottom:7px;border-bottom:1px solid var(--line)}
+  h3{font-size:15px;margin:18px 0 8px;color:var(--blue)}
+  .kv{display:grid;grid-template-columns:150px 1fr 150px 1fr;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .kv div{padding:9px 12px;border-bottom:1px solid var(--line);min-height:38px}
+  .kv .k{background:#f7f9fe;color:var(--muted);font-weight:600}
+  .kv .v{background:#fff}
+  table{width:100%;border-collapse:collapse;margin:8px 0 18px;font-size:14px}
+  th,td{border:1px solid var(--line);padding:8px 9px;vertical-align:top;text-align:left}
+  th{background:#f6f8fd;color:#34415c;font-weight:700;white-space:nowrap}
+  td{word-break:break-word}
+  .muted{color:var(--muted)}
+  .note{background:#fffaf0;border:1px solid #f1d9aa;border-radius:9px;padding:10px 14px;color:#74440b}
+  .done{color:var(--green);font-weight:700}.open{color:var(--red);font-weight:700}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .stat{border:1px solid var(--line);border-radius:10px;padding:12px 15px;background:#fbfcff}
+  .stat b{font-size:24px;color:var(--blue)}
+  .small{font-size:13.5px;color:var(--muted)}
+  ul{margin:8px 0 16px 22px}
+  li{margin:5px 0}
+  .foot{margin-top:34px;padding-top:14px;border-top:1px solid var(--line);color:var(--muted);font-size:13.5px}
+  @media print{body{background:#fff}.page{max-width:none;padding:0 10mm}.hero{background:#fff}}
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>NB2 4.0.0 版本测试报告</h1>
+  <div class="sub">报告编号 VTR-NB2-4.0.0-20261210 · 生成时间 2026-12-10 22:22:33 · 发布终稿</div>
+  <div class="hero">
+    <div class="badges">
+      <span>产品 通信模组 NB2（NB2）</span>
+      <span>版本 4.0.0</span>
+      <span>迭代</span>
+      <span>版本状态 已发布</span>
+      <span>评审 已通过</span>
+    </div>
+    <div style="margin-top:10px;color:#33415e">本报告是版本级测试汇总，不替代部门测试原始报告；原始报告、版本说明与版本文件见发布资料包。</div>
+  </div>
+
+  <h2>一、版本范围</h2>
+  <div class="kv">
+    <div class="k">产品</div><div class="v">通信模组 NB2（NB2）</div>
+    <div class="k">版本</div><div class="v">4.0.0</div>
+    <div class="k">版本类型</div><div class="v">迭代</div>
+    <div class="k">版本状态</div><div class="v">已发布</div>
+    <div class="k">冻结日期</div><div class="v">2027-03-20</div>
+    <div class="k">测试日期</div><div class="v">2027-03-28</div>
+    <div class="k">计划发布</div><div class="v">2027-04-05</div>
+    <div class="k">发布类型</div><div class="v">完整发布</div>
+    <div class="k">涉及模块</div><div class="v" style="grid-column:span 3">安全启动,诊断</div>
+    <div class="k">接口变更</div><div class="v" style="grid-column:span 3">无</div>
+    <div class="k">回归范围</div><div class="v" style="grid-column:span 3">核心业务回归 + 上一版本已知问题复测</div>
+    <div class="k">目标客户</div><div class="v" style="grid-column:span 3">重庆城投水务</div>
+    <div class="k">升级路径</div><div class="v" style="grid-column:span 3">覆盖升级，支持回滚</div>
+    <div class="k">回滚方案</div><div class="v" style="grid-column:span 3">回滚到 3.9.0</div>
+  </div>
+
+  <h2>二、版本说明</h2>
+  <div class="note">【系统自动生成·闭环摘要】<br>测试情况：部门测试批次已完成，提交发布审批<br>需求闭环：共 3 条，已关闭 3 条，未关闭 0 条。<br>缺陷闭环：共 1 条，已关闭 1 条，未关闭 0 条。<br>按当前勾选判定：完整发布。<br>发布版本包：QT-NB2-20261210-005 / NB2_4.0.0_reg.zip / SHA256 a14346f47f71c1d718aa6d45d20d41b25f85607129f762e59bc7940481eec712（复用测试迭代上传件，未重复上传）<br>【系统自动生成结束】</div>
+
+  <h2>三、需求闭环</h2>
+  <div class="grid2">
+    <div class="stat">需求总数 <b>3</b></div>
+    <div class="stat">已关闭 <b class="done">3</b>　未关闭 <b class="open">0</b></div>
+  </div>
+  <table>
+    <thead><tr><th>需求单号</th><th>标题</th><th>状态</th><th>负责人</th><th>优先级</th><th>版本</th></tr></thead>
+    <tbody>
+    
+      <tr><td>NB2-REQ-054</td><td>模组温度分级降频</td><td>已发布</td><td>周计划</td><td>中</td><td>4.0.0</td></tr>
+    
+      <tr><td>NB2-REQ-055</td><td>运营商配置文件自适应</td><td>已发布</td><td>周计划</td><td>低</td><td>4.0.0</td></tr>
+    
+      <tr><td>NB2-REQ-056</td><td>出厂参数批量校验</td><td>已发布</td><td>周计划</td><td>紧急</td><td>4.0.0</td></tr>
+    
+    </tbody>
+  </table>
+
+  <h2>四、测试任务与执行结果</h2>
+  <div class="kv">
+    <div class="k">测试批次</div><div class="v">QT-20261210-0022</div>
+    <div class="k">批次状态</div><div class="v">测试完成</div>
+    <div class="k">测试任务</div><div class="v">NB2 · 4.0.0 版本转测</div>
+    <div class="k">测试轮次</div><div class="v">4.0.0 转测</div>
+    <div class="k">测试负责人</div><div class="v">admin</div>
+    <div class="k">测试窗口</div><div class="v">2027-03-20 ~ 2027-03-30</div>
+    <div class="k">用例总数</div><div class="v">22</div>
+    <div class="k">通过 / 失败 / 阻塞</div><div class="v">22 / 0 / 0</div>
+    <div class="k">通过率</div><div class="v">100.0%</div>
+    <div class="k">完成时遗留缺陷</div><div class="v">1</div>
+    <div class="k">测试结论</div><div class="v" style="grid-column:span 3">通过</div>
+    <div class="k">豁免/遗留说明</div><div class="v" style="grid-column:span 3">回归用例：1 条缺陷待研发修复，影响单场景，已记录风险并转下版。</div>
+  </div>
+
+  <h2>五、缺陷统计</h2>
+  <div class="grid2">
+    <div class="stat">缺陷总数 <b>1</b></div>
+    <div class="stat">已关闭 <b class="done">1</b>　未关闭 <b class="open">0</b></div>
+  </div>
+  <table>
+    <thead><tr><th>缺陷号</th><th>描述</th><th>状态</th><th>严重度</th><th>优先级</th><th>处理人</th></tr></thead>
+    <tbody>
+    
+      <tr><td>BUG-2026-1210-048</td><td>回归缺陷：异常恢复超时</td><td>已关闭</td><td>严重</td><td>P1</td><td>李研发</td></tr>
+    
+    </tbody>
+  </table>
+
+  <h2>六、版本交付任务（WBS）</h2>
+  <table>
+    <thead><tr><th>任务</th><th>负责人</th><th>参与人</th><th>计划</th><th>实际开始</th><th>实际结束</th><th>关闭结果</th></tr></thead>
+    <tbody>
+    
+      <tr><td>版本交付 · 客户验证包与发布说明</td><td>li.dev</td><td>li.dev,zhang.pm</td><td>2026-12-02 ~ 2026-12-16</td><td>缺失</td><td>缺失</td><td>正常关闭（实际时间缺失）</td></tr>
+    
+      <tr><td>版本交付 · 发布评审材料准备</td><td>zhou.plan</td><td>zhou.plan,wang.qa</td><td>2026-12-18 ~ 2026-12-28</td><td>缺失</td><td>缺失</td><td>正常关闭（实际时间缺失）</td></tr>
+    
+    </tbody>
+  </table>
+
+  <h2>七、风险、遗留与证据</h2>
+  <ul><li>无</li><li>测试豁免/遗留说明：回归用例：1 条缺陷待研发修复，影响单场景，已记录风险并转下版。</li><li>测试结论：通过</li></ul>
+  <table>
+    <thead><tr><th>资料</th><th>类型</th><th>说明</th><th>入口</th></tr></thead>
+    <tbody>
+    
+      <tr><td>NB2_4.0.0_reg.zip</td><td>版本文件</td><td>发布评审/发布资料包的版本文件</td><td><a href="/dept_testing/artifacts/45/download">打开原插件</a></td></tr>
+    
+      <tr><td>NB2 4.0.0 测试报告</td><td>测试报告</td><td>部门测试原始报告</td><td><a href="/dept_testing/reports/21/file">打开原插件</a></td></tr>
+    
+      <tr><td>NB2_4.0.0_reg.zip</td><td>发布版本包</td><td>主包</td><td><a href="/dept_testing/artifacts/45/download">打开原插件</a></td></tr>
+    
+      <tr><td>NB2 4.0.0 测试报告.html</td><td>测试报告</td><td></td><td><a href="/dept_testing/artifacts/46/download">打开原插件</a></td></tr>
+    
+    </tbody>
+  </table>
+
+  <h2>八、发布评审记录</h2>
+  <h3>提交与结论</h3>
+  <div class="kv">
+    <div class="k">提交人 / 时间</div><div class="v">admin / 2026-12-10 22:18:00</div>
+    <div class="k">评审人 / 时间</div><div class="v">zhang.pm / 2026-12-10 22:18:03</div>
+    <div class="k">提交说明</div><div class="v" style="grid-column:span 3">部门测试批次已完成，提交发布审批</div>
+    <div class="k">评审意见</div><div class="v" style="grid-column:span 3">一条需求先随版本关闭，其余遗留到下个迭代；缺陷留待修复。</div>
+  </div>
+  <h3>检查项</h3>
+  <table>
+    <thead><tr><th>检查项</th><th>结果</th><th>证据</th><th>检查人</th><th>检查时间</th></tr></thead>
+    <tbody>
+    <tr><td colspan="5" class="muted">未记录检查项。</td></tr>
+    </tbody>
+  </table>
+  <h3>签核记录</h3>
+  <table>
+    <thead><tr><th>角色</th><th>评审人</th><th>结论</th><th>意见</th><th>时间</th></tr></thead>
+    <tbody>
+    <tr><td colspan="5" class="muted">未记录签核。</td></tr>
+    </tbody>
+  </table>
+
+  
+
+  <div class="foot">由业务高效运转系统 · 资料中心自动生成。数据截至 2026-12-10 22:22:33。历史经历按“原始 / 推断 / 缺失”标注，缺失项不补造。</div>
+</div>
+</body>
+</html>

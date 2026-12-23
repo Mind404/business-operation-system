@@ -1,0 +1,582 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>业务运转平台 9.9.4 版本履历</title>
+<style>:root{
+  --tr-ink:#1b2738;--tr-sub:#66758a;--tr-line:#e4eaf3;--tr-soft:#f6f8fc;--tr-blue:#2563eb;
+  --tr-green:#0f766e;--tr-green-bg:#e8f7f3;--tr-amber:#a16207;--tr-amber-bg:#fdf3dc;
+  --tr-red:#b42318;--tr-red-bg:#fdecea;--tr-muted-bg:#f1f4f8;
+}
+.trace-page{max-width:1220px;margin:0 auto;padding:4px 2px 30px;color:var(--tr-ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+.tr-head{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;padding:20px 24px 18px;border:1px solid var(--tr-line);border-radius:14px;background:linear-gradient(180deg,#fff 0%,#fbfcff 100%)}
+.tr-head-main{min-width:0}
+.tr-eyebrow{font-size:12px;letter-spacing:.16em;color:#8492a6;font-weight:700;text-transform:uppercase;margin-bottom:5px}
+.tr-head h1{font-size:25px;line-height:1.25;margin:0 0 7px;letter-spacing:-.015em}
+.tr-head p{margin:0;color:var(--tr-sub);font-size:13.5px;line-height:1.7;max-width:760px}
+.tr-head-actions{display:flex;align-items:center;gap:8px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end}
+.tr-badge{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:5px 11px;font-size:13px;font-weight:700;white-space:nowrap}
+.tr-badge.green{color:var(--tr-green);background:var(--tr-green-bg)}
+.tr-badge.amber{color:var(--tr-amber);background:var(--tr-amber-bg)}
+.tr-badge.red{color:var(--tr-red);background:var(--tr-red-bg)}
+.tr-badge.blue{color:#1d4ed8;background:#eaf0ff}
+.tr-badge.muted{color:#516077;background:var(--tr-muted-bg)}
+.tr-admin-flag{display:inline-flex;align-items:center;border:1px solid #c7d2fe;background:#eef2ff;color:#3730a3;border-radius:6px;padding:5px 9px;font-size:12.5px;font-weight:700}
+.tr-btn{display:inline-flex;align-items:center;justify-content:center;height:32px;padding:0 12px;border-radius:7px;border:1px solid #d7dfec;background:#fff;color:#34445c;font-size:13px;font-weight:600;text-decoration:none;cursor:pointer}
+.tr-btn:hover{border-color:#b8c6de;background:#fbfcff}
+.tr-btn.primary{border-color:#2563eb;background:#2563eb;color:#fff}
+.tr-btn.primary:hover{background:#1d4ed8}
+.tr-btn.soft{background:#f7f9fd}
+.tr-btn.ghost{border-color:transparent;background:transparent;color:#5b6b81;padding:0 6px}
+.tr-alert{margin:12px 0 0;padding:9px 13px;border:1px solid #dbe5f3;border-radius:9px;background:#f7faff;color:#52647d;font-size:13px;line-height:1.65}
+.tr-alert.amber{border-color:#f1dfb6;background:#fffaf0;color:#815c13}
+.tr-meta{margin-top:12px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--tr-line);border-radius:12px;background:#fff;overflow:hidden}
+.tr-meta-item{padding:12px 15px;border-right:1px solid #edf1f7;border-bottom:1px solid #edf1f7;min-width:0}
+.tr-meta-item:nth-child(4n){border-right:0}
+.tr-meta-item:nth-last-child(-n+4){border-bottom:0}
+.tr-meta-item .k{font-size:12.5px;color:#8491a3;margin-bottom:4px}
+.tr-meta-item .v{font-size:13px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tr-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:10px}
+.tr-metric{position:relative;border:1px solid var(--tr-line);border-radius:11px;background:#fff;padding:13px 15px;min-width:0}
+.tr-metric:before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:3px;border-radius:0 3px 3px 0;background:#dce4f0}
+.tr-metric.green:before{background:#34a58c}
+.tr-metric.amber:before{background:#dda52d}
+.tr-metric.blue:before{background:#4b7bec}
+.tr-metric.muted:before{background:#b8c2d2}
+.tr-metric .k{font-size:12.5px;color:#7b8799;margin-bottom:5px}
+.tr-metric .v{font-size:21px;line-height:1.2;font-weight:750;letter-spacing:-.02em}
+.tr-metric .note{font-size:12.5px;color:#8491a3;margin-top:5px;line-height:1.5}
+.tr-layout{display:grid;grid-template-columns:236px minmax(0,1fr);gap:14px;margin-top:14px;align-items:start}
+.tr-side{position:sticky;top:12px}
+.tr-side-card{border:1px solid var(--tr-line);border-radius:12px;background:#fff;padding:14px}
+.tr-side-title{font-size:12.5px;color:#8491a3;font-weight:700;letter-spacing:.08em;margin-bottom:9px}
+.tr-side-list{display:flex;flex-direction:column;gap:5px;max-height:420px;overflow:auto}
+.tr-side-link{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 8px;border-radius:6px;text-decoration:none;color:#37475e;font-size:12.5px}
+.tr-side-link:hover{background:#f4f7fc}
+.tr-side-link span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tr-side-dot{width:7px;height:7px;border-radius:50%;flex:0 0 7px;background:#c3ccd9}
+.tr-side-dot.green{background:#2d9d82}.tr-side-dot.amber{background:#d9a12a}.tr-side-dot.blue{background:#5b8def}
+.tr-side-note{font-size:12.5px;color:#8491a3;line-height:1.65;margin-top:12px;padding-top:11px;border-top:1px dashed #e6ecf4}
+.tr-main{min-width:0;display:flex;flex-direction:column;gap:10px}
+.tr-stage{position:relative;border:1px solid var(--tr-line);border-radius:13px;background:#fff;overflow:hidden}
+.tr-stage:before{content:"";position:absolute;left:0;top:18px;bottom:18px;width:3px;border-radius:0 3px 3px 0;background:#e1e8f3}
+.tr-stage.green:before{background:#38a58d}.tr-stage.amber:before{background:#e0ac3b}.tr-stage.red:before{background:#d95c50}
+.tr-stage.blue:before{background:#648cf0}
+.tr-stage-head{display:flex;align-items:flex-start;gap:12px;padding:16px 18px 0}
+.tr-stage-no{flex:0 0 34px;width:34px;height:34px;border-radius:9px;background:#f0f4fd;color:#3d63b8;display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:750;letter-spacing:-.02em;margin-top:1px}
+.tr-stage-title{min-width:0;flex:1}
+.tr-stage-title h2{margin:0 0 3px;font-size:15.5px;line-height:1.35;letter-spacing:-.01em}
+.tr-stage-title .sub{color:#7b8799;font-size:12.5px;line-height:1.5}
+.tr-stage-right{text-align:right;flex-shrink:0;display:flex;flex-direction:column;align-items:flex-end;gap:5px}
+.tr-stage-time{font-size:12.5px;color:#8491a3;white-space:nowrap}
+.tr-stage-actor{font-size:12.5px;color:#6a7890;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tr-stage-body{padding:11px 18px 2px 64px;font-size:13px;line-height:1.75;color:#45566e}
+.tr-stage-detail{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin:10px 18px 0 64px;border-top:1px solid #edf1f7;border-left:1px solid #edf1f7;border-radius:7px;overflow:hidden;background:#fbfcfe}
+.tr-stage-detail.cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.tr-stage-detail .di{border-right:1px solid #edf1f7;border-bottom:1px solid #edf1f7;padding:9px 11px;min-width:0}
+.tr-stage-detail .k{font-size:12px;color:#8491a3;margin-bottom:3px}
+.tr-stage-detail .v{font-size:13px;font-weight:600;line-height:1.55;word-break:break-word;color:#2f4057}
+.tr-stage-detail .v.dash{color:#9aa6b7;font-weight:500}
+.tr-stage-detail .v .tr-admin-mini{display:inline-flex;margin-left:6px;padding:1px 5px;border-radius:4px;background:#fff1e6;color:#9a4d16;font-size:12px;font-weight:700;vertical-align:1px}
+.tr-chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 18px 0 64px}
+.tr-chip{display:inline-flex;align-items:center;padding:3px 8px;border-radius:5px;font-size:12px;font-weight:650;line-height:1.4;border:1px solid transparent}
+.tr-chip.green{background:#eaf7f3;color:#0f6f61;border-color:#d8efe8}.tr-chip.amber{background:#fdf3dd;color:#8b5b08;border-color:#f4e3bd}
+.tr-chip.red{background:#fdeceb;color:#a52a20;border-color:#f5d7d3}.tr-chip.blue{background:#edf2ff;color:#2952b8;border-color:#dfe7fb}
+.tr-chip.muted{background:#f3f5f9;color:#68768a;border-color:#e7ecf4}
+.tr-actions{display:flex;flex-wrap:wrap;gap:7px;margin:11px 18px 14px 64px}
+.tr-action{display:inline-flex;align-items:center;gap:5px;height:29px;padding:0 10px;border:1px solid #d7dfec;border-radius:6px;background:#fff;color:#33465f;font-size:12.5px;font-weight:650;text-decoration:none}
+.tr-action:hover{background:#f7f9fd;border-color:#bccbe0}
+.tr-action.primary{border-color:#bfd2f8;background:#f2f7ff;color:#1d4ed8}
+.tr-action.primary:hover{background:#e8f0ff}
+.tr-table-wrap{margin:10px 18px 15px 64px;overflow:auto;border:1px solid #e5ebf4;border-radius:8px}
+.tr-table{width:100%;border-collapse:collapse;font-size:12.5px;min-width:520px}
+.tr-table-cap{padding:8px 10px 0;font-size:12.5px;color:#33445c;font-weight:650;background:#f7f9fd;border-bottom:1px solid #e5ebf4}
+.tr-table-more{font-weight:400;color:#2563eb;text-decoration:none;margin-left:6px;font-size:12px}
+.tr-table-more:hover{text-decoration:underline}
+.tr-table th{background:#f7f9fd;color:#6b7a8f;text-align:left;padding:7px 10px;font-weight:650;border-bottom:1px solid #e5ebf4;white-space:nowrap}
+.tr-table td{padding:7px 10px;border-bottom:1px solid #eff3f8;color:#40516a;vertical-align:top}
+.tr-table tr:last-child td{border-bottom:0}
+.tr-admin-note{margin:0 18px 14px 64px;padding:8px 10px;border:1px dashed #ecd2b0;border-radius:7px;background:#fffbf4;color:#8a5a16;font-size:12.5px;line-height:1.6}
+.tr-matrix{border:1px solid var(--tr-line);border-radius:13px;background:#fff;padding:16px 18px}
+.tr-matrix-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
+.tr-matrix-head h2{font-size:14.5px;margin:0}
+.tr-matrix-head .hint{font-size:12.5px;color:#8491a3}
+.tr-matrix-wrap{overflow:auto}
+.tr-matrix table{border-collapse:collapse;width:100%;min-width:760px}
+.tr-matrix th,.tr-matrix td{border-bottom:1px solid #edf1f7;padding:8px;text-align:left;font-size:12.5px}
+.tr-matrix th{color:#8491a3;font-weight:600;background:#fafbfe}
+.tr-matrix td:first-child{font-weight:700;white-space:nowrap}
+.tr-matrix .m-title{max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tr-cell{display:inline-flex;width:11px;height:11px;border-radius:3px;background:#e8edf5;margin-right:3px}
+.tr-cell.green{background:#42aa91}.tr-cell.amber{background:#dfad3f}.tr-cell.red{background:#d9675b}.tr-cell.blue{background:#648cf0}
+.tr-admin{border:1px solid #f0d8b8;border-radius:12px;background:#fffdf8;padding:14px 16px}
+.tr-admin h3{margin:0 0 8px;font-size:13.5px;color:#8a5514}
+.tr-admin ul{margin:0;padding-left:18px;color:#73552a;font-size:12.5px;line-height:1.9}
+.tr-admin .empty{color:#0f6f61;font-size:13px}
+.tr-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px dashed #dfe7f2;margin-top:4px;padding:12px 2px 0;color:#8491a3;font-size:12.5px}
+.tr-foot .hash{max-width:65%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+@media(max-width:900px){.tr-layout{grid-template-columns:1fr}.tr-side{position:static}.tr-meta{grid-template-columns:repeat(2,1fr)}.tr-meta-item:nth-child(2n){border-right:0}.tr-meta-item:nth-last-child(-n+4){border-bottom:1px solid #edf1f7}.tr-meta-item:nth-last-child(-n+2){border-bottom:0}.tr-metrics{grid-template-columns:repeat(2,1fr)}.tr-stage-detail{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:620px){.tr-stage-detail.cols-2{grid-template-columns:1fr}.tr-head{flex-direction:column}.tr-head-actions{justify-content:flex-start}.tr-stage-body,.tr-stage-detail,.tr-chips,.tr-actions,.tr-table-wrap,.tr-admin-note{margin-left:18px}.tr-stage-body{padding-left:18px}.tr-stage-detail{grid-template-columns:1fr}.tr-metrics{grid-template-columns:1fr}}
+</style>
+    <link rel="stylesheet" href="/static/css/readability.css?v=">
+</head>
+<body style="margin:0;background:#f4f7fb;">
+<div class="trace-page">
+  <header class="tr-head">
+    <div class="tr-head-main">
+      <div class="tr-eyebrow">VERSION TRACE</div>
+      <h1>业务运转平台 9.9.4 版本履历</h1>
+      <p>版本创建、需求纳入、WBS、转测、测试、评审和归档的全过程；归档后只读，不回写。</p>
+    </div>
+    <div class="tr-head-actions">
+      <span class="tr-badge green">已发布</span>
+      <span class="tr-badge muted">归档快照</span>
+      <span class="tr-badge red" title="核验时间：2026-12-23 14:01:41（SHA256 + 大小 + 存在性）">证据异常 1 项 · 核验通过 1/2</span>
+    </div>
+  </header>
+
+  <div class="tr-alert">
+    本页是版本发布时冻结的履历快照，后续业务数据变化不会改写已归档内容。
+    快照编号 TR-V-PLT-9.9.4-20261223140141f8c1 · 生成 2026-12-23 14:01:41
+  </div>
+
+  <section class="tr-meta" aria-label="基本信息">
+    <div class="tr-meta-item"><div class="k">产品</div><div class="v" title="业务运转平台（PLT）">业务运转平台（PLT）</div></div>
+    <div class="tr-meta-item"><div class="k">版本状态</div><div class="v" title="已发布">已发布</div></div>
+    <div class="tr-meta-item"><div class="k">发布日期</div><div class="v" title="2026-12-24 10:00:00">2026-12-24 10:00:00</div></div>
+    <div class="tr-meta-item"><div class="k">创建时间</div><div class="v" title="2026-11-10 09:00:00">2026-11-10 09:00:00</div></div>
+    <div class="tr-meta-item"><div class="k">需求范围</div><div class="v" title="0 条">0 条</div></div>
+    <div class="tr-meta-item"><div class="k">发布评审</div><div class="v" title="已通过">已通过</div></div>
+    <div class="tr-meta-item"><div class="k">归档编号</div><div class="v" title="FC-PLT-9.9.4-final-20261223092014f59a">FC-PLT-9.9.4-final-20261223092014f59a</div></div>
+    <div class="tr-meta-item"><div class="k">归档时间</div><div class="v" title="2026-12-23 14:01:41">2026-12-23 14:01:41</div></div>
+  </section>
+
+  <section class="tr-metrics" aria-label="关键数字">
+    <div class="tr-metric blue">
+      <div class="k">版本节点</div>
+      <div class="v">4 / 8</div>
+      <div class="note">还有 4 个节点未留痕</div>
+    </div>
+    <div class="tr-metric blue">
+      <div class="k">需求范围</div>
+      <div class="v">0 条</div>
+      <div class="note">0 条已关闭</div>
+    </div>
+    <div class="tr-metric amber">
+      <div class="k">测试结果</div>
+      <div class="v">40 / 100</div>
+      <div class="note">— · —</div>
+    </div>
+    <div class="tr-metric green">
+      <div class="k">归档包</div>
+      <div class="v">13 件</div>
+      <div class="note">发布终稿 · 已冻结</div>
+    </div>
+  </section>
+
+  <div class="tr-layout">
+    <aside class="tr-side">
+      <div class="tr-side-card">
+        <div class="tr-side-title">版本范围 · 需求</div>
+        <div class="tr-side-note">没有关联记录。</div>
+        <div class="tr-side-note">
+          版本履历记录版本级全过程；单条需求的过程在需求履历里，两边用版本号和需求号互相跳转。
+        </div>
+      </div>
+    </aside>
+
+    <main class="tr-main">
+      <article class="tr-stage green">
+        <div class="tr-stage-head">
+          <div class="tr-stage-no">01</div>
+          <div class="tr-stage-title">
+            <h2>创建版本</h2>
+            <div class="sub">版本范围、类型和基线确认</div>
+          </div>
+          <div class="tr-stage-right">
+            <span class="tr-badge green">已创建</span>
+            <span class="tr-stage-time">2026-11-10 09:00:00</span>
+            <span class="tr-stage-actor">admin</span>
+          </div>
+        </div>
+<div class="tr-stage-body">版本 9.9.4 在 业务运转平台 下创建，基线为 —。</div>        <div class="tr-stage-detail cols-2">
+          <div class="di">
+            <div class="k">版本号</div>
+            <div class="v">9.9.4
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">产品</div>
+            <div class="v">业务运转平台
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">版本类型</div>
+            <div class="v">迭代
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">基线</div>
+            <div class="v dash">—
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">创建时间</div>
+            <div class="v">2026-11-10 09:00:00
+            </div>
+          </div>
+        </div>
+        <div class="tr-chips">
+<span class="tr-chip amber">范围未冻结</span>        </div>
+      </article>
+      <article class="tr-stage muted">
+        <div class="tr-stage-head">
+          <div class="tr-stage-no">02</div>
+          <div class="tr-stage-title">
+            <h2>纳入需求</h2>
+            <div class="sub">把通过评审的需求放进版本</div>
+          </div>
+          <div class="tr-stage-right">
+            <span class="tr-badge muted">未纳入</span>
+            <span class="tr-stage-time">—</span>
+            <span class="tr-stage-actor">—</span>
+          </div>
+        </div>
+<div class="tr-stage-body">尚未纳入需求，版本范围还是空的。</div>        <div class="tr-stage-detail">
+          <div class="di">
+            <div class="k">纳入需求</div>
+            <div class="v">0 条
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">已关闭</div>
+            <div class="v">0 条
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">纳入动作</div>
+            <div class="v dash">—
+            </div>
+          </div>
+        </div>
+        <div class="tr-chips">
+<span class="tr-chip amber">范围待锁定</span>        </div>
+      </article>
+      <article class="tr-stage green">
+        <div class="tr-stage-head">
+          <div class="tr-stage-no">03</div>
+          <div class="tr-stage-title">
+            <h2>WBS 分解</h2>
+            <div class="sub">把版本需求拆成可交付任务</div>
+          </div>
+          <div class="tr-stage-right">
+            <span class="tr-badge green">48/174 完成</span>
+            <span class="tr-stage-time">—</span>
+            <span class="tr-stage-actor">chen.pm、li.dev、li.pm、wang.qa、wu.dev、zhang.pm、zhao.dev、zhou.plan、zhou.pm</span>
+          </div>
+        </div>
+<div class="tr-stage-body">版本范围展开为 174 个 WBS 任务，按任务状态日志还原实际起止。</div>        <div class="tr-stage-detail cols-2">
+          <div class="di">
+            <div class="k">WBS 关联</div>
+            <div class="v">已关联 174 个任务
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">任务总数</div>
+            <div class="v">174 个
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">已完成</div>
+            <div class="v">48 个
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">实际完成</div>
+            <div class="v dash">—
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">时间来源</div>
+            <div class="v">WBS 操作日志
+            </div>
+          </div>
+        </div>
+        <div class="tr-chips">
+<span class="tr-chip blue">计划与实际对照</span>        </div>
+        <div class="tr-table-wrap">
+          <table class="tr-table">
+            <thead><tr><th>WBS</th><th>任务</th><th>负责人</th><th>状态</th><th>计划</th><th>实际</th></tr></thead>
+            <tbody><tr><td>1</td><td>9.9.4 需求交付 · 阶段 1</td><td>chen.pm</td><td>进行中</td><td>2026-11-16 → 2026-12-06</td><td>— → —</td></tr><tr><td>2</td><td>9.9.4 设计实现 · 阶段 2</td><td>li.pm</td><td>进行中</td><td>2026-11-21 → 2026-12-11</td><td>— → —</td></tr><tr><td>3</td><td>9.9.4 测试发布 · 阶段 3</td><td>zhou.pm</td><td>进行中</td><td>2026-11-26 → 2026-12-16</td><td>— → —</td></tr><tr><td>4</td><td>9.9.4 认证 · 阶段 4</td><td>zhao.dev</td><td>进行中</td><td>2026-12-01 → 2026-12-21</td><td>— → —</td></tr><tr><td>5</td><td>9.9.4 量产准备 · 阶段 5</td><td>zhang.pm</td><td>进行中</td><td>2026-12-06 → 2026-12-26</td><td>— → —</td></tr><tr><td>6</td><td>9.9.4 结项 · 阶段 6</td><td>li.dev</td><td>进行中</td><td>2026-12-11 → 2026-12-31</td><td>— → —</td></tr><tr><td>1.1</td><td>子任务 1.1 · 编码</td><td>li.pm</td><td>进行中</td><td>2026-11-22 → 2026-12-12</td><td>— → —</td></tr><tr><td>1.1.1</td><td>三级任务 1.1.1 · 文档</td><td>zhou.pm</td><td>进行中</td><td>2026-12-02 → 2026-12-17</td><td>— → —</td></tr><tr><td>1.1.2</td><td>三级任务 1.1.2 · 联调</td><td>zhao.dev</td><td>已完成</td><td>2026-12-03 → 2026-12-18</td><td>— → —</td></tr><tr><td>1.1.3</td><td>三级任务 1.1.3 · 缺陷修复</td><td>zhang.pm</td><td>未开始</td><td>2026-12-04 → 2026-12-19</td><td>— → —</td></tr><tr><td>1.1.4</td><td>三级任务 1.1.4 · 缺陷修复</td><td>li.dev</td><td>进行中</td><td>2026-12-05 → 2026-12-20</td><td>— → —</td></tr><tr><td>1.1.5</td><td>三级任务 1.1.5 · 联调</td><td>wu.dev</td><td>已完成</td><td>2026-12-06 → 2026-12-21</td><td>— → —</td></tr><tr><td>1.1.6</td><td>三级任务 1.1.6 · 文档</td><td>wang.qa</td><td>未开始</td><td>2026-12-07 → 2026-12-22</td><td>— → —</td></tr><tr><td>1.2</td><td>子任务 1.2 · 方案细化</td><td>zhou.pm</td><td>进行中</td><td>2026-11-23 → 2026-12-13</td><td>— → —</td></tr><tr><td>1.2.1</td><td>三级任务 1.2.1 · 联调</td><td>zhao.dev</td><td>进行中</td><td>2026-12-02 → 2026-12-17</td><td>— → —</td></tr><tr><td>1.2.2</td><td>三级任务 1.2.2 · 单元测试</td><td>zhang.pm</td><td>已完成</td><td>2026-12-03 → 2026-12-18</td><td>— → —</td></tr><tr><td>1.2.3</td><td>三级任务 1.2.3 · 单元测试</td><td>li.dev</td><td>未开始</td><td>2026-12-04 → 2026-12-19</td><td>— → —</td></tr><tr><td>1.2.4</td><td>三级任务 1.2.4 · 单元测试</td><td>wu.dev</td><td>进行中</td><td>2026-12-05 → 2026-12-20</td><td>— → —</td></tr><tr><td>1.2.5</td><td>三级任务 1.2.5 · 单元测试</td><td>wang.qa</td><td>已完成</td><td>2026-12-06 → 2026-12-21</td><td>— → —</td></tr><tr><td>1.2.6</td><td>三级任务 1.2.6 · 单元测试</td><td>zhou.plan</td><td>未开始</td><td>2026-12-07 → 2026-12-22</td><td>— → —</td></tr><tr><td>1.3</td><td>子任务 1.3 · 方案细化</td><td>zhao.dev</td><td>进行中</td><td>2026-11-24 → 2026-12-14</td><td>— → —</td></tr><tr><td>1.3.1</td><td>三级任务 1.3.1 · 联调</td><td>zhang.pm</td><td>进行中</td><td>2026-12-02 → 2026-12-17</td><td>— → —</td></tr><tr><td>1.3.2</td><td>三级任务 1.3.2 · 缺陷修复</td><td>li.dev</td><td>已完成</td><td>2026-12-03 → 2026-12-18</td><td>— → —</td></tr><tr><td>1.3.3</td><td>三级任务 1.3.3 · 联调</td><td>wu.dev</td><td>未开始</td><td>2026-12-04 → 2026-12-19</td><td>— → —</td></tr><tr><td>1.3.4</td><td>三级任务 1.3.4 · 单元测试</td><td>wang.qa</td><td>进行中</td><td>2026-12-05 → 2026-12-20</td><td>— → —</td></tr><tr><td>1.3.5</td><td>三级任务 1.3.5 · 联调</td><td>zhou.plan</td><td>已完成</td><td>2026-12-06 → 2026-12-21</td><td>— → —</td></tr><tr><td>1.3.6</td><td>三级任务 1.3.6 · 缺陷修复</td><td>chen.pm</td><td>未开始</td><td>2026-12-07 → 2026-12-22</td><td>— → —</td></tr><tr><td>1.4</td><td>子任务 1.4 · 方案细化</td><td>zhang.pm</td><td>进行中</td><td>2026-11-25 → 2026-12-15</td><td>— → —</td></tr><tr><td>1.4.1</td><td>三级任务 1.4.1 · 文档</td><td>li.dev</td><td>进行中</td><td>2026-12-02 → 2026-12-17</td><td>— → —</td></tr><tr><td>1.4.2</td><td>三级任务 1.4.2 · 文档</td><td>wu.dev</td><td>已完成</td><td>2026-12-03 → 2026-12-18</td><td>— → —</td></tr><tr><td>1.4.3</td><td>三级任务 1.4.3 · 文档</td><td>wang.qa</td><td>未开始</td><td>2026-12-04 → 2026-12-19</td><td>— → —</td></tr><tr><td>1.4.4</td><td>三级任务 1.4.4 · 文档</td><td>zhou.plan</td><td>进行中</td><td>2026-12-05 → 2026-12-20</td><td>— → —</td></tr><tr><td>1.4.5</td><td>三级任务 1.4.5 · 单元测试</td><td>chen.pm</td><td>已完成</td><td>2026-12-06 → 2026-12-21</td><td>— → —</td></tr><tr><td>1.4.6</td><td>三级任务 1.4.6 · 缺陷修复</td><td>li.pm</td><td>未开始</td><td>2026-12-07 → 2026-12-22</td><td>— → —</td></tr><tr><td>2.1</td><td>子任务 2.1 · 方案细化</td><td>zhou.pm</td><td>进行中</td><td>2026-11-22 → 2026-12-12</td><td>— → —</td></tr><tr><td>2.1.1</td><td>三级任务 2.1.1 · 联调</td><td>zhao.dev</td><td>进行中</td><td>2026-12-02 → 2026-12-17</td><td>— → —</td></tr><tr><td>2.1.2</td><td>三级任务 2.1.2 · 单元测试</td><td>zhang.pm</td><td>已完成</td><td>2026-12-03 → 2026-12-18</td><td>— → —</td></tr><tr><td>2.1.3</td><td>三级任务 2.1.3 · 单元测试</td><td>li.dev</td><td>未开始</td><td>2026-12-04 → 2026-12-19</td><td>— → —</td></tr><tr><td>2.1.4</td><td>三级任务 2.1.4 · 缺陷修复</td><td>wu.dev</td><td>进行中</td><td>2026-12-05 → 2026-12-20</td><td>— → —</td></tr><tr><td>2.1.5</td><td>三级任务 2.1.5 · 单元测试</td><td>wang.qa</td><td>已完成</td><td>2026-12-06 → 2026-12-21</td><td>— → —</td></tr><tr><td>2.1.6</td><td>三级任务 2.1.6 · 联调</td><td>zhou.plan</td><td>未开始</td><td>2026-12-07 → 2026-12-22</td><td>— → —</td></tr><tr><td>2.2</td><td>子任务 2.2 · 自测</td><td>zhao.dev</td><td>进行中</td><td>2026-11-23 → 2026-12-13</td><td>— → —</td></tr><tr><td>2.2.1</td><td>三级任务 2.2.1 · 缺陷修复</td><td>zhang.pm</td><td>进行中</td><td>2026-12-02 → 2026-12-17</td><td>— → —</td></tr><tr><td>2.2.2</td><td>三级任务 2.2.2 · 缺陷修复</td><td>li.dev</td><td>已完成</td><td>2026-12-03 → 2026-12-18</td><td>— → —</td></tr><tr><td>2.2.3</td><td>三级任务 2.2.3 · 缺陷修复</td><td>wu.dev</td><td>未开始</td><td>2026-12-04 → 2026-12-19</td><td>— → —</td></tr><tr><td>2.2.4</td><td>三级任务 2.2.4 · 联调</td><td>wang.qa</td><td>进行中</td><td>2026-12-05 → 2026-12-20</td><td>— → —</td></tr><tr><td>2.2.5</td><td>三级任务 2.2.5 · 缺陷修复</td><td>zhou.plan</td><td>已完成</td><td>2026-12-06 → 2026-12-21</td><td>— → —</td></tr><tr><td>2.2.6</td><td>三级任务 2.2.6 · 文档</td><td>chen.pm</td><td>未开始</td><td>2026-12-07 → 2026-12-22</td><td>— → —</td></tr><tr><td>2.3</td><td>子任务 2.3 · 编码</td><td>zhang.pm</td><td>进行中</td><td>2026-11-24 → 2026-12-14</td><td>— → —</td></tr><tr><td>2.3.1</td><td>三级任务 2.3.1 · 缺陷修复</td><td>li.dev</td><td>进行中</td><td>2026-12-02 → 2026-12-17</td><td>— → —</td></tr><tr><td>2.3.2</td><td>三级任务 2.3.2 · 单元测试</td><td>wu.dev</td><td>已完成</td><td>2026-12-03 → 2026-12-18</td><td>— → —</td></tr><tr><td>2.3.3</td><td>三级任务 2.3.3 · 缺陷修复</td><td>wang.qa</td><td>未开始</td><td>2026-12-04 → 2026-12-19</td><td>— → —</td></tr><tr><td>2.3.4</td><td>三级任务 2.3.4 · 单元测试</td><td>zhou.plan</td><td>进行中</td><td>2026-12-05 → 2026-12-20</td><td>— → —</td></tr><tr><td>2.3.5</td><td>三级任务 2.3.5 · 文档</td><td>chen.pm</td><td>已完成</td><td>2026-12-06 → 2026-12-21</td><td>— → —</td></tr><tr><td>2.3.6</td><td>三级任务 2.3.6 · 联调</td><td>li.pm</td><td>未开始</td><td>2026-12-07 → 2026-12-22</td><td>— → —</td></tr><tr><td>2.4</td><td>子任务 2.4 · 自测</td><td>li.dev</td><td>进行中</td><td>2026-11-25 → 2026-12-15</td><td>— → —</td></tr><tr><td>2.4.1</td><td>三级任务 2.4.1 · 缺陷修复</td><td>wu.dev</td><td>进行中</td><td>2026-12-02 → 2026-12-17</td><td>— → —</td></tr><tr><td>2.4.2</td><td>三级任务 2.4.2 · 单元测试</td><td>wang.qa</td><td>已完成</td><td>2026-12-03 → 2026-12-18</td><td>— → —</td></tr><tr><td>2.4.3</td><td>三级任务 2.4.3 · 联调</td><td>zhou.plan</td><td>未开始</td><td>2026-12-04 → 2026-12-19</td><td>— → —</td></tr><tr><td>2.4.4</td><td>三级任务 2.4.4 · 文档</td><td>chen.pm</td><td>进行中</td><td>2026-12-05 → 2026-12-20</td><td>— → —</td></tr><tr><td>2.4.5</td><td>三级任务 2.4.5 · 缺陷修复</td><td>li.pm</td><td>已完成</td><td>2026-12-06 → 2026-12-21</td><td>— → —</td></tr><tr><td>2.4.6</td><td>三级任务 2.4.6 · 缺陷修复</td><td>zhou.pm</td><td>未开始</td><td>2026-12-07 → 2026-12-22</td><td>— → —</td></tr><tr><td>3.1</td><td>子任务 3.1 · 编码</td><td>zhao.dev</td><td>进行中</td><td>2026-11-22 → 2026-12-12</td><td>— → —</td></tr><tr><td>3.1.1</td><td>三级任务 3.1.1 · 缺陷修复</td><td>zhang.pm</td><td>进行中</td><td>2026-12-02 → 2026-12-17</td><td>— → —</td></tr><tr><td>3.1.2</td><td>三级任务 3.1.2 · 文档</td><td>li.dev</td><td>已完成</td><td>2026-12-03 → 2026-12-18</td><td>— → —</td></tr><tr><td>3.1.3</td><td>三级任务 3.1.3 · 缺陷修复</td><td>wu.dev</td><td>未开始</td><td>2026-12-04 → 2026-12-19</td><td>— → —</td></tr><tr><td>3.1.4</td><td>三级任务 3.1.4 · 联调</td><td>wang.qa</td><td>进行中</td><td>2026-12-05 → 2026-12-20</td><td>— → —</td></tr><tr><td>3.1.5</td><td>三级任务 3.1.5 · 单元测试</td><td>zhou.plan</td><td>已完成</td><td>2026-12-06 → 2026-12-21</td><td>— → —</td></tr><tr><td>3.1.6</td><td>三级任务 3.1.6 · 文档</td><td>chen.pm</td><td>未开始</td><td>2026-12-07 → 2026-12-22</td><td>— → —</td></tr><tr><td>3.2</td><td>子任务 3.2 · 评审</td><td>zhang.pm</td><td>进行中</td><td>2026-11-23 → 2026-12-13</td><td>— → —</td></tr><tr><td>3.2.1</td><td>三级任务 3.2.1 · 联调</td><td>li.dev</td><td>进行中</td><td>2026-12-02 → 2026-12-17</td><td>— → —</td></tr><tr><td>3.2.2</td><td>三级任务 3.2.2 · 联调</td><td>wu.dev</td><td>已完成</td><td>2026-12-03 → 2026-12-18</td><td>— → —</td></tr><tr><td>3.2.3</td><td>三级任务 3.2.3 · 文档</td><td>wang.qa</td><td>未开始</td><td>2026-12-04 → 2026-12-19</td><td>— → —</td></tr><tr><td>3.2.4</td><td>三级任务 3.2.4 · 缺陷修复</td><td>zhou.plan</td><td>进行中</td><td>2026-12-05 → 2026-12-20</td><td>— → —</td></tr><tr><td>3.2.5</td><td>三级任务 3.2.5 · 单元测试</td><td>chen.pm</td><td>已完成</td><td>2026-12-06 → 2026-12-21</td><td>— → —</td></tr><tr><td>3.2.6</td><td>三级任务 3.2.6 · 缺陷修复</td><td>li.pm</td><td>未开始</td><td>2026-12-07 → 2026-12-22</td><td>— → —</td></tr><tr><td>3.3</td><td>子任务 3.3 · 编码</td><td>li.dev</td><td>进行中</td><td>2026-11-24 → 2026-12-14</td><td>— → —</td></tr><tr><td>3.3.1</td><td>三级任务 3.3.1 · 缺陷修复</td><td>wu.dev</td><td>进行中</td><td>2026-12-02 → 2026-12-17</td><td>— → —</td></tr><tr><td>3.3.2</td><td>三级任务 3.3.2 · 文档</td><td>wang.qa</td><td>已完成</td><td>2026-12-03 → 2026-12-18</td><td>— → —</td></tr><tr><td>3.3.3</td><td>三级任务 3.3.3 · 联调</td><td>zhou.plan</td><td>未开始</td><td>2026-12-04 → 2026-12-19</td><td>— → —</td></tr><tr><td>3.3.4</td><td>三级任务 3.3.4 · 联调</td><td>chen.pm</td><td>进行中</td><td>2026-12-05 → 2026-12-20</td><td>— → —</td></tr><tr><td>3.3.5</td><td>三级任务 3.3.5 · 单元测试</td><td>li.pm</td><td>已完成</td><td>2026-12-06 → 2026-12-21</td><td>— → —</td></tr><tr><td>3.3.6</td><td>三级任务 3.3.6 · 文档</td><td>zhou.pm</td><td>未开始</td><td>2026-12-07 → 2026-12-22</td><td>— → —</td></tr><tr><td>3.4</td><td>子任务 3.4 · 方案细化</td><td>wu.dev</td><td>进行中</td><td>2026-11-25 → 2026-12-15</td><td>— → —</td></tr><tr><td>3.4.1</td><td>三级任务 3.4.1 · 缺陷修复</td><td>wang.qa</td><td>进行中</td><td>2026-12-02 → 2026-12-17</td><td>— → —</td></tr><tr><td>3.4.2</td><td>三级任务 3.4.2 · 文档</td><td>zhou.plan</td><td>已完成</td><td>2026-12-03 → 2026-12-18</td><td>— → —</td></tr><tr><td>3.4.3</td><td>三级任务 3.4.3 · 缺陷修复</td><td>chen.pm</td><td>未开始</td><td>2026-12-04 → 2026-12-19</td><td>— → —</td></tr><tr><td>3.4.4</td><td>三级任务 3.4.4 · 缺陷修复</td><td>li.pm</td><td>进行中</td><td>2026-12-05 → 2026-12-20</td><td>— → —</td></tr><tr><td>3.4.5</td><td>三级任务 3.4.5 · 联调</td><td>zhou.pm</td><td>已完成</td><td>2026-12-06 → 2026-12-21</td><td>— → —</td></tr><tr><td>3.4.6</td><td>三级任务 3.4.6 · 文档</td><td>zhao.dev</td><td>未开始</td><td>2026-12-07 → 2026-12-22</td><td>— → —</td></tr><tr><td>4.1</td><td>子任务 4.1 · 编码</td><td>zhang.pm</td><td>进行中</td><td>2026-11-22 → 2026-12-12</td><td>— → —</td></tr><tr><td>4.1.1</td><td>三级任务 4.1.1 · 缺陷修复</td><td>li.dev</td><td>进行中</td><td>2026-12-02 → 2026-12-17</td><td>— → —</td></tr><tr><td>4.1.2</td><td>三级任务 4.1.2 · 联调</td><td>wu.dev</td><td>已完成</td><td>2026-12-03 → 2026-12-18</td><td>— → —</td></tr><tr><td>4.1.3</td><td>三级任务 4.1.3 · 缺陷修复</td><td>wang.qa</td><td>未开始</td><td>2026-12-04 → 2026-12-19</td><td>— → —</td></tr><tr><td>4.1.4</td><td>三级任务 4.1.4 · 联调</td><td>zhou.plan</td><td>进行中</td><td>2026-12-05 → 2026-12-20</td><td>— → —</td></tr><tr><td>4.1.5</td><td>三级任务 4.1.5 · 缺陷修复</td><td>chen.pm</td><td>已完成</td><td>2026-12-06 → 2026-12-21</td><td>— → —</td></tr><tr><td>4.1.6</td><td>三级任务 4.1.6 · 缺陷修复</td><td>li.pm</td><td>未开始</td><td>2026-12-07 → 2026-12-22</td><td>— → —</td></tr><tr><td>4.2</td><td>子任务 4.2 · 方案细化</td><td>li.dev</td><td>进行中</td><td>2026-11-23 → 2026-12-13</td><td>— → —</td></tr><tr><td>4.2.1</td><td>三级任务 4.2.1 · 缺陷修复</td><td>wu.dev</td><td>进行中</td><td>2026-12-02 → 2026-12-17</td><td>— → —</td></tr><tr><td>4.2.2</td><td>三级任务 4.2.2 · 单元测试</td><td>wang.qa</td><td>已完成</td><td>2026-12-03 → 2026-12-18</td><td>— → —</td></tr><tr><td>4.2.3</td><td>三级任务 4.2.3 · 缺陷修复</td><td>zhou.plan</td><td>未开始</td><td>2026-12-04 → 2026-12-19</td><td>— → —</td></tr><tr><td>4.2.4</td><td>三级任务 4.2.4 · 单元测试</td><td>chen.pm</td><td>进行中</td><td>2026-12-05 → 2026-12-20</td><td>— → —</td></tr><tr><td>4.2.5</td><td>三级任务 4.2.5 · 缺陷修复</td><td>li.pm</td><td>已完成</td><td>2026-12-06 → 2026-12-21</td><td>— → —</td></tr><tr><td>4.2.6</td><td>三级任务 4.2.6 · 缺陷修复</td><td>zhou.pm</td><td>未开始</td><td>2026-12-07 → 2026-12-22</td><td>— → —</td></tr><tr><td>4.3</td><td>子任务 4.3 · 评审</td><td>wu.dev</td><td>进行中</td><td>2026-11-24 → 2026-12-14</td><td>— → —</td></tr><tr><td>4.3.1</td><td>三级任务 4.3.1 · 文档</td><td>wang.qa</td><td>进行中</td><td>2026-12-02 → 2026-12-17</td><td>— → —</td></tr><tr><td>4.3.2</td><td>三级任务 4.3.2 · 缺陷修复</td><td>zhou.plan</td><td>已完成</td><td>2026-12-03 → 2026-12-18</td><td>— → —</td></tr><tr><td>4.3.3</td><td>三级任务 4.3.3 · 缺陷修复</td><td>chen.pm</td><td>未开始</td><td>2026-12-04 → 2026-12-19</td><td>— → —</td></tr><tr><td>4.3.4</td><td>三级任务 4.3.4 · 缺陷修复</td><td>li.pm</td><td>进行中</td><td>2026-12-05 → 2026-12-20</td><td>— → —</td></tr><tr><td>4.3.5</td><td>三级任务 4.3.5 · 文档</td><td>zhou.pm</td><td>已完成</td><td>2026-12-06 → 2026-12-21</td><td>— → —</td></tr><tr><td>4.3.6</td><td>三级任务 4.3.6 · 联调</td><td>zhao.dev</td><td>未开始</td><td>2026-12-07 → 2026-12-22</td><td>— → —</td></tr><tr><td>4.4</td><td>子任务 4.4 · 编码</td><td>wang.qa</td><td>进行中</td><td>2026-11-25 → 2026-12-15</td><td>— → —</td></tr><tr><td>4.4.1</td><td>三级任务 4.4.1 · 单元测试</td><td>zhou.plan</td><td>进行中</td><td>2026-12-02 → 2026-12-17</td><td>— → —</td></tr><tr><td>4.4.2</td><td>三级任务 4.4.2 · 文档</td><td>chen.pm</td><td>已完成</td><td>2026-12-03 → 2026-12-18</td><td>— → —</td></tr><tr><td>4.4.3</td><td>三级任务 4.4.3 · 联调</td><td>li.pm</td><td>未开始</td><td>2026-12-04 → 2026-12-19</td><td>— → —</td></tr><tr><td>4.4.4</td><td>三级任务 4.4.4 · 文档</td><td>zhou.pm</td><td>进行中</td><td>2026-12-05 → 2026-12-20</td><td>— → —</td></tr><tr><td>4.4.5</td><td>三级任务 4.4.5 · 缺陷修复</td><td>zhao.dev</td><td>已完成</td><td>2026-12-06 → 2026-12-21</td><td>— → —</td></tr><tr><td>4.4.6</td><td>三级任务 4.4.6 · 缺陷修复</td><td>zhang.pm</td><td>未开始</td><td>2026-12-07 → 2026-12-22</td><td>— → —</td></tr><tr><td>5.1</td><td>子任务 5.1 · 编码</td><td>li.dev</td><td>进行中</td><td>2026-11-22 → 2026-12-12</td><td>— → —</td></tr><tr><td>5.1.1</td><td>三级任务 5.1.1 · 缺陷修复</td><td>wu.dev</td><td>进行中</td><td>2026-12-02 → 2026-12-17</td><td>— → —</td></tr><tr><td>5.1.2</td><td>三级任务 5.1.2 · 联调</td><td>wang.qa</td><td>已完成</td><td>2026-12-03 → 2026-12-18</td><td>— → —</td></tr><tr><td>5.1.3</td><td>三级任务 5.1.3 · 联调</td><td>zhou.plan</td><td>未开始</td><td>2026-12-04 → 2026-12-19</td><td>— → —</td></tr><tr><td>5.1.4</td><td>三级任务 5.1.4 · 文档</td><td>chen.pm</td><td>进行中</td><td>2026-12-05 → 2026-12-20</td><td>— → —</td></tr><tr><td>5.1.5</td><td>三级任务 5.1.5 · 缺陷修复</td><td>li.pm</td><td>已完成</td><td>2026-12-06 → 2026-12-21</td><td>— → —</td></tr><tr><td>5.1.6</td><td>三级任务 5.1.6 · 文档</td><td>zhou.pm</td><td>未开始</td><td>2026-12-07 → 2026-12-22</td><td>— → —</td></tr><tr><td>5.2</td><td>子任务 5.2 · 自测</td><td>wu.dev</td><td>进行中</td><td>2026-11-23 → 2026-12-13</td><td>— → —</td></tr><tr><td>5.2.1</td><td>三级任务 5.2.1 · 单元测试</td><td>wang.qa</td><td>进行中</td><td>2026-12-02 → 2026-12-17</td><td>— → —</td></tr><tr><td>5.2.2</td><td>三级任务 5.2.2 · 缺陷修复</td><td>zhou.plan</td><td>已完成</td><td>2026-12-03 → 2026-12-18</td><td>— → —</td></tr><tr><td>5.2.3</td><td>三级任务 5.2.3 · 联调</td><td>chen.pm</td><td>未开始</td><td>2026-12-04 → 2026-12-19</td><td>— → —</td></tr><tr><td>5.2.4</td><td>三级任务 5.2.4 · 联调</td><td>li.pm</td><td>进行中</td><td>2026-12-05 → 2026-12-20</td><td>— → —</td></tr><tr><td>5.2.5</td><td>三级任务 5.2.5 · 文档</td><td>zhou.pm</td><td>已完成</td><td>2026-12-06 → 2026-12-21</td><td>— → —</td></tr><tr><td>5.2.6</td><td>三级任务 5.2.6 · 联调</td><td>zhao.dev</td><td>未开始</td><td>2026-12-07 → 2026-12-22</td><td>— → —</td></tr><tr><td>5.3</td><td>子任务 5.3 · 评审</td><td>wang.qa</td><td>进行中</td><td>2026-11-24 → 2026-12-14</td><td>— → —</td></tr><tr><td>5.3.1</td><td>三级任务 5.3.1 · 单元测试</td><td>zhou.plan</td><td>进行中</td><td>2026-12-02 → 2026-12-17</td><td>— → —</td></tr><tr><td>5.3.2</td><td>三级任务 5.3.2 · 缺陷修复</td><td>chen.pm</td><td>已完成</td><td>2026-12-03 → 2026-12-18</td><td>— → —</td></tr><tr><td>5.3.3</td><td>三级任务 5.3.3 · 单元测试</td><td>li.pm</td><td>未开始</td><td>2026-12-04 → 2026-12-19</td><td>— → —</td></tr><tr><td>5.3.4</td><td>三级任务 5.3.4 · 缺陷修复</td><td>zhou.pm</td><td>进行中</td><td>2026-12-05 → 2026-12-20</td><td>— → —</td></tr><tr><td>5.3.5</td><td>三级任务 5.3.5 · 单元测试</td><td>zhao.dev</td><td>已完成</td><td>2026-12-06 → 2026-12-21</td><td>— → —</td></tr><tr><td>5.3.6</td><td>三级任务 5.3.6 · 单元测试</td><td>zhang.pm</td><td>未开始</td><td>2026-12-07 → 2026-12-22</td><td>— → —</td></tr><tr><td>5.4</td><td>子任务 5.4 · 方案细化</td><td>zhou.plan</td><td>进行中</td><td>2026-11-25 → 2026-12-15</td><td>— → —</td></tr><tr><td>5.4.1</td><td>三级任务 5.4.1 · 文档</td><td>chen.pm</td><td>进行中</td><td>2026-12-02 → 2026-12-17</td><td>— → —</td></tr><tr><td>5.4.2</td><td>三级任务 5.4.2 · 联调</td><td>li.pm</td><td>已完成</td><td>2026-12-03 → 2026-12-18</td><td>— → —</td></tr><tr><td>5.4.3</td><td>三级任务 5.4.3 · 联调</td><td>zhou.pm</td><td>未开始</td><td>2026-12-04 → 2026-12-19</td><td>— → —</td></tr><tr><td>5.4.4</td><td>三级任务 5.4.4 · 单元测试</td><td>zhao.dev</td><td>进行中</td><td>2026-12-05 → 2026-12-20</td><td>— → —</td></tr><tr><td>5.4.5</td><td>三级任务 5.4.5 · 文档</td><td>zhang.pm</td><td>已完成</td><td>2026-12-06 → 2026-12-21</td><td>— → —</td></tr><tr><td>5.4.6</td><td>三级任务 5.4.6 · 文档</td><td>li.dev</td><td>未开始</td><td>2026-12-07 → 2026-12-22</td><td>— → —</td></tr><tr><td>6.1</td><td>子任务 6.1 · 方案细化</td><td>wu.dev</td><td>进行中</td><td>2026-11-22 → 2026-12-12</td><td>— → —</td></tr><tr><td>6.1.1</td><td>三级任务 6.1.1 · 文档</td><td>wang.qa</td><td>进行中</td><td>2026-12-02 → 2026-12-17</td><td>— → —</td></tr><tr><td>6.1.2</td><td>三级任务 6.1.2 · 缺陷修复</td><td>zhou.plan</td><td>已完成</td><td>2026-12-03 → 2026-12-18</td><td>— → —</td></tr><tr><td>6.1.3</td><td>三级任务 6.1.3 · 单元测试</td><td>chen.pm</td><td>未开始</td><td>2026-12-04 → 2026-12-19</td><td>— → —</td></tr><tr><td>6.1.4</td><td>三级任务 6.1.4 · 单元测试</td><td>li.pm</td><td>进行中</td><td>2026-12-05 → 2026-12-20</td><td>— → —</td></tr><tr><td>6.1.5</td><td>三级任务 6.1.5 · 单元测试</td><td>zhou.pm</td><td>已完成</td><td>2026-12-06 → 2026-12-21</td><td>— → —</td></tr><tr><td>6.1.6</td><td>三级任务 6.1.6 · 缺陷修复</td><td>zhao.dev</td><td>未开始</td><td>2026-12-07 → 2026-12-22</td><td>— → —</td></tr><tr><td>6.2</td><td>子任务 6.2 · 方案细化</td><td>wang.qa</td><td>进行中</td><td>2026-11-23 → 2026-12-13</td><td>— → —</td></tr><tr><td>6.2.1</td><td>三级任务 6.2.1 · 单元测试</td><td>zhou.plan</td><td>进行中</td><td>2026-12-02 → 2026-12-17</td><td>— → —</td></tr><tr><td>6.2.2</td><td>三级任务 6.2.2 · 单元测试</td><td>chen.pm</td><td>已完成</td><td>2026-12-03 → 2026-12-18</td><td>— → —</td></tr><tr><td>6.2.3</td><td>三级任务 6.2.3 · 文档</td><td>li.pm</td><td>未开始</td><td>2026-12-04 → 2026-12-19</td><td>— → —</td></tr><tr><td>6.2.4</td><td>三级任务 6.2.4 · 文档</td><td>zhou.pm</td><td>进行中</td><td>2026-12-05 → 2026-12-20</td><td>— → —</td></tr><tr><td>6.2.5</td><td>三级任务 6.2.5 · 单元测试</td><td>zhao.dev</td><td>已完成</td><td>2026-12-06 → 2026-12-21</td><td>— → —</td></tr><tr><td>6.2.6</td><td>三级任务 6.2.6 · 联调</td><td>zhang.pm</td><td>未开始</td><td>2026-12-07 → 2026-12-22</td><td>— → —</td></tr><tr><td>6.3</td><td>子任务 6.3 · 方案细化</td><td>zhou.plan</td><td>进行中</td><td>2026-11-24 → 2026-12-14</td><td>— → —</td></tr><tr><td>6.3.1</td><td>三级任务 6.3.1 · 联调</td><td>chen.pm</td><td>进行中</td><td>2026-12-02 → 2026-12-17</td><td>— → —</td></tr><tr><td>6.3.2</td><td>三级任务 6.3.2 · 联调</td><td>li.pm</td><td>已完成</td><td>2026-12-03 → 2026-12-18</td><td>— → —</td></tr><tr><td>6.3.3</td><td>三级任务 6.3.3 · 缺陷修复</td><td>zhou.pm</td><td>未开始</td><td>2026-12-04 → 2026-12-19</td><td>— → —</td></tr><tr><td>6.3.4</td><td>三级任务 6.3.4 · 单元测试</td><td>zhao.dev</td><td>进行中</td><td>2026-12-05 → 2026-12-20</td><td>— → —</td></tr><tr><td>6.3.5</td><td>三级任务 6.3.5 · 单元测试</td><td>zhang.pm</td><td>已完成</td><td>2026-12-06 → 2026-12-21</td><td>— → —</td></tr><tr><td>6.3.6</td><td>三级任务 6.3.6 · 联调</td><td>li.dev</td><td>未开始</td><td>2026-12-07 → 2026-12-22</td><td>— → —</td></tr><tr><td>6.4</td><td>子任务 6.4 · 编码</td><td>chen.pm</td><td>进行中</td><td>2026-11-25 → 2026-12-15</td><td>— → —</td></tr><tr><td>6.4.1</td><td>三级任务 6.4.1 · 缺陷修复</td><td>li.pm</td><td>进行中</td><td>2026-12-02 → 2026-12-17</td><td>— → —</td></tr><tr><td>6.4.2</td><td>三级任务 6.4.2 · 联调</td><td>zhou.pm</td><td>已完成</td><td>2026-12-03 → 2026-12-18</td><td>— → —</td></tr><tr><td>6.4.3</td><td>三级任务 6.4.3 · 缺陷修复</td><td>zhao.dev</td><td>未开始</td><td>2026-12-04 → 2026-12-19</td><td>— → —</td></tr><tr><td>6.4.4</td><td>三级任务 6.4.4 · 文档</td><td>zhang.pm</td><td>进行中</td><td>2026-12-05 → 2026-12-20</td><td>— → —</td></tr><tr><td>6.4.5</td><td>三级任务 6.4.5 · 文档</td><td>li.dev</td><td>已完成</td><td>2026-12-06 → 2026-12-21</td><td>— → —</td></tr><tr><td>6.4.6</td><td>三级任务 6.4.6 · 联调</td><td>wu.dev</td><td>未开始</td><td>2026-12-07 → 2026-12-22</td><td>— → —</td></tr></tbody>
+          </table>
+        </div>
+      </article>
+      <article class="tr-stage muted">
+        <div class="tr-stage-head">
+          <div class="tr-stage-no">04</div>
+          <div class="tr-stage-title">
+            <h2>发起转测</h2>
+            <div class="sub">版本交给部门测试承接</div>
+          </div>
+          <div class="tr-stage-right">
+            <span class="tr-badge muted">未转测</span>
+            <span class="tr-stage-time">—</span>
+            <span class="tr-stage-actor">—</span>
+          </div>
+        </div>
+<div class="tr-stage-body">尚未进入部门测试，转测后自动生成测试任务。</div>        <div class="tr-stage-detail cols-2">
+          <div class="di">
+            <div class="k">测试任务</div>
+            <div class="v">SC PLT 9.9.4 版本测试
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">批次</div>
+            <div class="v dash">—
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">测试负责人</div>
+            <div class="v">wang.qa
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">提交时间</div>
+            <div class="v dash">—
+            </div>
+          </div>
+        </div>
+        <div class="tr-chips">
+<span class="tr-chip amber">转测单待确认</span>        </div>
+        <div class="tr-actions">
+          <a class="tr-action soft" href="/dept_testing/tasks/42?tab=exec" target="_blank" rel="noopener">查看测试任务 <span aria-hidden="true">→</span></a>
+          <a class="tr-action soft" href="/dept_testing/tasks/42?tab=transfer" target="_blank" rel="noopener">查看转测单 <span aria-hidden="true">→</span></a>
+        </div>
+      </article>
+      <article class="tr-stage muted">
+        <div class="tr-stage-head">
+          <div class="tr-stage-no">05</div>
+          <div class="tr-stage-title">
+            <h2>转测会签</h2>
+            <div class="sub">研发确认 + 测试接收</div>
+          </div>
+          <div class="tr-stage-right">
+            <span class="tr-badge muted">未转测</span>
+            <span class="tr-stage-time">—</span>
+            <span class="tr-stage-actor">—</span>
+          </div>
+        </div>
+<div class="tr-stage-body">尚未转测，无需会签。</div>        <div class="tr-stage-detail cols-2">
+          <div class="di">
+            <div class="k">研发确认</div>
+            <div class="v dash">—
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">研发确认时间</div>
+            <div class="v dash">—
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">测试接收</div>
+            <div class="v dash">—
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">测试接收时间</div>
+            <div class="v dash">—
+            </div>
+          </div>
+        </div>
+        <div class="tr-chips">
+<span class="tr-chip amber">会签待确认</span>        </div>
+      </article>
+      <article class="tr-stage muted">
+        <div class="tr-stage-head">
+          <div class="tr-stage-no">06</div>
+          <div class="tr-stage-title">
+            <h2>测试执行并完成</h2>
+            <div class="sub">用例、缺陷、报告、被测产物归档</div>
+          </div>
+          <div class="tr-stage-right">
+            <span class="tr-badge muted">—</span>
+            <span class="tr-stage-time">—</span>
+            <span class="tr-stage-actor">—</span>
+          </div>
+        </div>
+<div class="tr-stage-body">尚未进入测试，暂无用例执行记录。</div>        <div class="tr-stage-detail cols-2">
+          <div class="di">
+            <div class="k">测试批次</div>
+            <div class="v dash">—
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">用例范围</div>
+            <div class="v">100 条 · 40 通过 / 20 失败 / 20 阻塞
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">批次结论</div>
+            <div class="v dash">—
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">轮次结论</div>
+            <div class="v dash">—
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">失败项</div>
+            <div class="v">40 条失败/阻塞 · 作为遗留风险进入发布评审
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">测试报告</div>
+            <div class="v dash">—
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">报告结论</div>
+            <div class="v dash">—
+            </div>
+          </div>
+        </div>
+        <div class="tr-chips">
+<span class="tr-chip amber">批次：—</span><span class="tr-chip amber">轮次：—</span><span class="tr-chip muted">20 阻塞</span>        </div>
+        <div class="tr-actions">
+          <a class="tr-action primary" href="/dept_testing/tasks/42?tab=exec" target="_blank" rel="noopener">查看测试任务详情 <span aria-hidden="true">→</span></a>
+          <a class="tr-action soft" href="/dept_testing/tasks/42?tab=exec&amp;round=42" target="_blank" rel="noopener">查看用例范围 <span aria-hidden="true">→</span></a>
+          <a class="tr-action soft" href="/dept_testing/tasks/42?tab=report&amp;round=42" target="_blank" rel="noopener">查看测试报告 <span aria-hidden="true">→</span></a>
+        </div>
+        <div class="tr-table-wrap">
+          <div class="tr-table-cap">本轮缺陷 8 条 <a class="tr-table-more" href="/dept_testing/defects">在缺陷台账里看 →</a></div>
+          <table class="tr-table">
+            <thead><tr><th>缺陷号</th><th>问题</th><th>严重级</th><th>状态</th></tr></thead>
+            <tbody><tr><td>BUG-SC-0003</td><td>PLT · 压测缺陷 003 · 时序偏差</td><td>轻微</td><td>已关闭</td></tr><tr><td>BUG-SC-0019</td><td>PLT · 压测缺陷 019 · 日志缺失</td><td>轻微</td><td>挂起</td></tr><tr><td>BUG-SC-0035</td><td>PLT · 压测缺陷 035 · 日志缺失</td><td>轻微</td><td>待修复</td></tr><tr><td>BUG-SC-0051</td><td>PLT · 压测缺陷 051 · 时序偏差</td><td>轻微</td><td>修复中</td></tr><tr><td>BUG-SC-0067</td><td>PLT · 压测缺陷 067 · 内存增长</td><td>轻微</td><td>已解决</td></tr><tr><td>BUG-SC-0083</td><td>PLT · 压测缺陷 083 · 时序偏差</td><td>轻微</td><td>已关闭</td></tr><tr><td>BUG-SC-0099</td><td>PLT · 压测缺陷 099 · 重连失败</td><td>轻微</td><td>挂起</td></tr><tr><td>BUG-SC-0115</td><td>PLT · 压测缺陷 115 · 重连失败</td><td>轻微</td><td>待修复</td></tr></tbody>
+          </table>
+        </div>
+      </article>
+      <article class="tr-stage green">
+        <div class="tr-stage-head">
+          <div class="tr-stage-no">07</div>
+          <div class="tr-stage-title">
+            <h2>发布评审</h2>
+            <div class="sub">按原始结论决定能否发布</div>
+          </div>
+          <div class="tr-stage-right">
+            <span class="tr-badge green">已通过</span>
+            <span class="tr-stage-time">—</span>
+            <span class="tr-stage-actor">—</span>
+          </div>
+        </div>
+<div class="tr-stage-body">发布评审尚未提交；评审记录在评审会结束后回填，评审前不要求上传。</div>        <div class="tr-stage-detail cols-2">
+          <div class="di">
+            <div class="k">发布评审</div>
+            <div class="v">已通过
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">评审人</div>
+            <div class="v dash">—
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">提交人</div>
+            <div class="v dash">—
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">提交时间</div>
+            <div class="v dash">—
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">评审时间</div>
+            <div class="v dash">—
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">评审记录</div>
+            <div class="v dash">—
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">检查项</div>
+            <div class="v">0 项
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">签核</div>
+            <div class="v">0 人
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">发布结论</div>
+            <div class="v">完整发布
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">发布时间</div>
+            <div class="v">2026-12-24 10:00:00
+            </div>
+          </div>
+        </div>
+        <div class="tr-chips">
+<span class="tr-chip green">评审已通过</span><span class="tr-chip muted">评审记录：—</span><span class="tr-chip muted">0 个检查项</span><span class="tr-chip muted">0 个签核</span>        </div>
+        <div class="tr-actions">
+          <a class="tr-action soft" href="/version_plan/versions/9.9.4?product=PLT#release-review" target="_blank" rel="noopener">查看发布评审 <span aria-hidden="true">→</span></a>
+        </div>
+      </article>
+      <article class="tr-stage green">
+        <div class="tr-stage-head">
+          <div class="tr-stage-no">08</div>
+          <div class="tr-stage-title">
+            <h2>资料归档</h2>
+            <div class="sub">发布终稿包冻结并归档</div>
+          </div>
+          <div class="tr-stage-right">
+            <span class="tr-badge green">已归档</span>
+            <span class="tr-stage-time">2026-12-23 14:01:41</span>
+            <span class="tr-stage-actor">admin</span>
+          </div>
+        </div>
+<div class="tr-stage-body">发布终稿包 FC-PLT-9.9.4-final-20261223092014f59a，13 个文件；版本履历、需求履历、方案与测试方案一并进入包内。</div>        <div class="tr-stage-detail cols-2">
+          <div class="di">
+            <div class="k">发布终稿</div>
+            <div class="v">FC-PLT-9.9.4-final-20261223092014f59a
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">资料状态</div>
+            <div class="v">已冻结
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">文件数</div>
+            <div class="v">13 个
+            </div>
+          </div>
+          <div class="di">
+            <div class="k">归档时间</div>
+            <div class="v">2026-12-23 14:01:41
+            </div>
+          </div>
+        </div>
+        <div class="tr-chips">
+<span class="tr-chip green">发布终稿已冻结</span>        </div>
+        <div class="tr-actions">
+          <a class="tr-action soft" href="/file_center/bundles" target="_blank" rel="noopener">打开资料包 <span aria-hidden="true">→</span></a>
+        </div>
+      </article>
+
+
+
+      <footer class="tr-foot">
+        <span>快照 TR-V-PLT-9.9.4-20261223140141f8c1</span>
+        <span class="hash"></span>
+      </footer>
+    </main>
+  </div>
+</div></body>
+</html>

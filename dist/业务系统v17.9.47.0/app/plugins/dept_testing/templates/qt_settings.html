@@ -1,0 +1,207 @@
+{% extends "base.html" %}
+{% block title %}部门测试 · 设置{% endblock %}
+{% block page_title %}部门测试 · 设置{% endblock %}
+{% block content %}
+{% include 'qt_nav.html' %}
+<div class="qt-wrap">
+  <div class="qt-head">
+    <div><h1>设置</h1><p>账号沿用平台账号；这里只保留数据统计、同步与导出。</p></div>
+  </div>
+  <div class="qt-grid qt-grid-4">
+    <div class="qt-card qt-kpi"><div class="lab">测试任务</div><div class="val">{{ stats.campaigns }}</div></div>
+    <div class="qt-card qt-kpi"><div class="lab">轮次</div><div class="val">{{ stats.rounds }}</div></div>
+    <div class="qt-card qt-kpi k-green"><div class="lab">用例</div><div class="val">{{ stats.cases }}</div><div class="hint">需求条目 {{ stats.reqs }} 条</div></div>
+    <div class="qt-card qt-kpi k-red"><div class="lab">缺陷</div><div class="val">{{ stats.defects }}</div><div class="hint">执行记录 {{ stats.execs }}</div></div>
+  </div>
+
+  <div class="qt-card" style="margin-top:14px">
+    <div class="qt-card-hd"><h3>用例库维护授权</h3><span class="qt-sub">当前已授权 {{ stats.library_editors }} 人；仅系统管理员可调整</span></div>
+    {% if qt_admin %}
+    <form method="post" action="{{ url_for('dept_testing.settings_library_editors') }}">
+      <div class="qt-table-wrap">
+        <table class="qt-table">
+          <thead><tr><th>账号</th><th>姓名</th><th>部门</th><th>测试角色</th><th style="width:160px">可维护用例库</th></tr></thead>
+          <tbody>
+          {% for u in users %}
+            <tr>
+              <td class="qt-mono">{{ u.username }}</td>
+              <td>{{ u.qt_display or u.display_name }}</td>
+              <td class="qt-small">{{ u.department or '—' }}</td>
+              <td>{{ '系统管理员' if u.qt_role == 'admin' else ('测试员' if u.qt_role == 'user' else '访客') }}</td>
+              <td>
+                <input type="hidden" name="username" value="{{ u.username }}">
+                {% if u.role in ('admin', 'platform_admin') %}
+                <input type="checkbox" checked disabled> <span class="qt-small qt-muted">管理员默认拥有</span>
+                {% else %}
+                <label class="qt-small"><input type="checkbox" name="lib_{{ u.username }}" {{ 'checked' if u.library_editor }}> 允许编辑/删除/复制用例</label>
+                {% endif %}
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="5"><div class="qt-empty">没有可授权账号。</div></td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="qt-inline" style="margin-top:10px;align-items:center">
+        <button class="qt-btn qt-btn-primary" onclick="return confirm('保存用例库维护授权？')">保存授权</button>
+        <a class="qt-btn" href="{{ url_for('dept_testing.library_audit') }}">查看操作留痕</a>
+        <span class="qt-small qt-muted">未授权账号只能查看用例库；授权后新增、编辑、删除、复制、恢复都会写入哈希链留痕。</span>
+      </div>
+    </form>
+    {% else %}
+    <div class="qt-note">只有系统管理员可以授权用例库维护人。需要编辑权限请联系系统管理员。</div>
+    {% endif %}
+  </div>
+
+  <div class="qt-card" style="margin-top:14px">
+    <div class="qt-card-hd"><h3>最近用例库操作</h3><span class="qt-sub">共 {{ stats.library_audit }} 条，显示最近 8 条</span></div>
+    <div class="qt-table-wrap">
+      <table class="qt-table">
+        <thead><tr><th style="width:155px">时间</th><th style="width:100px">动作</th><th style="width:110px">对象</th><th style="width:130px">操作人</th><th>说明</th></tr></thead>
+        <tbody>
+        {% for x in audit_rows %}
+          <tr>
+            <td class="qt-muted">{{ x.created_at }}</td>
+            <td>{{ {'create':'新增','update':'编辑','bulk_update':'批量修改','bulk_import':'Excel导入','copy':'复制','toggle':'启停切换','delete':'移入回收站','restore':'恢复','purge':'彻底删除','grant':'授权','revoke':'取消授权','permission':'授权变更','audit':'留痕校验'}.get(x.action, x.action) }}</td>
+            <td class="qt-small">{{ {'case':'用例','requirement':'需求','point':'测试点','permission':'权限','audit':'留痕'}.get(x.item_type, x.item_type) }}{% if x.item_id %} #{{ x.item_id }}{% endif %}</td>
+            <td>{{ x.operator_name or x.operator or '—' }}</td>
+            <td class="qt-small">{{ x.reason or '—' }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="5"><div class="qt-empty">还没有留痕。</div></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="qt-inline" style="margin-top:10px">
+      <a class="qt-btn" href="{{ url_for('dept_testing.library_audit') }}">查看全部留痕并校验完整性</a>
+    </div>
+  </div>
+
+  <div class="qt-card" style="margin-top:14px">
+    <div class="qt-card-hd"><h3>用例模块</h3><span class="qt-sub">管理员可直接新增；普通成员可提交申请，管理员确认后启用</span></div>
+    <div class="qt-table-wrap">
+      <table class="qt-table">
+        <thead><tr><th style="width:70px">ID</th><th>模块名称</th><th style="width:120px">适用产品</th><th style="width:80px">排序</th><th style="width:90px">状态</th><th style="width:120px">确认人</th><th style="width:130px"></th></tr></thead>
+        <tbody>
+        {% for m in modules %}
+          <tr>
+            <td class="qt-muted">{{ m.id }}</td>
+            <td>
+              {% if qt_admin %}
+              <form id="mod-form-{{ m.id }}" method="post" action="{{ url_for('dept_testing.settings_module_save') }}"></form>
+              <input type="hidden" name="module_id" value="{{ m.id }}" form="mod-form-{{ m.id }}">
+              <input class="qt-input" name="name" value="{{ m.name }}" form="mod-form-{{ m.id }}" style="max-width:220px" required>
+              {% else %}{{ m.name }}{% endif %}
+            </td>
+            <td>
+              {% if qt_admin %}
+              <select class="qt-input" name="product_code" form="mod-form-{{ m.id }}" style="max-width:120px">
+                <option value="">通用</option>
+                {% for p in products %}
+                <option value="{{ p }}" {{ 'selected' if m.product_code==p else '' }}>{{ p }}</option>
+                {% endfor %}
+                {% if m.product_code and m.product_code not in products %}
+                <option value="{{ m.product_code }}" selected>{{ m.product_code }}</option>
+                {% endif %}
+              </select>
+              {% else %}{{ m.product_code or '通用' }}{% endif %}
+            </td>
+            <td>
+              {% if qt_admin %}
+              <input class="qt-input" name="sort" value="{{ m.sort or 0 }}" form="mod-form-{{ m.id }}" style="max-width:64px">
+              {% else %}{{ m.sort or 0 }}{% endif %}
+            </td>
+            <td><span class="qt-tag {{ 't-green' if m.status=='active' else ('t-amber' if m.status=='pending' else 't-gray') }}">{{ {'active':'启用','pending':'待确认','rejected':'已驳回'}.get(m.status or 'active', '停用') }}</span></td>
+            <td>{{ m.approved_by|disp or '—' }}</td>
+            <td class="qt-right">
+              {% if qt_admin %}
+                {% if m.status == 'pending' %}
+                <form method="post" action="{{ url_for('dept_testing.settings_module_decide', module_id=m.id) }}" style="display:inline">
+                  <input type="hidden" name="decision" value="approve">
+                  <button class="qt-btn qt-btn-sm qt-btn-primary">通过</button>
+                </form>
+                <form method="post" action="{{ url_for('dept_testing.settings_module_decide', module_id=m.id) }}" style="display:inline">
+                  <input type="hidden" name="decision" value="reject">
+                  <button class="qt-btn qt-btn-sm">驳回</button>
+                </form>
+                {% else %}
+                <button class="qt-btn qt-btn-sm" form="mod-form-{{ m.id }}">保存</button>
+                <form method="post" action="{{ url_for('dept_testing.settings_module_toggle', module_id=m.id) }}" style="display:inline">
+                  <button class="qt-btn qt-btn-sm">{{ '停用' if m.status=='active' else '启用' }}</button>
+                </form>
+                {% endif %}
+              {% endif %}
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="7"><div class="qt-empty">还没有模块，先在下方添加。</div></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if qt_admin %}
+    <form method="post" action="{{ url_for('dept_testing.settings_module_save') }}" class="qt-grid" style="grid-template-columns:2fr 1fr 90px auto;margin-top:12px">
+      <div class="qt-field"><label>新模块名称 *</label><input class="qt-input" name="name" placeholder="如 协议栈 / 物理层 / 平台 / 驱动" required></div>
+      <div class="qt-field"><label>适用产品</label>
+        <select class="qt-input" name="product_code">
+          <option value="">通用（所有产品）</option>
+          {% for p in products %}<option value="{{ p }}">{{ p }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="qt-field"><label>排序</label><input class="qt-input" name="sort" value="0"></div>
+      <div class="qt-field" style="align-self:end"><button class="qt-btn qt-btn-primary">添加模块</button></div>
+    </form>
+    {% else %}
+    <form method="post" action="{{ url_for('dept_testing.settings_module_save') }}" class="qt-grid" style="grid-template-columns:2fr 1fr auto;margin-top:12px">
+      <div class="qt-field"><label>申请新模块 *</label><input class="qt-input" name="name" placeholder="如 协议栈 / 物理层 / 平台 / 驱动" required></div>
+      <div class="qt-field"><label>适用产品</label>
+        <select class="qt-input" name="product_code">
+          <option value="">通用（所有产品）</option>
+          {% for p in products %}<option value="{{ p }}">{{ p }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="qt-field" style="align-self:end"><button class="qt-btn qt-btn-primary">提交申请</button></div>
+    </form>
+    <div class="qt-note" style="margin-top:12px"><b>说明：</b><span>提交后进入“待确认”，测试管理员在设置页确认通过后，所有人才可选。</span></div>
+    {% endif %}
+  </div>
+
+  <div class="qt-card" style="margin-top:14px">
+    <div class="qt-card-hd"><h3>数据同步与导出</h3><span class="qt-sub">平台契约表 dt_batches / dt_items 只读投影</span></div>
+    <div class="qt-inline" style="flex-wrap:wrap">
+      {% if qt_admin %}
+      <form method="post" action="{{ url_for('dept_testing.settings_sync') }}" onsubmit="return confirm('刷新全部任务的批次投影与需求关联？')"><button class="qt-btn">刷新批次投影</button></form>
+      {% endif %}
+      <a class="qt-btn" href="{{ url_for('dept_testing.settings_export') }}">导出测试数据包</a>
+      <a class="qt-btn" href="{{ url_for('dept_testing.assets') }}">去用例库</a>
+    </div>
+    <div class="qt-note" style="margin-top:12px">
+      <b>唯一数据源</b>
+      <span>需求与方案来自需求工单；用例来自需求工单测试方案 + 本插件统一用例库；版本与 WBS 来自版本规划/WBS。本插件不再重复录入需求分析、测试点、用例设计。</span>
+    </div>
+  </div>
+
+  <div class="qt-card" style="margin-top:14px">
+    <div class="qt-card-hd"><h3>迁移记录</h3><span class="qt-sub">最近 20 条</span></div>
+    <div class="qt-table-wrap">
+      <table class="qt-table">
+        <thead><tr><th style="width:190px">时间</th><th style="width:28%">来源</th><th style="width:110px">动作</th><th>结果 / 统计</th></tr></thead>
+        <tbody>
+        {% for m in migrations %}
+          <tr>
+            <td class="qt-muted">{{ m.created_at }}</td>
+            <td class="qt-strong" style="word-break:break-all">{{ m.source or '—' }}</td>
+            <td>{{ '同步导入' if m.stats else '迁移' }}</td>
+            <td class="qt-small" style="word-break:break-all">{{ m.stats or '—' }}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="4"><div class="qt-empty">没有迁移记录。</div></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
