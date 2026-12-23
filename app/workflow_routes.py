@@ -1206,11 +1206,17 @@ def admin_gate_void(gate_id):
     if deny:
         return deny
     db = _db()
-    row = db.execute('SELECT token FROM wf_gate_tokens WHERE id=?', (gate_id,)).fetchone()
-    if row:
+    row = db.execute('SELECT token, status FROM wf_gate_tokens WHERE id=?', (gate_id,)).fetchone()
+    if not row:
+        flash('放行条不存在，可能已被清理。', 'error')
+    else:
         reason = (request.form.get('reason') or '').strip()
-        wf.gate_void(db, row['token'], '管理员手工作废：%s%s' % (session.get('user_name', ''), ('（%s）' % reason) if reason else ''))
-        flash('放行条已作废。', 'success')
+        try:
+            wf.gate_void(db, row['token'], '管理员手工作废：%s%s' % (session.get('user_name', ''), ('（%s）' % reason) if reason else ''))
+            flash('放行条已作废。', 'success')
+        except RuntimeError as e:
+            # v17.9.42.0：已使用/已作废的放行条不能在页面 500，给出可读原因。
+            flash('不能作废：%s' % e, 'error')
     return redirect(url_for('workflow.admin_gates'))
 
 

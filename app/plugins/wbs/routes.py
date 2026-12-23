@@ -992,6 +992,10 @@ def wbs_project_add():
         owner = ','.join(owner_list)
         participants = ','.join(participants_list)
         pname = (request.form.get('name','') or '').strip()
+        # v17.9.42.0：名称必填必须由后端兜底，否则直接 POST 能造出空名项目（列表无法检索、导出无标题）。
+        if not pname:
+            flash('项目名称不能为空', 'error')
+            return redirect(url_for('wbs.wbs_projects'))
         group_tag = _wbs_group_tag(pname, request.form.get('group_tag',''))
         db.execute('''INSERT INTO wbs_projects (name, description, owner, participants, start_date, end_date, status, approver, approval_status, version_no, version_product, group_tag, created_at, updated_at)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',

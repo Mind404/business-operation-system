@@ -2913,6 +2913,9 @@ def bugs():
 @blueprint.route('/bugs/bulk', methods=['POST'])
 def bug_bulk():
     """缺陷批量改状态 / 批量编辑 / 批量删除（旧版跨字段批量操作）。"""
+    # v17.9.42.0：旧版批量改状态会绕过「按关系判权 + 状态机」，已下线。
+    flash('缺陷批量改状态已下线：请在缺陷列表用状态下拉逐条推进，或在详情页转派。', 'warning')
+    return redirect(url_for('dept_testing.defects'))
     if D.role() not in ('admin', 'user'):
         return _deny('访客只能查看缺陷')
     ids = [int(x) for x in request.form.getlist('ids') if x.isdigit()]
@@ -3036,6 +3039,10 @@ def bug_export():
 
 @blueprint.route('/bugs/new', methods=['POST'])
 def bug_new():
+    # v17.9.42.0：旧版缺陷登记页已下线（/bugs 302 到 /defects），保留入口只为兼容旧书签；
+    # 不再写库，避免绕过新版「按关系判权 + 5 态状态机」直接造缺陷。
+    flash('缺陷登记已统一到缺陷管理页，请从「缺陷管理 → 登记缺陷」进入。', 'warning')
+    return redirect(url_for('dept_testing.defects'))
     if D.role() not in ('admin', 'user'):
         return _deny('访客不能登记缺陷')
     f = request.form
@@ -3080,6 +3087,9 @@ def bug_new():
 
 @blueprint.route('/bugs/<int:bid>/update', methods=['POST'])
 def bug_update(bid):
+    # v17.9.42.0：旧版行内/弹窗改缺陷已下线，统一在缺陷详情页操作。
+    flash('缺陷的改状态、转派、备注已统一到缺陷详情页，请从列表打开。', 'warning')
+    return redirect(url_for('dept_testing.defect_page', bid=bid))
     b = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_defects'), (bid,))
     if not b:
         return redirect(url_for('dept_testing.bugs'))
@@ -3118,6 +3128,9 @@ def bug_update(bid):
 
 @blueprint.route('/bugs/<int:bid>/delete', methods=['POST'])
 def bug_delete(bid):
+    # v17.9.42.0：旧版删除入口下线，避免绕过新模型的关系权限；管理员在缺陷详情页处理。
+    flash('缺陷删除已收口到缺陷详情页（管理员）。', 'warning')
+    return redirect(url_for('dept_testing.defect_page', bid=bid))
     b = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_defects'), (bid,))
     if not b:
         return redirect(url_for('dept_testing.bugs'))
