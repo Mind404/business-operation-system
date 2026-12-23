@@ -2206,6 +2206,13 @@ def _release_leftover(v, release=None):
                if (d.get('status') or '') not in ('验收通过', '已关闭', '已发布')]
     defects = [d for d in _release_defects(v.get('version_no') or '', v.get('product_code') or '')
                if (d.get('status') or '') != '已关闭']
+    # v17.9.43.0：缺陷状态统一显示口径（内部码 '已解决' → “待验证”）
+    try:
+        from plugins.dept_testing import qt_db as _qtdb
+        for d in defects:
+            d['status_ui'] = _qtdb.status_label(d.get('status'))
+    except Exception:
+        pass
     return demands, defects
 
 

@@ -68,7 +68,7 @@
 <table>
   <tr><th style="width:12%">缺陷编号</th><th style="width:58%">缺陷描述</th><th style="width:10%">状态</th><th style="width:20%">登记人</th></tr>
   {% for d in defects %}
-  <tr><td>BUG-{{ '%04d'|format(d.id) }}</td><td>{{ d.description }}</td><td>{{ d.status }}</td><td>{{ d.created_by }}</td></tr>
+  <tr><td>BUG-{{ '%04d'|format(d.id) }}</td><td>{{ d.description }}</td><td>{{ d.status|st_label }}</td><td>{{ d.created_by }}</td></tr>
   {% else %}
   <tr><td colspan="4" style="text-align:center;color:#52637a">无</td></tr>
   {% endfor %}

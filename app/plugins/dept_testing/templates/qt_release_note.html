@@ -52,7 +52,7 @@
 <table class="data">
   <tr><th>缺陷编号</th><th>缺陷描述</th><th>状态</th><th>来源版本</th></tr>
   {% for d in fixed %}
-  <tr><td>BUG-{{ '%04d'|format(d.id) }}</td><td>{{ d.description }}</td><td>{{ d.status }}</td><td>{{ d.version_no or '-' }}</td></tr>
+  <tr><td>BUG-{{ '%04d'|format(d.id) }}</td><td>{{ d.description }}</td><td>{{ d.status|st_label }}</td><td>{{ d.version_no or '-' }}</td></tr>
   {% else %}<tr><td colspan="4" class="muted">无</td></tr>{% endfor %}
 </table>
 
@@ -75,7 +75,7 @@
 <table class="data">
   <tr><th>缺陷编号</th><th>缺陷描述</th><th>状态</th><th>来源版本</th></tr>
   {% for d in opened %}
-  <tr><td>BUG-{{ '%04d'|format(d.id) }}</td><td>{{ d.description }}</td><td>{{ d.status }}</td><td>{{ d.version_no or '-' }}</td></tr>
+  <tr><td>BUG-{{ '%04d'|format(d.id) }}</td><td>{{ d.description }}</td><td>{{ d.status|st_label }}</td><td>{{ d.version_no or '-' }}</td></tr>
   {% else %}<tr><td colspan="4" class="muted">无遗留缺陷</td></tr>{% endfor %}
 </table>
 

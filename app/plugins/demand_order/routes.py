@@ -882,10 +882,12 @@ def request_unlock(order_id):
     else:
         if not _is_admin() and not _can_test_design_role(row):
             flash('只有测试方案确认人/参与人可以申请解除测试方案固定', 'error')
-            return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+            return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
+                            _anchor='case-form'))
         if not (row['test_plan_locked_at'] or '').strip():
             flash('测试方案尚未固定，可以直接修改', 'error')
-            return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+            return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
+                            _anchor='case-form'))
     if _unlock_grant(order_id, scope):
         flash('当前已在修改窗口内，可以直接修改；改完请重新固定', 'info')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab=info['tab']))
@@ -4495,7 +4497,8 @@ def test_plan_save(order_id):
     row = _get(order_id)
     if not _can_test_design_edit(row):
         flash('测试方案已固定或当前账号无权限；如需修改请先申请解除测试方案固定', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
+                            _anchor='case-form'))
     note = _form('test_plan_note')
     if not note:
         flash('测试方案正文必填；请写清测试范围、策略、环境和出口标准', 'error')
@@ -4549,7 +4552,8 @@ def test_plan_file_delete(order_id, file_id):
     row = _get(order_id)
     if not _can_test_design_edit(row):
         flash('测试方案已固定或当前账号无权限；如需删改请先申请解除测试方案固定', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
+                            _anchor='case-form'))
     db = get_db()
     f = db.execute('SELECT * FROM %s WHERE id=? AND order_id=? AND field=?' % _t(L_FILES),
                    (file_id, order_id, TEST_PLAN_FIELD)).fetchone()
@@ -4809,7 +4813,8 @@ def test_case_save(order_id):
     row = _get(order_id)
     if not _can_test_design_edit(row):
         flash('测试方案已固定或当前账号无权限；如需修改请先提交「申请解除测试方案固定」并由管理员审批', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
+                            _anchor='case-form'))
     case_id = _int('case_id')
     try:
         saved_id = test_design.save_case(dict(row), request.form, actor=_my_name(), case_id=case_id, allow_locked=_is_admin())
@@ -4822,7 +4827,8 @@ def test_case_save(order_id):
                   '需求 #%s %s测试用例 #%s' % (order_id, '更新' if case_id else '新增', saved_id),
                   operator=_my_name())
     flash('测试用例已保存', 'success')
-    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
+                            _anchor='case-form'))
 
 
 @blueprint.route('/<int:order_id>/test-design/cases/<int:case_id>/delete', methods=['POST'])
@@ -4831,15 +4837,18 @@ def test_case_delete(order_id, case_id):
     row = _get(order_id)
     if not _can_test_design_edit(row):
         flash('测试方案已固定或当前账号无权限；如需删除请先申请解除测试方案固定', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
+                            _anchor='case-list'))
     try:
         test_design.delete_case(dict(row), case_id, allow_locked=_is_admin())
     except ValueError as exc:
         flash(str(exc), 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
+                            _anchor='case-list'))
     _tl(order_id, '删除测试用例', '用例 #%s' % case_id)
     flash('测试用例已删除', 'success')
-    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
+                            _anchor='case-list'))
 
 
 @blueprint.route('/<int:order_id>/test-design/lock', methods=['POST'])
@@ -4848,7 +4857,8 @@ def test_design_lock(order_id):
     row = _get(order_id)
     if not _can_test_design_edit(row):
         flash('只有测试方案确认人/参与人，或已获管理员批准的修改窗口，才能锁定测试方案', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
+                            _anchor='case-form'))
     scheme_now = _current_scheme(order_id)
     plan_note = _current_test_plan_note(row, scheme_now)
     if not plan_note:
@@ -4858,11 +4868,13 @@ def test_design_lock(order_id):
     ok, msg = test_assets.lock_plan(dict(row), _my_name())
     if not ok:
         flash(msg, 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
+                            _anchor='case-form'))
     locked = summary['custom_count']
     if not locked:
         flash('锁定前至少需要 1 条需求用例', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
+                            _anchor='case-form'))
     db = get_db()
     db.execute('UPDATE %s SET status=?, test_plan_locked_by=?, test_plan_locked_at=?, updated_at=? WHERE id=?'
                % _t(L_ORDERS), ('方案已定', _my_name(), _now(), _now(), order_id))
@@ -4879,7 +4891,8 @@ def test_design_lock(order_id):
         record_id=order_id, context={'no': row['no'], 'locked_by': _my_name(), 'case_count': locked,
                                      'test_plan_owner': row['test_plan_owner']})
     flash('测试方案已锁定（%d 条用例），需求已进入版本规划候选' % locked, 'success')
-    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
+                            _anchor='case-form'))
 
 
 @blueprint.route('/<int:order_id>/test-design/refs', methods=['POST'])
@@ -4889,18 +4902,21 @@ def test_case_ref_add(order_id):
     row = _get(order_id)
     if not _can_test_design_edit(row):
         flash('测试方案已固定或当前账号无权限；如需调整请先申请解除测试方案固定', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
+                            _anchor='case-list'))
     case_id = _int('case_id')
     if not case_id:
         flash('请选择要引用的公共用例', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
+                            _anchor='case-list'))
     link_id, msg = test_design.link_library_case(dict(row), case_id, _my_name())
     if msg:
         flash(msg, 'error')
     else:
         _tl(order_id, '引用用例库用例', '公共用例 #%s → 当前需求引用 #%s' % (case_id, link_id))
         flash('已引用到当前需求；用例库不会生成副本，转测时再按版本快照带入', 'success')
-    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
+                            _anchor='case-list'))
 
 
 @blueprint.route('/<int:order_id>/test-design/refs/<int:case_id>/remove', methods=['POST'])
@@ -4910,7 +4926,8 @@ def test_case_ref_remove(order_id, case_id):
     row = _get(order_id)
     if not _can_test_design_edit(row):
         flash('测试方案已固定或当前账号无权限；如需调整请先申请解除测试方案固定', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
+                            _anchor='case-list'))
     try:
         test_design.unlink_library_case(dict(row), case_id, _my_name())
     except ValueError as exc:
@@ -4918,7 +4935,8 @@ def test_case_ref_remove(order_id, case_id):
     else:
         _tl(order_id, '移除用例库引用', '移除公共用例 #%s 的引用' % case_id)
         flash('已移除引用；公共用例库中的原用例不受影响', 'success')
-    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
+                            _anchor='case-list'))
 
 
 
@@ -4930,11 +4948,13 @@ def test_design_relock(order_id):
     row = _get(order_id)
     if not _can_test_design_edit(row):
         flash('只有测试方案确认人/参与人，或已获管理员批准的修改窗口，才能重新锁定', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
+                            _anchor='case-form'))
     ok, msg = test_assets.relock_plan(dict(row), _my_name())
     if not ok:
         flash(msg, 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
+                            _anchor='case-form'))
     if row['status'] == STATUS_TEST_PLAN:
         db = get_db()
         db.execute('UPDATE %s SET status=?, test_plan_locked_by=?, test_plan_locked_at=?, updated_at=? WHERE id=?'
@@ -4943,7 +4963,8 @@ def test_design_relock(order_id):
     _close_unlock_window(order_id, 'test_plan')
     _tl(order_id, '复核并重新锁定测试方案', '按当前需求用例内容重新锁定')
     flash('测试方案已按当前用例内容重新锁定', 'success')
-    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design'))
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
+                            _anchor='case-form'))
 
 
 # ---------------------------------------------------------------- 状态推进

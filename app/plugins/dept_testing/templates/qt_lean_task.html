@@ -220,7 +220,7 @@
           </div>
           <div class="qt-field"><label>本次修复 / 回归缺陷 <span class="qt-muted" style="margin-left:4px">从本任务缺陷台账多选</span></label>
             <select class="qt-input" name="fix_defect_ids" multiple size="4">
-              {% for d in transfer_pick_defects %}<option value="{{ d.id }}">BUG-{{ '%04d'|format(d.id) }} · {{ d.status }} · {{ d.description[:56] }}</option>{% else %}<option value="0" disabled>本任务暂无缺陷，可先在「缺陷」页登记</option>{% endfor %}
+              {% for d in transfer_pick_defects %}<option value="{{ d.id }}">BUG-{{ '%04d'|format(d.id) }} · {{ d.status|st_label }} · {{ d.description[:56] }}</option>{% else %}<option value="0" disabled>本任务暂无缺陷，可先在「缺陷」页登记</option>{% endfor %}
             </select>
             {% if defect_total > transfer_pick_defects|length %}<div class="qt-small qt-muted">下拉只列未关闭/最近 30 条；完整 {{ defect_total }} 条到「5 缺陷台账」查看。</div>{% endif %}
             <div class="qt-small qt-muted">按住 Ctrl 多选；选中项会自动进入转测单的回归缺陷，并影响测试范围。</div>
@@ -259,7 +259,7 @@
           </div>
           <div class="qt-field" style="grid-column:1/-1"><label>本次修复 / 回归缺陷 <span class="qt-muted" style="margin-left:4px">从本任务缺陷台账多选</span></label>
             <select class="qt-input" name="fix_defect_ids" multiple size="4">
-              {% for d in transfer_pick_defects %}<option value="{{ d.id }}" {{ 'selected' if d.id in fix_ids }}>BUG-{{ '%04d'|format(d.id) }} · {{ d.status }} · {{ d.description[:56] }}</option>{% endfor %}
+              {% for d in transfer_pick_defects %}<option value="{{ d.id }}" {{ 'selected' if d.id in fix_ids }}>BUG-{{ '%04d'|format(d.id) }} · {{ d.status|st_label }} · {{ d.description[:56] }}</option>{% endfor %}
             </select>
             {% if defect_total > transfer_pick_defects|length %}<div class="qt-small qt-muted">下拉只列未关闭/最近 30 条；完整 {{ defect_total }} 条到「5 缺陷台账」查看。</div>{% endif %}
           </div>
@@ -1045,7 +1045,7 @@
             <td>{% set er = d.exec_result or '' %}<span class="qt-tag {{ 't-green' if er=='pass' else ('t-red' if er=='fail' else ('t-amber' if er=='blocked' else 't-gray')) }}">{{ {'pass':'PASS','fail':'FAIL','blocked':'BLOCKED'}.get(er, '—') }}</span></td>
             <td>{% if d.zentao_url %}<a class="qt-small" href="{{ d.zentao_url }}" target="_blank">打开</a>{% elif d.bug_no and d.bug_no.startswith('http') %}<a class="qt-small" href="{{ d.bug_no }}" target="_blank">打开</a>{% else %}—{% endif %}</td>
             <td>
-              <span class="qt-tag {{ 't-green' if d.status in ('已关闭','已解决') else ('t-red' if d.status == '重新打开' else 't-amber') }}">{{ d.status }}</span>
+              <span class="qt-tag {{ 't-green' if d.status in ('已关闭','已解决') else ('t-red' if d.status == '重新打开' else 't-amber') }}">{{ d.status|st_label }}</span>
               <div class="qt-small" style="margin-top:5px">{{ user_names.get(d.assignee or '') or d.assignee or '未指派' }}</div>
               <a class="qt-small" href="{{ url_for('dept_testing.defects', campaign=camp.id, highlight=d.id) }}" title="状态、改派、备注统一在缺陷详情里改，这里不再重复一套">改状态 / 详情 →</a>
             </td>

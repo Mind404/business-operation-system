@@ -650,6 +650,44 @@
     </script>
     {% block scripts %}{% endblock %}
     <script>
+    // v17.9.43.0：同页刷新（保存/引用/改状态后 POST→302→GET）保持滚动位置，
+    // 不再整页跳回顶部。只对「同一个 URL、15 秒内」的刷新生效，正常跳页不受影响。
+    (function () {
+        var KEY = 'sys_scroll_restore';
+        try { if ('scrollRestoration' in history) { history.scrollRestoration = 'manual'; } } catch (e) {}
+        var save = function () {
+            try {
+                sessionStorage.setItem(KEY, JSON.stringify({
+                    url: location.pathname + location.search, y: window.scrollY || window.pageYOffset || 0, t: Date.now()
+                }));
+            } catch (e) {}
+        };
+        window.addEventListener('beforeunload', save);
+        window.addEventListener('pagehide', save);
+        document.addEventListener('submit', save, true);
+        try {
+            var raw = sessionStorage.getItem(KEY);
+            sessionStorage.removeItem(KEY);
+            if (!raw) { return; }
+            var info = JSON.parse(raw);
+            if (!info || info.url !== location.pathname + location.search) { return; }
+            if (Date.now() - (info.t || 0) > 15000) { return; }
+            var y = info.y || 0;
+            if (y < 8) { return; }
+            // 等首屏渲染完再落位；hash 锚点优先（例如保存用例后停在表单）
+            var put = function () {
+                if (location.hash) {
+                    var el = document.querySelector(location.hash);
+                    if (el) { el.scrollIntoView({block: 'start'}); return; }
+                }
+                window.scrollTo(0, y);
+            };
+            if (document.readyState === 'complete') { put(); }
+            else { window.addEventListener('load', put, {once: true}); }
+        } catch (e) {}
+    })();
+    </script>
+    <script>
     // 全局：flash 提示条幅默认停留 8 秒（错误/警告 12 秒），鼠标悬停或键盘聚焦时暂停计时。
     // 任何模板渲染的 flash 都生效，可手动点 × 提前关闭；剩余时间在鼠标移开后继续，不重置。
     (function(){

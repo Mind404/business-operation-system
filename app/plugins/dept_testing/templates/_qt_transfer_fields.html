@@ -90,7 +90,7 @@
           {{ 'checked' if d.id in regression_selected_ids }} {{ 'disabled' if not can_edit_transfer }}>
         <span class="code">{{ d.display_no }}</span>
         <span class="desc">{{ d.description[:90] }}{% if d.description|length > 90 %}…{% endif %}
-          <span class="qt-tag {{ 't-green' if d.status in ('已关闭','已解决') else 't-amber' }}">{{ d.status }}</span>
+          <span class="qt-tag {{ 't-green' if d.status in ('已关闭','已解决') else 't-amber' }}">{{ d.status|st_label }}</span>
           {% if d.found_version %}<span class="qt-tag t-gray">{{ d.found_version }}</span>{% endif %}
         </span>
       </label>

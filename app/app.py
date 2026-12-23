@@ -352,40 +352,108 @@ def _bump_session_epoch():
         return _session_epoch()
 
 
+DEVICE_COOKIE = 'sys_dev_id'
+_SESSION_DEV_DDL = (
+    'CREATE TABLE IF NOT EXISTS user_sessions_dev ('
+    'user_id INTEGER NOT NULL, device_id TEXT NOT NULL, token TEXT NOT NULL, '
+    'ip TEXT, user_agent TEXT, login_at TEXT, last_seen TEXT, '
+    'PRIMARY KEY (user_id, device_id))')
+_SESSION_DEV_READY = {'done': False}
+
+
+def _ensure_session_dev_table(db=None):
+    """v17.9.43.0：按设备存会话的表，旧库启动后第一次登录时自动补齐。"""
+    if _SESSION_DEV_READY['done']:
+        return
+    try:
+        conn = db or get_db()
+        conn.execute(_SESSION_DEV_DDL)
+        conn.commit()
+        _SESSION_DEV_READY['done'] = True
+    except Exception as e:
+        print('=== user_sessions_dev init error ===', e)
+
+
+def _dev_cookie():
+    """浏览器设备号（32 位十六进制）。同一浏览器所有标签页共享，不同电脑/浏览器各自一份。"""
+    try:
+        v = (request.cookies.get(DEVICE_COOKIE) or '').strip().lower()
+    except Exception:
+        return ''
+    if len(v) == 32 and all(c in '0123456789abcdef' for c in v):
+        return v
+    return ''
+
+
+@app.after_request
+def _issue_device_cookie(resp):
+    """第一次访问就发设备号，老用户升级上来也不会被当成新设备互踢一次。"""
+    try:
+        if not _dev_cookie() and not request.path.startswith('/static') and resp.status_code < 400:
+            resp.set_cookie(DEVICE_COOKIE, secrets.token_hex(16), max_age=63072000,
+                            httponly=True, samesite='Lax')
+    except Exception:
+        pass
+    return resp
+
+
 def _bind_login_session(user_id):
-    """登录成功时绑定本次会话令牌，覆盖该账号的旧令牌（= 把旧设备挤下线）。"""
-    token = secrets.token_hex(16)
+    """登录成功时按设备绑定会话。
+
+    v17.9.43.0：同一设备（同一浏览器的多个标签页）复用同一个令牌，互不影响；
+    只有另一个设备登录时才把这个账号的其他设备记录清掉（= 旧设备被挤下线）。
+    """
     now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     ip = (request.headers.get('X-Forwarded-For') or request.remote_addr or '')[:64]
     ua = (request.headers.get('User-Agent') or '')[:120]
+    dev = _dev_cookie() or session.get('sess_dev') or secrets.token_hex(16)
     try:
         db = get_db()
-        db.execute(
-            'INSERT INTO user_sessions (user_id, token, ip, user_agent, login_at, last_seen) '
-            'VALUES (?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET '
-            'token=excluded.token, ip=excluded.ip, user_agent=excluded.user_agent, '
-            'login_at=excluded.login_at, last_seen=excluded.last_seen',
-            (user_id, token, ip, ua, now, now))
+        _ensure_session_dev_table(db)
+        row = db.execute('SELECT token FROM user_sessions_dev WHERE user_id=? AND device_id=?',
+                         (user_id, dev)).fetchone()
+        if row:
+            token = row['token']
+            db.execute('UPDATE user_sessions_dev SET ip=?, user_agent=?, last_seen=? '
+                       'WHERE user_id=? AND device_id=?', (ip, ua, now, user_id, dev))
+        else:
+            token = secrets.token_hex(16)
+            db.execute('INSERT INTO user_sessions_dev (user_id, device_id, token, ip, user_agent, '
+                       'login_at, last_seen) VALUES (?,?,?,?,?,?,?)',
+                       (user_id, dev, token, ip, ua, now, now))
+        # 异设备登录：把该账号在其他设备上的会话记录清掉，那边下一次请求即失效
+        db.execute('DELETE FROM user_sessions_dev WHERE user_id=? AND device_id<>?', (user_id, dev))
         db.commit()
     except Exception as e:
-        # 令牌表异常不能让登录不可用：退化为不校验（记日志）
+        # 会话表异常不能让登录不可用：退化为不校验（记日志）
         print('=== _bind_login_session error ===', e)
+        token = session.get('sess_token') or secrets.token_hex(16)
     session['sess_token'] = token
     session['sess_epoch'] = _session_epoch()
+    session['sess_dev'] = dev
     return token
 
 
 def _clear_login_session(user_id):
     try:
         db = get_db()
-        db.execute('DELETE FROM user_sessions WHERE user_id=?', (user_id,))
+        _ensure_session_dev_table(db)
+        dev = session.get('sess_dev') or _dev_cookie()
+        if dev:
+            db.execute('DELETE FROM user_sessions_dev WHERE user_id=? AND device_id=?', (user_id, dev))
+        else:
+            db.execute('DELETE FROM user_sessions_dev WHERE user_id=?', (user_id,))
+        try:
+            db.execute('DELETE FROM user_sessions WHERE user_id=?', (user_id,))
+        except Exception:
+            pass
         db.commit()
     except Exception:
         pass
 
 
 def _session_is_current():
-    """当前会话令牌是否仍是该账号的有效令牌（False = 已被其他地方登录挤掉）。"""
+    """当前会话令牌是否仍是该账号在这台设备上的有效令牌（False = 已被其他设备挤掉）。"""
     uid = session.get('user_id')
     if not uid:
         return False
@@ -393,17 +461,21 @@ def _session_is_current():
     if session.get('sess_epoch', 0) != _session_epoch():
         return False
     token = session.get('sess_token')
-    if not token:
-        # 升级前建立的老会话：认领为当前令牌，升级后不打断在线用户
+    dev = session.get('sess_dev') or _dev_cookie()
+    if not token or not dev:
+        # 升级前建立的老会话：认领为当前令牌/设备，升级后不打断在线用户
         _bind_login_session(uid)
         return True
     try:
-        row = get_db().execute('SELECT token FROM user_sessions WHERE user_id=?', (uid,)).fetchone()
+        db = get_db()
+        _ensure_session_dev_table(db)
+        row = db.execute('SELECT token FROM user_sessions_dev WHERE user_id=? AND device_id=?',
+                         (uid, dev)).fetchone()
     except Exception:
         return True
     if not row:
-        _bind_login_session(uid)
-        return True
+        # 该设备已被别的设备挤下线；如果是刚清过会话表/表缺失，认领一次即可恢复
+        return False
     return row['token'] == token
 
 
@@ -2470,6 +2542,10 @@ def _admin_backup_restore_body():
             try:
                 _cs = sqlite3.connect(target, timeout=15)
                 _cs.execute('DELETE FROM user_sessions')
+                try:
+                    _cs.execute('DELETE FROM user_sessions_dev')
+                except Exception:
+                    pass
                 _cs.commit()
                 _cs.close()
             except Exception:
@@ -3291,6 +3367,7 @@ def _ensure_schema_tables(db_path=None):
 # 重则把当前账号和可用的模型配置一起退掉。业务数据表不在此列，照常搬迁。
 _RESTORE_DATA_SKIP = {
     'user_sessions',     # 在线会话：搬了就把所有人踢下线
+    'user_sessions_dev',  # v17.9.43.0 按设备的在线会话：同上
     'schema_version',    # 结构版本号：保持当前
     'plugin_registry',   # 插件登记：搬了可能缺 enabled/install_type，插件会"消失"或读不到数据
     'plugin_tables',     # 插件表登记：同上
@@ -3808,6 +3885,8 @@ def get_config():
     parser.add_argument('--debug', action='store_true', default=None, help='开启调试模式')
     parser.add_argument('--no-debug', action='store_true', help='关闭调试模式（生产环境）')
     parser.add_argument('--https', action='store_true', help='启用HTTPS模式（自签证书，绕开内网EDR对明文响应的扫描/净化）')
+    parser.add_argument('--workers', type=int, default=None,
+                        help='生产模式进程数（默认按 CPU 核数取 1~4；1 = 单进程）')
     args = parser.parse_args()
 
     port = args.port if args.port is not None else default_port
@@ -3817,7 +3896,7 @@ def get_config():
     if args.no_debug:
         debug = False
 
-    return args.host, port, debug, bool(args.https)
+    return args.host, port, debug, bool(args.https), args.workers
 
 
 # ============================================================
@@ -4229,6 +4308,16 @@ def perform_backup(label='启动', only=None, heavy=True, complete=False):
     bdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'backups')
     os.makedirs(bdir, exist_ok=True)
     ts = time.strftime('%Y%m%d_%H%M%S')
+    # v17.9.43.0：同一秒内连点两次“立即备份”会撞名，后一次静默覆盖前一次（列表里看不到新组）。
+    # 撞名就顺延一个后缀，保证每次都有一套独立备份组。
+    try:
+        _base_ts = ts
+        _k = 1
+        while any(('_备份_' + ts) in _f or ('_保护_' + ts) in _f for _f in os.listdir(bdir)):
+            _k += 1
+            ts = '%s_%s' % (_base_ts, _k)
+    except Exception:
+        pass
     # v13.0.0.34：附件有变化时，即使数据库一个字节都没变也强制生成一套完整的新备份组。
     # 否则会出现"这一组只有附件包、没有主库"的残缺组，迁移时选最新一组反而恢复不了数据。
     files_changed = False
@@ -4407,6 +4496,80 @@ def perform_backup(label='启动', only=None, heavy=True, complete=False):
     return True, msg, made
 
 
+# ============================================================
+# v17.9.43.0 生产模式多进程
+# 背景：一个 waitress 进程里所有请求共用一个 GIL，30 人同时打开同一个列表页时
+# 每个请求 ~50ms 的渲染 CPU 只能排队，页面会到 2~3 秒。开 2~4 个进程各自持有
+# 一份解释器，同一端口共享监听队列，吞吐近似线性。
+# 注意：只有 0 号进程跑后台任务（邮件提醒、启动备份、浏览器打开），避免重复发信。
+# ============================================================
+def _worker_serve(sock, threads, conn_limit, index):
+    """子进程入口：用父进程建好的监听 socket 起 waitress。"""
+    os.environ['SYS_WORKER_INDEX'] = str(index)
+    from waitress import serve as _serve
+    _serve(app, sockets=[sock], threads=threads, connection_limit=conn_limit,
+           channel_timeout=20)
+
+
+def _serve_multiprocess(host, port, threads, conn_limit, count):
+    """返回 True = 已按多进程方式跑完（或被信号结束）；False = 起不来，调用方退回单进程。"""
+    import socket as _socket
+    import multiprocessing as _mp
+    import signal as _signal
+    try:
+        sock = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
+        sock.setsockopt(_socket.SOL_SOCKET, _socket.SO_REUSEADDR, 1)
+        sock.bind((host, port))
+        sock.listen(2048)
+    except OSError as e:
+        print(f'[多进程] 监听 {host}:{port} 失败（{e}），改用单进程启动', flush=True)
+        return False
+    procs = []
+    try:
+        for i in range(count):
+            p = _mp.Process(target=_worker_serve, args=(sock, threads, conn_limit, i), daemon=True)
+            p.start()
+            procs.append(p)
+    except Exception as e:
+        print(f'[多进程] 子进程启动失败（{e}），回退单进程', flush=True)
+        for p in procs:
+            try:
+                p.terminate()
+            except Exception:
+                pass
+        try:
+            sock.close()
+        except Exception:
+            pass
+        return False
+    print(f'[多进程] 已启动 {count} 个工作进程，共享端口 {port}（每个 {threads} 线程）', flush=True)
+
+    def _stop(*_a):
+        for p in procs:
+            try:
+                p.terminate()
+            except Exception:
+                pass
+        for p in procs:
+            try:
+                p.join(timeout=3)
+            except Exception:
+                pass
+        raise SystemExit(0)
+
+    for _sig in ('SIGINT', 'SIGTERM'):
+        try:
+            _signal.signal(getattr(_signal, _sig), _stop)
+        except Exception:
+            pass
+    try:
+        for p in procs:
+            p.join()
+    except KeyboardInterrupt:
+        _stop()
+    return True
+
+
 if __name__ == '__main__':
     _startup_t0 = time.perf_counter()
 
@@ -4489,7 +4652,7 @@ if __name__ == '__main__':
             sys.exit(0)
         # v17.8.3.0：表一致性校验改为服务就绪后后台执行，不再挡在登录页前面。
     _startup_stage('插件建表与自愈')
-    host, port, debug, https_mode = get_config()
+    host, port, debug, https_mode, cli_workers = get_config()
     # v17.9.13.0：邮件提醒后台扫描/发送。只发“新待办一次入口提醒”，
     # 频率由 email_settings 里的保险丝控制；未启用时线程空转，不产生任何邮件。
     # debug 模式下只让 reloader 子进程启动，避免父进程也扫一遍造成重复队列。
@@ -4654,12 +4817,24 @@ if __name__ == '__main__':
         # 列表已分页，线程不再用来掩盖全量读取。
         workers = max(8, int(WAITRESS_THREADS or 16))
         conn_limit = max(50, int(WAITRESS_CONNECTION_LIMIT or 100))
-        print(f'  waitress生产服务器启动中... 线程数: {workers}，连接上限: {conn_limit}')
+        # v17.9.43.0：默认按核数开进程（1~4）。--workers 1 可强制单进程。
+        _cpu = os.cpu_count() or 1
+        try:
+            proc_n = int(cli_workers) if cli_workers not in (None, '') else int(os.environ.get('BUSINESS_WORKERS') or 0)
+        except Exception:
+            proc_n = 0
+        if proc_n <= 0:
+            proc_n = max(1, min(4, _cpu))
+        proc_n = max(1, min(8, proc_n))
+        print(f'  waitress生产服务器启动中... 进程数: {proc_n}，每进程线程数: {workers}，连接上限: {conn_limit}')
         print('  按 Ctrl+C 停止服务')
         print('='*60)
         # 空闲连接不能无限占着 waitress 的 select 句柄：默认 120 秒会把 200 个连接槽
         # 全部压在服务端，60 人同时刷新时新请求只能排队，极端情况下还会触发
         # “filedescriptor out of range in select()”。20 秒足够浏览器 keep-alive，
         # 又能及时回收空闲连接；连接上限由 config.py 控制。
-        serve(app, host=host, port=port, threads=workers, connection_limit=conn_limit,
-              channel_timeout=20)
+        if proc_n > 1 and _serve_multiprocess(host, port, workers, conn_limit, proc_n):
+            pass
+        else:
+            serve(app, host=host, port=port, threads=workers, connection_limit=conn_limit,
+                  channel_timeout=20)

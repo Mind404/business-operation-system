@@ -1449,7 +1449,7 @@ _PLATFORM_SYSTEM_TABLES = {'schema_version', 'plugin_registry', 'plugin_tables',
                            'user_plugins', 'operation_logs', 'ai_providers',
                            'ai_chat_logs', 'approval_requests',
                            # v12.7.10.10 平台自身新表（非插件建表，无需登记 plugin_tables）
-                           'user_sessions', 'ui_prefs',
+                           'user_sessions', 'user_sessions_dev', 'ui_prefs',
                            # v17.8.29.3 平台账号注册与锁定变更审批表由 db_migrations 统一建表，
                            # 不是插件业务表；登记进系统表白名单，避免插件管理页误报“未统一建表”。
                            'user_registrations', 'lock_change_requests',

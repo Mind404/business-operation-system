@@ -87,7 +87,7 @@
     <form method="post" action="{{ url_for('dept_testing.defect_status', bid=d.id) }}" class="def-form def-status-form">
       <select name="status" class="def-status-select" aria-label="改状态">
         <option value="">改状态…</option>
-        {% for x in next_actions %}{% if x.status != st %}<option value="{{ x.status }}" data-needs="{{ x.needs|join(',') }}">{{ x.status }}</option>{% endif %}{% endfor %}
+        {% for x in next_actions %}{% if x.status != st %}<option value="{{ x.status }}" data-needs="{{ x.needs|join(',') }}">{{ x.label_ui or x.status }}</option>{% endif %}{% endfor %}
       </select>
       <span class="def-needs" hidden>
         <span data-need="assignee"><select name="assignee"><option value="">处理人…</option>{% for u in users %}<option value="{{ u.username }}" {{ 'selected' if u.username == d.assignee }}>{{ u.text }}</option>{% endfor %}</select></span>

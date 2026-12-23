@@ -132,7 +132,7 @@
             <span class="qt-dot red"></span>
             <div>
               <a href="{{ url_for('dept_testing.bugs', campaign=d.campaign_id) }}">{{ d.description[:46] }}{% if d.description|length > 46 %}…{% endif %}</a>
-              <div class="meta">{{ d.campaign_name or '未关联任务' }} · {{ d.status }}{% if d.zentao_url %} · <a href="{{ d.zentao_url }}" target="_blank" rel="noopener">禅道</a>{% endif %}</div>
+              <div class="meta">{{ d.campaign_name or '未关联任务' }} · {{ d.status|st_label }}{% if d.zentao_url %} · <a href="{{ d.zentao_url }}" target="_blank" rel="noopener">禅道</a>{% endif %}</div>
             </div>
           </li>
           {% endfor %}

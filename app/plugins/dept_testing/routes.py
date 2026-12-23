@@ -34,6 +34,13 @@ from plugins.base import make_blueprint
 
 blueprint = make_blueprint('dept_testing', __name__, url_prefix='/dept_testing')
 
+
+@blueprint.app_template_filter('st_label')
+def _status_label_filter(value):
+    """缺陷状态统一显示口径（v17.9.43.0）：内部码 '已解决' 一律显示“待验证”。"""
+    return D.status_label(value)
+
+
 PID = 'dept_testing'
 
 def _as_int(value, default=0):

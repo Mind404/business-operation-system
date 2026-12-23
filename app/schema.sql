@@ -129,6 +129,18 @@ CREATE TABLE IF NOT EXISTS user_sessions (
     last_seen TEXT
 );
 
+-- v17.9.43.0 会话按设备存：同账号多标签共享同一设备令牌，只有异设备登录才互踢
+CREATE TABLE IF NOT EXISTS user_sessions_dev (
+    user_id INTEGER NOT NULL,
+    device_id TEXT NOT NULL,
+    token TEXT NOT NULL,
+    ip TEXT,
+    user_agent TEXT,
+    login_at TEXT,
+    last_seen TEXT,
+    PRIMARY KEY (user_id, device_id)
+);
+
 -- v12.7.10.10 平台级界面偏好（导航拖拽顺序等），键值存储
 CREATE TABLE IF NOT EXISTS ui_prefs (
     k TEXT PRIMARY KEY,

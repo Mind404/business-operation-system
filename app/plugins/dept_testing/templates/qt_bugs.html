@@ -111,7 +111,7 @@
                 <input type="hidden" name="zentao_url" value="{{ d.zentao_url or '' }}">
               </form>
               {% else %}
-              <span class="qt-tag {{ 't-green' if d.status == '已解决' else ('t-red' if d.status == '待修复' else 't-amber') }}">{{ d.status }}</span>
+              <span class="qt-tag {{ 't-green' if d.status == '已解决' else ('t-red' if d.status == '待修复' else 't-amber') }}">{{ d.status|st_label }}</span>
               {% endif %}
             </td>
             <td class="qt-right nowrap">

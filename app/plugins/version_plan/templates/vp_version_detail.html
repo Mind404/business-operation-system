@@ -459,7 +459,7 @@ document.addEventListener('DOMContentLoaded',function(){
   <div class="vp-table-wrap"><table class="vp-table">
     <thead><tr><th style="width:120px">需求编号</th><th>标题</th><th style="width:120px">状态</th><th style="width:130px">操作</th></tr></thead>
     <tbody>{% for d in leftover_demands %}
-      <tr><td><b>{{ d.no }}</b></td><td>{{ d.title }}</td><td><span class="vp-tag t-wait">{{ d.status }}</span></td>
+      <tr><td><b>{{ d.no }}</b></td><td>{{ d.title }}</td><td><span class="vp-tag t-wait">{{ d.status_ui or d.status }}</span></td>
         <td><a class="vp-btn" href="{{ url_for('demand_order.detail', order_id=d.id, tab='confirm') }}">去产品验收 →</a></td></tr>
     {% endfor %}</tbody>
   </table></div>
@@ -469,7 +469,7 @@ document.addEventListener('DOMContentLoaded',function(){
   <div class="vp-table-wrap"><table class="vp-table">
     <thead><tr><th style="width:150px">缺陷编号</th><th>描述</th><th style="width:100px">状态</th><th style="width:110px">操作</th></tr></thead>
     <tbody>{% for d in leftover_defects %}
-      <tr><td><b>{{ d.bug_no or ('BUG-%04d'|format(d.id)) }}</b></td><td>{{ d.description or '—' }}</td><td><span class="vp-tag t-wait">{{ d.status }}</span></td>
+      <tr><td><b>{{ d.bug_no or ('BUG-%04d'|format(d.id)) }}</b></td><td>{{ d.description or '—' }}</td><td><span class="vp-tag t-wait">{{ d.status_ui or d.status }}</span></td>
         <td><form method="post" action="{{ url_for('version_plan.version_release_leftover_close', no=v['version_no'], product=v['product_code']) }}" onsubmit="return confirm('确认关闭这条遗留缺陷？')">
           <input type="hidden" name="kind" value="defect"><input type="hidden" name="item_id" value="{{ d.id }}">
           <button class="vp-btn" type="submit">关闭缺陷</button></form></td></tr>

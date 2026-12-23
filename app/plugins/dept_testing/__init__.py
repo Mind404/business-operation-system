@@ -60,7 +60,7 @@ manifest = {
             'qt_cases 一行=一条用例（code 用例编号，ref_code 第三方编号，requirement_id，point_id，'
             'review_status draft/reviewing/approved/rejected）；qt_executions 一行=一个迭代内一条用例的执行结果'
             '（round_id+case_id 唯一，result pass/fail/blocked/notrun，bug_no 缺陷号或禅道链接，executor 执行人）；'
-            'qt_defects 一行=一个缺陷（description 描述，zentao_url 禅道链接，status 待定位/待修复/已解决）；'
+            'qt_defects 一行=一个缺陷（description 描述，zentao_url 禅道链接，status 待修复/修复中/待验证(内部码已解决)/已关闭/挂起）；'
             'dt_batches 一行=一个迭代在平台侧的批次投影（batch_no 批次号，version_no 版本号，product_code，'
             'status 待测试/测试中/测试完成/已作废，round_id 对应迭代，total/passed/failed/blocked 为需求条数口径），'
             '需求工单与版本规划跨插件只读这张表'

@@ -2569,6 +2569,7 @@ def _defect_next_actions(row):
             continue
         out.append({'status': target, 'action': action,
                     'label': DEFECT_ACTION_TITLE.get(action, action),
+                    'label_ui': D.status_label(target),
                     'needs': DEFECT_ACTION_NEEDS.get(action, [])})
     return out
 

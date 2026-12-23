@@ -56,7 +56,7 @@
 <table>
   <tr><th>序号</th><th>缺陷描述</th><th>状态</th><th>来源版本</th><th>登记人</th><th>登记时间</th></tr>
   {% for d in defects[:200] %}
-  <tr><td>{{ loop.index }}</td><td>{{ d.description }}</td><td>{{ d.status }}</td><td>{{ d.version_no or '-' }}</td><td>{{ d.created_by }}</td><td>{{ d.created_at }}</td></tr>
+  <tr><td>{{ loop.index }}</td><td>{{ d.description }}</td><td>{{ d.status|st_label }}</td><td>{{ d.version_no or '-' }}</td><td>{{ d.created_by }}</td><td>{{ d.created_at }}</td></tr>
   {% else %}
   <tr><td colspan="6" style="text-align:center;color:#52637a">无</td></tr>
   {% endfor %}
