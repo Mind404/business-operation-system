@@ -13,26 +13,11 @@
         var embedded = false;
         try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
         if (embedded) { document.documentElement.className += ' embed-mode'; }
-        /* 需要“落位后再显示”的跳转：带 #锚点，或同页提交且原来滚得比较深。
-           其它情况不遮，保持正常逐段渲染。 */
-        try {
-            var needMask = false;
-            if (location.hash && location.hash.length > 1) { needMask = true; }
-            else {
-                var _raw = sessionStorage.getItem('sys_scroll_restore');
-                if (_raw) {
-                    var _i = JSON.parse(_raw);
-                    var _cur = location.pathname + location.search;
-                    needMask = !!(_i && _i.url === _cur && (_i.y || 0) > 400 && (Date.now() - (_i.t || 0) < 900000));
-                }
-            }
-            if (needMask) {
-                document.documentElement.className += ' sys-boot';
-                window.setTimeout(function () {
-                    document.documentElement.className = document.documentElement.className.replace(/\s*sys-boot/g, '');
-                }, 1200);
-            }
-        } catch (e) {}
+        /* v17.9.44.1：不再在加载阶段把内容区藏起来。
+           旧做法要等 load + 还原滚动后再显示，机器慢/图片多时会看到“内容区空一下再出现”，
+           这就是用户说的闪。带 #锚点 的跳转由浏览器在首次排版时直接落位，本来就不需要遮；
+           同页提交的滚动还原在 body 末尾同步执行，也在首帧之前。 */
+        try { /* 保留空块：遮罩相关样式仍被历史页面引用，但不再主动加 class */ } catch (e) {}
     })();
 </script>
 <style>
@@ -258,7 +243,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/readability.css') }}?v={{ app_version }}">
     <!-- v17.9.32.0：控件统一层，最后加载，统一按钮高度/圆角/字号与表格字号 -->
     <link rel="stylesheet" href="{{ url_for('static', filename='css/ui_unify.css') }}?v={{ app_version }}">
-    <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+    <script defer src="{{ url_for('static', filename='js/app.js') }}"></script>
 <script>
     // v13.0.1：iframe 内翻页自动带 embed=1，避免翻页后回退成双层导航
     (function () {
@@ -392,24 +377,35 @@
             });
         });
     });
-    // v17.9.44.0：侧栏定位改成「首屏前、只在需要时滚」。
-    // 旧版 150ms 后再居中，侧栏内容超高时每次换页菜单都会自己动一下；现在记住上次
-    // 的侧栏位置，只有当前项确实被挡住时才滚一格，且不改变页面滚动。
+    // v17.9.44.1：侧栏定位改到首帧后再算，且只动侧栏自己的 scrollTop。
+    // 旧版在解析阶段同步读 getBoundingClientRect + scrollIntoView，会强制整页重排，
+    // 低配机器上就是“点一下卡一下”；scrollIntoView 还可能把整页一起滚走（跳屏幕）。
     (function () {
         var navMenu = document.querySelector('.nav-menu');
         if (!navMenu) { return; }
-        try {
-            var saved = sessionStorage.getItem('sys_nav_top');
-            if (saved !== null) { navMenu.scrollTop = parseInt(saved, 10) || 0; }
-        } catch (e) {}
-        var activeItem = navMenu.querySelector('.nav-item.active');
-        if (activeItem) {
-            var navRect = navMenu.getBoundingClientRect();
-            var itemRect = activeItem.getBoundingClientRect();
-            if (itemRect.top < navRect.top || itemRect.bottom > navRect.bottom) {
-                activeItem.scrollIntoView({block: 'nearest'});
-            }
-        }
+        var apply = function () {
+            try {
+                var saved = sessionStorage.getItem('sys_nav_top');
+                if (saved !== null) { navMenu.scrollTop = parseInt(saved, 10) || 0; }
+            } catch (e) {}
+            var activeItem = navMenu.querySelector('.nav-item.active');
+            if (!activeItem) { return; }
+            /* 用偏移量算，不调 scrollIntoView：不会连带滚动 document。 */
+            var top = activeItem.offsetTop;
+            var bottom = top + activeItem.offsetHeight;
+            var viewTop = navMenu.scrollTop;
+            var viewBottom = viewTop + navMenu.clientHeight;
+            if (top < viewTop) { navMenu.scrollTop = top - 8; }
+            else if (bottom > viewBottom) { navMenu.scrollTop = bottom - navMenu.clientHeight + 8; }
+        };
+        /* 放到 load 之后的空闲帧再算：那时布局是干净的，读 offsetTop 不会触发整页重排。
+           首帧前读一次会强制浏览器把整页先排一遍（长列表页可达上百毫秒），正是“点一下卡一下”。 */
+        var kick = function () {
+            if (window.requestIdleCallback) { requestIdleCallback(apply, {timeout: 400}); }
+            else { setTimeout(apply, 60); }
+        };
+        if (document.readyState === 'complete') { kick(); }
+        else { window.addEventListener('load', kick); }
         window.addEventListener('pagehide', function () {
             try { sessionStorage.setItem('sys_nav_top', String(navMenu.scrollTop || 0)); } catch (e) {}
         });
@@ -698,6 +694,36 @@
         window.addEventListener('beforeunload', save);
         window.addEventListener('pagehide', save);
         document.addEventListener('submit', save, true);
+        /* v17.9.44.1：筛选/页签切换（同路径、换 query）也在这里记一份，
+           由本块统一还原，避免 app.js 与这里各滚一次、看起来“跳两下”。 */
+        var saveFilterNav = function (nextUrl, fromForm) {
+            try {
+                var u = new URL(nextUrl, location.href);
+                if (u.pathname !== location.pathname) { return; }
+                if (u.searchParams.has('page')) { return; }
+                if (u.hash) { return; }
+                /* 表单 GET 提交时 action 里没有字段，最终 query 由浏览器拼，
+                   不能在这里比较 search，否则“点筛选”永远记不上位置。 */
+                if (!fromForm && u.search === location.search) { return; }
+                sessionStorage.setItem('__bos_filter_from', JSON.stringify({
+                    p: location.pathname, from: location.search, y: Math.max(0, window.scrollY || 0), t: Date.now()
+                }));
+            } catch (e) {}
+        };
+        document.addEventListener('submit', function (e) {
+            var f = e.target;
+            if (!f || !f.getAttribute) { return; }
+            var m = (f.getAttribute('method') || 'get').toLowerCase();
+            if (m !== 'get') { return; }
+            saveFilterNav(f.getAttribute('action') || location.pathname + location.search, true);
+        }, true);
+        document.addEventListener('click', function (e) {
+            var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+            if (!a || a.target === '_blank' || a.target === '_top') { return; }
+            var href = a.getAttribute('href') || '';
+            if (!href || href.charAt(0) === '#' || href.indexOf('javascript:') === 0) { return; }
+            saveFilterNav(a.href);
+        }, true);
 
         var y = 0;
         try {
@@ -716,6 +742,14 @@
                 if (sameUrl) { y = info.y || 0; }
                 else if (type === 'reload' || type === 'back_forward') {
                     y = parseInt(sessionStorage.getItem(PATH_K + location.pathname) || '0', 10) || 0;
+                } else {
+                    /* 同路径换筛选条件：回到刚才那一行附近 */
+                    var f = JSON.parse(sessionStorage.getItem('__bos_filter_from') || 'null');
+                    sessionStorage.removeItem('__bos_filter_from');
+                    if (f && f.p === location.pathname && (Date.now() - (f.t || 0) < 30000)
+                            && f.from !== location.search) {
+                        y = f.y || 0;
+                    }
                 }
             }
         } catch (e) {}
@@ -732,12 +766,14 @@
             reveal();
             return;
         }
-        if (y > 0) { window.scrollTo(0, y); }
+        if (y > 0) {
+            window.scrollTo(0, y);
+            /* 行高可能在样式/图片到位后变化，只校正一次，且只在偏出 24px 才动，避免来回跳。 */
+            requestAnimationFrame(function () {
+                if (Math.abs((window.scrollY || 0) - y) > 24) { window.scrollTo(0, y); }
+            });
+        }
         reveal();
-        requestAnimationFrame(function () {
-            if (y > 0 && Math.abs((window.scrollY || 0) - y) > 4) { window.scrollTo(0, y); }
-            reveal();
-        });
     })();
     </script>
     <script>

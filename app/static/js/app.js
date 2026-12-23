@@ -124,19 +124,6 @@ window.addEventListener('load', function() {
             sessionStorage.setItem(KEY, JSON.stringify({p: location.pathname, y: Math.max(0, window.scrollY || 0), t: Date.now()}));
         } catch (e) {}
     }
-    function restore() {
-        try {
-            var raw = sessionStorage.getItem(KEY);
-            if (!raw) return;
-            var info = JSON.parse(raw);
-            if (!info || info.p !== location.pathname || (Date.now() - (info.t || 0)) > 60000) return;
-            var y = Math.max(0, parseInt(info.y, 10) || 0);
-            if (y < 8) return;
-            requestAnimationFrame(function () {
-                window.scrollTo(0, y);
-            });
-        } catch (e) {}
-    }
     document.addEventListener('submit', function (e) {
         var f = e.target;
         if (!f || !f.method || f.method.toLowerCase() !== 'get') return;
@@ -157,11 +144,10 @@ window.addEventListener('load', function() {
             if (u.pathname === location.pathname && u.search && u.search !== location.search && !u.searchParams.has('page')) remember();
         } catch (err) {}
     }, true);
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', restore);
-    else restore();
+    /* v17.9.44.1：滚动还原只由 base.html 末尾那一处负责。
+       这里以前在 DOMContentLoaded 和 load 各滚一次，筛选提交后会看到“先到顶再跳回来”，
+       两处逻辑还会互相覆盖；现在只保留“记录”，不再滚动。 */
     window.addEventListener('load', function () {
-        // 最后一次在资源加载完成后恢复：部分列表会在脚本执行后重建行高。
-        restore();
         try { sessionStorage.removeItem(KEY); } catch (e) {}
     });
     window.uiReveal = function (el, margin) {
