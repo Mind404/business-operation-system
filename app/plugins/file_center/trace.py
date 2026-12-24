@@ -635,9 +635,10 @@ def build_version(product, version, admin=False, archive=None):
 
 
 def _demand_scheme(order):
-    return _one(DEMAND_DB, 'SELECT * FROM demand_order_schemes WHERE order_id=? AND is_current=1 ORDER BY id DESC',
-                (order.get('id'),)) or _one(DEMAND_DB, 'SELECT * FROM demand_order_schemes WHERE order_id=? ORDER BY id DESC',
-                                               (order.get('id'),))
+    # 老数据 is_current 可能是 NULL/0，标记优先、其次最新一行，避免追溯页读不到方案。
+    return _one(DEMAND_DB, 'SELECT * FROM demand_order_schemes WHERE order_id=? '
+                           'ORDER BY COALESCE(is_current,0) DESC, id DESC LIMIT 1',
+                (order.get('id'),))
 
 
 def _demand_timeline(order):

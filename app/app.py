@@ -835,6 +835,10 @@ def _force_static_mime(resp):
                  p.endswith('.woff2') or p.endswith('.woff'))
     if is_static:
         resp.headers['Cache-Control'] = 'public, max-age=31536000, immutable'
+    elif (resp.mimetype or '').startswith('text/html'):
+        # v17.9.54.2：业务页面一律不缓存。台账/列表这类「提交后回同一 URL」的页面
+        # 一旦被浏览器或局部换页脚本拿旧快照，就会出现“库变了、屏没变，非得 F5”。
+        resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate'
     else:
         # 慢请求只记一行到 stderr，便于现场排查“哪一页卡”；常规请求不刷日志。
         t0 = getattr(g, '_req_t0', None)

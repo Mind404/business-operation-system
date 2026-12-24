@@ -45,7 +45,7 @@
       <div class="qt-field full"><label>标题</label><input class="qt-input" name="title" value="{{ defect.title or '' }}" maxlength="120" placeholder="列表里显示的一句话；留空取描述首行"></div>
       <div class="qt-field full"><label>缺陷描述 *</label><textarea class="qt-input" name="description" rows="3" data-paste-img="1" required>{{ defect.description or '' }}</textarea>
         <input type="hidden" name="description__paste" value="{{ paste_tokens('defect', defect.id, 'description')|join(',') }}">
-        <div class="qt-paste-inline">{{ (defect.description or '')|paste_render(paste_tokens('defect', defect.id, 'description')) if paste_tokens('defect', defect.id, 'description') else '' }}</div>
+        {# v17.9.53.2：编辑态不再重复渲染一遍图文 #}
         <div class="qt-small qt-muted">可以直接 Ctrl+V 贴截图，正文里会显示成 [图1] 这样的占位符。</div></div>
       <div class="three">
         <div class="qt-field"><label>严重程度</label><select class="qt-input" name="severity">{% for x in defect_severity %}<option {{ 'selected' if (defect.severity or '一般') == x }}>{{ x }}</option>{% endfor %}</select></div>
@@ -69,7 +69,8 @@
       <div class="qt-field"><label>关联用例</label><select class="qt-input" name="case_id"><option value="0">不关联</option>{% for c in cases %}<option value="{{ c.id }}" {{ 'selected' if defect.case_id == c.id }}>{{ c.code }} · {{ c.title }}{% if c.campaign_id == 0 %}（公共）{% endif %}</option>{% endfor %}</select></div>
       <div class="qt-field full"><label>复现步骤</label><textarea class="qt-input" name="reproduce_steps" rows="3" data-paste-img="1">{{ defect.reproduce_steps or '' }}</textarea>
         <input type="hidden" name="reproduce_steps__paste" value="{{ paste_tokens('defect', defect.id, 'reproduce_steps')|join(',') }}">
-        <div class="qt-paste-inline">{{ (defect.reproduce_steps or '')|paste_render(paste_tokens('defect', defect.id, 'reproduce_steps')) if paste_tokens('defect', defect.id, 'reproduce_steps') else '' }}</div></div>
+        {# v17.9.53.2：编辑态不再重复渲染一遍图文 #}
+      </div>
       <div class="qt-field"><label>期望结果</label><textarea class="qt-input" name="expected_result" rows="3">{{ defect.expected_result or '' }}</textarea></div>
       <div class="qt-field"><label>实际结果</label><textarea class="qt-input" name="actual_result" rows="3">{{ defect.actual_result or '' }}</textarea></div>
       <div class="qt-field full"><label>解决方案 / 备注</label><textarea class="qt-input" name="resolution" rows="3">{{ defect.resolution or '' }}</textarea></div>

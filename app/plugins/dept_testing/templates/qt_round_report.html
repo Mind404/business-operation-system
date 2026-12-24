@@ -50,7 +50,7 @@
   <tr>
     <td>{{ row.code }}</td><td>{{ row.title }}</td><td>{{ row.req_code }}</td><td>{{ row.priority }}</td>
     <td class="{{ row.result if row.result in ('pass','fail','blocked') else '' }}">{{ row.result_label }}</td>
-    <td>{{ row.executor }}</td><td>{{ row.exec_date }}</td><td>{{ row.actual or '—' }}</td>
+    <td>{{ row.executor }}</td><td>{{ row.exec_date }}</td><td>{{ row.actual or row.remark or '—' }}</td>
   </tr>
   {% else %}
   <tr><td colspan="8" style="text-align:center;color:#52637a">无</td></tr>

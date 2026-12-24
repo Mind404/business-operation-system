@@ -383,6 +383,21 @@ TABLES = [
         created_by TEXT DEFAULT '',
         created_at TEXT,
         updated_at TEXT)'''),
+    # v17.9.54.0 独立测试：记录“这条缺陷纳入本次独立验证”，不改缺陷原来的任务归属
+    ('qt_task_defect_links', '''CREATE TABLE IF NOT EXISTS qt_task_defect_links (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        campaign_id INTEGER NOT NULL,
+        round_id INTEGER NOT NULL DEFAULT 0,
+        defect_id INTEGER NOT NULL,
+        bug_no TEXT DEFAULT '',
+        purpose TEXT DEFAULT '复验',
+        result TEXT DEFAULT '',
+        note TEXT DEFAULT '',
+        exec_case_id INTEGER DEFAULT 0,
+        created_by TEXT DEFAULT '',
+        created_at TEXT,
+        verified_at TEXT,
+        UNIQUE(round_id, defect_id))'''),
     ('qt_defect_mutes', '''CREATE TABLE IF NOT EXISTS qt_defect_mutes (
         exec_id INTEGER PRIMARY KEY,
         created_by TEXT DEFAULT '',
@@ -542,7 +557,9 @@ DT_EXTRA = {
                  ('status', 'TEXT DEFAULT "active"'), ('origin', 'TEXT DEFAULT "legacy"'),
                  ('content_hash', 'TEXT DEFAULT ""'), ('last_result', 'TEXT DEFAULT ""'),
                  ('last_executed_at', 'TEXT DEFAULT ""'), ('origin_case_id', 'INTEGER DEFAULT 0')],
-    'qt_campaigns': [('software_version_code', 'TEXT DEFAULT ""'), ('confirm_status', 'TEXT DEFAULT ""')],
+    'qt_campaigns': [('software_version_code', 'TEXT DEFAULT ""'), ('confirm_status', 'TEXT DEFAULT ""'),
+                     # v17.9.54.0 任务来源：版本转测（默认）/ 独立测试；subject 是独立测试的被测对象说明
+                     ('task_kind', 'TEXT DEFAULT "版本转测"'), ('subject', 'TEXT DEFAULT ""')],
     'qt_rounds': [('scope_mode', 'TEXT DEFAULT "全量"'), ('started_at', 'TEXT DEFAULT ""'),
                   ('closed_at', 'TEXT DEFAULT ""'), ('pure_regression', 'INTEGER DEFAULT 0'),
                   ('pure_regression_reason', 'TEXT DEFAULT ""'), ('waiver_note', 'TEXT DEFAULT ""'),
@@ -674,7 +691,14 @@ def ensure():
             ('idx_qt_release_notes', 'qt_release_notes', 'campaign_id'),
             ('idx_qt_legacy_map', 'qt_legacy_map', 'source_db, source_table, legacy_id'),
             ('idx_qt_lib_audit_time', 'qt_library_audit', 'created_at'),
-            ('idx_qt_lib_audit_item', 'qt_library_audit', 'item_type, item_id')):
+            ('idx_qt_lib_audit_item', 'qt_library_audit', 'item_type, item_id'),
+            # v17.9.53.0：质量总览/统计页多表 JOIN 聚合缺索引，1600 条执行即 470ms；补上后 48ms。
+            ('idx_qt_exe_round', 'qt_executions', 'round_id'),
+            ('idx_qt_exe_case', 'qt_executions', 'case_id'),
+            ('idx_qt_case_req', 'qt_cases', 'requirement_id'),
+            ('idx_qt_round_camp', 'qt_rounds', 'campaign_id'),
+            ('idx_qt_defect_round', 'qt_defects', 'round_id'),
+            ('idx_qt_defect_camp', 'qt_defects', 'campaign_id')):
         try:
             con.execute('CREATE INDEX IF NOT EXISTS %s ON %s(%s)' % (name, _T[table], cols))
         except Exception:
@@ -759,6 +783,15 @@ def ensure():
         if name not in have:
             try:
                 con.execute('ALTER TABLE %s ADD COLUMN %s %s' % (_T['qt_transfers'], name, ddl))
+            except Exception:
+                pass
+    # v17.9.54.3：缺陷复验（执行页只记复验结果，不生成验证用例、不改缺陷状态）
+    have = {r[1] for r in con.execute('PRAGMA table_info(%s)' % _T['qt_defects'])}
+    for name, ddl in (('retest_result', 'TEXT DEFAULT ""'), ('retest_note', 'TEXT DEFAULT ""'),
+                      ('retest_by', 'TEXT DEFAULT ""'), ('retest_at', 'TEXT DEFAULT ""')):
+        if name not in have:
+            try:
+                con.execute('ALTER TABLE %s ADD COLUMN %s %s' % (_T['qt_defects'], name, ddl))
             except Exception:
                 pass
     have = {r[1] for r in con.execute('PRAGMA table_info(%s)' % _T['qt_artifacts'])}
@@ -1466,6 +1499,17 @@ def excluded_case_ids(rid):
     return {x['case_id'] for x in q('SELECT case_id FROM %s WHERE round_id=?' % t('qt_iter_exclusions'), (rid,))}
 
 
+def _drop_defect_cases(ids):
+    """v17.9.54.3：历史上由缺陷自动生成的「验证缺陷」用例不再计入本轮用例集。"""
+    ids = set(ids or ())
+    if not ids:
+        return ids
+    marks = ','.join('?' * len(ids))
+    rows = q('SELECT id FROM %s WHERE id IN (%s) AND COALESCE(origin,"")="defect"'
+             % (t('qt_cases'), marks), tuple(ids))
+    return ids - {int(r['id']) for r in rows}
+
+
 def effective_case_ids(rid, scope_ids=None):
     """测试范围内需求关联的全部用例（含测试点挂载）+ 回归缺陷直接关联用例 − 手动移出 + 手动增补。
 
@@ -1477,8 +1521,8 @@ def effective_case_ids(rid, scope_ids=None):
         if not snap:
             return set()
         marks = ','.join('?' * len(snap))
-        return {x['id'] for x in q('SELECT id FROM %s WHERE deleted_at IS NULL AND id IN (%s)'
-                                   % (t('qt_cases'), marks), tuple(snap))}
+        return _drop_defect_cases({x['id'] for x in q('SELECT id FROM %s WHERE deleted_at IS NULL AND id IN (%s)'
+                                                      % (t('qt_cases'), marks), tuple(snap))})
     explicit_scope = scope_ids is not None
     if scope_ids is None:
         scope_ids = scope_requirement_ids(rid)
@@ -1501,7 +1545,7 @@ def effective_case_ids(rid, scope_ids=None):
     else:
         ids |= {x['case_id'] for x in q('SELECT case_id FROM %s WHERE round_id=?' % t('qt_iter_cases'), (rid,))}
     ids -= excluded_case_ids(rid)
-    return ids
+    return _drop_defect_cases(ids)
 
 
 # ---------------- 平台契约同步 ----------------
@@ -1609,8 +1653,8 @@ def backfill_requirement_plans(campaign_id=None):
         try:
             scheme = con.execute(
                 'SELECT dev_plan, change_scope, test_scope, qa_test_points, self_test_points '
-                'FROM demand_order_schemes WHERE order_id=? AND COALESCE(is_current,1)=1 '
-                'ORDER BY id DESC LIMIT 1', (int(req['demand_id']),)).fetchone()
+                'FROM demand_order_schemes WHERE order_id=? '
+                'ORDER BY COALESCE(is_current,0) DESC, id DESC LIMIT 1', (int(req['demand_id']),)).fetchone()
         except Exception:
             scheme = None
         if not scheme:
@@ -1871,10 +1915,12 @@ th,td{border:1px solid #d1d5db;padding:6px 8px;text-align:left}th{background:#f3
     return fname
 
 
-def complete_round(rid, conclusion='', waiver=''):
+def complete_round(rid, conclusion='', waiver='', write_back_demands=True, judge=True):
     """完成迭代：状态置完成、写回需求、刷新批次。返回 (是否成功, 失败原因)。
 
     「通过 / 有条件通过」允许带缺陷通过，但必须写明遗留风险说明；否则只能判「不通过」。
+    write_back_demands=False：独立测试用——写测试结论但不推进需求状态（需求闭环仍走需求工单）。
+    judge=False：独立测试用——不判通过/不通过（结论没有下游消费者），只收口执行事实。
     """
     r = one('SELECT * FROM %s WHERE id=?' % t('qt_rounds'), (rid,))
     if not r:
@@ -1895,26 +1941,36 @@ def complete_round(rid, conclusion='', waiver=''):
             uncovered.append((req.get('code') or '').strip() or (req.get('title') or '')[:20] or str(req_id))
     if uncovered:
         return False, '以下需求还没有用例：%s' % '、'.join(uncovered[:5])
-    if not conclusion:
-        conclusion = '通过' if stats['fail'] == 0 and stats['blocked'] == 0 else (
-            '不通过' if stats['fail'] else '部分阻塞')
     waiver = (waiver or '').strip()
     open_defects = open_defect_count(r.get('campaign_id'), rid)
-    if conclusion == '有条件通过' and len(waiver) < 10:
-        return False, ('判「有条件通过」必须在遗留风险说明里写明至少 10 个字：'
-                       '影响范围、临时规避办法、后续修复计划与责任人')
-    if (stats['fail'] or open_defects) and conclusion == '通过':
-        return False, ('本轮还有不通过用例或未关闭缺陷，不能判「通过」；'
-                       '请判「有条件通过」并填写遗留风险说明，或判「不通过」退回修复')
-    if conclusion in ('通过', '有条件通过') and (stats['fail'] or open_defects):
-        if len(waiver) < 10:
-            detail = []
+    if not judge:
+        # 独立测试：只收口执行事实，不判结论、不要求遗留风险说明
+        conclusion = ''
+        waiver = ''
+    else:
+        if not conclusion:
+            # 自动判定只出三种合法结论；有未关闭缺陷时不能落到「通过」
             if stats['fail']:
-                detail.append('%d 条用例不通过' % stats['fail'])
-            if open_defects:
-                detail.append('%d 条缺陷未关闭' % open_defects)
-            return False, ('本轮还有%s。允许带缺陷通过，但必须填写至少 10 个字的遗留风险说明'
-                           '（影响范围、临时规避办法、后续处理计划），或改判「不通过」' % '、'.join(detail))
+                conclusion = '不通过'
+            elif open_defects or stats['blocked']:
+                conclusion = '有条件通过'
+            else:
+                conclusion = '通过'
+        if conclusion == '有条件通过' and len(waiver) < 10:
+            return False, ('判「有条件通过」必须在遗留风险说明里写明至少 10 个字：'
+                           '影响范围、临时规避办法、后续修复计划与责任人')
+        if (stats['fail'] or open_defects) and conclusion == '通过':
+            return False, ('本轮还有不通过用例或未关闭缺陷，不能判「通过」；'
+                           '请判「有条件通过」并填写遗留风险说明，或判「不通过」退回修复')
+        if conclusion in ('通过', '有条件通过') and (stats['fail'] or open_defects):
+            if len(waiver) < 10:
+                detail = []
+                if stats['fail']:
+                    detail.append('%d 条用例不通过' % stats['fail'])
+                if open_defects:
+                    detail.append('%d 条缺陷未关闭' % open_defects)
+                return False, ('本轮还有%s。允许带缺陷通过，但必须填写至少 10 个字的遗留风险说明'
+                               '（影响范围、临时规避办法、后续处理计划），或改判「不通过」' % '、'.join(detail))
     snapshot = json.dumps(sorted(effective_case_ids(rid)), ensure_ascii=False)
     run('UPDATE %s SET status="已完成", conclusion=?, completed_by=?, completed_at=?, case_snapshot=?, '
         'waiver_note=?, open_defects_at_complete=?, updated_at=? WHERE id=?'
@@ -1924,7 +1980,7 @@ def complete_round(rid, conclusion='', waiver=''):
         _write_round_report(rid, conclusion)
     except Exception:
         pass
-    bid = sync_round(rid, write_back=True)
+    bid = sync_round(rid, write_back=bool(write_back_demands))
     con = db()
     con.execute('UPDATE %s SET status="测试完成", conclusion=?, completed_by=?, completed_at=?, updated_at=? WHERE id=?'
                 % t('dt_batches'), (conclusion, my_name(), now(), now(), bid))
@@ -2499,3 +2555,175 @@ def close_by_bug_no(bug_no, reason, note, actor='', actor_name='', resolution_co
     log_defect_event(int(row['id']), 'close', row.get('status') or '', '已关闭',
                      '%s%s' % (closed, ('：' + note) if note else ''), actor, actor_name)
     return True
+
+
+# ---------------- 独立测试（v17.9.54.0） ----------------
+# 场景：需求/缺陷没有可用的版本转测通道（未纳入版本规划、版本已发布、创新预研），
+# 测试人员有余力时单独开一次验证任务。独立测试只出“验证结论”，不进版本发布门禁。
+TASK_KIND_VERSION = '版本转测'
+TASK_KIND_INDEPENDENT = '独立测试'
+
+
+def task_kind_of(camp):
+    """任务类型：老库没这列、或值为空时一律按版本转测，保证历史任务行为完全不变。"""
+    kind = (camp or {}).get('task_kind') or ''
+    return kind if kind in (TASK_KIND_VERSION, TASK_KIND_INDEPENDENT) else TASK_KIND_VERSION
+
+
+def is_independent_task(camp):
+    return task_kind_of(camp) == TASK_KIND_INDEPENDENT
+
+
+def create_independent_campaign(operator, product_code, subject, owner, start_date='', end_date='',
+                                description='', focus_points='', scope_note=''):
+    """建一个独立测试任务 + 首轮 + 已确认的测试单。返回 (cid, rid)。
+
+    与版本转测的区别只有三处，全部落在字段上，不新增流程：
+      1. target_version 留空：不参与任何版本维度统计与发布门禁；
+      2. 不写 software_version_code：不占用全公司唯一的软件版本编号；
+      3. 测试单直接置「已接收」：没有研发转测环节，不需要研发会签与测试接测。
+    """
+    operator = (operator or '').strip()
+    product_code = (product_code or '').strip()
+    subject = (subject or '').strip()
+    owner = (owner or operator).strip()
+    ts = now()
+    stamp = datetime.now().strftime('%Y%m%d')
+    seq = scalar('SELECT COUNT(*) FROM %s WHERE task_kind=? AND created_at LIKE ?'
+                 % t('qt_campaigns'), (TASK_KIND_INDEPENDENT, stamp + '%')) + 1
+    name = '独立测试 · %s-%02d' % (stamp, seq)
+    cid = run('INSERT INTO %s(name, product_code, target_version, owner, description, plan_release_date, '
+              'status, created_by, created_at, updated_at, software_version_code, task_kind, subject) '
+              'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)' % t('qt_campaigns'),
+              (name, product_code, '', owner, description or subject, '', 'active', operator, ts, ts,
+               '', TASK_KIND_INDEPENDENT, subject))
+    rid = run('INSERT INTO %s(campaign_id, name, description, iteration_no, version_no, is_release, '
+              'start_date, end_date, status, created_by, created_at, updated_at) '
+              'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)' % t('qt_rounds'),
+              (cid, '%s 独立验证' % (subject or name), '独立测试：无版本转测，直接验证', 1, '', 0,
+               start_date or '', end_date or '', '准备中', operator, ts, ts))
+    # 测试单：字段复用转测单，状态直接「已接收」，并把会签栏位写清“免会签”留痕。
+    run('INSERT INTO %s(round_id, software_version_code, product_manager, test_manager, new_features, '
+        'new_feature_note, focus_points, basic_features, confirm_status, dev_confirm_by, dev_confirm_at, '
+        'test_accept_by, test_accept_at, updated_by, updated_at) '
+        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % t('qt_transfers'),
+        (rid, '', '', owner, '', scope_note or subject, focus_points or '', '',
+         '已接收', '独立测试·免会签', ts, operator, ts, operator, ts))
+    return cid, rid
+
+
+def create_independent_round(campaign_id, description='', start_date='', end_date='',
+                             focus_points='', operator=''):
+    """独立测试再开一轮验证（复测/补验）：不填版本号，同样免会签。
+
+    独立测试没有版本发布可以“回归”，复测必须在同一任务里新开一轮，
+    范围沿用上一轮已纳入的需求与用例，缺陷由调用方再补。
+    """
+    camp = one('SELECT * FROM %s WHERE id=?' % t('qt_campaigns'), (int(campaign_id),))
+    if not camp:
+        return 0
+    ts = now()
+    n = scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=?' % t('qt_rounds'), (int(campaign_id),)) + 1
+    subject = (camp.get('subject') or camp.get('name') or '').strip()
+    rid = run('INSERT INTO %s(campaign_id, name, description, iteration_no, version_no, is_release, '
+              'start_date, end_date, status, created_by, created_at, updated_at) '
+              'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)' % t('qt_rounds'),
+              (int(campaign_id), '%s 独立验证 第%d轮' % (subject, n), description or '独立测试复测',
+               n, '', 0, start_date or '', end_date or '', '准备中', operator, ts, ts))
+    run('INSERT INTO %s(round_id, software_version_code, product_manager, test_manager, new_features, '
+        'new_feature_note, focus_points, basic_features, confirm_status, dev_confirm_by, dev_confirm_at, '
+        'test_accept_by, test_accept_at, updated_by, updated_at) '
+        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % t('qt_transfers'),
+        (rid, '', '', (camp.get('owner') or operator), '', description or subject, focus_points or '', '',
+         '已接收', '独立测试·免会签', ts, operator, ts, operator, ts))
+    # 任务重新回到进行中（上一轮完成时曾置 done）
+    run('UPDATE %s SET status="active", updated_at=? WHERE id=?' % t('qt_campaigns'), (ts, int(campaign_id)))
+    return rid
+
+
+def independent_links(round_id):
+    return q('SELECT * FROM %s WHERE round_id=? ORDER BY id' % t('qt_task_defect_links'), (int(round_id),))
+
+
+def link_independent_defect(campaign_id, round_id, defect_id, bug_no='', purpose='复验',
+                            exec_case_id=0, actor=''):
+    """把缺陷纳入本次独立测试验证。只加关联，不改缺陷原归属与原任务证据。"""
+    row = one('SELECT id FROM %s WHERE round_id=? AND defect_id=?'
+              % t('qt_task_defect_links'), (int(round_id), int(defect_id)))
+    if row:
+        if exec_case_id:
+            run('UPDATE %s SET exec_case_id=? WHERE id=?' % t('qt_task_defect_links'),
+                (int(exec_case_id), int(row['id'])))
+        return int(row['id'])
+    return run('INSERT INTO %s(campaign_id, round_id, defect_id, bug_no, purpose, exec_case_id, '
+               'created_by, created_at) VALUES (?,?,?,?,?,?,?,?)' % t('qt_task_defect_links'),
+               (int(campaign_id), int(round_id), int(defect_id), bug_no or '', purpose or '复验',
+                int(exec_case_id or 0), actor or '', now()))
+
+
+def verify_independent_defects(round_id, conclusion, actor='', actor_name=''):
+    """独立测试完成时回写缺陷验证事实。
+
+    通过：写 verified_round/verified_by/at，未关闭的直接按「验证通过」关闭并留痕；
+    不通过：回到待修复并留痕，已关闭的不翻旧结论；有条件通过/其它：只记关联结论。
+    """
+    out = {'passed': 0, 'failed': 0, 'skipped': 0}
+    ok = conclusion in ('通过', '有条件通过')
+    ts = now()
+    for link in independent_links(round_id):
+        d = one('SELECT * FROM %s WHERE id=?' % t('qt_defects'), (int(link['defect_id']),))
+        if not d:
+            out['skipped'] += 1
+            continue
+        status = (d.get('status') or '').strip()
+        result = ''
+        if ok:
+            run('UPDATE %s SET verified_round=?, verified_by=?, verified_by_name=?, verified_at=?, '
+                'updated_at=? WHERE id=?' % t('qt_defects'),
+                (int(round_id), actor or '', actor_name or '', ts, ts, int(d['id'])))
+            if status != '已关闭':
+                run('UPDATE %s SET status="已关闭", closed_reason="验证通过", '
+                    'resolution_code=COALESCE(NULLIF(resolution_code,""),"已解决"), '
+                    'verified_round=?, verified_by=?, verified_by_name=?, verified_at=?, updated_at=? '
+                    'WHERE id=?' % t('qt_defects'),
+                    (int(round_id), actor or '', actor_name or '', ts, ts, int(d['id'])))
+                log_defect_event(int(d['id']), 'close', status, '已关闭',
+                                 '独立测试 #%s 验证通过' % round_id, actor, actor_name)
+            result = '通过'
+            out['passed'] += 1
+        elif conclusion == '不通过':
+            if status and status != '已关闭':
+                run('UPDATE %s SET status="待修复", updated_at=? WHERE id=?' % t('qt_defects'),
+                    (ts, int(d['id'])))
+                log_defect_event(int(d['id']), 'back', status, '待修复',
+                                 '独立测试 #%s 复验不通过' % round_id, actor, actor_name)
+            result = '不通过'
+            out['failed'] += 1
+        else:
+            result = '未判定'
+            out['skipped'] += 1
+        run('UPDATE %s SET result=?, verified_at=?, note=COALESCE(NULLIF(note,""),?) WHERE id=?'
+            % t('qt_task_defect_links'), (result, ts, '独立测试结论：%s' % (conclusion or '未判定'),
+                                          int(link['id'])))
+    return out
+
+
+def independent_verify_rows(campaign_ids=None):
+    """按需求批量查“是否已有独立验证结论”，给版本页做只读提示。"""
+    ids = [int(x) for x in (campaign_ids or []) if str(x).isdigit()]
+    if not ids:
+        return {}
+    out = {}
+    marks = ','.join('?' * len(ids))
+    for row in q('SELECT r.campaign_id, r.demand_id, c.name, c.subject, rd.status, rd.conclusion, '
+                 'rd.completed_at FROM %s r JOIN %s c ON c.id=r.campaign_id '
+                 'LEFT JOIN %s rd ON rd.id=(SELECT MAX(id) FROM %s WHERE campaign_id=r.campaign_id) '
+                 'WHERE r.campaign_id IN (%s) AND r.demand_id>0 AND r.deleted_at IS NULL '
+                 'AND COALESCE(c.task_kind,"")=?' % (t('qt_requirements'), t('qt_campaigns'),
+                                                     t('qt_rounds'), t('qt_rounds'), marks),
+                 tuple(ids) + (TASK_KIND_INDEPENDENT,)):
+        key = int(row['demand_id'])
+        prev = out.get(key)
+        if prev is None or int(row['campaign_id']) > int(prev.get('campaign_id') or 0):
+            out[key] = row
+    return out

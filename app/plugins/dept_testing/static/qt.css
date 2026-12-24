@@ -410,8 +410,20 @@ select.qt-input[multiple] option { padding: 2px 4px; }
 .qt-exec-table .qt-case-row td:nth-child(3) { font-size: 13.5px; line-height: 1.55; white-space: nowrap; }
 .qt-exec-table .qt-req-row .title { font-size: 15px; }
 .qt-exec-table .qt-req-row .meta { font-size: 13.5px; }
-.qt-exec-form { display: grid; grid-template-columns: 94px 104px minmax(72px, 1fr) 46px; gap: 6px; align-items: center; }
-.qt-exec-form .qt-input { width: 100%; min-width: 0; min-height: 34px; padding: 6px 8px; font-size: 13.5px; }
+/* v17.9.54.3：执行行=结果下拉 + 说明框两个小框并排，改选即存，不再有保存按钮 */
+.qt-exec-form, .qt-retest-form { display: block; }
+.qt-exec-inline { display: grid; grid-template-columns: 108px minmax(0, 1fr); gap: 6px; align-items: center; }
+.qt-exec-inline .qt-input { width: 100%; min-width: 0; min-height: 34px; padding: 6px 9px; font-size: 13.5px; }
+.qt-exec-inline .qt-exec-result { text-align: center; cursor: pointer; }
+.qt-exec-inline .qt-exec-note { background: #fbfdff; border-color: #dbe7f5; }
+.qt-exec-inline .qt-exec-note:hover { border-color: #b8cee8; }
+.qt-exec-inline .qt-exec-note:focus { background: #fff; border-color: #6f9bd8; box-shadow: 0 0 0 3px rgba(111,155,216,.14); }
+.qt-exec-inline .qt-input:disabled { background: #f6f8fb; color: #7a8798; }
+.qt-exec-hint { display: block; margin-top: 3px; min-height: 15px; font-size: 12.5px; color: #6f8299; }
+.qt-exec-hint.is-dirty { color: #a35a00; }
+.qt-exec-hint.is-error { color: #b42318; }
+.qt-exec-row-busy .qt-exec-note { background: #fffdf5; }
+.qt-retest-row .qt-exec-inline { grid-template-columns: 108px minmax(0, 1fr); }
 .qt-exec-form .qt-btn { padding: 6px 7px; font-size: 13px; }
 .qt-exec-table .qt-upload-mini { width: 100%; max-width: 190px; font-size: 12.5px; }
 .qt-exec-table .qt-att-list .qt-tag { max-width: 185px; }

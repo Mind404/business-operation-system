@@ -88,7 +88,11 @@
   <div class="qt-head">
     <div>
       <h1>{{ camp.name }}</h1>
+      {% if independent %}
+      <p>{{ product_label }} · <b>独立测试</b>（无版本归属）· 被测对象 <b>{{ camp.subject or '未填' }}</b> · 当前状态 <b>{{ status_label }}</b> · 负责人 {{ camp.owner|disp or '未指定' }}</p>
+      {% else %}
       <p>{{ product_label }} · {{ version or '未填版本' }} · 软件版本编号 <b>{{ transfer.software_version_code or '历史未登记' }}</b> · 当前状态 <b>{{ status_label }}</b> · 负责人 {{ camp.owner|disp or '未指定' }}</p>
+      {% endif %}
     </div>
     <div class="qt-head-actions">
       <a class="qt-btn qt-btn-danger" href="?tab=defects{% if round %}&rid={{ round.id }}{% endif %}">缺陷台账 {{ defect_total }}</a>
@@ -123,6 +127,14 @@
   {% set transfer_done = confirm_status in ('已接收', '已完成') %}
   {% set exec_done = round and round.status in ('已完成', '已归档', '完成') %}
   {% set release_done = (snap.version_status or '') in ('已发布', '已归档') %}
+  {% if independent %}
+  <div class="qt-flowbar">
+    <div class="step {{ 'done' if round else '' }}"><b>1</b><span>测试单</span><em>免会签 · 已确认</em></div>
+    <div class="step {{ 'done' if transfer_done else 'doing' }}"><b>2</b><span>测试范围</span><em>{{ stats.reqs }} 条需求{% if linked_defects %} · {{ linked_defects|length }} 条缺陷{% endif %}</em></div>
+    <div class="step {{ 'done' if exec_done else ('doing' if transfer_done else '') }}"><b>3</b><span>测试执行</span><em>{{ stats.executed }}/{{ stats.case_total }} 条</em></div>
+    <div class="step {{ 'done' if exec_done else '' }}"><b>4</b><span>完成验证</span><em>{{ '已完成' if exec_done else '未到阶段' }}</em></div>
+  </div>
+  {% else %}
   <div class="qt-flowbar">
     <div class="step {{ 'done' if req_total else 'doing' }}"><b>1</b><span>需求范围</span><em>{{ req_total }} 条需求</em></div>
     <div class="step {{ 'done' if wbs_total and not wbs_pending else ('doing' if wbs_total else '') }}"><b>2</b><span>WBS 任务</span><em>{{ '已完成' if wbs_total and not wbs_pending else (wbs_pending ~ ' 个未完成' if wbs_total else '待展开') }}</em></div>
@@ -130,6 +142,24 @@
     <div class="step {{ 'done' if exec_done else ('doing' if transfer_done else '') }}"><b>4</b><span>测试执行</span><em>{{ stats.executed }}/{{ stats.case_total }} 条</em></div>
     <div class="step {{ 'done' if release_done else ('doing' if exec_done else '') }}"><b>5</b><span>发布评审</span><em>{{ '已发布' if release_done else (snap.review_status or snap.version_status or '未到阶段') }}</em></div>
   </div>
+  {% endif %}
+
+  {% if independent and exec_done %}
+  <div class="qt-card" style="margin:12px 0;border-color:#bbf7d0;background:#f0fdf4">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap">
+      <div>
+        <b style="color:#166534;font-size:15px">本轮验证已完成</b>
+        <div class="qt-small qt-muted" style="margin-top:4px;line-height:1.7">
+          本轮只记录执行与缺陷事实，不判通过/不通过、不推进任何需求状态。缺陷的闭环请到「4 缺陷台账」逐条处理；需求验收回需求工单。需要复测请在上方「+ 新建验证轮」开新一轮。
+        </div>
+      </div>
+      <div class="qt-inline">
+        <a class="qt-btn qt-btn-green" href="?tab=report{% if round %}&rid={{ round.id }}{% endif %}">查看本轮验证记录 →</a>
+        <a class="qt-btn" href="{{ url_for('demand_order.index') }}">回需求工单验收</a>
+      </div>
+    </div>
+  </div>
+  {% endif %}
 
   {% if version and snap and snap.test_state and snap.test_state.test_complete and snap.version_status not in ('已发布', '已归档') and round and round.status in ('已完成', '已归档', '完成') %}
   <div class="qt-card" style="margin:12px 0;border-color:#bbf7d0;background:#f0fdf4">
@@ -161,20 +191,23 @@
   <div class="qt-card qt-iter-panel" id="iter-panel">
     <div class="qt-iter-head">
       <div>
-        <h3>迭代与转测版本</h3>
-        <p>一个版本一个测试任务；同一任务内可多轮迭代。点卡片切换本轮，转测单、执行、缺陷、报告都只作用在当前迭代。</p>
+        <h3>{{ '验证轮' if independent else '迭代与转测版本' }}</h3>
+        <p>{% if independent %}独立测试没有版本号；每轮验证都留在这张任务里，点卡片切换本轮，范围、执行、缺陷、结论只作用在当前轮。
+          {% else %}一个版本一个测试任务；同一任务内可多轮迭代。点卡片切换本轮，转测单、执行、缺陷、报告都只作用在当前迭代。{% endif %}</p>
       </div>
       {% if can_manage_round and round %}
       <div class="qt-inline">
-        <a class="qt-btn qt-btn-sm" href="?tab=defects&rid={{ round.id }}">本任务缺陷 {{ defect_total }}</a>
+        <a class="qt-btn qt-btn-sm" href="?tab=defects&rid={{ round.id }}">本任务缺陷 <span data-defect-total>{{ defect_total }}</span></a>
+        {% if not independent %}
         <form method="post" action="{{ url_for('dept_testing.round_release', rid=round.id) }}" onsubmit="return confirm('{{ '取消发布标记？' if round.is_release else '标记发布前需已有测试报告；确定把本轮作为发布版本？' }}')">
           <input type="hidden" name="next" value="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='transfer', rid=round.id) }}">
           <input type="hidden" name="release" value="{{ '0' if round.is_release else '1' }}">
           <button class="qt-btn qt-btn-sm {{ 'qt-btn-ghost' if round.is_release else 'qt-btn-primary' }}" {% if not round.is_release and not has_report %}disabled title="需先生成至少一份测试报告"{% endif %}>{{ '取消发布标记' if round.is_release else '标记发布' }}</button>
         </form>
+        {% endif %}
       </div>
       {% elif round %}
-      <a class="qt-btn qt-btn-sm" href="?tab=defects&rid={{ round.id }}">本任务缺陷 {{ defect_total }}</a>
+      <a class="qt-btn qt-btn-sm" href="?tab=defects&rid={{ round.id }}">本任务缺陷 <span data-defect-total>{{ defect_total }}</span></a>
       {% endif %}
     </div>
     <div class="qt-iter-strip">
@@ -200,7 +233,24 @@
       {% else %}
       <div class="qt-empty" style="grid-column:1/-1">还没有迭代。先在右侧新建一个版本迭代。</div>
       {% endfor %}
-      {% if can_manage_round %}
+      {% if can_manage_round and independent %}
+      <details class="qt-iter-new">
+        <summary>+ 新建验证轮</summary>
+        <form method="post" action="{{ url_for('dept_testing.task_independent_round_new', cid=camp.id) }}" style="margin-top:10px">
+          <input type="hidden" name="next" value="1">
+          <div class="qt-note" style="margin-bottom:10px">独立测试没有版本可以“回归”，复测就在同一任务里新开一轮：沿用上一轮的全部需求与用例，免会签，可直接执行。</div>
+          <div class="qt-field"><label>本轮重点 *</label><input class="qt-input" name="description" required placeholder="如：复测低温唤醒失败项 + 补充 8 小时稳定性"></div>
+          <div class="qt-field"><label>验证重点</label><input class="qt-input" name="focus" placeholder="本轮风险点 / 重点关注"></div>
+          <div class="qt-field"><label>起止时间</label><div class="qt-inline"><input class="qt-input" type="date" name="start_date"><input class="qt-input" type="date" name="end_date"></div></div>
+          <div class="qt-field"><label>追加复验缺陷 <span class="qt-muted" style="margin-left:4px">可选，从缺陷台账多选</span></label>
+            <select class="qt-input" name="defect_ids" multiple size="4">
+              {% for d in transfer_pick_defects %}<option value="{{ d.id }}">BUG-{{ '%04d'|format(d.id) }} · {{ d.status|st_label }} · {{ (d.description or '')[:56] }}</option>{% else %}<option value="0" disabled>暂无可复验缺陷</option>{% endfor %}
+            </select>
+          </div>
+          <button class="qt-btn qt-btn-primary qt-btn-sm" style="margin-top:8px">创建验证轮</button>
+        </form>
+      </details>
+      {% elif can_manage_round %}
       <details class="qt-iter-new">
         <summary>+ 新建迭代</summary>
         <form method="post" action="{{ url_for('dept_testing.round_new', cid=camp.id) }}" style="margin-top:10px">
@@ -222,7 +272,7 @@
             <select class="qt-input" name="fix_defect_ids" multiple size="4">
               {% for d in transfer_pick_defects %}<option value="{{ d.id }}">BUG-{{ '%04d'|format(d.id) }} · {{ d.status|st_label }} · {{ d.description[:56] }}</option>{% else %}<option value="0" disabled>本任务暂无缺陷，可先在「缺陷」页登记</option>{% endfor %}
             </select>
-            {% if defect_total > transfer_pick_defects|length %}<div class="qt-small qt-muted">下拉只列未关闭/最近 30 条；完整 {{ defect_total }} 条到「5 缺陷台账」查看。</div>{% endif %}
+            {% if defect_total > transfer_pick_defects|length %}<div class="qt-small qt-muted">下拉只列未关闭/最近 30 条；完整 {{ defect_total }} 条到「4 缺陷台账」查看。</div>{% endif %}
             <div class="qt-small qt-muted">按住 Ctrl 多选；选中项会自动进入转测单的回归缺陷，并影响测试范围。</div>
           </div>
           <button class="qt-btn qt-btn-primary qt-btn-sm" style="margin-top:8px">创建迭代</button>
@@ -233,8 +283,13 @@
     {% if can_manage_round and round %}
     {% if round.status in ('已完成', '已归档') %}
     <div class="qt-note" style="border-color:#dbeafe;background:#f8fafc">
+      {% if independent %}
+      <b>本轮验证已出结论并锁定</b>
+      <span>执行结果、缺陷复验记录和结论作为验证证据保留，不再改动。需要复测或补验，请点上方「+ 新建验证轮」开新一轮。</span>
+      {% else %}
       <b>本轮已锁定为发布证据</b>
       <span>版本号、测试范围、执行结果、缺陷和报告都不能再改或删除。发布后发现问题，请点上方「+ 新建迭代」发起回归轮，把问题登记到新轮次。</span>
+      {% endif %}
     </div>
     {% else %}
     <details class="qt-iter-manage">
@@ -243,7 +298,7 @@
         <form method="post" action="{{ url_for('dept_testing.round_update', rid=round.id) }}" style="display:contents">
           <input type="hidden" name="next" value="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='transfer', rid=round.id) }}">
           <input type="hidden" name="fix_present" value="1">
-          <div class="qt-field"><label>版本号</label><input class="qt-input" name="version_no" value="{{ round.version_no }}" required></div>
+          <div class="qt-field"><label>版本号</label>{% if independent %}<input class="qt-input" value="无版本（独立测试）" disabled>{% else %}<input class="qt-input" name="version_no" value="{{ round.version_no }}" required>{% endif %}</div>
           <div class="qt-field"><label>迭代名称</label><input class="qt-input" name="name" value="{{ round.name }}"></div>
           <div class="qt-field"><label>开始</label><input class="qt-input" type="date" name="start_date" value="{{ round.start_date }}"></div>
           <div class="qt-field"><label>结束</label><input class="qt-input" type="date" name="end_date" value="{{ round.end_date }}"></div>
@@ -261,7 +316,7 @@
             <select class="qt-input" name="fix_defect_ids" multiple size="4">
               {% for d in transfer_pick_defects %}<option value="{{ d.id }}" {{ 'selected' if d.id in fix_ids }}>BUG-{{ '%04d'|format(d.id) }} · {{ d.status|st_label }} · {{ d.description[:56] }}</option>{% endfor %}
             </select>
-            {% if defect_total > transfer_pick_defects|length %}<div class="qt-small qt-muted">下拉只列未关闭/最近 30 条；完整 {{ defect_total }} 条到「5 缺陷台账」查看。</div>{% endif %}
+            {% if defect_total > transfer_pick_defects|length %}<div class="qt-small qt-muted">下拉只列未关闭/最近 30 条；完整 {{ defect_total }} 条到「4 缺陷台账」查看。</div>{% endif %}
           </div>
           <button class="qt-btn" type="submit">保存迭代</button>
         </form>
@@ -277,16 +332,16 @@
   </div>
 
   <div class="qt-steps" style="grid-template-columns:repeat(5,minmax(0,1fr))">
-    <a class="{{ 'on' if tab=='transfer' }}" href="?tab=transfer{% if round %}&rid={{ round.id }}{% endif %}"><b>1</b><span>转测单</span><em>版本 / 文件 / 经理人</em></a>
+    <a class="{{ 'on' if tab=='transfer' }}" href="?tab=transfer{% if round %}&rid={{ round.id }}{% endif %}"><b>1</b><span>{{ '测试单' if independent else '转测单' }}</span><em>{{ '被测对象 / 范围 / 周期' if independent else '版本 / 文件 / 经理人' }}</em></a>
     <a class="{{ 'on' if tab=='scope' }}" href="?tab=scope{% if round %}&rid={{ round.id }}{% endif %}"><b>2</b><span>测试范围</span><em>新增设计 + 基线</em></a>
     <a class="{{ 'on' if tab=='exec' }}" href="?tab=exec{% if round %}&rid={{ round.id }}{% endif %}"><b>3</b><span>用例执行</span><em>执行结果 + 证据</em></a>
-    <a class="{{ 'on' if tab=='report' }}" href="?tab=report{% if round %}&rid={{ round.id }}{% endif %}"><b>4</b><span>测试报告</span><em>结论 / 归档</em></a>
-    <a class="{{ 'on' if tab=='defects' }}" href="?tab=defects{% if round %}&rid={{ round.id }}{% endif %}"><b>5</b><span>缺陷台账</span><em>迭代内登记 / 跟踪</em></a>
+    <a class="{{ 'on' if tab=='defects' }}" href="?tab=defects{% if round %}&rid={{ round.id }}{% endif %}"><b>4</b><span>缺陷台账</span><em>本轮登记 / 跟踪</em></a>
+    <a class="{{ 'on' if tab=='report' }}" href="?tab=report{% if round %}&rid={{ round.id }}{% endif %}"><b>5</b><span>测试报告</span><em>结论 / 归档</em></a>
   </div>
   {% if tab == 'defects' %}
   <div class="qt-current-strip" style="border-color:#f3c9c9;background:#fff7f7">
     <span>当前查看 <b>本任务缺陷</b></span>
-    <span>缺陷是跨轮次横向台账，不占四段主流程</span>
+    <span>执行完成后在这里登记与跟踪本轮缺陷；缺陷处理完，再出报告</span>
     <a href="?tab=exec{% if round %}&rid={{ round.id }}{% endif %}">返回用例执行 →</a>
   </div>
   {% endif %}
@@ -298,6 +353,56 @@
     <a href="#iter-panel" style="margin-left:6px">切换迭代 ↓</a>
   </div>
   {% endif %}
+  {% if independent %}
+  <div class="qt-card" style="margin-bottom:14px">
+    <div class="qt-card-hd">
+      <h3>测试单</h3>
+      <span class="qt-sub">独立测试 · 免研发会签与接测确认，创建即生效</span>
+    </div>
+    {% if round %}
+    <div class="qt-table-wrap">
+      <table class="qt-table">
+        <tbody>
+          <tr><td class="qt-strong" style="width:150px">被测对象</td><td>{{ camp.subject or '未填写' }}</td></tr>
+          <tr><td class="qt-strong">产品</td><td>{{ camp.product_code or '—' }}</td></tr>
+          <tr><td class="qt-strong">测试负责人</td><td>{{ camp.owner|disp or '未指定' }}</td></tr>
+          <tr><td class="qt-strong">测试周期</td><td>{{ round.start_date or '未填开始' }} ~ {{ round.end_date or '未填结束' }}</td></tr>
+          <tr><td class="qt-strong">验证重点</td><td>{{ transfer.focus_points or '未填写；可在本迭代说明里补充' }}</td></tr>
+          <tr><td class="qt-strong">说明</td><td>{{ camp.description or round.description or '未填写' }}</td></tr>
+          <tr><td class="qt-strong">确认方式</td><td>独立测试免会签（{{ transfer.dev_confirm_by or '独立测试·免会签' }}）· 接测人 {{ transfer.test_accept_by|disp or '—' }}</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="qt-note" style="margin-top:12px">
+      <b>口径</b><span>本任务不挂任何版本：不计入版本构成、发布门禁与版本测试报告；需求用例按创建时的方案快照复制，后续需求改方案不会回写这里。被测对象与周期可在上方「编辑当前迭代」修改。</span>
+    </div>
+    {% if linked_defects %}
+    <div style="margin-top:12px">
+      <div class="qt-card-hd"><h3>本轮纳入复验的缺陷</h3><span class="qt-sub">{{ linked_defects|length }} 条 · 完成后按结论回写缺陷验证记录</span></div>
+      <div class="qt-table-wrap">
+        <table class="qt-table">
+          <thead><tr><th style="width:120px">缺陷号</th><th>用途</th><th style="width:110px">复验结果</th><th style="width:170px">验证时间</th></tr></thead>
+          <tbody>
+          {% for d in linked_defects %}
+            <tr><td>{{ d.bug_no or ('#' ~ d.defect_id) }}</td><td>{{ d.purpose or '复验' }}</td>
+              <td>{% if d.result %}<span class="qt-tag {{ 't-green' if d.result == '通过' else 't-red' }}">{{ d.result }}</span>{% else %}<span class="qt-small qt-muted">待验证</span>{% endif %}</td>
+              <td class="qt-small qt-muted">{{ d.verified_at or '—' }}</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
+    <div class="qt-actions" style="margin-top:12px">
+      <a class="qt-btn qt-btn-primary" href="?tab=scope{% if round %}&rid={{ round.id }}{% endif %}">去测试范围</a>
+      {% if not round_done %}<a class="qt-btn" href="?tab=exec{% if round %}&rid={{ round.id }}{% endif %}">去用例执行</a>{% endif %}
+      {% if round_done %}<a class="qt-btn qt-btn-green" href="?tab=report{% if round %}&rid={{ round.id }}{% endif %}">查看本轮验证记录</a>{% endif %}
+    </div>
+    {% else %}
+    <div class="qt-reason">还没有迭代，无法登记测试单。</div>
+    {% endif %}
+  </div>
+  {% else %}
   <div class="qt-card" style="margin-bottom:14px">
     <div class="qt-card-hd">
       <h3>被测文件 / 转测包</h3>
@@ -383,7 +488,7 @@
     </div>
     {% if test_done %}
     <div class="qt-note" style="border-color:#b7e4c7;background:#f1fbf5;color:#12633a;margin-bottom:12px">
-      <b>已接测，直接进入执行</b><span style="margin-left:8px">不再经过“接收并执行”页；执行结果、缺陷和证据都在「3 用例执行」和「5 缺陷台账」。</span>
+      <b>已接测，直接进入执行</b><span style="margin-left:8px">不再经过“接收并执行”页；执行结果、缺陷和证据都在「3 用例执行」和「4 缺陷台账」。</span>
     </div>
     {% endif %}
     <div class="qt-sub" style="margin:-4px 0 12px;color:#5f7087;font-size:13px">本单变更 {{ transfer.change_version or 0 }} 次 · 变更只追加不覆盖</div>
@@ -587,7 +692,7 @@
             <tr><td class="qt-strong">被测文件</td><td>{% if bundle_primary %}{{ bundle_primary.file_name }}（{{ bundle_files|length }} 个文件，主包 SHA {{ (bundle_primary.sha256 or '未计算')[0:16] }}）{% elif bundle and bundle.external_link %}<a href="{{ bundle.external_link }}" target="_blank">{{ bundle.external_link }}</a>{% else %}未上传{% endif %}</td><td>{% if accept_gate.checks[2].ok %}<span class="qt-tag t-green">已备</span>{% else %}<span class="qt-tag t-red">缺失</span>{% endif %}</td></tr>
             <tr><td class="qt-strong">测试周期</td><td>{{ round.start_date or '未填开始' }} ~ {{ round.end_date or '未填结束' }}</td><td>{% if accept_gate.checks[3].ok %}<span class="qt-tag t-green">已填</span>{% else %}<span class="qt-tag t-red">缺失</span>{% endif %}</td></tr>
             <tr><td class="qt-strong">版本规划需求</td><td>{{ reqs|length }} 条{% if round and round.pure_regression %}（纯回归，允许 0 条）{% endif %}</td><td>{% if accept_gate.checks[4].ok %}<span class="qt-tag t-green">已带</span>{% else %}<span class="qt-tag t-red">缺失</span>{% endif %}</td></tr>
-            <tr><td class="qt-strong">测试用例</td><td><b>{{ stats.case_total }}</b> 条（其中未挂需求的公共用例 {{ base_cases|length }} 条） · <a href="?tab=scope{% if round %}&rid={{ round.id }}{% endif %}">去测试范围从用例库增补 / 新增 / 补充用例 →</a></td><td>{% if accept_gate.checks[5].ok %}<span class="qt-tag t-green">已备</span>{% else %}<span class="qt-tag t-red">缺失</span>{% endif %}</td></tr>
+            <tr><td class="qt-strong">测试用例</td><td><b>{{ stats.case_total }}</b> 条（其中未挂需求 {{ base_cases|length }} 条） · <a href="?tab=scope{% if round %}&rid={{ round.id }}{% endif %}">去测试范围从用例库增补 / 新增 / 补充用例 →</a></td><td>{% if accept_gate.checks[5].ok %}<span class="qt-tag t-green">已备</span>{% else %}<span class="qt-tag t-red">缺失</span>{% endif %}</td></tr>
           </tbody>
         </table>
         {% if not accept_gate.ok %}
@@ -621,12 +726,13 @@
     </div>
     {% endif %}
   </div>
+  {% endif %}
 
   {% elif tab == 'scope' %}
   <div class="qt-card">
     <div class="qt-card-hd"><h3>测试范围</h3><span class="qt-sub">自动带出 + 人工确认；需求只引用需求工单，不在部门测试里二次管理</span></div>
     <div class="qt-note">
-      <b>范围口径</b><span>版本 {{ version or '—' }}；需求 {{ reqs|length }} 条；用例 {{ stats.case_total }} 条（其中未挂需求的公共用例 {{ base_cases|length }} 条）。下方按需求逐条展示需求工单已经定过的测试方案和转测带入的用例，部门测试不再二次维护{% if scope_req_total > scope_reqs|length %}；共 {{ scope_req_total }} 组需求，本页显示第 {{ scope_req_page }}/{{ scope_req_pages }} 段{% endif %}。</span>
+      <b>范围口径</b><span>{% if independent %}独立测试（无版本归属）；{% else %}版本 {{ version or '—' }}；{% endif %}需求 {{ reqs|length }} 条；用例 {{ stats.case_total }} 条（其中未挂需求 {{ base_cases|length }} 条）。下方按需求逐条展示需求工单已经定过的测试方案和转测带入的用例，部门测试不再二次维护{% if scope_req_total > scope_reqs|length %}；共 {{ scope_req_total }} 组需求，本页显示第 {{ scope_req_page }}/{{ scope_req_pages }} 段{% endif %}。</span>
       {% if transfer_scope.version_scope %}
       <div class="qt-small qt-muted" style="margin-top:5px">转测冻结依据：版本构成 {{ transfer_scope.version_scope.hash[:8] }}{% if transfer_scope.version_scope.confirmed_at %} · {{ transfer_scope.version_scope.confirmed_at[:16] }}{% endif %}；需求方案为转测时快照。</div>
       {% endif %}
@@ -754,7 +860,7 @@
   </div>
 
   <div class="qt-card">
-    <div class="qt-card-hd"><h3>公共用例（未挂需求）</h3><span class="qt-sub">不挂需求，跨版本复用；有需求的用例已归到上方需求分组</span></div>
+    <div class="qt-card-hd"><h3>未挂需求的用例</h3><span class="qt-sub">建用例时没选需求，跨版本复用；有需求的用例已归到上方需求分组。缺陷复验在「用例执行」段单独记，不再生成用例</span></div>
     <div class="qt-table-wrap">
       <table class="qt-table">
         <thead><tr><th>编号</th><th>标题</th><th>优先级</th><th>类型</th><th>设计状态</th></tr></thead>
@@ -762,7 +868,7 @@
         {% for c in scope_base %}
           <tr><td class="qt-mono">{{ c.code }}</td><td>{{ c.title }}</td><td>{{ c.priority }}</td><td>{{ c.case_type or '—' }}</td><td><span class="qt-tag t-gray">{{ c.design_status or 'draft' }}</span></td></tr>
         {% else %}
-          <tr><td colspan="5"><div class="qt-empty">本轮还没有未挂需求的公共用例。可从上方增补，或到用例库新增。</div></td></tr>
+          <tr><td colspan="5"><div class="qt-empty">本轮还没有未挂需求的用例。可从上方增补，或到用例库新增。</div></td></tr>
         {% endfor %}
         </tbody>
       </table>
@@ -793,10 +899,9 @@
   <div class="qt-card">
     <div class="qt-card-hd"><h3>用例执行
       {% if round and (round.pure_regression or '-REG' in (round.version_no or '')) %}<span class="qt-tag t-blue" style="vertical-align:2px;margin-left:6px">发布后回归 · 不改发布状态</span>{% endif %}
-    </h3><span class="qt-sub">{{ round.name if round else '无轮次' }} · {{ round.status if round else '' }} · <a href="?tab=defects{% if round %}&rid={{ round.id }}{% endif %}">本任务缺陷 {{ defect_total }} →</a>
-      {% if can_exec and round and (round.status or '') not in ('已完成','已归档','完成') %}
-      <button class="qt-btn qt-btn-primary" type="button" id="save-all-exec" style="margin-left:12px">保存本段结果（{{ exec_reqs|map(attribute='cases')|map('length')|sum + exec_base|length }} 条）</button>
-      {% endif %}
+    </h3><span class="qt-sub">{{ round.name if round else '无轮次' }} · {{ round.status if round else '' }} · <a href="?tab=defects{% if round %}&rid={{ round.id }}{% endif %}">本任务缺陷 <span data-defect-total>{{ defect_total }}</span> →</a>
+      {% if retest_total %}<span class="qt-small qt-muted" style="margin-left:10px">缺陷复验 <b><span data-retest-done>{{ retest_done }}</span>/<span data-retest-total>{{ retest_total }}</span></b></span>{% endif %}
+      <span class="qt-small qt-muted" style="margin-left:10px">改选即存，不用点保存</span>
     </span></div>
     {% if round and round.status == '已完成' %}
       <div class="qt-note" style="border-color:#86efac;background:#f0fdf4"><b>测试已完成，执行结果只读</b><span>本轮用例已执行完毕，结果用于发布结论与追溯，已锁定为发布证据。如需复测，请点页面上方「+ 新建迭代」发起回归轮；原轮次不能再回退为测试中。</span></div>
@@ -838,7 +943,7 @@
 
     <div class="qt-table-wrap">
       <table class="qt-table qt-exec-table">
-        <thead><tr><th style="width:31%">用例（编号 / 标题）</th><th style="width:7%">优先级</th><th style="width:14%">类型 / 环境</th><th style="width:33%">执行结果 / 缺陷 / 备注</th><th style="width:15%">测试证据</th></tr></thead>
+        <thead><tr><th style="width:30%">用例 / 缺陷（编号 · 标题）</th><th style="width:7%">优先级</th><th style="width:13%">类型 / 环境 · 状态</th><th style="width:35%">结果 / 说明</th><th style="width:15%">证据 / 跟踪</th></tr></thead>
         <tbody>
         {% for x in exec_reqs %}
           <tr class="qt-req-row">
@@ -859,16 +964,17 @@
               <form method="post" action="{{ url_for('dept_testing.task_exec_save', cid=camp.id) }}" class="qt-exec-form">
                 <input type="hidden" name="round_id" value="{{ round.id if round else 0 }}">
                 <input type="hidden" name="case_id" value="{{ c.id }}">
-                <select class="qt-input" name="result" {{ 'disabled' if not can_exec }}>
-                  {% for k, v in [('notrun','未执行'),('pass','通过'),('fail','不通过'),('blocked','阻塞')] %}
-                  <option value="{{ k }}" {{ 'selected' if (e.result if e else 'notrun') == k }}>{{ v }}</option>
-                  {% endfor %}
-                </select>
-                <input class="qt-input" name="bug_no" value="{{ e.bug_no if e else '' }}" placeholder="缺陷号/链接" {{ 'disabled' if not can_exec }}>
-                <input class="qt-input" name="remark" value="{{ e.remark if e else '' }}" placeholder="实际结果/备注" {{ 'disabled' if not can_exec }}>
-                <button class="qt-btn qt-btn-sm" {{ 'disabled' if not can_exec }}>保存</button>
+                <div class="qt-exec-inline">
+                  <select class="qt-input qt-exec-result" name="result" {{ 'disabled' if not can_exec }}>
+                    {% for k, v in [('notrun','未执行'),('pass','通过'),('fail','不通过'),('blocked','阻塞')] %}
+                    <option value="{{ k }}" {{ 'selected' if (e.result if e else 'notrun') == k }}>{{ v }}</option>
+                    {% endfor %}
+                  </select>
+                  <input class="qt-input qt-exec-note" name="actual" value="{{ (e.actual or e.remark) if e else '' }}" placeholder="说明（可不填，不通过时建议写清现象）" {{ 'disabled' if not can_exec }}>
+                </div>
+                <span class="qt-small qt-muted qt-exec-hint">{{ ('已保存 · ' + (e.updated_at or '')[:16]) if e and e.result and e.result != 'notrun' else '' }}</span>
               </form>
-              {% if can_exec %}{% if e and e.bug_no %}<a class="qt-small" style="display:inline-block;margin-top:5px" href="?tab=defects&rid={{ round.id if round else 0 }}">已关联缺陷 {{ e.bug_no }}</a>{% endif %}<a class="qt-small" style="display:inline-block;margin-top:5px;margin-left:8px" href="?tab=defects&rid={{ round.id if round else 0 }}&case_id={{ c.id }}&req_id={{ x.req.id }}&new=1">＋ 再登记一条</a>{% endif %}
+              {% if can_exec %}<a class="qt-small qt-exec-defect" style="margin-top:5px;display:{{ 'inline-block' if (e.result if e else 'notrun') in ('fail', 'blocked') else 'none' }}" href="?tab=defects&rid={{ round.id if round else 0 }}&case_id={{ c.id }}&req_id={{ x.req.id }}&new=1" title="执行页只记结果；缺陷到台账登记，一个入口管到底">登记缺陷 →</a>{% endif %}
             </td>
             <td>
               <div class="qt-att-list">
@@ -891,7 +997,7 @@
                 <input type="file" name="files" multiple class="qt-upload-mini" onchange="this.form.submit()" title="可多选，单文件≤30MB">
               </form>
               {% elif can_exec %}
-              <span class="qt-small qt-muted">先保存结果，再传证据</span>
+              <span class="qt-small qt-muted">选好结果即可传证据</span>
               {% else %}
               <span class="qt-small qt-muted">—</span>
               {% endif %}
@@ -901,7 +1007,7 @@
         {% endfor %}
         {% if base_cases %}
           <tr class="qt-req-row">
-            <td colspan="5"><span class="code">PUBLIC</span><span class="title">公共用例（未挂需求）</span><span class="meta">跨版本复用</span><span class="count">{{ base_cases|length }} 条用例</span></td>
+            <td colspan="5"><span class="code">未挂需求</span><span class="title">未挂需求的用例</span><span class="meta">建用例时没选需求；缺陷复验不在这里，见下方「缺陷复验」</span><span class="count">{{ base_cases|length }} 条用例</span></td>
           </tr>
           {% for c in exec_base %}
           {% set e = exec_map.get(c.id) %}
@@ -914,16 +1020,17 @@
               <form method="post" action="{{ url_for('dept_testing.task_exec_save', cid=camp.id) }}" class="qt-exec-form">
                 <input type="hidden" name="round_id" value="{{ round.id if round else 0 }}">
                 <input type="hidden" name="case_id" value="{{ c.id }}">
-                <select class="qt-input" name="result" {{ 'disabled' if not can_exec }}>
-                  {% for k, v in [('notrun','未执行'),('pass','通过'),('fail','不通过'),('blocked','阻塞')] %}
-                  <option value="{{ k }}" {{ 'selected' if (e.result if e else 'notrun') == k }}>{{ v }}</option>
-                  {% endfor %}
-                </select>
-                <input class="qt-input" name="bug_no" value="{{ e.bug_no if e else '' }}" placeholder="缺陷号" {{ 'disabled' if not can_exec }}>
-                <input class="qt-input" name="remark" value="{{ e.remark if e else '' }}" placeholder="备注" {{ 'disabled' if not can_exec }}>
-                <button class="qt-btn qt-btn-sm" {{ 'disabled' if not can_exec }}>保存</button>
+                <div class="qt-exec-inline">
+                  <select class="qt-input qt-exec-result" name="result" {{ 'disabled' if not can_exec }}>
+                    {% for k, v in [('notrun','未执行'),('pass','通过'),('fail','不通过'),('blocked','阻塞')] %}
+                    <option value="{{ k }}" {{ 'selected' if (e.result if e else 'notrun') == k }}>{{ v }}</option>
+                    {% endfor %}
+                  </select>
+                  <input class="qt-input qt-exec-note" name="actual" value="{{ (e.actual or e.remark) if e else '' }}" placeholder="说明（可不填，不通过时建议写清现象）" {{ 'disabled' if not can_exec }}>
+                </div>
+                <span class="qt-small qt-muted qt-exec-hint">{{ ('已保存 · ' + (e.updated_at or '')[:16]) if e and e.result and e.result != 'notrun' else '' }}</span>
               </form>
-              {% if can_exec %}{% if e and e.bug_no %}<a class="qt-small" style="display:inline-block;margin-top:5px" href="?tab=defects&rid={{ round.id if round else 0 }}">已关联缺陷 {{ e.bug_no }}</a>{% endif %}<a class="qt-small" style="display:inline-block;margin-top:5px;margin-left:8px" href="?tab=defects&rid={{ round.id if round else 0 }}&case_id={{ c.id }}&new=1">＋ 再登记一条</a>{% endif %}
+              {% if can_exec %}<a class="qt-small qt-exec-defect" style="margin-top:5px;display:{{ 'inline-block' if (e.result if e else 'notrun') in ('fail', 'blocked') else 'none' }}" href="?tab=defects&rid={{ round.id if round else 0 }}&case_id={{ c.id }}&new=1" title="执行页只记结果；缺陷到台账登记，一个入口管到底">登记缺陷 →</a>{% endif %}
             </td>
             <td>
               <div class="qt-att-list">
@@ -946,7 +1053,7 @@
                 <input type="file" name="files" multiple class="qt-upload-mini" onchange="this.form.submit()" title="可多选，单文件≤30MB">
               </form>
               {% elif can_exec %}
-              <span class="qt-small qt-muted">先保存结果，再传证据</span>
+              <span class="qt-small qt-muted">选好结果即可传证据</span>
               {% else %}
               <span class="qt-small qt-muted">—</span>
               {% endif %}
@@ -954,7 +1061,35 @@
           </tr>
           {% endfor %}
         {% endif %}
-        {% if not exec_reqs and not exec_base %}
+        {% if retest_total %}
+          <tr class="qt-req-row">
+            <td colspan="5"><span class="code">复验</span><span class="title">缺陷复验（未关闭缺陷）</span><span class="meta">只记复验结果；关闭缺陷到详情页做，保留关闭原因与留痕</span><span class="count"><span data-retest-total>{{ retest_total }}</span> 条 · 已复验 <span data-retest-done>{{ retest_done }}</span></span></td>
+          </tr>
+          {% for d in retest_rows %}
+          <tr class="qt-case-row qt-retest-row" data-did="{{ d.id }}">
+            <td><span class="qt-mono qt-strong">{{ d.display_no or ('BUG-%s' % d.id) }}</span> · {{ (d.title or '（未填标题）')[:70] }}</td>
+            <td class="qt-small">{{ d.priority or '—' }}{% if d.severity %}<br><span class="qt-muted">{{ d.severity }}</span>{% endif %}</td>
+            <td class="qt-small" style="white-space:nowrap">{{ d.defect_type or '—' }}<br><span class="qt-muted">{{ d.status or '—' }}</span></td>
+            <td>
+              <form method="post" action="{{ url_for('dept_testing.task_retest_save', cid=camp.id) }}" class="qt-retest-form">
+                <input type="hidden" name="round_id" value="{{ round.id if round else 0 }}">
+                <input type="hidden" name="defect_id" value="{{ d.id }}">
+                <div class="qt-exec-inline">
+                  <select class="qt-input qt-exec-result" name="retest" {{ 'disabled' if not can_exec }}>
+                    {% for v in ['未复验','已复验'] %}
+                    <option value="{{ v }}" {{ 'selected' if (d.retest_result or '未复验') == v }}>{{ v }}</option>
+                    {% endfor %}
+                  </select>
+                  <input class="qt-input qt-exec-note" name="note" value="{{ d.retest_note or '' }}" placeholder="复验说明（可不填）" {{ 'disabled' if not can_exec }}>
+                </div>
+                <span class="qt-small qt-muted qt-exec-hint">{{ ('已保存 · ' + (d.retest_at or '')[:16]) if d.retest_result == '已复验' and d.retest_at else '' }}</span>
+              </form>
+            </td>
+            <td><a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.defect_page', bid=d.id) }}" title="跳到缺陷详情：流转记录、转派、关闭都在那边">跟踪 →</a></td>
+          </tr>
+          {% endfor %}
+        {% endif %}
+        {% if not exec_reqs and not exec_base and not retest_total %}
           <tr><td colspan="5"><div class="qt-empty">测试范围为空。先从用例库增补，或到需求工单锁定测试方案后重新转测。</div></td></tr>
         {% endif %}
         </tbody>
@@ -991,6 +1126,7 @@
       <div class="qt-dialog-head"><h3>登记缺陷 · {{ round.version_no if round else version }}</h3><button type="button" class="qt-dialog-close" onclick="this.closest('dialog').close()">×</button></div>
       <div class="qt-dialog-body">
       <form method="post" action="{{ url_for('dept_testing.task_defect_add', cid=camp.id) }}" class="qt-defect-form">
+        <div class="qt-small qt-muted qt-defect-hint" style="grid-column:1/-1;min-height:16px"></div>
         <input type="hidden" name="round_id" value="{{ round.id if round else 0 }}">
         <div class="qt-field full"><label>标题</label><input class="qt-input" name="title" maxlength="120" placeholder="列表里显示的一句话；留空取描述首行"></div>
         <div class="qt-field full"><label>缺陷描述 *</label><input class="qt-input" name="description" required placeholder="一句话说清现象；复现步骤写在下面"></div>
@@ -1047,12 +1183,13 @@
             <td>
               <span class="qt-tag {{ 't-green' if d.status in ('已关闭','已解决') else ('t-red' if d.status == '重新打开' else 't-amber') }}">{{ d.status|st_label }}</span>
               <div class="qt-small" style="margin-top:5px">{{ user_names.get(d.assignee or '') or d.assignee or '未指派' }}</div>
-              <a class="qt-small" href="{{ url_for('dept_testing.defects', campaign=camp.id, highlight=d.id) }}" title="状态、改派、备注统一在缺陷详情里改，这里不再重复一套">改状态 / 详情 →</a>
+
             </td>
             <td class="qt-small">
+              <a class="qt-btn qt-btn-sm qt-btn-primary" href="{{ url_for('dept_testing.defect_page', bid=d.id) }}" title="进缺陷详情跟进状态、转派、留痕；闭环也在这里">跟踪</a>
               <a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.task_defect_edit', cid=camp.id, bid=d.id) }}">编辑</a>
               {% if is_test_owner %}
-              <form method="post" action="{{ url_for('dept_testing.task_defect_delete', cid=camp.id, bid=d.id) }}" style="margin-top:6px" onsubmit="return confirm('删除缺陷 {{ d.display_no }}？关联执行记录不会删除。')">
+              <form method="post" action="{{ url_for('dept_testing.task_defect_delete', cid=camp.id, bid=d.id) }}" class="qt-defect-del" data-no="{{ d.display_no }}" style="margin-top:6px" onsubmit="return confirm('删除缺陷 {{ d.display_no }}？关联执行记录不会删除。')">
                 <input type="hidden" name="round_id" value="{{ d.round_id or (round.id if round else 0) }}">
                 <button class="qt-btn qt-btn-sm qt-btn-danger">删除</button>
               </form>
@@ -1060,14 +1197,14 @@
             </td>
           </tr>
         {% else %}
-          <tr><td colspan="9"><div class="qt-empty">暂无缺陷。点右上角“登记缺陷”，或在执行页对失败用例直接登记。</div></td></tr>
+          <tr><td colspan="9"><div class="qt-empty">暂无缺陷。点右上角「＋ 登记缺陷」；执行页只记结果，失败用例会带关联需求与用例过来。</div></td></tr>
         {% endfor %}
         </tbody>
       </table>
     </div>
     {% if defect_pages > 1 %}
     <div class="qt-inline" style="justify-content:space-between;margin-top:10px">
-      <span class="qt-small qt-muted">共 {{ defect_total }} 条 · 第 {{ defect_page }}/{{ defect_pages }} 页 · 每页 50 条</span>
+      <span class="qt-small qt-muted">共 <span data-defect-total>{{ defect_total }}</span> 条 · 第 {{ defect_page }}/{{ defect_pages }} 页 · 每页 50 条</span>
       <span class="qt-inline" style="gap:6px">
         {% if defect_page > 1 %}<a class="qt-btn qt-btn-sm" href="?tab=defects{% if round %}&rid={{ round.id }}{% endif %}&dpage={{ defect_page - 1 }}">← 上一页</a>{% endif %}
         {% if defect_page < defect_pages %}<a class="qt-btn qt-btn-sm" href="?tab=defects{% if round %}&rid={{ round.id }}{% endif %}&dpage={{ defect_page + 1 }}">下一页 →</a>{% endif %}
@@ -1081,12 +1218,48 @@
 
   {% elif tab == 'report' %}
   <div class="qt-card" style="margin-top:14px">
-    <div class="qt-card-hd"><h3>报告与完成</h3><span class="qt-sub">{% if round and round.status in ('已完成', '已归档') %}本轮已完成，可导出报告并提交发布评审{% else %}未执行完或必需用例缺失时不能完成{% endif %}</span></div>
+    <div class="qt-card-hd"><h3>{{ '本轮验证记录' if independent else '报告与完成' }}</h3><span class="qt-sub">{% if round and round.status in ('已完成', '已归档') %}{{ '本轮验证已完成，可导出记录' if independent else '本轮已完成，可导出报告并提交发布评审' }}{% else %}{{ '用例全部执行完才能完成本轮验证' if independent else '未执行完或必需用例缺失时不能完成' }}{% endif %}</span></div>
     <div class="qt-grid qt-grid-3" style="margin-bottom:14px">
       <div class="qt-note"><div class="qt-small qt-muted">本轮执行</div><div class="qt-strong" style="font-size:20px;margin-top:3px">{{ stats.executed }} / {{ stats.case_total }} 条</div><div class="qt-small qt-muted">执行率 {{ stats.progress }}% · 通过率 {{ stats.rate }}%</div></div>
-      <div class="qt-note"><div class="qt-small qt-muted">当前迭代未解决</div><div class="qt-strong" style="font-size:20px;margin-top:3px">{{ stats.defects }} 个未解决</div><div class="qt-small qt-muted">任务台账共 {{ defect_total }} 条</div></div>
+      <div class="qt-note"><div class="qt-small qt-muted">{{ '本轮未关闭缺陷' if independent else '当前迭代未解决' }}</div><div class="qt-strong" style="font-size:20px;margin-top:3px">{{ stats.defects }} 个未解决</div><div class="qt-small qt-muted">任务台账共 {{ defect_total }} 条</div></div>
       <div class="qt-note"><div class="qt-small qt-muted">报告产物</div><div class="qt-strong" style="font-size:20px;margin-top:3px">{{ report_count }} 份</div><div class="qt-small qt-muted">发布评审前至少生成 1 份</div></div>
     </div>
+    {% if round %}
+    <div class="qt-note" style="margin-bottom:14px;{{ 'border-color:#fcd34d;background:#fffbeb' if report_defect_open else '' }}">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <div>
+          <b>本轮缺陷情况</b>
+          <div class="qt-small qt-muted" style="margin-top:4px;line-height:1.7">
+            本轮 {{ report_defects|length }} 条{% if report_defect_open %} · <b style="color:#b45309">{{ report_defect_open }} 条未关闭</b>{% endif %} · 任务台账累计 {{ defect_total }} 条
+            {% for st in defect_status %}{% set n = report_defect_stat.get(st, 0) %}{% if n %} · {{ st }} {{ n }}{% endif %}{% endfor %}
+          </div>
+        </div>
+        <a class="qt-btn qt-btn-sm" href="?tab=defects&rid={{ round.id }}">去缺陷台账 →</a>
+      </div>
+      {% if report_defects %}
+      <div class="qt-table-wrap" style="margin-top:10px">
+        <table class="qt-table">
+          <thead><tr><th style="width:15%">缺陷编号</th><th style="width:40%">缺陷描述</th><th style="width:11%">状态</th><th style="width:12%">复验</th><th style="width:11%">处理人</th><th style="width:11%">操作</th></tr></thead>
+          <tbody>
+          {% for d in report_defects[:10] %}
+            <tr>
+              <td class="qt-mono">{{ d.display_no or ('#' ~ d.id) }}</td>
+              <td>{{ d.description or '—' }}{% if d.retest_note %}<br><span class="qt-small qt-muted">{{ d.retest_note[:60] }}</span>{% endif %}</td>
+              <td><span class="qt-tag {{ 't-green' if d.status in ('已关闭','已解决') else ('t-red' if d.status == '重新打开' else 't-amber') }}">{{ d.status|st_label }}</span></td>
+              <td><span class="qt-tag {{ 't-green' if d.retest_result == '已复验' else 't-amber' }}">{{ d.retest_result or '未复验' }}</span></td>
+              <td class="qt-small">{{ user_names.get(d.assignee or '') or d.assignee or '未指派' }}</td>
+              <td><a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.defect_page', bid=d.id) }}">跟踪</a></td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if report_defects|length > 10 %}<div class="qt-small qt-muted" style="margin-top:6px">这里只列最近 10 条，完整 {{ report_defects|length }} 条到缺陷台账查看。</div>{% endif %}
+      {% else %}
+      <div class="qt-small qt-muted" style="margin-top:6px">本轮还没有登记缺陷。{% if stats.fail %}当前有 {{ stats.fail }} 条用例不通过，建议到缺陷台账补登，否则报告里没有可追溯的缺陷依据。{% endif %}</div>
+      {% endif %}
+    </div>
+    {% endif %}
     <div class="qt-grid qt-grid-3" style="margin-bottom:14px">
       {% if round %}<a class="qt-note" style="text-decoration:none;display:block" href="/dept_testing/rounds/{{ round.id }}/report.html"><b>生成 / 查看报告</b><div class="qt-small qt-muted" style="margin-top:4px">按本轮范围、执行与缺陷生成 HTML 报告</div></a>{% endif %}
       {% if round %}<a class="qt-note" style="text-decoration:none;display:block" href="/dept_testing/rounds/{{ round.id }}/report.docx"><b>导出 Word</b><div class="qt-small qt-muted" style="margin-top:4px">给版本发布评审或客户交付使用</div></a>{% endif %}
@@ -1108,7 +1281,7 @@
       {% if stats.notrun %}
       <div class="qt-reason">
         <b>还有 {{ stats.notrun }} 条用例没有有效执行结果</b>
-        <span>完成本轮前需要逐条执行；先到「3 用例执行」补执行并点「保存本轮全部结果」。下方列出具体是哪几条，避免只看到数字。</span>
+        <span>完成本轮前需要逐条执行；先到「3 用例执行」补执行（改选即存）。下方列出具体是哪几条，避免只看到数字。</span>
       </div>
       {% if notrun_cases %}
       <div class="qt-table-wrap" style="margin-bottom:12px">
@@ -1124,9 +1297,16 @@
       </div>
       {% endif %}
       {% endif %}
+      {% if retest_total and retest_done < retest_total %}
+      <div class="qt-note" style="border-color:#f5d9a8;background:#fffdf5;margin-bottom:10px">
+        <b>还有 {{ retest_total - retest_done }} 条缺陷未复验</b>
+        <span>不卡完成：复验是过程记录，缺陷关闭与结论仍按缺陷自身流转走。想先复验完再收尾，到「3 用例执行」底部的「缺陷复验」表改选即存。</span>
+      </div>
+      {% endif %}
       {% if is_test_owner %}
       <form method="post" action="{{ url_for('dept_testing.task_complete', cid=camp.id) }}" onsubmit="return checkRoundComplete(this)">
         <input type="hidden" name="round_id" value="{{ round.id }}">
+        {% if not independent %}
         <div id="waiverWrap" data-force="{{ 1 if stats.fail or open_defects else 0 }}" style="margin-bottom:8px;{% if not stats.fail and not open_defects %}display:none{% endif %}">
           <div class="qt-reason" style="margin-bottom:8px">
             <b>遗留风险说明</b>
@@ -1135,11 +1315,16 @@
           <textarea class="qt-input" id="waiverNote" name="waiver" rows="3" style="width:100%"
             placeholder="至少 10 个字：影响范围、临时规避办法、后续修复计划与责任人">{{ round.waiver_note or '' }}</textarea>
         </div>
+        {% endif %}
         <div class="qt-inline">
+          {% if not independent %}
           <select class="qt-input" name="conclusion" id="conclusionSelect" style="width:160px">
             <option value="">自动判定</option><option value="通过">通过</option><option value="有条件通过">有条件通过</option><option value="不通过">不通过</option>
           </select>
-          <button class="qt-btn qt-btn-primary" type="submit" {% if stats.notrun %}disabled title="还有 {{ stats.notrun }} 条用例未执行"{% endif %}>完成本轮测试</button>
+          {% else %}
+          <span class="qt-small qt-muted">独立测试没有版本发布门禁：本轮只记录执行与缺陷事实，通过/不通过由版本规划那边发布时判断。</span>
+          {% endif %}
+          <button class="qt-btn qt-btn-primary" type="submit" {% if stats.notrun %}disabled title="还有 {{ stats.notrun }} 条用例未执行"{% endif %}>{{ '完成本轮验证' if independent else '完成本轮测试' }}</button>
         </div>
       </form>
       {% else %}
@@ -1151,6 +1336,109 @@
 </div>
 
 <script>
+// v17.9.54.3（1B）：缺陷登记/删除走 fetch 提交，成功后原地插入/移除行并更新计数，
+// 不再依赖 302 跳转与浏览器/代理缓存，避免「登记完必须整站刷新才显示」。
+(function(){
+  function esc(v){
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function(c){
+      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+    });
+  }
+  function bumpTotal(delta){
+    document.querySelectorAll('[data-defect-total]').forEach(function(el){
+      var n = parseInt(el.textContent, 10) || 0;
+      el.textContent = Math.max(0, n + delta);
+    });
+  }
+  function statusTag(st){
+    var cls = (st === '已关闭' || st === '已解决') ? 't-green' : (st === '重新打开' ? 't-red' : 't-amber');
+    return '<span class="qt-tag ' + cls + '">' + esc(st || '待修复') + '</span>';
+  }
+  function execTag(er){
+    var map = {pass:['t-green','PASS'], fail:['t-red','FAIL'], blocked:['t-amber','BLOCKED']};
+    var hit = map[er] || ['t-gray','—'];
+    return '<span class="qt-tag ' + hit[0] + '">' + hit[1] + '</span>';
+  }
+  var delTpl = "{{ url_for('dept_testing.task_defect_delete', cid=camp.id, bid=0) }}";
+  function delUrl(id){ return delTpl.replace(/0\/delete$/, id + '/delete'); }
+  function rowHtml(d){
+    var sev = '<span class="qt-sev sev-' + esc(d.severity || '一般') + '">' + esc(d.severity || '一般') + '</span> ' +
+              '<span class="qt-tag t-gray">' + esc(d.priority || 'P2') + '</span> ' +
+              '<span class="qt-tag t-gray">' + esc(d.defect_type || '功能') + '</span>' +
+              (d.environment ? ' <span class="qt-tag t-gray">' + esc(d.environment) + '</span>' : '');
+    var zentao = d.zentao_url ? '打开' : '';
+    return '<tr data-did="' + esc(d.id) + '">' +
+      '<td class="bug-no-cell"><div class="bug-id">' + esc(d.no) + '</div>' +
+        '<div class="qt-small qt-muted">' + esc(d.created_at || '') + '</div></td>' +
+      '<td class="desc"><div class="qt-strong">' + esc(d.desc) + '</div>' +
+        '<div style="margin-top:5px">' + sev + '</div></td>' +
+      '<td class="qt-context c-req">' + (d.req_code ? '<b>' + esc(d.req_code) + '</b><br>' + esc(d.req_title) : '—') + '</td>' +
+      '<td class="qt-small c-case">' + (d.case_code ? '<b>' + esc(d.case_code) + '</b><br><span class="qt-muted">' + esc(d.case_title) + '</span>' : '—') + '</td>' +
+      '<td class="qt-small">' + esc(d.found_version || '—') + '</td>' +
+      '<td>' + execTag(d.exec_result) + '</td>' +
+      '<td>' + (zentao ? '<a class="qt-small" href="' + esc(d.zentao_url) + '" target="_blank">打开</a>' : '—') + '</td>' +
+      '<td>' + statusTag(d.status) + '<div class="qt-small" style="margin-top:5px">' + esc(d.assignee_label) + '</div></td>' +
+      '<td class="qt-small">' +
+        '<a class="qt-btn qt-btn-sm qt-btn-primary" href="' + esc(d.track_url) + '" title="进缺陷详情跟进状态、转派、留痕；闭环也在这里">跟踪</a> ' +
+        '<a class="qt-btn qt-btn-sm" href="' + esc(d.edit_url) + '">编辑</a>' +
+        '<form method="post" action="' + esc(delUrl(d.id)) + '" class="qt-defect-del" data-no="' + esc(d.no) + '" style="margin-top:6px">' +
+          '<button class="qt-btn qt-btn-sm qt-btn-danger">删除</button></form>' +
+      '</td></tr>';
+  }
+  function bindDelete(form){
+    form.addEventListener('submit', async function(e){
+      e.preventDefault();
+      if (!confirm('删除缺陷 ' + (form.dataset.no || '') + '？关联执行记录不会删除。')) return;
+      var btn = form.querySelector('button');
+      if (btn) btn.disabled = true;
+      try {
+        var resp = await fetch(form.action, {method:'POST', body:new FormData(form), headers:{'X-Requested-With':'bos-defect'}});
+        var data = await resp.json();
+        if (!resp.ok || !data.ok) throw new Error(data.message || '删除失败');
+        var tr = form.closest('tr');
+        if (tr) tr.remove();
+        bumpTotal(-1);
+      } catch (err) {
+        alert(err.message || '删除失败');
+        if (btn) btn.disabled = false;
+      }
+    });
+  }
+  document.querySelectorAll('form.qt-defect-del').forEach(bindDelete);
+
+  document.querySelectorAll('form.qt-defect-form').forEach(function(f){
+    var hint = f.querySelector('.qt-defect-hint');
+    f.addEventListener('submit', async function(e){
+      e.preventDefault();
+      var btn = f.querySelector('button[type="submit"], button:not([type])');
+      if (btn) { btn.disabled = true; btn.dataset.old = btn.textContent; btn.textContent = '登记中…'; }
+      if (hint) { hint.textContent = ''; hint.style.color = ''; }
+      try {
+        var resp = await fetch(f.action, {method:'POST', body:new FormData(f), headers:{'X-Requested-With':'bos-defect'}});
+        var data = await resp.json();
+        if (!resp.ok || !data.ok) throw new Error(data.message || '登记失败');
+        var tbody = document.querySelector('table.task-defect-table tbody');
+        if (tbody) {
+          var empty = tbody.querySelector('.qt-empty');
+          if (empty) empty.closest('tr').remove();
+          tbody.insertAdjacentHTML('afterbegin', rowHtml(data.defect));
+          var del = tbody.querySelector('tr[data-did="' + data.defect.id + '"] form.qt-defect-del');
+          if (del) bindDelete(del);
+        }
+        bumpTotal(1);
+        var dlg = f.closest('dialog');
+        if (dlg) dlg.close();
+        f.reset();
+        if (hint) { hint.textContent = '已登记 ' + (data.defect.no || '') + '，已在列表首行，不用刷新'; hint.style.color = '#0f7b45'; }
+      } catch (err) {
+        if (hint) { hint.textContent = err.message || '登记失败'; hint.style.color = '#b42318'; }
+        else alert(err.message || '登记失败');
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = btn.dataset.old || '登记缺陷'; }
+      }
+    });
+  });
+})();
 function lockTransferSubmit(form){
   if (form.dataset.submitting === '1') return false;
   if (!confirm('提交研发会签后转测单将锁定，等待所选确认人全部同意。确认提交？')) return false;
@@ -1201,44 +1489,113 @@ function lockWfApproval(form, event){
   syncWaiver();
 })();
 (function(){
-  document.querySelectorAll('.qt-exec-form').forEach(function (f) {
-    f.querySelectorAll('select,input').forEach(function (el) {
-      el.addEventListener('change', function () { f.dataset.dirty = '1'; });
-    });
+  function toggleDefectLink(form){
+    var cell = form.parentElement;
+    var link = cell ? cell.querySelector('.qt-exec-defect') : null;
+    if (!link) return;
+    var sel = form.querySelector('[name="result"]');
+    var v = sel ? sel.value : '';
+    link.style.display = (v === 'fail' || v === 'blocked') ? 'inline-block' : 'none';
+  }
+  function hhmm(){
+    var t = new Date();
+    return ('0' + t.getHours()).slice(-2) + ':' + ('0' + t.getMinutes()).slice(-2);
+  }
+  // v17.9.54.3：结果下拉 + 说明框两个小框并排常显；改选即存、说明写完自动存，不再有保存按钮。
+  // 每行独立串行提交（同一行不会并发写），提示只回本行，避免上一版多行同时“保存中…”互相覆盖。
+  function wire(form, opts){
+    var hint = form.querySelector('.qt-exec-hint');
+    var note = form.querySelector('.qt-exec-note');
+    var picker = form.querySelector('[name="' + opts.name + '"]');
+    var timer = null, busy = false, again = false, dirty = false;
+    function setHint(text, cls){
+      if (!hint) return;
+      hint.textContent = text || '';
+      hint.className = 'qt-small qt-muted qt-exec-hint' + (cls ? ' ' + cls : '');
+      hint.style.cursor = cls === 'is-error' ? 'pointer' : 'default';
+    }
+    function markDirty(){
+      dirty = true;
+      form.dataset.dirty = '1';
+      setHint('待保存…', 'is-dirty');
+    }
+    async function save(force){
+      if (busy) { again = true; return; }
+      if (!dirty && !force) return;
+      busy = true; again = false;
+      form.classList.add('qt-exec-row-busy');
+      setHint('保存中…');
+      var resp, data;
+      try {
+        resp = await fetch(form.action, {
+          method: 'POST', body: new FormData(form),
+          headers: { 'X-Requested-With': opts.header }
+        });
+        try { data = await resp.json(); }
+        catch (e) { throw new Error('服务端返回异常（HTTP ' + resp.status + '）'); }
+        if (!resp.ok || !data.ok) throw new Error(data.message || '保存失败');
+        dirty = false;
+        form.dataset.dirty = '0';
+        if (opts.afterSave) opts.afterSave();
+        setHint('已保存 · ' + (data.label || '') + ' · ' + hhmm());
+      } catch (err) {
+        setHint((err.message || '保存失败') + '，点这里重试', 'is-error');
+        if (hint) hint.onclick = function () { save(true); };
+      } finally {
+        busy = false;
+        form.classList.remove('qt-exec-row-busy');
+        if (again) { again = false; save(false); }
+      }
+    }
+    if (picker) {
+      picker.addEventListener('change', function(){
+        markDirty();
+        if (opts.afterChange) opts.afterChange();
+        save(true);
+      });
+    }
+    if (note) {
+      note.addEventListener('input', function(){
+        markDirty();
+        clearTimeout(timer);
+        timer = setTimeout(function(){ save(false); }, 700);
+      });
+      note.addEventListener('blur', function(){
+        clearTimeout(timer);
+        save(false);
+      });
+      note.addEventListener('keydown', function(e){
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          clearTimeout(timer);
+          save(true);
+        }
+      });
+    }
+  }
+  document.querySelectorAll('form.qt-exec-form').forEach(function (f) {
+    wire(f, { name: 'result', header: 'bos-exec', afterChange: function(){ toggleDefectLink(f); } });
+    toggleDefectLink(f);
+  });
+  // 复验进度跟着改选即时刷新，不用等整页重载
+  function syncRetest(){
+    var picks = document.querySelectorAll('form.qt-retest-form select');
+    if (!picks.length) return;
+    var done = 0;
+    Array.prototype.forEach.call(picks, function(s){ if (s.value === '已复验') done += 1; });
+    var setText = function(sel, v){ document.querySelectorAll(sel).forEach(function(el){ el.textContent = v; }); };
+    setText('[data-retest-done]', done);
+    setText('[data-retest-total]', picks.length);
+  }
+  document.querySelectorAll('form.qt-retest-form').forEach(function (f) {
+    wire(f, { name: 'retest', header: 'bos-retest', afterChange: syncRetest, afterSave: syncRetest });
   });
   function qtExecLeave() {
-    var dirty = document.querySelectorAll('.qt-exec-form[data-dirty="1"]').length;
-    if (!dirty) return true;
-    return confirm('本段还有 ' + dirty + ' 条改过但没保存，翻页后这些修改会丢失。确定翻页吗？');
+    var pending = document.querySelectorAll('.qt-exec-form[data-dirty="1"], .qt-retest-form[data-dirty="1"]').length;
+    if (!pending) return true;
+    return confirm('还有 ' + pending + ' 条结果没存下来，离开可能丢修改。确定离开吗？');
   }
   window.qtExecLeave = qtExecLeave;
-  var btn = document.getElementById('save-all-exec');
-  if (!btn) return;
-  btn.addEventListener('click', async function(){
-    var forms = Array.prototype.slice.call(document.querySelectorAll('.qt-exec-form'));
-    if (!forms.length) return;
-    function fieldValue(form, name){
-      var el = form.querySelector('[name="'+name+'"]');
-      return el ? el.value : '';
-    }
-    var results = forms.map(function(f){
-      return {case_id:fieldValue(f,'case_id'), result:fieldValue(f,'result'), actual:fieldValue(f,'actual'),
-              remark:fieldValue(f,'remark'), bug_no:fieldValue(f,'bug_no')};
-    });
-    var roundId = '{{ round.id if round else 0 }}';
-    btn.disabled = true; var old = btn.textContent; btn.textContent = '保存中…';
-    try {
-      var resp = await fetch('{{ url_for("dept_testing.task_exec_batch", cid=camp.id) }}', {
-        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({round_id:roundId,results:results})
-      });
-      var data = await resp.json();
-      if (!resp.ok || !data.ok) throw new Error(data.message || '保存失败');
-      if (data.errors && data.errors.length) alert('部分用例保存失败：\n' + data.errors.join('\n'));
-      location.reload();
-    } catch(e) {
-      alert(e.message || '保存失败'); btn.disabled = false; btn.textContent = old;
-    }
-  });
 })();
 </script>
 {% endblock %}

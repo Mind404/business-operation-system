@@ -10,10 +10,18 @@
     var form = ta.form || document;
     var box = form.querySelector('input[type="hidden"][name="' + name + '"]');
     if (box) { return box; }
+    // v17.9.53.2：字段用 form="xx" 属性挂到空表单上时，ta.form 里没有子节点，上面的查找必然落空；
+    // 改为全文档找同一个 form 目标上的 hidden，避免新建一个不参与提交的 hidden 导致贴图 token 丢失。
+    var fa = ta.getAttribute('form');
+    var all = document.querySelectorAll('input[type="hidden"][name="' + name + '"]');
+    for (var i = 0; i < all.length; i++) {
+      if (fa ? all[i].getAttribute('form') === fa : all[i].form === ta.form) { return all[i]; }
+    }
     box = document.createElement('input');
     box.type = 'hidden';
     box.name = name;
     box.value = '';
+    if (fa) { box.setAttribute('form', fa); }
     // 放在 textarea 后面，保证随表单一起提交；不在 form 里时放到最近 form
     ta.parentNode.insertBefore(box, ta.nextSibling);
     return box;

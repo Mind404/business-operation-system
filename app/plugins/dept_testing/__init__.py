@@ -36,6 +36,7 @@ manifest = {
         'qt_case_reviewers', 'qt_case_review_logs', 'qt_artifacts', 'qt_feedbacks',
         'qt_release_note_drafts',
         'qt_req_case_links', 'qt_case_suites', 'qt_case_suite_items', 'qt_transfer_changes',
+        'qt_task_defect_links',
     ],
     'menu': [
         {'name': '质量总览', 'endpoint': 'dept_testing.home', 'icon': '🏠'},

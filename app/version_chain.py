@@ -91,15 +91,15 @@ def demands_of_version(version_no, product_code='', include_closed=False):
            'demand_type, source, product_code, lead_group, dev_group, dev_owner, owner, scheme_owner, '
            'version_no, version_product, expected_date, created_at, '
            '(SELECT s.dev_plan FROM demand_order_schemes s WHERE s.order_id=demand_order_orders.id '
-           ' AND s.is_current=1 ORDER BY s.id DESC LIMIT 1) AS dev_plan, '
+           ' ORDER BY COALESCE(s.is_current,0) DESC, s.id DESC LIMIT 1) AS dev_plan, '
            '(SELECT s.change_scope FROM demand_order_schemes s WHERE s.order_id=demand_order_orders.id '
-           ' AND s.is_current=1 ORDER BY s.id DESC LIMIT 1) AS change_scope, '
+           ' ORDER BY COALESCE(s.is_current,0) DESC, s.id DESC LIMIT 1) AS change_scope, '
            '(SELECT s.test_scope FROM demand_order_schemes s WHERE s.order_id=demand_order_orders.id '
-           ' AND s.is_current=1 ORDER BY s.id DESC LIMIT 1) AS test_scope, '
+           ' ORDER BY COALESCE(s.is_current,0) DESC, s.id DESC LIMIT 1) AS test_scope, '
            '(SELECT s.qa_test_points FROM demand_order_schemes s WHERE s.order_id=demand_order_orders.id '
-           ' AND s.is_current=1 ORDER BY s.id DESC LIMIT 1) AS qa_test_points, '
+           ' ORDER BY COALESCE(s.is_current,0) DESC, s.id DESC LIMIT 1) AS qa_test_points, '
            '(SELECT s.self_test_points FROM demand_order_schemes s WHERE s.order_id=demand_order_orders.id '
-           ' AND s.is_current=1 ORDER BY s.id DESC LIMIT 1) AS self_test_points '
+           ' ORDER BY COALESCE(s.is_current,0) DESC, s.id DESC LIMIT 1) AS self_test_points '
            'FROM demand_order_orders WHERE version_no=?')
     params = [version_no.strip()]
     if (product_code or '').strip():

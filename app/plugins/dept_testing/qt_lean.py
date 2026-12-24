@@ -20,7 +20,7 @@ from plugins.dept_testing import qt_excel
 import test_assets
 import test_design
 from .routes import (blueprint, _ctx, _platform_users, _upload_root,
-                       _artifact_root, _legacy_upload_root)
+                       _artifact_root, _legacy_upload_root, _products, _display_user)
 
 CONFIRM_DEV = '待研发确认'
 CONFIRM_TEST = '待测试接收'
@@ -479,21 +479,31 @@ def _bundle_context(rid):
     return bundle, files, history, primary
 
 
-def _task_defects(cid):
-    rows = D.q(
+def _task_defects(cid, extra_ids=None):
+    """本任务台账缺陷；extra_ids 用来把本轮勾选进来的外部缺陷一起取出来（复验清单用）。"""
+    extra = [int(x) for x in (extra_ids or []) if str(x).isdigit()]
+    where = 'd.campaign_id=?'
+    args = (int(cid),)
+    if extra:
+        where += ' OR d.id IN (%s)' % ','.join('?' * len(extra))
+        args = (int(cid),) + tuple(extra)
+    sql = (
         'SELECT d.*, c.name AS campaign_name, c.target_version, rd.name AS round_name, '
         'rd.version_no AS round_version, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code, r.title AS req_title, '
         'p.code AS point_code, p.title AS point_title, cs.code AS case_code, cs.title AS case_title, '
         'e.result AS exec_result, e.remark AS exec_remark '
-        'FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id '
-        'LEFT JOIN %s rd ON rd.id=d.round_id '
-        'LEFT JOIN %s r ON r.id=d.requirement_id '
-        'LEFT JOIN %s p ON p.id=d.point_id '
-        'LEFT JOIN %s cs ON cs.id=d.case_id '
-        'LEFT JOIN %s e ON e.id=d.exec_id '
-        'WHERE d.campaign_id=? ORDER BY CASE d.status WHEN "已关闭" THEN 2 WHEN "已解决" THEN 2 ELSE 0 END, d.id DESC'
-        % (D.t('qt_defects'), D.t('qt_campaigns'), D.t('qt_rounds'), D.t('qt_requirements'),
-           D.t('qt_points'), D.t('qt_cases'), D.t('qt_executions')), (int(cid),))
+        'FROM {dd} d LEFT JOIN {cc} c ON c.id=d.campaign_id '
+        'LEFT JOIN {rr} rd ON rd.id=d.round_id '
+        'LEFT JOIN {rq} r ON r.id=d.requirement_id '
+        'LEFT JOIN {pp} p ON p.id=d.point_id '
+        'LEFT JOIN {cs} cs ON cs.id=d.case_id '
+        'LEFT JOIN {ee} e ON e.id=d.exec_id '
+        'WHERE ' + where + ' '
+        'ORDER BY CASE d.status WHEN "已关闭" THEN 2 WHEN "已解决" THEN 2 ELSE 0 END, d.id DESC'
+    ).format(dd=D.t('qt_defects'), cc=D.t('qt_campaigns'), rr=D.t('qt_rounds'),
+             rq=D.t('qt_requirements'), pp=D.t('qt_points'), cs=D.t('qt_cases'),
+             ee=D.t('qt_executions'))
+    rows = D.q(sql, args)
     for d in rows:
         d['display_no'] = d.get('bug_no') or D.defect_no(d)
     return rows
@@ -706,6 +716,7 @@ def _home_payload():
                 % D.t('qt_campaigns'))
     rows = []
     pending_confirm = 0
+    independent_count = 0
     for c in camps:
         r = _round(c['id'])
         p = _progress(c['id'])
@@ -713,13 +724,17 @@ def _home_payload():
         st = _status_of_transfer(tr)
         if st in (CONFIRM_DEV, CONFIRM_TEST):
             pending_confirm += 1
-        rows.append({'camp': c, 'stats': p, 'confirm': st, 'round': r, 'transfer': tr})
+        kind = D.task_kind_of(c)
+        if kind == D.TASK_KIND_INDEPENDENT:
+            independent_count += 1
+        rows.append({'camp': c, 'stats': p, 'confirm': st, 'round': r, 'transfer': tr, 'kind': kind})
     open_defects = D.scalar('SELECT COUNT(*) FROM %s WHERE status<>"已关闭"' % D.t('qt_defects'))
     baseline_count = D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=0 AND deleted_at IS NULL'
                               % D.t('qt_cases'))
     case_total = D.scalar('SELECT COUNT(*) FROM %s WHERE deleted_at IS NULL' % D.t('qt_cases'))
     return {'tasks': rows, 'open_defects': open_defects, 'pending_confirm': pending_confirm,
-            'baseline_count': baseline_count, 'case_total': case_total, 'camps': len(camps)}
+            'baseline_count': baseline_count, 'case_total': case_total, 'camps': len(camps),
+            'independent_count': independent_count}
 
 
 @blueprint.route('/home')
@@ -751,6 +766,11 @@ def _tasks_payload(filters=None):
     if status:
         where.append('c.status=?')
         args.append(status)
+    # v17.9.54.0 任务类型筛选：不传时行为与以前完全一致（全部任务）
+    kind = (filters.get('kind') or '').strip()
+    if kind in (D.TASK_KIND_VERSION, D.TASK_KIND_INDEPENDENT):
+        where.append('COALESCE(c.task_kind,"版本转测")=?')
+        args.append(kind)
     clause = (' WHERE ' + ' AND '.join(where)) if where else ''
     total = D.scalar('SELECT COUNT(*) FROM %s c%s' % (D.t('qt_campaigns'), clause), tuple(args))
     page, size = listkit.parse_page(filters, TASKS_PAGE_SIZE)
@@ -787,9 +807,10 @@ def _tasks_payload(filters=None):
         rows.append({'camp': c, 'round': r, 'stats': _task_progress(cid),
                      'round_count': round_count.get(cid, 0),
                      'release_round': release_round.get(cid),
+                     'kind': D.task_kind_of(c),
                      'confirm': _status_of_transfer(tr or {})})
     return {'rows': rows, 'total': int(total), 'cur_page': page, 'page_count': pages,
-            'page_size': size, 'kw': kw, 'status': status,
+            'page_size': size, 'kw': kw, 'status': status, 'kind': kind,
             'qs': listkit.pager_qs(request.query_string)}
 
 
@@ -799,6 +820,314 @@ def tasks():
     cache_key = 'lean_tasks:%s' % request.query_string.decode('utf-8', 'ignore')
     data = D.cached_short(cache_key, lambda: _tasks_payload(filters))
     return render_template('qt_lean_tasks.html', **_ctx(page='tasks', **data))
+
+
+# ---------------- 独立测试（v17.9.54.0） ----------------
+# 有版本走版本转测；没有版本的验证需求/缺陷，走独立测试单独留证据，不进版本发布门禁。
+INDEPENDENT_DEMAND_LIMIT = 50
+INDEPENDENT_DEFECT_LIMIT = 200
+INDEPENDENT_DEMAND_STATUS = ('方案已定', '交付中', '待验收确认')
+
+
+def _demand_query(sql, args=()):
+    """跨插件只读需求工单库；任何异常都当“没有数据”处理，不影响独立测试页面打开。"""
+    try:
+        from plugin_system import get_plugin_db
+        con = get_plugin_db('demand_order')
+        try:
+            return [dict(x) for x in con.execute(sql, args).fetchall()]
+        finally:
+            con.close()
+    except Exception:
+        return []
+
+
+INDEPENDENT_LIST_LIMIT = 300      # 单次渲染上限（只管展示，搜索永远搜全库）
+
+
+def _uniq_ints(values):
+    """勾选 id 去重保序：页面用隐藏域提交，重复值会把“单次最多 N 条”算错。"""
+    out = []
+    for x in values or []:
+        s = str(x).strip()
+        if s.isdigit() and int(s) not in out:
+            out.append(int(s))
+    return out
+
+
+def _ind_demand_where(product='', kw=''):
+    """可选需求的公共条件：没进任何版本、方案与测试方案都已锁定。"""
+    sql = (" FROM demand_order_orders "
+           "WHERE COALESCE(version_no,'')='' AND COALESCE(status,'') IN ('方案已定','交付中','待验收确认') "
+           "AND COALESCE(test_plan_locked_at,'')<>'' "
+           "AND COALESCE(review_result,'') NOT IN ('不做','不通过','驳回','已拒绝')")
+    args = []
+    if product:
+        sql += " AND COALESCE(product_code,'')=?"
+        args.append(product)
+    if kw:
+        sql += " AND (no LIKE ? OR title LIKE ?)"
+        args += ['%' + kw + '%', '%' + kw + '%']
+    return sql, args
+
+
+def _ind_demand_meta(rows):
+    """补“已固定方案里的用例数”和“是否已被别的独立测试占用”。"""
+    counts, used = {}, {}
+    if rows:
+        ids = [int(r['id']) for r in rows]
+        marks = ','.join('?' * len(ids))
+        for x in D.q('SELECT r.demand_id, COUNT(cs.id) AS n FROM %s r LEFT JOIN %s cs '
+                     'ON cs.requirement_id=r.id AND cs.deleted_at IS NULL '
+                     'WHERE r.campaign_id=0 AND r.deleted_at IS NULL AND r.demand_id IN (%s) '
+                     'GROUP BY r.demand_id' % (D.t('qt_requirements'), D.t('qt_cases'), marks), tuple(ids)):
+            counts[int(x['demand_id'] or 0)] = int(x['n'] or 0)
+        for x in D.q('SELECT r.demand_id, r.campaign_id, c.name FROM %s r JOIN %s c ON c.id=r.campaign_id '
+                     'WHERE r.demand_id>0 AND r.deleted_at IS NULL AND COALESCE(c.task_kind,"")=?'
+                     % (D.t('qt_requirements'), D.t('qt_campaigns')), (D.TASK_KIND_INDEPENDENT,)):
+            used[int(x['demand_id'])] = {'campaign_id': int(x['campaign_id']), 'name': x['name']}
+    for r in rows:
+        r['case_count'] = counts.get(int(r['id']), 0)
+        r['used'] = used.get(int(r['id']))
+    return rows
+
+
+def _independent_demand_rows(product='', kw=''):
+    """候选需求（按展示上限截断）+ 全库命中总数，供“共 M 条 / 命中 N 条”提示。"""
+    where, args = _ind_demand_where(product, kw)
+    rows = _demand_query('SELECT *' + where + ' ORDER BY id DESC LIMIT %d' % INDEPENDENT_LIST_LIMIT,
+                         tuple(args))
+    total = 0
+    cnt = _demand_query('SELECT COUNT(*) AS n' + where, tuple(args))
+    if cnt:
+        total = int(cnt[0].get('n') or 0)
+    return _ind_demand_meta(rows), total
+
+
+def _independent_demands_by_ids(ids, product=''):
+    """按 id 取回勾选的需求：建单校验不能只看“当前页渲染出来的行”，否则搜索后勾选会被判无效。"""
+    ids = [int(x) for x in ids if str(x).isdigit()]
+    if not ids:
+        return {}
+    where, args = _ind_demand_where(product, '')
+    where += ' AND id IN (%s)' % ','.join('?' * len(ids))
+    rows = _demand_query('SELECT *' + where, tuple(args + ids))
+    _ind_demand_meta(rows)
+    return {int(r['id']): r for r in rows}
+
+
+def _ind_defect_where(kw='', product='', scope='product'):
+    sql = (' FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id '
+           'WHERE COALESCE(d.status,"")<>"已关闭"'
+           % (D.t('qt_defects'), D.t('qt_campaigns')))
+    args = []
+    if scope != 'all':
+        # 已归属任务：只留本产品的；未归任务的独立缺陷（campaign_id=0）与历史无产品码的一律保留，避免漏选
+        sql += ' AND (COALESCE(d.campaign_id,0)=0 OR COALESCE(c.product_code,"")=? OR COALESCE(c.product_code,"")="")'
+        args.append(product or '')
+    if kw:
+        sql += ' AND (d.bug_no LIKE ? OR d.title LIKE ? OR d.description LIKE ? OR d.found_version LIKE ?)'
+        args += ['%' + kw + '%'] * 4
+    return sql, args
+
+
+def _ind_defect_fill(rows):
+    for r in rows:
+        r['display_no'] = D.defect_no(r)
+        r['status_label'] = D.status_label(r.get('status'))
+        r['camp_label'] = r.get('camp_name') or '独立缺陷（未归任务）'
+    return rows
+
+
+def _independent_defect_rows(kw='', product='', scope='product'):
+    """候选缺陷（未关闭即可复验）+ 全库命中总数。"""
+    sql, args = _ind_defect_where(kw, product, scope)
+    rows = D.q('SELECT d.*, c.name AS camp_name, COALESCE(c.task_kind,"") AS camp_kind, '
+               'c.target_version AS camp_version, COALESCE(c.product_code,"") AS camp_product'
+               + sql + ' ORDER BY d.id DESC LIMIT %d' % INDEPENDENT_LIST_LIMIT, tuple(args))
+    total = 0
+    cnt = D.q('SELECT COUNT(*) AS n' + sql, tuple(args))
+    if cnt:
+        total = int(cnt[0].get('n') or 0)
+    return _ind_defect_fill(rows), total
+
+
+def _independent_defects_by_ids(ids):
+    ids = [int(x) for x in ids if str(x).isdigit()]
+    if not ids:
+        return {}
+    rows = D.q('SELECT d.*, c.name AS camp_name, COALESCE(c.task_kind,"") AS camp_kind, '
+               'c.target_version AS camp_version, COALESCE(c.product_code,"") AS camp_product '
+               'FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id '
+               'WHERE COALESCE(d.status,"")<>"已关闭" AND d.id IN (%s)'
+               % (D.t('qt_defects'), D.t('qt_campaigns'), ','.join('?' * len(ids))), tuple(ids))
+    return {int(r['id']): r for r in _ind_defect_fill(rows)}
+
+
+@blueprint.route('/tasks/independent/new', methods=['GET', 'POST'])
+def task_independent_new():
+    """新建独立测试：选需求/缺陷 → 测试单 → 建任务并带出用例。"""
+    if D.role() not in ('admin', 'user'):
+        flash('当前账号是访客，不能新建测试任务', 'error')
+        return redirect(url_for('dept_testing.tasks'))
+    products = _products()
+    product = (request.values.get('product') or '').strip()
+    kw_d = (request.values.get('dq') or '').strip()
+    kw_b = (request.values.get('bq') or '').strip()
+    scope = 'all' if (request.values.get('dscope') or '').strip() == 'all' else 'product'
+    demands, demand_total = _independent_demand_rows(product, kw_d) if product else ([], 0)
+    defects, defect_total = _independent_defect_rows(kw_b, product, scope) if product else ([], 0)
+    users = _platform_users()
+
+    # 片段请求：搜索 / 换产品 / 换缺陷范围只刷两块候选列表，不重载整页
+    # —— 页面已填的测试单与已勾选的需求/缺陷都不会被冲掉（v17.9.54.1）
+    if request.method == 'GET' and (request.args.get('frag') or '') == '1':
+        frag_ctx = dict(product=product, scope=scope, demand_limit=INDEPENDENT_DEMAND_LIMIT,
+                        defect_limit=INDEPENDENT_DEFECT_LIMIT, list_limit=INDEPENDENT_LIST_LIMIT)
+        return jsonify({
+            'ok': True, 'product': product, 'scope': scope,
+            'demand': {'html': render_template('qt_ind_demand_body.html', demands=demands,
+                                               demand_total=demand_total, kw=kw_d, **frag_ctx),
+                       'total': demand_total, 'shown': len(demands)},
+            'defect': {'html': render_template('qt_ind_defect_body.html', defects=defects,
+                                               defect_total=defect_total, kw=kw_b, **frag_ctx),
+                       'total': defect_total, 'shown': len(defects)},
+        })
+    valid_users = set()
+    for u in users:
+        for x in ((u.get('username') or ''), (u.get('display_name') or '')):
+            if x:
+                valid_users.add(x)
+
+    form_state = {
+        'product': product, 'subject': (request.values.get('subject') or '').strip(),
+        'owner': (request.values.get('owner') or D.my_name() or '').strip(),
+        'start': (request.values.get('start') or '').strip(),
+        'end': (request.values.get('end') or '').strip(),
+        'note': (request.values.get('note') or '').strip(),
+        'focus': (request.values.get('focus') or '').strip(),
+        'demand_ids': _uniq_ints(request.values.getlist('demand_ids')),
+        'defect_ids': _uniq_ints(request.values.getlist('defect_ids')),
+        'scope': scope,
+    }
+
+    if request.method == 'POST':
+        errs = []
+        if not product:
+            errs.append('请先选择产品')
+        if not form_state['subject']:
+            errs.append('请填写被测对象（如 NB3 9.9.15 已发布版本、NB2 样机+9.9.16）')
+        if not form_state['owner'] or form_state['owner'] not in valid_users:
+            errs.append('测试负责人「%s」不是系统里的有效账号或姓名，请从人员中选择' % form_state['owner'])
+        if form_state['start'] and form_state['end'] and form_state['start'] > form_state['end']:
+            errs.append('测试结束日期不能早于开始日期')
+        if not form_state['demand_ids'] and not form_state['defect_ids']:
+            errs.append('请至少选择一条需求或一条缺陷')
+        if len(form_state['demand_ids']) > INDEPENDENT_DEMAND_LIMIT:
+            errs.append('单次最多选 %d 条需求，请分批建立' % INDEPENDENT_DEMAND_LIMIT)
+        if len(form_state['defect_ids']) > INDEPENDENT_DEFECT_LIMIT:
+            errs.append('单次最多选 %d 条缺陷，请分批建立' % INDEPENDENT_DEFECT_LIMIT)
+        # 勾选的项按 id 回库校验：搜索只影响列表展示，不能因为“当前没渲染出来”就把有效勾选判无效
+        picked = _independent_demands_by_ids(form_state['demand_ids'], product)
+        orders = []
+        for oid in form_state['demand_ids']:
+            row = picked.get(oid)
+            if not row:
+                errs.append('需求 #%s 不在可测范围里（可能已纳入版本或测试方案未固定）' % oid)
+                continue
+            if row.get('used'):
+                errs.append('需求 %s 已在独立测试「%s」中，请直接进入该任务' % (row.get('no'), row['used']['name']))
+                continue
+            orders.append(row)
+        picked_defects = _independent_defects_by_ids(form_state['defect_ids'])
+        chosen_defects = [picked_defects[i] for i in form_state['defect_ids'] if i in picked_defects]
+        if form_state['defect_ids'] and len(chosen_defects) != len(form_state['defect_ids']):
+            errs.append('部分缺陷已关闭或不存在，请重新选择')
+        if errs:
+            for e in errs[:6]:
+                flash(e, 'error')
+        else:
+            try:
+                cid, rid = D.create_independent_campaign(
+                    D.my_name(), product, form_state['subject'], form_state['owner'],
+                    form_state['start'], form_state['end'], form_state['note'], form_state['focus'],
+                    form_state['subject'])
+                # 需求：建任务内需求副本 + 复制已固定的需求用例快照（与版本转测同一套机制）
+                import version_chain
+                req_ids = version_chain._ensure_requirements(cid, orders, D.my_name()) if orders else []
+                for order, req_id in zip(orders, req_ids):
+                    test_design.copy_to_campaign(order, cid, req_id, D.my_name())
+                    for case in D.q('SELECT id FROM %s WHERE campaign_id=? AND requirement_id=? '
+                                    'AND deleted_at IS NULL' % D.t('qt_cases'), (cid, req_id)):
+                        D.run('INSERT OR IGNORE INTO %s(round_id, case_id, created_at) VALUES (?,?,?)'
+                              % D.t('qt_iter_cases'), (rid, int(case['id']), D.now()))
+                if req_ids:
+                    version_chain._bind_round_requirements(rid, req_ids)
+                # v17.9.54.3：缺陷不再生成「验证缺陷」用例，只纳入本轮缺陷复验清单
+                for defect in chosen_defects:
+                    D.link_independent_defect(cid, rid, int(defect['id']),
+                                              defect.get('display_no') or defect.get('bug_no') or '',
+                                              '复验', 0, D.my_name())
+                # 首轮范围生成后同步批次投影，需求详情可以立刻看到“已进入独立测试”
+                D.sync_round(rid)
+                flash('独立测试已创建：%s。已带入 %d 条需求、%d 条缺陷（缺陷走「缺陷复验」，不占用例）；'
+                      '测试单已确认，可直接开始执行。'
+                      % ('独立测试 · ' + form_state['subject'], len(orders), len(chosen_defects)), 'success')
+                return redirect(url_for('dept_testing.task_detail', cid=cid, tab='scope', rid=rid))
+            except Exception as exc:
+                flash('创建独立测试失败：%s' % exc, 'error')
+
+    return render_template('qt_lean_task_independent.html', **_ctx(
+        page='tasks', products=products, product=product, demands=demands, defects=defects,
+        users=users, form=form_state, scope=scope,
+        demand_total=demand_total, defect_total=defect_total, kw_d=kw_d, kw_b=kw_b,
+        demand_limit=INDEPENDENT_DEMAND_LIMIT, defect_limit=INDEPENDENT_DEFECT_LIMIT,
+        list_limit=INDEPENDENT_LIST_LIMIT, can_create=True))
+
+
+@blueprint.route('/tasks/<int:cid>/independent/round/new', methods=['POST'])
+def task_independent_round_new(cid):
+    """独立测试再开一轮验证：沿用上一轮范围，可补新缺陷，免会签。"""
+    camp = _task(cid)
+    if not camp:
+        flash('测试任务不存在', 'error')
+        return redirect(url_for('dept_testing.tasks'))
+    if not D.is_independent_task(camp):
+        flash('只有独立测试可以在本页新开验证轮；版本任务请到版本规划发起回归', 'error')
+        return redirect(url_for('dept_testing.task_detail', cid=cid))
+    if not (_is_test_owner(camp) or D.can_edit(camp)):
+        flash('只有测试负责人或测试管理员可以新开验证轮', 'error')
+        return redirect(url_for('dept_testing.task_detail', cid=cid))
+    prev = _round(cid)
+    rid = D.create_independent_round(cid, (request.form.get('description') or '').strip(),
+                                     (request.form.get('start_date') or '').strip(),
+                                     (request.form.get('end_date') or '').strip(),
+                                     (request.form.get('focus') or '').strip(), D.my_name())
+    if not rid:
+        flash('新开验证轮失败', 'error')
+        return redirect(url_for('dept_testing.task_detail', cid=cid))
+    # 沿用上一轮范围：需求与用例整段继承，避免复测还要重新勾一遍
+    if prev:
+        for r in D.q('SELECT requirement_id FROM %s WHERE round_id=?' % D.t('qt_iter_reqs'), (prev['id'],)):
+            D.run('INSERT OR IGNORE INTO %s(round_id, requirement_id, updated_at) VALUES (?,?,?)'
+                  % D.t('qt_iter_reqs'), (rid, int(r['requirement_id']), D.now()))
+        for r in D.q('SELECT case_id FROM %s WHERE round_id=?' % D.t('qt_iter_cases'), (prev['id'],)):
+            D.run('INSERT OR IGNORE INTO %s(round_id, case_id, created_at) VALUES (?,?,?)'
+                  % D.t('qt_iter_cases'), (rid, int(r['case_id']), D.now()))
+    # 追加要复验的缺陷（按 id 回库取，不受列表展示与产品范围影响）
+    picked = _independent_defects_by_ids([int(x) for x in request.form.getlist('defect_ids') if str(x).isdigit()])
+    added = 0
+    for did in [int(x) for x in request.form.getlist('defect_ids') if str(x).isdigit()]:
+        defect = picked.get(did)
+        if not defect:
+            continue
+        D.link_independent_defect(cid, rid, did, defect.get('display_no') or '', '复验', 0, D.my_name())
+        added += 1
+    D.sync_round(rid)
+    flash('验证轮已创建：本轮 %d 条用例、%d 条待复验缺陷。免会签，可直接执行。'
+          % (D.round_stats(rid)['case_total'], added or len(D.independent_links(rid))),
+          'success')
+    return redirect(url_for('dept_testing.task_detail', cid=cid, tab='scope', rid=rid))
 
 
 def _delete_in(con, table, column, ids):
@@ -935,19 +1264,24 @@ def task_detail(cid):
     # 版本上下文按任务所属版本；选中回归迭代（如 2.0.1-REG）时不能拿它覆盖 2.0.0，
     # 否则任务页的发布评审卡会看错版本状态。
     version = (camp.get('target_version') or (r or {}).get('version_no') or '')
+    # v17.9.54.0 独立测试：没有目标版本，跳过所有版本维度的读取，页面按独立测试渲染。
+    independent = D.is_independent_task(camp)
     snap = {}
-    try:
-        import version_chain
-        version_chain.reconcile_version_status(version, camp.get('product_code') or '')
-        snap = version_chain.version_snapshot(version, camp.get('product_code') or '')
-    except Exception:
-        snap = {}
-    vinfo = _version_info(camp.get('product_code'), version)
-    try:
-        from plugins.version_plan.routes import _version_composition
-        version_comp = _version_composition(version, camp.get('product_code') or '') if version else {}
-    except Exception:
-        version_comp = {}
+    vinfo = {}
+    version_comp = {}
+    if version:
+        try:
+            import version_chain
+            version_chain.reconcile_version_status(version, camp.get('product_code') or '')
+            snap = version_chain.version_snapshot(version, camp.get('product_code') or '')
+        except Exception:
+            snap = {}
+        vinfo = _version_info(camp.get('product_code'), version)
+        try:
+            from plugins.version_plan.routes import _version_composition
+            version_comp = _version_composition(version, camp.get('product_code') or '') if version else {}
+        except Exception:
+            version_comp = {}
     stats = D.round_stats(r['id']) if r else {'total': 0, 'executed': 0}
     task_stats = D.campaign_progress(cid)
     reqs, base_cases = test_assets.scope_rows(r['id']) if r else ([], [])
@@ -997,6 +1331,44 @@ def task_detail(cid):
         defects = defects_all[(defect_page - 1) * 50:defect_page * 50]
     else:
         defects = defects_all
+    # v17.9.54.2：报告只读本轮缺陷台账（唯一口径），和执行页、缺陷台账同一份数据
+    report_defects = []
+    report_defect_stat = {}
+    if r:
+        for d in defects_all:
+            try:
+                if int(d.get('round_id') or 0) != int(r['id']):
+                    continue
+            except (TypeError, ValueError):
+                continue
+            report_defects.append(d)
+            ds = (d.get('status') or '未填').strip() or '未填'
+            report_defect_stat[ds] = report_defect_stat.get(ds, 0) + 1
+    report_defect_open = len([d for d in report_defects
+                              if (d.get('status') or '') not in ('已关闭', '已解决')])
+    # v17.9.54.3：执行页「缺陷复验」清单——本轮登记/被勾选带入的未关闭缺陷，一行一条
+    retest_rows, retest_seen = [], set()
+    if r:
+        _links = D.independent_links(r['id']) if independent else []
+        linked_ids = {int(x['defect_id']) for x in (_links or [])}
+        pool = _task_defects(cid, linked_ids) if linked_ids else defects_all
+        for d in pool:
+            did = int(d['id'])
+            try:
+                in_round = int(d.get('round_id') or 0) == int(r['id'])
+            except (TypeError, ValueError):
+                in_round = False
+            if not (in_round or did in linked_ids):
+                continue
+            if (d.get('status') or '') == '已关闭' or did in retest_seen:
+                continue
+            retest_seen.add(did)
+            d['retest_result'] = d.get('retest_result') or '未复验'
+            d['retest_note'] = d.get('retest_note') or ''
+            retest_rows.append(d)
+        retest_rows.sort(key=lambda x: (0 if x.get('retest_result') != '已复验' else 1, -int(x['id'])))
+    retest_done = len([x for x in retest_rows if x.get('retest_result') == '已复验'])
+    retest_total = len(retest_rows)
     transfer_pick_defects = []
     if tab == 'transfer':
         for d in defects_all:
@@ -1104,15 +1476,21 @@ def task_detail(cid):
     changes = D.q('SELECT * FROM %s WHERE transfer_id=? ORDER BY id DESC LIMIT 12'
                   % D.t('qt_transfer_changes'), (int(tr.get('id') or 0),)) if tr else []
     can_dev = bool(_is_product_owner(camp.get('product_code')) and st == CONFIRM_DEV
-                   and not transfer_wf.get('running') and not transfer_wf.get('error'))
-    can_accept = _is_test_owner(camp) and st == CONFIRM_TEST
-    can_edit_transfer = bool((_is_test_owner(camp) or _is_product_owner(camp.get('product_code'))
-                              or D.can_edit(camp)) and st == CONFIRM_DEV
-                             and not transfer_wf.get('running') and not transfer_wf.get('error'))
+                   and not transfer_wf.get('running') and not transfer_wf.get('error')
+                   and not independent)
+    can_accept = _is_test_owner(camp) and st == CONFIRM_TEST and not independent
+    if independent:
+        # 独立测试没有研发会签：负责人可在完成前直接维护测试单内容（范围、周期、重点）
+        can_edit_transfer = bool(_is_test_owner(camp) and r and r['status'] not in ('已完成', '已归档'))
+    else:
+        can_edit_transfer = bool((_is_test_owner(camp) or _is_product_owner(camp.get('product_code'))
+                                  or D.can_edit(camp)) and st == CONFIRM_DEV
+                                 and not transfer_wf.get('running') and not transfer_wf.get('error'))
     can_exec = st in (CONFIRM_OK, '已完成') and _is_test_owner(camp) and r and r['status'] not in ('已完成', '已归档')
     can_prepare = bool(D.can_edit(camp) or _is_test_owner(camp) or _is_product_owner(camp.get('product_code')))
     can_scope = bool(_is_test_owner(camp) and r and r['status'] not in ('已完成', '已归档'))
     round_done = bool(r and r['status'] in ('已完成', '已归档'))
+    linked_defects = D.independent_links(r['id']) if (independent and r) else []
     report_count = D.scalar('SELECT COUNT(*) FROM %s WHERE round_id=?' % D.t('qt_reports'), (r['id'],)) if r else 0
     report_rows = D.q('SELECT * FROM %s WHERE round_id=? ORDER BY id DESC LIMIT 8' % D.t('qt_reports'), (r['id'],)) if r else []
     has_report = bool(report_count)
@@ -1126,13 +1504,17 @@ def task_detail(cid):
     accepted = st in (CONFIRM_OK, '测试中', '测试完成', '已完成') or round_done
     return render_template('qt_lean_task.html', **_ctx(
         page='tasks', camp=camp, round=r, rounds=_rounds(cid), round_cards=round_cards, tab=tab,
+        independent=independent, linked_defects=linked_defects,
         transfer=tr, confirm_status=st, status_label=status_label, accepted=accepted,
         version=version, vinfo=vinfo, version_comp=version_comp, snap=snap, stats=stats, task_stats=task_stats, report_count=report_count, report_rows=report_rows, reqs=reqs, base_cases=base_cases,
         open_defects=D.open_defect_count(cid) if not round_done else int((r or {}).get('open_defects_at_complete') or 0),
         exec_map=exec_map, exec_atts=exec_atts, exec_reqs=exec_reqs, exec_base=exec_base,
         exec_total=exec_total, exec_pages=exec_pages, exec_page=exec_page, exec_filters=exec_filters,
         exec_options=exec_options, exec_req_options=exec_req_options, exec_qs=exec_qs,
-        exec_scope_total=len(D.effective_case_ids(r['id'])) if r else 0, defects=defects, defect_total=defect_total, defect_open_total=defect_open_total, defect_page=defect_page, defect_pages=defect_pages, defect_status=DEFECT_STATUS, defect_resolution=D.DEFECT_RESOLUTION, defect_close_reason=D.DEFECT_CLOSE_REASON,
+        exec_scope_total=len(D.effective_case_ids(r['id'])) if r else 0,
+        retest_rows=retest_rows, retest_done=retest_done, retest_total=retest_total, defects=defects, defect_total=defect_total, defect_open_total=defect_open_total, defect_page=defect_page, defect_pages=defect_pages, defect_status=DEFECT_STATUS, defect_resolution=D.DEFECT_RESOLUTION, defect_close_reason=D.DEFECT_CLOSE_REASON,
+        report_defects=report_defects, report_defect_stat=report_defect_stat,
+        report_defect_open=report_defect_open,
         fix_defects=fix_defects, fix_ids=fix_ids, regression_selected_ids=regression_selected_ids, transfer_pick_defects=transfer_pick_defects,
         selected_defect_rows=selected_defect_rows,
         transfer_reqs=transfer_reqs, new_req_ids=new_req_ids,
@@ -1519,8 +1901,14 @@ def _sync_exec_bug_nos(exec_id):
     D.run('UPDATE %s SET bug_no=?, updated_at=? WHERE id=?' % D.t('qt_executions'), (text, _now(), int(exec_id)))
 
 
-def _save_exec_one(camp, r, case_id, result, actual, remark, bug_no, cid):
-    """保存一条执行结果；执行页单条保存和批量保存共用。返回 (case, error)。"""
+def _save_exec_one(camp, r, case_id, result, actual, remark, cid):
+    """保存一条执行结果；执行页单条保存和批量保存共用。
+
+    v17.9.54.2 起执行页只记结果：
+    - 不再自动生成缺陷、不再自动关闭缺陷（缺陷统一在缺陷台账登记与闭环），
+    - 不再写缺陷号，避免两个来源互相覆盖，
+    - 实际结果统一落到 actual，remark 同步一份兼容历史读取。
+    """
     case_id = _as_int(case_id or 0)
     if case_id not in D.effective_case_ids(r['id']):
         return None, '用例不在本任务测试范围内'
@@ -1528,62 +1916,16 @@ def _save_exec_one(camp, r, case_id, result, actual, remark, bug_no, cid):
     result = (result or 'notrun').strip()
     if result not in D.RESULTS:
         result = 'notrun'
-    actual = (actual or '').strip()
-    remark = (remark or '').strip()
-    bug_no = (bug_no or '').strip()
+    text = (actual or remark or '').strip()
     old = D.one('SELECT * FROM %s WHERE round_id=? AND case_id=?' % D.t('qt_executions'),
                 (r['id'], case_id))
-    values = (result, actual, D.my_name(), D.today(), bug_no, '待修复' if result in ('fail', 'blocked') else '待修复',
-              remark, _now())
+    values = (result, text, D.my_name(), D.today(), text, _now())
     if old:
-        D.run('UPDATE %s SET result=?, actual=?, executor=?, exec_date=?, bug_no=?, defect_status=?, remark=?, '
-              'updated_at=? WHERE id=?' % D.t('qt_executions'), values + (old['id'],))
-        exec_id = old['id']
+        D.run('UPDATE %s SET result=?, actual=?, executor=?, exec_date=?, remark=?, updated_at=? WHERE id=?'
+              % D.t('qt_executions'), values + (old['id'],))
     else:
-        exec_id = D.run('INSERT INTO %s(round_id, case_id, result, actual, executor, exec_date, bug_no, '
-                        'defect_status, remark, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)'
-                        % D.t('qt_executions'), (r['id'], case_id) + values)
-    defect = D.one('SELECT * FROM %s WHERE exec_id=? AND COALESCE(created_by,"")="测试执行" ORDER BY id LIMIT 1'
-                   % D.t('qt_defects'), (exec_id,))
-    if result in ('fail', 'blocked'):
-        detail = remark or actual
-        desc = ('%s 执行不通过' % (case.get('title') or case.get('code') or '')) + (('：' + detail) if detail else '')
-        effective_bug = bug_no or (defect.get('bug_no') if defect else '')
-        req = D.one('SELECT developer, req_type, demand_id FROM %s WHERE id=?' % D.t('qt_requirements'),
-                    (int(case.get('requirement_id') or 0),)) or {}
-        assignee = (req.get('developer') or '').strip()
-        if not assignee and req.get('demand_id'):
-            assignee = D.demand_owner(req.get('demand_id'))
-        dtype = (req.get('req_type') or '功能').strip() or '功能'
-        dtitle = ((case.get('title') or case.get('code') or '') + ' 执行不通过'
-                  + (('：' + detail[:80]) if detail else ''))[:120]
-        if defect:
-            D.run('UPDATE %s SET title=COALESCE(NULLIF(title,""),?), description=?, bug_no=?, status=?, '
-                  'severity=COALESCE(NULLIF(severity,""),"一般"), priority=COALESCE(NULLIF(priority,""),"P2"), '
-                  'defect_type=?, environment=COALESCE(NULLIF(environment,""),?), '
-                  'assignee=COALESCE(NULLIF(assignee,""),?), '
-                  'found_version=COALESCE(NULLIF(found_version,""),?), updated_at=? WHERE id=?'
-                  % D.t('qt_defects'), (dtitle, desc, effective_bug, '待修复', dtype,
-                  case.get('test_env') or '内场', assignee,
-                  r.get('version_no') or camp.get('target_version') or '', _now(), defect['id']))
-            defect_id = defect['id']
-        else:
-            cols = ('campaign_id, round_id, requirement_id, case_id, point_id, bug_no, title, description, '
-                    'zentao_url, status, exec_id, severity, priority, defect_type, environment, assignee, '
-                    'found_version, created_by, created_at, updated_at')
-            vals = (cid, r['id'], int(case.get('requirement_id') or 0), case_id, 0, effective_bug, dtitle, desc,
-                    '', '待修复', exec_id, '一般', 'P2', dtype, case.get('test_env') or '内场',
-                    assignee, r.get('version_no') or camp.get('target_version') or '', '测试执行', _now(), _now())
-            defect_id = D.run('INSERT INTO %s(%s) VALUES (%s)'
-                              % (D.t('qt_defects'), cols, ','.join('?' * len(vals))), vals)
-        if not effective_bug and defect_id:
-            effective_bug = 'BUG-%s-%03d' % (datetime.now().strftime('%Y-%m%d'), defect_id)
-            D.run('UPDATE %s SET bug_no=? WHERE id=?' % D.t('qt_defects'), (effective_bug, defect_id))
-        _sync_exec_bug_nos(exec_id)
-    elif defect:
-        D.run('UPDATE %s SET status="已关闭", verified_by=?, verified_by_name=?, verified_at=?, updated_at=? WHERE id=?'
-              % D.t('qt_defects'), (D.me(), D.my_name(), _now(), _now(), defect['id']))
-        _sync_exec_bug_nos(exec_id)
+        D.run('INSERT INTO %s(round_id, case_id, result, actual, executor, exec_date, remark, updated_at) '
+              'VALUES (?,?,?,?,?,?,?,?)' % D.t('qt_executions'), (r['id'], case_id) + values)
     D.recompute_round_status(r['id'])
     D.sync_round(r['id'])
     return case, ''
@@ -1619,14 +1961,80 @@ def task_exec_save(cid):
     if not _is_test_owner(camp):
         flash('只有这个版本的测试负责人或测试管理员可以填写执行结果', 'error')
         return redirect(_task_back(cid, 'exec'))
+    ajax = (request.headers.get('X-Requested-With') or '') == 'bos-exec'
     case, msg = _save_exec_one(camp, r, f.get('case_id'), f.get('result'), f.get('actual'),
-                               f.get('remark'), f.get('bug_no'), cid)
+                               f.get('remark'), cid)
     if msg:
+        if ajax:
+            return jsonify(ok=False, message=msg), 400
         flash(msg, 'error')
         return redirect(_task_back(cid, 'exec'))
     result = (f.get('result') or 'notrun').strip()
-    flash('已保存：%s / %s' % (case.get('code') or f.get('case_id'), D.RESULT_LABEL.get(result, result)), 'success')
-    return redirect(url_for('dept_testing.task_detail', cid=cid, tab='exec', rid=r['id']))
+    label = D.RESULT_LABEL.get(result, result)
+    if ajax:
+        # v17.9.54.2：行内保存只回本行结果，不整页重载，其他行已填内容不再被刷掉
+        return jsonify(ok=True, case_id=int(_as_int(f.get('case_id') or 0)), result=result,
+                       label=label, code=case.get('code') or '')
+    flash('已保存：%s / %s' % (case.get('code') or f.get('case_id'), label), 'success')
+    back = url_for('dept_testing.task_detail', cid=cid, tab='exec', rid=r['id'])
+    keep_args = [(k, request.form.get(k) or request.args.get(k) or '')
+                 for k in ('q', 'result', 'req', 'priority', 'case_type', 'test_env', 'page')]
+    keep = [(k, v) for k, v in keep_args if v]
+    if keep:
+        back += ('&' if '?' in back else '?') + urlencode(keep)
+    return redirect(back)
+
+
+@blueprint.route('/tasks/<int:cid>/retest/save', methods=['POST'])
+def task_retest_save(cid):
+    """v17.9.54.3：执行页只记「已复验/未复验 + 说明」，不改缺陷状态，关闭仍在缺陷详情做。"""
+    camp = _task(cid)
+    f = request.form
+    r = _round_for_id(cid, f.get('round_id'))
+    ajax = (request.headers.get('X-Requested-With') or '') == 'bos-retest'
+    if not camp or not r:
+        if ajax:
+            return jsonify(ok=False, message='任务或轮次不存在'), 404
+        flash('任务或轮次不存在', 'error')
+        return redirect(url_for('dept_testing.tasks'))
+    if not _is_test_owner(camp):
+        msg = '只有这个版本的测试负责人或测试管理员可以填写复验结果'
+        if ajax:
+            return jsonify(ok=False, message=msg), 403
+        flash(msg, 'error')
+        return redirect(_task_back(cid, 'exec'))
+    if r['status'] in ('已完成', '已归档') and not D.is_admin():
+        msg = '轮次已完成，不能再改复验结果'
+        if ajax:
+            return jsonify(ok=False, message=msg), 400
+        flash(msg, 'error')
+        return redirect(_task_back(cid, 'exec'))
+    did = _as_int(f.get('defect_id') or 0)
+    # 兼容两种来源：本轮自己登记的缺陷（campaign_id 是本任务），
+    # 以及建独立测试时勾选进来的外部缺陷（只建了本轮关联，原归属不动）
+    defect = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_defects'), (int(did),))
+    linked = D.one('SELECT 1 AS ok FROM %s WHERE round_id=? AND defect_id=?'
+                   % D.t('qt_task_defect_links'), (int(r['id']), int(did)))
+    if not defect or (int(defect.get('campaign_id') or 0) != int(cid) and not linked):
+        msg = '缺陷不在本任务内'
+        if ajax:
+            return jsonify(ok=False, message=msg), 404
+        flash(msg, 'error')
+        return redirect(_task_back(cid, 'exec'))
+    if (defect.get('status') or '') == '已关闭':
+        msg = '缺陷已关闭，不需要复验'
+        if ajax:
+            return jsonify(ok=False, message=msg), 400
+        flash(msg, 'error')
+        return redirect(_task_back(cid, 'exec'))
+    val = '已复验' if (f.get('retest') or '').strip() == '已复验' else '未复验'
+    D.run('UPDATE %s SET retest_result=?, retest_note=?, retest_by=?, retest_at=? WHERE id=?'
+          % D.t('qt_defects'),
+          (val, (f.get('note') or '').strip()[:500], D.my_name(), D.now(), int(did)))
+    if ajax:
+        return jsonify(ok=True, defect_id=int(did), result=val, label=val)
+    flash('已记录复验：%s / %s' % (defect.get('bug_no') or did, val), 'success')
+    return redirect(_task_back(cid, 'exec'))
 
 
 @blueprint.route('/tasks/<int:cid>/exec/batch', methods=['POST'])
@@ -1651,7 +2059,7 @@ def task_exec_batch(cid):
         if not isinstance(it, dict):
             continue
         case, msg = _save_exec_one(camp, r, it.get('case_id'), it.get('result'), it.get('actual'),
-                                   it.get('remark'), it.get('bug_no'), cid)
+                                   it.get('remark'), cid)
         if msg:
             errors.append('%s：%s' % (it.get('case_id') or '用例', msg))
         else:
@@ -2299,23 +2707,29 @@ def defect_new():
 def task_defect_delete(cid, bid):
     camp = _task(cid)
     d = D.one('SELECT * FROM %s WHERE id=? AND campaign_id=?' % D.t('qt_defects'), (bid, cid))
+    ajax = (request.headers.get('X-Requested-With') or '') == _DEFECT_AJAX_HEADER
+
+    def fail(msg):
+        if ajax:
+            return jsonify(ok=False, message=msg)
+        flash(msg, 'error')
+        return redirect(_task_back(cid, 'defects'))
+
     if not camp or not d:
-        flash('缺陷不存在或不属于当前任务', 'error')
-        return redirect(_task_back(cid, 'defects'))
+        return fail('缺陷不存在或不属于当前任务')
     if not D.can_edit(camp):
-        flash('只有任务负责人或测试管理员可以删除缺陷', 'error')
-        return redirect(_task_back(cid, 'defects'))
+        return fail('只有任务负责人或测试管理员可以删除缺陷')
     rid = _as_int(d.get('round_id') or 0)
     if rid and _terminal_round(rid):
-        flash('这条缺陷属于已完成的测试轮次，缺陷记录和测试报告已经冻结，不能删除。'
-              '如果发布后要修正，请在任务页新建回归轮，把问题作为新缺陷登记；原轮次保留证据。',
-              'error')
-        return redirect(url_for('dept_testing.task_detail', cid=cid, tab='defects', rid=rid))
+        return fail('这条缺陷属于已完成的测试轮次，缺陷记录和测试报告已经冻结，不能删除。'
+                    '如果发布后要修正，请在任务页新建回归轮，把问题作为新缺陷登记；原轮次保留证据。')
     D.run('DELETE FROM %s WHERE id=?' % D.t('qt_defects'), (bid,))
     if d.get('exec_id'):
         _sync_exec_bug_nos(int(d['exec_id']))
     if rid:
         D.sync_round(rid)
+    if ajax:
+        return jsonify(ok=True, id=int(bid))
     flash('缺陷 %s 已删除' % (d.get('bug_no') or D.defect_no(d)), 'success')
     return redirect(url_for('dept_testing.task_detail', cid=cid, tab='defects', rid=rid or None))
 
@@ -2849,38 +3263,42 @@ def defect_status(bid):
     return redirect(back)
 
 
+_DEFECT_AJAX_HEADER = 'bos-defect'
+
+
 @blueprint.route('/tasks/<int:cid>/defects/add', methods=['POST'])
 def task_defect_add(cid):
     camp = _task(cid)
     r = _round_for(cid)
+    ajax = (request.headers.get('X-Requested-With') or '') == _DEFECT_AJAX_HEADER
+
+    def fail(msg):
+        if ajax:
+            return jsonify(ok=False, message=msg)
+        flash(msg, 'error')
+        return redirect(_task_back(cid, 'defects'))
+
     if not camp or not D.can_edit(camp):
-        flash('无权新增缺陷', 'error')
-        return redirect(_task_back(cid, 'defects'))
+        return fail('无权新增缺陷')
     if r and _terminal_round(r['id']):
-        flash('当前迭代已经完成，不能往已完成的轮次里补缺陷。'
-              '请在任务页新建回归轮，把发布后发现的问题登记到新轮次。',
-              'error')
-        return redirect(_task_back(cid, 'defects'))
+        return fail('当前迭代已经完成，不能往已完成的轮次里补缺陷。'
+                    '请在任务页新建回归轮，把发布后发现的问题登记到新轮次。')
     f = request.form
     desc = (f.get('description') or '').strip()
     if not desc:
-        flash('缺陷描述必填', 'error')
-        return redirect(_task_back(cid, 'defects'))
+        return fail('缺陷描述必填')
     req_id = _as_int(f.get('requirement_id') or 0)
     case_id = _as_int(f.get('case_id') or 0)
     point_id = _as_int(f.get('point_id') or 0)
     if req_id and not D.one('SELECT 1 FROM %s WHERE id=? AND campaign_id=? AND deleted_at IS NULL'
                             % D.t('qt_requirements'), (req_id, cid)):
-        flash('关联需求不属于当前任务', 'error')
-        return redirect(_task_back(cid, 'defects'))
+        return fail('关联需求不属于当前任务')
     if case_id and not D.one('SELECT 1 FROM %s WHERE id=? AND deleted_at IS NULL AND (campaign_id=? OR campaign_id=0)'
                              % D.t('qt_cases'), (case_id, cid)):
-        flash('关联用例不属于当前任务或公共用例库', 'error')
-        return redirect(_task_back(cid, 'defects'))
+        return fail('关联用例不属于当前任务或公共用例库')
     if point_id and not D.one('SELECT 1 FROM %s WHERE id=? AND deleted_at IS NULL AND (campaign_id=? OR campaign_id=0)'
                               % D.t('qt_points'), (point_id, cid)):
-        flash('关联测试点不属于当前任务或公共用例库', 'error')
-        return redirect(_task_back(cid, 'defects'))
+        return fail('关联测试点不属于当前任务或公共用例库')
     picked_assignee = (f.get('assignee') or '').strip()
     status = (f.get('status') or '').strip()
     if status not in DEFECT_STATUS:
@@ -2920,6 +3338,33 @@ def task_defect_add(cid):
         _sync_exec_bug_nos(exec_id)
     if rid:
         D.sync_round(rid)
+    if ajax:
+        # 1B：新行直接回给前端插入当前页，不走 302，也不依赖任何缓存层
+        row = next((x for x in _task_defects(cid) if int(x['id']) == int(did)), {})
+        who = (row.get('assignee') or '').strip()
+        label = next((u['label'] for u in _defect_users() if u['username'] == who), '') or who or '未指派'
+        return jsonify(ok=True, defect={
+            'id': int(did),
+            'no': row.get('display_no') or bug_no or ('#%s' % did),
+            'created_at': (row.get('created_at') or '')[:16],
+            'desc': row.get('description') or desc,
+            'severity': row.get('severity') or '',
+            'priority': row.get('priority') or '',
+            'defect_type': row.get('defect_type') or '',
+            'environment': row.get('environment') or '',
+            'status': row.get('status') or '',
+            'assignee_label': label,
+            'req_code': row.get('req_code') or '',
+            'req_title': row.get('req_title') or '',
+            'case_code': row.get('case_code') or '',
+            'case_title': row.get('case_title') or '',
+            'found_version': row.get('found_version') or row.get('round_version') or '',
+            'exec_result': row.get('exec_result') or '',
+            'zentao_url': row.get('zentao_url') or '',
+            'bug_no': row.get('bug_no') or '',
+            'track_url': url_for('dept_testing.defect_page', bid=did),
+            'edit_url': url_for('dept_testing.task_defect_edit', cid=cid, bid=did),
+        })
     flash('缺陷已登记', 'success')
     return redirect(url_for('dept_testing.task_detail', cid=cid, tab='defects', rid=rid or None))
 
@@ -3064,7 +3509,10 @@ def task_complete(cid):
     conclusion = (request.form.get('conclusion') or '').strip()
     if conclusion not in ('通过', '有条件通过', '不通过'):
         conclusion = ''
-    ok, msg = D.complete_round(r['id'], conclusion, request.form.get('waiver') or '')
+    independent = D.is_independent_task(camp)
+    # 独立测试：只写测试结论，不推进需求状态（需求闭环仍走需求工单），完成时回写缺陷验证事实
+    ok, msg = D.complete_round(r['id'], conclusion, request.form.get('waiver') or '',
+                               write_back_demands=not independent, judge=not independent)
     if not ok:
         flash(msg, 'error')
         return redirect(_task_back(cid, 'defects'))
@@ -3075,6 +3523,15 @@ def task_complete(cid):
           (_now(), r['id']))
     # 轮次完成后确认状态同步收口：列表与任务页不再显示“已接收”，避免已完成任务看起来还在等接测。
     _sync_campaign_confirm(cid, '已完成')
+    if independent:
+        # 独立测试没有版本发布可以收口任务，这里自己收口；再开验证轮会自动回到进行中
+        D.run('UPDATE %s SET status="done", updated_at=? WHERE id=?' % D.t('qt_campaigns'), (_now(), cid))
+        # v17.9.54.2：独立测试不判结论，也不按整轮结论批量改缺陷状态；
+        # 缺陷的闭环只发生在缺陷台账/详情里，这里只报事实。
+        n_open = D.open_defect_count(cid, r['id'])
+        flash('本轮验证已完成。本轮未关闭缺陷 %d 条，请到「4 缺陷台账」逐条跟踪与闭环；'
+              '需求验收请回需求工单处理。' % n_open, 'success')
+        return redirect(url_for('dept_testing.task_detail', cid=cid, tab='report', rid=r['id']))
     flash('轮次已完成，结论：%s。可以回到版本规划提交发布评审' % (conclusion or '自动判定'), 'success')
     return redirect(url_for('dept_testing.task_detail', cid=cid, tab='defects', rid=r['id']))
 

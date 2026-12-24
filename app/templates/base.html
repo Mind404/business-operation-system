@@ -1369,5 +1369,109 @@
         }
     })();
     </script>
+<script>
+    /* v17.9.53.8 未提交内容守卫（只在"真的要离开这一页"时提示）。
+       v17.9.53.7 的做法是在提交表单时拦，结果把页内的局部动作（引用用例、筛选、翻页）
+       也拦了 —— 那些动作根本不刷新页面，正文不会丢，提示纯属打断。
+       现在的口径：
+         · 页内动作（fetch 局部刷新）一律不提示；
+         · 点站内链接跳走、切 tab、关标签、刷新，才提示一次"正文还没保存"；
+         · 本页表单正在整页提交（点保存草稿/固定）时豁免，那是用户主动保存。 */
+    (function () {
+        if (window.__dirtyGuardLoaded) { return; }
+        window.__dirtyGuardLoaded = true;
+        var skipTypes = {hidden: 1, submit: 1, button: 1, reset: 1, file: 1, search: 1,
+                         checkbox: 1, radio: 1, color: 1, range: 1};
+        var fieldLabels = {
+            dev_plan: '实现方案', change_scope: '变更范围', self_test_points: '开发自测点',
+            qa_test_points: '测试要点', acceptance: '验收标准', note: '备注',
+            test_plan_note: '测试方案正文', close_reason: '结项说明', description: '描述',
+            remark: '备注', title: '标题', name: '名称', reproduce_steps: '复现步骤',
+            expected_result: '期望结果', actual_result: '实际结果', transfer_reason: '转派原因'
+        };
+
+        function labelOf(el) {
+            var key = String(el.name || '').replace(/\[.*$/, '');
+            if (fieldLabels[key]) { return fieldLabels[key]; }
+            var lab = el.closest('label');
+            if (!lab) {
+                var prev = el.previousElementSibling;
+                while (prev && !lab) {
+                    if (prev.tagName === 'LABEL') { lab = prev; }
+                    prev = prev.previousElementSibling;
+                }
+            }
+            if (!lab) {
+                var box = el.closest('.dc-sec, .form-row, .field, .do-field');
+                lab = box && box.querySelector('label, .dc-lbl');
+            }
+            var t = (lab ? lab.textContent : '') || el.getAttribute('aria-label') ||
+                    el.getAttribute('placeholder') || el.name || '';
+            return String(t).replace(/\s+/g, ' ').trim().slice(0, 18);
+        }
+
+        function dirtyFields() {
+            var out = [];
+            var nodes = document.querySelectorAll('textarea, input');
+            for (var i = 0; i < nodes.length; i++) {
+                var el = nodes[i];
+                if (!el.name || el.disabled || el.readOnly) { continue; }
+                if (el.tagName === 'INPUT' && skipTypes[(el.type || 'text').toLowerCase()]) { continue; }
+                if (el.dataset.dirtyIgnore === '1') { continue; }
+                if (!el.value || !el.value.trim()) { continue; }
+                if (el.value === el.defaultValue) { continue; }
+                if (el.offsetParent === null) { continue; }
+                if (el.closest('[data-dirty-ignore="1"]')) { continue; }
+                out.push(el);
+            }
+            return out;
+        }
+
+        function tipOf(lost) {
+            var names = lost.slice(0, 3).map(labelOf).filter(Boolean);
+            return '这一页还有 ' + lost.length + ' 处填了没保存的内容' +
+                (names.length ? '（' + names.join('、') + (lost.length > names.length ? ' 等' : '') + '）' : '') +
+                '，离开这一页就没了。\n\n确定离开吗？点“取消”留在这里。';
+        }
+
+        // 站内跳转（切 tab、点链接、面包屑、左侧导航）前问一次
+        document.addEventListener('click', function (e) {
+            if (e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey) { return; }
+            var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+            if (!a) { return; }
+            if (a.target && a.target !== '_self') { return; }
+            if (a.hasAttribute('download') || a.dataset.dirtyGuard === 'off') { return; }
+            var href = a.getAttribute('href') || '';
+            if (!href || href.charAt(0) === '#' || href.indexOf('javascript:') === 0 ||
+                href.indexOf('mailto:') === 0 || href.indexOf('tel:') === 0) { return; }
+            var abs;
+            try { abs = new URL(a.href, location.href); } catch (err) { return; }
+            if (abs.origin !== location.origin) { return; }
+            if (abs.pathname === location.pathname && abs.search === location.search) { return; }
+            var lost = dirtyFields();
+            if (!lost.length) { return; }
+            if (!window.confirm(tipOf(lost))) {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+        }, true);
+
+        // 关闭标签、刷新、前进后退：浏览器原生提示
+        window.addEventListener('beforeunload', function (e) {
+            if (window.__formLeaving) { return; }
+            if (!dirtyFields().length) { return; }
+            e.preventDefault();
+            e.returnValue = '这一页还有填了没保存的内容，确定离开吗？';
+            return e.returnValue;
+        });
+
+        // 本页表单整页提交（保存草稿 / 固定 / 结项）：不提示，那是主动保存
+        document.addEventListener('submit', function (e) {
+            if (e.defaultPrevented) { return; }
+            window.__formLeaving = true;
+            setTimeout(function () { window.__formLeaving = false; }, 5000);
+        }, false);
+    })();
+    </script>
 </body>
 </html>

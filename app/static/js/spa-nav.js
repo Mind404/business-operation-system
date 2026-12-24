@@ -249,6 +249,12 @@
         return true;
     }
 
+    /* v17.9.53.4：把「用一份新文档替换内容区」的能力开放给同页的表单提交（引用/移除用例等）复用，
+       这样 POST 之后也能局部换页、原地不动，不必整页重载再被锚点弹回顶部。 */
+    window.__bosSpaApply = function (doc) {
+        try { return applyDoc(doc); } catch (e) { return false; }
+    };
+
     /* ---------------------------------------------------------------- 主流程 */
     function navigate(url, opts) {
         opts = opts || {};
@@ -314,6 +320,10 @@
         }
         navigate(location.href, { push: false, restoreY: st.y || 0 });
     });
+
+    /* v17.9.54.2：有表单提交（增删改）之后，之前预取/缓存的页面快照一律作废，
+       避免回到同一 URL 时把改动前的内容复原出来。 */
+    document.addEventListener('submit', function () { cache.clear(); }, true);
 
     /* 悬停侧栏时先取页面（Firefox/Safari 也能吃到，不依赖 speculationrules） */
     var hoverTimer = null;

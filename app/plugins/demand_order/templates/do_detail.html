@@ -255,7 +255,7 @@
           <label class="do-label">需求描述</label>
           {% if can_edit %}<textarea class="do-textarea" name="description" data-paste-img="1">{{ row['description'] }}</textarea>
           <input type="hidden" name="description__paste" value="{{ paste_tokens('demand', row['id'], 'description')|join(',') }}">
-          <div class="qt-paste-inline">{{ (row['description'] or '')|paste_render(paste_tokens('demand', row['id'], 'description')) if paste_tokens('demand', row['id'], 'description') else '' }}</div>
+          {# v17.9.53.2：编辑态只留 textarea + 缩略图条，不再重复渲染一遍图文（此前文本和图各出现两次） #}
           {% else %}<div class="do-readonly">{{ (row['description'] or '—')|paste_render(paste_tokens('demand', row['id'], 'description')) }}</div>{% endif %}
         </div>
         <div class="do-field do-span3">
@@ -445,7 +445,7 @@
           <div class="do-field"><label class="do-label">计划开发完成</label><input class="do-input" type="date" name="dev_done_date" form="schemeForm" value="{{ scheme['dev_done_date'] if scheme else '' }}" {{ 'disabled' if not can_scheme_edit }}></div>
           <div class="do-field do-span3"><label class="do-label">实现方案 <em class="do-req">*</em><span class="do-hint">锁定前必填</span></label><textarea class="do-textarea" name="dev_plan" form="schemeForm" data-paste-img="1" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['dev_plan'] if scheme else '' }}</textarea>
             {% if can_scheme_edit %}<input type="hidden" name="dev_plan__paste" form="schemeForm" value="{{ paste_tokens('demand', row['id'], 'dev_plan')|join(',') }}">{% endif %}
-            <div class="qt-paste-inline">{{ (scheme['dev_plan'] if scheme else '')|paste_render(paste_tokens('demand', row['id'], 'dev_plan')) if (scheme['dev_plan'] if scheme else '')|trim else '' }}</div>
+            {# v17.9.53.2：编辑态不再重复渲染图文，缩略图条已能查看/取消 #}
             {{ scheme_attachment('dev_plan', '实现方案', scheme_files.get('dev_plan', []), row['id'], can_scheme_edit, '可上传：方案文档、流程图、接口说明；只填上方文本也可以。') }}</div>
           <div class="do-field do-span3"><label class="do-label">变更范围</label><textarea class="do-textarea" name="change_scope" form="schemeForm" style="min-height:64px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['change_scope'] if scheme else '' }}</textarea></div>
         </div>
@@ -693,7 +693,7 @@
           <label class="do-label">测试方案正文 <em class="do-req">*</em><span class="do-hint">锁定测试方案前必填</span></label>
           <textarea class="do-textarea" name="test_plan_note" required style="min-height:150px" data-paste-img="1" placeholder="示例：1. 测试范围：…；2. 测试策略：…；3. 环境与数据：…；4. 准入/准出标准：…">{{ test_plan_text }}</textarea>
           <input type="hidden" name="test_plan_note__paste" value="{{ paste_tokens('demand', row['id'], 'test_plan_note')|join(',') }}">
-          <div class="qt-paste-inline">{{ (test_plan_text or '')|paste_render(paste_tokens('demand', row['id'], 'test_plan_note')) if paste_tokens('demand', row['id'], 'test_plan_note') else '' }}</div>
+          {# v17.9.53.2：编辑态不再重复渲染图文 #}
         </div>
         <div style="margin-top:10px;padding:10px 12px;border:1px solid #dce8f7;border-left:3px solid #7aa7e0;border-radius:8px;background:#fff">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
@@ -720,16 +720,6 @@
         </div>
       </form>
       </form>
-      <div class="tp-actionbar" id="tpActionBar">
-        <div class="tp-actionbar-tip" id="tpCacheHint">草稿未保存时可直接点「缓存」先存在本机，防手滑关页丢内容；正式入库请点「保存草稿」。</div>
-        <div class="tp-actionbar-btns">
-          <button class="do-btn" type="button" id="tpCacheBtn">缓存</button>
-          <button class="do-btn" type="submit" form="tpForm">保存草稿</button>
-          {% if can_test_design_edit and (row['status'] == '待测试方案' or test_unlock.grant) %}
-          <button class="do-btn primary" type="submit" form="tpLockForm" {{ 'disabled' if not test_summary.case_total }}>{{ '重新固定测试方案' if test_unlock.grant else '固定测试方案' }}</button>
-          {% endif %}
-        </div>
-      </div>
       {% else %}
       <div class="do-label">测试方案正文</div>
       <div class="do-readonly" style="white-space:pre-wrap;line-height:1.7;min-height:64px">{{ (test_plan_text|paste_render(paste_tokens('demand', row['id'], 'test_plan_note'))) if test_plan_text else '未填写测试方案正文' }}</div>
@@ -748,18 +738,14 @@
       {% endif %}
     </div>
 
-    <div class="do-card">
+    <div class="do-card" id="caseBlock">
       <h2>需求用例 <span class="do-muted" style="font-weight:400">按需求/变更点编写 · 自动归集到部门测试用例库</span></h2>
       <div class="do-flow-note">
         <b>只在这里录入一次</b>
         <span>本页用例直接写入部门测试「公共资产库」，版本转测时按版本复制快照到测试任务；版本规划、WBS、部门测试都读取同一份需求/方案/用例，不再重复填写。</span>
       </div>
-      <div class="do-test-kpis">
-        <div class="do-test-kpi"><b>{{ test_summary.custom_count }}</b><span>需求用例</span></div>
-        <div class="do-test-kpi"><b>{{ test_summary.locked_count }}</b><span>已锁定</span></div>
-        <div class="do-test-kpi"><b>{{ test_cases|selectattr('case_type','equalto','性能')|list|length }}</b><span>性能类用例</span></div>
-        <div class="do-test-kpi"><b>{{ test_cases|selectattr('priority','equalto','高')|list|length }}</b><span>高优先级</span></div>
-      </div>
+      {# v17.9.53.3：四个数字卡片占位过大，改为一行窄统计 #}
+      <div class="do-case-count">已引用用例 <b>{{ test_summary.case_count }}</b> 条{% if test_summary.case_count %}<span class="do-muted">（已锁定 {{ test_summary.locked_count }} 条）</span>{% endif %}</div>
 
       <div id="case-list"></div>
       {% if test_cases %}
@@ -780,12 +766,13 @@
               {% if test_design_form_editable %}
               <td><div class="do-case-actions">
                 {% if c.get('is_linked') %}
-                <form method="post" action="{{ url_for('demand_order.test_case_ref_remove', order_id=row['id'], case_id=c['id']) }}" onsubmit="return confirm('移除这条引用？公共用例库中的原用例不会删除。')" style="display:inline">
+                <form method="post" action="{{ url_for('demand_order.test_case_ref_remove', order_id=row['id'], case_id=c['id']) }}" onsubmit="return caseRefPost(this,'移除这条引用？公共用例库中的原用例不会删除。')" style="display:inline">
+                  <input type="hidden" name="back_q" value="{{ baseline_keyword }}"><input type="hidden" name="back_type" value="{{ baseline_type }}"><input type="hidden" name="back_env" value="{{ baseline_env }}"><input type="hidden" name="back_page" value="{{ baseline_page }}">
                   <button class="do-btn" type="submit" style="padding:3px 8px;font-size:12.5px">移除引用</button>
                 </form>
                 {% elif c['design_status'] != 'locked' %}
-                <a class="do-btn" style="padding:3px 8px;font-size:12.5px" href="?tab=test_design&edit_case={{ c['id'] }}#case-form">编辑</a>
-                <form method="post" action="{{ url_for('demand_order.test_case_delete', order_id=row['id'], case_id=c['id']) }}" onsubmit="return confirm('删除这条用例？')" style="display:inline">
+                <a class="do-btn" style="padding:3px 8px;font-size:12.5px" href="{{ url_for('demand_order.detail', order_id=row['id'], tab='test_design', edit_case=c['id']) }}#case-form" data-dirty-guard="off" onclick="return caseEditLoad(this)">编辑</a>
+                <form method="post" action="{{ url_for('demand_order.test_case_delete', order_id=row['id'], case_id=c['id']) }}" onsubmit="return caseRefPost(this,'删除这条用例？')" style="display:inline">
                   <button class="do-btn danger" type="submit" style="padding:3px 8px;font-size:12.5px">删除</button>
                 </form>
                 {% else %}<span class="do-muted">只读</span>{% endif %}
@@ -800,14 +787,15 @@
       <div class="do-empty" style="padding:24px">还没有需求用例。可以按本需求新增，也可以从下方用例库选择成熟用例引用进来。</div>
       {% endif %}
 
+      <div id="caseLibBlock">
       <div class="do-flow-note" id="case-lib" style="margin-top:14px">
-        <b>从公共用例库引用</b>
-        <span>只登记引用关系，不复制用例正文，用例库不会因多个需求选用同一条用例而膨胀。引用后可移除；转测时按版本快照复制到测试任务，之后源用例再改也不影响已转测版本。</span>
+        <b>从用例总库引用</b>
+        <span>总库就是全部在用用例，不区分基础/需求用例：本页录入的用例同样进总库，任何需求都能引用。只登记引用关系、不复制正文，用例库不会因多个需求重复选用而膨胀；引用后可移除，转测时按版本快照复制到测试任务，之后源用例再改也不影响已转测版本。</span>
       </div>
       {% if test_design_form_editable %}
-      <form method="get" action="{{ url_for('demand_order.detail', order_id=row['id']) }}" style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <form method="get" id="caseRefForm" action="{{ url_for('demand_order.detail', order_id=row['id']) }}" style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <input type="hidden" name="tab" value="test_design">
-        <input class="do-input" name="baseline_q" value="{{ baseline_keyword }}" placeholder="在全部公共用例中搜索：编号 / 标题 / 模块 / 需求" style="flex:1;min-width:260px">
+        <input class="do-input" name="baseline_q" value="{{ baseline_keyword }}" placeholder="在全部在用用例中搜索：编号 / 标题 / 模块 / 需求 / 步骤" style="flex:1;min-width:260px">
         <select class="do-select" name="baseline_type" style="max-width:150px">
           <option value="">用例分类：全部</option>
           {% for t in test_case_types %}<option value="{{ t }}" {{ 'selected' if baseline_type==t }}>{{ t }}</option>{% endfor %}
@@ -817,7 +805,7 @@
           {% for e in test_envs %}<option value="{{ e }}" {{ 'selected' if baseline_env==e }}>{{ e }}</option>{% endfor %}
         </select>
         <button class="do-btn" type="submit">搜索用例</button>
-        {% if baseline_keyword or baseline_type or baseline_env %}<a class="do-btn" href="{{ url_for('demand_order.detail', order_id=row['id'], tab='test_design') }}">清除</a>{% endif %}
+        {% if baseline_keyword or baseline_type or baseline_env %}<a class="do-btn case-ref-page" data-dirty-guard="off" href="{{ url_for('demand_order.detail', order_id=row['id'], tab='test_design') }}">清除</a>{% endif %}
         <span class="do-muted" style="font-size:13px">共 {{ baseline_total }} 条匹配，第 {{ baseline_page }} / {{ baseline_pages }} 页</span>
       </form>
       {% endif %}
@@ -836,8 +824,9 @@
               <td>{{ b.module_name or b.module or '—' }}</td>
               <td>{{ b.demand_no_show or '—' }}</td>
               <td>
-                <form method="post" action="{{ url_for('demand_order.test_case_ref_add', order_id=row['id']) }}" style="display:inline">
+                <form method="post" action="{{ url_for('demand_order.test_case_ref_add', order_id=row['id']) }}" onsubmit="return caseRefPost(this)" style="display:inline">
                   <input type="hidden" name="case_id" value="{{ b.id }}">
+                  <input type="hidden" name="back_q" value="{{ baseline_keyword }}"><input type="hidden" name="back_type" value="{{ baseline_type }}"><input type="hidden" name="back_env" value="{{ baseline_env }}"><input type="hidden" name="back_page" value="{{ baseline_page }}">
                   <button class="do-btn" type="submit" style="padding:3px 8px;font-size:12.5px">引用</button>
                 </form>
               </td>
@@ -847,14 +836,14 @@
         </table>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap">
-          <div class="do-muted" style="font-size:13px">搜索覆盖全部公共用例；结果按页展示，不是只查前几百条。</div>
+          <div class="do-muted" style="font-size:13px">搜索覆盖全部在用用例（编号/标题/模块/需求/步骤/预期等），按页展示，不受条数上限限制。</div>
           <div style="display:flex;gap:8px;align-items:center">
             {% if baseline_page > 1 %}
-            <a class="do-btn" href="{{ url_for('demand_order.detail', order_id=row['id'], tab='test_design', baseline_q=baseline_keyword, baseline_type=baseline_type, baseline_env=baseline_env, baseline_page=baseline_page-1) }}">上一页</a>
+            <a class="do-btn case-ref-page" data-dirty-guard="off" href="{{ url_for('demand_order.detail', order_id=row['id'], tab='test_design', baseline_q=baseline_keyword, baseline_type=baseline_type, baseline_env=baseline_env, baseline_page=baseline_page-1) }}">上一页</a>
             {% endif %}
             <span class="do-muted" style="font-size:13px">{{ baseline_page }} / {{ baseline_pages }}</span>
             {% if baseline_page < baseline_pages %}
-            <a class="do-btn" href="{{ url_for('demand_order.detail', order_id=row['id'], tab='test_design', baseline_q=baseline_keyword, baseline_type=baseline_type, baseline_env=baseline_env, baseline_page=baseline_page+1) }}">下一页</a>
+            <a class="do-btn case-ref-page" data-dirty-guard="off" href="{{ url_for('demand_order.detail', order_id=row['id'], tab='test_design', baseline_q=baseline_keyword, baseline_type=baseline_type, baseline_env=baseline_env, baseline_page=baseline_page+1) }}">下一页</a>
             {% endif %}
           </div>
         </div>
@@ -862,6 +851,7 @@
       {% elif test_design_form_editable %}
       <div class="do-empty" style="padding:18px;margin-top:10px">没有匹配的公共用例。换个编号 / 标题关键词，或清除分类和环境筛选。</div>
       {% endif %}
+      </div>{# /caseLibBlock #}
     </div>
 
     {% if test_design_form_editable %}
@@ -873,7 +863,7 @@
       {% endif %}
       <h2>{{ '编辑测试用例' if edit_case else '新增测试用例' }} <span class="do-muted" style="font-weight:400">用例编号保存后自动生成</span></h2>
       <form method="post" action="{{ url_for('demand_order.test_case_save', order_id=row['id']) }}" class="do-case-form"
-            id="caseForm">
+            id="caseForm" onsubmit="return caseSavePost(this)">
         <input type="hidden" name="case_id" value="{{ edit_case['id'] if edit_case else '' }}">
         <div class="do-grid">
           <div class="do-field do-span3"><label class="do-label">用例标题 *</label><input class="do-input" name="title" value="{{ edit_case['title'] if edit_case else '' }}" placeholder="例如：远程控制响应超时后自动重连" required></div>
@@ -897,9 +887,23 @@
     <div class="do-card" style="border-color:#bbf7d0;background:#f7fffb">
       <h2>{{ '重新固定测试方案' if test_unlock.grant else '固定测试方案' }} <span class="do-muted" style="font-weight:400">{{ '改完立即收回修改窗口' if test_unlock.grant else '固定后需求才进入版本规划候选' }}</span></h2>
       <p class="do-muted" style="margin:-4px 0 10px">固定前请确认：至少 1 条用例；每条用例都有标题、优先级、操作步骤、预期结果；用例分类、测试环境可后补，前置条件可空。固定后部门测试转测会直接带出这批判例；普通用户如需再改，必须走管理员审批。</p>
-      <form id="tpLockForm" method="post" action="{{ url_for('demand_order.test_design_lock', order_id=row['id']) }}" onsubmit="return confirm('固定测试方案后用例只读，普通用户需管理员审批才能再改，确定？')">
-        <span class="do-muted">固定动作在页面底部统一操作条（共 {{ test_summary.custom_count }} 条用例）{% if not test_summary.case_total %}；先保存至少一条需求用例{% endif %}</span>
-      </form>
+      <div class="do-muted">固定动作在页面底部统一操作条（共 {{ test_summary.custom_count }} 条用例）{% if not test_summary.case_total %}；先保存至少一条需求用例{% endif %}</div>
+      {# v17.9.53.5：固定按钮改为提交整张测试方案表单（formaction 指向锁定路由），
+         正文、贴图 token、附件随固定一起提交，先在服务端落库再校验，不再丢失已填内容。 #}
+    </div>
+    {# v17.9.53.2：操作条从测试方案卡片移到全部用例之后，先填完用例再锁定，避免中途误锁 #}
+    <div class="tp-actionbar" id="tpActionBar">
+      <div class="tp-actionbar-tip" id="tpCacheHint">草稿未保存时可直接点「缓存」先存在本机，防手滑关页丢内容；正式入库请点「保存草稿」。</div>
+      <div class="tp-actionbar-btns">
+        <button class="do-btn" type="button" id="tpCacheBtn">缓存</button>
+        <button class="do-btn" type="submit" form="tpForm">保存草稿</button>
+        {% if can_test_design_edit and (row['status'] == '待测试方案' or test_unlock.grant) %}
+        <button class="do-btn primary" type="submit" form="tpForm"
+                formaction="{{ url_for('demand_order.test_design_lock', order_id=row['id']) }}"
+                onclick="return confirm('固定测试方案后用例只读，普通用户需管理员审批才能再改，确定？')"
+                {{ 'disabled' if not test_summary.case_total }}>{{ '重新固定测试方案' if test_unlock.grant else '固定测试方案' }}</button>
+        {% endif %}
+      </div>
     </div>
     {% endif %}
     {% endif %}
@@ -1313,4 +1317,113 @@ document.addEventListener('keydown', function(e){ if(e.key==='Escape'){ dcClose(
 })();
 </script>
 {% endif %}
+
+<script>
+/* v17.9.53.8：本页所有用例动作（引用 / 移除 / 删除 / 新建 / 编辑）只替换用例相关区块，
+   不再整页应用模板 —— 原来用整页 HTML 覆盖主内容区，会把用户写到一半的「测试方案正文」
+   和已选附件一起冲掉，逼得人必须先点保存，打断制定方案的思路。 */
+(function(){
+  var PART_IDS = ['caseBlock', 'case-form', 'tpActionBar'];
+
+  function applyCaseParts(doc){
+    var applied = 0;
+    for(var i=0;i<PART_IDS.length;i++){
+      var id = PART_IDS[i];
+      var fresh = doc.getElementById(id);
+      var cur = document.getElementById(id);
+      if(!fresh || !cur){ continue; }
+      cur.innerHTML = fresh.innerHTML;
+      if(fresh.className){ cur.className = fresh.className; }
+      applied++;
+    }
+    return applied > 0;
+  }
+
+  function afterApply(url){
+    try { history.replaceState(history.state || {}, '', String(url || location.href).split('#')[0]); } catch(e){}
+    document.dispatchEvent(new CustomEvent('spa:navigated', {detail:{url:url}}));
+  }
+
+  function postLocal(form, confirmText){
+    if(confirmText && !window.confirm(confirmText)){ return false; }
+    if(!form || !window.fetch){ try { form.submit(); } catch(e){} return false; }
+    var y = window.scrollY || window.pageYOffset || 0;
+    var box = document.getElementById('caseBlock');
+    if(box){ box.style.opacity = '0.6'; }
+    fetch(form.getAttribute('action'), {method:'POST', body:new FormData(form), credentials:'same-origin'})
+      .then(function(r){ return r.text().then(function(h){ return {html:h, url:r.url}; }); })
+      .then(function(res){
+        if(box){ box.style.opacity = ''; }
+        var doc = new DOMParser().parseFromString(res.html, 'text/html');
+        if(!applyCaseParts(doc)){ location.href = res.url; return; }
+        afterApply(res.url);
+        var maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+        window.scrollTo(0, Math.min(y, maxY));
+      })
+      .catch(function(){ if(box){ box.style.opacity = ''; } try { form.submit(); } catch(e){} });
+    return false;
+  }
+
+  window.caseRefPost = function(form, confirmText){ return postLocal(form, confirmText); };
+  window.caseSavePost = function(form){ return postLocal(form, ''); };
+
+  /* 点「编辑」不整页跳转，就地换出用例表单，正文保持不动 */
+  window.caseEditLoad = function(a){
+    var href = a.getAttribute('href');
+    if(!href || !window.fetch){ return true; }
+    fetch(href, {credentials:'same-origin'}).then(function(r){ return r.text(); }).then(function(html){
+      var doc = new DOMParser().parseFromString(html, 'text/html');
+      if(!applyCaseParts(doc)){ location.href = href; return; }
+      afterApply(href);
+      var f = document.getElementById('caseForm');
+      if(f && f.scrollIntoView){ f.scrollIntoView({block:'center'}); }
+      var t = f && f.querySelector('input[name=title]');
+      if(t){ try { t.focus({preventScroll:true}); } catch(e){} }
+    }).catch(function(){ location.href = href; });
+    return false;
+  };
+})();
+
+/* v17.9.53.2：用例库筛选/翻页改为局部替换 —— 原来 GET 提交会整页重载并跳回页面顶部 */
+(function(){
+  function bindCaseLib(){
+    var form = document.getElementById('caseRefForm');
+    if(!form || !window.fetch){ return; }
+    if(form.__refBound){ return; }
+    form.__refBound = 1;
+    form.addEventListener('submit', function(ev){
+      ev.preventDefault();
+      var qs;
+      try { qs = new URLSearchParams(new FormData(form)).toString(); } catch(e){ return true; }
+      loadCaseLib(form.action + '?' + qs);
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('#caseLibBlock .case-ref-page'), function(a){
+      if(a.__refBound){ return; }
+      a.__refBound = 1;
+      a.addEventListener('click', function(ev){
+        if(ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button){ return; }
+        ev.preventDefault();
+        loadCaseLib(a.getAttribute('href'));
+      });
+    });
+  }
+  function loadCaseLib(url){
+    var box = document.getElementById('caseLibBlock');
+    if(!box){ location.href = url; return; }
+    box.style.opacity = '0.5';
+    fetch(url, {credentials:'same-origin'}).then(function(r){ return r.text(); }).then(function(html){
+      var doc = new DOMParser().parseFromString(html, 'text/html');
+      var fresh = doc.getElementById('caseLibBlock');
+      if(!fresh){ location.href = url; return; }
+      box.innerHTML = fresh.innerHTML;
+      box.style.opacity = '';
+      try { history.replaceState(history.state || {}, '', url); } catch(e){}
+      bindCaseLib();
+    }).catch(function(){ location.href = url; });
+  }
+  if(document.readyState === 'loading'){ document.addEventListener('DOMContentLoaded', bindCaseLib); }
+  else { bindCaseLib(); }
+  document.addEventListener('spa:navigated', bindCaseLib);
+})();
+</script>
 {% endblock %}

@@ -1,0 +1,38 @@
+{# 独立测试·选需求 候选列表片段（v17.9.54.1）：整页渲染与 frag 局部刷新共用 #}
+{% set picked = form.demand_ids if (form is defined and form) else [] %}
+{% if not product %}
+  <div class="ind-note warn">先在上方选择产品，才会列出这家产品的候选需求与缺陷。</div>
+{% elif not demands %}
+  {% if kw %}
+    <div class="ind-note">没搜到匹配「{{ kw }}」的需求。这家产品共 <b>{{ demand_total }}</b> 条候选，换个关键词，或清空搜索看全部。</div>
+  {% else %}
+    <div class="ind-note">这家产品当前没有“已固定测试方案但未进版本”的需求。可能原因：需求都已纳入版本（走版本转测），或测试方案还没固定（先到需求工单完成测试方案并固定）。</div>
+  {% endif %}
+{% else %}
+  <div class="ind-kpi"><b>{{ demands|length }}</b> 条{{ '命中' if kw else '候选' }}</div>
+  <div class="ind-kpi">这家产品共 <b>{{ demand_total }}</b> 条</div>
+  <div class="ind-kpi">带用例 <b>{{ demands|selectattr('case_count')|list|length }}</b> 条</div>
+  <div class="ind-kpi">单次最多 <b>{{ demand_limit }}</b> 条</div>
+  {% if demand_total > demands|length %}
+    <div class="ind-note warn">候选超过 {{ list_limit }} 条，列表只显示最近 {{ demands|length }} 条；用搜索框能搜到全库。</div>
+  {% endif %}
+  <div class="ind-list">
+    <table class="qt-table">
+      <thead><tr><th style="width:44px">选</th><th style="width:120px">需求单号</th><th>标题</th><th style="width:90px">状态</th><th style="width:70px">用例</th><th style="width:170px">独立测试</th></tr></thead>
+      <tbody>
+      {% for d in demands %}
+        <tr class="{{ 'used' if d.used else '' }}" data-id="{{ d.id }}">
+          <td>{% if d.used %}<span class="qt-small qt-muted">—</span>{% else %}
+            <input class="ind-pick" type="checkbox" data-ind="d" value="{{ d.id }}" {{ 'checked' if d.id in picked else '' }}>{% endif %}</td>
+          <td>{{ d.no or ('#' ~ d.id) }}</td>
+          <td><div class="qt-strong">{{ d.title or '—' }}</div>
+            <div class="qt-small qt-muted">{{ d.priority or '未定级' }} · {{ d.demand_type or '需求' }} · 测试方案 {{ d.test_plan_owner or '未指定确认人' }} 于 {{ (d.test_plan_locked_at or '')[:16] }} 固定</div></td>
+          <td><span class="qt-tag t-gray">{{ d.status }}</span></td>
+          <td class="num">{{ d.case_count }}</td>
+          <td>{% if d.used %}<a href="{{ url_for('dept_testing.task_detail', cid=d.used.campaign_id) }}">{{ d.used.name }}</a>{% else %}<span class="qt-small qt-muted">未纳入</span>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endif %}

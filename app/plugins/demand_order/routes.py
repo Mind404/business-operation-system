@@ -386,6 +386,19 @@ def _migrate_columns():
                 con.execute('CREATE INDEX IF NOT EXISTS %s ON %s(%s)' % (idx, table, col))
             except Exception:
                 pass
+        # v17.9.53.7：方案版本「当前行」标记归一化（老库 is_current 可能是 NULL/0）。
+        st = _T.get(L_SCHEMES) or L_SCHEMES
+        try:
+            con.execute('UPDATE %s SET is_current=1 WHERE id IN ('
+                        'SELECT s.id FROM %s s WHERE COALESCE(s.is_current,0)<>1 '
+                        'AND s.id=(SELECT MAX(m.id) FROM %s m WHERE m.order_id=s.order_id) '
+                        'AND NOT EXISTS (SELECT 1 FROM %s c WHERE c.order_id=s.order_id AND c.is_current=1))'
+                        % (st, st, st, st))
+            con.execute('UPDATE %s SET is_current=0 WHERE COALESCE(is_current,0)=1 AND id NOT IN ('
+                        'SELECT MAX(id) FROM %s WHERE COALESCE(is_current,0)=1 GROUP BY order_id)'
+                        % (st, st))
+        except Exception:
+            pass
         con.commit()
     except Exception:
         pass
@@ -1337,8 +1350,69 @@ def _get(order_id, db=None):
 
 
 def _current_scheme(order_id):
-    return get_db().execute('SELECT * FROM %s WHERE order_id=? AND is_current=1 ORDER BY id DESC LIMIT 1'
-                            % _t(L_SCHEMES), (order_id,)).fetchone()
+    """当前方案版本：优先 is_current=1；升级数据里 is_current 为 NULL/0 时兜底取最新一行。
+
+    v17.9.53.6：原来只认 is_current=1，老数据没有这个标记就整单读不到方案版本，
+    方案正文、测试方案正文、确认人全部显示为空，用户会以为内容被清掉了。
+    """
+    db = get_db()
+    row = db.execute('SELECT * FROM %s WHERE order_id=? AND is_current=1 ORDER BY id DESC LIMIT 1'
+                     % _t(L_SCHEMES), (order_id,)).fetchone()
+    if row is not None:
+        return row
+    return db.execute('SELECT * FROM %s WHERE order_id=? ORDER BY id DESC LIMIT 1'
+                      % _t(L_SCHEMES), (order_id,)).fetchone()
+
+
+def _update_current_scheme(order_id, assigns, params=()):
+    """更新「当前方案版本」那一行；老数据缺 is_current 标记时兜底命中最新行并补标记。
+
+    v17.9.53.6：原来一律 UPDATE ... WHERE is_current=1，命中 0 行时调用方照样提示「已保存」，
+    用户以为存上了、库里其实是空的（正文、确认人、锁定时间都会这样丢）。返回受影响行数。
+    """
+    db = get_db()
+    n = db.execute('UPDATE %s SET %s WHERE order_id=? AND is_current=1' % (_t(L_SCHEMES), assigns),
+                   tuple(params) + (order_id,)).rowcount
+    if n:
+        return n
+    row = db.execute('SELECT id FROM %s WHERE order_id=? ORDER BY id DESC LIMIT 1' % _t(L_SCHEMES),
+                     (order_id,)).fetchone()
+    if not row:
+        return 0
+    db.execute('UPDATE %s SET is_current=0 WHERE order_id=? AND id<>?' % _t(L_SCHEMES),
+               (order_id, int(row['id'])))
+    return db.execute('UPDATE %s SET %s, is_current=1 WHERE id=?' % (_t(L_SCHEMES), assigns),
+                      tuple(params) + (int(row['id']),)).rowcount
+
+
+def _normalize_scheme_current(db=None, order_id=None):
+    """归一化「当前方案版本」标记：每个工单恰好一行 is_current=1（取最新行）。
+
+    v17.9.53.7：老库升级后 is_current 可能是 NULL 或 0，凡按 is_current=1 定位的写操作
+    都会命中 0 行、读侧取不到当前版本，界面表现就是"保存成功但内容没变/被清空"。
+    启动迁移会全库跑一次，保存/落锁/转派后再对单工单跑一次兜底。
+    """
+    db = db or get_db()
+    table = _t(L_SCHEMES)
+    try:
+        if order_id is None:
+            db.execute('UPDATE %s SET is_current=1 WHERE id IN ('
+                       'SELECT s.id FROM %s s WHERE COALESCE(s.is_current,0)<>1 '
+                       'AND s.id=(SELECT MAX(m.id) FROM %s m WHERE m.order_id=s.order_id) '
+                       'AND NOT EXISTS (SELECT 1 FROM %s c WHERE c.order_id=s.order_id AND c.is_current=1))'
+                       % (table, table, table, table))
+            db.execute('UPDATE %s SET is_current=0 WHERE COALESCE(is_current,0)=1 AND id NOT IN ('
+                       'SELECT MAX(id) FROM %s WHERE COALESCE(is_current,0)=1 GROUP BY order_id)'
+                       % (table, table))
+            return
+        db.execute('UPDATE %s SET is_current=1 WHERE id=(SELECT MAX(id) FROM %s WHERE order_id=?) '
+                   'AND NOT EXISTS (SELECT 1 FROM %s WHERE order_id=? AND is_current=1)'
+                   % (table, table, table), (order_id, order_id))
+        db.execute('UPDATE %s SET is_current=0 WHERE order_id=? AND COALESCE(is_current,0)=1 '
+                   'AND id<>(SELECT MAX(id) FROM %s WHERE order_id=? AND COALESCE(is_current,0)=1)'
+                   % (table, table), (order_id, order_id))
+    except Exception:
+        pass
 
 
 SCHEME_FILE_FIELDS = {'dev_plan': '实现方案', 'self_test_points': '开发自测点', 'qa_test_points': '测试要点'}
@@ -1377,6 +1451,18 @@ def _current_test_plan_note(row, scheme=None):
     if not value and 'test_plan_note' in row.keys():
         value = row['test_plan_note'] or ''
     return value.strip()
+
+
+def _fkeep(name, old_value, default=''):
+    """表单里有这个字段就用新值，没有这个字段就沿用库里的旧值。
+
+    v17.9.53.7：方案是整个表单一次性覆盖写库的，页面少挂一个字段（模板改动、
+    字段挪到别的页、接口式提交）就会把那一列静默清空。凡是"整表单覆盖"的保存
+    都走这里，没提交的列保持原值，不再出现"点保存把别处内容清掉"。
+    """
+    if name in request.form:
+        return _form(name, default)
+    return ((old_value or '') or default)
 
 
 def _timeline(order_id):
@@ -3880,7 +3966,7 @@ def detail(order_id):
         baseline_page = max(1, int(request.args.get('baseline_page') or 1))
     except (TypeError, ValueError):
         baseline_page = 1
-    baseline_per = 20
+    baseline_per = 4  # v17.9.53.2：每页只列 4 条，页面不再被长列表撑长
     baseline_total = test_assets.Q.library_case_stats(
         keyword=baseline_keyword, case_type=baseline_type, test_env=baseline_env,
         include_disabled=False)['total']
@@ -4579,23 +4665,14 @@ def scheme_file_delete(order_id, file_id):
 
 
 # ---------------------------------------------------------------- 测试方案正文 + 附件
-@blueprint.route('/<int:order_id>/test-plan', methods=['POST'])
-def test_plan_save(order_id):
-    """测试方案确认人在「测试方案」页编写方案正文并上传可选附件。
+def _persist_test_plan(order_id, note=None):
+    """把「测试方案」正文与附件落到当前方案版本；返回 (正文字数, 新增附件数)。
 
-    v17.9.23.0：正文写入当前方案版本，附件落到 demand_order_attachments(field=test_plan)，
-    资料中心会按需求附件来源统一建索引、核 SHA256，可参与审计回溯。
+    v17.9.53.5：从 test_plan_save 抽出，供「固定测试方案」复用。
+    固定按钮原先提交的是一个空表单，正文根本没提交到服务端，
+    导致库里正文仍为空 → 报「必须填写正文」并把整页刷掉（文本框内容丢失）。
+    现在固定动作先用同一份表单提交，这里负责先落库再校验。
     """
-    _ensure_tables()
-    row = _get(order_id)
-    if not _can_test_design_edit(row):
-        flash('测试方案已固定或当前账号无权限；如需修改请先申请解除测试方案固定', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
-                            _anchor='case-form'))
-    note = _form('test_plan_note')
-    if not note:
-        flash('测试方案正文必填；请写清测试范围、策略、环境和出口标准', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design') + '#test-plan-card')
     files = request.files.getlist('files')
     db = get_db()
     saved = 0
@@ -4624,13 +4701,38 @@ def test_plan_save(order_id):
                    'VALUES (?,?,?,?,?,?,?)' % _t(L_FILES),
                    (order_id, TEST_PLAN_FIELD, rel, _safe_original_name(f.filename), size, _my_name(), _now()))
         saved += 1
-    db.execute('UPDATE %s SET test_plan_note=? WHERE order_id=? AND is_current=1' % _t(L_SCHEMES), (note, order_id))
+    if note is not None:
+        if not _update_current_scheme(order_id, 'test_plan_note=?', (note,)):
+            # 该需求还没有任何方案行：补一行，绝不让正文只停在文本框里
+            db.execute('INSERT INTO %s (order_id, test_plan_note, is_current) VALUES (?,?,1)' % _t(L_SCHEMES),
+                       (order_id, note))
     try:
         from paste_images import bind_form as _paste_bind
         _paste_bind(request.form, 'demand', order_id, ['test_plan_note'])
     except Exception:
         pass
     db.commit()
+    return (len(note) if note is not None else 0), saved
+
+
+@blueprint.route('/<int:order_id>/test-plan', methods=['POST'])
+def test_plan_save(order_id):
+    """测试方案确认人在「测试方案」页编写方案正文并上传可选附件。
+
+    v17.9.23.0：正文写入当前方案版本，附件落到 demand_order_attachments(field=test_plan)，
+    资料中心会按需求附件来源统一建索引、核 SHA256，可参与审计回溯。
+    """
+    _ensure_tables()
+    row = _get(order_id)
+    if not _can_test_design_edit(row):
+        flash('测试方案已固定或当前账号无权限；如需修改请先申请解除测试方案固定', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
+                            _anchor='case-form'))
+    note = _form('test_plan_note')
+    if not note:
+        flash('测试方案正文必填；请写清测试范围、策略、环境和出口标准', 'error')
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design') + '#test-plan-card')
+    _, saved = _persist_test_plan(order_id, note)
     _tl(order_id, '保存测试方案', '正文 %d 字；新增附件 %d 个' % (len(note), saved))
     log_operation('demand_order', 'test_plan_save',
                   '需求 #%s 保存测试方案，正文 %d 字，附件 %d 个' % (order_id, len(note), saved),
@@ -4718,8 +4820,7 @@ def assign_plan(order_id):
             return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
         db.execute('UPDATE %s SET test_plan_owner=?, updated_at=? WHERE id=?'
                    % _t(L_ORDERS), (target, _now(), order_id))
-        db.execute('UPDATE %s SET test_plan_owner=? WHERE order_id=? AND is_current=1'
-                   % _t(L_SCHEMES), (target, order_id))
+        _update_current_scheme(order_id, 'test_plan_owner=?', (target,))
         label, tab = '测试方案确认人', 'test_design'
     db.commit()
     _tl(order_id, '转派%s' % label,
@@ -4752,10 +4853,33 @@ def scheme(order_id):
     if lock and scheme_was_locked and not grant:
         flash('方案已固定，不能重复锁定；如需调整请先申请解除固定', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
-    level = _form('level')
+    # 页面没提交等级时沿用库里旧等级，避免整表单覆盖把等级写空。
+    level = (_form('level') or _current_scheme(order_id) and (_current_scheme(order_id)['level'] or '')
+             or (row['level'] or ''))
     if level and level not in LEVEL_MAP:
         flash('方案等级只能是 L1/L2/L3', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+    # v17.9.53.7：本页每个卡片独立提交，整表单覆盖会把没提交的字段写成空值。
+    # 规则：表单里没有这个字段，就沿用库里旧值，不参与覆盖。
+    old_scheme = _current_scheme(order_id)
+
+    def _oldv(key):
+        return (old_scheme[key] if old_scheme and key in old_scheme.keys() else '')
+
+    if 'test_scope' in request.form:
+        scope_val = ','.join([x for x in request.form.getlist('test_scope')
+                              if x in ('新增设计', '基线功能', '回归缺陷')])
+    else:
+        scope_val = _oldv('test_scope')
+    scheme_test_plan_note = _fkeep('test_plan_note', _oldv('test_plan_note'))
+    dev_plan_val = _fkeep('dev_plan', _oldv('dev_plan'))
+    change_scope_val = _fkeep('change_scope', _oldv('change_scope'))
+    self_test_val = _fkeep('self_test_points', _oldv('self_test_points'))
+    qa_points_val = _fkeep('qa_test_points', _oldv('qa_test_points'))
+    dev_done_val = _fkeep('dev_done_date', _oldv('dev_done_date'))
+    test_date_val = _fkeep('test_date', _oldv('test_date'))
+    note_val = _fkeep('note', _oldv('note'))
+    acceptance_val = _fkeep('acceptance', row['acceptance'])
     current_test_owner = (row['test_plan_owner'] or '').strip()
     if lock:
         raw_owner = _form('test_plan_owner').strip()
@@ -4778,13 +4902,13 @@ def scheme(order_id):
     if lock and not level:
         flash('锁定方案前必须选择方案等级', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
-    if lock and not _form('dev_plan'):
+    if lock and not dev_plan_val:
         flash('锁定方案前必须填写实现方案', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
-    if lock and not _form('self_test_points'):
+    if lock and not self_test_val:
         flash('锁定方案前必须填写开发自测点', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
-    if lock and not (_form('acceptance') or row['acceptance'] or '').strip():
+    if lock and not (acceptance_val or '').strip():
         flash('锁定方案前必须写清验收标准（需求人按这个标准确认）', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
     if lock and not current_test_owner and not _form('test_plan_owner'):
@@ -4806,21 +4930,16 @@ def scheme(order_id):
             return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
 
     db = get_db()
-    old = _current_scheme(order_id)
+    old = old_scheme
+    scope = scope_val
     # 方案输出时间在评审通过时已定，本页只读；老数据从原方案或期望时间兜底。
     plan_date = ((row['scheme_output_date'] if 'scheme_output_date' in row.keys() else '')
-                 or (old['scheme_output_date'] if old else '') or (row['expected_date'] or ''))
-    scope_vals = request.form.getlist('test_scope') or []
-    scope = ','.join([s for s in scope_vals if s in ('新增设计', '基线功能', '回归缺陷')])
-    # 测试方案正文由「测试方案」页独立维护；方案页没有该字段时沿用当前版本，避免保存方案把正文清空。
-    scheme_test_plan_note = _form('test_plan_note')
-    if 'test_plan_note' not in request.form:
-        scheme_test_plan_note = (old['test_plan_note'] if old else '') or ''
+                 or _oldv('scheme_output_date') or (row['expected_date'] or ''))
     data = (level, LEVEL_MAP.get(level, ('', ''))[1],
-            _form('dev_plan'), _form('change_scope'), _form('self_test_points'), _form('qa_test_points'),
-            plan_date, _form('dev_done_date'), _form('test_date'),
+            dev_plan_val, change_scope_val, self_test_val, qa_points_val,
+            plan_date, dev_done_val, test_date_val,
             scope, scheme_test_plan_note, test_plan_owner, test_plan_participants,
-            test_plan_output_date, _form('note'))
+            test_plan_output_date, note_val)
     if old and not lock:
         db.execute('UPDATE %s SET level=?, decider=?, dev_plan=?, change_scope=?, self_test_points=?, '
                    'qa_test_points=?, scheme_output_date=?, dev_done_date=?, test_date=?, test_scope=?, '
@@ -4847,12 +4966,12 @@ def scheme(order_id):
         db.execute('UPDATE %s SET status=?, level=?, level_source=?, acceptance=?, test_plan_owner=?, '
                    'test_plan_participants=?, test_plan_output_date=?, updated_at=?%s WHERE id=?'
                    % (_t(L_ORDERS), clear_test),
-                   (target_status, level, '方案锁定', _form('acceptance', row['acceptance']),
+                   (target_status, level, '方案锁定', acceptance_val,
                     test_plan_owner, test_plan_participants, test_plan_output_date, _now(), order_id))
     else:
         reopen = row['status'] == '方案已定'
         extra = ', status=?, test_plan_locked_by=?, test_plan_locked_at=?' if reopen else ''
-        params = (level or row['level'], '方案锁定', _form('acceptance', row['acceptance']),
+        params = (level or row['level'], '方案锁定', acceptance_val,
                   test_plan_owner or row['test_plan_owner'], test_plan_participants,
                   test_plan_output_date, _now(), order_id)
         if reopen:
@@ -4862,24 +4981,26 @@ def scheme(order_id):
                    params)
         if reopen:
             flash('方案内容已修改，测试方案已退回「待测试方案」，请测试方案确认人复核用例后重新锁定', 'warning')
+    # 保存后把这个工单的「当前版本」标记收敛好，避免老数据 is_current 缺失导致下次读不到。
+    _normalize_scheme_current(db, order_id)
     db.commit()
     if lock:
         _close_unlock_window(order_id, 'scheme')
     locked_row = dict(row)
     locked_row.update({'test_plan_owner': test_plan_owner, 'test_plan_participants': test_plan_participants,
                        'test_plan_output_date': test_plan_output_date,
-                       'acceptance': _form('acceptance', row['acceptance'])})
+                       'acceptance': acceptance_val})
     try:
         test_design.sync_demand_requirement(locked_row, {
-            'dev_plan': _form('dev_plan'), 'change_scope': _form('change_scope'),
-            'qa_test_points': _form('qa_test_points')})
+            'dev_plan': dev_plan_val, 'change_scope': change_scope_val,
+            'qa_test_points': qa_points_val})
     except Exception as exc:
         flash('方案已保存，但测试资产库同步失败：%s；请稍后重新保存或联系管理员' % exc, 'warning')
     if lock:
         _tl(order_id, '方案锁定并指派测试方案确认人',
             '%s（%s），决策体：%s；测试范围：%s；自测点 %d 条；测试方案确认人 %s%s'
             % (LEVEL_MAP[level][0], level, LEVEL_MAP[level][1], scope.replace(',', ' / '),
-               len([x for x in _form('self_test_points').splitlines() if x.strip()]),
+               len([x for x in self_test_val.splitlines() if x.strip()]),
                _display_name(test_plan_owner) or test_plan_owner,
                ('；系统管理员代写方案' if admin_override else '')))
         log_operation('demand_order', 'lock', '工单 %s 方案锁定 %s，测试方案确认人 %s%s'
@@ -4933,7 +5054,7 @@ def test_case_delete(order_id, case_id):
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
                             _anchor='case-list'))
     try:
-        test_design.delete_case(dict(row), case_id, allow_locked=_is_admin())
+        test_design.delete_case(dict(row), case_id, allow_locked=_is_admin(), actor=_my_name())
     except ValueError as exc:
         flash(str(exc), 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
@@ -4952,10 +5073,15 @@ def test_design_lock(order_id):
         flash('只有测试方案确认人/参与人，或已获管理员批准的修改窗口，才能锁定测试方案', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
                             _anchor='case-form'))
-    scheme_now = _current_scheme(order_id)
+    # v17.9.53.5：固定按钮现在提交整张测试方案表单，先把正文/贴图/附件落库，
+    # 再按库里的正文判断能否固定；校验不过也不会丢用户已填的内容。
+    posted_note = _form('test_plan_note')
+    if posted_note:
+        _persist_test_plan(order_id, posted_note)
+    scheme_now = _current_scheme(order_id)  # 保存后重取，避免读到保存前的旧方案行
     plan_note = _current_test_plan_note(row, scheme_now)
     if not plan_note:
-        flash('锁定测试方案前必须填写「测试方案」正文（测试范围、策略、环境与出口标准）', 'error')
+        flash('固定测试方案前必须填写「测试方案」正文（测试范围、策略、环境与出口标准）；内容未保存，请补写后再固定', 'error')
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design') + '#test-plan-card')
     summary = test_assets.plan_summary(dict(row))
     ok, msg = test_assets.lock_plan(dict(row), _my_name())
@@ -4971,8 +5097,7 @@ def test_design_lock(order_id):
     db = get_db()
     db.execute('UPDATE %s SET status=?, test_plan_locked_by=?, test_plan_locked_at=?, updated_at=? WHERE id=?'
                % _t(L_ORDERS), ('方案已定', _my_name(), _now(), _now(), order_id))
-    db.execute('UPDATE %s SET test_plan_locked_by=?, test_plan_locked_at=? WHERE order_id=? AND is_current=1'
-               % _t(L_SCHEMES), (_my_name(), _now(), order_id))
+    _update_current_scheme(order_id, 'test_plan_locked_by=?, test_plan_locked_at=?', (_my_name(), _now()))
     db.commit()
     _close_unlock_window(order_id, 'test_plan')
     _tl(order_id, '测试方案锁定', '测试方案正文 %d 字、方案附件 %d 个、测试用例 %d 条；锁定人 %s'
@@ -4988,6 +5113,25 @@ def test_design_lock(order_id):
                             _anchor='case-form'))
 
 
+def _back_to_cases(order_id):
+    """v17.9.53.4：引用/移除用例后回到原筛选与页码，并落在用例库位置。
+
+    原来固定跳到「未筛选的第 1 页 + #case-list 锚点」，用户在下方用例库点“引用”会被弹回页面顶部，
+    列表也回到全量第一页，看起来像页面自己跳位置。
+    """
+    def _v(key):
+        val = (request.form.get(key) or '').strip() if request.form else ''
+        return val or None
+    try:
+        page = int(_v('back_page') or '')
+    except (TypeError, ValueError):
+        page = None
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
+                            baseline_q=_v('back_q'), baseline_type=_v('back_type'),
+                            baseline_env=_v('back_env'), baseline_page=(page if page and page > 1 else None),
+                            _anchor='case-lib'))
+
+
 @blueprint.route('/<int:order_id>/test-design/refs', methods=['POST'])
 def test_case_ref_add(order_id):
     """把公共用例库中的用例引用到当前需求；只登记关系，不复制用例行。"""
@@ -4995,21 +5139,18 @@ def test_case_ref_add(order_id):
     row = _get(order_id)
     if not _can_test_design_edit(row):
         flash('测试方案已固定或当前账号无权限；如需调整请先申请解除测试方案固定', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
-                            _anchor='case-list'))
+        return _back_to_cases(order_id)
     case_id = _int('case_id')
     if not case_id:
         flash('请选择要引用的公共用例', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
-                            _anchor='case-list'))
+        return _back_to_cases(order_id)
     link_id, msg = test_design.link_library_case(dict(row), case_id, _my_name())
     if msg:
         flash(msg, 'error')
     else:
         _tl(order_id, '引用用例库用例', '公共用例 #%s → 当前需求引用 #%s' % (case_id, link_id))
         flash('已引用到当前需求；用例库不会生成副本，转测时再按版本快照带入', 'success')
-    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
-                            _anchor='case-list'))
+    return _back_to_cases(order_id)
 
 
 @blueprint.route('/<int:order_id>/test-design/refs/<int:case_id>/remove', methods=['POST'])
@@ -5019,8 +5160,7 @@ def test_case_ref_remove(order_id, case_id):
     row = _get(order_id)
     if not _can_test_design_edit(row):
         flash('测试方案已固定或当前账号无权限；如需调整请先申请解除测试方案固定', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
-                            _anchor='case-list'))
+        return _back_to_cases(order_id)
     try:
         test_design.unlink_library_case(dict(row), case_id, _my_name())
     except ValueError as exc:
@@ -5028,8 +5168,7 @@ def test_case_ref_remove(order_id, case_id):
     else:
         _tl(order_id, '移除用例库引用', '移除公共用例 #%s 的引用' % case_id)
         flash('已移除引用；公共用例库中的原用例不受影响', 'success')
-    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
-                            _anchor='case-list'))
+    return _back_to_cases(order_id)
 
 
 

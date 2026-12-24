@@ -331,7 +331,7 @@ def unlink_library_case(order, case_id, actor=''):
     return True
 
 
-def delete_case(order, case_id, allow_locked=False):
+def delete_case(order, case_id, allow_locked=False, actor=''):
     ensure()
     req = requirement_for(order)
     if not req:

@@ -47,6 +47,8 @@
     #wbsTable td.wbs-td-c{padding:7px 4px;border:1px solid #d0d7e5;text-align:center;}
     #wbsTable td.wbs-td-ci{padding:6px 3px;border:1px solid #d0d7e5;text-align:center;vertical-align:middle;}
     #wbsTable td.wbs-ell{overflow:hidden;text-overflow:ellipsis;}
+    /* v17.9.53.1：候选打开期间临时解除单元格裁切，关闭即还原，静止态外观不变 */
+    #wbsTable td.wbs-ell.wbs-picking{overflow:visible;}
     #wbsTable td.wbs-nowrap{white-space:nowrap;}
     #wbsTable td.wbs-sub-td{font-size:13px;color:#52637a;}
     #wbsTable .wbs-sub{margin-top:3px;font-size:12.5px;color:#52637a;line-height:1.5;}
@@ -1293,13 +1295,13 @@ function attachPicker(input, onPick, multi) {
     wrap.appendChild(input);
     input.autocomplete = 'off';
     const list = document.createElement('ul');
-    list.style.cssText = 'position:absolute;z-index:9999;left:0;right:0;top:100%;max-height:220px;overflow:auto;'
+    list.style.cssText = 'position:absolute;z-index:9999;left:0;right:auto;min-width:220px;max-width:320px;top:100%;max-height:220px;overflow:auto;'
         + 'background:#fff;border:1px solid #cbd5e1;border-radius:6px;box-shadow:0 6px 16px rgba(0,0,0,.12);'
         + 'margin:2px 0 0;padding:4px 0;list-style:none;display:none;';
     wrap.appendChild(list);
 
     let items = [], active = -1, picked = null;
-    const close = () => { list.style.display = 'none'; active = -1; };
+    const close = () => { list.style.display = 'none'; active = -1; var h = wrap.closest('td'); if (h) h.classList.remove('wbs-picking'); };
 
     function render(q) {
         const key = (q || '').trim().toLowerCase();
@@ -1310,11 +1312,21 @@ function attachPicker(input, onPick, multi) {
         }).slice(0, 20);
         list.innerHTML = items.length
             ? items.map((u, i) => '<li data-i="' + i + '" style="display:flex;justify-content:space-between;gap:10px;'
-                + 'padding:6px 10px;cursor:pointer;font-size:13.5px;">'
+                + 'padding:6px 10px;cursor:pointer;font-size:13.5px;white-space:nowrap;">'
                 + '<span>' + pickEsc(u.display_name || u.username) + '</span>'
                 + '<span style="color:#52637a;font-size:12.5px;">' + pickEsc(u.username) + '</span></li>').join('')
             : '<li style="padding:6px 10px;color:#52637a;font-size:13px;">无匹配人员（可直接保留原文）</li>';
         list.style.display = 'block';
+        // v17.9.53.1：候选窗不再继承单元格宽度，也不再被单元格裁切；方向与右边界自适应
+        var host = wrap.closest('td');
+        if (host) host.classList.add('wbs-picking');
+        var lr = input.getBoundingClientRect(), uw = Math.min(320, Math.max(220, list.offsetWidth));
+        var below = window.innerHeight - lr.bottom - 8;
+        if (below < 190 && lr.top > below) { list.style.top = 'auto'; list.style.bottom = '100%'; list.style.marginTop = '0'; list.style.marginBottom = '2px'; }
+        else { list.style.top = '100%'; list.style.bottom = 'auto'; list.style.marginTop = '2px'; list.style.marginBottom = '0'; }
+        var wrapRight = (document.getElementById('wbsWrap') || document.body).getBoundingClientRect().right;
+        if (lr.left + uw > Math.min(wrapRight, window.innerWidth) - 8) { list.style.left = 'auto'; list.style.right = '0'; }
+        else { list.style.left = '0'; list.style.right = 'auto'; }
         active = -1;
     }
 

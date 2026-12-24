@@ -47,8 +47,27 @@
   .bug-detail-grid dt { font-size:13px;font-weight:700;color:#5d6d84;margin-bottom:3px; }
   .bug-detail-grid dd { font-size:13.5px;color:#0f1b2d;line-height:1.6;white-space:pre-wrap;word-break:break-word; }
   .bug-toggle { display:flex; gap:4px; flex-wrap:wrap; align-items:flex-start; }
+  /* v17.9.53.0：筛选栏四控件同高 36px，版本下拉 680、搜索 280、状态 110，保持一行。 */
+  .qt-inline { align-items:center; }
+  .qt-inline .qt-input { height:36px; min-height:36px; box-sizing:border-box; padding:0 12px; line-height:34px; font-size:13.5px; flex:0 0 auto; }
+  .qt-inline > select.qt-input { padding-right:8px; }
+  .qt-inline .qt-btn { height:36px; display:inline-flex; align-items:center; justify-content:center; padding:0 16px; }
   @media(max-width:1280px){ .qt-defect-table{font-size:13px} .qt-defect-table th,.qt-defect-table td{padding:8px 4px} .qt-defect-table .c-ops .qt-btn-sm{padding:4px 5px;font-size:12.5px} }
   @media(max-width:1100px){ .bug-detail td{padding-left:16px} .bug-detail-grid{grid-template-columns:1fr 1fr} }
+
+  /* v17.9.53.0：筛选栏控件统一 36px 高，版本下拉 750 / 搜索 240 / 状态 110，统计右对齐换行 */
+  .qt-defect-filters { align-items:center !important; gap:10px !important; flex-wrap:wrap !important; }
+  .qt-defect-filters > .qt-input, .qt-defect-filters > .qt-btn {
+    height:36px !important; min-height:36px !important; box-sizing:border-box !important;
+    padding:0 12px !important; font-size:13.5px !important; border-radius:9px !important;
+  }
+  .qt-defect-filters > .qt-btn { display:inline-flex !important; align-items:center; justify-content:center; padding:0 16px !important; }
+  .qt-defect-filters > .qt-flt-ver { flex:0 0 550px !important; width:550px !important; max-width:550px !important; padding-right:8px !important; }
+  .qt-defect-filters > .qt-flt-q { flex:0 0 240px !important; width:240px !important; max-width:240px !important; }
+  .qt-defect-filters > .qt-flt-st { flex:0 0 100px !important; width:100px !important; max-width:100px !important; }
+  .qt-defect-filters > .qt-flt-stat { flex:0 0 auto !important; margin-left:auto !important; white-space:nowrap !important; height:36px !important; line-height:36px !important; font-size:12.5px !important; }
+    .qt-defect-filters > .global-searchable { flex:0 0 auto; }
+  @media(max-width:1400px){ .qt-defect-filters > .qt-flt-ver{flex:0 0 460px !important;width:460px !important;max-width:460px !important;} .qt-defect-filters > .qt-flt-q{flex:0 0 220px !important;width:220px !important;max-width:220px !important;} }
 </style>
 <div class="qt-wrap">
   <div class="qt-head">
@@ -69,27 +88,42 @@
   </div>
   {% endif %}
   <div class="qt-card">
-    <form method="get" class="qt-inline" style="margin-bottom:12px;align-items:flex-end">
+    <form method="get" class="qt-inline qt-defect-filters" style="margin-bottom:12px">
       {% if ref %}<input type="hidden" name="ref" value="{{ ref }}">{% endif %}
-      <select class="qt-input" name="campaign" style="max-width:250px" title="按测试任务筛选">
+      <select class="qt-input qt-flt-ver" name="campaign" title="按测试任务筛选">
         <option value="">全部测试任务</option>
         <option value="0" {{ 'selected' if campaign|string == '0' }}>独立缺陷（未关联测试任务）</option>
         {% for c in campaigns %}
         <option value="{{ c.id }}" {{ 'selected' if campaign|string == c.id|string }}>{{ c.target_version or '未标版本' }} · {{ c.name }}{% if c.defect_count %}（{{ c.defect_count }}）{% endif %}</option>
         {% endfor %}
       </select>
-      <input class="qt-input" name="q" value="{{ keyword }}" placeholder="缺陷号 / 描述 / 需求 / 用例" style="max-width:260px">
-      <select class="qt-input" name="status" style="max-width:130px">
+      <input class="qt-input qt-flt-q" name="q" value="{{ keyword }}" placeholder="缺陷号 / 描述 / 需求 / 用例">
+      <select class="qt-input qt-flt-st" name="status">
         <option value="">全部状态</option>{% for s in defect_status %}<option value="{{ s }}" {{ 'selected' if s==status_label }}>{{ s }}</option>{% endfor %}
       </select>
       <button class="qt-btn">筛选</button>
       {% if keyword or status or campaign %}<a class="qt-btn" href="{{ url_for('dept_testing.defects', ref=ref) if ref else url_for('dept_testing.defects') }}" style="margin-left:4px">清除筛选</a>{% endif %}
-      <span class="qt-small qt-muted" style="margin-left:auto">共 {{ total }} 条 · 第 {{ page_no }} / {{ pages }} 页</span>
+      <span class="qt-small qt-muted qt-flt-stat">共 {{ total }} 条 · 第 {{ page_no }} / {{ pages }} 页</span>
     </form>
+<script>
+/* v17.9.53.0：可搜索下拉把原生 select 包进 .global-searchable，宽度需同步，否则会塌缩成内容宽。 */
+(function(){
+  var M={campaign:'550px',status:'100px'};
+  function fix(){
+  document.querySelectorAll('.qt-defect-filters > .global-searchable').forEach(function(w){
+    var s=w.querySelector('select'); if(!s) return;
+    var v=M[s.name]; if(!v) return;
+    w.style.flex='0 0 '+v; w.style.width=v; w.style.maxWidth=v;
+    var i=w.querySelector('input'); if(i){ i.style.maxWidth=v; i.style.height='36px'; i.style.padding='0 28px 0 12px'; i.style.fontSize='13.5px'; }
+  });
+  }
+  window.addEventListener('load', function(){ fix(); setTimeout(fix, 300); setTimeout(fix, 800); });
+})();
+</script>
     <div class="qt-table-wrap">
       <table class="qt-defect-table">
         <colgroup>
-          <col class="c-no" style="width:10%"><col class="c-desc" style="width:23%"><col class="c-owner" style="width:8.5%"><col class="c-req" style="width:12%"><col class="c-case" style="width:9.5%"><col class="c-ver" style="width:7.5%"><col class="c-exec" style="width:6%"><col class="c-status" style="width:10.5%"><col class="c-ops" style="width:13%">
+          <col class="c-no" style="width:10.5%"><col class="c-desc" style="width:26%"><col class="c-owner" style="width:8%"><col class="c-req" style="width:13%"><col class="c-case" style="width:10%"><col class="c-ver" style="width:8%"><col class="c-exec" style="width:5.5%"><col class="c-status" style="width:9.5%"><col class="c-ops" style="width:9.5%">
         </colgroup>
         <thead><tr>
           <th class="c-no">缺陷编号</th><th class="c-desc">缺陷描述</th><th class="c-owner">处理人</th>

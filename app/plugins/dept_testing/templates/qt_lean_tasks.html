@@ -13,9 +13,10 @@
 </style>
 
   <div class="qt-head">
-    <div><h1>测试任务</h1><p>每个版本一个任务。任务内四段：转测单 → 测试范围 → 用例执行 → 测试报告；缺陷单独成台账。</p></div>
+    <div><h1>测试任务</h1><p>每个版本一个任务。任务内四段：转测单 → 测试范围 → 用例执行 → 测试报告；缺陷单独成台账。没有版本通道的验证走「独立测试」。</p></div>
     <div class="qt-head-actions">
-      <a class="qt-btn qt-btn-primary" href="{{ url_for('version_plan.versions') }}">去版本规划发起转测</a>
+      <a class="qt-btn qt-btn-primary" href="{{ url_for('dept_testing.task_independent_new') }}">+ 新建独立测试</a>
+      <a class="qt-btn" href="{{ url_for('version_plan.versions') }}">去版本规划发起转测</a>
       <a class="qt-btn" href="{{ url_for('version_plan.versions') }}">版本列表</a>
     </div>
   </div>
@@ -29,19 +30,26 @@
         <option value="{{ st }}" {% if status == st %}selected{% endif %}>{{ {'active':'进行中','done':'已完成','archived':'已归档'}[st] }}</option>
         {% endfor %}
       </select>
+      <select class="qt-input" name="kind" style="width:150px">
+        <option value="">全部类型</option>
+        <option value="版本转测" {% if kind == '版本转测' %}selected{% endif %}>版本转测</option>
+        <option value="独立测试" {% if kind == '独立测试' %}selected{% endif %}>独立测试</option>
+      </select>
       <button class="qt-btn qt-btn-primary" type="submit">搜索</button>
-      {% if kw or status %}<a class="qt-btn" href="{{ url_for('dept_testing.tasks') }}">清除</a>{% endif %}
+      {% if kw or status or kind %}<a class="qt-btn" href="{{ url_for('dept_testing.tasks') }}">清除</a>{% endif %}
       <span class="qt-small qt-muted" style="margin-left:auto">命中 {{ total }} 个任务</span>
     </form>
     <div class="qt-table-wrap">
       <table class="qt-table">
-        <thead><tr><th>任务</th><th>产品 / 版本</th><th>软件版本编号</th><th>确认状态</th><th>轮次</th><th>用例</th><th>执行</th><th style="min-width:150px">执行率</th><th></th></tr></thead>
+        <thead><tr><th>任务</th><th style="width:92px">类型</th><th>产品 / 版本</th><th>软件版本编号</th><th>确认状态</th><th>轮次</th><th>用例</th><th>执行</th><th style="min-width:150px">执行率</th><th></th></tr></thead>
         <tbody>
         {% for x in rows %}
           <tr>
             <td><div class="qt-strong">{{ x.camp.name }}</div><div class="qt-small qt-muted">创建 {{ x.camp.created_at or '—' }}</div></td>
-            <td><div class="qt-strong">{{ x.camp.target_version or (x.round.version_no if x.round else '') or '未填版本' }}</div><div class="qt-small qt-muted">{{ x.camp.product_code or '未关联产品' }}</div></td>
-            <td>{{ x.camp.software_version_code or '历史未登记' }}</td>
+            <td><span class="qt-tag {{ 't-blue' if x.kind == '独立测试' else 't-gray' }}">{{ x.kind }}</span></td>
+            <td>{% if x.kind == '独立测试' %}<div class="qt-strong">{{ x.camp.subject or x.camp.name }}</div><div class="qt-small qt-muted">{{ x.camp.product_code or '未关联产品' }} · 无版本归属</div>
+              {% else %}<div class="qt-strong">{{ x.camp.target_version or (x.round.version_no if x.round else '') or '未填版本' }}</div><div class="qt-small qt-muted">{{ x.camp.product_code or '未关联产品' }}</div>{% endif %}</td>
+            <td>{% if x.kind == '独立测试' %}<span class="qt-small qt-muted">— 独立测试免编号</span>{% else %}{{ x.camp.software_version_code or '历史未登记' }}{% endif %}</td>
             <td>{% set ccls = 't-green' if x.confirm == '已完成' else ('t-blue' if x.confirm == '已接收' else ('t-amber' if x.confirm in ('待研发确认', '待测试接收') else 't-gray')) %}<span class="qt-tag {{ ccls }}">{{ x.confirm }}</span></td>
             <td>{% if x.round %}<div class="qt-small qt-muted">{{ x.round_count }} 轮迭代{% if x.release_round %} · 发布 {{ x.release_round.version_no }}{% endif %}</div><a href="{{ url_for('dept_testing.task_detail', cid=x.camp.id, rid=x.round.id) }}">{{ x.round.name }}</a><div class="qt-small qt-muted">当前 · {{ x.round.status }}</div>{% else %}—{% endif %}</td>
             <td class="num">{{ x.stats.case_total }}</td>
@@ -57,7 +65,7 @@
             </div></td>
           </tr>
         {% else %}
-          <tr><td colspan="9"><div class="qt-empty">{% if kw or status %}没有匹配的测试任务，换个关键词或清除筛选试试。{% else %}还没有测试任务。请到版本规划打开目标版本，在版本详情点“发起版本转测”；测试任务会自动生成。{% endif %}</div></td></tr>
+          <tr><td colspan="10"><div class="qt-empty">{% if kw or status or kind %}没有匹配的测试任务，换个关键词或清除筛选试试。{% else %}还没有测试任务。请到版本规划打开目标版本，在版本详情点“发起版本转测”；测试任务会自动生成。{% endif %}</div></td></tr>
         {% endfor %}
         </tbody>
       </table>

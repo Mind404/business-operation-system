@@ -1316,20 +1316,23 @@ def round_update(rid):
               '发布后要补测或修正，请在任务页新建回归轮。', 'error')
         return _next_url(url_for('dept_testing.task_detail', cid=r['campaign_id'], tab='exec', rid=rid))
     version_no = D.normalize_version(request.form.get('version_no') or '')
-    if not version_no:
+    # 独立测试轮次没有版本号：允许留空编辑日期/名称，其余版本规则的判定照旧
+    _camp_row = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (r['campaign_id'],)) or {}
+    _indep = D.is_independent_task(_camp_row)
+    if not version_no and not _indep:
         flash('迭代版本号不能为空', 'error')
         return _next_url(url_for('dept_testing.round_detail', rid=rid, tab='order'))
-    if _round_version_exists(r['campaign_id'], version_no, exclude_rid=rid):
+    if version_no and _round_version_exists(r['campaign_id'], version_no, exclude_rid=rid):
         flash('版本号 %s 已被本任务其他迭代占用，请换一个版本号' % version_no, 'error')
         return _next_url(url_for('dept_testing.round_detail', rid=rid, tab='order'))
     old_bundle = D.active_bundle(rid)
-    if old_bundle and (old_bundle.get('version_no') or '') != version_no:
+    if old_bundle and version_no and (old_bundle.get('version_no') or '') != version_no:
         if D.transfer_of(rid):
             flash('本轮已保存转测单并绑定转测包，版本号不能直接改；如确需改版本，请新建迭代或先删除本轮重来', 'error')
             return _next_url(url_for('dept_testing.round_detail', rid=rid, tab='order'))
         D.run('UPDATE %s SET version_no=? WHERE id=?' % D.t('qt_transfer_bundles'),
               (version_no, old_bundle['id']))
-    name = (request.form.get('name') or '').strip() or version_no
+    name = (request.form.get('name') or '').strip() or version_no or (r.get('name') or '')
     # 发布 / 取消发布走独立入口（任务页「标记发布 / 取消发布」），编辑迭代不再隐式改变发布状态
     pure = 1 if (request.form.get('pure_regression') or '').strip() in ('1', 'on', 'true') else 0
     pure_reason = (request.form.get('pure_regression_reason') or '').strip()
@@ -4989,7 +4992,7 @@ def _round_detail_rows(cases, execs):
             'case_type': cs.get('case_type') or '-', 'test_env': cs.get('test_env') or '-',
             'result': result, 'result_label': labels.get(result, '未执行'),
             'executor': e.get('executor') or '-', 'exec_date': e.get('exec_date') or '-',
-            'actual': e.get('actual') or '', 'remark': e.get('remark') or '',
+            'actual': (e.get('actual') or e.get('remark') or ''), 'remark': e.get('remark') or '',
         })
     return rows
 
