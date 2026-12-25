@@ -5920,6 +5920,9 @@ def my_todos(db, username):
             'url': '/dept_testing/defects/%d' % b['id'],
         })
     # 4) 挂起到期提醒（v17.9.40.0）：挂起超过 30 天没动，在工作台提醒一次，别让缺陷悄悄死在挂起里。
+    # v17.9.54.4：同一条缺陷原来会在第 3 段（挂起中）和第 4 段（挂起到期）各出现一次，
+    # 待办总数与逾期数因此虚高（实测 24 → 25），使用者会以为有两条。这里改为按 id 就地升级
+    # 第 3 段那一条（动作变「挂起到期」、标逾期），只追加第 3 段没列过的，不再重复计数。
     try:
         marks = ','.join('?' * len(aliases))
         hungs = D.q(
@@ -5934,18 +5937,34 @@ def my_todos(db, username):
             tuple(aliases))
     except Exception:
         hungs = []
+    _bug_seen = {}
+    for _it in out:
+        if str(_it.get('url') or '').startswith('/dept_testing/defects/'):
+            _bug_seen[_it.get('id')] = _it
     for b in hungs:
+        _title = '%s（已挂起 %d 天）' % ((b.get('description') or '')[:40], int(b.get('idle_days') or 30))
+        _due = (b.get('updated_at') or '')[:10]
+        _prev = _bug_seen.get(b['id'])
+        if _prev is not None:
+            # 已经是我的待办：就地升级成「挂起到期」，不新增一条
+            _prev.update({
+                'title': _title,
+                'action': '挂起到期',
+                'todo': '挂起到期，决定继续延期还是关掉',
+                'due': _due,
+                'days_left': 0,
+                'level': 'overdue',
+            })
+            continue
         out.append({
             'id': b['id'],
-            'title': '%s %s（已挂起 %d 天）' % (b.get('bug_no') or ('BUG-%04d' % b['id']),
-                                            (b.get('description') or '')[:40],
-                                            int(b.get('idle_days') or 30)),
+            'title': _title,
             'project': '部门测试 · %s' % (b.get('campaign_name') or '缺陷'),
             'code': b.get('bug_no') or '',
             'action': '挂起到期',
             'status': '挂起',
             'todo': '挂起到期，决定继续延期还是关掉',
-            'due': (b.get('updated_at') or '')[:10],
+            'due': _due,
             'days_left': 0,
             'level': 'overdue',
             'url': '/dept_testing/defects/%d' % b['id'],
