@@ -5887,13 +5887,14 @@ def my_todos(db, username):
         marks = ','.join('?' * len(aliases))
         bugs = D.q(
             'SELECT d.id, d.bug_no, d.title, d.description, d.status, d.severity, d.assignee, d.verifier, '
-            '       c.name AS campaign_name, rd.status AS round_status '
+            '       c.name AS campaign_name, c.owner AS campaign_owner, rd.status AS round_status '
             'FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id '
             'LEFT JOIN %s rd ON rd.id=d.round_id '
-            'WHERE d.status<>"已关闭" AND (d.assignee IN (%s) OR d.verifier IN (%s)) '
+            'WHERE d.status<>"已关闭" AND (d.assignee IN (%s) OR d.verifier IN (%s) '
+            '      OR (d.status="挂起" AND c.owner IN (%s))) '
             'ORDER BY d.id DESC LIMIT 40'
-            % (D.t('qt_defects'), D.t('qt_campaigns'), D.t('qt_rounds'), marks, marks),
-            tuple(aliases) + tuple(aliases))
+            % (D.t('qt_defects'), D.t('qt_campaigns'), D.t('qt_rounds'), marks, marks, marks),
+            tuple(aliases) * 3)
     except Exception:
         bugs = []
     for b in bugs:
@@ -5902,6 +5903,10 @@ def my_todos(db, username):
         # v17.10.0.1：原来“验证人是我且处理人也是我”时两个判断互相抵消，
         # 已解决的缺陷在两边都不出现，自己该验的那条彻底没人提醒。现在按状态优先判。
         is_ver = (b.get('verifier') or '') in aliases
+        # v17.10.0.2：挂起中的缺陷对“任务负责人”也长显——不靠计时、不靠触发，
+        # 只要还挂在挂起状态就一直躺在他的工作台里。计时类提醒看着聪明，
+        # 但要跟事件时间、跨天边界、并发刷新对齐，长期维护成本高，这里走最简单的一条。
+        is_task_owner = (b.get('campaign_owner') or '') in aliases
         frozen = (b.get('round_status') or '') in ('已完成', '已归档')
         if st == '已解决':
             if is_ver:
@@ -5914,7 +5919,8 @@ def my_todos(db, username):
             # 轮次已完成：这条只能收尾，别再显示成“修复缺陷”，点进去也改不了
             act = '待收尾（轮次已完成）'
         elif st == '挂起':
-            act = '挂起中'
+            # 处理人/验证人看到的就是普通“挂起中”；只是任务负责人（不在这条流转里）时说明来源
+            act = '挂起中' if (is_assignee or is_ver) else '挂起中（你负责的任务）'
         else:
             act = '修复缺陷' if is_assignee else '看着办'
         out.append({
