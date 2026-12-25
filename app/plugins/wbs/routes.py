@@ -3105,13 +3105,15 @@ def wbs_task_quickadd(pid):
             return jsonify({'ok': False,
                             'msg': f'父编号「{parent_code}」不存在：请先建「{parent_code}」，'
                                    f'或把编号改成不带小数点的根级编号（如 3）'}), 400
+    # v17.10.0.1：项目负责人新建任务不再进“待审批”。负责人本来就对项目内的结构、
+    # 内容、执行全权负责，再加一道管理员点通过只是把工期往后拖；项目本身仍须已通过。
     if _wbs_is_admin():
         approval = '已通过'
     else:
         proj = db.execute('SELECT approval_status FROM wbs_projects WHERE id=?', (pid,)).fetchone()
         if not proj or proj['approval_status'] != '已通过':
             return jsonify({'ok': False, 'msg': '项目待审批通过后才能新增任务'}), 403
-        approval = '待审批'
+        approval = '已通过'
     task_type = (request.form.get('task_type') or '').strip()
     demand_no = (request.form.get('demand_no') or '').strip()
     version_no = (request.form.get('version_no') or '').strip()
@@ -3147,7 +3149,9 @@ def wbs_task_quickadd(pid):
         db.commit()
     _sync_parent_dates(db, new_id)
     db.commit()
-    log_operation('WBS', '快速新建', f'P{pid} 快速新建任务 WBS#{code}「{name}」(tid={new_id})',
+    log_operation('WBS', '快速新建',
+                  f'P{pid} 快速新建任务 WBS#{code}「{name}」(tid={new_id}，'
+                  f'{"直接生效" if approval == "已通过" else "待审批"})',
                   session.get('username', ''), project_id=pid, task_id=new_id)
     # v13.0.0.19：返回新任务 id，前端新建成功后直接跳转并高亮该行
     return jsonify({'ok': True, 'tid': new_id, 'pending': (approval == '待审批')})

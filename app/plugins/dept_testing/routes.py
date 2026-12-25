@@ -5887,24 +5887,36 @@ def my_todos(db, username):
         marks = ','.join('?' * len(aliases))
         bugs = D.q(
             'SELECT d.id, d.bug_no, d.title, d.description, d.status, d.severity, d.assignee, d.verifier, '
-            '       c.name AS campaign_name '
+            '       c.name AS campaign_name, rd.status AS round_status '
             'FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id '
+            'LEFT JOIN %s rd ON rd.id=d.round_id '
             'WHERE d.status<>"已关闭" AND (d.assignee IN (%s) OR d.verifier IN (%s)) '
-            'ORDER BY d.id DESC LIMIT 40' % (D.t('qt_defects'), D.t('qt_campaigns'), marks, marks),
+            'ORDER BY d.id DESC LIMIT 40'
+            % (D.t('qt_defects'), D.t('qt_campaigns'), D.t('qt_rounds'), marks, marks),
             tuple(aliases) + tuple(aliases))
     except Exception:
         bugs = []
     for b in bugs:
         st = (b.get('status') or '')
-        is_ver = (b.get('verifier') or '') in aliases and (b.get('assignee') or '') not in aliases
-        if st == '挂起' and not is_ver:
+        is_assignee = (b.get('assignee') or '') in aliases
+        # v17.10.0.1：原来“验证人是我且处理人也是我”时两个判断互相抵消，
+        # 已解决的缺陷在两边都不出现，自己该验的那条彻底没人提醒。现在按状态优先判。
+        is_ver = (b.get('verifier') or '') in aliases
+        frozen = (b.get('round_status') or '') in ('已完成', '已归档')
+        if st == '已解决':
+            if is_ver:
+                act = '验证缺陷'
+            elif is_assignee:
+                continue  # 等着验证人看，处理人这里不再刷存在感
+            else:
+                act = '验证缺陷'
+        elif frozen:
+            # 轮次已完成：这条只能收尾，别再显示成“修复缺陷”，点进去也改不了
+            act = '待收尾（轮次已完成）'
+        elif st == '挂起':
             act = '挂起中'
-        elif st == '已解决' and is_ver:
-            act = '验证缺陷'
-        elif st == '已解决':
-            continue  # 等着验证人看，处理人这里不再刷存在感
         else:
-            act = '修复缺陷' if not is_ver else '看着办'
+            act = '修复缺陷' if is_assignee else '看着办'
         out.append({
             'id': b['id'],
             # 编号已经在 code 列单独展示，标题只放标题本身，避免“编号 编号 标题”重复

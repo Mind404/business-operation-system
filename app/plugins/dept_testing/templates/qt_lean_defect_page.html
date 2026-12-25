@@ -121,6 +121,7 @@
         {% if d.reopen_count %}<span class="dp-chip">重开 {{ d.reopen_count }} 次</span>{% endif %}
       </div>
       {% if d.next_hint %}<div class="dp-next">下一步：{{ d.next_hint }}</div>{% endif %}
+      {% if d.round_frozen %}<div class="dp-frozen" style="margin-top:8px;font-size:13.5px;color:#7a4d00;background:#fff8e6;border:1px solid #ffe0a3;border-radius:10px;padding:7px 12px">轮次已完成，测试结论已冻结：这条只能<b>关闭、挂起、转派或转成需求</b>，不能再改修复状态。</div>{% endif %}
     </div>
     <div class="dp-head-acts">
       {% if acts.close and st != '已关闭' %}
@@ -255,7 +256,7 @@
 
           <div class="needs" id="needBar" hidden>
             <span data-need="resolution"><select name="resolution_code"><option value="">结论…</option>{% for x in defect_resolution %}<option>{{ x }}</option>{% endfor %}</select></span>
-            <span data-need="version"><input name="resolved_version" list="dp-ver" placeholder="解决版本" style="width:120px"></span>
+            <span data-need="version"><input name="resolved_version" list="dp-ver" placeholder="解决版本（没有可留空）" style="width:170px"></span>
             <span data-need="note"><input name="note" placeholder="一句话说明" style="width:240px"></span>
             <button class="qt-btn qt-btn-sm qt-btn-primary" id="needOk" type="button">确定</button>
             <button class="qt-btn qt-btn-sm" id="needCancel" type="button">取消</button>

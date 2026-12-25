@@ -73,7 +73,7 @@
         </select>
         {% endif %}
         {% if 'version' in prim.needs %}
-        <input name="resolved_version" list="qt-ver-list" value="{{ d.resolved_version or '' }}" placeholder="解决版本" required style="width:110px">
+        <input name="resolved_version" list="qt-ver-list" value="{{ d.resolved_version or '' }}" placeholder="解决版本（没有可留空）" style="width:170px">
         {% endif %}
         {% if 'close_reason' in prim.needs %}
         <select name="closed_reason" required>
@@ -96,7 +96,7 @@
       <span class="def-needs" hidden>
         <span data-need="assignee"><select name="assignee"><option value="">处理人…</option>{% for u in users %}<option value="{{ u.username }}" {{ 'selected' if u.username == d.assignee }}>{{ u.text }}</option>{% endfor %}</select></span>
         <span data-need="resolution"><select name="resolution_code"><option value="">结论…</option>{% for x in defect_resolution %}<option>{{ x }}</option>{% endfor %}</select></span>
-        <span data-need="version"><input name="resolved_version" list="qt-ver-list" placeholder="解决版本" style="width:110px"></span>
+        <span data-need="version"><input name="resolved_version" list="qt-ver-list" placeholder="解决版本（没有可留空）" style="width:170px"></span>
         <span data-need="close_reason"><select name="closed_reason">{% for x in defect_close_reason %}<option>{{ x }}</option>{% endfor %}</select></span>
         <span data-need="note"><input name="note" placeholder="原因或说明" style="width:200px"></span>
         <button class="qt-btn qt-btn-sm">确定</button>

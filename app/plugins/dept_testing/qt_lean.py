@@ -2433,6 +2433,8 @@ def defect_detail(bid):
     acts = {a: _defect_can_action(row, a) for a in
             ('confirm', 'assign', 'start', 'resolve', 'close', 'conclusion', 'reopen', 'back',
              'hang', 'extend_hang', 'restore', 'comment')}
+    acts = _frozen_acts(acts, row)
+    row['round_frozen'] = _defect_round_frozen(row)
     # v17.9.54.6：交出去的原处理人只剩“写补充说明”，页面要能区分出来
     row['handed_off'] = bool(_defect_handed_off(row)) and not (
         _defect_relations(row) & {'assignee', 'verifier', 'reporter', 'owner', 'admin'})
@@ -2536,11 +2538,16 @@ def defect_page(bid):
     acts = {a: _defect_can_action(row, a) for a in
             ('assign', 'start', 'resolve', 'close', 'conclusion', 'reopen', 'back',
              'hang', 'extend_hang', 'restore', 'comment')}
+    acts = _frozen_acts(acts, row)
+    row['round_frozen'] = _defect_round_frozen(row)
     row['handed_off'] = bool(_defect_handed_off(row)) and not (
         _defect_relations(row) & {'assignee', 'verifier', 'reporter', 'owner', 'admin'})
     # v17.10.0.0：我是处理人、但在部门测试里是“访客”权限——按钮不出现要说清原因，
     # 不能只丢一句“你不在这一单的流转里”，否则本人会以为系统坏了。
     row['guest_owner'] = bool(_defect_is_assignee(row)) and D.role() == 'guest'
+    if row['round_frozen']:
+        # 冻结后不能再推进修复状态，提示直接说能干什么，别让人去找一个点不动的按钮
+        row['next_hint'] = '本轮已完成，测试结论冻结；这条只做收尾：关闭、挂起或转成需求'
     next_actions = [x for x in _defect_next_actions(row)
                     if acts.get(x['action']) and x['status'] != (row.get('status') or '')]
     for x in next_actions:
@@ -3160,12 +3167,31 @@ def _defect_next_actions(row):
     return out
 
 
-def _defect_round_guard(row):
+# v17.10.0.1：轮次完成只冻结“测试事实”，不冻缺陷的收尾。
+# 允许：关闭 / 按结论关闭 / 挂起 / 继续挂起 / 转派 / 补充说明（不改该轮的用例结果与结论）。
+# 禁止：开始修复 / 提交解决 / 退回待修复 / 重新打开 / 恢复处理（这些会改“这轮测得怎么样”）。
+_FROZEN_ROUND_ACTIONS = {'close', 'conclusion', 'hang', 'extend_hang', 'assign', 'comment'}
+
+
+def _defect_round_frozen(row):
     rid = _as_int(row.get('round_id') or 0)
-    if rid and _terminal_round(rid) and not D.is_platform_admin():
-        return ('这条缺陷所属的测试轮次已完成，结论已冻结。'
-                '发布后复现请在任务页新建回归轮再登记。')
-    return ''
+    return bool(rid and _terminal_round(rid) and not D.is_platform_admin())
+
+
+def _defect_round_guard(row, action=None):
+    if not _defect_round_frozen(row):
+        return ''
+    if action and action in _FROZEN_ROUND_ACTIONS:
+        return ''
+    return ('这条缺陷所属的测试轮次已完成，测试结论已冻结：只能关闭、挂起、转派或转成需求，'
+            '不能再改修复状态。发布后复现请在任务页新建回归轮再登记。')
+
+
+def _frozen_acts(acts, row):
+    """冻结轮次下把“会改测试结论”的入口收掉，页面不再摆出点了必报错的按钮。"""
+    if not _defect_round_frozen(row):
+        return acts
+    return {k: (v if k in _FROZEN_ROUND_ACTIONS else False) for k, v in acts.items()}
 
 
 def _apply_defect_action(row, action, f):
@@ -3188,7 +3214,7 @@ def _apply_defect_action(row, action, f):
         if action == 'extend_hang':
             return False, '继续挂起由处理人或任务负责人来做'
         return False, '这一步要由当前处理人、验证人或任务负责人来做'
-    guard = _defect_round_guard(row)
+    guard = _defect_round_guard(row, action)
     if guard:
         return False, guard
     old_st = (row.get('status') or '').strip()
@@ -3258,7 +3284,9 @@ def _apply_defect_action(row, action, f):
         if code not in D.DEFECT_RESOLUTION or code in ('转需求',):
             return False, '提交解决时要选一个结论（转需求请用右上角「转需求」）'
         if not ver:
-            return False, '提交解决要填解决版本，没进版本就写“未进版本”'
+            # v17.10.0.1：有些测试本来就没有版本可关联，留空按「未进版本」记，
+            # 不再逼用户手打四个字才让提交。
+            ver = '未进版本'
         if len(note) < 2:
             return False, '用一句话写清改了什么（至少 2 个字）'
         verifier = (f.get('verifier') or '').strip() or (row.get('verifier') or '').strip() \
