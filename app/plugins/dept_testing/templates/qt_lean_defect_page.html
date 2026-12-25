@@ -294,7 +294,7 @@
             <input type="hidden" name="assignee" id="assigneeField" value="">
           </form>
           {% else %}
-          <div class="tl-empty" style="font-size:13.5px">你不在这一单的流转里，这里只读。需要跟进请找处理人或任务负责人转派。</div>
+          <div class="tl-empty" style="font-size:13.5px">{% if d.guest_owner %}这条挂在你名下，但你在部门测试里是<b>访客</b>权限，所以没有操作按钮。让管理系统的人把你调成「普通成员」后再刷新本页。{% else %}你不在这一单的流转里，这里只读。需要跟进请找处理人或任务负责人转派。{% endif %}</div>
           {% endif %}
         </div>
       </section>
@@ -501,8 +501,12 @@
     document.getElementById('trOk').addEventListener('click', function () {
       if (!who.value) { who.focus(); return; }
       document.getElementById('assigneeField').value = who.value;
-      document.getElementById('compForm').setAttribute('action', '{{ url_for("dept_testing.defect_transfer", bid=d.id) }}');
-      document.getElementById('compForm').submit();
+      var cf = document.getElementById('compForm');
+      cf.setAttribute('action', '{{ url_for("dept_testing.defect_transfer", bid=d.id) }}');
+      // v17.10.0.0：程序化 submit() 不触发 submit 事件，“未保存内容”守卫会弹
+      // “确定离开吗”，点了取消转派就静默失败。这里显式标记为主动提交再走原生提交。
+      window.__formLeaving = true;
+      if (cf.requestSubmit) { cf.requestSubmit(); } else { cf.submit(); }
     });
   }
   /* 关闭缺陷：页面可能有多处入口（顶部按钮、更多菜单），统一绑定，不能只绑第一个 */

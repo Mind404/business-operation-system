@@ -2257,12 +2257,35 @@ def _assignee_options():
     return [n for n in names if n]
 
 
-def _defect_users():
-    """缺陷处理人候选：姓名（账号），选人而不是手打账号，避免填错静默保存。"""
+def _qt_guest_names():
+    """部门测试里被设为“访客”的账号：他们看得见但干不了活。
+
+    v17.10.0.0：缺陷原来可以把活派给访客，接手人点进详情只有一句“你不在这一单的流转里”，
+    活就停在一个人手上不动。候选列表统一不给派访客。
+    """
+    try:
+        rows = D.q('SELECT username, qt_role FROM %s' % D.t('qt_members'))
+    except Exception:
+        return set()
+    return {r['username'] for r in rows
+            if (r.get('username') or '').strip()
+            and D.normalize_qt_role(r.get('qt_role')) == 'guest'}
+
+
+def _defect_users(keep=None):
+    """缺陷处理人候选：姓名（账号），选人而不是手打账号，避免填错静默保存。
+
+    keep：当前这条缺陷原来的处理人，即便是访客也保留在列表里，
+    否则下拉框会把“已在处理的人”吞掉，看着像没有负责人。
+    """
+    keep = [(x or '').strip() for x in (keep or []) if (x or '').strip()]
+    guests = _qt_guest_names()
     out, seen = [], set()
     for u in _platform_users():
         name = (u.get('username') or '').strip()
         if not name or name in seen:
+            continue
+        if name in guests and name not in keep:
             continue
         seen.add(name)
         label = (u.get('display_name') or '').strip() or name
@@ -2413,7 +2436,7 @@ def defect_detail(bid):
     # v17.9.54.6：交出去的原处理人只剩“写补充说明”，页面要能区分出来
     row['handed_off'] = bool(_defect_handed_off(row)) and not (
         _defect_relations(row) & {'assignee', 'verifier', 'reporter', 'owner', 'admin'})
-    users = _defect_users()
+    users = _defect_users(keep=[row.get('assignee')])
     names = {u['username']: u['label'] for u in users}
     next_actions = [x for x in _defect_next_actions(row)
                     if acts.get(x['action']) and x['status'] != (row.get('status') or '')]
@@ -2483,7 +2506,7 @@ def defect_page(bid):
         abort(404)
     row['display_no'] = row.get('bug_no') or D.defect_no(row)
     row['st_label'] = D.status_label(row.get('status') or '')
-    users = _defect_users()
+    users = _defect_users(keep=[row.get('assignee')])
     names = {u['username']: u['label'] for u in users}
     row['assignee_name'] = names.get((row.get('assignee') or '').strip(),
                                      row.get('assignee') or '')
@@ -2515,6 +2538,9 @@ def defect_page(bid):
              'hang', 'extend_hang', 'restore', 'comment')}
     row['handed_off'] = bool(_defect_handed_off(row)) and not (
         _defect_relations(row) & {'assignee', 'verifier', 'reporter', 'owner', 'admin'})
+    # v17.10.0.0：我是处理人、但在部门测试里是“访客”权限——按钮不出现要说清原因，
+    # 不能只丢一句“你不在这一单的流转里”，否则本人会以为系统坏了。
+    row['guest_owner'] = bool(_defect_is_assignee(row)) and D.role() == 'guest'
     next_actions = [x for x in _defect_next_actions(row)
                     if acts.get(x['action']) and x['status'] != (row.get('status') or '')]
     for x in next_actions:

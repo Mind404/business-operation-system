@@ -225,7 +225,11 @@ document.addEventListener('change', function (e) {
   var sel = e.target;
   if (!sel.classList || !sel.classList.contains('st-inline')) { return; }
   if (!sel.value) { return; }
-  sel.closest('form').submit();
+  // v17.10.0.0：用 requestSubmit 走原生提交（会触发 submit 事件），
+  // 页面的“未保存内容”离页守卫才知道这是主动保存，不会弹“确定离开吗”
+  var f = sel.closest('form');
+  window.__formLeaving = true;
+  if (f.requestSubmit) { f.requestSubmit(); } else { f.submit(); }
 });
 document.addEventListener('click', function (e) {
   var b = e.target.closest ? e.target.closest('.def-timeline-btn') : null;

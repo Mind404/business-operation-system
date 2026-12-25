@@ -140,7 +140,7 @@ def _previous_bundle_dirs(product, version, current_no):
     """已生成资料的稳定副本：终稿重建时，原始上传文件可能已被迁移/清理，
     评审稿里已归档的同一份证据仍然是有效事实源，应优先复用。"""
     try:
-        con = sqlite3.connect(rel('data/file_center.db'), timeout=10)
+        con = sqlite3.connect(abspath('data/file_center.db'), timeout=10)
         con.row_factory = sqlite3.Row
         rows = con.execute(
             "SELECT bundle_no FROM fc_bundles WHERE product_code=? AND version_no=? "
@@ -334,7 +334,7 @@ def backfill_generated_meta():
     只补空值、不覆盖人工改过的值；可重复执行（启动时跑一次，表为空时几乎零成本）。
     """
     ensure_schema()
-    con = sqlite3.connect(rel('data/file_center.db'), timeout=20)
+    con = sqlite3.connect(abspath('data/file_center.db'), timeout=20)
     con.row_factory = sqlite3.Row
     fixed_files = 0
     fixed_links = 0
@@ -376,7 +376,7 @@ def ensure_bundle(product, version, phase='review', actor='system', force=False)
 def _ensure_bundle(product, version, phase='review', actor='system', force=False):
     ensure_schema()
     bid = 0
-    con = sqlite3.connect(rel('data/file_center.db'), timeout=20)
+    con = sqlite3.connect(abspath('data/file_center.db'), timeout=20)
     con.row_factory = sqlite3.Row
     try:
         vcon = _ro(VERSION_DB)
@@ -706,7 +706,7 @@ def _ensure_bundle(product, version, phase='review', actor='system', force=False
         zsize = os.path.getsize(zpath)
 
         # 写库
-        con = sqlite3.connect(rel('data/file_center.db'), timeout=20)
+        con = sqlite3.connect(abspath('data/file_center.db'), timeout=20)
         con.row_factory = sqlite3.Row
         try:
             # 生成文件登记到索引；先拿 file_id，再写资料包明细，页面上才能直接点开。
@@ -758,7 +758,7 @@ def _ensure_bundle(product, version, phase='review', actor='system', force=False
                 # 核验这个版本引用的全部证据：两个阶段的资料包、包内文件、履历快照，
                 # 这样履历页头部能直接给“13/13 通过”，而不是只核终稿包自己。
                 prod, ver = v.get('product_code') or product, v.get('version_no') or version
-                con2 = sqlite3.connect(rel('data/file_center.db'), timeout=20)
+                con2 = sqlite3.connect(abspath('data/file_center.db'), timeout=20)
                 con2.row_factory = sqlite3.Row
                 try:
                     b_ids = [r['id'] for r in con2.execute(
@@ -778,7 +778,7 @@ def _ensure_bundle(product, version, phase='review', actor='system', force=False
         return row
     except Exception as e:
         if bid:
-            con = sqlite3.connect(rel('data/file_center.db'), timeout=20)
+            con = sqlite3.connect(abspath('data/file_center.db'), timeout=20)
             try:
                 con.execute("UPDATE fc_bundles SET status='failed',error=?,updated_at=? WHERE id=?", (str(e), now(), bid))
                 con.commit()
@@ -797,7 +797,7 @@ def _collect_paste_images(version_no, product, out_dir, items):
     """
     missing = []
     try:
-        con = sqlite3.connect(rel('business.db'), timeout=20)
+        con = sqlite3.connect(abspath('business.db'), timeout=20)
         con.row_factory = sqlite3.Row
     except Exception as e:
         return ['图片证据库打不开：%s' % e]
@@ -805,7 +805,7 @@ def _collect_paste_images(version_no, product, out_dir, items):
         targets = []   # (ref_type, ref_id, 目录名)
         # 缺陷：发现版本命中，或挂在目标版本等于本版本的测试任务下
         try:
-            dcon = sqlite3.connect(rel(DEPT_DB), timeout=20)
+            dcon = sqlite3.connect(abspath(DEPT_DB), timeout=20)
             dcon.row_factory = sqlite3.Row
             try:
                 seen = set()
@@ -824,7 +824,7 @@ def _collect_paste_images(version_no, product, out_dir, items):
             missing.append('缺陷贴图定位失败：%s' % e)
         # 需求：版本号命中
         try:
-            ocon = sqlite3.connect(rel('data/demand_order.db'), timeout=20)
+            ocon = sqlite3.connect(abspath('data/demand_order.db'), timeout=20)
             ocon.row_factory = sqlite3.Row
             try:
                 for r in ocon.execute(
@@ -890,7 +890,7 @@ def version_list():
         con.close()
     except Exception:
         return []
-    con = sqlite3.connect(rel('data/file_center.db'))
+    con = sqlite3.connect(abspath('data/file_center.db'))
     con.row_factory = sqlite3.Row
     try:
         bundles = _rows(con.execute('SELECT * FROM fc_bundles ORDER BY id DESC'))
@@ -922,7 +922,7 @@ def bundle_item_counts(ids):
     ids = sorted({int(x) for x in (ids or []) if x})
     if not ids:
         return {}
-    con = sqlite3.connect(rel('data/file_center.db'))
+    con = sqlite3.connect(abspath('data/file_center.db'))
     try:
         marks = ','.join('?' * len(ids))
         rows = con.execute('SELECT bundle_id, COUNT(*) FROM fc_bundle_items WHERE bundle_id IN (%s) '
@@ -941,7 +941,7 @@ def bundle_item_count(bundle_id):
     """资料包内实际入包的文件数；缺失项不在 fc_bundle_items 里。"""
     if not bundle_id:
         return 0
-    con = sqlite3.connect(rel('data/file_center.db'))
+    con = sqlite3.connect(abspath('data/file_center.db'))
     try:
         row = con.execute('SELECT COUNT(*) FROM fc_bundle_items WHERE bundle_id=?', (bundle_id,)).fetchone()
         return int(row[0] or 0) if row else 0
@@ -988,7 +988,7 @@ def _visible_rel(p):
 
 
 def bundle_files(bundle_id):
-    con = sqlite3.connect(rel('data/file_center.db'))
+    con = sqlite3.connect(abspath('data/file_center.db'))
     con.row_factory = sqlite3.Row
     try:
         rows = _rows(con.execute('SELECT * FROM fc_bundle_items WHERE bundle_id=? ORDER BY id', (bundle_id,)))
@@ -1000,7 +1000,7 @@ def bundle_files(bundle_id):
 
 
 def get_bundle(bundle_id):
-    con = sqlite3.connect(rel('data/file_center.db'))
+    con = sqlite3.connect(abspath('data/file_center.db'))
     con.row_factory = sqlite3.Row
     try:
         row = con.execute('SELECT * FROM fc_bundles WHERE id=?', (bundle_id,)).fetchone()

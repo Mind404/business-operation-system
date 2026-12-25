@@ -5,6 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}业务高效运转系统{% endblock %}</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f6fed'/%3E%3Ctext x='16' y='22' font-size='16' text-anchor='middle' fill='%23fff' font-family='Arial'%3E业%3C/text%3E%3C/svg%3E">
     <script>
     /* v13.0.0.7：只要页面处在 iframe 内就自动去壳（隐藏侧栏/顶栏）。
        不再依赖 ?embed=1 参数 —— 表单提交、服务端 redirect 后参数会丢，
@@ -1522,6 +1523,50 @@
             if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT' || a.isContentEditable) { return true; }
             return false;
         };
+
+        /* 提交按钮“锁死”兜底：
+           需求结项、转测会签、版本发布评审这些页，点提交时会把按钮置成
+           “提交中…”并禁用，等页面跳转。但只要浏览器原生校验没过（必填没填）、
+           或者用户从缓存返回，页面不跳转，按钮就永远停在“提交中”点不动。
+           这里统一在两种情况把锁解开，并把按钮文字还原。 */
+        (function () {
+            function snap(btn) {
+                if (btn && btn.dataset && btn.dataset.dsOrigText === undefined) {
+                    btn.dataset.dsOrigText = (btn.textContent || '').trim();
+                }
+            }
+            function snapAll() {
+                var bs = document.querySelectorAll('button[type="submit"]');
+                for (var i = 0; i < bs.length; i++) { snap(bs[i]); }
+            }
+            window.dsResetSubmitLocks = function () {
+                var fs = document.querySelectorAll('form[data-submitting="1"]');
+                for (var i = 0; i < fs.length; i++) { delete fs[i].dataset.submitting; }
+                var bs = document.querySelectorAll('button[type="submit"]');
+                for (var j = 0; j < bs.length; j++) {
+                    var b = bs[j];
+                    if (b.style.pointerEvents === 'none') { b.style.pointerEvents = ''; }
+                    if (b.disabled) { b.disabled = false; }
+                    var o = b.dataset.dsOrigText;
+                    if (o && b.textContent !== o &&
+                        (b.textContent.indexOf('提交') >= 0 || b.textContent.indexOf('正在') >= 0)) {
+                        b.textContent = o;
+                    }
+                }
+            };
+            // 按钮原始文案要在页面脚本改字之前抓住：加载后、以及每次点击/回车提交前
+            if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', snapAll);
+            } else { snapAll(); }
+            document.addEventListener('click', function (e) {
+                var b = e.target && e.target.closest ? e.target.closest('button[type="submit"]') : null;
+                if (b) { snap(b); }
+            }, true);
+            document.addEventListener('invalid', function () {
+                setTimeout(window.dsResetSubmitLocks, 0);
+            }, true);
+            window.addEventListener('pageshow', function () { window.dsResetSubmitLocks(); });
+        })();
     })();
     </script>
 </body>

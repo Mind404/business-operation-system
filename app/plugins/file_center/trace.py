@@ -1077,7 +1077,7 @@ def _write_snapshot(kind, data, source='release', actor='system'):
     snapshot_json = safe_json({k: v for k, v in dict(data, frozen=True, snapshot_no=trace_no,
                                                      source=source, frozen_at=now(), admin=False).items()
                                if k not in ('admin', 'missing')})
-    con = sqlite3.connect(rel('data/file_center.db'), timeout=20)
+    con = sqlite3.connect(abspath('data/file_center.db'), timeout=20)
     try:
         con.execute('''INSERT INTO fc_traces(trace_key,trace_no,kind,product_code,version_no,demand_no,order_id,
                         source,snapshot_json,html_path,sha256,generated_at,frozen_at,created_by,created_at,updated_at)
