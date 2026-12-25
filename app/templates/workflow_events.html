@@ -110,7 +110,7 @@
                 <div class="ev-actions">
                     <a class="mini" href="{{ url_for('workflow.admin_definition', def_key=e.trigger.def_key) }}">编辑流程</a>
                     <form method="post" action="{{ url_for('workflow.admin_trigger_mode', trigger_id=e.trigger.id) }}" style="display:inline;">
-                        <select name="mode" onchange="this.form.submit()">
+                        <select name="mode" onchange="(this.form.requestSubmit?this.form.requestSubmit():this.form.submit())">
                             {% for k, v in modes.items() %}<option value="{{ k }}" {% if e.trigger.mode == k %}selected{% endif %}>{{ v }}</option>{% endfor %}
                         </select>
                     </form>

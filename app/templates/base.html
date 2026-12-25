@@ -66,6 +66,42 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/ui_unify.css') }}?v={{ app_version }}">
     <!-- v17.9.45.1：站内切页改为内容区局部切换，消除整页重载的“空壳→填充”与跳屏 -->
     <script defer src="{{ url_for('static', filename='js/spa-nav.js') }}?v={{ app_version }}"></script>
+    <!-- v17.9.54.5：同页筛选不再整页重载。
+         列表页的筛选下拉原来用 this.form.submit() 提交，属于 GET、只改查询串，却每次整页重载
+         （160KB HTML 重新解析、滚动回顶），用户感知就是“筛一下卡一下”。
+         这里统一接管：GET + 同路径 的表单提交改为内容区局部切换，URL 与参数一个不丢；
+         不同路径、非 GET、带文件、带 target、或局部切换不可用时，一律走原来的整页提交。 -->
+    <script>
+    (function () {
+        if (window.__bosFilterSpa) return;
+        window.__bosFilterSpa = true;
+        function pick(form) {
+            var m = (form.getAttribute('method') || 'get').toLowerCase();
+            if (m !== 'get') return null;
+            if (form.getAttribute('target')) return null;
+            if (form.querySelector('input[type=file]')) return null;
+            var u;
+            try { u = new URL(form.getAttribute('action') || location.pathname, location.href); } catch (e) { return null; }
+            if (u.origin !== location.origin) return null;
+            if (u.pathname !== location.pathname) return null;   // 只接管同页筛选
+            var qs = new URLSearchParams();
+            new FormData(form).forEach(function (v, k) { qs.append(k, v === null ? '' : String(v)); });
+            u.search = qs.toString();
+            return u.href;
+        }
+        document.addEventListener('submit', function (e) {
+            var form = e.target;
+            if (!form || form.tagName !== 'FORM' || e.defaultPrevented) return;
+            if (form.hasAttribute('data-no-spa')) return;
+            if (!window.bosSpaNav || !window.bosSpaNav.navigate) return;
+            var url = pick(form);
+            if (!url) return;
+            if (url === location.href) { e.preventDefault(); return; }
+            e.preventDefault();
+            window.bosSpaNav.navigate(url, { keepScroll: true });
+        }, true);
+    })();
+    </script>
 </head>
 <body data-draft-user="{{ session.get('username') or current_user or 'anon' }}"{% if request.args.get("embed") == "1" %} class="embed-mode"{% endif %}>
 <script>
@@ -1471,6 +1507,21 @@
             window.__formLeaving = true;
             setTimeout(function () { window.__formLeaving = false; }, 5000);
         }, false);
+
+        /* 弹窗/抽屉的 Esc 关闭统一走这里判断：
+           中文输入法用 Esc 取消候选词时也会冒一个 Escape 键事件，光标还停在文本框里，
+           以前各页面的 Esc 处理直接关弹窗，用户正在写的内容就一起没了。
+           规则：①输入法组合中（isComposing / 229）不关；②光标在输入框、下拉、
+           可编辑区里不关；只有焦点不在输入控件上时，Esc 才关闭外层弹窗。 */
+        window.dsEscGuard = function (e) {
+            if (!e || e.key !== 'Escape') { return false; }
+            if (e.isComposing || e.keyCode === 229) { return true; }
+            var a = document.activeElement;
+            if (!a) { return false; }
+            var tag = (a.tagName || '').toUpperCase();
+            if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT' || a.isContentEditable) { return true; }
+            return false;
+        };
     })();
     </script>
 </body>

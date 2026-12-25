@@ -20,18 +20,18 @@
     <div class="fc-field"><label>关键词</label>
       <input class="fc-input" name="q" value="{{ q }}" placeholder="资料包号 / 产品 / 版本"></div>
     <div class="fc-field"><label>产品</label>
-      <select class="fc-select" name="product" onchange="this.form.submit()">
+      <select class="fc-select" name="product" onchange="(this.form.requestSubmit?this.form.requestSubmit():this.form.submit())">
         <option value="">全部产品</option>
         {% for p in products %}<option value="{{ p }}" {{ 'selected' if product == p }}>{{ p }}</option>{% endfor %}
       </select></div>
     <div class="fc-field"><label>阶段</label>
-      <select class="fc-select" name="phase" onchange="this.form.submit()">
+      <select class="fc-select" name="phase" onchange="(this.form.requestSubmit?this.form.requestSubmit():this.form.submit())">
         <option value="">全部阶段</option>
         <option value="review" {{ 'selected' if phase == 'review' }}>评审稿</option>
         <option value="final" {{ 'selected' if phase == 'final' }}>发布终稿</option>
       </select></div>
     <div class="fc-field"><label>排序</label>
-      <select class="fc-select" name="order" onchange="this.form.submit()">
+      <select class="fc-select" name="order" onchange="(this.form.requestSubmit?this.form.requestSubmit():this.form.submit())">
         <option value="new" {{ 'selected' if order != 'old' }}>生成时间 新→旧</option>
         <option value="old" {{ 'selected' if order == 'old' }}>生成时间 旧→新</option>
       </select></div>

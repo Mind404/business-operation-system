@@ -642,7 +642,7 @@
               {% if can_edit and cs.exec.id %}
               <form method="post" action="{{ url_for('dept_testing.attachment_upload', rid=r.id) }}" enctype="multipart/form-data" style="margin-top:4px">
                 <input type="hidden" name="case_id" value="{{ cs.id }}">
-                <input type="file" name="files" multiple style="font-size:12.5px;width:130px" onchange="this.form.submit()" title="可一次选择多个文件">
+                <input type="file" name="files" multiple style="font-size:12.5px;width:130px" onchange="(this.form.requestSubmit?this.form.requestSubmit():this.form.submit())" title="可一次选择多个文件">
               </form>
               {% endif %}
             </td>

@@ -13,11 +13,11 @@
 
   <div class="qt-card">
     <form method="get" class="qt-toolbar">
-      <select class="qt-select" name="campaign" style="max-width:260px" onchange="this.form.submit()">
+      <select class="qt-select" name="campaign" style="max-width:260px" onchange="(this.form.requestSubmit?this.form.requestSubmit():this.form.submit())">
         <option value="">全部任务</option>
         {% for cm in camps %}<option value="{{ cm.id }}" {{ 'selected' if cid == cm.id|string }}>{{ cm.name }}</option>{% endfor %}
       </select>
-      <select class="qt-select" name="round" style="max-width:280px" onchange="this.form.submit()">
+      <select class="qt-select" name="round" style="max-width:280px" onchange="(this.form.requestSubmit?this.form.requestSubmit():this.form.submit())">
         <option value="">全部迭代</option>
         {% for r in rounds %}<option value="{{ r.id }}" {{ 'selected' if rid == r.id|string }}>#{{ r.id }} {{ r.name }} {{ r.version_no or '' }}</option>{% endfor %}
       </select>

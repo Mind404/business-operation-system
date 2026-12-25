@@ -96,7 +96,7 @@ document.addEventListener('click', function (e) {
     <form method="get" action="{{ url_for('wbs.wbs_projects') }}" class="wbs-month-filter" style="display:flex;align-items:center;gap:6px">
         <input name="q" value="{{ kw or '' }}" placeholder="搜项目 / 产品 / 版本 / 负责人" style="height:30px;padding:0 9px;font-size:13px;border:1px solid #d7dee8;border-radius:6px;min-width:210px;">
         <label for="wbs-month" title="按项目计划结束日期所属月份归集">计划完成月</label>
-        <select id="wbs-month" name="month" onchange="this.form.submit()" title="按项目计划结束日期所属月份筛选">
+        <select id="wbs-month" name="month" onchange="(this.form.requestSubmit?this.form.requestSubmit():this.form.submit())" title="按项目计划结束日期所属月份筛选">
             <option value="">全部月份（{{ all_count }}）</option>
             {% for m in month_options %}
             <option value="{{ m.key }}" {{ 'selected' if current_month_filter == m.key }}>{{ m.label }}（{{ m.count }}）</option>

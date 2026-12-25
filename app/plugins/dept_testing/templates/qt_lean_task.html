@@ -994,7 +994,7 @@
               <form method="post" action="{{ url_for('dept_testing.attachment_upload', rid=round.id) }}" enctype="multipart/form-data">
                 <input type="hidden" name="case_id" value="{{ c.id }}">
                 <input type="hidden" name="next" value="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='exec', rid=round.id) }}">
-                <input type="file" name="files" multiple class="qt-upload-mini" onchange="this.form.submit()" title="可多选，单文件≤30MB">
+                <input type="file" name="files" multiple class="qt-upload-mini" onchange="(this.form.requestSubmit?this.form.requestSubmit():this.form.submit())" title="可多选，单文件≤30MB">
               </form>
               {% elif can_exec %}
               <span class="qt-small qt-muted">选好结果即可传证据</span>
@@ -1050,7 +1050,7 @@
               <form method="post" action="{{ url_for('dept_testing.attachment_upload', rid=round.id) }}" enctype="multipart/form-data">
                 <input type="hidden" name="case_id" value="{{ c.id }}">
                 <input type="hidden" name="next" value="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='exec', rid=round.id) }}">
-                <input type="file" name="files" multiple class="qt-upload-mini" onchange="this.form.submit()" title="可多选，单文件≤30MB">
+                <input type="file" name="files" multiple class="qt-upload-mini" onchange="(this.form.requestSubmit?this.form.requestSubmit():this.form.submit())" title="可多选，单文件≤30MB">
               </form>
               {% elif can_exec %}
               <span class="qt-small qt-muted">选好结果即可传证据</span>

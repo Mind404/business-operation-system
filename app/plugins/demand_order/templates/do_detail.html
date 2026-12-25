@@ -1211,7 +1211,7 @@
   <div class="dc-box" role="dialog" aria-modal="true" aria-labelledby="dcTitle">
     <div class="dc-head">
       <b id="dcTitle">关闭需求（结项）</b>
-      <button type="button" class="dc-x" onclick="return dcClose()" aria-label="关闭">×</button>
+      <button type="button" class="dc-x" onclick="return dcAskClose()" aria-label="关闭">×</button>
     </div>
     <form method="post" action="{{ url_for('demand_order.close', order_id=row['id']) }}" id="dcForm">
       <div class="dc-body">
@@ -1256,7 +1256,7 @@
         </div>
       </div>
       <div class="dc-foot">
-        <button type="button" class="do-btn ghost" onclick="return dcClose()">取消</button>
+        <button type="button" class="do-btn ghost" onclick="return dcAskClose()">取消</button>
         <button type="submit" class="do-btn primary" onclick="return dcSubmit(this)">确认结项</button>
       </div>
     </form>
@@ -1298,22 +1298,63 @@ function dcClose(){
   m.classList.remove('on'); m.setAttribute('aria-hidden','true');
   return false;
 }
+/* 有内容时点遮罩/× 先问一句，避免写了一半的结项说明被误关掉 */
+function dcHasDraft(){
+  var t=document.getElementById('dcReason');
+  return !!(t && (t.value||'').trim().length);
+}
+function dcAskClose(){
+  var m=document.getElementById('dcMask');
+  if(!m || !m.classList.contains('on')) return false;
+  if(dcHasDraft() && !window.confirm('结项说明还没提交，关掉就没了。确定关闭吗？')) return false;
+  return dcClose();
+}
 function dcSubmit(btn){
   var f=document.getElementById('dcForm');
   if(!f) return true;
+  if(btn && btn.dataset.busy==='1'){ return false; }   // 防连点重复提交
   var type=(f.querySelector('input[name=close_type]:checked')||{}).value;
   if(!type){ alert('请先选结项类型：完成 或 取消'); return false; }
   var r=document.getElementById('dcReason');
   if(!r || (r.value||'').trim().length<4){ alert('请写清结项说明（至少 4 个字）'); if(r) r.focus(); return false; }
-  // 禁用提交按钮会让浏览器取消这次提交（Chrome 上表现为点了没反应），所以手动提交。
-  btn.disabled=true; btn.textContent='提交中…';
-  setTimeout(function(){ try{f.submit();}catch(e){ btn.disabled=false; btn.textContent='确认结项'; } }, 0);
-  return false;
+  /* 走浏览器原生提交（return true），不要自己 form.submit()：
+     程序化提交不触发 submit 事件，页面「还有没保存的内容」的离页守卫
+     就不会知道这是主动提交，会弹出浏览器的“确定离开吗”。用户点取消后
+     导航被拦下，按钮就永远停在“提交中…”，再点也没反应。 */
+  if(btn){
+    btn.dataset.busy='1';
+    btn.classList.add('is-busy');
+    btn.textContent='提交中…';
+    setTimeout(function(){          // 万一没跳走（被拦或后端没响应），15 秒后自己复原
+      if(btn.dataset.busy==='1' && document.visibilityState!=='hidden'){
+        btn.dataset.busy=''; btn.classList.remove('is-busy'); btn.textContent='确认结项';
+      }
+    }, 15000);
+  }
+  return true;                      // 交给浏览器原生提交，submit 事件会告诉离页守卫这是主动保存
 }
-document.addEventListener('keydown', function(e){ if(e.key==='Escape'){ dcClose(); } });
+function dcResetSubmit(){
+  var btn=document.getElementById('dcForm') && document.querySelector('#dcForm button[type=submit]');
+  if(!btn) return;
+  btn.dataset.busy=''; btn.classList.remove('is-busy'); btn.textContent='确认结项';
+}
+/* 浏览器原生校验没过（required / minlength）时不会提交，按钮状态要还原 */
+document.addEventListener('invalid', dcResetSubmit, true);
+window.addEventListener('pageshow', function(e){ if(e.persisted){ dcResetSubmit(); } });
+document.addEventListener('keydown', function(e){
+  if(e.key!=='Escape') return;
+  var m=document.getElementById('dcMask');
+  if(!m || !m.classList.contains('on')) return;
+  if(window.dsEscGuard && window.dsEscGuard(e)) return;   // 输入法取消候选 / 光标在输入框里，不关弹窗
+  dcAskClose();
+});
 (function(){
   var m=document.getElementById('dcMask');
-  if(m){ m.addEventListener('click', function(e){ if(e.target===m){ dcClose(); } }); }
+  if(!m) return;
+  /* 只有“按下”和“松开”都在遮罩上才算点外面：从文本框拖选文字松手在外面，不该关 */
+  var downOnMask=false;
+  m.addEventListener('mousedown', function(e){ downOnMask=(e.target===m); });
+  m.addEventListener('click', function(e){ if(downOnMask && e.target===m){ dcAskClose(); } downOnMask=false; });
 })();
 </script>
 {% endif %}
@@ -1346,7 +1387,7 @@ document.addEventListener('keydown', function(e){ if(e.key==='Escape'){ dcClose(
 
   function postLocal(form, confirmText){
     if(confirmText && !window.confirm(confirmText)){ return false; }
-    if(!form || !window.fetch){ try { form.submit(); } catch(e){} return false; }
+    if(!form || !window.fetch){ window.__formLeaving=true; try { form.submit(); } catch(e){} return false; }
     var y = window.scrollY || window.pageYOffset || 0;
     var box = document.getElementById('caseBlock');
     if(box){ box.style.opacity = '0.6'; }
@@ -1360,7 +1401,7 @@ document.addEventListener('keydown', function(e){ if(e.key==='Escape'){ dcClose(
         var maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
         window.scrollTo(0, Math.min(y, maxY));
       })
-      .catch(function(){ if(box){ box.style.opacity = ''; } try { form.submit(); } catch(e){} });
+      .catch(function(){ if(box){ box.style.opacity = ''; } window.__formLeaving=true; try { form.submit(); } catch(e){} });
     return false;
   }
 

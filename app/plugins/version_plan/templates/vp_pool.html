@@ -48,7 +48,7 @@
     <a class="{{ 'on' if view == 'list' }}" href="{{ url_for('version_plan.pool', state=state, product=product, q=q, view='list') }}">列表</a>
     <a class="{{ 'on' if view == 'board' }}" href="{{ url_for('version_plan.pool', state=state, product=product, q=q, view='board') }}">看板</a>
   </div>
-  <select class="vp-select" name="product" style="max-width:220px" onchange="this.form.submit()">
+  <select class="vp-select" name="product" style="max-width:220px" onchange="(this.form.requestSubmit?this.form.requestSubmit():this.form.submit())">
     <option value="">全部产品</option>
     {% for p in products %}<option value="{{ p['code'] }}" {{ 'selected' if product == p['code'] }}>{{ p['name'] }}{% if p['owner']|disp %} · {{ p['owner']|disp }}{% endif %}</option>{% endfor %}
   </select>
@@ -349,6 +349,7 @@ function lockPoolSubmit(form) {
 }
 document.addEventListener('keydown', function(e) {
   if (e.key !== 'Escape') return;
+  if (window.dsEscGuard && window.dsEscGuard(e)) return;   // 输入法取消候选时别关弹窗
   var box = document.getElementById('poolAction');
   if (box && box.classList.contains('on')) closePoolAction();
 });

@@ -66,32 +66,32 @@
     {% if review_mode %}<input type="hidden" name="review" value="1">{% endif %}
     {% if view == 'plan' %}<input type="hidden" name="pb" value="{{ plan_filter }}">{% endif %}
     <input class="dq-search" name="q" value="{{ q }}" placeholder="搜工单号 / 标题 / 客户 / 描述">
-    <select class="dq-select" name="product" onchange="this.form.submit()">
+    <select class="dq-select" name="product" onchange="this.form.requestSubmit()">
       <option value="">全部产品</option>
       {% for p in products %}
       <option value="{{ p.code }}" {{ 'selected' if filter_product == p.code }}>{{ p.code }} · {{ p.name }}</option>
       {% endfor %}
     </select>
-    <select class="dq-select" name="priority" onchange="this.form.submit()">
+    <select class="dq-select" name="priority" onchange="this.form.requestSubmit()">
       <option value="">全部优先级</option>
       {% for p in PRIORITIES %}
       <option value="{{ p }}" {{ 'selected' if filter_priority == p }}>{{ p }}</option>
       {% endfor %}
     </select>
-    <select class="dq-select" name="version" onchange="this.form.submit()">
+    <select class="dq-select" name="version" onchange="this.form.requestSubmit()">
       <option value="">全部版本</option>
       {% for v in versions %}
       <option value="{{ v.key }}" {{ 'selected' if filter_version == v.key }}>{{ v.label }}</option>
       {% endfor %}
     </select>
-    <select class="dq-select" name="owner" onchange="this.form.submit()">
+    <select class="dq-select" name="owner" onchange="this.form.requestSubmit()">
       <option value="">全部负责人</option>
       {% for o in owners %}
       <option value="{{ o }}" {{ 'selected' if filter_owner == o }}>{{ o }}</option>
       {% endfor %}
     </select>
     {% if queue == 'closed' or filter_close_source %}
-    <select class="dq-select" name="close_source" onchange="this.form.submit()" title="按关闭来源筛选，便于复核自动关闭">
+    <select class="dq-select" name="close_source" onchange="this.form.requestSubmit()" title="按关闭来源筛选，便于复核自动关闭">
       <option value="">全部关闭来源</option>
       {% for key, label in close_sources.items() %}
       <option value="{{ key }}" {{ 'selected' if filter_close_source == key }}>{{ label }}</option>
@@ -871,6 +871,7 @@
       .dq-sheet{min-width:1460px}
     }
   </style>
+  <script>
   <script>
     // v17.9.49.0：只有左侧需求列进入详情；右侧状态/采纳/闭环/预计时间不再跳转
     document.querySelectorAll('td.dq-cell-open[data-href]').forEach(function (td) {

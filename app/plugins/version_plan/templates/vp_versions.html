@@ -13,7 +13,7 @@
 {% include 'vp_nav.html' with context %}
 
 <form method="get" class="vp-toolbar">
-  <select class="vp-select" name="product" style="max-width:200px" onchange="this.form.submit()">
+  <select class="vp-select" name="product" style="max-width:200px" onchange="(this.form.requestSubmit?this.form.requestSubmit():this.form.submit())">
     <option value="">全部产品</option>
     {% for p in products %}<option value="{{ p['code'] }}" {{ 'selected' if product == p['code'] }}>{{ p['name'] }}</option>{% endfor %}
   </select>

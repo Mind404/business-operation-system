@@ -578,7 +578,7 @@ function filterWbsLogs(){
     var empty=document.getElementById('wbsLogEmpty');
     if(empty) empty.style.display=(rows.length && !shown)?'block':'none';
 }
-document.addEventListener('keydown', function(e){ if(e.key==='Escape') closeWbsLogs(); });
+document.addEventListener('keydown', function(e){ if(e.key==='Escape' && !(window.dsEscGuard && window.dsEscGuard(e))) closeWbsLogs(); });
 </script>
 
 {% if can_quickadd %}
@@ -1224,6 +1224,7 @@ function openTextEditor(el, tid, field, old, opts) {
     };
     function escClose(e) {
         if (e.key !== 'Escape') return;
+        if (window.dsEscGuard && window.dsEscGuard(e)) return;   // 输入法取消候选时别关弹窗
         e.preventDefault(); e.stopPropagation();
         requestClose();
     }
@@ -1417,7 +1418,7 @@ if (ntCollabEl) {
     ntCollabEl.autocomplete = 'off';
     ntCollabEl.placeholder = '如：研发协助、供应商支持（多人用、分隔）';
 }
-function ntEscHandler(e){ if(e.key === 'Escape') closeNewTaskDrawer(); }
+function ntEscHandler(e){ if(e.key === 'Escape' && !(window.dsEscGuard && window.dsEscGuard(e))) closeNewTaskDrawer(); }
 (function () {
     const fab = document.getElementById('fabNewTask');
     if (!fab) return;

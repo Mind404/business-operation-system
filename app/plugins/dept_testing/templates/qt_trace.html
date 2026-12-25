@@ -18,12 +18,12 @@
 
   <div class="qt-card">
     <form method="get" class="qt-toolbar">
-      <select class="qt-select" name="round" style="max-width:320px" onchange="this.form.submit()">
+      <select class="qt-select" name="round" style="max-width:320px" onchange="(this.form.requestSubmit?this.form.requestSubmit():this.form.submit())">
         <option value="0">全部迭代（每条用例取最近执行）</option>
         {% for r in rounds %}<option value="{{ r.id }}" {{ 'selected' if rid == r.id }}>{{ r.name }} {{ r.version_no or '' }} · {{ r.status }}</option>{% endfor %}
       </select>
       <label class="qt-small" style="display:flex;align-items:center;gap:6px">
-        <input type="checkbox" class="qt-chk" name="gap" value="1" {{ 'checked' if gap }} onchange="this.form.submit()">只看缺口（无用例 / 未执行 / 不通过 / 阻塞）
+        <input type="checkbox" class="qt-chk" name="gap" value="1" {{ 'checked' if gap }} onchange="(this.form.requestSubmit?this.form.requestSubmit():this.form.submit())">只看缺口（无用例 / 未执行 / 不通过 / 阻塞）
       </label>
       <button class="qt-btn">应用</button>
     </form>

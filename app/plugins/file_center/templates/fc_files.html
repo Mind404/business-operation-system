@@ -28,22 +28,22 @@
     <div class="fc-field"><label>关键词</label>
       <input class="fc-input" name="q" value="{{ q }}" placeholder="文件名 / 单号 / 负责人 / 上下文"></div>
     <div class="fc-field"><label>分类</label>
-      <select class="fc-select" name="category" onchange="this.form.submit()">
+      <select class="fc-select" name="category" onchange="(this.form.requestSubmit?this.form.requestSubmit():this.form.submit())">
         <option value="">全部分类</option>
         {% for c in cats %}<option value="{{ c.v }}" {{ 'selected' if category == c.v }}>{{ c.v }}</option>{% endfor %}
       </select></div>
     <div class="fc-field"><label>产品</label>
-      <select class="fc-select" name="product" onchange="document.querySelector('[name=version]').value='';this.form.submit()">
+      <select class="fc-select" name="product" onchange="document.querySelector('[name=version]').value='';(this.form.requestSubmit?this.form.requestSubmit():this.form.submit())">
         <option value="">全部产品</option>
         {% for p in products %}<option value="{{ p.v }}" {{ 'selected' if product == p.v }}>{{ p.v }}</option>{% endfor %}
       </select></div>
     <div class="fc-field"><label>版本</label>
-      <select class="fc-select" name="version" onchange="this.form.submit()">
+      <select class="fc-select" name="version" onchange="(this.form.requestSubmit?this.form.requestSubmit():this.form.submit())">
         <option value="">全部版本</option>
         {% for v in product_versions %}<option value="{{ v.v }}" {{ 'selected' if version == v.v }}>{{ v.v }}</option>{% endfor %}
       </select></div>
     <div class="fc-field"><label>状态</label>
-      <select class="fc-select" name="status" onchange="this.form.submit()">
+      <select class="fc-select" name="status" onchange="(this.form.requestSubmit?this.form.requestSubmit():this.form.submit())">
         <option value="active" {{ 'selected' if status == 'active' }}>在库（{{ status_counts.active }}）</option>
         <option value="missing" {{ 'selected' if status == 'missing' }}>缺失（{{ status_counts.missing }}）</option>
         <option value="" {{ 'selected' if not status }}>全部（{{ status_counts.all }}）</option>

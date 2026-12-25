@@ -104,7 +104,7 @@
             <td>
               {% if qt_can_edit %}
               <form method="post" action="{{ url_for('dept_testing.bug_update', bid=d.id) }}">
-                <select class="qt-select" name="status" style="padding:4px 8px;font-size:13px;min-width:96px" onchange="this.form.submit()">
+                <select class="qt-select" name="status" style="padding:4px 8px;font-size:13px;min-width:96px" onchange="(this.form.requestSubmit?this.form.requestSubmit():this.form.submit())">
                   {% for s in ['待定位', '待修复', '已解决'] %}<option value="{{ s }}" {{ 'selected' if d.status == s }}>{{ s }}</option>{% endfor %}
                 </select>
                 <input type="hidden" name="description" value="{{ d.description }}">

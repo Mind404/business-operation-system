@@ -825,7 +825,18 @@ def ensure():
                     % _T['qt_transfer_changes'])
     except Exception:
         pass
-    # v17.8.28.3：测试用例“已锁定”必须与需求工单的 test_plan_locked_at 同时成立。
+    # v17.9.54.5：部门测试成员角色归一（旧五档 → admin/user/guest）。
+    # 迁移/升级过来的库直接沿用 v17.8 之前的 manager/tester/developer/viewer，
+    # 权限判断只认新三档，旧值会让整批老账号在插件里变成“访客”，连新建测试任务都被拦。
+    # 这里一次性把库里旧值改写成新值，保证设置页显示与实际权限一致。
+    try:
+        con.execute("UPDATE %s SET qt_role='user' "
+                    "WHERE qt_role IN ('manager','tester','developer','member')" % _T['qt_members'])
+        con.execute("UPDATE %s SET qt_role='guest' WHERE qt_role='viewer'" % _T['qt_members'])
+        con.execute("UPDATE %s SET qt_role='user' WHERE COALESCE(qt_role,'')=''" % _T['qt_members'])
+    except Exception:
+        pass
+
     # 演示/历史数据里存在“方案没评审、测试方案没锁定，用例却已 locked”的脏数据，
     # 会让待评审工单提前显示锁定用例。这里只重置挂在具体需求上的脏状态，不动公共基础库（demand_no 为空）。
     try:
@@ -958,11 +969,29 @@ def is_platform_admin():
     return platform_role() == 'platform_admin'
 
 
+_QT_ROLE_ALIASES = {'manager': 'user', 'tester': 'user', 'developer': 'user', 'member': 'user',
+                    'viewer': 'guest', 'guest': 'guest', 'user': 'user', 'admin': 'admin'}
+
+
+def normalize_qt_role(value):
+    """把 qt_members 里的历史角色值收敛成 admin/user/guest 三档。
+
+    v17.9.54.5：v17.8 之前的部门测试成员角色是 admin/manager/tester/developer/viewer 五档，
+    升级后权限判断只认 admin/user/guest；旧值会让老账号在插件里整体按“访客”处理
+    （连新建测试任务都被拦成“当前账号是访客”）。空值仍按成员处理，未知值按访客处理，
+    避免把没见过的角色误判成可编辑。
+    """
+    raw = (value or '').strip()
+    if not raw:
+        return 'user'
+    return _QT_ROLE_ALIASES.get(raw.lower(), 'guest')
+
+
 def role():
     if is_admin():
         return 'admin'
     row = one('SELECT qt_role FROM %s WHERE username=?' % t('qt_members'), (me(),))
-    return (row or {}).get('qt_role') or 'user'
+    return normalize_qt_role((row or {}).get('qt_role'))
 
 
 def can_view():
@@ -976,7 +1005,7 @@ def library_editor():
     row = one('SELECT qt_role, library_editor FROM %s WHERE username=?' % t('qt_members'), (me(),))
     if not row:
         return False
-    return (row.get('qt_role') or '') == 'user' and int(row.get('library_editor') or 0) == 1
+    return normalize_qt_role(row.get('qt_role')) == 'user' and int(row.get('library_editor') or 0) == 1
 
 
 def can_edit_library():

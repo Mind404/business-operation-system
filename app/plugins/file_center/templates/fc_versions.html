@@ -25,7 +25,7 @@
     <div class="fc-field"><label>版本</label>
       <input class="fc-input" name="q" value="{{ q }}" placeholder="搜版本号 / 产品，如 9.9.1"></div>
     <div class="fc-field"><label>产品</label>
-      <select class="fc-select" name="product" onchange="this.form.submit()">
+      <select class="fc-select" name="product" onchange="(this.form.requestSubmit?this.form.requestSubmit():this.form.submit())">
         <option value="">全部产品</option>
         {% for code,name in products %}<option value="{{ code }}" {{ 'selected' if product == code }}>{{ name }}（{{ code }}）</option>{% endfor %}
       </select></div>
