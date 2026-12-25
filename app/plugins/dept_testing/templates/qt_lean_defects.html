@@ -183,15 +183,20 @@
             <td class="c-status">
               {% if st == '已关闭' %}
               <span class="bug-status s-closed">{{ d.st_label }}</span>
-              {% else %}
+              {% elif d.can_pick %}
               <form method="post" action="{{ url_for('dept_testing.defect_status', bid=d.id) }}" class="bug-status-form">
-                <select name="status" class="st-inline" data-cur="{{ d.st_label }}" title="直接改状态；要走对应动作、该填的项会在详情里补">
-                  <option value="">{{ d.st_label }}</option>
-                  {% for tgt in defect_status %}{% if tgt != d.st_label and tgt != '已关闭' %}
-                  <option value="{{ tgt }}">{{ tgt }}</option>
-                  {% endif %}{% endfor %}
+                <select name="status" class="st-inline" data-cur="{{ d.st_label }}" title="这里只放不用填的推进；要写结论、原因的去详情页">
+                  <option value="">{{ d.st_label }}{% if d.hung_days %} · {{ d.hung_days }} 天{% endif %}</option>
+                  {% for x in d.row_quick %}
+                  {% if x.status != st %}
+                  <option value="{{ x.status }}">{{ x.label_ui }}</option>
+                  {% endif %}
+                  {% endfor %}
                 </select>
               </form>
+              {% else %}
+              {# v17.9.54.6：不是这单的关系人就不给下拉，避免“点了必报错” #}
+              <span class="bug-status {{ 's-closed' if st == '已关闭' else ('s-hold' if st == '挂起' else 's-fixing') }}" title="状态由当前处理人推进">{{ d.st_label }}{% if d.hung_days %} · {{ d.hung_days }} 天{% endif %}</span>
               {% endif %}
             </td>
             <td class="bug-toggle c-ops" style="white-space:nowrap">

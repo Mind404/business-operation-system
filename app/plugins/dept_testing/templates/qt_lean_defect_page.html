@@ -114,6 +114,7 @@
         <span class="dp-chip">处理人 <b>{{ d.assignee_name or '未指派' }}</b></span>
         {% if d.verifier_name %}<span class="dp-chip">验证人 <b>{{ d.verifier_name }}</b></span>{% endif %}
         <span class="dp-chip">停留 <b>{{ d.stay_days or 0 }}</b> 天</span>
+        {% if d.hung_days %}<span class="dp-chip" style="{% if d.hung_due %}background:#fdecec;color:#b42318;border-color:#f7c9c9{% endif %}">已挂起 <b>{{ d.hung_days }}</b> 天{% if d.hung_due %} · 已到期{% endif %}</span>{% endif %}
         <span class="dp-chip">{{ d.severity or '一般' }}</span>
         <span class="dp-chip">{{ d.priority or 'P2' }}</span>
         <span class="dp-chip">{{ d.defect_type or '功能' }}</span>
@@ -138,6 +139,13 @@
             <button class="qt-btn qt-btn-sm">挂起</button>
           </form>
           {% endif %}
+          {% if acts.extend_hang and st == '挂起' %}
+          <form method="post" action="{{ url_for('dept_testing.defect_action', bid=d.id) }}" class="qt-inline" style="gap:6px">
+            <input type="hidden" name="action" value="extend_hang">
+            <input class="qt-input" name="note" placeholder="为什么继续挂（至少 4 个字）" required style="height:30px;font-size:13px">
+            <button class="qt-btn qt-btn-sm">继续挂起 30 天</button>
+          </form>
+          {% endif %}
           {% if acts.reopen and st in ('已解决','已关闭') %}
           <form method="post" action="{{ url_for('dept_testing.defect_action', bid=d.id) }}" class="qt-inline" style="gap:6px">
             <input type="hidden" name="action" value="reopen">
@@ -152,9 +160,9 @@
             <button class="qt-btn qt-btn-sm">退回待修复</button>
           </form>
           {% endif %}
-          {% if d.campaign_id and qt_can_edit %}
+          {% if can_edit and d.campaign_id %}
           <a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.task_defect_edit', cid=d.campaign_id, bid=d.id, return_to=request.path) }}">修改缺陷信息</a>
-          {% elif qt_can_edit and d.created_by == qt_me %}
+          {% elif can_edit and d.created_by == qt_me %}
           <a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.defect_standalone_edit', bid=d.id, return_to=request.path) }}">修改缺陷信息</a>
           {% endif %}
         </div>
@@ -188,7 +196,7 @@
           <span class="p-title">处理区</span>
           <span class="p-note">结论、进展、交接都在这里，一条一条往下接</span>
           <span style="margin-left:auto;display:flex;gap:8px;align-items:center">
-            {% if st != '已关闭' %}
+            {% if next_actions and st != '已关闭' %}
             <form method="post" action="{{ url_for('dept_testing.defect_status', bid=d.id) }}" id="statusForm">
               <select name="status" class="stsel" id="statusSel" aria-label="改状态">
                 <option value="">{{ d.st_label }}（改状态…）</option>
@@ -197,6 +205,8 @@
                 {% endif %}{% endfor %}
               </select>
             </form>
+            {% elif st != '已关闭' %}
+            <span class="qt-small qt-muted" title="状态由当前处理人推进；要换人先用「转派」">状态由处理人推进，你只读</span>
             {% endif %}
           </span>
         </div>
@@ -252,21 +262,40 @@
           </div>
           <datalist id="dp-ver">{% for v in (defect_versions or []) %}<option value="{{ v }}">{% endfor %}</datalist>
 
+          {% if d.hung_due %}
+          <div class="needs" id="hangDueBar" style="display:flex;align-items:center;gap:10px;background:#fdf3f2;border-color:#f6d3d0">
+            <span style="color:#b42318;font-weight:600">已挂起 {{ d.hung_days }} 天，超过 30 天约定</span>
+            <span class="qt-small qt-muted">决定继续延期，还是直接关闭；写一句进展不会把天数清零</span>
+            {% if acts.extend_hang %}
+            <form method="post" action="{{ url_for('dept_testing.defect_action', bid=d.id) }}" class="qt-inline" style="margin-left:auto;gap:6px">
+              <input type="hidden" name="action" value="extend_hang">
+              <input class="qt-input" name="note" placeholder="继续挂起的理由（至少 4 个字）" required style="width:260px;height:30px;font-size:13px">
+              <button class="qt-btn qt-btn-sm qt-btn-primary">继续挂起 30 天</button>
+            </form>
+            {% endif %}
+          </div>
+          {% endif %}
+          {% if acts.comment or acts.assign %}
           <form class="composer" id="compForm" method="post" enctype="multipart/form-data"
                 action="{{ url_for('dept_testing.defect_progress', bid=d.id) }}">
-            <textarea name="note" id="compNote" placeholder="写下这一步：查到哪、改了什么、下一步给谁…（可直接 Ctrl+V 贴图）"></textarea>
+            <textarea name="note" id="compNote" placeholder="{{ '你已把这条交出去，这里写的内容会记为补充说明（不影响状态）：' if d.handed_off else '写下这一步：查到哪、改了什么、下一步给谁…（可直接 Ctrl+V 贴图）' }}"></textarea>
             <input type="file" name="files" id="compFile" multiple hidden>
             <div class="comp-bar">
               <button type="button" class="qt-btn qt-btn-sm" id="attBtn">＋ 附件</button>
-              <span class="comp-hint">保存＝记一条进展；转派＝把这段话连同附件交给下一个人</span>
+              <span class="comp-hint">{% if d.handed_off %}这条已在 {{ d.assignee_name or '接手人' }} 手上；你只能补充说明，不能改状态或再转派{% elif acts.assign %}保存＝记一条进展；转派＝把这段话连同附件交给下一个人{% else %}保存＝记一条进展{% endif %}</span>
               <span style="margin-left:auto;display:flex;gap:8px">
-                <button class="qt-btn" type="submit" formaction="{{ url_for('dept_testing.defect_progress', bid=d.id) }}">保存</button>
-                <button class="qt-btn qt-btn-primary" type="submit" formaction="{{ url_for('dept_testing.defect_transfer', bid=d.id) }}" id="transferBtn" type="button">转派</button>
+                <button class="qt-btn" type="submit" formaction="{{ url_for('dept_testing.defect_progress', bid=d.id) }}">{{ '补充说明' if d.handed_off else '保存' }}</button>
+                {% if acts.assign %}
+                <button class="qt-btn qt-btn-primary" type="submit" formaction="{{ url_for('dept_testing.defect_transfer', bid=d.id) }}" id="transferBtn">转派</button>
+                {% endif %}
               </span>
             </div>
             <div class="comp-files" id="compFiles"></div>
             <input type="hidden" name="assignee" id="assigneeField" value="">
           </form>
+          {% else %}
+          <div class="tl-empty" style="font-size:13.5px">你不在这一单的流转里，这里只读。需要跟进请找处理人或任务负责人转派。</div>
+          {% endif %}
         </div>
       </section>
     </div>
@@ -416,6 +445,7 @@
   /* 附件：点按钮选文件，选完显示 chips，可单个移除 */
   var fileInput = document.getElementById('compFile');
   var chips = document.getElementById('compFiles');
+  var attBtn = document.getElementById('attBtn');
   var picked = [];
   function syncFiles() {
     var dt = new DataTransfer();
@@ -432,49 +462,58 @@
       chips.appendChild(s);
     });
   }
-  document.getElementById('attBtn').addEventListener('click', function () { fileInput.click(); });
-  fileInput.addEventListener('change', function () {
-    for (var i = 0; i < fileInput.files.length; i++) { picked.push(fileInput.files[i]); }
-    syncFiles();
-  });
-  /* 直接 Ctrl+V 贴图，作为附件跟着这一步一起提交 */
+  /* 附件与贴图：没有留言框（只读）时整段跳过，别让 JS 报错把其它按钮带死 */
   var note = document.getElementById('compNote');
-  note.addEventListener('paste', function (e) {
-    var items = (e.clipboardData || {}).items || [];
-    for (var i = 0; i < items.length; i++) {
-      if (items[i].type && items[i].type.indexOf('image') === 0) {
-        var f = items[i].getAsFile();
-        if (f) { picked.push(new File([f], '截图-' + Date.now() + '.png', {type: f.type})); syncFiles(); toast('截图已附上，保存或转派时一起带过去'); }
-        e.preventDefault();
+  if (attBtn && fileInput && chips && note) {
+    attBtn.addEventListener('click', function () { fileInput.click(); });
+    fileInput.addEventListener('change', function () {
+      for (var i = 0; i < fileInput.files.length; i++) { picked.push(fileInput.files[i]); }
+      syncFiles();
+    });
+    /* 直接 Ctrl+V 贴图，作为附件跟着这一步一起提交 */
+    note.addEventListener('paste', function (e) {
+      var items = (e.clipboardData || {}).items || [];
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].type && items[i].type.indexOf('image') === 0) {
+          var f = items[i].getAsFile();
+          if (f) { picked.push(new File([f], '截图-' + Date.now() + '.png', {type: f.type})); syncFiles(); toast('截图已附上，保存或转派时一起带过去'); }
+          e.preventDefault();
+        }
       }
-    }
-  });
-  /* 转派：先确认内容，再选人；内容不够就不让转 */
+    });
+  }
+  /* 转派：先确认内容，再选人；内容不够就不让转（没有这个按钮就不绑定） */
   var mask = document.getElementById('trMask');
-  var preview = document.getElementById('trPreview');
-  var who = document.getElementById('trWho');
-  document.getElementById('transferBtn').addEventListener('click', function (e) {
-    e.preventDefault();
-    var txt = (note.value || '').trim();
-    if (txt.length < 8) { toast('先写清你查到哪一步（至少 8 个字），接手的人靠这段话接着干'); note.focus(); return; }
-    preview.textContent = txt + (picked.length ? '\n附件：' + picked.map(function (f) { return f.name; }).join('、') : '');
-    mask.hidden = false;
-    who.focus();
-  });
-  document.getElementById('trCancel').addEventListener('click', function () { mask.hidden = true; });
-  mask.addEventListener('click', function (e) { if (e.target === mask) { mask.hidden = true; } });
-  document.getElementById('trOk').addEventListener('click', function () {
-    if (!who.value) { who.focus(); return; }
-    document.getElementById('assigneeField').value = who.value;
-    document.getElementById('compForm').setAttribute('action', '{{ url_for("dept_testing.defect_transfer", bid=d.id) }}');
-    document.getElementById('compForm').submit();
-  });
-  /* 关闭缺陷 */
+  var transferBtn = document.getElementById('transferBtn');
+  if (mask && transferBtn && note) {
+    var preview = document.getElementById('trPreview');
+    var who = document.getElementById('trWho');
+    transferBtn.addEventListener('click', function (e) {
+      e.preventDefault();
+      var txt = (note.value || '').trim();
+      if (txt.length < 8) { toast('先写清你查到哪一步（至少 8 个字），接手的人靠这段话接着干'); note.focus(); return; }
+      preview.textContent = txt + (picked.length ? '\n附件：' + picked.map(function (f) { return f.name; }).join('、') : '');
+      mask.hidden = false;
+      who.focus();
+    });
+    document.getElementById('trCancel').addEventListener('click', function () { mask.hidden = true; });
+    mask.addEventListener('click', function (e) { if (e.target === mask) { mask.hidden = true; } });
+    document.getElementById('trOk').addEventListener('click', function () {
+      if (!who.value) { who.focus(); return; }
+      document.getElementById('assigneeField').value = who.value;
+      document.getElementById('compForm').setAttribute('action', '{{ url_for("dept_testing.defect_transfer", bid=d.id) }}');
+      document.getElementById('compForm').submit();
+    });
+  }
+  /* 关闭缺陷：页面可能有多处入口（顶部按钮、更多菜单），统一绑定，不能只绑第一个 */
   var clMask = document.getElementById('clMask');
-  var closeBtn = document.querySelector('[data-close-open]');
-  if (closeBtn) { closeBtn.addEventListener('click', function () { clMask.hidden = false; }); }
-  document.getElementById('clCancel').addEventListener('click', function () { clMask.hidden = true; });
-  clMask.addEventListener('click', function (e) { if (e.target === clMask) { clMask.hidden = true; } });
+  if (clMask) {
+    document.querySelectorAll('[data-close-open]').forEach(function (b) {
+      b.addEventListener('click', function () { clMask.hidden = false; });
+    });
+    document.getElementById('clCancel').addEventListener('click', function () { clMask.hidden = true; });
+    clMask.addEventListener('click', function (e) { if (e.target === clMask) { clMask.hidden = true; } });
+  }
 })();
 </script>
 {% endblock %}

@@ -5923,18 +5923,27 @@ def my_todos(db, username):
     # v17.9.54.4：同一条缺陷原来会在第 3 段（挂起中）和第 4 段（挂起到期）各出现一次，
     # 待办总数与逾期数因此虚高（实测 24 → 25），使用者会以为有两条。这里改为按 id 就地升级
     # 第 3 段那一条（动作变「挂起到期」、标逾期），只追加第 3 段没列过的，不再重复计数。
+    # v17.9.54.6：计时基准从 updated_at 改成「最近一次挂起/继续挂起」的时间。
+    # 原来处理人写一句进展、或转派一次就把 updated_at 刷成现在，30 天计时被清零、红标消失，
+    # 提醒等于可以被无限推后。现在只有真正挂起/续期才重新计时，评论与转派都不影响，
+    # 提醒一直挂在工作台上，直到有人把它关掉、修完或者显式「继续挂起」。
+    _hang_since = ('COALESCE((SELECT e.created_at FROM %s e WHERE e.defect_id=d.id '
+                   'AND e.action IN ("hang","extend_hang") ORDER BY e.id DESC LIMIT 1), '
+                   'd.updated_at)' % D.t('qt_defect_events'))
     try:
         marks = ','.join('?' * len(aliases))
-        hungs = D.q(
+        _hang_sql = (
             'SELECT d.id, d.bug_no, d.description, d.status, d.updated_at, '
-            '       CAST(julianday("now") - julianday(d.updated_at) AS INTEGER) AS idle_days, '
+            '       ' + _hang_since + ' AS hung_since, '
+            '       CAST(julianday("now") - julianday(' + _hang_since + ') AS INTEGER) AS idle_days, '
             '       c.name AS campaign_name '
             'FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id '
-            'WHERE d.status="挂起" AND d.assignee IN (%s) '
-            'AND d.updated_at IS NOT NULL AND d.updated_at<>"" '
-            'AND CAST(julianday("now") - julianday(d.updated_at) AS INTEGER) >= 30 '
-            'ORDER BY d.updated_at LIMIT 20' % (D.t('qt_defects'), D.t('qt_campaigns'), marks),
-            tuple(aliases))
+            'WHERE d.status="挂起" AND (d.assignee IN (%s) OR c.owner IN (%s)) '
+            'AND ' + _hang_since + ' IS NOT NULL AND ' + _hang_since + '<>"" '
+            'AND CAST(julianday("now") - julianday(' + _hang_since + ') AS INTEGER) >= 30 '
+            'ORDER BY ' + _hang_since + ' LIMIT 20'
+        ) % (D.t('qt_defects'), D.t('qt_campaigns'), marks, marks)
+        hungs = D.q(_hang_sql, tuple(aliases) + tuple(aliases))
     except Exception:
         hungs = []
     _bug_seen = {}
@@ -5943,7 +5952,7 @@ def my_todos(db, username):
             _bug_seen[_it.get('id')] = _it
     for b in hungs:
         _title = '%s（已挂起 %d 天）' % ((b.get('description') or '')[:40], int(b.get('idle_days') or 30))
-        _due = (b.get('updated_at') or '')[:10]
+        _due = (b.get('hung_since') or b.get('updated_at') or '')[:10]
         _prev = _bug_seen.get(b['id'])
         if _prev is not None:
             # 已经是我的待办：就地升级成「挂起到期」，不新增一条

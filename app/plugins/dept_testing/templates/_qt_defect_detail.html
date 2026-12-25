@@ -23,6 +23,7 @@
   <div class="def-bar">
     <span class="bug-status {{ 's-todo' if st in ('待定位', '待修复') else ('s-fixing' if st == '修复中' else ('s-verify' if st == '已解决' else ('s-closed' if st == '已关闭' else 's-hold'))) }}">{{ st }}</span>
     <span class="def-bar-item">停留 <b>{{ d.stay_days or 0 }}</b> 天</span>
+    {% if d.hung_days %}<span class="def-bar-item" {% if d.hung_days and d.hung_days >= 30 %}style="color:#b42318;font-weight:700"{% endif %}>已挂起 <b>{{ d.hung_days }}</b> 天{% if d.hung_days >= 30 %} · 已到期，决定继续延期还是关掉{% endif %}</span>{% endif %}
     <span class="def-bar-item">处理人 <b{% if not d.assignee %} class="def-warn"{% endif %}>{{ owner_name or '未指派' }}</b></span>
     {% if d.reopen_count %}<span class="def-bar-item">重开 <b>{{ d.reopen_count }}</b> 次</span>{% endif %}
     <span class="def-bar-next">下一步：{% if next_actions %}{{ next_actions[0].label }}{% if next_actions[0].status and next_actions[0].status != st %}（{{ next_actions[0].status }}）{% endif %}{% else %}已闭环{% endif %}</span>
@@ -47,7 +48,10 @@
   </dl>
 
   <datalist id="qt-ver-list">{% for v in (defect_versions or []) %}<option value="{{ v }}">{% endfor %}</datalist>
-  {% if can_edit %}
+  {% set any_act = acts.assign or acts.comment or acts.start or acts.resolve or acts.close
+                   or acts.conclusion or acts.hang or acts.restore or acts.reopen or acts.back
+                   or acts.extend_hang %}
+  {% if can_edit or any_act %}
   <div class="bug-detail-actions def-actions">
     {# 主按钮：按当前状态只推一个下一步，其他都收进「更多」 #}
     {% set prim = next_actions[0] if next_actions else none %}
@@ -132,6 +136,13 @@
           <button class="qt-btn qt-btn-sm">挂起</button>
         </form>
         {% endif %}
+        {% if acts.extend_hang and st == '挂起' %}
+        <form method="post" action="{{ url_for('dept_testing.defect_action', bid=d.id) }}" class="def-form">
+          <input type="hidden" name="action" value="extend_hang">
+          <input name="note" placeholder="继续挂起的理由（至少 4 个字）" required style="width:230px">
+          <button class="qt-btn qt-btn-sm">继续挂起 30 天</button>
+        </form>
+        {% endif %}
         {% if acts.back and st == '修复中' %}
         <form method="post" action="{{ url_for('dept_testing.defect_action', bid=d.id) }}" class="def-form">
           <input type="hidden" name="action" value="back">
@@ -149,15 +160,17 @@
         {% if acts.comment %}
         <form method="post" action="{{ url_for('dept_testing.defect_action', bid=d.id) }}" class="def-form">
           <input type="hidden" name="action" value="comment">
-          <input name="note" placeholder="备注（不改状态，只写进流转记录）" required style="width:290px">
-          <button class="qt-btn qt-btn-sm">加备注</button>
+          <input name="note" placeholder="{{ '补充说明（这条已在别人手上，只记录不改状态）' if d.handed_off else '备注（不改状态，只写进流转记录）' }}" required style="width:290px">
+          <button class="qt-btn qt-btn-sm">{{ '补充说明' if d.handed_off else '加备注' }}</button>
         </form>
         {% endif %}
       </div>
     </details>
 
+    {% if can_edit %}
     <a class="qt-btn qt-btn-sm" style="border-color:#c7d9ff;color:#1d4ed8;background:#f7faff"
        href="{{ url_for('demand_order.new', bug=d.display_no) }}" title="新建一条需求并关联此缺陷；提交后此缺陷自动关闭（原因：转出·转需求），两条记录互相可跳">{% if d.test_demand %}转修复需求{% else %}转需求{% endif %}</a>
+    {% endif %}
     <button type="button" class="qt-btn qt-btn-sm def-timeline-btn"
             data-bid="{{ d.id }}" data-url="{{ url_for('dept_testing.defect_timeline', bid=d.id) }}">流转记录</button>
   </div>

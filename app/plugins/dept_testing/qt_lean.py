@@ -2327,8 +2327,7 @@ def defects():
     rows = D.q(sql + ' ORDER BY CASE d.status WHEN "已关闭" THEN 2 WHEN "已解决" THEN 2 ELSE 0 END, '
                'd.id DESC LIMIT ? OFFSET ?', tuple(args + [size, (page - 1) * size]))
 
-    # 任务筛选和状态快捷更新都跟任务负责人权限走，避免普通用户跨任务改别人缺陷。
-    can_edit_cache = {}
+    # 任务筛选和状态快捷更新都跟这条缺陷的实际关系人走，避免普通用户跨任务改别人缺陷。
     for r in rows:
         r['display_no'] = r.get('bug_no') or D.defect_no(r)
     bug_nos = [r['display_no'] for r in rows if (r.get('display_no') or '').startswith('BUG-')]
@@ -2351,17 +2350,17 @@ def defects():
             test_demand = None
         r['test_demand'] = test_demand
         r['has_demand'] = bool(r['linked_demands'] or test_demand)
-        cid = int(r.get('campaign_id') or 0)
-        if cid:
-            if cid not in can_edit_cache:
-                camp = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (cid,))
-                can_edit_cache[cid] = bool(camp and D.can_edit(camp))
-            # 任务负责人/测试管理员可管全部缺陷；处理人只能改自己名下这条。
-            r['can_edit'] = can_edit_cache[cid] or _same(D.my_name(), (r.get('assignee') or '').strip()) \
-                or _same(D.me(), (r.get('assignee') or '').strip())
-        else:
-            # 独立缺陷不能共用任务缓存，否则一个登记人的权限会串给所有独立缺陷。
-            r['can_edit'] = _can_edit_defect(r)
+        r['can_edit'] = _defect_can_edit_info(r)
+        # v17.9.54.6：行内状态只能选“这人能推进到的状态”，没权就不渲染下拉，
+        # 原来是全量状态每行都渲染，谁点都提交后报错。
+        _acts = {a: _defect_can_action(r, a) for a in
+                 ('start', 'resolve', 'close', 'conclusion', 'hang', 'restore', 'reopen', 'back')}
+        r['row_actions'] = [x for x in _defect_next_actions(r)
+                            if _acts.get(x['action']) and x['status'] != (r.get('status') or '')]
+        # 列表行内只放“不用填东西”的推进（开始修复/恢复处理），要写结论、原因的走详情页，
+        # 否则选一下必报“要填原因”，等于把一个必错的操作摆在列表上。
+        r['row_quick'] = [x for x in r['row_actions'] if not x['needs']]
+        r['can_pick'] = bool(r['row_quick'])
     # 只列有缺陷的任务，按任务归集，避免下拉里塞进从未接测的版本。
     campaigns = D.q('SELECT c.id, c.name, c.product_code, c.target_version, COUNT(d.id) AS defect_count '
                     'FROM %s c JOIN %s d ON d.campaign_id=c.id '
@@ -2395,13 +2394,7 @@ def defect_detail(bid):
     if not row:
         return jsonify({'ok': False, 'msg': '缺陷不存在'}), 404
     zurl = row.get('zentao_url') or ((row.get('bug_no') or '') if (row.get('bug_no') or '').startswith('http') else '')
-    cid = int(row.get('campaign_id') or 0)
-    if cid:
-        camp = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (cid,))
-        can_edit = bool(camp and D.can_edit(camp)) or _same(D.my_name(), (row.get('assignee') or '').strip()) \
-            or _same(D.me(), (row.get('assignee') or '').strip())
-    else:
-        can_edit = _can_edit_defect(row)
+    can_edit = _defect_can_edit_info(row)
     row['display_no'] = row.get('bug_no') or D.defect_no(row)
     # 最近一次重开原因（存在用例库留痕链里，不改缺陷表结构）
     try:
@@ -2410,20 +2403,23 @@ def defect_detail(bid):
         row['last_reopen_reason'] = (last or {}).get('reason') or ''
     except Exception:
         row['last_reopen_reason'] = ''
-    # 停留天数：按最后一次更新算，一眼看出哪条卡在原地
-    try:
-        from datetime import datetime as _dtm
-        _ts = (row.get('updated_at') or '')[:19]
-        row['stay_days'] = max(0, (_dtm.now() - _dtm.strptime(_ts, '%Y-%m-%d %H:%M:%S')).days) if _ts else 0
-    except Exception:
-        row['stay_days'] = 0
+    # 停留天数：按进入当前状态的时间算（v17.9.54.6：评论不再把它刷成 0 天）
+    row['stay_days'] = _days_since(_defect_state_since(row)) or 0
+    row['hung_days'] = _defect_hung_days(row)
+    row['hung_since'] = _defect_hung_since(row) if row['hung_days'] else ''
     acts = {a: _defect_can_action(row, a) for a in
             ('confirm', 'assign', 'start', 'resolve', 'close', 'conclusion', 'reopen', 'back',
-             'hang', 'restore', 'comment')}
+             'hang', 'extend_hang', 'restore', 'comment')}
+    # v17.9.54.6：交出去的原处理人只剩“写补充说明”，页面要能区分出来
+    row['handed_off'] = bool(_defect_handed_off(row)) and not (
+        _defect_relations(row) & {'assignee', 'verifier', 'reporter', 'owner', 'admin'})
     users = _defect_users()
     names = {u['username']: u['label'] for u in users}
     next_actions = [x for x in _defect_next_actions(row)
                     if acts.get(x['action']) and x['status'] != (row.get('status') or '')]
+    if acts.get('extend_hang') and (row.get('status') or '') == '挂起':
+        next_actions.append({'status': '挂起', 'action': 'extend_hang', 'label': '继续挂起',
+                             'label_ui': '挂起', 'needs': ['note'], 'extend': True})
     owner_name = names.get(row.get('assignee') or '', row.get('assignee') or '')
     return jsonify({'ok': True, 'html': render_template('_qt_defect_detail.html', d=row, zurl=zurl,
                                                          can_edit=can_edit, acts=acts,
@@ -2453,7 +2449,8 @@ def _defect_timeline_items(bid, limit=0):
         kind = r.get('kind') or 'system'
         items.append({
             'id': r.get('id'),
-            'action': label.get(r.get('action') or '', r.get('action') or ''),
+            'action': ('补充说明（已转出）' if kind == 'handoff_note'
+                       else label.get(r.get('action') or '', r.get('action') or '')),
             'raw': r.get('action') or '',
             'kind': kind,
             'who': r.get('actor_name') or r.get('actor') or '系统',
@@ -2508,15 +2505,16 @@ def defect_page(bid):
         hint = ('点状态改「修复中」开始修' if _defect_is_assignee(row)
                 else '等 %s 接手' % (row['assignee_name'] or '处理人'))
     row['next_hint'] = hint
-    try:
-        from datetime import datetime as _dtm
-        _ts = (row.get('updated_at') or '')[:19]
-        row['stay_days'] = max(0, (_dtm.now() - _dtm.strptime(_ts, '%Y-%m-%d %H:%M:%S')).days) if _ts else 0
-    except Exception:
-        row['stay_days'] = 0
+    # 停留天数按进入当前状态的时间算；挂起另外算“已挂起多少天”（v17.9.54.6）
+    row['stay_days'] = _days_since(_defect_state_since(row)) or 0
+    row['hung_days'] = _defect_hung_days(row)
+    row['hung_since'] = _defect_hung_since(row) if row['hung_days'] else ''
+    row['hung_due'] = bool(row['hung_days'] and row['hung_days'] >= 30)
     acts = {a: _defect_can_action(row, a) for a in
             ('assign', 'start', 'resolve', 'close', 'conclusion', 'reopen', 'back',
-             'hang', 'restore', 'comment')}
+             'hang', 'extend_hang', 'restore', 'comment')}
+    row['handed_off'] = bool(_defect_handed_off(row)) and not (
+        _defect_relations(row) & {'assignee', 'verifier', 'reporter', 'owner', 'admin'})
     next_actions = [x for x in _defect_next_actions(row)
                     if acts.get(x['action']) and x['status'] != (row.get('status') or '')]
     for x in next_actions:
@@ -2546,6 +2544,7 @@ def defect_page(bid):
         defect_close_reason=D.DEFECT_CLOSE_REASON,
         defect_versions=D.defect_version_options(),
         can_change=bool(acts.get('start') or acts.get('resolve') or acts.get('close')),
+        can_edit=_defect_can_edit_info(row),
         is_assignee=_defect_is_assignee(row), is_verifier=_defect_is_verifier(row)))
 
 
@@ -2840,29 +2839,122 @@ def _defect_is_reporter(row):
     return bool(c) and (_same(D.my_name(), c) or _same(D.me(), c))
 
 
-def _defect_can_action(row, action):
-    """按“关系”判权，不按角色：同部门谁都能转派，接到手上的人才能推进。
+def _camp_of(cid):
+    """任务行（同一请求内缓存：缺陷页一次渲染会问十几次）。"""
+    cid = int(cid or 0)
+    if not cid:
+        return None
+    cache = None
+    try:
+        from flask import g
+        cache = g.setdefault('_qt_camp_cache', {})
+    except Exception:
+        cache = None
+    if cache is not None and cid in cache:
+        return cache[cid]
+    row = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (cid,))
+    if cache is not None:
+        cache[cid] = row
+    return row
 
-    v17.9.41.0：
-      - 转派 = 任何人（部门内）都能做，等于把活交给下一个人，不再是一次审批；
-      - 开始修复 / 提交解决 归处理人；
-      - 关闭、挂起、重开、退回 归处理人或验证人（提报人兜底）；
-      - 写进展（保存/备注）对能看这条缺陷的成员开放，留痕比收权更重要。
+
+def _defect_is_owner(row):
+    """任务负责人兜底：任务 owner，其次这一轮的测试经理（转测单上落的那个人）。"""
+    camp = _camp_of(row.get('campaign_id'))
+    if not camp:
+        return False
+    if _is_test_owner(camp):
+        return True
+    rid = int(row.get('round_id') or 0)
+    if not rid:
+        return False
+    try:
+        tr = D.one('SELECT test_manager FROM %s WHERE round_id=? ORDER BY id DESC LIMIT 1'
+                   % D.t('qt_transfers'), (rid,))
+    except Exception:
+        tr = None
+    tm = ((tr or {}).get('test_manager') or '').strip()
+    return bool(tm) and (_same(D.me(), tm) or _same(D.my_name(), tm))
+
+
+def _defect_handed_off(row):
+    """我是不是这条缺陷曾经的经手人：真正推进过（转派/开始修/提交解决），不是只写过一句话。
+
+    v17.9.54.6：交出去的人不加字段记历史，查流转记录判断，只给“写补充说明”一项。
+    """
+    bid = int(row.get('id') or 0)
+    if not bid:
+        return False
+    try:
+        from flask import g
+        cache = g.setdefault('_qt_hand_cache', {})
+    except Exception:
+        return False
+    if bid not in cache:
+        hit = False
+        for who in (D.me(), D.my_name()):
+            if not who:
+                continue
+            if D.one("SELECT 1 FROM %s WHERE defect_id=? AND actor=? "
+                     "AND action IN ('assign','start','resolve','confirm') LIMIT 1"
+                     % D.t('qt_defect_events'), (bid, who)):
+                hit = True
+                break
+        cache[bid] = hit
+    return cache[bid]
+
+
+def _defect_relations(row):
+    """这条缺陷与当前用户的关系（按当前身份算，不看角色）。"""
+    rel = set()
+    if D.is_platform_admin():
+        rel.add('admin')
+    if _defect_is_assignee(row):
+        rel.add('assignee')
+    if _defect_is_verifier(row):
+        rel.add('verifier')
+    if _defect_is_reporter(row):
+        rel.add('reporter')
+    if _defect_is_owner(row):
+        rel.add('owner')
+    return rel
+
+
+def _defect_can_action(row, action):
+    """按“当前关系”判权，不按角色（v17.9.54.6 收敛）。
+
+      - 推进（开始修复 / 提交解决）只有当前处理人能做；
+      - 收尾（关闭/按结论关闭/挂起/恢复/重开/退回/继续挂起）给 处理人、验证人、提报人、任务负责人；
+      - 转派给上面这四类人，部门里其他成员不能把别人手上的活转走；
+      - 写进展同样只给这四类人；已经交出去的原处理人只剩“补充说明”（写进记录并标记已转出）；
+      - 平台管理员保留全部权限。
     """
     if D.role() not in ('admin', 'user'):
         return False
-    if D.is_platform_admin():
+    rel = _defect_relations(row)
+    if 'admin' in rel:
         return True
-    dev = _defect_is_assignee(row)
-    ver = _defect_is_verifier(row)
-    rep = _defect_is_reporter(row)
-    if action in ('comment', 'assign'):
-        return True
+    inside = bool(rel & {'assignee', 'verifier', 'reporter', 'owner'})
+    if action == 'comment':
+        return inside or _defect_handed_off(row)
+    if action == 'assign':
+        return inside
     if action in ('start', 'resolve'):
-        return dev
-    if action in ('close', 'conclusion', 'hang', 'restore', 'reopen', 'back'):
-        return dev or ver or rep
-    return dev or ver
+        return 'assignee' in rel
+    if action in ('close', 'conclusion', 'hang', 'restore', 'reopen', 'back', 'extend_hang'):
+        return inside
+    return inside
+
+
+def _defect_can_edit_info(row):
+    """改缺陷信息（标题/现象/复现步骤等）：处理人、任务负责人、平台管理员。
+
+    v17.9.54.6：详情页与列表页原来两套判断（一个看角色、一个看人），
+    这里统一收到 _can_edit_defect 一处，按钮显示与服务端校验不再打架。
+    """
+    if D.role() not in ('admin', 'user'):
+        return False
+    return _can_edit_defect(row)
 
 
 def _defect_can_touch(row):
@@ -2873,11 +2965,63 @@ def _defect_can_touch(row):
         return True
     if _defect_is_assignee(row) or _defect_is_verifier(row) or _defect_is_reporter(row):
         return True
-    cid = int(row.get('campaign_id') or 0)
-    if cid:
-        camp = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (cid,))
-        return bool(camp and D.can_edit(camp))
-    return False
+    return _defect_is_owner(row)
+
+
+def _parse_ts(value):
+    """'2026-12-25 15:42:56' → datetime；认不出返回 None。"""
+    try:
+        return datetime.strptime((value or '')[:19], '%Y-%m-%d %H:%M:%S')
+    except Exception:
+        return None
+
+
+def _days_since(value):
+    ts = _parse_ts(value)
+    if not ts:
+        return None
+    return max(0, (datetime.now() - ts).days)
+
+
+def _defect_hung_since(row):
+    """挂起计时起点：最近一次「挂起 / 继续挂起」的时间。
+
+    v17.9.54.6：原来用 updated_at 算，评论一句或转派一次就把 30 天计时清零，
+    提醒可以被无限推后。这里改成看状态事件，只有真正挂起 / 续期才重新计时；
+    老数据没有挂起事件时回退 updated_at，保持兼容。
+    """
+    bid = int(row.get('id') or 0)
+    if bid:
+        try:
+            ev = D.one("SELECT created_at FROM %s WHERE defect_id=? "
+                       "AND action IN ('hang','extend_hang') ORDER BY id DESC LIMIT 1"
+                       % D.t('qt_defect_events'), (bid,))
+            if ev and (ev.get('created_at') or '').strip():
+                return ev['created_at']
+        except Exception:
+            pass
+    return (row.get('updated_at') or '')
+
+
+def _defect_hung_days(row):
+    if (row.get('status') or '').strip() != '挂起':
+        return 0
+    return _days_since(_defect_hung_since(row)) or 0
+
+
+def _defect_state_since(row):
+    """进入当前状态的时间：最近一次真正的状态变更事件（评论不算）。"""
+    bid = int(row.get('id') or 0)
+    if bid:
+        try:
+            ev = D.one("SELECT created_at FROM %s WHERE defect_id=? AND to_status<>'' "
+                       "AND from_status<>to_status ORDER BY id DESC LIMIT 1"
+                       % D.t('qt_defect_events'), (bid,))
+            if ev and (ev.get('created_at') or '').strip():
+                return ev['created_at']
+        except Exception:
+            pass
+    return (row.get('updated_at') or '')
 
 
 def _name_of(username):
@@ -2955,21 +3099,23 @@ DEFECT_ACTION_NEEDS = {
     'reopen': ['note'],
     'back': ['note'],
     'hang': ['note'],
+    'extend_hang': ['note'],
     'restore': [],
     'comment': [],
 }
 DEFECT_ACTION_TITLE = {
     'assign': '转派', 'start': '开始修复', 'resolve': '提交解决（转待验证）',
     'close': '关闭缺陷', 'conclusion': '按结论关闭', 'reopen': '重新打开', 'back': '退回待修复',
-    'hang': '挂起', 'restore': '恢复处理', 'comment': '保存进展',
+    'hang': '挂起', 'extend_hang': '继续挂起', 'restore': '恢复处理', 'comment': '保存进展',
 }
 
 # 每个动作落到哪个状态：动作入口也要按可达矩阵校验，不能只靠状态下拉把关
 # v17.9.41.0：转派不再改状态，接的人从当前状态继续推进
+# v17.9.54.6：继续挂起只把“挂起时钟”重设，状态仍是挂起
 DEFECT_ACTION_TARGET = {
     'start': '修复中', 'resolve': '已解决', 'close': '已关闭',
     'conclusion': '已关闭', 'reopen': '修复中', 'back': '待修复', 'hang': '挂起',
-    'restore': '待修复', 'assign': None,
+    'extend_hang': '挂起', 'restore': '待修复', 'assign': None,
 }
 
 
@@ -3008,12 +3154,14 @@ def _apply_defect_action(row, action, f):
         if action in ('start', 'resolve'):
             return False, '这一步只有当前处理人能点，要换人先用「转派」'
         if action == 'close':
-            return False, '关闭由处理人或验证人来做；你不在这一单的流转里'
+            return False, '关闭由处理人、验证人或任务负责人来做；你不在这一单的流转里'
         if action == 'comment':
-            return False, '没有写进展的权限'
+            return False, '只有这条缺陷的处理人、验证人、提报人或任务负责人能写进展'
         if action == 'assign':
-            return False, '访客只能查看，不能转派'
-        return False, '这一步要由当前处理人或验证人来做'
+            return False, '转派由这条缺陷的处理人、验证人、提报人或任务负责人来做'
+        if action == 'extend_hang':
+            return False, '继续挂起由处理人或任务负责人来做'
+        return False, '这一步要由当前处理人、验证人或任务负责人来做'
     guard = _defect_round_guard(row)
     if guard:
         return False, guard
@@ -3129,7 +3277,9 @@ def _apply_defect_action(row, action, f):
         else:
             reason = (f.get('closed_reason') or '').strip()
             if reason not in D.DEFECT_CLOSE_REASON:
-                reason = '验证通过'
+                # v17.9.54.6：提报人/负责人关一条没修过的缺陷（比如挂起到期后决定不做），
+                # 原来一律落到“验证通过”再被拦住，等于给了一条走不通的路；这种情况记「结论关闭」。
+                reason = '验证通过' if (row.get('resolution_code') or code) else '结论关闭'
         if reason == '验证通过' and not (row.get('resolution_code') or code):
             return False, '还没有解决记录，不能按“验证通过”关闭；不修的直接选个结论再关'
         files = save_attach()
@@ -3180,6 +3330,16 @@ def _apply_defect_action(row, action, f):
         bump('挂起', ', reopen_reason=""', (), note='挂起：%s' % why)
         return True, '已挂起（延期处理），超过 30 天会在工作台提醒'
 
+    # ---- 继续挂起（v17.9.54.6）：到期后显式延期，重设 30 天计时并留痕 ----
+    if action == 'extend_hang':
+        if old != '挂起':
+            return False, '只有挂起中的缺陷需要继续挂起'
+        why = note_of()
+        if len(why) < 4:
+            return False, '写清为什么继续挂（至少 4 个字），后面的人才知道在等什么'
+        bump('挂起', ', reopen_reason=""', (), note='继续挂起 30 天：%s' % why)
+        return True, '已继续挂起 30 天，到第 30 天工作台会再提醒一次（原因：%s）' % why
+
     if action == 'restore':
         note = note_of() or '恢复处理'
         bump('待修复', note=note)
@@ -3191,11 +3351,19 @@ def _apply_defect_action(row, action, f):
         files = save_attach()
         if len(note) < 1 and not files:
             return False, '写一句进展，或者先贴一张图/加个附件'
-        _log_defect_event(bid, 'comment', old, old, note, kind='note', attachments=files)
+        # v17.9.54.6：已经交出去的原处理人只能写“补充说明”，记录里单独标出，
+        # 与当前处理人的推进内容区分开；这类补充说明不参与任何时限计算。
+        rel = _defect_relations(row)
+        handed = not (rel & {'assignee', 'verifier', 'reporter', 'owner', 'admin'})
+        _log_defect_event(bid, 'comment', old, old, note,
+                          kind='handoff_note' if handed else 'note', attachments=files)
         try:
             D.run('UPDATE %s SET updated_at=? WHERE id=?' % D.t('qt_defects'), (now, bid))
         except Exception:
             pass
+        if handed:
+            return True, '已记为补充说明（这条已在 %s 手上，不会改变它的状态）' % (
+                _name_of(row.get('assignee') or '') or '接手人')
         return True, '已记入流转记录'
     return False, '未知动作'
 
@@ -3207,8 +3375,10 @@ def defect_timeline(bid):
     label = {'confirm': '确认并指派', 'start': '开始修复', 'resolve': '提交解决', 'close': '关闭缺陷',
              'reopen': '重新打开', 'hang': '挂起', 'assign': '转派', 'status': '改状态',
              'comment': '进展', 'conclusion': '按结论关闭', 'back': '退回待修复', 'restore': '恢复处理',
+             'extend_hang': '继续挂起',
              'transfer_auto_close': '转需求自动关闭'}
-    items = [{'action': label.get(r.get('action') or '', r.get('action') or ''),
+    items = [{'action': ('补充说明（已转出）' if (r.get('kind') or '') == 'handoff_note'
+                         else label.get(r.get('action') or '', r.get('action') or '')),
               'from': D.status_label(r.get('from_status') or ''),
               'to': D.status_label(r.get('to_status') or ''),
               'note': r.get('note') or '', 'kind': r.get('kind') or 'system',
