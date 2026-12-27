@@ -612,6 +612,29 @@ def my_todos(db, username):
             # 与「到期预警」同一跳转：进项目详情并定位高亮该任务行
             'url': '/wbs/%d?task_highlight=%d' % (r['project_id'], r['id']),
         })
+    # v17.10.0.3：别人提交了「完成申请」，项目负责人 / 管理员要在工作台看到审批待办。
+    # 口径刻意做简单：只按 done_req='待审批' 捞一次，不做计时、不做升级提醒。
+    is_admin = session.get('user_role') in ('admin', 'platform_admin')
+    try:
+        pend_done = db.execute(
+            "SELECT t.id, t.project_id, t.wbs_code, t.name, t.plan_end, t.done_req_by, "
+            "       COALESCE(p.name,'') AS project_name, COALESCE(p.owner,'') AS project_owner "
+            "FROM wbs_tasks t LEFT JOIN wbs_projects p ON p.id = t.project_id "
+            "WHERE t.done_req = '待审批' ORDER BY t.id DESC LIMIT 100").fetchall()
+    except Exception:
+        pend_done = []
+    for r in pend_done:
+        owners = [x.strip() for x in (r['project_owner'] or '').replace('，', ',').split(',') if x.strip()]
+        if not (is_admin or any(a in owners for a in aliases)):
+            continue
+        items.append({
+            'id': 'd%d' % r['id'], 'title': r['name'] or ('任务 #%d' % r['id']),
+            'project': r['project_name'] or 'WBS 任务', 'code': r['wbs_code'] or '',
+            'wbs_code': r['wbs_code'] or '', 'action': '审批完成申请',
+            'status': '进行中', 'approval_status': '完成待审', 'progress': 95,
+            'due': str(r['plan_end'] or ''), 'days_left': None, 'level': 'soon',
+            'url': '/wbs/%d?task_highlight=%d' % (r['project_id'], r['id']),
+        })
     # v17.8.22：管理员是审批责任人，但原来待办只认“负责人=自己”，导致待审批的项目/任务
     # 在工作台上看不到，得自己翻列表。这里给管理员补上审批待办。
     if session.get('user_role') in ('admin', 'platform_admin'):
@@ -1292,6 +1315,13 @@ def wbs_project_detail(pid):
     phases = [t for t in tasks if t['parent_id'] == 0]
     pending_count = db.execute("SELECT COUNT(*) FROM wbs_tasks WHERE project_id=? AND approval_status='待审批'", (pid,)).fetchone()[0]
     rejected_count = db.execute("SELECT COUNT(*) FROM wbs_tasks WHERE project_id=? AND approval_status='已驳回'", (pid,)).fetchone()[0]
+    # v17.10.0.3：本项目里当前挂着「完成待审」的任务数（页面顶部给审批人一个入口）
+    try:
+        pending_done = db.execute(
+            "SELECT COUNT(*) FROM wbs_tasks WHERE project_id=? AND COALESCE(done_req,'')='待审批'",
+            (pid,)).fetchone()[0]
+    except Exception:
+        pending_done = 0
     # v17.9.2.0：项目负责人是项目管理者；参与人员不再拥有全项目编辑权
     can_edit_project = project_owner
     can_quickadd = project_owner
@@ -1337,6 +1367,7 @@ def wbs_project_detail(pid):
     return render_template('wbs_project_detail.html', p=p, tasks=tasks, phases=phases,
                            project_name_json=project_name_json,
                            pending_count=pending_count, rejected_count=rejected_count,
+                           pending_done=pending_done,
                            can_edit_project=can_edit_project, can_quickadd=can_quickadd,
                            can_import=can_quickadd, can_delete_tasks=can_delete_tasks,
                            can_resubmit_project=project_owner,
@@ -2319,7 +2350,8 @@ def wbs_download(filename):
     if not t or not _wbs_task_perms(db, t)['download']:
         return '无权限下载该附件', 403
     upload_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'uploads')
-    return send_from_directory(upload_dir, filename)
+    # v17.10.0.3：明确按附件下载（原来 inline，部分浏览器不弹下载进度条，用户以为点了没反应）
+    return send_from_directory(upload_dir, filename, as_attachment=True)
 
 
 def _build_import_preview(db, pid, parsed, errors):
@@ -2709,6 +2741,42 @@ def wbs_task_inline(tid):
         value = _fmt_date(value)
         if value is None:
             return jsonify({'ok': False, 'msg': '日期格式无法识别，支持 2026-11-05 / 2026/11/05 / 2026.11.05 / 2026年11月5日'}), 400
+    # v17.10.0.3：任务改「已完成」要项目负责人 / 管理员审批。
+    # 项目负责人和管理员免审（自己审自己没有意义）；其余人提交后先落「完成申请」：
+    # 状态保持进行中、进度封顶 95，等负责人批。
+    if (field == 'status' and str(value).strip() == '已完成') \
+            or (field == 'progress' and int(value) >= 100):
+        if not (admin or project_owner):
+            kids = db.execute(
+                "SELECT COUNT(*) AS c FROM wbs_tasks WHERE parent_id=? AND COALESCE(status,'') NOT IN ('已完成','已取消')",
+                (tid,)).fetchone()
+            if kids and kids['c']:
+                return jsonify({'ok': False,
+                                'msg': '还有 %d 个子任务未完成，不能提交完成申请' % kids['c']}), 400
+            me2 = session.get('username', '')
+            now2 = datetime.now().strftime('%Y-%m-%d %H:%M')
+            notes = []
+            try:
+                notes = json.loads(t['notes']) if t['notes'] else []
+            except Exception:
+                notes = []
+            notes.append({'date': now2, 'author': me2,
+                          'content': '提交完成申请，等待项目负责人审批（进度先按 95% 记）'})
+            db.execute("UPDATE wbs_tasks SET status='进行中', progress=95, done_req='待审批', "
+                       "done_req_by=?, done_req_at=?, done_req_note='', notes=? WHERE id=?",
+                       (me2, now2, json.dumps(notes, ensure_ascii=False), tid))
+            log_operation('WBS', '提交完成申请',
+                          '任务#%d「%s」提交完成申请，等待项目负责人审批' % (tid, t['name']),
+                          me2, project_id=t['project_id'], task_id=tid, db=db)
+            db.commit()
+            resp = {'ok': True, 'pending': True, 'value': '进行中',
+                    'msg': '已提交完成申请：进度先记 95%，项目负责人审批通过后才变「已完成」。',
+                    'linked': {'status': '进行中', 'progress': 95}, 'done_req': '待审批'}
+            chain = _ancestor_chain(db, t['project_id'], tid)
+            if chain:
+                resp['ancestors'] = chain
+                resp['parent'] = chain[0]
+            return jsonify(resp)
     # v13.0.0.13：行内改负责人也做账号规范化（手输人名自动转 username，未匹配保留原文）
     if field == 'owner':
         value = _to_username(value)
@@ -2766,6 +2834,9 @@ def wbs_task_inline(tid):
             extra['progress'] = 99
         nst, npg = _normalize_task_state(value, extra.get('progress', cur_pg))
         value, extra['progress'] = nst, npg
+    # v17.10.0.3：状态/进度被人为改动后，之前的完成申请一律作废（避免“已完成还挂着待审批”）
+    if field in ('status', 'progress'):
+        extra['done_req'] = ''
     sets = ', '.join(['%s=?' % k for k in extra.keys()] + ['%s=?' % field])
     db.execute('UPDATE wbs_tasks SET %s WHERE id=?' % sets,
                tuple(list(extra.values()) + [value, tid]))
@@ -2938,6 +3009,11 @@ def _rollup_by_parent(db, parent_id, quiet=False, _chain=None, depth=0):
         cur_pg = int(p['progress'] or 0)
         if cur_st != target or cur_pg != prog:
             db.execute('UPDATE wbs_tasks SET status=?, progress=? WHERE id=?', (target, prog, parent_id))
+            # v17.10.0.3：系统按子任务汇总出的「已完成」不走审批（人工声明才要审批），
+            # 顺手清掉父任务上可能残留的完成申请，避免“已完成还挂着待审批”。
+            if target == '已完成':
+                db.execute("UPDATE wbs_tasks SET done_req='' WHERE id=? AND COALESCE(done_req,'')<>''",
+                           (parent_id,))
             db.commit()
             if not quiet:
                 log_operation('WBS', '父任务自动汇总',
@@ -3187,6 +3263,71 @@ def wbs_project_tasks_resubmit(pid):
     return jsonify({'ok': True, 'count': cur.rowcount})
 
 
+@blueprint.route('/wbs/task/<int:tid>/done_review', methods=['POST'])
+def wbs_task_done_review(tid):
+    """v17.10.0.3：审批任务的完成申请。只有项目负责人或系统管理员可操作。
+
+    action=approve → 状态置「已完成」、进度 100，按既有规则汇总父任务、同步项目状态；
+    action=reject  → 保持「进行中」/95%，标「已驳回」，必须写原因。
+    """
+    db = get_db()
+    t = db.execute('SELECT * FROM wbs_tasks WHERE id=?', (tid,)).fetchone()
+    if not t:
+        return jsonify({'ok': False, 'msg': '任务不存在'}), 404
+    if not (_wbs_is_admin() or _wbs_is_project_owner(db, t['project_id'])):
+        return jsonify({'ok': False, 'msg': '只有项目负责人或系统管理员可以审批完成申请'}), 403
+    if (t['done_req'] or '') != '待审批':
+        return jsonify({'ok': False, 'msg': '这条任务没有待审批的完成申请'}), 400
+    data = request.get_json(silent=True) or {}
+    action = (data.get('action') or '').strip()
+    note = (data.get('note') or '').strip()
+    me = session.get('username', '')
+    now = datetime.now().strftime('%Y-%m-%d %H:%M')
+    notes = []
+    try:
+        notes = json.loads(t['notes']) if t['notes'] else []
+    except Exception:
+        notes = []
+    if action == 'approve':
+        kids = db.execute(
+            "SELECT COUNT(*) AS c FROM wbs_tasks WHERE parent_id=? AND COALESCE(status,'') NOT IN ('已完成','已取消')",
+            (tid,)).fetchone()
+        if kids and kids['c']:
+            return jsonify({'ok': False, 'msg': '还有 %d 个子任务未完成，不能通过完成审批' % kids['c']}), 400
+        notes.append({'date': now, 'author': me,
+                      'content': '完成审批通过（申请人 %s）%s' % (t['done_req_by'] or '—',
+                                                              '：' + note if note else '')})
+        db.execute("UPDATE wbs_tasks SET status='已完成', progress=100, done_req='', "
+                   "done_ok_by=?, done_ok_at=?, notes=? WHERE id=?",
+                   (me, now, json.dumps(notes, ensure_ascii=False), tid))
+        log_operation('WBS', '完成审批通过',
+                      '任务#%d「%s」完成审批通过（申请人 %s）' % (tid, t['name'], t['done_req_by'] or '—'),
+                      me, project_id=t['project_id'], task_id=tid, db=db)
+        db.commit()
+        _rollup_parent_status(db, tid)
+        _sync_project_status(db, t['project_id'])
+        resp = {'ok': True, 'status': '已完成', 'progress': 100, 'done_req': ''}
+        chain = _ancestor_chain(db, t['project_id'], tid)
+        if chain:
+            resp['ancestors'] = chain
+        return jsonify(resp)
+    if action == 'reject':
+        if not note:
+            return jsonify({'ok': False, 'msg': '驳回必须填写原因'}), 400
+        notes.append({'date': now, 'author': me,
+                      'content': '完成审批驳回：%s（请补充后重新提交）' % note})
+        db.execute("UPDATE wbs_tasks SET status='进行中', progress=95, done_req='已驳回', "
+                   "done_req_note=?, done_ok_by=?, done_ok_at=?, notes=? WHERE id=?",
+                   (note, me, now, json.dumps(notes, ensure_ascii=False), tid))
+        log_operation('WBS', '完成审批驳回',
+                      '任务#%d「%s」完成申请被驳回：%s' % (tid, t['name'], note[:80]),
+                      me, project_id=t['project_id'], task_id=tid, db=db)
+        db.commit()
+        _sync_project_status(db, t['project_id'])
+        return jsonify({'ok': True, 'status': '进行中', 'progress': 95, 'done_req': '已驳回'})
+    return jsonify({'ok': False, 'msg': '审批动作无效'}), 400
+
+
 @blueprint.route('/wbs/task/<int:tid>/notes_data')
 def wbs_task_notes_data(tid):
     import json
@@ -3215,43 +3356,75 @@ def wbs_task_notes_data(tid):
     if not _wbs_is_admin():
         okp, _ = _wbs_project_approved(db, t['project_id'])
         approved = approved and okp
-    return jsonify({'notes': notes, 'approval_ok': approved})
+    # v17.10.0.3：进展是随时会变的实时数据，禁止浏览器缓存，避免“打开还是旧列表”
+    resp = jsonify({'notes': notes, 'approval_ok': approved})
+    resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate'
+    resp.headers['Pragma'] = 'no-cache'
+    return resp
 
 
 @blueprint.route('/wbs/task/<int:tid>/note', methods=['POST'])
 def wbs_task_add_note(tid):
-    """追加进展流水，不覆盖历史。管理员、项目负责人、任务负责人、任务协作人可添加（项目和任务均需审批通过）。"""
-    import json
-    db = get_db()
-    t = db.execute('SELECT * FROM wbs_tasks WHERE id=?', (tid,)).fetchone()
-    if not t:
-        return jsonify({'ok': False, 'msg': '任务不存在'}), 404
-    if t['approval_status'] != '已通过':
-        return jsonify({'ok': False, 'msg': '任务审批通过后才能添加进展'}), 403
-    perms = _wbs_task_perms(db, t)
-    if not perms['note']:
-        return jsonify({'ok': False, 'msg': '只有项目负责人、任务负责人、任务协作人或管理员可登记进展'}), 403
-    if not _wbs_is_admin():
-        okp, msgp = _wbs_project_approved(db, t['project_id'])
-        if not okp:
-            return jsonify({'ok': False, 'msg': msgp}), 403
+    """追加进展流水，不覆盖历史。管理员、项目负责人、任务负责人、任务协作人可添加（项目和任务均需审批通过）。
+
+    v17.10.0.3：进展是「读整段 notes JSON → 追加 → 整字段覆盖写」。
+    多进程 waitress 下两次提交会互相覆盖（实测 10 个并发只落 2 条，且全部返回成功），
+    表现为“提交了却看不到”。这里放进 BEGIN IMMEDIATE 写事务里串行，数据库忙时短退避重试。
+    """
     data = request.get_json(silent=True) or {}
     content = (data.get('content') or '').strip()
     if not content:
         return jsonify({'ok': False, 'msg': '内容为空'}), 400
-    notes = []
-    try:
-        notes = json.loads(t['notes']) if t['notes'] else []
-    except Exception:
-        notes = []
-    notes.append({
-        'date': datetime.now().strftime('%Y-%m-%d %H:%M'),
-        'author': session.get('username', '未登录'),
-        'content': content,
-    })
-    db.execute('UPDATE wbs_tasks SET notes=? WHERE id=?', (json.dumps(notes, ensure_ascii=False), tid))
-    db.commit()
-    return jsonify({'ok': True, 'count': len(notes), 'last': notes[-1]})
+    db = get_db()
+    for attempt in range(3):
+        try:
+            db.execute('BEGIN IMMEDIATE')
+            t = db.execute('SELECT * FROM wbs_tasks WHERE id=?', (tid,)).fetchone()
+            if not t:
+                db.rollback()
+                return jsonify({'ok': False, 'msg': '任务不存在'}), 404
+            if t['approval_status'] != '已通过':
+                db.rollback()
+                return jsonify({'ok': False, 'msg': '任务审批通过后才能添加进展'}), 403
+            perms = _wbs_task_perms(db, t)
+            if not perms['note']:
+                db.rollback()
+                return jsonify({'ok': False,
+                                'msg': '只有项目负责人、任务负责人、任务协作人或管理员可登记进展'}), 403
+            if not _wbs_is_admin():
+                okp, msgp = _wbs_project_approved(db, t['project_id'])
+                if not okp:
+                    db.rollback()
+                    return jsonify({'ok': False, 'msg': msgp}), 403
+            notes = []
+            try:
+                notes = json.loads(t['notes']) if t['notes'] else []
+            except Exception:
+                notes = []
+            me = session.get('username', '未登录')
+            notes.append({
+                'date': datetime.now().strftime('%Y-%m-%d %H:%M'),
+                'author': me,
+                'content': content,
+            })
+            db.execute('UPDATE wbs_tasks SET notes=? WHERE id=?',
+                       (json.dumps(notes, ensure_ascii=False), tid))
+            # v17.10.0.3：登记进展也进同一份操作日志，项目「操作记录」和工作台「最近动态」能看到
+            log_operation('WBS', '登记进展',
+                          '任务#%d「%s」登记进展：%s' % (tid, t['name'], content[:80]),
+                          me, project_id=t['project_id'], task_id=tid, db=db)
+            db.commit()
+            return jsonify({'ok': True, 'count': len(notes), 'last': notes[-1]})
+        except sqlite3.OperationalError as ex:
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            if 'locked' in str(ex).lower() and attempt < 2:
+                time.sleep(0.08 * (attempt + 1))
+                continue
+            return jsonify({'ok': False, 'msg': '系统繁忙，请稍后重试（进展未保存）'}), 503
+    return jsonify({'ok': False, 'msg': '系统繁忙，请稍后重试（进展未保存）'}), 503
 
 
 @blueprint.route('/wbs/task/<int:tid>/note/update', methods=['POST'])

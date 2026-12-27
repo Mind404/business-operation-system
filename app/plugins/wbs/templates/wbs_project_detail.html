@@ -16,6 +16,12 @@
     .prog-range:disabled{opacity:.4;cursor:default;}
     .prog-range.locked{opacity:.4;cursor:default;}
     .status-select.locked{opacity:.5;cursor:default;}
+    /* v17.10.0.3：完成申请标签。中间态仍是「进行中」，靠这个小标签提示“等审批” */
+    .done-tag{display:inline-block;margin-top:2px;font-size:11.5px;padding:1px 5px;border-radius:4px;
+        border:1px solid transparent;line-height:1.45;font-family:inherit;}
+    .done-tag-wait{background:#fff7e6;border-color:#f0c36d;color:#a15c00;cursor:pointer;}
+    .done-tag-wait:hover{background:#ffefd0;}
+    .done-tag-reject{background:#fdeceb;border-color:#f0b3ae;color:#b42318;}
     /* v13.0.0.30：父任务的进度条只读，数值由子任务自动汇总 */
     .prog-auto{display:inline-flex;align-items:center;gap:6px;vertical-align:middle;}
     .prog-auto .track{display:inline-block;width:48px;height:8px;border-radius:4px;background:#d0d7e5;overflow:hidden;}
@@ -210,6 +216,16 @@ function toggleWbsLegend(){
     <span style="font-size:16px;">⚠️</span>
     <span style="font-size:13.5px;color:#856404;">
         本项目有 <b>{{ pending_count }}</b> 条任务正在等待审批，审批通过后才能编辑状态、进度、进展和产出物。
+    </span>
+</div>
+{% endif %}
+
+{# v17.10.0.3：完成申请的审批入口，只给项目负责人 / 管理员看 #}
+{% if pending_done > 0 and (can_edit_project or current_role in ('admin','platform_admin')) %}
+<div style="padding:12px 16px;margin:8px 0;background:#eef4ff;border:1px solid #bcd2ff;border-radius:6px;display:flex;align-items:center;gap:10px;">
+    <span style="font-size:16px;">✅</span>
+    <span style="font-size:13.5px;color:#1e40af;">
+        有 <b>{{ pending_done }}</b> 条任务提交了「完成申请」，待你审批。任务列表里点状态下方的「完成待审」即可通过或驳回。
     </span>
 </div>
 {% endif %}
@@ -427,6 +443,14 @@ function toggleWbsLegend(){
                     {% endfor %}
                 </select>
                 {% else %}<span style="font-size:13.5px;">{{ t.status }}</span>{% endif %}
+                {# v17.10.0.3：完成申请状态。中间态仍显示「进行中」，这里只挂一个小标签 #}
+                {% if t.done_req == '待审批' %}
+                <button type="button" class="done-tag done-tag-wait" data-tid="{{ t.id }}" data-name="{{ t.name|e }}"
+                        title="任务负责人已提交完成申请{% if t.done_req_by %}（{{ t.done_req_by }}）{% endif %}"
+                        onclick="{% if can_edit_project or current_role in ('admin','platform_admin') %}doneReview({{ t.id }}, this){% else %}alert('已提交完成申请，等待项目负责人审批；审批通过后才变「已完成」。'){% endif %}">完成待审</button>
+                {% elif t.done_req == '已驳回' %}
+                <span class="done-tag done-tag-reject" title="完成申请被驳回：{{ t.done_req_note or '未填原因' }}">已驳回</span>
+                {% endif %}
             </td>
             <td style="padding:7px 4px;border:1px solid #d0d7e5;text-align:center;white-space:nowrap;" title="{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后才能调整进度{% endif %}">
                 {% if t.has_kids %}
@@ -728,6 +752,24 @@ document.addEventListener('keydown', function(e){ if(e.key==='Escape' && !(windo
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;">
             <button type="button" onclick="closeNotes()" style="padding:7px 14px;background:#eef2f7;border:1px solid #ccd;border-radius:6px;cursor:pointer;font-size:13.5px;">关闭</button>
             <button type="button" onclick="submitNote()" style="padding:7px 14px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13.5px;">提交</button>
+        </div>
+    </div>
+</div>
+
+{# v17.10.0.3：任务「已完成」审批弹窗（项目负责人 / 管理员用） #}
+<div id="doneModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:10001;" onclick="if(event.target===this)closeDone()">
+    <div style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:460px;max-width:94vw;background:#fff;border-radius:10px;padding:18px 20px;box-shadow:0 18px 48px rgba(15,23,42,.25);">
+        <div style="font-size:15px;font-weight:600;color:#1e293b;">审批任务完成</div>
+        <div id="doneModalTask" style="margin-top:6px;font-size:13px;color:#475569;line-height:1.6;"></div>
+        <div style="margin-top:8px;font-size:12.5px;color:#64748b;line-height:1.6;">
+            通过：这条任务变「已完成 / 100%」，父任务按子任务汇总。<br>
+            驳回：保持「进行中 / 95%」，原因会记进进展流水，负责人可补充后重新提交。
+        </div>
+        <textarea id="doneNote" rows="2" placeholder="说明（驳回必须填写原因）" style="margin-top:10px;width:100%;padding:8px;border:1px solid #ccd;border-radius:6px;font-size:13.5px;box-sizing:border-box;resize:vertical;"></textarea>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
+            <button type="button" onclick="closeDone()" style="height:32px;padding:0 14px;background:#eef2f7;border:1px solid #ccd;border-radius:6px;cursor:pointer;font-size:13px;">取消</button>
+            <button type="button" onclick="submitDone('reject')" style="height:32px;padding:0 14px;background:#fff;border:1px solid #e0a9a4;color:#b42318;border-radius:6px;cursor:pointer;font-size:13px;">驳回</button>
+            <button type="button" onclick="submitDone('approve')" style="height:32px;padding:0 16px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:13px;">通过</button>
         </div>
     </div>
 </div>
@@ -1597,6 +1639,71 @@ function wbsSetRow(tid, st, pg) {
     }
 }
 
+// v17.10.0.3：任务「已完成」要项目负责人 / 管理员审批。
+// 非审批人提交完成后，行上挂一个「完成待审」小标签；审批人在标签上点开弹窗处理。
+function markDonePending(tid, tr, msg) {
+    tr = tr || document.querySelector('tr[data-tid="' + tid + '"]');
+    if (tr && !tr.querySelector('.done-tag')) {
+        var sel = tr.querySelector('.status-select');
+        if (sel) {
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'done-tag done-tag-wait';
+            btn.dataset.tid = tid;
+            var nameEl = tr.querySelector('[data-field="name"]');
+            btn.dataset.name = nameEl ? nameEl.textContent.trim() : '';
+            btn.title = '任务负责人已提交完成申请';
+            btn.textContent = '完成待审';
+            btn.onclick = function () { doneReview(tid, btn); };
+            sel.parentNode.appendChild(btn);
+        }
+    }
+    if (msg) alert(msg);
+}
+let doneTid = null;
+function doneReview(tid, btn) {
+    doneTid = tid;
+    var box = document.getElementById('doneModalTask');
+    if (box) box.textContent = (btn && btn.dataset.name) ? btn.dataset.name : ('任务 #' + tid);
+    var nt = document.getElementById('doneNote');
+    if (nt) nt.value = '';
+    document.getElementById('doneModal').style.display = 'block';
+}
+function closeDone() {
+    document.getElementById('doneModal').style.display = 'none';
+    doneTid = null;
+}
+function submitDone(action) {
+    if (!doneTid) return;
+    var noteEl = document.getElementById('doneNote');
+    var note = noteEl ? noteEl.value.trim() : '';
+    if (action === 'reject' && !note) { alert('驳回必须填写原因'); return; }
+    var tid = doneTid;
+    fetch(`/wbs/task/${tid}/done_review`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, cache: 'no-store',
+        body: JSON.stringify({action: action, note: note})
+    }).then(r => r.json()).then(res => {
+        if (!res.ok) { alert(res.msg || '操作失败'); return; }
+        closeDone();
+        if (res.status) wbsSetRow(tid, res.status, null);
+        if (res.progress !== undefined) wbsSetRow(tid, null, res.progress);
+        var tr = document.querySelector('tr[data-tid="' + tid + '"]');
+        var tag = tr ? tr.querySelector('.done-tag') : null;
+        if (tag) {
+            if (res.done_req === '已驳回') {
+                tag.className = 'done-tag done-tag-reject';
+                tag.textContent = '已驳回';
+                tag.title = '完成申请被驳回';
+                tag.onclick = null;
+            } else {
+                tag.remove();
+            }
+        }
+        if (res.ancestors) res.ancestors.forEach(a => wbsSetRow(a.id, a.status, a.progress));
+        if (window.wbsRefreshStatus) window.wbsRefreshStatus();
+    }).catch(() => alert('操作失败，请重试'));
+}
+
 // 状态下拉
 document.querySelectorAll('.status-select').forEach(sel => {
     sel.addEventListener('change', () => {
@@ -1606,6 +1713,17 @@ document.querySelectorAll('.status-select').forEach(sel => {
             body: JSON.stringify({field:'status', value:sel.value})
         }).then(r=>r.json()).then(res => {
             if(res.ok) {
+                // v17.10.0.3：选「已完成」但用户不是项目负责人/管理员时，后端只记完成申请
+                if (res.pending) {
+                    var trP = sel.closest('tr');
+                    wbsSetRow(sel.dataset.tid, '进行中', 95);
+                    if (trP) trP.setAttribute('data-status', '进行中');
+                    markDonePending(sel.dataset.tid, trP, null);
+                    if (res.ancestors) res.ancestors.forEach(a => wbsSetRow(a.id, a.status, a.progress));
+                    if (window.wbsRefreshStatus) window.wbsRefreshStatus();
+                    alert(res.msg || '已提交完成申请，等待项目负责人审批；进度先按 95% 记');
+                    return;
+                }
                 sel.dataset.prev = sel.value;
                 sel.style.background = sel.value==='已完成'?'#d4edda':sel.value==='进行中'?'#cce5ff':sel.value==='阻塞'?'#f8d7da':'#fff';
                 // v12.7.10.22 修复：同步这一行的 data-status，否则筛选/计数还按改之前的旧状态算
@@ -1641,6 +1759,15 @@ document.querySelectorAll('.prog-range').forEach(r => {
             body: JSON.stringify({field:'progress', value:r.value})
         }).then(res=>res.json()).then(d=>{
             if (!d.ok) { alert(d.msg||'保存失败'); return; }
+            // v17.10.0.3：拖到 100 但当前用户不是项目负责人/管理员 → 只记完成申请，回显 95%
+            if (d.pending) {
+                wbsSetRow(r.dataset.tid, '进行中', 95);
+                markDonePending(r.dataset.tid, r.closest('tr'), null);
+                if (d.ancestors) d.ancestors.forEach(a => wbsSetRow(a.id, a.status, a.progress));
+                if (window.wbsRefreshStatus) window.wbsRefreshStatus();
+                alert(d.msg || '已提交完成申请，等待项目负责人审批；进度先按 95% 记');
+                return;
+            }
             // v13.0.0.29：进度到 100 会自动转已完成；0-100 之间会把未开始转进行中；父任务同步上卷
             if (d.linked && d.linked.status) wbsSetRow(r.dataset.tid, d.linked.status, null);
             if (d.linked && d.linked.progress !== undefined) wbsSetRow(r.dataset.tid, null, d.linked.progress);
@@ -1696,6 +1823,19 @@ document.querySelectorAll('.prog-val').forEach(el => {
                 body: JSON.stringify({field:'progress', value:v})
             }).then(res=>res.json()).then(d=>{
                 if (d.ok) {
+                    // v17.10.0.3：输入 100 但没有审批权 → 只记完成申请，回显 95%
+                    if (d.pending) {
+                        el.textContent = '95%';
+                        const rr = el.parentElement.querySelector('.prog-range');
+                        if (rr) { rr.value = 95; rr.style.setProperty('--fill', '95%'); }
+                        wbsSetRow(tid, '进行中', 95);
+                        markDonePending(tid, el.closest('tr'), null);
+                        if (d.ancestors) d.ancestors.forEach(a => wbsSetRow(a.id, a.status, a.progress));
+                        if (window.wbsRefreshStatus) window.wbsRefreshStatus();
+                        el.dataset.editing = '';
+                        alert(d.msg || '已提交完成申请，等待项目负责人审批；进度先按 95% 记');
+                        return;
+                    }
                     el.textContent = v + '%';
                     const r = el.parentElement.querySelector('.prog-range');
                     if (r) { r.value = v; r.style.setProperty('--fill', v + '%'); }
@@ -1707,16 +1847,7 @@ document.querySelectorAll('.prog-val').forEach(el => {
     });
 });
 
-// 产出物上传
-document.querySelectorAll('.file-input').forEach(inp => {
-    inp.addEventListener('change', () => {
-        if (!inp.files[0]) return;
-        const fd = new FormData();
-        fd.append('file', inp.files[0]);
-        fetch(`/wbs/task/${inp.dataset.tid}/upload`, {method:'POST', body:fd})
-        .then(r=>r.json()).then(res => { if(res.ok) location.reload(); else alert(res.msg||'上传失败'); });
-    });
-});
+// 产出物上传走 attModalFile（见下方产出物弹窗），这里不再保留占位实现
 
 // 产出物删除（传错文件后替换）
 function delFile(tid, filename, show_name) {
@@ -1818,30 +1949,47 @@ function closeAttModal() {
         if (!inp.files[0] || !attCurBtn) return;
         var fd = new FormData();
         fd.append('file', inp.files[0]);
-        fetch('/wbs/task/' + attCurBtn.dataset.tid + '/upload', { method: 'POST', body: fd })
-            .then(r => r.json())
-            .then(res => {
-                if (!res.ok) { alert(res.msg || '上传失败'); return; }
-                // v17.9.39.1：上传后原位补进清单并刷新图标数字，不整页 reload
-                var files = attFiles();
-                files.push({ raw: res.path, name: attStripPrefix(res.name) });
-                attSetFiles(files);
-                attRenderList();
-                inp.value = '';
-            })
-            .catch(() => alert('上传失败，请检查网络后重试'));
+        // v17.10.0.3：走 XHR 拿真实上传百分比（原 fetch 没有上传进度，大文件时界面完全静止）
+        if (window.TransferUI) {
+            TransferUI.upload('/wbs/task/' + attCurBtn.dataset.tid + '/upload', fd, {
+                label: inp.files[0].name,
+                onOk: function (res) {
+                    var files = attFiles();
+                    files.push({ raw: res.path, name: attStripPrefix(res.name) });
+                    attSetFiles(files);
+                    attRenderList();
+                    inp.value = '';
+                },
+                onErr: function (msg) { alert(msg); inp.value = ''; }
+            });
+        } else {
+            fetch('/wbs/task/' + attCurBtn.dataset.tid + '/upload', { method: 'POST', body: fd })
+                .then(r => r.json())
+                .then(res => {
+                    if (!res.ok) { alert(res.msg || '上传失败'); return; }
+                    var files = attFiles();
+                    files.push({ raw: res.path, name: attStripPrefix(res.name) });
+                    attSetFiles(files);
+                    attRenderList();
+                    inp.value = '';
+                })
+                .catch(() => alert('上传失败，请检查网络后重试'));
+        }
     });
 })();
 
 // 进展流水
 let currentNoteBtn = null;
-function showNotes(tid, btn) {
+function showNotes(tid, btn, silent) {
     currentTid = tid;
     if (btn) currentNoteBtn = btn;
-    document.getElementById('noteModal').style.display = 'block';
-    if (window.uiLockScroll) uiLockScroll(true);
-    document.getElementById('noteInput').value = '';
-    fetch(`/wbs/task/${tid}/notes_data`).then(r=>r.json()).then(data => {
+    if (!silent) {
+        document.getElementById('noteModal').style.display = 'block';
+        if (window.uiLockScroll) uiLockScroll(true);
+        document.getElementById('noteInput').value = '';
+    }
+    // v17.10.0.3：加时间戳绕开浏览器缓存（服务端也已 no-store），避免“打开还是旧列表”
+    fetch(`/wbs/task/${tid}/notes_data?_=` + Date.now(), {cache: 'no-store'}).then(r=>r.json()).then(data => {
         const list = document.getElementById('noteList');
         if (data.ok === false) {
             list.innerHTML = '<div style="color:#b42318;line-height:1.7;">' + (data.msg || '没有权限查看该任务进展') +
@@ -1893,33 +2041,39 @@ function saveNote(tid, idx) {
         else alert(res.msg || '更新失败');
     }).catch(() => alert('更新失败'));
 }
+let noteSubmitting = false;
 function submitNote() {
     const v = document.getElementById('noteInput').value.trim();
-    if (!v) return;
-    fetch(`/wbs/task/${currentTid}/note`, {
-        method:'POST', headers:{'Content-Type':'application/json'},
+    if (!v || noteSubmitting) return;
+    const btn = document.querySelector('#noteModal button[onclick="submitNote()"]');
+    noteSubmitting = true;
+    if (btn) { btn.disabled = true; btn.textContent = '提交中…'; }
+    fetch(`/wbs/task/${currentTid}/note?_=` + Date.now(), {
+        method:'POST', headers:{'Content-Type':'application/json'}, cache:'no-store',
         body: JSON.stringify({content:v})
     }).then(r=>r.json()).then(res => {
         if (res.ok) {
             document.getElementById('noteInput').value = '';
-            bumpNoteBadge();
-            showNotes(currentTid);   // 只刷新弹窗内的进展列表，页面与滚动位置保持不动
+            // v17.10.0.3：用服务端返回的准确条数刷新角标（原来是找一个不存在的 span 自己 +1）
+            if (typeof res.count === 'number') setNoteBadge(res.count);
+            showNotes(currentTid, null, true);   // 静默校准弹窗内列表
         }
         else alert(res.msg||'提交失败');
-    });
+    }).catch(() => alert('提交失败，请检查网络后重试'))
+      .finally(() => {
+          noteSubmitting = false;
+          if (btn) { btn.disabled = false; btn.textContent = '提交'; }
+      });
 }
-// 进展数角标 +1（提交成功后就地更新，不刷新整页）
-function bumpNoteBadge() {
+// 进展数角标：直接改行内 <b> 的数字，并同步悬停文案
+function setNoteBadge(n) {
     const btn = currentNoteBtn;
     if (!btn) return;
-    let badge = btn.querySelector('span');
-    if (!badge) {
-        badge = document.createElement('span');
-        badge.style.cssText = 'position:absolute;top:-6px;right:-8px;background:#c0392b;color:#fff;font-size:12px;border-radius:8px;padding:0 4px;';
-        btn.style.position = 'relative';
-        btn.appendChild(badge);
-    }
-    badge.textContent = (parseInt(badge.textContent, 10) || 0) + 1;
+    let b = btn.querySelector('b');
+    if (!b) { b = document.createElement('b'); btn.appendChild(b); }
+    b.textContent = n;
+    btn.classList.toggle('has', n > 0);
+    btn.title = btn.title.replace(/（\d+ 条）|\(\d+ 条\)/, '（' + n + ' 条）');
 }
 </script>
 <style>

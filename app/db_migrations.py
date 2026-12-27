@@ -656,6 +656,20 @@ def run_migrations():
         db.execute('DROP TABLE IF EXISTS wbs_project_trail')
     except sqlite3.OperationalError:
         pass
+    # v17.10.0.3：WBS 任务「已完成」需项目负责人/管理员审批。
+    # 申请与审批结果都记在任务行上，不新增可见状态（中间态仍是“进行中”）。
+    #   已完成 → done_req=''；提交申请 → done_req='待审批'；驳回 → done_req='已驳回'
+    # 老库/恢复的旧备份可能缺列，每次启动幂等补齐。
+    for col, ddl in (('done_req', "TEXT DEFAULT ''"),
+                     ('done_req_by', "TEXT DEFAULT ''"),
+                     ('done_req_at', "TEXT DEFAULT ''"),
+                     ('done_req_note', "TEXT DEFAULT ''"),
+                     ('done_ok_by', "TEXT DEFAULT ''"),
+                     ('done_ok_at', "TEXT DEFAULT ''")):
+        try:
+            db.execute(f'ALTER TABLE wbs_tasks ADD COLUMN {col} {ddl}')
+        except sqlite3.OperationalError:
+            pass
     db.commit()
 
 
