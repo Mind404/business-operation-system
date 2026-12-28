@@ -942,6 +942,24 @@ function onImportFileChosen(input) {
     const fd = new FormData();
     fd.append('file', f);
     fd.append('preview', '1');
+    // v17.10.0.4：换成 XHR，导入大表格时能看到真实上传百分比（原来只有「正在导入…」）
+    if (window.TransferUI && TransferUI.upload) {
+        TransferUI.upload('/wbs/' + PID + '/import', fd, {
+            raw: true,
+            label: '导入文件：' + f.name,
+            doneText: '上传完成，正在解析差异…',
+            keepVisible: true,
+            onOk: function (res) {
+                TransferUI.hide(0);
+                if (!res) { alert('预览没取到，请重试'); return; }
+                renderImportPreview(res, f.name);
+            },
+            onErr: function (msg) {
+                if (confirm('差异预览没取到（' + msg + '），是否直接导入？')) doImportNow();
+            }
+        });
+        return;
+    }
     fetch('/wbs/' + PID + '/import', { method: 'POST', body: fd })
         .then(r => r.json())
         .then(res => renderImportPreview(res, f.name))
@@ -1027,6 +1045,21 @@ function doImportNow() {
     if (btn) { btn.disabled = true; btn.textContent = '导入中…'; }
     const fd = new FormData();
     fd.append('file', pendingImportFile);
+    if (window.TransferUI && TransferUI.upload) {
+        TransferUI.upload('/wbs/' + PID + '/import', fd, {
+            raw: true,
+            label: '正在导入：' + pendingImportFile.name,
+            doneText: '导入完成，正在刷新…',
+            onOk: function (data, xhr) {
+                window.location.href = (xhr && xhr.responseURL) || ('/wbs/' + PID);
+            },
+            onErr: function () {
+                alert('导入失败，请重试');
+                if (btn) { btn.disabled = false; btn.textContent = '确认导入'; }
+            }
+        });
+        return;
+    }
     fetch('/wbs/' + PID + '/import', { method: 'POST', body: fd })
         .then(r => { window.location.href = r.url || ('/wbs/' + PID); })
         .catch(() => { alert('导入失败，请重试'); if (btn) { btn.disabled = false; btn.textContent = '确认导入'; } });

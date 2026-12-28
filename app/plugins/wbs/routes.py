@@ -13,6 +13,9 @@ blueprint = make_blueprint('wbs', __name__)
 # 上传限制：单文件 50MB，单任务最多 10 个附件
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 MAX_TASK_ATTACHMENTS = 10
+# v17.10.0.4：单条进展上限。进展会整段拼进任务页 HTML，
+# 实测一条 350k 字把页面撑到 2.5MB、5MB JSON 也能写进去；超过 5000 字属于放错地方（应走附件）。
+MAX_NOTE_CHARS = 5000
 _VERSION_PROJECT_LOCK = threading.Lock()
 
 def get_db():
@@ -2135,9 +2138,16 @@ def _save_upload(file_storage, subdir='wbs'):
     upload_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'uploads', subdir)
     os.makedirs(upload_dir, exist_ok=True)
     fname = time.strftime('%Y%m%d%H%M%S_') + os.path.basename(file_storage.filename)
-    safe = ''.join(c for c in fname if c.isalnum() or c in '._-（）')
-    file_storage.save(os.path.join(upload_dir, safe))
-    return f'{subdir}/{safe}'
+    safe = ''.join(c for c in fname if c.isalnum() or c in '._-（）') or ('upload_%d' % int(time.time()))
+    # v17.10.0.4：同一秒上传同名文件时原来会覆盖前一个文件，任务附件列表里还会出现两条同路径，
+    # 表现为「传了两个，点开都是后一个」。这里改成自动加序号，不覆盖已有文件。
+    stem, ext = os.path.splitext(safe)
+    cand, i = safe, 1
+    while os.path.exists(os.path.join(upload_dir, cand)):
+        cand = '%s-%d%s' % (stem, i, ext)
+        i += 1
+    file_storage.save(os.path.join(upload_dir, cand))
+    return f'{subdir}/{cand}'
 
 
 @blueprint.route('/wbs/<int:pid>/task/add', methods=['POST'])
@@ -2530,10 +2540,13 @@ def wbs_import(pid):
     can_update = is_admin or _wbs_is_project_owner(db, pid)
     approval = '已通过' if is_admin else '待审批'
     # 已存在的 WBS 编号 → 任务 id（管理员更新用）
-    existing = {}
-    for r in db.execute('SELECT id, wbs_code FROM wbs_tasks WHERE project_id=?', (pid,)).fetchall():
-        if r['wbs_code']:
-            existing[r['wbs_code']] = r['id']
+    def _load_existing():
+        m = {}
+        for r in db.execute('SELECT id, wbs_code FROM wbs_tasks WHERE project_id=?', (pid,)).fetchall():
+            if r['wbs_code']:
+                m[r['wbs_code']] = r['id']
+        return m
+    existing = _load_existing()
     inserted = []  # (row_id, wbs_code)
     updated = []   # (row_id, wbs_code)
     skip = 0
@@ -2553,6 +2566,18 @@ def wbs_import(pid):
         flash(head, 'error')
         return redirect(url_for('wbs.wbs_project_detail', pid=pid))
     # ===== 预检通过，正式写入 =====
+    # v17.10.0.4：并发/双击导入原来会各自按读到的 existing 写库，实测 4 个并发把 50 行写成 200 行。
+    # 这里用 BEGIN IMMEDIATE 串行化，并在事务内重读已有编号，第二个导入自然走「更新/跳过」。
+    for _attempt in range(3):
+        try:
+            db.execute('BEGIN IMMEDIATE')
+            break
+        except sqlite3.OperationalError:
+            time.sleep(0.15)
+    else:
+        flash('导入未执行：数据库正忙，请稍后重试', 'error')
+        return redirect(url_for('wbs.wbs_project_detail', pid=pid))
+    existing = _load_existing()
     # v13.0.0.21：写库前先把「导入前的计划」落一份快照，供用户对照/回退
     snapshot_name = _save_import_snapshot(db, pid)
     for (row_idx, code, name, work_content, owner, collab,
@@ -2679,6 +2704,12 @@ def wbs_task_inline(tid):
     data = request.get_json(silent=True) or {}
     field = data.get('field')
     value = data.get('value', '')
+    # v17.10.0.4：field/value 传对象或数组时，后面会拿去做 strip/字典取值，直接 500。
+    # 这里统一挡成 400，避免前端异常值把页面变成 500 错误页。
+    if not isinstance(field, str) or not field:
+        return jsonify({'ok': False, 'msg': '字段名不合法'}), 400
+    if isinstance(value, (dict, list, tuple, bool)):
+        return jsonify({'ok': False, 'msg': '字段值格式不正确'}), 400
     admin = _wbs_is_admin()
     project_owner = _wbs_is_project_owner(db, t['project_id'])
     task_owner = _wbs_task_is_owner(t)
@@ -3372,9 +3403,18 @@ def wbs_task_add_note(tid):
     表现为“提交了却看不到”。这里放进 BEGIN IMMEDIATE 写事务里串行，数据库忙时短退避重试。
     """
     data = request.get_json(silent=True) or {}
-    content = (data.get('content') or '').strip()
+    raw_content = data.get('content')
+    # v17.10.0.4：content 传对象/数字时原来直接 .strip() 抛 AttributeError（500）。
+    # 非法类型按空内容处理，统一回 400，避免把 500 暴露给用户。
+    if raw_content is not None and not isinstance(raw_content, str):
+        return jsonify({'ok': False, 'msg': '内容格式不正确'}), 400
+    content = (raw_content or '').strip()
     if not content:
         return jsonify({'ok': False, 'msg': '内容为空'}), 400
+    if len(content) > MAX_NOTE_CHARS:
+        return jsonify({'ok': False,
+                        'msg': '单条进展最多 %d 字（当前 %d 字）。内容太长会把任务页撑大、拖慢所有人，'
+                               '请拆成多条登记，或把长材料放附件' % (MAX_NOTE_CHARS, len(content))}), 400
     db = get_db()
     for attempt in range(3):
         try:
@@ -3445,9 +3485,14 @@ def wbs_task_update_note(tid):
         idx = int(data.get('index', -1))
     except (TypeError, ValueError):
         return jsonify({'ok': False, 'msg': '无效的记录序号'}), 400
-    content = (data.get('content') or '').strip()
+    raw_content = data.get('content')
+    if raw_content is not None and not isinstance(raw_content, str):
+        return jsonify({'ok': False, 'msg': '内容格式不正确'}), 400
+    content = (raw_content or '').strip()
     if not content:
         return jsonify({'ok': False, 'msg': '内容为空'}), 400
+    if len(content) > MAX_NOTE_CHARS:
+        return jsonify({'ok': False, 'msg': '单条进展最多 %d 字（当前 %d 字）' % (MAX_NOTE_CHARS, len(content))}), 400
     notes = []
     try:
         notes = json.loads(t['notes']) if t['notes'] else []
@@ -3506,10 +3551,32 @@ def wbs_task_upload(tid):
     attach = _save_upload(f, 'wbs')
     if not attach:
         return jsonify({'ok': False, 'msg': '未收到文件'}), 400
-    old = t['attachment_path'] or ''
-    new_path = (old + ';' + attach) if old else attach
-    db.execute('UPDATE wbs_tasks SET attachment_path=? WHERE id=?', (new_path, tid))
-    db.commit()
+    # v17.10.0.4：附件列表是「读整串 → 追加 → 整串覆盖写」，多人同时传会互相覆盖，
+    # 实测 10 个并发只登记了 4 条（文件在磁盘上，但页面上看不到）。改成写事务 + 事务内重读。
+    for _attempt in range(3):
+        try:
+            db.execute('BEGIN IMMEDIATE')
+            cur = db.execute('SELECT attachment_path FROM wbs_tasks WHERE id=?', (tid,)).fetchone()
+            cur_files = [x for x in ((cur['attachment_path'] if cur else '') or '').split(';') if x]
+            if len(cur_files) >= MAX_TASK_ATTACHMENTS:
+                db.rollback()
+                return jsonify({'ok': False, 'msg': f'单任务最多上传 {MAX_TASK_ATTACHMENTS} 个附件，请先删除不需要的'}), 413
+            new_path = ';'.join(cur_files + [attach])
+            db.execute('UPDATE wbs_tasks SET attachment_path=? WHERE id=?', (new_path, tid))
+            db.commit()
+            break
+        except sqlite3.OperationalError:
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            time.sleep(0.15)
+    else:
+        try:
+            os.remove(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'uploads', attach))
+        except OSError:
+            pass
+        return jsonify({'ok': False, 'msg': '数据库正忙，请稍后重试'}), 503
     fname = attach.split('/')[-1]
     log_operation('WBS', '上传附件', f'任务#{tid}「{t["name"]}」上传附件 {fname}',
                   session.get('username', ''), project_id=t['project_id'], task_id=tid)

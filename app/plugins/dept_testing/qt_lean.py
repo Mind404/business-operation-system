@@ -2605,9 +2605,13 @@ def defect_transfer(bid):
 
 @blueprint.route('/defects/<int:bid>/files/<path:name>')
 def defect_file(bid, name):
-    """下载/预览某一步附的图或文件。"""
+    """下载某一步附的图或文件。
+
+    v17.10.0.4：原来不带 as_attachment，图片/PDF 会被浏览器直接页内打开，
+    用户看不到下载进度、也不知道文件存到了哪里；与 WBS 产出物口径统一为「点了就下载」。
+    """
     from flask import send_from_directory
-    return send_from_directory(_defect_attach_root(bid), name)
+    return send_from_directory(_defect_attach_root(bid), name, as_attachment=True)
 
 
 @blueprint.route('/defects/<int:bid>/assign', methods=['POST'])
@@ -3110,6 +3114,10 @@ def _defect_save_files(bid, files):
         seq += 1
         ext = os.path.splitext(fs.filename)[1][:12]
         stored = '%s_%d%s' % (datetime.now().strftime('%Y%m%d%H%M%S'), seq, ext)
+        # v17.10.0.4：同一秒多人同时上传时 seq 会撞车、后一个覆盖前一个，这里顺延到不重名
+        while os.path.exists(os.path.join(folder, stored)):
+            seq += 1
+            stored = '%s_%d%s' % (datetime.now().strftime('%Y%m%d%H%M%S'), seq, ext)
         fs.save(os.path.join(folder, stored))
         out.append({'name': fs.filename, 'stored': stored, 'size': size})
     return out

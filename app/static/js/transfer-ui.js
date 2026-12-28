@@ -85,10 +85,13 @@
     xhr.onload = function () {
       var data = null;
       try { data = JSON.parse(xhr.responseText || '{}'); } catch (e) { data = null; }
-      if (xhr.status >= 200 && xhr.status < 300 && data && data.ok !== false) {
-        update(100, '已完成，正在刷新…');
-        hide(600);
-        if (opts.onOk) opts.onOk(data);
+      // opts.raw：接口返回的不是 JSON（例如重定向/HTML），只按 HTTP 状态判定成败
+      var good = xhr.status >= 200 && xhr.status < 300
+        && (opts.raw ? true : (data && data.ok !== false));
+      if (good) {
+        update(100, opts.doneText || '已完成，正在刷新…');
+        hide(opts.keepVisible ? 0 : 600);
+        if (opts.onOk) opts.onOk(data, xhr);
       } else {
         hide(0);
         var msg = (data && data.msg) || ('上传失败（HTTP ' + xhr.status + '）');
