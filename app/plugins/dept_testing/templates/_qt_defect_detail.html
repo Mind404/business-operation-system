@@ -96,7 +96,7 @@
       <span class="def-needs" hidden>
         <span data-need="assignee"><select name="assignee"><option value="">处理人…</option>{% for u in users %}<option value="{{ u.username }}" {{ 'selected' if u.username == d.assignee }}>{{ u.text }}</option>{% endfor %}</select></span>
         <span data-need="resolution"><select name="resolution_code"><option value="">结论…</option>{% for x in defect_resolution %}<option>{{ x }}</option>{% endfor %}</select></span>
-        <span data-need="close_resolution"><select name="resolution_code"><option value="">结论…</option>{% for x in ["设计如此","重复缺陷","外部原因","无法重现","延期处理","不予解决"] %}<option>{{ x }}</option>{% endfor %}</select></span>
+        <span data-need="close_resolution"><select name="resolution_code"><option value="">结论…</option>{% for x in ["已修复","设计如此","重复缺陷","外部原因","无法重现","延期处理","不予解决"] %}<option>{{ x }}</option>{% endfor %}</select></span>
         <span data-need="version"><input name="resolved_version" list="qt-ver-list" placeholder="解决版本（没有可留空）" style="width:170px"></span>
         <span data-need="close_reason"><select name="closed_reason">{% for x in defect_close_reason %}<option>{{ x }}</option>{% endfor %}</select></span>
         <span data-need="note"><input name="note" placeholder="原因或说明" style="width:200px"></span>

@@ -3354,6 +3354,18 @@ def _apply_defect_action(row, action, f):
     if action == 'close':
         note = note_of(2000)
         code = (f.get('resolution_code') or '').strip()
+        if code == D.DEFECT_CLOSE_FIXED:
+            # v17.11.0.2：没有解决记录、但确认已修好。
+            # 不再逼人先走「提交解决」再看一遍，直接按验证通过收尾；
+            # 结论码仍写标准码「已解决」，报表和有效缺陷统计不被新词污染。
+            if len(note) < 2:
+                return False, '写一句验证依据：怎么确认已经修好的'
+            bump('已关闭',
+                 ', closed_reason=?, resolution_code=?, resolution=?, resolved_version=?,'
+                 ' ready_at=COALESCE(ready_at, ?), verified_by=?, verified_by_name=?, verified_at=?',
+                 ('验证通过', '已解决', note, '未进版本', now, D.me(), who, now),
+                 note='已修复（验证通过）：%s' % note)
+            return True, '已按「已修复」关闭（记验证通过）'
         if code in D.DEFECT_CLOSE_NONFIX:
             # 非修复类的收尾：按结论关闭，理由就是这句结论
             if len(note) < 2:
@@ -3373,9 +3385,8 @@ def _apply_defect_action(row, action, f):
         # 而弹窗又没有结论可选，等于死路。现在没有解决记录的一律要求选结论走「结论关闭」。
         has_res = bool((row.get('resolution_code') or code or '').strip())
         if not has_res:
-            return False, ('这条还没有解决记录，不能按“验证通过”关闭：'
-                           '在下拉里选一个结论（设计如此/重复缺陷/外部原因/无法重现/延期处理/不予解决）再关；'
-                           '修好了请先在处理区点「提交解决」进待验证，由验证人关闭')
+            return False, ('这条还没有解决记录：确认修好了选「已修复」（按验证通过关）；'
+                           '不修的选设计如此/重复缺陷/外部原因/无法重现/延期处理/不予解决。')
         if ver and not dev:
             reason = '验证通过'
         elif dev and not ver:

@@ -82,10 +82,11 @@ def main():
     has_res_needs = Q.DEFECT_ACTION_NEEDS.get('close', [])
     if 'note' not in has_res_needs:
         problems.append('close 少了 note 必填')
-    close_codes = [c for c in D.DEFECT_CLOSE_NONFIX]
+    close_codes = list(D.DEFECT_CLOSE_CODES)
     if not close_codes:
         problems.append('DEFECT_CLOSE_NONFIX 为空：没有解决记录的缺陷无法收尾')
-    print('\n关闭路径：有解决记录 → 验证通过；无解决记录 → 六类结论（%s）' % '、'.join(close_codes))
+    print('\n关闭路径：有解决记录 → 验证通过；无解决记录 → 已修复（也记验证通过）或六类非修复结论（%s）'
+          % '、'.join(close_codes))
 
     if problems:
         print('\n发现死路：')

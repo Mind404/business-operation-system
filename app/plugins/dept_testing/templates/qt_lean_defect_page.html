@@ -256,7 +256,7 @@
 
           <div class="needs" id="needBar" hidden>
             <span data-need="resolution"><select name="resolution_code"><option value="">结论…</option>{% for x in defect_resolution %}<option>{{ x }}</option>{% endfor %}</select></span>
-          <span data-need="close_resolution"><select name="resolution_code"><option value="">结论…</option>{% for x in ["设计如此","重复缺陷","外部原因","无法重现","延期处理","不予解决"] %}<option>{{ x }}</option>{% endfor %}</select></span>
+          <span data-need="close_resolution"><select name="resolution_code"><option value="">结论…</option>{% for x in ["已修复","设计如此","重复缺陷","外部原因","无法重现","延期处理","不予解决"] %}<option>{{ x }}</option>{% endfor %}</select></span>
             <span data-need="version"><input name="resolved_version" list="dp-ver" placeholder="解决版本（没有可留空）" style="width:170px"></span>
             <span data-need="note"><input name="note" placeholder="一句话说明" style="width:240px"></span>
             <button class="qt-btn qt-btn-sm qt-btn-primary" id="needOk" type="button">确定</button>
@@ -373,12 +373,12 @@
     <input type="hidden" name="action" value="close">
     <h3>关闭这条缺陷</h3>
     {% set has_res = (d.resolution_code or '')|trim %}
-    <p class="msub">{% if not has_res %}这条还没有解决记录：关闭要选一个结论（不修的收尾）。修好了请先在处理区点「提交解决」进待验证，由验证人关闭。{% elif is_verifier and not is_assignee %}你是这条的验证人，关闭会记“验证通过”。{% elif is_assignee %}你是处理人，自己关闭会记“结论关闭”，并标注未经过验证人复测。{% else %}关闭会留一条记录，谁关的、为什么关都看得到。{% endif %}</p>
+    <p class="msub">{% if not has_res %}这条还没有解决记录：确认修好了选「已修复」，按验证通过关闭；不修的选一个结论收尾。{% elif is_verifier and not is_assignee %}你是这条的验证人，关闭会记“验证通过”。{% elif is_assignee %}你是处理人，自己关闭会记“结论关闭”，并标注未经过验证人复测。{% else %}关闭会留一条记录，谁关的、为什么关都看得到。{% endif %}</p>
     <div class="mbody">
       <textarea name="note" required placeholder="{{ '写一句依据：为什么不修/怎么处理…' if not has_res else '写一句结论：验证通过 / 不修的理由…' }}" style="width:100%;min-height:70px;border:1px solid #d6deea;border-radius:10px;padding:9px 11px;font-size:14px;font-family:inherit"></textarea>
       {% if is_assignee or not has_res %}
       <select name="resolution_code" {% if not has_res %}required{% endif %} style="width:100%;margin-top:9px;height:34px;border:1px solid #d6deea;border-radius:9px;font-size:14px;padding:2px 8px">
-        {% if has_res %}<option value="">已修好（走正常验证关闭）</option>{% else %}<option value="">先选一个结论…</option>{% endif %}
+        {% if has_res %}<option value="">已修好（走正常验证关闭）</option>{% else %}<option value="">先选一个结论…</option><option>已修复</option>{% endif %}
         {% for x in ['设计如此','重复缺陷','外部原因','无法重现','延期处理','不予解决'] %}<option>{{ x }}</option>{% endfor %}
       </select>
       {% endif %}
