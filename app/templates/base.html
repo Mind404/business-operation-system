@@ -1428,6 +1428,18 @@
             expected_result: '期望结果', actual_result: '实际结果', transfer_reason: '转派原因'
         };
 
+        /* 任何局部保存成功后都调这里：把这一块输入框的当前值记为“已保存基线”，
+           离页守卫据 dataset.savedValue 判定，不再拿页面初始值当唯一标准。 */
+        window.dsMarkSaved = function (root) {
+            if (!root || !root.querySelectorAll) { return; }
+            var nodes = root.querySelectorAll('input, textarea');
+            for (var i = 0; i < nodes.length; i++) {
+                var el = nodes[i];
+                if (!el.name) { continue; }
+                el.dataset.savedValue = el.value;
+            }
+        };
+
         function labelOf(el) {
             var key = String(el.name || '').replace(/\[.*$/, '');
             if (fieldLabels[key]) { return fieldLabels[key]; }
@@ -1457,7 +1469,10 @@
                 if (el.tagName === 'INPUT' && skipTypes[(el.type || 'text').toLowerCase()]) { continue; }
                 if (el.dataset.dirtyIgnore === '1') { continue; }
                 if (!el.value || !el.value.trim()) { continue; }
-                if (el.value === el.defaultValue) { continue; }
+                // v17.11.0.3：自动保存过的字段以“最后一次保存成功的值”为基线。
+                // 以前只认 defaultValue（页面打开时渲染的值），所以行内自动保存明明成功了，
+                // 离页守卫仍认为这处没保存，一直弹“还有内容没保存”。
+                if (el.value === (el.dataset.savedValue !== undefined ? el.dataset.savedValue : el.defaultValue)) { continue; }
                 if (el.offsetParent === null) { continue; }
                 if (el.closest('[data-dirty-ignore="1"]')) { continue; }
                 out.push(el);

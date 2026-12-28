@@ -292,7 +292,7 @@
     if (!form || !form.elements) return;
     Array.prototype.forEach.call(form.elements, function (el) {
       if (!el || (el.tagName !== 'TEXTAREA' && el.tagName !== 'INPUT')) return;
-      try { el.defaultValue = el.value; } catch (e) {}
+      try { el.defaultValue = el.value; el.dataset.savedValue = el.value; } catch (e) {}
     });
   }
   function formButtons(form) {
