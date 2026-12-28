@@ -140,10 +140,19 @@ def bind(ref_type, ref_id, field, tokens):
 
 
 def bind_form(form, ref_type, ref_id, fields):
-    """只处理表单里真正出现的字段，避免局部保存把别的字段的图清掉。"""
+    """只处理表单里真正出现的字段，避免局部保存把别的字段的图清掉。
+
+    v17.10.1.0：编号字段为空但正文里还留着 [图N] 时，说明这次提交把编号弄丢了
+    （页面重载、脚本异常等），不能当成「用户把图都删了」去解绑——那会把图静默删掉。
+    真正的删除由缩略图上的 × 负责，它会同时删掉正文里的占位符。
+    """
     for f in fields:
         if (f + '__paste') in form:
-            bind(ref_type, ref_id, f, form_tokens(form, f))
+            tokens = form_tokens(form, f)
+            text = form.get(f) or ''
+            if not tokens and re.search(r'\[图\d{1,2}\]', text):
+                continue
+            bind(ref_type, ref_id, f, tokens)
 
 
 def tokens_for(ref_type, ref_id, field):

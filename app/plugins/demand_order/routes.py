@@ -1429,6 +1429,39 @@ def _safe_original_name(name):
     return name[:200] or '附件'
 
 
+# v17.10.1.0：方案页/测试方案页的保存与附件增删改成局部提交，
+# 校验失败只在页面上提示，不再整页重载（重载会把没保存的正文冲掉）。
+def _wants_ajax():
+    return request.headers.get('X-BOS-AJAX') == '1' or request.args.get('_ajax') == '1'
+
+
+SCHEME_FILE_HINTS = {
+    'dev_plan': '可上传：方案文档、流程图、接口说明；只填上方文本也可以。',
+    'self_test_points': '可上传：自测清单、自测截图、运行日志；只填上方文本也可以。',
+    'qa_test_points': '可上传：测试用例、验收脚本、测试数据说明；详细用例请在「测试方案」页录入，部门测试会直接引用。',
+}
+
+
+def _attach_deny(order_id, msg, tab='scheme'):
+    if _wants_ajax():
+        return jsonify(ok=False, msg=msg, level='error')
+    flash(msg, 'error')
+    return redirect(url_for('demand_order.detail', order_id=order_id, tab=tab))
+
+
+def _scheme_attach_html(order_id, field):
+    files = _scheme_files(order_id)
+    return render_template('_scheme_attach_block.html', field=field,
+                           label=SCHEME_FILE_FIELDS.get(field, field),
+                           files=files.get(field, []), order_id=order_id,
+                           editable=True, hint=SCHEME_FILE_HINTS.get(field, ''))
+
+
+def _tp_files_html(order_id):
+    return render_template('_tp_files_block.html', files=_test_plan_files(order_id),
+                           row={'id': order_id})
+
+
 def _scheme_files(order_id):
     rows = get_db().execute('SELECT * FROM %s WHERE order_id=? ORDER BY id DESC' % _t(L_FILES),
                             (order_id,)).fetchall()
@@ -4581,20 +4614,21 @@ def scheme_upload(order_id):
     _ensure_tables()
     row = _get(order_id)
     if not _can_scheme_edit(row):
-        flash('当前工单状态或账号权限不允许上传方案附件（仅待方案阶段，方案负责人/参与人可写）', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+        return _attach_deny(order_id, '当前工单状态或账号权限不允许上传方案附件（仅待方案阶段，方案负责人/参与人可写）')
     field = _form('field')
     if field not in SCHEME_FILE_FIELDS:
-        flash('未知的附件归属字段', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+        return _attach_deny(order_id, '未知的附件归属字段')
     files = request.files.getlist('files')
     saved = 0
+    skipped = 0
+    notes = []
     db = get_db()
     for f in files:
         if not f or not f.filename:
             continue
         if f.content_length and f.content_length > 20 * 1024 * 1024:
-            flash('附件「%s」超过 20MB，已跳过' % f.filename, 'error')
+            notes.append('「%s」超过 20MB，已跳过' % f.filename)
+            skipped += 1
             continue
         ext = os.path.splitext(f.filename)[1].lower()
         ext = ext if re.fullmatch(r'\.[a-z0-9]{1,8}', ext or '') else ''
@@ -4606,22 +4640,41 @@ def scheme_upload(order_id):
         size = os.path.getsize(os.path.join(UPLOAD_ROOT, rel))
         if size > 20 * 1024 * 1024:
             os.remove(os.path.join(UPLOAD_ROOT, rel))
-            flash('附件「%s」超过 20MB，已跳过' % f.filename, 'error')
+            notes.append('「%s」超过 20MB，已跳过' % f.filename)
+            skipped += 1
             continue
         if size == 0:
             os.remove(os.path.join(UPLOAD_ROOT, rel))
-            flash('附件「%s」是空文件，已跳过' % f.filename, 'error')
+            notes.append('「%s」是空文件，已跳过' % f.filename)
+            skipped += 1
+            continue
+        orig = _safe_original_name(f.filename)
+        # v17.10.1.0：同字段下同名同大小的文件视为重复上传，直接跳过，避免一份文件存两条
+        dup = db.execute('SELECT id FROM %s WHERE order_id=? AND field=? AND original_name=? AND size=?'
+                         % _t(L_FILES), (order_id, field, orig, size)).fetchone()
+        if dup:
+            os.remove(os.path.join(UPLOAD_ROOT, rel))
+            notes.append('「%s」刚才已经传过，已跳过' % orig)
+            skipped += 1
             continue
         db.execute('INSERT INTO %s (order_id, field, filename, original_name, size, uploaded_by, uploaded_at) '
                    'VALUES (?,?,?,?,?,?,?)' % _t(L_FILES),
-                   (order_id, field, rel, _safe_original_name(f.filename), size, _my_name(), _now()))
+                   (order_id, field, rel, orig, size, _my_name(), _now()))
         saved += 1
     db.commit()
     if saved:
         _tl(order_id, '上传方案附件', '%s：%d 个文件' % (SCHEME_FILE_FIELDS[field], saved))
-        flash('已上传 %d 个附件到「%s」' % (saved, SCHEME_FILE_FIELDS[field]), 'success')
+        msg = '已上传 %d 个附件到「%s」' % (saved, SCHEME_FILE_FIELDS[field])
+        if notes:
+            msg += '；' + '；'.join(notes)
+        level = 'success'
     else:
-        flash('没有选择可上传的文件', 'error')
+        msg = '；'.join(notes) if notes else '没有选择可上传的文件'
+        level = 'error' if not notes else 'warning'
+    if _wants_ajax():
+        return jsonify(ok=bool(saved), msg=msg, level=level,
+                       html=_scheme_attach_html(order_id, field), field=field)
+    flash(msg, level)
     return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
 
 
@@ -4645,11 +4698,12 @@ def scheme_file_delete(order_id, file_id):
     _ensure_tables()
     row = _get(order_id)
     if not _can_scheme_edit(row):
-        flash('当前工单状态或账号权限不允许删除方案附件（仅待方案阶段，方案负责人/参与人可写）', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+        return _attach_deny(order_id, '当前工单状态或账号权限不允许删除方案附件（仅待方案阶段，方案负责人/参与人可写）')
     db = get_db()
     f = db.execute('SELECT * FROM %s WHERE id=? AND order_id=?' % _t(L_FILES), (file_id, order_id)).fetchone()
     if not f:
+        if _wants_ajax():
+            return jsonify(ok=False, msg='附件不存在或已删除', level='error')
         abort(404)
     path = os.path.join(UPLOAD_ROOT, f['filename'])
     if os.path.isfile(path):
@@ -4660,6 +4714,9 @@ def scheme_file_delete(order_id, file_id):
     db.execute('DELETE FROM %s WHERE id=?' % _t(L_FILES), (file_id,))
     db.commit()
     _tl(order_id, '删除方案附件', '%s：%s' % (SCHEME_FILE_FIELDS.get(f['field'], f['field']), f['original_name']))
+    if _wants_ajax():
+        return jsonify(ok=True, msg='已删除「%s」' % f['original_name'], level='success',
+                       html=_scheme_attach_html(order_id, f['field']))
     flash('附件已删除', 'success')
     return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
 
@@ -4721,38 +4778,52 @@ def test_plan_save(order_id):
 
     v17.9.23.0：正文写入当前方案版本，附件落到 demand_order_attachments(field=test_plan)，
     资料中心会按需求附件来源统一建索引、核 SHA256，可参与审计回溯。
+    v17.10.1.0：表单改为局部提交；校验失败只在页面提示，不再整页重载把正文冲掉。
     """
     _ensure_tables()
     row = _get(order_id)
+    back = url_for('demand_order.detail', order_id=order_id, tab='test_design') + '#test-plan-card'
+
+    def _fail(msg, level='error'):
+        if _wants_ajax():
+            return jsonify(ok=False, msg=msg, level=level)
+        flash(msg, level)
+        return redirect(back)
+
     if not _can_test_design_edit(row):
-        flash('测试方案已固定或当前账号无权限；如需修改请先申请解除测试方案固定', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
-                            _anchor='case-form'))
+        return _fail('测试方案已固定或当前账号无权限；如需修改请先申请解除测试方案固定')
     note = _form('test_plan_note')
     if not note:
-        flash('测试方案正文必填；请写清测试范围、策略、环境和出口标准', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design') + '#test-plan-card')
+        return _fail('测试方案正文必填；请写清测试范围、策略、环境和出口标准')
     _, saved = _persist_test_plan(order_id, note)
     _tl(order_id, '保存测试方案', '正文 %d 字；新增附件 %d 个' % (len(note), saved))
     log_operation('demand_order', 'test_plan_save',
                   '需求 #%s 保存测试方案，正文 %d 字，附件 %d 个' % (order_id, len(note), saved),
                   operator=_my_name())
-    flash('测试方案已保存%s' % ('，并上传 %d 个附件' % saved if saved else ''), 'success')
-    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design') + '#test-plan-card')
+    msg = '测试方案已保存%s' % ('，并上传 %d 个附件' % saved if saved else '')
+    if _wants_ajax():
+        return jsonify(ok=True, msg=msg, redirect=back, field='test_plan',
+                       html=_tp_files_html(order_id))
+    flash(msg, 'success')
+    return redirect(back)
 
 
 @blueprint.route('/<int:order_id>/test-plan/file/<int:file_id>/delete', methods=['POST'])
 def test_plan_file_delete(order_id, file_id):
     _ensure_tables()
     row = _get(order_id)
+    back = url_for('demand_order.detail', order_id=order_id, tab='test_design') + '#test-plan-card'
     if not _can_test_design_edit(row):
+        if _wants_ajax():
+            return jsonify(ok=False, msg='测试方案已固定或当前账号无权限；如需删改请先申请解除测试方案固定', level='error')
         flash('测试方案已固定或当前账号无权限；如需删改请先申请解除测试方案固定', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
-                            _anchor='case-form'))
+        return redirect(back)
     db = get_db()
     f = db.execute('SELECT * FROM %s WHERE id=? AND order_id=? AND field=?' % _t(L_FILES),
                    (file_id, order_id, TEST_PLAN_FIELD)).fetchone()
     if not f:
+        if _wants_ajax():
+            return jsonify(ok=False, msg='附件不存在或已删除', level='error')
         abort(404)
     path = os.path.join(UPLOAD_ROOT, f['filename'])
     if os.path.isfile(path):
@@ -4765,8 +4836,11 @@ def test_plan_file_delete(order_id, file_id):
     _tl(order_id, '删除测试方案附件', f['original_name'])
     log_operation('demand_order', 'test_plan_file_delete',
                   '需求 #%s 删除测试方案附件 %s' % (order_id, f['original_name']), operator=_my_name())
+    if _wants_ajax():
+        return jsonify(ok=True, msg='已删除「%s」' % f['original_name'], level='success',
+                       html=_tp_files_html(order_id))
     flash('测试方案附件已删除', 'success')
-    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design') + '#test-plan-card')
+    return redirect(back)
 
 
 # ---------------------------------------------------------------- 方案锁定 + 指派测试方案确认人
@@ -4836,29 +4910,32 @@ def assign_plan(order_id):
 def scheme(order_id):
     _ensure_tables()
     row = _get(order_id)
+
+    def _deny(msg, level='error'):
+        """v17.10.1.0：校验不过只在页面上提示，不再整页重载（重载会冲掉正在写的方案）。"""
+        if _wants_ajax():
+            return jsonify(ok=False, msg=msg, level=level)
+        flash(msg, level)
+        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+
     admin_override = bool(_is_admin() and not _can_scheme_role(row))
     grant = _unlock_grant(order_id, 'scheme')
     if not _can_scheme_edit(row):
-        flash('只有方案负责人、参与人或管理员可以修改方案；方案锁定后请先提交解除锁定申请', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+        return _deny('只有方案负责人、参与人或管理员可以修改方案；方案锁定后请先提交解除锁定申请', 'error')
     if row['status'] not in ('待方案', STATUS_TEST_PLAN, '方案已定', STATUS_CLOSED) \
             and not grant:
-        flash('当前状态「%s」不能修改方案' % row['status'], 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+        return _deny('当前状态「%s」不能修改方案' % row['status'], 'error')
     if row['status'] != '待方案' and not grant:
-        flash('方案已固定；如需修改请先申请解除固定，审批通过后再改', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+        return _deny('方案已固定；如需修改请先申请解除固定，审批通过后再改', 'error')
     lock = _form('lock') == '1'
     scheme_was_locked = _scheme_is_locked(row)
     if lock and scheme_was_locked and not grant:
-        flash('方案已固定，不能重复锁定；如需调整请先申请解除固定', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+        return _deny('方案已固定，不能重复锁定；如需调整请先申请解除固定', 'error')
     # 页面没提交等级时沿用库里旧等级，避免整表单覆盖把等级写空。
     level = (_form('level') or _current_scheme(order_id) and (_current_scheme(order_id)['level'] or '')
              or (row['level'] or ''))
     if level and level not in LEVEL_MAP:
-        flash('方案等级只能是 L1/L2/L3', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+        return _deny('方案等级只能是 L1/L2/L3', 'error')
     # v17.9.53.7：本页每个卡片独立提交，整表单覆盖会把没提交的字段写成空值。
     # 规则：表单里没有这个字段，就沿用库里旧值，不参与覆盖。
     old_scheme = _current_scheme(order_id)
@@ -4897,37 +4974,28 @@ def scheme(order_id):
         test_plan_participants = row['test_plan_participants'] or ''
         test_plan_output_date = row['test_plan_output_date'] or ''
     if lock and not (row['product_code'] or '').strip():
-        flash('锁定方案前必须指定产品；请先在「基本信息」里补产品，否则版本候选永远看不到这条需求', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+        return _deny('锁定方案前必须指定产品；请先在「基本信息」里补产品，否则版本候选永远看不到这条需求', 'error')
     if lock and not level:
-        flash('锁定方案前必须选择方案等级', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+        return _deny('锁定方案前必须选择方案等级', 'error')
     if lock and not dev_plan_val:
-        flash('锁定方案前必须填写实现方案', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+        return _deny('锁定方案前必须填写实现方案', 'error')
     if lock and not self_test_val:
-        flash('锁定方案前必须填写开发自测点', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+        return _deny('锁定方案前必须填写开发自测点', 'error')
     if lock and not (acceptance_val or '').strip():
-        flash('锁定方案前必须写清验收标准（需求人按这个标准确认）', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+        return _deny('锁定方案前必须写清验收标准（需求人按这个标准确认）', 'error')
     if lock and not current_test_owner and not _form('test_plan_owner'):
-        flash('锁定方案前必须指定「测试方案确认人」，由其继续编写测试用例和测试方法', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+        return _deny('锁定方案前必须指定「测试方案确认人」，由其继续编写测试用例和测试方法', 'error')
     if lock and not test_plan_owner:
-        flash('测试方案确认人不在人员档案中，请从下拉名单选择', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+        return _deny('测试方案确认人不在人员档案中，请从下拉名单选择', 'error')
     if lock and scheme_was_locked and current_test_owner \
             and not _same_user(test_plan_owner, current_test_owner):
-        flash('方案已固定，重新固定不能顺带更换测试方案确认人；如需换人，请在重新固定后走「转派测试方案确认人」并写明原因', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+        return _deny('方案已固定，重新固定不能顺带更换测试方案确认人；如需换人，请在重新固定后走「转派测试方案确认人」并写明原因', 'error')
     # v17.9.23.0：一人多岗，测试方案确认人允许由方案制定人/提出人/登记人本人兼任，不再拦截。
     scheme_gate = ''
     if lock:
         allowed, reason, scheme_gate, _ = _wf_gate('demand_order.scheme.lock', row, 'demand_order.review.passed')
         if not allowed:
-            flash('方案锁定被审批拦住：%s' % reason, 'error')
-            return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+            return _deny('方案锁定被审批拦住：%s' % reason, 'error')
 
     db = get_db()
     old = old_scheme
@@ -5011,12 +5079,17 @@ def scheme(order_id):
         _wf('demand_order.scheme.locked', business_key=row['no'] or 'D%d' % order_id, title=row['title'],
             record_id=order_id, context={'no': row['no'], 'level': level, 'locked_by': _my_name(),
                                          'priority': row['priority'], 'test_plan_owner': test_plan_owner})
-        flash('方案已锁定为 %s，已指派 %s 继续编写并锁定测试方案'
-              % (LEVEL_MAP[level][0], _display_name(test_plan_owner) or test_plan_owner), 'success')
+        final_msg = ('方案已锁定为 %s，已指派 %s 继续编写并锁定测试方案'
+                     % (LEVEL_MAP[level][0], _display_name(test_plan_owner) or test_plan_owner))
+        flash(final_msg, 'success')
     else:
         _tl(order_id, '修改方案', '方案内容更新（未锁定）%s'
             % ('；系统管理员代写方案' if admin_override else ''))
-        flash('方案已保存（未锁定）', 'success')
+        final_msg = '方案已保存（未锁定）'
+        flash(final_msg, 'success')
+    if _wants_ajax():
+        return jsonify(ok=True, msg=final_msg, redirect=url_for('demand_order.detail',
+                                                               order_id=order_id, tab='scheme'))
     return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
 
 

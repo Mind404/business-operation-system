@@ -1,0 +1,14 @@
+<div id="tpFiles" data-attach-field="test_plan">
+          {% for f in test_plan_files %}
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0">
+            <a href="{{ url_for('demand_order.scheme_file', order_id=row['id'], file_id=f['id']) }}" style="font-size:13px">{{ f['original_name'] }}</a>
+            <span class="do-muted" style="font-size:12.5px">{{ (f['size'] / 1024)|round(1) }} KB · {{ f['uploaded_by'] }} · {{ f['uploaded_at'] }}</span>
+            <form method="post" action="{{ url_for('demand_order.test_plan_file_delete', order_id=row['id'], file_id=f['id']) }}"
+                  data-ajax-attach="1" style="display:inline">
+              <button class="do-btn" type="submit" style="padding:2px 8px;font-size:12.5px">删除</button>
+            </form>
+          </div>
+          {% else %}
+          <div class="do-muted" style="font-size:13px;margin:2px 0 4px">暂无附件</div>
+          {% endfor %}
+          </div>

@@ -120,6 +120,7 @@
   function bindForms(root) {
     (root || document).querySelectorAll('form').forEach(function (fm) {
       if (fm.dataset.transferBound === '1') return;
+      if (fm.hasAttribute('data-ajax-attach')) return;   // 走局部提交，不整页重载
       fm.dataset.transferBound = '1';
       fm.addEventListener('submit', function () {
         var files = [];
@@ -162,6 +163,15 @@
   /* ---------- v17.10.0.5 草稿暂存 / 恢复 ---------- */
   var DRAFT_PREFIX = 'tu_draft:';
   var SKIP_TYPES = { file: 1, password: 1, hidden: 1, submit: 1, button: 1, image: 1, reset: 1 };
+  // v17.10.1.0：贴图编号藏在 <字段>__paste 这个隐藏字段里，它必须跟着草稿一起回填，
+  // 否则正文里的 [图N] 回来了、图没回来；其它隐藏字段（csrf、id）仍然不动。
+  function keepHidden(el) {
+    return (el.type || '').toLowerCase() === 'hidden' && /__paste$/.test(el.name || '');
+  }
+  function draftKey() {
+    // 带上查询串：同一需求的「方案」页和「测试方案」页是两个标签，不能互相串草稿
+    return DRAFT_PREFIX + location.pathname + (location.search || '');
+  }
 
   function snapshotDraft(form) {
     try {
@@ -169,11 +179,11 @@
       document.querySelectorAll('input[name],textarea[name],select[name]').forEach(function (el) {
         var t = (el.type || '').toLowerCase();
         if (el.disabled || el.readOnly) return;
-        if (SKIP_TYPES[t]) return;
+        if (SKIP_TYPES[t] && !keepHidden(el)) return;
         if (t === 'checkbox' || t === 'radio') { if (!el.checked) return; }
         fields[el.name] = el.value;
       });
-      var key = DRAFT_PREFIX + location.pathname;
+      var key = draftKey();
       var sent = [];
       if (form && form.elements) {
         Array.prototype.forEach.call(form.elements, function (el) {
@@ -190,7 +200,7 @@
   }
 
   function restoreDraft() {
-    var key = DRAFT_PREFIX + location.pathname, raw = null;
+    var key = draftKey(), raw = null;
     try { raw = sessionStorage.getItem(key); sessionStorage.removeItem(key); } catch (e) { return; }
     if (!raw) return;
     var d = null;
@@ -208,7 +218,8 @@
       var els = document.getElementsByName(name);
       if (!els || els.length !== 1) return;   // 同名多控件（多行表格）不猜，避免填错行
       var el = els[0], t = (el.type || '').toLowerCase();
-      if (el.disabled || el.readOnly || SKIP_TYPES[t]) return;
+      if (el.disabled || el.readOnly) return;
+      if (SKIP_TYPES[t] && !keepHidden(el)) return;
       if (t === 'checkbox' || t === 'radio') return;
       var v = d.f[name];
       if (el.tagName === 'SELECT') {
@@ -218,7 +229,11 @@
       }
       if (el.value !== v) { el.value = v; restored++; }
     });
-    if (restored) toast('已恢复刚才填写但未保存的内容，确认无误后再继续操作', 6500);
+    if (restored) {
+      // 贴图编号回来了，缩略图条和高亮层要重画一次
+      if (window.__bosPasteRefresh) { try { window.__bosPasteRefresh(); } catch (e) {} }
+      toast('已恢复刚才填写但未保存的内容，确认无误后再继续操作', 6500);
+    }
     if (d.y) window.scrollTo(0, d.y);
   }
 
@@ -272,6 +287,103 @@
     }, true);
   }
 
+  /* ---------- v17.10.1.0 表单局部提交：方案页/测试方案页不再整页重载 ---------- */
+  function formButtons(form) {
+    var out = Array.prototype.slice.call(form.querySelectorAll('button[type=submit],input[type=submit]'));
+    if (form.id) {
+      // 只认提交按钮：曾经把 input[form=...] 全算进来，日期框也被写值并 disabled，
+      // 结果整份表单的字段（包括贴图编号）全被排除在 FormData 之外。
+      out = out.concat(Array.prototype.slice.call(document.querySelectorAll(
+        'button[type=submit][form="' + form.id + '"],input[type=submit][form="' + form.id + '"]')));
+    }
+    return out;
+  }
+  function setBusy(form, busy) {
+    formButtons(form).forEach(function (b) {
+      if (!b) return;
+      if (busy) {
+        if (b.dataset.busyText) return;
+        b.dataset.busyText = b.tagName === 'INPUT' ? b.value : b.textContent;
+        if (b.tagName === 'INPUT') { b.value = '提交中…'; } else { b.textContent = '提交中…'; }
+        b.disabled = true;
+      } else {
+        if (!b.dataset.busyText) return;
+        if (b.tagName === 'INPUT') { b.value = b.dataset.busyText; } else { b.textContent = b.dataset.busyText; }
+        delete b.dataset.busyText;
+        b.disabled = false;
+      }
+    });
+  }
+  function ajaxErrorBox(form, msg, level) {
+    var host = (form.closest && (form.closest('.do-sec') || form.closest('.do-card'))) || document.body;
+    var box = host.querySelector('.do-ajax-error');
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'do-ajax-error';
+      host.insertBefore(box, host.firstChild);
+    }
+    box.hidden = false;
+    box.className = 'do-ajax-error' + (level === 'warning' ? ' do-ajax-warn' : '');
+    box.textContent = msg;
+    try { box.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {}
+  }
+  function ajaxSubmit(form, submitter) {
+    // 注意：不能用 new FormData(form, submitter)——Chrome 这条路径只收 form 的子节点，
+    // 而方案页的字段是用 form="schemeForm" 挂到空表单上的，贴图隐藏字段会整块丢掉。
+    var fd = new FormData(form);
+    if (submitter && submitter.name && !fd.get(submitter.name)) {
+      fd.append(submitter.name, submitter.value == null ? '' : submitter.value);
+    }
+    return fetch(form.action || location.href, {
+      method: form.getAttribute('method') || 'POST', body: fd,
+      credentials: 'same-origin', headers: { 'X-BOS-AJAX': '1' }
+    }).then(function (r) { return r.json(); });
+  }
+
+  document.addEventListener('submit', function (e) {
+    var form = e.target;
+    if (!form || form.tagName !== 'FORM') return;
+    var isSave = form.hasAttribute('data-ajax-save');
+    var isAttach = form.hasAttribute('data-ajax-attach');
+    if (!isSave && !isAttach) return;
+    if (!window.fetch || !window.FormData) return;   // 老浏览器退回普通提交
+    if (isAttach) {
+      var fi = form.querySelector('input[type=file]');
+      if (fi && (!fi.files || !fi.files.length)) {
+        e.preventDefault();
+        toast('请先选择要上传的文件', 4500);
+        return;
+      }
+    }
+    e.preventDefault();
+    // 提交前把正文里的 [图N] 与图片编号做一次归一，避免正文删过之后编号错位
+    if (window.__bosPasteCompact) { try { window.__bosPasteCompact(form); } catch (err) {} }
+    var submitter = e.submitter || null;
+    setBusy(form, true);
+    if (isAttach) toast('正在处理附件，请稍候…', 4000);
+    ajaxSubmit(form, submitter).then(function (j) {
+      if (j && j.html) {
+        var host = form.closest('[data-attach-field]');
+        if (!host && document.querySelector('#tpFiles')) host = document.querySelector('#tpFiles');
+        if (host) {
+          host.outerHTML = j.html;
+          if (window.TransferUI && TransferUI.bindForms) TransferUI.bindForms(document);
+          if (window.__bosPasteScan) { try { window.__bosPasteScan(); } catch (err) {} }
+        }
+      }
+      setBusy(form, false);
+      toast((j && j.msg) || '已完成', (j && j.level === 'error') ? 7000 : 4200);
+      if (j && j.ok && j.redirect && isSave) {
+        setTimeout(function () { location.href = j.redirect; }, 300);
+        return;
+      }
+      if (j && !j.ok && !j.html) ajaxErrorBox(form, j.msg || '操作未成功', j.level);
+    }).catch(function () {
+      setBusy(form, false);
+      toast('网络异常：这次没有提交，内容都还在页面上，请稍后重试', 7000);
+    });
+  }, true);
+
   window.TransferUI = {
     show: show, update: update, hide: hide, human: human,
     upload: upload, bindForms: bindForms, toast: toast
@@ -279,7 +391,10 @@
 
   // 任何表单提交前先暂存草稿：上传/删除/校验失败导致整页重载时，正文还能填回来
   document.addEventListener('submit', function (e) {
-    if (e.target && e.target.tagName === 'FORM') snapshotDraft(e.target);
+    if (e.target && e.target.tagName === 'FORM') {
+      if (window.__bosPasteCompact) { try { window.__bosPasteCompact(e.target); } catch (err) {} }
+      snapshotDraft(e.target);
+    }
   }, true);
 
   bindDownloadGuard();

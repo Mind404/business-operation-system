@@ -3,36 +3,7 @@
 {% block content %}
 {% include 'do_css.html' %}
 
-{% macro scheme_attachment(key, label, files, order_id, editable, hint) %}
-<div style="margin-top:8px;padding:10px 12px;border:1px solid #dce8f7;border-left:3px solid #7aa7e0;border-radius:8px;background:#f8fbff">
-  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
-    <span style="font-size:13.5px;font-weight:600;color:#1f3b63">补充附件到「{{ label }}」</span>
-    <span style="font-size:12.5px;color:#475467;background:#fff;border:1px solid #e4e7ec;border-radius:10px;padding:0 7px;line-height:18px">可选</span>
-    <span class="do-muted" style="font-size:12.5px">已有 {{ files|length }} 个</span>
-  </div>
-  <div style="font-size:13px;color:#667085;line-height:1.5;margin-bottom:8px">{{ hint }}</div>
-  {% for f in files %}
-  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0">
-    <a href="{{ url_for('demand_order.scheme_file', order_id=order_id, file_id=f['id']) }}" style="font-size:13px">{{ f['original_name'] }}</a>
-    <span class="do-muted" style="font-size:12.5px">{{ (f['size'] / 1024)|round(1) }} KB · {{ f['uploaded_by'] }} · {{ f['uploaded_at'] }}</span>
-    {% if editable %}
-    <form method="post" action="{{ url_for('demand_order.scheme_file_delete', order_id=order_id, file_id=f['id']) }}" onsubmit="return confirm('删除这个附件？')" style="display:inline">
-      <button class="do-btn" type="submit" style="padding:2px 8px;font-size:12.5px">删除</button>
-    </form>
-    {% endif %}
-  </div>
-  {% else %}
-  <div class="do-muted" style="font-size:13px;margin:2px 0 4px">暂无附件</div>
-  {% endfor %}
-  {% if editable %}
-  <form method="post" enctype="multipart/form-data" action="{{ url_for('demand_order.scheme_upload', order_id=order_id) }}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px">
-    <input type="hidden" name="field" value="{{ key }}">
-    <input type="file" name="files" multiple style="font-size:13px;max-width:190px">
-    <button class="do-btn" type="submit" style="font-size:13px">上传到「{{ label }}」</button>
-  </form>
-  {% endif %}
-</div>
-{% endmacro %}
+{% from '_scheme_attach.html' import scheme_attachment with context %}
 <div class="do-wrap">
   <div class="do-head">
     <div>
@@ -429,7 +400,8 @@
         <b>当前流程</b>
         <span>需求登记 → 需求确认人评审并指定方案制定人 → 方案制定人锁定方案并指定测试方案确认人 → 测试方案确认人编写/锁定测试用例 → 进入版本规划</span>
       </div>
-      <form id="schemeForm" method="post" action="{{ url_for('demand_order.scheme', order_id=row['id']) }}"></form>
+      <form id="schemeForm" method="post" action="{{ url_for('demand_order.scheme', order_id=row['id']) }}" data-ajax-save="1"></form>
+      <div class="do-ajax-error" hidden></div>
 
       <div class="do-sec">
         <div class="do-sec-head"><span class="do-sec-no">1</span><div><b>方案定义</b><span>怎么做、什么时候做完；等级和实现方案是后续排版本的前提</span></div></div>
@@ -688,7 +660,8 @@
         <span>写清测试范围、测试策略、环境与数据准备、准入/准出标准；锁定测试方案前正文不能为空。附件会同步进入资料中心审计索引，可追溯上传人和时间。</span>
       </div>
       {% if test_design_form_editable %}
-      <form id="tpForm" method="post" enctype="multipart/form-data" action="{{ url_for('demand_order.test_plan_save', order_id=row['id']) }}">
+      <form id="tpForm" method="post" enctype="multipart/form-data" action="{{ url_for('demand_order.test_plan_save', order_id=row['id']) }}" data-ajax-save="1">
+        <div class="do-ajax-error" hidden></div>
         <div class="do-field">
           <label class="do-label">测试方案正文 <em class="do-req">*</em><span class="do-hint">锁定测试方案前必填</span></label>
           <textarea class="do-textarea" name="test_plan_note" required style="min-height:150px" data-paste-img="1" placeholder="示例：1. 测试范围：…；2. 测试策略：…；3. 环境与数据：…；4. 准入/准出标准：…">{{ test_plan_text }}</textarea>
@@ -699,27 +672,20 @@
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
             <span style="font-size:13.5px;font-weight:600;color:#1f3b63">补充附件到「测试方案」</span>
             <span style="font-size:12.5px;color:#475467;background:#f8fafc;border:1px solid #e4e7ec;border-radius:10px;padding:0 7px;line-height:18px">可选</span>
-            <span class="do-muted" style="font-size:12.5px">已有 {{ test_plan_files|length }} 个</span>
           </div>
           <div class="do-muted" style="font-size:13px;margin-bottom:6px">可上传：测试方案文档、测试数据说明、环境拓扑、脚本清单；单个文件不超过 20MB。</div>
-          {% for f in test_plan_files %}
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0">
-            <a href="{{ url_for('demand_order.scheme_file', order_id=row['id'], file_id=f['id']) }}" style="font-size:13px">{{ f['original_name'] }}</a>
-            <span class="do-muted" style="font-size:12.5px">{{ (f['size'] / 1024)|round(1) }} KB · {{ f['uploaded_by'] }} · {{ f['uploaded_at'] }}</span>
-            <form method="post" action="{{ url_for('demand_order.test_plan_file_delete', order_id=row['id'], file_id=f['id']) }}" onsubmit="return confirm('删除这个测试方案附件？')" style="display:inline">
-              <button class="do-btn" type="submit" style="padding:2px 8px;font-size:12.5px">删除</button>
-            </form>
-          </div>
-          {% else %}
-          <div class="do-muted" style="font-size:13px;margin:2px 0 4px">暂无附件</div>
-          {% endfor %}
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
             <input type="file" name="files" multiple style="font-size:13px;max-width:220px">
-            <span class="do-muted" style="font-size:12.5px">选好附件后点页面底部「保存草稿」，正文和附件一起保存；锁定前仍可继续修改。</span>
+            <span class="do-muted" style="font-size:12.5px">选好附件后点页面底部「保存」，正文和附件一起保存；锁定前仍可继续修改。</span>
           </div>
         </div>
       </form>
-      </form>
+      {# v17.10.1.0：附件列表挪到 tpForm 外面。表单里再套删除表单是非法 HTML，浏览器会把 tpForm 提前闭合，
+         导致「保存」按钮根本不在这张表单里、贴图编号也提交不上去。 #}
+      <div style="margin-top:8px;padding:10px 12px;border:1px solid #e4e7ec;border-radius:8px;background:#fbfcfe">
+        <div style="font-size:13px;font-weight:600;color:#1f3b63;margin-bottom:4px">已上传的测试方案附件</div>
+        {% include '_tp_files_list.html' %}
+      </div>
       {% else %}
       <div class="do-label">测试方案正文</div>
       <div class="do-readonly" style="white-space:pre-wrap;line-height:1.7;min-height:64px">{{ (test_plan_text|paste_render(paste_tokens('demand', row['id'], 'test_plan_note'))) if test_plan_text else '未填写测试方案正文' }}</div>
