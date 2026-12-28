@@ -1,0 +1,6 @@
+{# v17.11.0.0：测试方案附件与「实现方案」用同一套附件块（选文件 + 上传按钮 + 就地刷新） #}
+{% from '_scheme_attach.html' import scheme_attachment %}
+{{ scheme_attachment('test_plan', '测试方案', files, order_id, editable,
+     '可上传：测试方案文档、测试数据说明、环境拓扑、脚本清单；单个文件不超过 20MB。',
+     upload_endpoint='demand_order.scheme_upload',
+     delete_endpoint='demand_order.test_plan_file_delete') }}

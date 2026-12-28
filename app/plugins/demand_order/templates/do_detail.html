@@ -668,24 +668,11 @@
           <input type="hidden" name="test_plan_note__paste" value="{{ paste_tokens('demand', row['id'], 'test_plan_note')|join(',') }}">
           {# v17.9.53.2：编辑态不再重复渲染图文 #}
         </div>
-        <div style="margin-top:10px;padding:10px 12px;border:1px solid #dce8f7;border-left:3px solid #7aa7e0;border-radius:8px;background:#fff">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
-            <span style="font-size:13.5px;font-weight:600;color:#1f3b63">补充附件到「测试方案」</span>
-            <span style="font-size:12.5px;color:#475467;background:#f8fafc;border:1px solid #e4e7ec;border-radius:10px;padding:0 7px;line-height:18px">可选</span>
-          </div>
-          <div class="do-muted" style="font-size:13px;margin-bottom:6px">可上传：测试方案文档、测试数据说明、环境拓扑、脚本清单；单个文件不超过 20MB。</div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
-            <input type="file" name="files" multiple style="font-size:13px;max-width:220px">
-            <span class="do-muted" style="font-size:12.5px">选好附件后点页面底部「保存」，正文和附件一起保存；锁定前仍可继续修改。</span>
-          </div>
-        </div>
       </form>
-      {# v17.10.1.0：附件列表挪到 tpForm 外面。表单里再套删除表单是非法 HTML，浏览器会把 tpForm 提前闭合，
-         导致「保存」按钮根本不在这张表单里、贴图编号也提交不上去。 #}
-      <div style="margin-top:8px;padding:10px 12px;border:1px solid #e4e7ec;border-radius:8px;background:#fbfcfe">
-        <div style="font-size:13px;font-weight:600;color:#1f3b63;margin-bottom:4px">已上传的测试方案附件</div>
-        {% include '_tp_files_list.html' %}
-      </div>
+      {# v17.11.0.0：测试方案附件与「实现方案」同一套块：选文件 + 上传按钮 + 就地刷新，不再随正文保存 #}
+      {% with files=test_plan_files, order_id=row['id'], editable=test_design_form_editable %}
+      {% include '_tp_attach_block.html' %}
+      {% endwith %}
       {% else %}
       <div class="do-label">测试方案正文</div>
       <div class="do-readonly" style="white-space:pre-wrap;line-height:1.7;min-height:64px">{{ (test_plan_text|paste_render(paste_tokens('demand', row['id'], 'test_plan_note'))) if test_plan_text else '未填写测试方案正文' }}</div>

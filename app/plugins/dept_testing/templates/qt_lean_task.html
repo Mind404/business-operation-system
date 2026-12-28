@@ -408,67 +408,7 @@
       <h3>被测文件 / 转测包</h3>
       <span class="qt-sub">{% if bundle %}{{ bundle.bundle_no }} · {{ bundle.status }}{% else %}本轮还没有登记被测文件{% endif %}</span>
     </div>
-    <div class="qt-file-grid">
-      <div>
-        <div class="qt-file-list">
-          <div class="qt-file-row" style="background:#f5f8fc;color:#5b6b80;font-weight:700">
-            <span>角色</span><span>文件</span><span>大小</span><span>操作</span>
-          </div>
-          {% for f in bundle_files %}
-          <div class="qt-file-row">
-            <span class="qt-tag {{ 't-blue' if f.is_primary else 't-gray' }}">{{ f.file_role or ('主包' if f.is_primary else '配套') }}</span>
-            <span class="name" title="{{ f.file_name }}">{{ f.file_name }}<div class="sha" title="{{ f.sha256 }}">{{ (f.sha256 or '未计算')[0:16] }}</div></span>
-            <span class="qt-small">{{ ((f.size or 0) / 1024)|round(1) }} KB</span>
-            <span class="qt-file-actions">
-              <a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.artifact_download', aid=f.id) }}">下载</a>
-              {% if can_scope and not f.is_primary %}
-              <form method="post" action="{{ url_for('dept_testing.artifact_primary', aid=f.id) }}" style="display:inline">
-                <input type="hidden" name="next" value="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='transfer', rid=round.id) }}">
-                <button class="qt-btn qt-btn-sm">设主包</button>
-              </form>
-              {% endif %}
-              {% if can_scope %}
-              <form method="post" action="{{ url_for('dept_testing.artifact_delete', aid=f.id) }}" style="display:inline" onsubmit="return confirm('删除这个被测文件？')">
-                <input type="hidden" name="next" value="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='transfer', rid=round.id) }}">
-                <button class="qt-btn qt-btn-sm qt-btn-danger">删除</button>
-              </form>
-              {% endif %}
-            </span>
-          </div>
-          {% else %}
-          <div class="qt-empty" style="border:0;border-radius:0;grid-column:1/-1">还没有文件。上传后自动生成转测包编号、主包 SHA256，并绑定当前迭代。</div>
-          {% endfor %}
-        </div>
-        {% if bundle and bundle.external_link %}
-        <div class="qt-small" style="margin-top:6px">外部获取：<a href="{{ bundle.external_link }}" target="_blank">{{ bundle.external_link }}</a></div>
-        {% endif %}
-        {% if bundle_history|length > 1 %}
-        <details style="margin-top:8px"><summary class="qt-small qt-muted">历史转测包 {{ bundle_history|length }} 个</summary>
-          <ul class="qt-timeline">
-            {% for h in bundle_history %}<li><b>{{ h.bundle_no }}</b> · {{ h.version_no or '—' }} · {{ h.status }} · {{ h.created_at }}</li>{% endfor %}
-          </ul>
-        </details>
-        {% endif %}
-      </div>
-      <div>
-        {% if can_scope and round %}
-        <form method="post" action="{{ url_for('dept_testing.artifact_upload', cid=camp.id) }}" enctype="multipart/form-data">
-          <input type="hidden" name="round_id" value="{{ round.id }}">
-          <input type="hidden" name="category" value="发布版本包">
-          <input type="hidden" name="bundle_mode" value="{{ 'append' if bundle and bundle.status == '有效' else 'new' }}">
-          <input type="hidden" name="bundle_id" value="{{ bundle.id if bundle and bundle.status == '有效' else 0 }}">
-          <input type="hidden" name="next" value="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='transfer', rid=round.id) }}">
-          <div class="qt-field"><label>{{ '追加配套文件' if bundle and bundle.status == '有效' else '上传被测文件（可多选）' }}</label><input type="file" name="files" multiple style="font-size:13px"></div>
-          <div class="qt-field"><label>外部获取链接 <span class="qt-muted">可选</span></label><input class="qt-input" name="external_link" placeholder="https://..."></div>
-          <div class="qt-field"><label>说明</label><input class="qt-input" name="note" placeholder="如 4.2.0 首轮主包"></div>
-          <button class="qt-btn qt-btn-primary">{{ '追加到当前转测包' if bundle and bundle.status == '有效' else '上传并生成转测包' }}</button>
-        </form>
-        {% elif round %}
-        <div class="qt-reason">当前只有产品负责人、任务负责人或测试管理员可以上传被测文件；其他角色可下载和查看。</div>
-        {% endif %}
-        <div class="qt-small qt-muted" style="margin-top:8px;line-height:1.7">规则：同一轮只有一个有效转测包；追加文件不换包；主包可切换；文件上限 200MB。转测单保存后会跟随当前有效包，不需要手填包名。</div>
-      </div>
-    </div>
+    {% include '_bundle_grid.html' %}
   </div>
 
   <div class="qt-card">
@@ -977,27 +917,12 @@
               {% if can_exec %}<a class="qt-small qt-exec-defect" style="margin-top:5px;display:{{ 'inline-block' if (e.result if e else 'notrun') in ('fail', 'blocked') else 'none' }}" href="?tab=defects&rid={{ round.id if round else 0 }}&case_id={{ c.id }}&req_id={{ x.req.id }}&new=1" title="执行页只记结果；缺陷到台账登记，一个入口管到底">登记缺陷 →</a>{% endif %}
             </td>
             <td>
-              <div class="qt-att-list">
-                {% for a in atts %}
-                <span class="qt-inline" style="gap:4px">
-                  <a class="qt-tag t-blue" href="{{ url_for('dept_testing.attachment_download', aid=a.id) }}" title="{{ a.original_name }}">{{ (a.original_name or a.file_name or '附件')[0:16] }}</a>
-                  {% if can_exec %}
-                  <form method="post" action="{{ url_for('dept_testing.attachment_delete', aid=a.id) }}" style="display:inline" onsubmit="return confirm('删除这个测试证据？')">
-                    <input type="hidden" name="next" value="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='exec', rid=round.id) }}">
-                    <button class="qt-btn qt-btn-sm qt-btn-danger" style="padding:0 5px;line-height:16px">×</button>
-                  </form>
-                  {% endif %}
-                </span>
-                {% endfor %}
-              </div>
-              {% if can_exec and e %}
-              <form method="post" action="{{ url_for('dept_testing.attachment_upload', rid=round.id) }}" enctype="multipart/form-data">
-                <input type="hidden" name="case_id" value="{{ c.id }}">
-                <input type="hidden" name="next" value="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='exec', rid=round.id) }}">
-                <input type="file" name="files" multiple class="qt-upload-mini" onchange="(this.form.requestSubmit?this.form.requestSubmit():this.form.submit())" title="可多选，单文件≤30MB">
-              </form>
+              {% from '_exec_attach.html' import exec_attach %}
+              {% if e %}
+              {{ exec_attach(e.id, c.id, round.id, atts, can_exec,
+                   url_for('dept_testing.task_detail', cid=camp.id, tab='exec', rid=round.id)) }}
               {% elif can_exec %}
-              <span class="qt-small qt-muted">选好结果即可传证据</span>
+              <span class="qt-small qt-muted">选好结果并保存后可传证据</span>
               {% else %}
               <span class="qt-small qt-muted">—</span>
               {% endif %}
@@ -1033,27 +958,12 @@
               {% if can_exec %}<a class="qt-small qt-exec-defect" style="margin-top:5px;display:{{ 'inline-block' if (e.result if e else 'notrun') in ('fail', 'blocked') else 'none' }}" href="?tab=defects&rid={{ round.id if round else 0 }}&case_id={{ c.id }}&new=1" title="执行页只记结果；缺陷到台账登记，一个入口管到底">登记缺陷 →</a>{% endif %}
             </td>
             <td>
-              <div class="qt-att-list">
-                {% for a in atts %}
-                <span class="qt-inline" style="gap:4px">
-                  <a class="qt-tag t-blue" href="{{ url_for('dept_testing.attachment_download', aid=a.id) }}" title="{{ a.original_name }}">{{ (a.original_name or a.file_name or '附件')[0:16] }}</a>
-                  {% if can_exec %}
-                  <form method="post" action="{{ url_for('dept_testing.attachment_delete', aid=a.id) }}" style="display:inline" onsubmit="return confirm('删除这个测试证据？')">
-                    <input type="hidden" name="next" value="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='exec', rid=round.id) }}">
-                    <button class="qt-btn qt-btn-sm qt-btn-danger" style="padding:0 5px;line-height:16px">×</button>
-                  </form>
-                  {% endif %}
-                </span>
-                {% endfor %}
-              </div>
-              {% if can_exec and e %}
-              <form method="post" action="{{ url_for('dept_testing.attachment_upload', rid=round.id) }}" enctype="multipart/form-data">
-                <input type="hidden" name="case_id" value="{{ c.id }}">
-                <input type="hidden" name="next" value="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='exec', rid=round.id) }}">
-                <input type="file" name="files" multiple class="qt-upload-mini" onchange="(this.form.requestSubmit?this.form.requestSubmit():this.form.submit())" title="可多选，单文件≤30MB">
-              </form>
+              {% from '_exec_attach.html' import exec_attach %}
+              {% if e %}
+              {{ exec_attach(e.id, c.id, round.id, atts, can_exec,
+                   url_for('dept_testing.task_detail', cid=camp.id, tab='exec', rid=round.id)) }}
               {% elif can_exec %}
-              <span class="qt-small qt-muted">选好结果即可传证据</span>
+              <span class="qt-small qt-muted">选好结果并保存后可传证据</span>
               {% else %}
               <span class="qt-small qt-muted">—</span>
               {% endif %}

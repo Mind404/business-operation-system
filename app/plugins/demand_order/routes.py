@@ -1449,7 +1449,14 @@ def _attach_deny(order_id, msg, tab='scheme'):
     return redirect(url_for('demand_order.detail', order_id=order_id, tab=tab))
 
 
+def _tp_attach_html(order_id, editable=True):
+    return render_template('_tp_attach_block.html', files=_test_plan_files(order_id),
+                           order_id=order_id, editable=editable)
+
+
 def _scheme_attach_html(order_id, field):
+    if field == TEST_PLAN_FIELD:
+        return _tp_attach_html(order_id)
     files = _scheme_files(order_id)
     return render_template('_scheme_attach_block.html', field=field,
                            label=SCHEME_FILE_FIELDS.get(field, field),
@@ -4613,10 +4620,16 @@ def confirm_priority(order_id):
 def scheme_upload(order_id):
     _ensure_tables()
     row = _get(order_id)
-    if not _can_scheme_edit(row):
-        return _attach_deny(order_id, '当前工单状态或账号权限不允许上传方案附件（仅待方案阶段，方案负责人/参与人可写）')
     field = _form('field')
-    if field not in SCHEME_FILE_FIELDS:
+    if field == TEST_PLAN_FIELD:
+        if not _can_test_design_edit(row):
+            return _attach_deny(order_id, '测试方案已固定或当前账号无权限上传附件', 'test_design')
+        label = TEST_PLAN_LABEL
+    else:
+        if not _can_scheme_edit(row):
+            return _attach_deny(order_id, '当前工单状态或账号权限不允许上传方案附件（仅待方案阶段，方案负责人/参与人可写）')
+        label = SCHEME_FILE_FIELDS.get(field) or ''
+    if field not in SCHEME_FILE_FIELDS and field != TEST_PLAN_FIELD:
         return _attach_deny(order_id, '未知的附件归属字段')
     files = request.files.getlist('files')
     saved = 0
@@ -4663,8 +4676,8 @@ def scheme_upload(order_id):
         saved += 1
     db.commit()
     if saved:
-        _tl(order_id, '上传方案附件', '%s：%d 个文件' % (SCHEME_FILE_FIELDS[field], saved))
-        msg = '已上传 %d 个附件到「%s」' % (saved, SCHEME_FILE_FIELDS[field])
+        _tl(order_id, '上传方案附件', '%s：%d 个文件' % (label, saved))
+        msg = '已上传 %d 个附件到「%s」' % (saved, label)
         if notes:
             msg += '；' + '；'.join(notes)
         level = 'success'
@@ -4675,7 +4688,8 @@ def scheme_upload(order_id):
         return jsonify(ok=bool(saved), msg=msg, level=level,
                        html=_scheme_attach_html(order_id, field), field=field)
     flash(msg, level)
-    return redirect(url_for('demand_order.detail', order_id=order_id, tab='scheme'))
+    return redirect(url_for('demand_order.detail', order_id=order_id,
+                           tab='test_design' if field == TEST_PLAN_FIELD else 'scheme') + '#test-plan-card')
 
 
 @blueprint.route('/<int:order_id>/scheme/file/<int:file_id>')
@@ -4838,7 +4852,7 @@ def test_plan_file_delete(order_id, file_id):
                   '需求 #%s 删除测试方案附件 %s' % (order_id, f['original_name']), operator=_my_name())
     if _wants_ajax():
         return jsonify(ok=True, msg='已删除「%s」' % f['original_name'], level='success',
-                       html=_tp_files_html(order_id))
+                       html=_tp_attach_html(order_id))
     flash('测试方案附件已删除', 'success')
     return redirect(back)
 

@@ -735,11 +735,9 @@ document.addEventListener('keydown', function(e){ if(e.key==='Escape' && !(windo
         </div>
         <div id="attModalList" style="padding:10px 14px;max-height:46vh;overflow:auto;"></div>
         <div id="attModalFoot" style="padding:12px 16px;border-top:1px solid #eef2f7;background:#fbfdff;display:flex;align-items:center;gap:10px;">
-            <label id="attModalUploadLbl" style="display:none;cursor:pointer;height:32px;padding:0 14px;background:#2563eb;color:#fff;border-radius:6px;font-size:13px;display:none;align-items:center;">
-                ＋ 上传产出物
-                <input type="file" id="attModalFile" style="display:none;">
-            </label>
-            <span style="font-size:12.5px;color:#8a97a8;flex:1;">单文件 ≤ 50MB，单任务最多 10 个附件</span>
+            <input type="file" id="attModalFile" style="font-size:12.5px;max-width:230px;color:#475569;">
+            <button type="button" id="attModalUpBtn" style="height:32px;padding:0 14px;background:#2563eb;color:#fff;border:none;border-radius:6px;font-size:13px;cursor:pointer;">上传到「产出物」</button>
+            <span id="attModalHint" style="font-size:12.5px;color:#8a97a8;flex:1;">单文件 ≤ 50MB，单任务最多 10 个附件</span>
             <button type="button" onclick="closeAttModal()" style="height:32px;padding:0 16px;background:#fff;border:1px solid #cbd5e1;border-radius:6px;cursor:pointer;font-size:13px;color:#334155;">关闭</button>
         </div>
     </div>
@@ -1977,9 +1975,11 @@ function closeAttModal() {
 }
 (function () {
     var inp = document.getElementById('attModalFile');
-    if (!inp) return;
-    inp.addEventListener('change', function () {
-        if (!inp.files[0] || !attCurBtn) return;
+    var upBtn = document.getElementById('attModalUpBtn');
+    if (!inp || !upBtn) return;
+    upBtn.addEventListener('click', function () {
+        if (!attCurBtn) return;
+        if (!inp.files || !inp.files[0]) { alert('先选择一个文件，再点「上传到「产出物」」'); return; }
         var fd = new FormData();
         fd.append('file', inp.files[0]);
         // v17.10.0.3：走 XHR 拿真实上传百分比（原 fetch 没有上传进度，大文件时界面完全静止）

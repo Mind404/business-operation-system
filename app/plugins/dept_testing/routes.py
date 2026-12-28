@@ -18,8 +18,8 @@ import zipfile
 from datetime import datetime
 from urllib.parse import quote
 
-from flask import (abort, current_app, flash, jsonify, redirect, render_template,
-                   request, send_file, send_from_directory, url_for)
+from flask import (abort, current_app, flash, get_flashed_messages, jsonify, redirect,
+                   render_template, request, send_file, send_from_directory, url_for)
 
 from plugin_system import get_plugin_db
 from plugins.dept_testing import qt_charts as charts
@@ -309,6 +309,8 @@ def _sync_campaign(cid):
 
 
 def _deny(msg='只有任务创建人、任务负责人或测试管理员可以修改'):
+    if request.headers.get('X-BOS-AJAX') == '1' or request.form.get('ajax') == '1':
+        return jsonify(ok=False, msg=msg, level='error')
     flash(msg, 'error')
     return redirect(request.referrer or url_for('dept_testing.index'))
 
@@ -1772,6 +1774,24 @@ def req_toggle(rid, req_id):
     return redirect(url_for('dept_testing.round_detail', rid=rid, tab='scope'))
 
 
+def _wants_ajax():
+    return request.headers.get('X-BOS-AJAX') == '1' or request.form.get('ajax') == '1'
+
+
+def _exec_attach_html(rid, case_id, next_url=''):
+    """用例执行证据块：上传/删除后只换这一格，不整页重载。"""
+    e = D.one('SELECT * FROM %s WHERE round_id=? AND case_id=?' % D.t('qt_executions'), (rid, case_id))
+    if not e:
+        return ''
+    atts = D.q('SELECT * FROM %s WHERE exec_id=? ORDER BY id DESC' % D.t('qt_exec_attachments'), (e['id'],))
+    r = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_rounds'), (rid,))
+    c = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (r['campaign_id'],)) if r else None
+    can_edit = bool(r and c and D.can_edit_round(r) and r['status'] not in ('已完成', '已归档'))
+    return render_template('_exec_attach_block.html', exec_id=e['id'], case_id=case_id, rid=rid,
+                           atts=atts, can_edit=can_edit,
+                           next_url=next_url or request.form.get('next') or '')
+
+
 @blueprint.route('/rounds/<int:rid>/attachments', methods=['POST'])
 def attachment_upload(rid):
     r = _round_or_404(rid)
@@ -1779,11 +1799,16 @@ def attachment_upload(rid):
         return _deny('迭代已完成或已归档，先改回「测试中」再上传附件')
     case_id = _as_int(request.form.get('case_id') or 0)
     files = [f for f in (request.files.getlist('file') + request.files.getlist('files')) if f and f.filename]
+    ajax = _wants_ajax()
     if not files:
+        if ajax:
+            return jsonify(ok=False, msg='请先选择要上传的文件', level='error')
         flash('请选择文件', 'error')
         return redirect(url_for('dept_testing.round_detail', rid=rid, tab='exec'))
     e = D.one('SELECT * FROM %s WHERE round_id=? AND case_id=?' % D.t('qt_executions'), (rid, case_id))
     if not e:
+        if ajax:
+            return jsonify(ok=False, msg='请先保存这条用例的执行结果，再上传证据', level='error')
         flash('请先保存这条用例的执行结果，再上传证明', 'error')
         return redirect(url_for('dept_testing.round_detail', rid=rid, tab='exec'))
     case = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_cases'), (case_id,)) or {}
@@ -1806,7 +1831,12 @@ def attachment_upload(rid):
               (e['id'], fs.filename, '%s-结果证明_%d%s' % (base, seq, ext), stored,
                os.path.getsize(path), D.now()))
         saved += 1
-    flash('附件已上传 %d 个%s' % (saved, ('，%d 个超过 30MB 已跳过' % skipped) if skipped else ''), 'success')
+    msg = '附件已上传 %d 个%s' % (saved, ('，%d 个超过 30MB 已跳过' % skipped) if skipped else '')
+    if ajax:
+        return jsonify(ok=bool(saved), msg=msg if saved else '没有可上传的文件',
+                       level='success' if saved else 'error',
+                       html=_exec_attach_html(rid, case_id))
+    flash(msg, 'success')
     if (request.form.get('next') or '').strip():
         return _next_url(url_for('dept_testing.round_detail', rid=rid, tab='exec'))
     return redirect(url_for('dept_testing.round_detail', rid=rid, tab='exec'))
@@ -1831,6 +1861,12 @@ def attachment_delete(aid):
         except OSError:
             pass
     D.run('DELETE FROM %s WHERE id=?' % D.t('qt_exec_attachments'), (aid,))
+    if _wants_ajax():
+        case_id = _as_int(request.form.get('case_id') or 0)
+        if not case_id:
+            case_id = D.scalar('SELECT case_id FROM %s WHERE id=?' % D.t('qt_executions'), (a['exec_id'],), 0)
+        return jsonify(ok=True, msg='证据已删除', level='success',
+                       html=_exec_attach_html(a['round_id'], case_id))
     flash('附件已删除', 'success')
     if (request.form.get('next') or '').strip():
         return _next_url(url_for('dept_testing.round_detail', rid=a['round_id'], tab='exec'))
@@ -4200,7 +4236,46 @@ def _artifact_path(a):
     return os.path.join(_artifact_root(), sub, a['stored_name'])
 
 
+def _artifact_ajax_fragment(fn):
+    """被测文件上传走局部刷新：正常/失败都用同一套 JSON 回包，页面只换「被测文件」这一块。"""
+    from functools import wraps
+
+    @wraps(fn)
+    def wrapper(cid):
+        resp = fn(cid)
+        if not _wants_ajax():
+            return resp
+        code = getattr(resp, 'status_code', 200)
+        if 300 <= code < 400:
+            picked = get_flashed_messages(with_categories=True) or [('success', '已完成')]
+            level, msg = picked[-1][0], picked[-1][1]
+            return jsonify(ok=(level == 'success'), msg=msg, level=level,
+                           html=_bundle_grid_html(cid))
+        return resp
+    return wrapper
+
+
+def _bundle_grid_html(cid, rid=None):
+    """重新渲染「被测文件 / 转测包」卡片内的文件区，供局部刷新替换。"""
+    c = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (cid,))
+    if rid is None:
+        try:
+            rid = _as_int(request.form.get('round_id') or 0)
+        except (TypeError, ValueError):
+            rid = 0
+    if not rid:
+        rid = 0
+    from . import qt_lean as _QL
+    bundle, files, history, _primary = _QL._bundle_context(rid)
+    r = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_rounds'), (rid,)) if rid else None
+    can_scope = bool(r and r['status'] not in ('已完成', '已归档') and
+                     (_QL._is_test_owner(c)))
+    return render_template('_bundle_grid.html', bundle=bundle, bundle_files=files,
+                           bundle_history=history, can_scope=can_scope, camp=c, round=r)
+
+
 @blueprint.route('/campaigns/<int:cid>/artifacts', methods=['POST'])
+@_artifact_ajax_fragment
 def artifact_upload(cid):
     c = _campaign_or_404(cid)
     if not _can_prepare_task(c):
