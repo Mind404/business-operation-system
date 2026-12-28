@@ -146,8 +146,10 @@
     if (!toastEl) {
       toastEl = document.createElement('div');
       toastEl.id = 'transferToast';
-      toastEl.style.cssText = 'position:fixed;right:24px;bottom:24px;z-index:13000;max-width:360px;'
-        + 'background:#1f2a3d;color:#fff;font-size:13px;line-height:1.5;padding:10px 14px;border-radius:8px;'
+      /* v17.10.0.6：轻提示放正上方居中，右下角容易被忽略 */
+      toastEl.style.cssText = 'position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:13000;'
+        + 'max-width:min(600px,calc(100vw - 40px));text-align:center;'
+        + 'background:#1f2a3d;color:#fff;font-size:13px;line-height:1.5;padding:10px 16px;border-radius:8px;'
         + 'box-shadow:0 10px 26px rgba(15,23,42,.28);opacity:0;transition:opacity .18s;pointer-events:none;';
       document.body.appendChild(toastEl);
     }
@@ -244,19 +246,29 @@
     if (!n || n.length > 40) n = '文件';
     return n;
   }
+  var ARCHIVE_RE = /\.(zip|7z|rar|tar|gz)$/i;
+  function guardWindow(href) {
+    // 压缩包在浏览器进度条走完后还要过一次本地安全扫描（杀毒会解包逐项扫），
+    // 用户实测 27MB 安装包要等 30 秒左右，所以压缩包的防重复窗口放宽到 90 秒
+    return ARCHIVE_RE.test(decodeURIComponent(href || '')) ? 90000 : 15000;
+  }
   function bindDownloadGuard() {
     document.addEventListener('click', function (e) {
       var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
       if (!a || !isDownloadLink(a)) return;
       var key = a.href, now = Date.now(), last = dlPrev[key] || 0;
-      if (now - last < 15000) {
+      if (now - last < guardWindow(a.href)) {
         e.preventDefault();
         e.stopPropagation();
-        toast('下载已在进行中：' + dlName(a) + '，浏览器进度条走完后可能还要几秒校验，请稍候，不用重复点', 7000);
+        toast('下载已在进行中：' + dlName(a) + '，请等浏览器提示「已完成」再操作，不用重复点', 8000);
         return;
       }
       dlPrev[key] = now;
-      toast('已开始下载：' + dlName(a) + '（进度条走完后浏览器可能还要几秒校验，请勿重复点击）', 7000);
+      if (ARCHIVE_RE.test(decodeURIComponent(a.href || ''))) {
+        toast('已开始下载：' + dlName(a) + '（压缩包进度条走完 ≠ 下载完成，本地安全扫描还要 10~40 秒，请勿重复点击）', 12000);
+      } else {
+        toast('已开始下载：' + dlName(a) + '（如进度条走完仍无提示，请稍等几秒，勿重复点击）', 7000);
+      }
     }, true);
   }
 
