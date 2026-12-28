@@ -290,6 +290,7 @@
   /* ---------- v17.10.1.0 表单局部提交：方案页/测试方案页不再整页重载 ---------- */
   function markSaved(form) {
     if (!form || !form.elements) return;
+    if (window.BosSave) { window.BosSave.markSaved(form, {where: 'server'}); return; }
     Array.prototype.forEach.call(form.elements, function (el) {
       if (!el || (el.tagName !== 'TEXTAREA' && el.tagName !== 'INPUT')) return;
       try { el.defaultValue = el.value; el.dataset.savedValue = el.value; } catch (e) {}
@@ -367,6 +368,7 @@
     if (window.__bosPasteCompact) { try { window.__bosPasteCompact(form); } catch (err) {} }
     var submitter = e.submitter || null;
     setBusy(form, true);
+    if (window.BosSave) window.BosSave.markSaving(form);
     if (isAttach) toast('正在处理附件，请稍候…', 4000);
     ajaxSubmit(form, submitter).then(function (j) {
       if (j && j.html) {
@@ -387,9 +389,13 @@
         setTimeout(function () { location.href = j.redirect; }, 300);
         return;
       }
-      if (j && !j.ok && !j.html) ajaxErrorBox(form, j.msg || '操作未成功', j.level);
+      if (j && !j.ok) {
+        if (window.BosSave) window.BosSave.markError(form, j.msg || '操作未成功');
+        if (!j.html) ajaxErrorBox(form, j.msg || '操作未成功', j.level);
+      }
     }).catch(function () {
       setBusy(form, false);
+      if (window.BosSave) window.BosSave.markError(form, '网络异常');
       toast('网络异常：这次没有提交，内容都还在页面上，请稍后重试', 7000);
     });
   }, true);

@@ -559,6 +559,7 @@
       }
       btn.disabled = true;
       btn.textContent = '提交中…';
+      /* bos-save:action 批量评审提交后列表整块刷新，不承载页面字段 */
       fetch(URL_BATCH, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

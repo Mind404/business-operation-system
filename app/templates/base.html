@@ -55,6 +55,7 @@
     </script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
     <script defer src="{{ url_for('static', filename='js/page-state.js') }}?v=17.9.2.0"></script>
+    <script defer src="{{ url_for('static', filename='js/save-state.js') }}?v={{ app_version }}"></script>
     <script defer src="{{ url_for('static', filename='js/form-draft.js') }}?v={{ app_version }}"></script>
     <script defer src="{{ url_for('static', filename='js/transfer-ui.js') }}?v={{ app_version }}"></script>
     <script defer src="{{ url_for('static', filename='paste-image.js') }}?v={{ app_version }}"></script>
@@ -1418,113 +1419,8 @@
     (function () {
         if (window.__dirtyGuardLoaded) { return; }
         window.__dirtyGuardLoaded = true;
-        var skipTypes = {hidden: 1, submit: 1, button: 1, reset: 1, file: 1, search: 1,
-                         checkbox: 1, radio: 1, color: 1, range: 1};
-        var fieldLabels = {
-            dev_plan: '实现方案', change_scope: '变更范围', self_test_points: '开发自测点',
-            qa_test_points: '测试要点', acceptance: '验收标准', note: '备注',
-            test_plan_note: '测试方案正文', close_reason: '结项说明', description: '描述',
-            remark: '备注', title: '标题', name: '名称', reproduce_steps: '复现步骤',
-            expected_result: '期望结果', actual_result: '实际结果', transfer_reason: '转派原因'
-        };
-
-        /* 任何局部保存成功后都调这里：把这一块输入框的当前值记为“已保存基线”，
-           离页守卫据 dataset.savedValue 判定，不再拿页面初始值当唯一标准。 */
-        window.dsMarkSaved = function (root) {
-            if (!root || !root.querySelectorAll) { return; }
-            var nodes = root.querySelectorAll('input, textarea');
-            for (var i = 0; i < nodes.length; i++) {
-                var el = nodes[i];
-                if (!el.name) { continue; }
-                el.dataset.savedValue = el.value;
-            }
-        };
-
-        function labelOf(el) {
-            var key = String(el.name || '').replace(/\[.*$/, '');
-            if (fieldLabels[key]) { return fieldLabels[key]; }
-            var lab = el.closest('label');
-            if (!lab) {
-                var prev = el.previousElementSibling;
-                while (prev && !lab) {
-                    if (prev.tagName === 'LABEL') { lab = prev; }
-                    prev = prev.previousElementSibling;
-                }
-            }
-            if (!lab) {
-                var box = el.closest('.dc-sec, .form-row, .field, .do-field');
-                lab = box && box.querySelector('label, .dc-lbl');
-            }
-            var t = (lab ? lab.textContent : '') || el.getAttribute('aria-label') ||
-                    el.getAttribute('placeholder') || el.name || '';
-            return String(t).replace(/\s+/g, ' ').trim().slice(0, 18);
-        }
-
-        function dirtyFields() {
-            var out = [];
-            var nodes = document.querySelectorAll('textarea, input');
-            for (var i = 0; i < nodes.length; i++) {
-                var el = nodes[i];
-                if (!el.name || el.disabled || el.readOnly) { continue; }
-                if (el.tagName === 'INPUT' && skipTypes[(el.type || 'text').toLowerCase()]) { continue; }
-                if (el.dataset.dirtyIgnore === '1') { continue; }
-                if (!el.value || !el.value.trim()) { continue; }
-                // v17.11.0.3：自动保存过的字段以“最后一次保存成功的值”为基线。
-                // 以前只认 defaultValue（页面打开时渲染的值），所以行内自动保存明明成功了，
-                // 离页守卫仍认为这处没保存，一直弹“还有内容没保存”。
-                if (el.value === (el.dataset.savedValue !== undefined ? el.dataset.savedValue : el.defaultValue)) { continue; }
-                if (el.offsetParent === null) { continue; }
-                if (el.closest('[data-dirty-ignore="1"]')) { continue; }
-                out.push(el);
-            }
-            return out;
-        }
-
-        function tipOf(lost) {
-            var names = lost.slice(0, 3).map(labelOf).filter(Boolean);
-            return '这一页还有 ' + lost.length + ' 处填了没保存的内容' +
-                (names.length ? '（' + names.join('、') + (lost.length > names.length ? ' 等' : '') + '）' : '') +
-                '，离开这一页就没了。\n\n确定离开吗？点“取消”留在这里。';
-        }
-
-        // 站内跳转（切 tab、点链接、面包屑、左侧导航）前问一次
-        document.addEventListener('click', function (e) {
-            if (e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey) { return; }
-            var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
-            if (!a) { return; }
-            if (a.target && a.target !== '_self') { return; }
-            if (a.hasAttribute('download') || a.dataset.dirtyGuard === 'off') { return; }
-            var href = a.getAttribute('href') || '';
-            if (!href || href.charAt(0) === '#' || href.indexOf('javascript:') === 0 ||
-                href.indexOf('mailto:') === 0 || href.indexOf('tel:') === 0) { return; }
-            var abs;
-            try { abs = new URL(a.href, location.href); } catch (err) { return; }
-            if (abs.origin !== location.origin) { return; }
-            if (abs.pathname === location.pathname && abs.search === location.search) { return; }
-            var lost = dirtyFields();
-            if (!lost.length) { return; }
-            if (!window.confirm(tipOf(lost))) {
-                e.preventDefault();
-                e.stopPropagation();
-            }
-        }, true);
-
-        // 关闭标签、刷新、前进后退：浏览器原生提示
-        window.addEventListener('beforeunload', function (e) {
-            if (window.__formLeaving) { return; }
-            if (!dirtyFields().length) { return; }
-            e.preventDefault();
-            e.returnValue = '这一页还有填了没保存的内容，确定离开吗？';
-            return e.returnValue;
-        });
-
-        // 本页表单整页提交（保存草稿 / 固定 / 结项）：不提示，那是主动保存
-        document.addEventListener('submit', function (e) {
-            if (e.defaultPrevented) { return; }
-            window.__formLeaving = true;
-            setTimeout(function () { window.__formLeaving = false; }, 5000);
-        }, false);
-
+        /* v17.11.1.0：判定与提示统一收进 static/js/save-state.js 的 BosSave。
+           这里只保留一个开关位：出问题时可临时把 BosSave.legacy 打回旧行为（已无旧实现）。 */
         /* 弹窗/抽屉的 Esc 关闭统一走这里判断：
            中文输入法用 Esc 取消候选词时也会冒一个 Escape 键事件，光标还停在文本框里，
            以前各页面的 Esc 处理直接关弹窗，用户正在写的内容就一起没了。

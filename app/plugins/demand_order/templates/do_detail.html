@@ -620,37 +620,17 @@
     .tp-actionbar-btns .do-btn{min-width:96px}
     </style>
     <script>
+    /* v17.11.1.0：正文停笔自动存本机改走统一草稿模块，去掉单独的「缓存」按钮，
+       提示统一为「已存本机 12-28 18:46（未入库）」，附件仍需重新选择。 */
     document.addEventListener('DOMContentLoaded', function(){
       var ta = document.querySelector('#tpForm textarea[name="test_plan_note"]');
-      var btn = document.getElementById('tpCacheBtn');
-      if (!ta || !btn) return;
-      var KEY = 'do_tp_draft_{{ row["id"] }}';
       var hint = document.getElementById('tpCacheHint');
-      function stamp(){ var d=new Date(); return d.toLocaleString('zh-CN',{hour12:false}); }
-      function save(silent){
-        try{
-          localStorage.setItem(KEY, JSON.stringify({text: ta.value, at: stamp()}));
-          if(!silent && hint){ hint.textContent = '已缓存到本机 ' + stamp() + '（只在这台电脑这个浏览器有效，正式入库请点「保存草稿」）。'; }
-        }catch(e){ if(!silent && hint){ hint.textContent='本机缓存不可用（浏览器禁用了本地存储），请直接点「保存草稿」。'; } }
-      }
-      btn.addEventListener('click', function(){ save(false); });
-      ta.addEventListener('blur', function(){ save(true); });
-      try{
-        var raw = localStorage.getItem(KEY);
-        if(raw){
-          var d = JSON.parse(raw);
-          if(d && d.text && d.text !== ta.value && hint){
-            hint.textContent = '检测到本机缓存草稿（' + (d.at||'') + '）。';
-            var b = document.createElement('button');
-            b.type='button'; b.className='do-btn'; b.style.marginLeft='8px'; b.textContent='恢复缓存';
-            b.addEventListener('click', function(){
-              ta.value = d.text;
-              hint.textContent = '已恢复本机缓存，确认无误后点「保存草稿」入库。';
-            });
-            hint.appendChild(b);
-          }
-        }
-      }catch(e){}
+      if (!ta || !window.FormDraft || !window.FormDraft.attachField) return;
+      if (hint) hint.textContent = '正文停笔约 1 秒自动存本机（只在这台电脑这个浏览器），正式入库点「保存草稿」。';
+      window.FormDraft.attachField(ta, {
+        key: 'do_tp_draft_{{ row["id"] }}',
+        onStatus: function(kind, text){ if (hint) hint.textContent = text; }
+      });
     });
     </script>
     <div class="do-card" id="test-plan-card" style="border-color:#dbeafe;background:#f8fbff">
@@ -851,9 +831,8 @@
     </div>
     {# v17.9.53.2：操作条从测试方案卡片移到全部用例之后，先填完用例再锁定，避免中途误锁 #}
     <div class="tp-actionbar" id="tpActionBar">
-      <div class="tp-actionbar-tip" id="tpCacheHint">草稿未保存时可直接点「缓存」先存在本机，防手滑关页丢内容；正式入库请点「保存草稿」。</div>
+      <div class="tp-actionbar-tip" id="tpCacheHint">正文停笔约 1 秒自动存本机（只在这台电脑这个浏览器），正式入库点「保存草稿」。</div>
       <div class="tp-actionbar-btns">
-        <button class="do-btn" type="button" id="tpCacheBtn">缓存</button>
         <button class="do-btn" type="submit" form="tpForm">保存草稿</button>
         {% if can_test_design_edit and (row['status'] == '待测试方案' or test_unlock.grant) %}
         {% set _lock_blocked = (not test_summary.case_total) or (test_summary.locked_count < test_summary.case_total) %}
@@ -1363,6 +1342,7 @@ document.addEventListener('keydown', function(e){
     var y = window.scrollY || window.pageYOffset || 0;
     var box = document.getElementById('caseBlock');
     if(box){ box.style.opacity = '0.6'; }
+    /* bos-save:action 用例增删/引用：提交后整块局部重绘，正文由 ajax-save 单独负责 */
     fetch(form.getAttribute('action'), {method:'POST', body:new FormData(form), credentials:'same-origin'})
       .then(function(r){ return r.text().then(function(h){ return {html:h, url:r.url}; }); })
       .then(function(res){

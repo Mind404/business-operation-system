@@ -1262,7 +1262,7 @@ function openTextEditor(el, tid, field, old, opts) {
                 && (Date.now() - Number(obj.ts || 0) < 7 * 24 * 3600 * 1000);
             if (fresh && obj.v !== old) {
                 ta.value = obj.v;
-                status.textContent = '已恢复上次未保存的草稿；保存后才会写入系统';
+                status.textContent = '已恢复本机草稿（未入库）；点“保存”后才写入系统';
                 status.style.color = '#b45309';
             } else {
                 localStorage.removeItem(draftKey);
@@ -1328,6 +1328,7 @@ function openTextEditor(el, tid, field, old, opts) {
         }).then(r => r.json()).then(res => {
             if (res.ok) {
                 saved = true;
+                if (window.BosSave) window.BosSave.markSaved(mask || document.body, {where: 'server'});
                 if (res.disp_html) { el.innerHTML = res.disp_html; }
                 else { el.textContent = (res.disp !== undefined && res.disp !== null) ? res.disp : v; }
                 if (canPaste) { el.dataset.pasteTokens = pasteTokens.join(','); }
@@ -1508,7 +1509,11 @@ function saveNewTaskDraft(){
     ntDraftFields().forEach(function(id){ const el=document.getElementById(id); if(el) data[id]=el.value; });
     try { localStorage.setItem(NT_DRAFT_KEY, JSON.stringify({ts:Date.now(), data:data})); } catch(e) {}
     const msg = document.getElementById('nt_msg');
-    if (msg) { msg.textContent = '草稿已保存（仅本机浏览器，不创建任务）'; msg.style.display='block'; msg.style.color='#166534'; }
+    if (msg) {
+        var d = new Date();
+        msg.textContent = '已存本机 ' + ('0'+d.getHours()).slice(-2) + ':' + ('0'+d.getMinutes()).slice(-2) + '（未入库，不创建任务）';
+        msg.style.display='block'; msg.style.color='#166534';
+    }
 }
 function restoreNewTaskDraft(){
     let draft = null;
@@ -1516,7 +1521,7 @@ function restoreNewTaskDraft(){
     if (!draft || !draft.data) return false;
     ntDraftFields().forEach(function(id){ const el=document.getElementById(id); if(el && Object.prototype.hasOwnProperty.call(draft.data,id)) el.value=draft.data[id]; });
     const msg = document.getElementById('nt_msg');
-    if (msg) { msg.textContent = '已恢复上次保存的任务草稿'; msg.style.display='block'; msg.style.color='#1d4ed8'; }
+    if (msg) { msg.textContent = '已恢复本机草稿（未入库，确认无误后点「创建」）'; msg.style.display='block'; msg.style.color='#1d4ed8'; }
     return true;
 }
 function openNewTaskDrawer(){
@@ -1767,6 +1772,7 @@ document.querySelectorAll('.status-select').forEach(sel => {
                 }
                 if (res.ancestors) { res.ancestors.forEach(a => wbsSetRow(a.id, a.status, a.progress)); }
                 else if (res.parent) wbsSetRow(res.parent.id, res.parent.status, res.parent.progress);
+                if (window.BosSave) window.BosSave.markSaved(sel, {where: 'server'});
                 if (window.wbsRefreshStatus) window.wbsRefreshStatus();
             } else {
                 alert(res.msg || '保存失败');
@@ -1868,6 +1874,7 @@ document.querySelectorAll('.prog-val').forEach(el => {
                         return;
                     }
                     el.textContent = v + '%';
+                    if (window.BosSave) window.BosSave.markSaved(el, {where: 'server'});
                     const r = el.parentElement.querySelector('.prog-range');
                     if (r) { r.value = v; r.style.setProperty('--fill', v + '%'); }
                 } else { alert(d.msg||'保存失败'); el.textContent = old; }

@@ -935,7 +935,7 @@
             <td>{{ c.priority }}</td>
             <td class="qt-small" style="white-space:nowrap">{{ c.case_type or '—' }}{% if c.case_type and c.test_env %} · {% endif %}{{ c.test_env or '' }}</td>
             <td>
-              <form method="post" action="{{ url_for('dept_testing.task_exec_save', cid=camp.id) }}" class="qt-exec-form">
+              <form method="post" action="{{ url_for('dept_testing.task_exec_save', cid=camp.id) }}" class="qt-exec-form" data-save-unit="exec-row">
                 <input type="hidden" name="round_id" value="{{ round.id if round else 0 }}">
                 <input type="hidden" name="case_id" value="{{ c.id }}">
                 <div class="qt-exec-inline">
@@ -946,7 +946,7 @@
                   </select>
                   <input class="qt-input qt-exec-note" name="actual" value="{{ (e.actual or e.remark) if e else '' }}" placeholder="说明（可不填，不通过时建议写清现象）" {{ 'disabled' if not can_exec }}>
                 </div>
-                <span class="qt-small qt-muted qt-exec-hint">{{ ('已保存 · ' + (e.updated_at or '')[:16]) if e and e.result and e.result != 'notrun' else '' }}</span>
+                <span class="qt-small qt-muted qt-exec-hint">{{ ('已保存 ' + (e.updated_at or '')[:16]) if e and e.result and e.result != 'notrun' else '' }}</span>
               </form>
               {% if can_exec %}<a class="qt-small qt-exec-defect" style="margin-top:5px;display:{{ 'inline-block' if (e.result if e else 'notrun') in ('fail', 'blocked') else 'none' }}" href="?tab=defects&rid={{ round.id if round else 0 }}&case_id={{ c.id }}&req_id={{ x.req.id }}&new=1" title="执行页只记结果；缺陷到台账登记，一个入口管到底">登记缺陷 →</a>{% endif %}
             </td>
@@ -976,7 +976,7 @@
             <td>{{ c.priority }}</td>
             <td class="qt-small" style="white-space:nowrap">{{ c.case_type or '—' }}{% if c.case_type and c.test_env %} · {% endif %}{{ c.test_env or '' }}</td>
             <td>
-              <form method="post" action="{{ url_for('dept_testing.task_exec_save', cid=camp.id) }}" class="qt-exec-form">
+              <form method="post" action="{{ url_for('dept_testing.task_exec_save', cid=camp.id) }}" class="qt-exec-form" data-save-unit="exec-row">
                 <input type="hidden" name="round_id" value="{{ round.id if round else 0 }}">
                 <input type="hidden" name="case_id" value="{{ c.id }}">
                 <div class="qt-exec-inline">
@@ -987,7 +987,7 @@
                   </select>
                   <input class="qt-input qt-exec-note" name="actual" value="{{ (e.actual or e.remark) if e else '' }}" placeholder="说明（可不填，不通过时建议写清现象）" {{ 'disabled' if not can_exec }}>
                 </div>
-                <span class="qt-small qt-muted qt-exec-hint">{{ ('已保存 · ' + (e.updated_at or '')[:16]) if e and e.result and e.result != 'notrun' else '' }}</span>
+                <span class="qt-small qt-muted qt-exec-hint">{{ ('已保存 ' + (e.updated_at or '')[:16]) if e and e.result and e.result != 'notrun' else '' }}</span>
               </form>
               {% if can_exec %}<a class="qt-small qt-exec-defect" style="margin-top:5px;display:{{ 'inline-block' if (e.result if e else 'notrun') in ('fail', 'blocked') else 'none' }}" href="?tab=defects&rid={{ round.id if round else 0 }}&case_id={{ c.id }}&new=1" title="执行页只记结果；缺陷到台账登记，一个入口管到底">登记缺陷 →</a>{% endif %}
             </td>
@@ -1015,7 +1015,7 @@
             <td class="qt-small">{{ d.priority or '—' }}{% if d.severity %}<br><span class="qt-muted">{{ d.severity }}</span>{% endif %}</td>
             <td class="qt-small" style="white-space:nowrap">{{ d.defect_type or '—' }}<br><span class="qt-muted">{{ d.status or '—' }}</span></td>
             <td>
-              <form method="post" action="{{ url_for('dept_testing.task_retest_save', cid=camp.id) }}" class="qt-retest-form">
+              <form method="post" action="{{ url_for('dept_testing.task_retest_save', cid=camp.id) }}" class="qt-retest-form" data-save-unit="retest-row">
                 <input type="hidden" name="round_id" value="{{ round.id if round else 0 }}">
                 <input type="hidden" name="defect_id" value="{{ d.id }}">
                 <div class="qt-exec-inline">
@@ -1026,7 +1026,7 @@
                   </select>
                   <input class="qt-input qt-exec-note" name="note" value="{{ d.retest_note or '' }}" placeholder="复验说明（可不填）" {{ 'disabled' if not can_exec }}>
                 </div>
-                <span class="qt-small qt-muted qt-exec-hint">{{ ('已保存 · ' + (d.retest_at or '')[:16]) if d.retest_result == '已复验' and d.retest_at else '' }}</span>
+                <span class="qt-small qt-muted qt-exec-hint">{{ ('已保存 ' + (d.retest_at or '')[:16]) if d.retest_result == '已复验' and d.retest_at else '' }}</span>
               </form>
             </td>
             <td><a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.defect_page', bid=d.id) }}" title="跳到缺陷详情：流转记录、转派、关闭都在那边">跟踪 →</a></td>
@@ -1204,6 +1204,54 @@
       {% endif %}
     </div>
     {% endif %}
+    {% if analysis %}
+    <div class="qt-card" style="margin-bottom:14px">
+      <div class="qt-card-hd"><h3>本迭代分析</h3><span class="qt-sub">按需求看通过率、失败用例与结论（原转测页的「本迭代分析」并入这里）</span></div>
+      <div class="qt-grid qt-grid-main">
+        <div>
+          <div class="qt-small qt-muted" style="margin-bottom:6px">需求通过率</div>
+          <div class="qt-bars">
+            {% for x in analysis.reqs %}
+            <div class="qt-bar-row">
+              <span class="qt-bar-label" title="{{ x.req.title }}">{{ x.req.demand_no or x.req.code }} {{ x.req.title }}</span>
+              <span class="qt-bar-track"><i style="width:{{ x.rate }}%;background:{{ '#dc2626' if x.fail else ('#0f9d58' if x.rate == 100 else '#2563eb') }}"></i></span>
+              <b class="qt-bar-value">{{ x.rate }}%</b>
+              <em class="qt-bar-sub">{{ x.pass }}/{{ x.total }}</em>
+            </div>
+            {% else %}<div class="qt-empty">本轮范围里没有需求（独立验证/纯缺陷复验），需求通过率不适用；缺陷复验见上方台账。</div>{% endfor %}
+          </div>
+        </div>
+        <div>
+          <div class="qt-small qt-muted" style="margin-bottom:6px">本迭代结论</div>
+          {% if analysis.done %}
+          <div class="qt-kpi" style="padding:0"><div class="lab">结论</div><div class="val" style="font-size:22px">{{ analysis.conclusion or '通过' }}</div><div class="hint">完成人 {{ analysis.completed_by or '—' }} · {{ analysis.completed_at or '—' }}</div></div>
+          {% else %}
+          <div class="qt-note">本轮还没完成；完成时按结果自动生成结论（全通过=通过；有失败=不通过；仅阻塞=部分阻塞）。</div>
+          {% endif %}
+          <div class="qt-help" style="margin-top:10px;line-height:2">
+            范围内需求：{{ stats.reqs }} 条<br>用例总数：{{ stats.case_total }} 条<br>
+            执行：通过 {{ stats.pass }} / 失败 {{ stats.fail }} / 阻塞 {{ stats.blocked }} / 未执行 {{ stats.notrun }}<br>通过率：{{ stats.rate }}%
+          </div>
+        </div>
+      </div>
+      {% if analysis.failed %}
+      <div class="qt-table-wrap" style="margin-top:12px">
+        <table class="qt-table">
+          <thead><tr><th>失败用例</th><th>需求</th><th>执行人</th><th>说明</th></tr></thead>
+          <tbody>
+          {% for f in analysis.failed[:20] %}
+            <tr><td><span class="qt-mono">{{ f.case.code }}</span> {{ f.case.title }}</td>
+              <td class="qt-small">{{ (f.req.demand_no or f.req.code) or '—' }}</td>
+              <td class="qt-small">{{ f.exec.executor or '—' }}</td>
+              <td class="qt-small">{{ (f.exec.actual or f.exec.remark or '—')[:60] }}</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if analysis.failed|length > 20 %}<div class="qt-small qt-muted" style="margin-top:6px">只列前 20 条，完整失败清单到「用例执行」按结果筛选。</div>{% endif %}
+      {% endif %}
+    </div>
+    {% endif %}
     <div class="qt-grid qt-grid-3" style="margin-bottom:14px">
       {% if round %}<a class="qt-note" style="text-decoration:none;display:block" href="/dept_testing/rounds/{{ round.id }}/report.html"><b>生成 / 查看报告</b><div class="qt-small qt-muted" style="margin-top:4px">按本轮范围、执行与缺陷生成 HTML 报告</div></a>{% endif %}
       {% if round %}<a class="qt-note" style="text-decoration:none;display:block" href="/dept_testing/rounds/{{ round.id }}/report.docx"><b>导出 Word</b><div class="qt-small qt-muted" style="margin-top:4px">给版本发布评审或客户交付使用</div></a>{% endif %}
@@ -1332,7 +1380,7 @@
   function bindDelete(form){
     form.addEventListener('submit', async function(e){
       e.preventDefault();
-      if (!confirm('删除缺陷 ' + (form.dataset.no || '') + '？关联执行记录不会删除。')) return;
+      if (!confirm('删除缺陷 ' + (form.dataset.no || '') + '？关联执行记录不会删除。')) return;   /* bos-save:action 删除后整行移除，不需要回写基线 */
       var btn = form.querySelector('button');
       if (btn) btn.disabled = true;
       try {
@@ -1354,7 +1402,7 @@
     var hint = f.querySelector('.qt-defect-hint');
     f.addEventListener('submit', async function(e){
       e.preventDefault();
-      var btn = f.querySelector('button[type="submit"], button:not([type])');
+      var btn = f.querySelector('button[type="submit"], button:not([type])');   /* bos-save:action 提交后 dialog 关闭并 reset，不需要回写基线 */
       if (btn) { btn.disabled = true; btn.dataset.old = btn.textContent; btn.textContent = '登记中…'; }
       if (hint) { hint.textContent = ''; hint.style.color = ''; }
       try {
@@ -1461,14 +1509,16 @@ function lockWfApproval(form, event){
     function markDirty(){
       dirty = true;
       form.dataset.dirty = '1';
-      setHint('待保存…', 'is-dirty');
+      if (window.BosSave) window.BosSave.markDirty(form);
+      setHint(window.BosSave ? window.BosSave.text.dirty() : '待保存…', 'is-dirty');
     }
     async function save(force){
       if (busy) { again = true; return; }
       if (!dirty && !force) return;
       busy = true; again = false;
       form.classList.add('qt-exec-row-busy');
-      setHint('保存中…');
+      if (window.BosSave) window.BosSave.markSaving(form);
+      setHint(window.BosSave ? window.BosSave.text.saving() : '保存中…');
       var resp, data;
       try {
         resp = await fetch(form.action, {
@@ -1480,11 +1530,18 @@ function lockWfApproval(form, event){
         if (!resp.ok || !data.ok) throw new Error(data.message || '保存失败');
         dirty = false;
         form.dataset.dirty = '0';
-        if (window.dsMarkSaved) window.dsMarkSaved(form);
+        if (window.BosSave) {
+          window.BosSave.markSaved(form, {where: 'server', label: data.label || '', time: hhmm()});
+          setHint(window.BosSave.text.saved({label: data.label || '', time: hhmm()}));
+        } else if (window.dsMarkSaved) {
+          window.dsMarkSaved(form);
+          setHint('已保存 ' + hhmm() + (data.label ? ' · ' + data.label : ''));
+        }
         if (opts.afterSave) opts.afterSave();
-        setHint('已保存 · ' + (data.label || '') + ' · ' + hhmm());
       } catch (err) {
-        setHint((err.message || '保存失败') + '，点这里重试', 'is-error');
+        var msg = err.message || '保存失败';
+        if (window.BosSave) window.BosSave.markError(form, msg);
+        setHint(window.BosSave ? window.BosSave.text.error({msg: msg}) : msg + '，点这里重试', 'is-error');
         if (hint) hint.onclick = function () { save(true); };
       } finally {
         busy = false;

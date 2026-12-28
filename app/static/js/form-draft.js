@@ -289,7 +289,74 @@
         document.querySelectorAll('form[data-draft-form]').forEach(initForm);
     }
 
+    /* 单字段草稿（v17.11.1.0）
+       用途：详情页里一个正文框（例如测试方案正文）也需要“停笔自动存本机”，
+       不再各页自己写 localStorage + 自己造一套提示文案。
+       与整表单草稿共用存储前缀与样式，提示统一为「已存本机 12-28 18:46（未入库）」。 */
+    function fieldStamp(ts) {
+        var d = new Date(ts || Date.now());
+        return (d.getMonth() + 1) + '-' + d.getDate() + ' ' +
+            ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+    }
+
+    function attachField(el, opts) {
+        if (!el) { return null; }
+        opts = opts || {};
+        ensureStyle();
+        var key = PREFIX + USER + ':field:' + (opts.key || (location.pathname + ':' + (el.name || 'field')));
+        var banner = null;
+        var timer = null;
+        function status(kind, text) {
+            if (opts.onStatus) { opts.onStatus(kind, text); }
+        }
+        function dropBanner() { if (banner && banner.parentNode) { banner.parentNode.removeChild(banner); } banner = null; }
+        function showBanner(value, ts) {
+            dropBanner();
+            banner = document.createElement('div');
+            banner.className = 'form-draft-banner';
+            banner.innerHTML = '<span>已存本机 ' + fieldStamp(ts) + '（未入库）。附件不随草稿保存，需要重新选择。</span>' +
+                '<button type="button" data-fd-restore>恢复</button><button type="button" data-fd-clear>丢弃</button>';
+            banner.querySelector('[data-fd-restore]').addEventListener('click', function () {
+                el.value = value;
+                el.dispatchEvent(new Event('input', {bubbles: true}));
+                dropBanner();
+                status('dirty', '已恢复本机内容，还没入库，点「保存草稿」提交。');
+            });
+            banner.querySelector('[data-fd-clear]').addEventListener('click', function () {
+                try { localStorage.removeItem(key); } catch (e) {}
+                dropBanner();
+                status('local', '本机草稿已丢弃，当前页内容不变。');
+            });
+            el.parentNode.insertBefore(banner, el);
+        }
+        function save(label) {
+            var draft = {v: 1, ts: Date.now(), data: {value: el.value}, url: location.href, title: document.title};
+            if (!storageSet(key, JSON.stringify(draft))) {
+                status('error', '本机存储不可用（浏览器存储满或被禁用），请直接点「保存草稿」入库。');
+                return null;
+            }
+            status('local', (label || '已存本机 ' + fieldStamp() + '（未入库）'));
+            return draft;
+        }
+        el.addEventListener('input', function () {
+            status('dirty', '待保存…');
+            clearTimeout(timer);
+            timer = setTimeout(function () { save(); }, 900);
+        });
+        var raw = storageGet(key);
+        if (raw) {
+            var d = null;
+            try { d = JSON.parse(raw); } catch (e) { d = null; }
+            var value = d && (d.data && d.data.value !== undefined ? d.data.value : d.text);
+            if (value && value !== el.value && (Date.now() - (d.ts || 0) < MAX_AGE)) {
+                showBanner(value, d.ts);
+            }
+        }
+        return {save: save, key: key, discard: function () { try { localStorage.removeItem(key); } catch (e) {} }};
+    }
+
     window.FormDraft = {
+        attachField: attachField,
         saveNow: function (form) { return save(form, '草稿已保存'); },
         discard: discard,
         key: formKey,

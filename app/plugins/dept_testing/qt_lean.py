@@ -457,6 +457,49 @@ def _exec_req_options(rid):
     return out
 
 
+
+def _round_analysis(r):
+    """本轮分析（原老转测页「本迭代分析」页签搬过来）：按范围需求算通过率、列失败用例、给结论。"""
+    if not r:
+        return None
+    rid = int(r['id'])
+    src = D.scope_source_map(rid)
+    exmap = _case_exec_map(rid)
+    req_rows = {}
+    if src:
+        marks = ','.join('?' * len(src))
+        for x in D.q('SELECT * FROM %s WHERE id IN (%s)' % (D.t('qt_requirements'), marks), tuple(src.keys())):
+            req_rows[int(x['id'])] = x
+    reqs_out, failed = [], []
+    for req_id, source in src.items():
+        req = req_rows.get(int(req_id)) or {}
+        ids = D.effective_case_ids(rid, {int(req_id)})
+        if not ids:
+            continue
+        marks = ','.join('?' * len(ids))
+        cases = D.q('SELECT id, code, title, priority FROM %s WHERE id IN (%s) ORDER BY code, id'
+                    % (D.t('qt_cases'), marks), tuple(ids))
+        cnt = {'pass': 0, 'fail': 0, 'blocked': 0, 'notrun': 0}
+        for cs in cases:
+            ex = exmap.get(int(cs['id'])) or {}
+            res = (ex.get('result') or 'notrun')
+            if res not in cnt:
+                res = 'notrun'
+            cnt[res] += 1
+            if res == 'fail':
+                failed.append({'case': cs, 'req': req, 'exec': ex})
+        total = len(cases)
+        reqs_out.append({'req': req, 'total': total, 'pass': cnt['pass'], 'fail': cnt['fail'],
+                         'blocked': cnt['blocked'], 'notrun': cnt['notrun'],
+                         'rate': round(cnt['pass'] * 100.0 / total, 0) if total else 0,
+                         'source': source})
+    reqs_out.sort(key=lambda x: (x['req'].get('code') or '', x['req'].get('id') or 0))
+    return {'reqs': reqs_out, 'failed': failed,
+            'conclusion': (r.get('conclusion') or '').strip(),
+            'completed_by': r.get('completed_by') or '',
+            'completed_at': r.get('completed_at') or '',
+            'done': (r.get('status') or '') in ('已完成', '已归档')}
+
 def _case_exec_map(rid):
     rows = D.q('SELECT * FROM %s WHERE round_id=?' % D.t('qt_executions'), (int(rid),))
     return {int(x['case_id']): x for x in rows}
@@ -1526,6 +1569,7 @@ def task_detail(cid):
     has_report = bool(report_count)
     notrun_cases = D.round_notrun_cases(r['id']) if (r and tab == 'report') else []
     product_label = (camp.get('product_code') or (camp.get('name') or '').split(' ')[0] or '—')
+    analysis = _round_analysis(r) if (r and tab == 'report') else None
     if r and int(r.get('pure_regression') or 0):
         status_label = ('回归已完成' if round_done else
                         ('回归执行中' if (r.get('status') or '') == '测试中' else '回归准备中'))
@@ -1543,6 +1587,7 @@ def task_detail(cid):
         exec_options=exec_options, exec_req_options=exec_req_options, exec_qs=exec_qs,
         exec_scope_total=len(D.effective_case_ids(r['id'])) if r else 0,
         retest_rows=retest_rows, retest_done=retest_done, retest_total=retest_total, defects=defects, defect_total=defect_total, defect_open_total=defect_open_total, defect_page=defect_page, defect_pages=defect_pages, defect_status=DEFECT_STATUS, defect_resolution=D.DEFECT_RESOLUTION, defect_close_reason=D.DEFECT_CLOSE_REASON,
+        analysis=analysis,
         report_defects=report_defects, report_defect_stat=report_defect_stat,
         report_defect_open=report_defect_open,
         fix_defects=fix_defects, fix_ids=fix_ids, regression_selected_ids=regression_selected_ids, transfer_pick_defects=transfer_pick_defects,

@@ -428,6 +428,7 @@
           if (!f.disabled && f.name) { extra.append(f.name, f.value); }
         });
       });
+      /* bos-save:action 状态下拉提交后整页跳转 */
       fetch(form.action, {method: 'POST', body: extra, credentials: 'same-origin'})
         .then(function () { location.href = location.pathname; })
         .catch(function () { toast('提交失败，刷新后重试'); });
