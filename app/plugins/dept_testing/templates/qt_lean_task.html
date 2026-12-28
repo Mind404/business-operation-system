@@ -672,7 +672,7 @@
   <div class="qt-card">
     <div class="qt-card-hd"><h3>测试范围</h3><span class="qt-sub">自动带出 + 人工确认；需求只引用需求工单，不在部门测试里二次管理</span></div>
     <div class="qt-note">
-      <b>范围口径</b><span>{% if independent %}独立测试（无版本归属）；{% else %}版本 {{ version or '—' }}；{% endif %}需求 {{ reqs|length }} 条；用例 {{ stats.case_total }} 条（其中未挂需求 {{ base_cases|length }} 条）。下方按需求逐条展示需求工单已经定过的测试方案和转测带入的用例，部门测试不再二次维护{% if scope_req_total > scope_reqs|length %}；共 {{ scope_req_total }} 组需求，本页显示第 {{ scope_req_page }}/{{ scope_req_pages }} 段{% endif %}。</span>
+      <b>范围口径</b><span>{% if independent %}独立测试（无版本归属）；{% else %}版本 {{ version or '—' }}；{% endif %}需求 {{ reqs|length }} 条；用例 {{ stats.case_total }} 条（其中未挂需求 {{ base_cases|length }} 条）{% if independent %}；缺陷复验 {{ retest_total }} 条{% endif %}。下方按需求逐条展示需求工单已经定过的测试方案和转测带入的用例，部门测试不再二次维护{% if scope_req_total > scope_reqs|length %}；共 {{ scope_req_total }} 组需求，本页显示第 {{ scope_req_page }}/{{ scope_req_pages }} 段{% endif %}。</span>
       {% if transfer_scope.version_scope %}
       <div class="qt-small qt-muted" style="margin-top:5px">转测冻结依据：版本构成 {{ transfer_scope.version_scope.hash[:8] }}{% if transfer_scope.version_scope.confirmed_at %} · {{ transfer_scope.version_scope.confirmed_at[:16] }}{% endif %}；需求方案为转测时快照。</div>
       {% endif %}
@@ -720,8 +720,42 @@
       </div>
     </div>
     {% else %}
-    <div class="qt-empty" style="margin-top:12px">当前迭代范围为空。先转测带入需求，或到需求工单锁定测试方案。</div>
+      {% if independent %}
+        {% if retest_rows %}
+        <div class="qt-empty" style="margin-top:12px">本轮没有需求用例：验证对象是下面 {{ retest_rows|length }} 条缺陷。复验结果到「用例执行」页的「缺陷复验」区记录，关闭仍在缺陷详情里做。</div>
+        {% else %}
+        <div class="qt-empty" style="margin-top:12px">这一轮还没有验证对象：回到测试单补选需求/缺陷，或从下方用例库增补用例。</div>
+        {% endif %}
+      {% else %}
+      <div class="qt-empty" style="margin-top:12px">当前迭代范围为空。先转测带入需求，或到需求工单锁定测试方案。</div>
+      {% endif %}
     {% endfor %}
+
+    {% if independent and retest_rows %}
+    <div class="qt-card" style="margin-top:14px">
+      <div class="qt-card-hd"><h3>本轮缺陷复验</h3>
+        <span class="qt-sub">共 {{ retest_rows|length }} 条 · 已复验 {{ retest_done }} 条；这里只读，复验结果在「用例执行」页记</span></div>
+      <div class="qt-table-wrap">
+        <table class="qt-table">
+          <thead><tr><th style="width:170px">缺陷号</th><th>描述</th><th style="width:90px">状态</th><th style="width:120px">来源任务</th><th style="width:100px">复验</th><th style="width:70px">跟踪</th></tr></thead>
+          <tbody>
+          {% for d in retest_rows %}
+            <tr>
+              <td class="qt-mono">{{ d.display_no }}</td>
+              <td><b>{{ (d.title or d.description or '—')|truncate(60) }}</b>
+                <div class="qt-small qt-muted">{{ d.severity or '一般' }} · {{ d.priority or 'P2' }} · 处理人 {{ d.assignee or '未指派' }}{% if d.linked_in %} · 本轮带入复验{% endif %}</div></td>
+              <td><span class="qt-tag {{ 't-amber' if d.status in ('待修复','修复中') else 't-blue' }}">{{ d.status }}</span></td>
+              <td class="qt-small">{{ d.campaign_name or '独立缺陷' }}</td>
+              <td>{% if d.retest_result == '已复验' %}<span class="qt-tag t-green">已复验</span>{% else %}<span class="qt-tag t-gray">未复验</span>{% endif %}</td>
+              <td><a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.defect_detail', bid=d.id, return_to=request.full_path) }}">详情</a></td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="qt-small qt-muted" style="margin-top:8px">要记复验结果：<a href="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='exec', rid=round.id if round else 0) }}">去「用例执行」页 →</a></div>
+    </div>
+    {% endif %}
 
     <div class="qt-scope-grid">
       <form method="get" action="{{ url_for('dept_testing.task_detail', cid=camp.id) }}" class="qt-inline" style="grid-column:1/-1;margin-bottom:8px">

@@ -171,3 +171,9 @@ thead th {
 .do-ajax-error{margin:0 0 12px;padding:9px 12px;border-radius:8px;border:1px solid #fca5a5;
   background:#fef2f2;color:#b91c1c;font-size:13px;line-height:1.6}
 .do-ajax-error[hidden]{display:none}
+
+/* v17.11.0.1 固定前置条件提示 + 禁用按钮看得见 */
+.do-msg-bad{color:#b42318;background:#fdf3f2;border:1px solid #f6d3d0;border-radius:8px;
+  padding:8px 12px;font-size:13px;line-height:1.65;margin-top:8px}
+.do-btn[disabled],.do-btn:disabled{opacity:.5;cursor:not-allowed;box-shadow:none;filter:grayscale(.15)}
+.do-btn.is-off{opacity:.55;cursor:not-allowed;box-shadow:none}

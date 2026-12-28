@@ -288,6 +288,13 @@
   }
 
   /* ---------- v17.10.1.0 表单局部提交：方案页/测试方案页不再整页重载 ---------- */
+  function markSaved(form) {
+    if (!form || !form.elements) return;
+    Array.prototype.forEach.call(form.elements, function (el) {
+      if (!el || (el.tagName !== 'TEXTAREA' && el.tagName !== 'INPUT')) return;
+      try { el.defaultValue = el.value; } catch (e) {}
+    });
+  }
   function formButtons(form) {
     var out = Array.prototype.slice.call(form.querySelectorAll('button[type=submit],input[type=submit]'));
     if (form.id) {
@@ -372,6 +379,9 @@
         }
       }
       setBusy(form, false);
+      // v17.11.0.1：局部保存成功后，把「当前值」变成新的「初始值」。
+      // 否则离页守卫仍拿 el.value 与 el.defaultValue 比，刚保存完也说「还有没保存的内容」。
+      if (j && j.ok && isSave) markSaved(form);
       toast((j && j.msg) || '已完成', (j && j.level === 'error') ? 7000 : 4200);
       if (j && j.ok && j.redirect && isSave) {
         setTimeout(function () { location.href = j.redirect; }, 300);

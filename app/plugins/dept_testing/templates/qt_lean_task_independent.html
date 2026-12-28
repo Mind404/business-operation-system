@@ -85,7 +85,7 @@
 
     <div class="ind-sec">
       <h3><span class="no">2</span>选需求 <span class="qt-muted" style="font-weight:400;font-size:13px">已固定测试方案、未进任何版本</span></h3>
-      <p class="sub">只列“没有版本号 + 方案与测试方案都已锁定”的需求；用例会在创建时从需求测试方案自动复制成快照。</p>
+      <p class="sub">列出所有未进版本的需求：测试方案已固定的可勾（用例按方案快照带进来），没固定的置灰并给去固定的入口。</p>
       <div class="ind-tool">
         <input class="qt-input" type="search" id="ind-dq" value="{{ kw_d or '' }}" placeholder="搜需求单号 / 标题（搜全库，边打边筛）">
         <span class="ind-sel">已选 <b id="ind-d-sel">{{ (form.demand_ids or [])|length }}</b> 条</span>

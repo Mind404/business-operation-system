@@ -1540,12 +1540,23 @@
                 var bs = document.querySelectorAll('button[type="submit"]');
                 for (var i = 0; i < bs.length; i++) { snap(bs[i]); }
             }
+            // v17.11.0.1：服务端本来就 disabled 的按钮（例如「用例没补全不能固定」）不能被这里解开，
+            // 否则模板里的 disabled 永远无效，用户点了没反应还以为已经执行了。
+            function markServerDisabled() {
+                var bs = document.querySelectorAll('button[type="submit"]');
+                for (var i = 0; i < bs.length; i++) {
+                    if (bs[i].disabled && bs[i].dataset.dsServerDisabled === undefined) {
+                        bs[i].dataset.dsServerDisabled = '1';
+                    }
+                }
+            }
             window.dsResetSubmitLocks = function () {
                 var fs = document.querySelectorAll('form[data-submitting="1"]');
                 for (var i = 0; i < fs.length; i++) { delete fs[i].dataset.submitting; }
                 var bs = document.querySelectorAll('button[type="submit"]');
                 for (var j = 0; j < bs.length; j++) {
                     var b = bs[j];
+                    if (b.dataset.dsServerDisabled === '1') { continue; }
                     if (b.style.pointerEvents === 'none') { b.style.pointerEvents = ''; }
                     if (b.disabled) { b.disabled = false; }
                     var o = b.dataset.dsOrigText;
@@ -1557,8 +1568,8 @@
             };
             // 按钮原始文案要在页面脚本改字之前抓住：加载后、以及每次点击/回车提交前
             if (document.readyState === 'loading') {
-                document.addEventListener('DOMContentLoaded', snapAll);
-            } else { snapAll(); }
+                document.addEventListener('DOMContentLoaded', function () { snapAll(); markServerDisabled(); });
+            } else { snapAll(); markServerDisabled(); }
             document.addEventListener('click', function (e) {
                 var b = e.target && e.target.closest ? e.target.closest('button[type="submit"]') : null;
                 if (b) { snap(b); }

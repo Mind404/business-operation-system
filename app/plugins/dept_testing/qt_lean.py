@@ -856,10 +856,14 @@ def _uniq_ints(values):
 
 
 def _ind_demand_where(product='', kw=''):
-    """可选需求的公共条件：没进任何版本、方案与测试方案都已锁定。"""
+    """候选需求的公共条件：没进任何版本、状态在可测区间。
+
+    测试方案是否已固定不再作为 WHERE 条件（v17.11.0.1）：条件写进 SQL 会让“差一步”的需求
+    整条消失，用户只看到空列表。现在全部列出来，能不能勾由 _ind_demand_ready() 逐行判定，
+    做不到的行给出原因和去处。
+    """
     sql = (" FROM demand_order_orders "
            "WHERE COALESCE(version_no,'')='' AND COALESCE(status,'') IN ('方案已定','交付中','待验收确认') "
-           "AND COALESCE(test_plan_locked_at,'')<>'' "
            "AND COALESCE(review_result,'') NOT IN ('不做','不通过','驳回','已拒绝')")
     args = []
     if product:
@@ -871,8 +875,13 @@ def _ind_demand_where(product='', kw=''):
     return sql, args
 
 
+def _ind_demand_ready(row):
+    """一条需求能不能进独立测试：测试方案必须已固定（否则带不出用例快照）。"""
+    return bool(((row or {}).get('test_plan_locked_at') or '').strip())
+
+
 def _ind_demand_meta(rows):
-    """补“已固定方案里的用例数”和“是否已被别的独立测试占用”。"""
+    """补“已固定方案里的用例数”“是否已被别的独立测试占用”“不能选的原因”。"""
     counts, used = {}, {}
     if rows:
         ids = [int(r['id']) for r in rows]
@@ -889,19 +898,29 @@ def _ind_demand_meta(rows):
     for r in rows:
         r['case_count'] = counts.get(int(r['id']), 0)
         r['used'] = used.get(int(r['id']))
+        r['plan_locked'] = _ind_demand_ready(r)
+        r['blocked_reason'] = '' if r['plan_locked'] else '测试方案未固定'
     return rows
 
 
 def _independent_demand_rows(product='', kw=''):
-    """候选需求（按展示上限截断）+ 全库命中总数，供“共 M 条 / 命中 N 条”提示。"""
+    """候选需求（按展示上限截断）+ 全库命中总数 + 可建单/还差一步的条数。
+
+    排序把“方案已固定”的排前面，避免 300 条截断把可选项挤掉。
+    """
     where, args = _ind_demand_where(product, kw)
-    rows = _demand_query('SELECT *' + where + ' ORDER BY id DESC LIMIT %d' % INDEPENDENT_LIST_LIMIT,
-                         tuple(args))
-    total = 0
-    cnt = _demand_query('SELECT COUNT(*) AS n' + where, tuple(args))
+    rows = _demand_query('SELECT *' + where +
+                         ' ORDER BY (COALESCE(test_plan_locked_at,"")<>"") DESC, id DESC LIMIT %d'
+                         % INDEPENDENT_LIST_LIMIT, tuple(args))
+    total, ready = 0, 0
+    cnt = _demand_query('SELECT COUNT(*) AS n, '
+                        'SUM(CASE WHEN COALESCE(test_plan_locked_at,"")<>"" THEN 1 ELSE 0 END) AS r'
+                        + where, tuple(args))
     if cnt:
         total = int(cnt[0].get('n') or 0)
-    return _ind_demand_meta(rows), total
+        ready = int(cnt[0].get('r') or 0)
+    stats = {'total': total, 'ready': ready, 'blocked': max(0, total - ready)}
+    return _ind_demand_meta(rows), stats
 
 
 def _independent_demands_by_ids(ids, product=''):
@@ -975,7 +994,8 @@ def task_independent_new():
     kw_d = (request.values.get('dq') or '').strip()
     kw_b = (request.values.get('bq') or '').strip()
     scope = 'all' if (request.values.get('dscope') or '').strip() == 'all' else 'product'
-    demands, demand_total = _independent_demand_rows(product, kw_d) if product else ([], 0)
+    demands, demand_stats = _independent_demand_rows(product, kw_d) if product else ([], {})
+    demand_total = int((demand_stats or {}).get('total') or 0)
     defects, defect_total = _independent_defect_rows(kw_b, product, scope) if product else ([], 0)
     users = _platform_users()
 
@@ -987,8 +1007,9 @@ def task_independent_new():
         return jsonify({
             'ok': True, 'product': product, 'scope': scope,
             'demand': {'html': render_template('qt_ind_demand_body.html', demands=demands,
-                                               demand_total=demand_total, kw=kw_d, **frag_ctx),
-                       'total': demand_total, 'shown': len(demands)},
+                                               demand_total=demand_total, demand_stats=demand_stats,
+                                               kw=kw_d, **frag_ctx),
+                       'total': demand_total, 'shown': len(demands), 'stats': demand_stats},
             'defect': {'html': render_template('qt_ind_defect_body.html', defects=defects,
                                                defect_total=defect_total, kw=kw_b, **frag_ctx),
                        'total': defect_total, 'shown': len(defects)},
@@ -1035,6 +1056,9 @@ def task_independent_new():
             if not row:
                 errs.append('需求 #%s 不在可测范围里（可能已纳入版本或测试方案未固定）' % oid)
                 continue
+            if not row.get('plan_locked'):
+                errs.append('需求 %s 的测试方案还没固定，带不出用例快照；先去需求工单固定测试方案' % row.get('no'))
+                continue
             if row.get('used'):
                 errs.append('需求 %s 已在独立测试「%s」中，请直接进入该任务' % (row.get('no'), row['used']['name']))
                 continue
@@ -1080,7 +1104,7 @@ def task_independent_new():
     return render_template('qt_lean_task_independent.html', **_ctx(
         page='tasks', products=products, product=product, demands=demands, defects=defects,
         users=users, form=form_state, scope=scope,
-        demand_total=demand_total, defect_total=defect_total, kw_d=kw_d, kw_b=kw_b,
+        demand_total=demand_total, demand_stats=demand_stats, defect_total=defect_total, kw_d=kw_d, kw_b=kw_b,
         demand_limit=INDEPENDENT_DEMAND_LIMIT, defect_limit=INDEPENDENT_DEFECT_LIMIT,
         list_limit=INDEPENDENT_LIST_LIMIT, can_create=True))
 
@@ -1317,9 +1341,15 @@ def task_detail(cid):
                             [(k, v) for k, v in exec_filters.items() if v]) + '&'
     fix_defects = D.round_fix_defects(r['id']) if r else []
     fix_ids = [int(x['id']) for x in fix_defects]
-    defects_all = _task_defects(cid)
+    # v17.11.0.1：本轮缺陷口径唯一——本任务台账 + 本轮带入复验的外部缺陷。
+    # 以前 KPI 只算台账号，带进来的缺陷在范围页/执行页看得到、KPI 却是 0，数字互相打架。
+    linked_defects = D.independent_links(r['id']) if (independent and r) else []
+    linked_ids = {int(x['defect_id']) for x in (linked_defects or [])}
+    defects_all = _task_defects(cid, linked_ids) if linked_ids else _task_defects(cid)
     defect_total = len(defects_all)
     defect_open_total = len([d for d in defects_all if (d.get('status') or '') not in ('已关闭', '已解决')])
+    for _d in defects_all:
+        _d['linked_in'] = int(_d['id']) in linked_ids
     # 缺陷台账每页 50 条；其他页签只取表头需要的计数和最近选择项，避免把百条缺陷全塞进转测页。
     try:
         defect_page = max(1, _as_int(request.args.get('dpage') or 1, 1))
@@ -1363,6 +1393,7 @@ def task_detail(cid):
             if (d.get('status') or '') == '已关闭' or did in retest_seen:
                 continue
             retest_seen.add(did)
+            d['linked_in'] = did in linked_ids
             d['retest_result'] = d.get('retest_result') or '未复验'
             d['retest_note'] = d.get('retest_note') or ''
             retest_rows.append(d)
@@ -1490,7 +1521,6 @@ def task_detail(cid):
     can_prepare = bool(D.can_edit(camp) or _is_test_owner(camp) or _is_product_owner(camp.get('product_code')))
     can_scope = bool(_is_test_owner(camp) and r and r['status'] not in ('已完成', '已归档'))
     round_done = bool(r and r['status'] in ('已完成', '已归档'))
-    linked_defects = D.independent_links(r['id']) if (independent and r) else []
     report_count = D.scalar('SELECT COUNT(*) FROM %s WHERE round_id=?' % D.t('qt_reports'), (r['id'],)) if r else 0
     report_rows = D.q('SELECT * FROM %s WHERE round_id=? ORDER BY id DESC LIMIT 8' % D.t('qt_reports'), (r['id'],)) if r else []
     has_report = bool(report_count)
@@ -3163,15 +3193,22 @@ DEFECT_ACTION_TARGET = {
 def _defect_next_actions(row):
     """当前状态能去的状态 → 动作，供状态下拉使用（不可达的不列，不靠报错兜）。"""
     st = (row.get('status') or '').strip()
+    has_res = bool((row.get('resolution_code') or '').strip())
     out = []
     for target in D.DEFECT_NEXT.get(st, []):
         action = D.DEFECT_STATUS_ACTION.get((st, target))
         if not action:
             continue
+        needs = list(DEFECT_ACTION_NEEDS.get(action, []))
+        # v17.11.0.1：没有解决记录时，关闭必须选结论。
+        # 以前 needs 固定 ['note']，下拉只让填一句话，提交才被服务端拦“不能按验证通过关闭”，
+        # 等于在下拉里埋了一个点了必失败的选项。现在需要什么由这里一处决定。
+        if action == 'close' and not has_res:
+            needs = ['close_resolution', 'note']
         out.append({'status': target, 'action': action,
                     'label': DEFECT_ACTION_TITLE.get(action, action),
                     'label_ui': D.status_label(target),
-                    'needs': DEFECT_ACTION_NEEDS.get(action, [])})
+                    'needs': needs})
     return out
 
 
@@ -3331,6 +3368,14 @@ def _apply_defect_action(row, action, f):
         ver = _defect_is_verifier(row)
         if not note:
             return False, '关闭前写一句结论，记录里要能看出为什么关'
+        # v17.11.0.1：先看“有没有解决记录”，再谈身份。
+        # 以前先按身份推「验证通过」再校验，导致修复中/待修复的缺陷除处理人外谁都被拦，
+        # 而弹窗又没有结论可选，等于死路。现在没有解决记录的一律要求选结论走「结论关闭」。
+        has_res = bool((row.get('resolution_code') or code or '').strip())
+        if not has_res:
+            return False, ('这条还没有解决记录，不能按“验证通过”关闭：'
+                           '在下拉里选一个结论（设计如此/重复缺陷/外部原因/无法重现/延期处理/不予解决）再关；'
+                           '修好了请先在处理区点「提交解决」进待验证，由验证人关闭')
         if ver and not dev:
             reason = '验证通过'
         elif dev and not ver:

@@ -963,12 +963,19 @@ table thead th { vertical-align: middle; }
 .flash-close:hover { opacity: 1; }
 .flash-text { flex: 1; min-width: 0; line-height: 1.5; }
 .flash-hover-hint {
-    margin-left: auto;
+    /* v17.11.0.1：提示默认隐藏，只在悬停/暂停时出现，并跟正文隔一道竖线。
+       以前它常显且字号颜色接近正文，用户会把“悬停暂停”读成错误信息的一部分。 */
+    margin-left: 10px;
+    padding-left: 10px;
+    border-left: 1px solid rgba(15, 23, 42, .18);
     font-size: 12.5px;
     font-weight: 400;
-    opacity: .55;
+    opacity: 0;
     white-space: nowrap;
+    transition: opacity .15s ease;
 }
+.flash-message:hover .flash-hover-hint,
+.flash-message:focus-within .flash-hover-hint { opacity: .7; }
 .flash-message .flash-close { margin-left: 8px; }
 .flash-message.flash-paused {
     box-shadow: 0 6px 22px rgba(15, 23, 42, .22);

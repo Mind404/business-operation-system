@@ -841,6 +841,11 @@
       <h2>{{ '重新固定测试方案' if test_unlock.grant else '固定测试方案' }} <span class="do-muted" style="font-weight:400">{{ '改完立即收回修改窗口' if test_unlock.grant else '固定后需求才进入版本规划候选' }}</span></h2>
       <p class="do-muted" style="margin:-4px 0 10px">固定前请确认：至少 1 条用例；每条用例都有标题、优先级、操作步骤、预期结果；用例分类、测试环境可后补，前置条件可空。固定后部门测试转测会直接带出这批判例；普通用户如需再改，必须走管理员审批。</p>
       <div class="do-muted">固定动作在页面底部统一操作条（共 {{ test_summary.custom_count }} 条用例）{% if not test_summary.case_total %}；先保存至少一条需求用例{% endif %}</div>
+      {% if not test_summary.case_total %}
+      <div class="do-msg-bad">现在还不能固定：这一单还没有需求用例。先在下方「测试用例」区保存至少 1 条，固定按钮才会亮起来。</div>
+      {% elif test_summary.locked_count < test_summary.case_total %}
+      <div class="do-msg-bad">现在还不能固定：{{ test_summary.case_total - test_summary.locked_count }} 条用例缺标题/优先级/步骤/预期，补全后才能锁定。</div>
+      {% endif %}
       {# v17.9.53.5：固定按钮改为提交整张测试方案表单（formaction 指向锁定路由），
          正文、贴图 token、附件随固定一起提交，先在服务端落库再校验，不再丢失已填内容。 #}
     </div>
@@ -851,10 +856,11 @@
         <button class="do-btn" type="button" id="tpCacheBtn">缓存</button>
         <button class="do-btn" type="submit" form="tpForm">保存草稿</button>
         {% if can_test_design_edit and (row['status'] == '待测试方案' or test_unlock.grant) %}
-        <button class="do-btn primary" type="submit" form="tpForm"
+        {% set _lock_blocked = (not test_summary.case_total) or (test_summary.locked_count < test_summary.case_total) %}
+        <button class="do-btn primary{{ ' is-off' if _lock_blocked }}" type="submit" form="tpForm" id="tpLockBtn"
                 formaction="{{ url_for('demand_order.test_design_lock', order_id=row['id']) }}"
-                onclick="return confirm('固定测试方案后用例只读，普通用户需管理员审批才能再改，确定？')"
-                {{ 'disabled' if not test_summary.case_total }}>{{ '重新固定测试方案' if test_unlock.grant else '固定测试方案' }}</button>
+                onclick="return tpLockGuard()"
+                {% if _lock_blocked %}data-lock-blocked="1" aria-disabled="true" title="用例还不满足固定条件：先补全用例再固定"{% endif %}>{{ '重新固定测试方案' if test_unlock.grant else '固定测试方案' }}</button>
         {% endif %}
       </div>
     </div>
@@ -873,6 +879,19 @@
     {% endif %}
 
     {% endif %}
+
+    <script>
+    /* v17.11.0.1：固定按钮禁用时也要给一句话，别让人以为「点了没反应＝已经固定了」 */
+    function tpLockGuard() {
+      var b = document.getElementById('tpLockBtn');
+      if (b && b.dataset.lockBlocked === '1') {
+        var msg = '现在还不能固定：先补全需求用例（标题/优先级/步骤/预期），按钮才会亮。';
+        if (window.TransferUI && TransferUI.toast) { TransferUI.toast(msg, 6000); } else { alert(msg); }
+        return false;
+      }
+      return confirm('固定测试方案后用例只读，普通用户需管理员审批才能再改，确定？');
+    }
+    </script>
 
   {% elif tab == 'confirm' %}
     {% if not scheme_locked and row['status'] in ('待评审', '待方案') %}

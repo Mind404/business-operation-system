@@ -173,8 +173,20 @@ def main():
     except Exception:
         sys.exit('需要 Pillow（pip install pillow）')
 
-    # 1. 清理 1×1 占位图（旧演示数据）
+    # 0. 演示库首次运行可能还没建贴图表：先按运行时同一份 schema 建好，保证脚本可重复执行
     con = sqlite3.connect(biz)
+    con.executescript('''
+        CREATE TABLE IF NOT EXISTS paste_images (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT UNIQUE, owner TEXT, orig_name TEXT,
+            stored TEXT, mime TEXT, size INTEGER DEFAULT 0, created_at TEXT DEFAULT '');
+        CREATE TABLE IF NOT EXISTS paste_links (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT, ref_type TEXT, ref_id INTEGER,
+            field TEXT, seq INTEGER DEFAULT 0, created_at TEXT DEFAULT '');
+        CREATE INDEX IF NOT EXISTS idx_paste_links_ref ON paste_links(ref_type, ref_id, field, seq);
+    ''')
+    con.commit()
+
+    # 1. 清理 1×1 占位图（旧演示数据）
     for token, stored in con.execute(
             "SELECT token, stored FROM paste_images WHERE size < 200").fetchall():
         con.execute('DELETE FROM paste_links WHERE token=?', (token,))
