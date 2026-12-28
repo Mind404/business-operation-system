@@ -221,6 +221,18 @@
     var box = hiddenFor(ta);
     if (box && box.value) { paintStrip(ta, box); }
     ensureHL(ta);
+    // 退格/选中删除把 [图N] 删掉后，同步把图片收走并重新编号
+    var syncTimer = null;
+    ta.addEventListener('input', function () {
+      if (ta.__compacting) { return; }
+      if (ta.classList.contains('paste-hl-off')) { return; }   // 输入法组合期不打断
+      if (syncTimer) { clearTimeout(syncTimer); }
+      // 只有在「连 [ 或 图N 片段都不剩」时才当成清空，避免手改到一半把图全收走
+      syncTimer = setTimeout(function () {
+        var v = ta.value || '';
+        compactTa(ta, { dropAll: !/\[|图[0-9]/.test(v) });
+      }, 380);
+    });
     ta.addEventListener('paste', function (ev) {
       var dt = ev.clipboardData || window.clipboardData;
       if (!dt || !dt.files || !dt.files.length) { return; }
@@ -250,13 +262,23 @@
      正文被手工改过（删掉某一段占位符）时，编号列表里会留下没人引用的图，
      重载后就会出现「有缩略图但正文里没有对应编号」的错位。这里按正文出现顺序
      重新编号，并把编号列表收敛成一一对应。 */
-  function compactTa(ta) {
+  function compactTa(ta, opts) {
     var box = hiddenFor(ta);
-    if (!box) { return; }
+    if (!box || ta.__compacting) { return; }
     var list = tokens(box);
     if (!list.length) { return; }
     var v = ta.value || '';
-    if (!/\[图\d{1,2}\]/.test(v)) { return; }
+    // 正文里一个 [图N] 都不剩：说明用户用退格/删除把图引完了，图片一并收走
+    if (!/\[图\d{1,2}\]/.test(v)) {
+      if (!opts || !opts.dropAll) { return; }
+      ta.__compacting = 1;
+      box.value = '';
+      paintStrip(ta, box);
+      refreshHL(ta);
+      ta.__compacting = 0;
+      fireInput(ta);
+      return;
+    }
     var map = {}, out = [], next = 1, changed = false;
     var body = v.replace(/\[图(\d{1,2})\]/g, function (m, d) {
       var k = parseInt(d, 10);
@@ -269,10 +291,15 @@
       if (rep !== m) { changed = true; }
       return rep;
     });
+    var sameTokens = out.join(',') === list.join(',');
+    if (sameTokens && !changed) { return; }   // 没有变化就不要重建缩略图，避免图片闪一下
+    ta.__compacting = 1;
     box.value = out.join(',');
-    if (changed) { ta.value = body; fireInput(ta); }
+    if (changed) { ta.value = body; }
     paintStrip(ta, box);
     refreshHL(ta);
+    ta.__compacting = 0;
+    if (changed) { fireInput(ta); }
   }
 
   function compactForm(form) {
