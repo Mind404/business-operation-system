@@ -328,6 +328,17 @@ def file_download(fid):
     if f.get('status') == 'missing' or not f.get('stored_path'):
         flash('原文件已缺失，无法下载；可查看来源与关键节点。', 'error')
         return redirect(url_for('file_center.file_detail', fid=fid))
+    if not os.path.isfile(_safe_local(f['stored_path'])):
+        # 索引还在、磁盘文件没了：顺手把状态纠正为缺失，避免列表一直显示“在库”
+        try:
+            con = _db()
+            con.execute("UPDATE fc_files SET status='missing', updated_at=? WHERE id=?", (now(), fid))
+            con.commit()
+            con.close()
+        except Exception:
+            pass
+        flash('原文件已缺失（磁盘上没有这个文件），已标记为缺失；可查看来源与关键节点。', 'error')
+        return redirect(url_for('file_center.file_detail', fid=fid))
     _download_log(f, '下载')
     src = f.get('source_url') or ''
     if src and any(src.startswith(prefix) for prefix in ('/demand_orders/', '/wbs/', '/dept_testing/')):
@@ -777,6 +788,11 @@ def bundle_download(bid):
     b = bundle_mod.get_bundle(bid)
     if not b or not b.get('zip_path'):
         abort(404)
+    # v17.11.4.2：备份恢复/手工清理后 zip 可能不在磁盘上。
+    # 以前直接把 404 页面丢给用户；现在回资料包页并说明原因。
+    if not os.path.isfile(_safe_local(b['zip_path'])):
+        flash('资料包文件缺失（zip 不在磁盘上），请重新生成资料包后再下载。', 'error')
+        return redirect(url_for('file_center.bundle_detail', bid=bid))
     event(bundle_id=bid, event_type='download', actor=_op(), detail={'target': 'zip'})
     log_operation('资料中心', '下载资料包', b.get('bundle_no') or str(bid), _op())
     return _send_local(b['zip_path'], os.path.basename(b['zip_path']))

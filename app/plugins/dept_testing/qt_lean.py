@@ -1999,7 +1999,9 @@ def _save_exec_one(camp, r, case_id, result, actual, remark, cid):
     case = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_cases'), (case_id,)) or {}
     result = (result or 'notrun').strip()
     if result not in D.RESULTS:
-        result = 'notrun'
+        # v17.11.4.2：以前非法结果会被静默改成“未执行”，接口还回 ok，
+        # 手工构造请求/旧客户端传了脏值时，用户看到“已保存”但结果没落地。
+        return None, '执行结果不合法：只能是未执行 / 通过 / 不通过 / 阻塞'
     text = (actual or remark or '').strip()
     old = D.one('SELECT * FROM %s WHERE round_id=? AND case_id=?' % D.t('qt_executions'),
                 (r['id'], case_id))
