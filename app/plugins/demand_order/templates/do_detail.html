@@ -849,8 +849,8 @@
     {% endif %}
     {% endif %}
 
-    {% if row['status'] == '方案已定' and test_summary.locked %}
-    <div class="do-card" style="border-color:#bbf7d0;background:#f7fffb">
+    {% if test_summary.locked %}
+    <div class="do-card" id="tpLockedCard" style="border-color:#bbf7d0;background:#f7fffb">
       <h2>测试方案已锁定 <span class="do-muted" style="font-weight:400">版本规划已可见</span></h2>
       <p class="do-muted" style="margin:0 0 10px">测试方案已锁定：共 {{ test_summary.locked_count }} 条用例{% set ref_n = test_cases|selectattr('is_linked')|list|length %}{% if ref_n %}（其中 {{ ref_n }} 条为公共用例引用，公共库不产生副本）{% endif %}；转测时按版本快照复制到对应测试任务。</p>
       <div class="do-actions">
@@ -1335,7 +1335,9 @@ document.addEventListener('keydown', function(e){
    和已选附件一起冲掉，逼得人必须先点保存，打断制定方案的思路。 */
 (function(){
   /* v17.11.3.1：把「固定条件提示卡」也纳入局部刷新，否则保存用例后提示/计数还是旧的 */
-  var PART_IDS = ['caseBlock', 'case-form', 'tpFixGate', 'tpActionBar'];
+  /* v17.11.4.3：锁定后整页的形态会换（用例表单/操作条消失、「测试方案已锁定」卡片出现），
+     这两块也要跟着换；新页面里已经不该出现的块，旧页面里要一并删掉，不能留着过期表单。 */
+  var PART_IDS = ['caseBlock', 'case-form', 'tpFixGate', 'tpActionBar', 'tpLockedCard'];
 
   function applyCaseParts(doc){
     var applied = 0;
@@ -1344,8 +1346,7 @@ document.addEventListener('keydown', function(e){
       var fresh = doc.getElementById(id);
       var cur = document.getElementById(id);
       if(!fresh){
-        /* 新页面里这块已经不该出现（例如固定条件卡在锁定后消失），把旧的清掉，别留着过期提示 */
-        if(cur && id === 'tpFixGate'){ cur.parentNode.removeChild(cur); }
+        if(cur){ cur.parentNode.removeChild(cur); }
         continue;
       }
       if(!cur){ continue; }
@@ -1373,7 +1374,10 @@ document.addEventListener('keydown', function(e){
       .then(function(res){
         if(box){ box.style.opacity = ''; }
         var doc = new DOMParser().parseFromString(res.html, 'text/html');
-        if(!applyCaseParts(doc)){ location.href = res.url; return; }
+        /* v17.11.4.3：锁定后新出现的「测试方案已锁定」卡片是页面级兄弟块，局部替换塞不进去；
+           这种情况直接整页换新，避免出现「库已锁定、屏上还是可编辑表单」的旧画面。 */
+        var needFull = !!(doc.getElementById('tpLockedCard') && !document.getElementById('tpLockedCard'));
+        if(needFull || !applyCaseParts(doc)){ location.replace(res.url); return; }
         afterApply(res.url);
         var maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
         window.scrollTo(0, Math.min(y, maxY));

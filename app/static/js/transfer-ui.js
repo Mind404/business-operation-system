@@ -414,12 +414,16 @@
       if (j && j.ok && j.redirect && isSave) {
         setTimeout(function () {
           /* v17.11.3.1：目标只是同一页换个锚点时，location.href 不会真的重新加载，
-             页面会停在旧状态（固定成功后还显示「固定测试方案」按钮）。 */
+             页面会停在旧状态（固定成功后还显示「固定测试方案」按钮）。
+             v17.11.4.3：状态类动作（固定/锁定/流转）之后一律整页取新文档，
+             URL 上加一次性参数：绕开浏览器前进后退缓存与局部换页缓存，
+             并且用 replace 不新增历史项，防止按后退又回到动作前的旧画面。 */
+          var go = String(j.redirect);
           try {
-            var t = new URL(j.redirect, location.href), c = new URL(location.href);
-            if (t.pathname === c.pathname && t.search === c.search) { location.reload(); return; }
+            var t = new URL(go, location.href);
+            go = t.pathname + t.search + (t.search ? '&' : '?') + '_ts=' + Date.now() + t.hash;
           } catch (err) {}
-          location.href = j.redirect;
+          location.replace(go);
         }, 300);
         return;
       }

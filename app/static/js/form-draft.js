@@ -309,7 +309,11 @@
         function status(kind, text) {
             if (opts.onStatus) { opts.onStatus(kind, text); }
         }
-        function dropBanner() { if (banner && banner.parentNode) { banner.parentNode.removeChild(banner); } banner = null; }
+        function dropBanner() {
+            if (banner && banner.parentNode) { banner.parentNode.removeChild(banner); }
+            banner = null;
+            if (el.__hlSync) { try { el.__hlSync(); } catch (e) {} }
+        }
         function showBanner(value, ts) {
             dropBanner();
             banner = document.createElement('div');
@@ -327,7 +331,13 @@
                 dropBanner();
                 status('local', '本机草稿已丢弃，当前页内容不变。');
             });
-            el.parentNode.insertBefore(banner, el);
+            /* v17.11.4.3：贴图高亮层的 textarea 被包在 .paste-hl-wrap 里（.paste-hl 绝对定位贴 wrap 顶部）。
+               原来插在 textarea 前面，等于插进了 wrap 内部，textarea 被顶下去 50 多像素，
+               而半透明的 .paste-hl 还贴在 wrap 顶部，提示条上就出现一层重影。
+               统一插到 wrap 外面（字段容器的位置），wrap 内部结构一点都不动。 */
+            var anchor = (el.closest && el.closest('.paste-hl-wrap')) || el;
+            (anchor.parentNode || el.parentNode).insertBefore(banner, anchor);
+            if (el.__hlSync) { try { el.__hlSync(); } catch (e) {} }
         }
         function save(label) {
             var draft = {v: 1, ts: Date.now(), data: {value: el.value}, url: location.href, title: document.title};

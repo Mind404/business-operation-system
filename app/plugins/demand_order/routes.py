@@ -5188,12 +5188,14 @@ def test_design_lock(order_id):
     if not plan_note:
         return _reply(False, '固定测试方案前必须填写「测试方案」正文（测试范围、策略、环境与出口标准）；内容未保存，请补写后再固定', 'error', 'case-form')
     summary = test_assets.plan_summary(dict(row))
+    # v17.11.4.3：先判「有没有用例 / 用例是否完整」再动锁定标记。
+    # 原来先 lock_plan 落库、再在校验不过时返回错误，库已锁、页面还提示不能固定，两边说法不一致。
+    if not summary['case_total']:
+        return _reply(False, '锁定前至少需要 1 条需求用例', 'error', 'case-form')
     ok, msg = test_assets.lock_plan(dict(row), _my_name())
     if not ok:
         return _reply(False, msg, 'error', 'case-form')
     locked = summary['custom_count']
-    if not locked:
-        return _reply(False, '锁定前至少需要 1 条需求用例', 'error', 'case-form')
     db = get_db()
     db.execute('UPDATE %s SET status=?, test_plan_locked_by=?, test_plan_locked_at=?, updated_at=? WHERE id=?'
                % _t(L_ORDERS), ('方案已定', _my_name(), _now(), _now(), order_id))

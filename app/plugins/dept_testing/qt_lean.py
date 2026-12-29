@@ -2534,8 +2534,10 @@ def defect_detail(bid):
         _defect_relations(row) & {'assignee', 'verifier', 'reporter', 'owner', 'admin'})
     users = _defect_users(keep=[row.get('assignee')])
     names = {u['username']: u['label'] for u in users}
+    # v17.11.4.3：「已关闭」不从状态下拉里给，关闭统一走右上角「关闭缺陷」（带结论与留痕）。
     next_actions = [x for x in _defect_next_actions(row)
-                    if acts.get(x['action']) and x['status'] != (row.get('status') or '')]
+                    if acts.get(x['action']) and x['status'] != (row.get('status') or '')
+                    and x['action'] != 'close']
     if acts.get('extend_hang') and (row.get('status') or '') == '挂起':
         next_actions.append({'status': '挂起', 'action': 'extend_hang', 'label': '继续挂起',
                              'label_ui': '挂起', 'needs': ['note'], 'extend': True})
@@ -2642,8 +2644,10 @@ def defect_page(bid):
     if row['round_frozen']:
         # 冻结后不能再推进修复状态，提示直接说能干什么，别让人去找一个点不动的按钮
         row['next_hint'] = '本轮已完成，测试结论冻结；这条只做收尾：关闭、挂起或转成需求'
+    # v17.11.4.3：详情页状态下拉不再给「已关闭」，关闭统一走右上角「关闭缺陷」按钮
     next_actions = [x for x in _defect_next_actions(row)
-                    if acts.get(x['action']) and x['status'] != (row.get('status') or '')]
+                    if acts.get(x['action']) and x['status'] != (row.get('status') or '')
+                    and x['action'] != 'close']
     for x in next_actions:
         x['label_ui'] = D.status_label(x['status'])
     try:
