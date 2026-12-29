@@ -196,7 +196,7 @@
                         <button class="btn btn-primary" type="submit">保存规则</button>
                         <a class="btn" href="{{ url_for('workflow.admin_rules') }}">取消</a>
                         {% if trigger %}
-                        <button class="btn btn-danger" type="submit" formaction="{{ url_for('workflow.admin_trigger_delete', trigger_id=trigger.id) }}" formmethod="post" onclick="return confirm('确定删除这条规则？删除后该范围按未配置直通处理。');" style="margin-left:auto;">删除这条规则</button>
+                        <button class="btn btn-danger" type="submit" formaction="{{ url_for('workflow.admin_trigger_delete', trigger_id=trigger.id) }}" formmethod="post" onclick="return BosDialog.guard(this, '确定删除这条规则？删除后该范围按未配置直通处理。');" style="margin-left:auto;">删除这条规则</button>
                         {% endif %}
                     </div>
                 </div>

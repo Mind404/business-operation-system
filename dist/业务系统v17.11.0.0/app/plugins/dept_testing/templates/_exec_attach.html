@@ -1,0 +1,31 @@
+{# v17.11.0.0：用例执行证据与「实现方案」同一套附件用法——选文件 + 上传按钮 + 就地刷新 #}
+{% macro exec_attach(exec_id, case_id, rid, atts, can_edit, next_url) %}
+<div class="exec-att" data-attach-field="exec-{{ exec_id }}">
+  <div class="qt-att-list">
+    {% for a in atts %}
+    <span class="qt-inline" style="gap:4px">
+      <a class="qt-tag t-blue" href="{{ url_for('dept_testing.attachment_download', aid=a.id) }}"
+         title="{{ a.original_name or a.file_name }}">{{ (a.original_name or a.file_name or '附件')[0:16] }}</a>
+      {% if can_edit %}
+      <form method="post" action="{{ url_for('dept_testing.attachment_delete', aid=a.id) }}" data-ajax-attach="1" style="display:inline">
+        <input type="hidden" name="case_id" value="{{ case_id }}">
+        <input type="hidden" name="next" value="{{ next_url }}">
+        <button class="qt-btn qt-btn-sm qt-btn-danger" style="padding:0 5px;line-height:16px" title="删除这个证据">×</button>
+      </form>
+      {% endif %}
+    </span>
+    {% else %}
+    <span class="qt-small qt-muted">暂无证据</span>
+    {% endfor %}
+  </div>
+  {% if can_edit %}
+  <form method="post" enctype="multipart/form-data" action="{{ url_for('dept_testing.attachment_upload', rid=rid) }}"
+        data-ajax-attach="1" style="display:flex;gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap">
+    <input type="hidden" name="case_id" value="{{ case_id }}">
+    <input type="hidden" name="next" value="{{ next_url }}">
+    <input type="file" name="files" multiple style="font-size:12px;max-width:130px">
+    <button class="qt-btn qt-btn-sm" type="submit" style="font-size:12px">上传证据</button>
+  </form>
+  {% endif %}
+</div>
+{% endmacro %}

@@ -41,12 +41,12 @@
           </div>
           <div class="nowrap">
             {% if qt_admin and f.status == '待处理' %}
-            <form method="post" action="{{ url_for('dept_testing.feedback_to_defect', fid=f.id) }}" style="display:inline" onsubmit="return confirm('把这条反馈转成缺陷（待定位）？')">
+            <form method="post" action="{{ url_for('dept_testing.feedback_to_defect', fid=f.id) }}" style="display:inline" onsubmit="return BosDialog.guard(this, '把这条反馈转成缺陷（待定位）？')">
               <button class="qt-btn qt-btn-sm">转缺陷</button>
             </form>
             {% endif %}
             {% if qt_admin or f.created_by == qt_me %}
-            <form method="post" action="{{ url_for('dept_testing.feedback_delete', fid=f.id) }}" style="display:inline" onsubmit="return confirm('删除这条反馈？')">
+            <form method="post" action="{{ url_for('dept_testing.feedback_delete', fid=f.id) }}" style="display:inline" onsubmit="return BosDialog.guard(this, '删除这条反馈？')">
               <button class="qt-btn qt-btn-sm qt-btn-danger">删除</button>
             </form>
             {% endif %}

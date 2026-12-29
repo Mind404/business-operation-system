@@ -35,7 +35,7 @@
                     <td style="padding:10px 14px;color:#374151;">{{ '%.1f KB'|format(o.bytes/1024) if o.bytes else '-' }}</td>
                     <td style="padding:10px 14px;">
                         <form method="post" action="{{ url_for('admin_db_cleanup_drop') }}"
-                              onsubmit="return confirm('确认删除表「{{ o.name }}」？\n该表数据将永久丢失，建议先备份数据库。');"
+                              onsubmit="return BosDialog.guard(this, '确认删除表「{{ o.name }}」？\n该表数据将永久丢失，建议先备份数据库。');"
                               style="display:inline;">
                             <input type="hidden" name="table_name" value="{{ o.name }}">
                             <button type="submit" style="background:#dc2626;color:#fff;border:none;border-radius:6px;padding:5px 12px;font-size:13px;cursor:pointer;">删除</button>

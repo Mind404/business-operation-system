@@ -357,12 +357,12 @@ window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0,
       .catch(function () { setStatus('网络异常，稍后重试', 'warn'); });
   }
 
-  function doSave(force) {
+  async function doSave(force) {
     if (!CAN_WRITE) { setStatus('只读权限，不能保存', 'warn'); return; }
     if (!app) return;
     if (fallbackBlank && !force) { setStatus('原文档数据异常：要覆盖成这张空白表，请点上方「保存」再确认', 'warn'); return; }
     if (fallbackBlank && force) {
-      var okOver = window.confirm('当前打开的是空白表（原文档数据无法解析）。继续保存会把服务端原内容覆盖成空白表，确定吗？');
+      var okOver = await BosDialog.confirm('当前打开的是空白表（原文档数据无法解析）。继续保存会把服务端原内容覆盖成空白表，确定吗？');
       if (!okOver) return;
     }
     if (!force && !dirty) return;
@@ -430,8 +430,8 @@ window.__uvDiag = { status: 'running', httpStatus: 0, contentType: '', bytes: 0,
         manualSave();
       });
     }
-    document.getElementById('uv-sync').addEventListener('click', function () {
-      if (dirty && !confirm('当前有未保存的本地修改，强制同步将丢弃这些修改。确认继续？')) return;
+    document.getElementById('uv-sync').addEventListener('click', async function () {
+      if (dirty && !(await BosDialog.confirm('当前有未保存的本地修改，强制同步将丢弃这些修改。确认继续？'))) return;
       dirty = false; lastSaved = null;
       fetchState(true);
     });

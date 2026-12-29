@@ -15,10 +15,11 @@ import workflow_engine as wf
 
 workflow_bp = Blueprint('workflow', __name__, url_prefix='/workflow')
 
-_WF_STATUS_CN = {
-    'running': '进行中', 'completed': '已完成', 'rejected': '已驳回',
-    'cancelled': '已取消', 'error': '异常', 'draft': '草稿',
-}
+# v17.11.2.0：文案收敛到 app/enums.py（审批实例状态与缺陷/需求同一注册表）
+try:
+    from enums import WORKFLOW_STATUS_CN as _WF_STATUS_CN
+except ImportError:
+    from app.enums import WORKFLOW_STATUS_CN as _WF_STATUS_CN
 
 
 def _workflow_return_url(inst, fallback=None):

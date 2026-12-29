@@ -258,7 +258,7 @@ function toggleWbsLegend(){
     </span>
     {% if can_quickadd %}
     <form method="post" action="{{ url_for('wbs.wbs_compact_codes', pid=p.id) }}" style="margin:0;"
-          onsubmit="return confirm('按当前父子关系重排全部 WBS 编号？任务、负责人、进度和附件都不变，只改编号。');">
+          onsubmit="return BosDialog.guard(this, '按当前父子关系重排全部 WBS 编号？任务、负责人、进度和附件都不变，只改编号。');">
         <button type="submit" style="padding:6px 14px;background:#4338ca;color:#fff;border:none;border-radius:5px;cursor:pointer;font-size:13.5px;">整理编号</button>
     </form>
     {% endif %}
@@ -447,7 +447,7 @@ function toggleWbsLegend(){
                 {% if t.done_req == '待审批' %}
                 <button type="button" class="done-tag done-tag-wait" data-tid="{{ t.id }}" data-name="{{ t.name|e }}"
                         title="任务负责人已提交完成申请{% if t.done_req_by %}（{{ t.done_req_by }}）{% endif %}"
-                        onclick="{% if can_edit_project or current_role in ('admin','platform_admin') %}doneReview({{ t.id }}, this){% else %}alert('已提交完成申请，等待项目负责人审批；审批通过后才变「已完成」。'){% endif %}">完成待审</button>
+                        onclick="{% if can_edit_project or current_role in ('admin','platform_admin') %}doneReview({{ t.id }}, this){% else %}BosDialog.toast('已提交完成申请，等待项目负责人审批；审批通过后才变「已完成」。'){% endif %}">完成待审</button>
                 {% elif t.done_req == '已驳回' %}
                 <span class="done-tag done-tag-reject" title="完成申请被驳回：{{ t.done_req_note or '未填原因' }}">已驳回</span>
                 {% endif %}
@@ -467,7 +467,7 @@ function toggleWbsLegend(){
                 {% set notes_count = (t.notes|from_json|length) if t.notes else 0 %}
                 {% if t.can_note %}
                 <button type="button" class="wbs-ico-btn{% if notes_count > 0 %} has{% endif %}{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %} muted{% endif %}"
-                        onclick="{% if current_role in ('admin','platform_admin') or t.approval_status=='已通过' %}showNotes({{ t.id }}, this){% else %}alert('任务审批通过后才能登记进展');{% endif %}"
+                        onclick="{% if current_role in ('admin','platform_admin') or t.approval_status=='已通过' %}showNotes({{ t.id }}, this){% else %}BosDialog.toast('任务审批通过后才能登记进展');{% endif %}"
                         title="{% if current_role not in ('admin','platform_admin') and t.approval_status!='已通过' %}任务审批通过后才能登记进展{% else %}查看/登记进展{% endif %}（{{ notes_count }} 条）">
                     <svg class="wbs-ico" width="13" height="13" aria-hidden="true"><use href="#wbs-i-note"></use></svg>
                     <b>{{ notes_count }}</b>
@@ -502,7 +502,7 @@ function toggleWbsLegend(){
             </td>
             {% if can_delete_tasks %}
             <td class="wbs-td-c">
-                <form method="post" action="{{ url_for('wbs.wbs_task_delete', tid=t.id) }}" style="display:inline;" onsubmit="return confirm('确认删除？')">
+                <form method="post" action="{{ url_for('wbs.wbs_task_delete', tid=t.id) }}" style="display:inline;" onsubmit="return BosDialog.guard(this, '确认删除？')">
                     <button type="submit" style="background:none;border:none;color:#c0392b;cursor:pointer;font-size:13px;">删</button>
                 </form>
             </td>
@@ -903,7 +903,7 @@ if (!IS_ADMIN) {
 
 function tryImport() {
     if (!IS_ADMIN && PROJECT_APPROVAL !== '已通过') {
-        alert('项目正在等待管理员审批，审批通过后才能导入任务。');
+        BosDialog.toast('项目正在等待管理员审批，审批通过后才能导入任务。');
         return;
     }
     // v13.0.0.21：导入前先自动下载当前计划快照，用户在快照基础上改，避免忘记留底
@@ -949,11 +949,11 @@ function onImportFileChosen(input) {
             keepVisible: true,
             onOk: function (res) {
                 TransferUI.hide(0);
-                if (!res) { alert('预览没取到，请重试'); return; }
+                if (!res) { BosDialog.toast('预览没取到，请重试'); return; }
                 renderImportPreview(res, f.name);
             },
-            onErr: function (msg) {
-                if (confirm('差异预览没取到（' + msg + '），是否直接导入？')) doImportNow();
+            onErr: async function (msg) {
+                if (await BosDialog.confirm('差异预览没取到（' + msg + '），是否直接导入？')) doImportNow();
             }
         });
         return;
@@ -961,8 +961,8 @@ function onImportFileChosen(input) {
     fetch('/wbs/' + PID + '/import', { method: 'POST', body: fd })
         .then(r => r.json())
         .then(res => renderImportPreview(res, f.name))
-        .catch(() => {
-            if (confirm('差异预览没取到，是否直接导入？')) doImportNow();
+        .catch(async () => {
+            if (await BosDialog.confirm('差异预览没取到，是否直接导入？')) doImportNow();
         });
 }
 
@@ -1052,7 +1052,7 @@ function doImportNow() {
                 window.location.href = (xhr && xhr.responseURL) || ('/wbs/' + PID);
             },
             onErr: function () {
-                alert('导入失败，请重试');
+                BosDialog.toast('导入失败，请重试');
                 if (btn) { btn.disabled = false; btn.textContent = '确认导入'; }
             }
         });
@@ -1060,7 +1060,7 @@ function doImportNow() {
     }
     fetch('/wbs/' + PID + '/import', { method: 'POST', body: fd })
         .then(r => { window.location.href = r.url || ('/wbs/' + PID); })
-        .catch(() => { alert('导入失败，请重试'); if (btn) { btn.disabled = false; btn.textContent = '确认导入'; } });
+        .catch(() => { BosDialog.toast('导入失败，请重试'); if (btn) { btn.disabled = false; btn.textContent = '确认导入'; } });
 }
 
 function importTipClose() {
@@ -1079,34 +1079,34 @@ document.addEventListener('keydown', function (e) {
     if (notes && notes.style.display === 'block') closeNotes();
 });
 
-function batchApprove(action) {
+async function batchApprove(action) {
     const tip = action === 'approve' ? '确认通过本项目所有待审批任务？' : '确认驳回本项目所有待审批任务？';
-    if (!confirm(tip)) return;
+    if (!(await BosDialog.confirm(tip))) return;
     fetch(`/wbs/project/${PID}/tasks/approve`, {
         method: 'POST',
         headers: {'Content-Type': 'application/x-www-form-urlencoded'},
         body: `action=${action}`
     }).then(r => r.json()).then(d => {
         if (d.ok) location.reload();
-        else alert(d.msg || '操作失败');
+        else BosDialog.toast(d.msg || '操作失败');
     });
 }
 
-function resubmitTasks() {
-    if (!confirm('确认重新提交本项目所有被驳回的任务？')) return;
+async function resubmitTasks() {
+    if (!(await BosDialog.confirm('确认重新提交本项目所有被驳回的任务？'))) return;
     fetch(`/wbs/project/${PID}/tasks/resubmit`, {method: 'POST'})
     .then(r => r.json()).then(d => {
-        if (d.ok) { alert(`已重新提交 ${d.count} 条任务，等待管理员审批`); location.reload(); }
-        else alert(d.msg || '操作失败');
+        if (d.ok) { BosDialog.toast(`已重新提交 ${d.count} 条任务，等待管理员审批`); location.reload(); }
+        else BosDialog.toast(d.msg || '操作失败');
     });
 }
 
-function resubmitProject() {
-    if (!confirm('确认重新提交该项目审批？')) return;
+async function resubmitProject() {
+    if (!(await BosDialog.confirm('确认重新提交该项目审批？'))) return;
     fetch(`/wbs/project/${PID}/resubmit`, {method: 'POST'})
     .then(r => r.json()).then(d => {
         if (d.ok) location.reload();
-        else alert(d.msg || '操作失败');
+        else BosDialog.toast(d.msg || '操作失败');
     });
 }
 
@@ -1196,9 +1196,9 @@ function openTextEditor(el, tid, field, old, opts) {
             const imgs = Array.prototype.filter.call(dt.files, f => /^image\/(png|jpeg|gif|webp)$/i.test(f.type || ''));
             if (!imgs.length) return;
             ev.preventDefault();
-            if (pasteTokens.length + imgs.length > 5) { alert('一个字段最多贴 5 张图'); return; }
+            if (pasteTokens.length + imgs.length > 5) { BosDialog.toast('一个字段最多贴 5 张图'); return; }
             imgs.forEach(f => {
-                if (f.size > 5 * 1024 * 1024) { alert('单张图不能超过 5MB'); return; }
+                if (f.size > 5 * 1024 * 1024) { BosDialog.toast('单张图不能超过 5MB'); return; }
                 const fd = new FormData();
                 fd.append('file', f, f.name || 'paste.png');
                 status.textContent = '正在上传图片…';
@@ -1289,9 +1289,9 @@ function openTextEditor(el, tid, field, old, opts) {
         if (window.uiLockScroll) uiLockScroll(false);
         if (saved) clearDraft();
     };
-    const requestClose = () => {
+    const requestClose = async () => {
         if (saving || closed) return;
-        if (isDirty() && !confirm('当前修改尚未保存，确定关闭并放弃吗？')) return;
+        if (isDirty() && !(await BosDialog.confirm('当前修改尚未保存，确定关闭并放弃吗？'))) return;
         clearDraft();
         close();
     };
@@ -1630,7 +1630,7 @@ document.querySelectorAll('.cell').forEach(el => {
                     if (res.reload) { location.reload(); return; }
                     el.textContent = res.disp || pickedDisplay || v;
                 }
-                else { alert(res.msg||'保存失败'); el.textContent = old; }
+                else { BosDialog.toast(res.msg||'保存失败'); el.textContent = old; }
                 el.dataset.editing = '';
             }).catch(()=>{ el.textContent = old; el.dataset.editing=''; });
         };
@@ -1694,7 +1694,7 @@ function markDonePending(tid, tr, msg) {
             sel.parentNode.appendChild(btn);
         }
     }
-    if (msg) alert(msg);
+    if (msg) BosDialog.toast(msg);
 }
 let doneTid = null;
 function doneReview(tid, btn) {
@@ -1713,13 +1713,13 @@ function submitDone(action) {
     if (!doneTid) return;
     var noteEl = document.getElementById('doneNote');
     var note = noteEl ? noteEl.value.trim() : '';
-    if (action === 'reject' && !note) { alert('驳回必须填写原因'); return; }
+    if (action === 'reject' && !note) { BosDialog.toast('驳回必须填写原因'); return; }
     var tid = doneTid;
     fetch(`/wbs/task/${tid}/done_review`, {
         method: 'POST', headers: {'Content-Type': 'application/json'}, cache: 'no-store',
         body: JSON.stringify({action: action, note: note})
     }).then(r => r.json()).then(res => {
-        if (!res.ok) { alert(res.msg || '操作失败'); return; }
+        if (!res.ok) { BosDialog.toast(res.msg || '操作失败'); return; }
         closeDone();
         if (res.status) wbsSetRow(tid, res.status, null);
         if (res.progress !== undefined) wbsSetRow(tid, null, res.progress);
@@ -1737,7 +1737,7 @@ function submitDone(action) {
         }
         if (res.ancestors) res.ancestors.forEach(a => wbsSetRow(a.id, a.status, a.progress));
         if (window.wbsRefreshStatus) window.wbsRefreshStatus();
-    }).catch(() => alert('操作失败，请重试'));
+    }).catch(() => BosDialog.toast('操作失败，请重试'));
 }
 
 // 状态下拉
@@ -1757,7 +1757,7 @@ document.querySelectorAll('.status-select').forEach(sel => {
                     markDonePending(sel.dataset.tid, trP, null);
                     if (res.ancestors) res.ancestors.forEach(a => wbsSetRow(a.id, a.status, a.progress));
                     if (window.wbsRefreshStatus) window.wbsRefreshStatus();
-                    alert(res.msg || '已提交完成申请，等待项目负责人审批；进度先按 95% 记');
+                    BosDialog.toast(res.msg || '已提交完成申请，等待项目负责人审批；进度先按 95% 记');
                     return;
                 }
                 sel.dataset.prev = sel.value;
@@ -1775,11 +1775,11 @@ document.querySelectorAll('.status-select').forEach(sel => {
                 if (window.BosSave) window.BosSave.markSaved(sel, {where: 'server'});
                 if (window.wbsRefreshStatus) window.wbsRefreshStatus();
             } else {
-                alert(res.msg || '保存失败');
+                BosDialog.toast(res.msg || '保存失败');
                 sel.value = oldVal;
                 sel.style.background = sel.value==='已完成'?'#d4edda':sel.value==='进行中'?'#cce5ff':sel.value==='阻塞'?'#f8d7da':'#fff';
             }
-        }).catch(()=>{ sel.value = oldVal; alert('保存失败，请重试'); });
+        }).catch(()=>{ sel.value = oldVal; BosDialog.toast('保存失败，请重试'); });
     });
 });
 
@@ -1795,14 +1795,14 @@ document.querySelectorAll('.prog-range').forEach(r => {
             method:'POST', headers:{'Content-Type':'application/json'},
             body: JSON.stringify({field:'progress', value:r.value})
         }).then(res=>res.json()).then(d=>{
-            if (!d.ok) { alert(d.msg||'保存失败'); return; }
+            if (!d.ok) { BosDialog.toast(d.msg||'保存失败'); return; }
             // v17.10.0.3：拖到 100 但当前用户不是项目负责人/管理员 → 只记完成申请，回显 95%
             if (d.pending) {
                 wbsSetRow(r.dataset.tid, '进行中', 95);
                 markDonePending(r.dataset.tid, r.closest('tr'), null);
                 if (d.ancestors) d.ancestors.forEach(a => wbsSetRow(a.id, a.status, a.progress));
                 if (window.wbsRefreshStatus) window.wbsRefreshStatus();
-                alert(d.msg || '已提交完成申请，等待项目负责人审批；进度先按 95% 记');
+                BosDialog.toast(d.msg || '已提交完成申请，等待项目负责人审批；进度先按 95% 记');
                 return;
             }
             // v13.0.0.29：进度到 100 会自动转已完成；0-100 之间会把未开始转进行中；父任务同步上卷
@@ -1821,7 +1821,7 @@ document.querySelectorAll('.prog-range.locked').forEach(r => {
         r.addEventListener(ev, e => {
             e.preventDefault();
             e.stopPropagation();
-            alert('任务审批通过后才能调整进度');
+            BosDialog.toast('任务审批通过后才能调整进度');
         });
     });
 });
@@ -1832,7 +1832,7 @@ document.querySelectorAll('.status-select.locked').forEach(s => {
         s.addEventListener(ev, e => {
             e.preventDefault();
             e.stopPropagation();
-            alert('任务审批通过后才能修改状态');
+            BosDialog.toast('任务审批通过后才能修改状态');
         });
     });
 });
@@ -1841,7 +1841,7 @@ document.querySelectorAll('.status-select.locked').forEach(s => {
 document.querySelectorAll('.prog-val').forEach(el => {
     el.addEventListener('click', () => {
         const tid = el.dataset.tid;
-        if (el.dataset.lock) { alert('任务审批通过后才能调整进度'); return; }
+        if (el.dataset.lock) { BosDialog.toast('任务审批通过后才能调整进度'); return; }
         if (!tid || el.dataset.editing) return;
         const old = el.textContent;
         const input = document.createElement('input');
@@ -1870,16 +1870,16 @@ document.querySelectorAll('.prog-val').forEach(el => {
                         if (d.ancestors) d.ancestors.forEach(a => wbsSetRow(a.id, a.status, a.progress));
                         if (window.wbsRefreshStatus) window.wbsRefreshStatus();
                         el.dataset.editing = '';
-                        alert(d.msg || '已提交完成申请，等待项目负责人审批；进度先按 95% 记');
+                        BosDialog.toast(d.msg || '已提交完成申请，等待项目负责人审批；进度先按 95% 记');
                         return;
                     }
                     el.textContent = v + '%';
                     if (window.BosSave) window.BosSave.markSaved(el, {where: 'server'});
                     const r = el.parentElement.querySelector('.prog-range');
                     if (r) { r.value = v; r.style.setProperty('--fill', v + '%'); }
-                } else { alert(d.msg||'保存失败'); el.textContent = old; }
+                } else { BosDialog.toast(d.msg||'保存失败'); el.textContent = old; }
                 el.dataset.editing = '';
-            }).catch(()=>{ el.textContent = old; el.dataset.editing=''; alert('保存失败，请重试'); });
+            }).catch(()=>{ el.textContent = old; el.dataset.editing=''; BosDialog.toast('保存失败，请重试'); });
         };
         input.onkeydown = e => { if(e.key==='Enter') input.blur(); };
     });
@@ -1888,18 +1888,18 @@ document.querySelectorAll('.prog-val').forEach(el => {
 // 产出物上传走 attModalFile（见下方产出物弹窗），这里不再保留占位实现
 
 // 产出物删除（传错文件后替换）
-function delFile(tid, filename, show_name) {
-    if (!confirm('确认删除产出物「' + show_name + '」？删除后可重新上传替换。')) return;
+async function delFile(tid, filename, show_name) {
+    if (!(await BosDialog.confirm('确认删除产出物「' + show_name + '」？删除后可重新上传替换。'))) return;
     const body = 'filename=' + encodeURIComponent(filename);
     fetch(`/wbs/task/${tid}/del_attachment`, {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body})
     .then(r=>r.json()).then(res => {
-        if (!res.ok) { alert(res.msg || '删除失败'); return; }
+        if (!res.ok) { BosDialog.toast(res.msg || '删除失败'); return; }
         // v17.9.39.1：原位摘掉这一条，不再整页 reload（reload 会让长表格闪一下、还丢滚动位置）
         var files = attFiles().filter(function (f) { return (f.raw || f.name) !== filename; });
         attSetFiles(files);
         attRenderList();
     })
-    .catch(()=> alert('删除失败，请重试'));
+    .catch(()=> BosDialog.toast('删除失败，请重试'));
 }
 
 // v17.9.39.0：产出物弹窗——列表里有文件名、下载、删除；底部可继续上传。列内只留 📎n 图标。
@@ -1986,7 +1986,7 @@ function closeAttModal() {
     if (!inp || !upBtn) return;
     upBtn.addEventListener('click', function () {
         if (!attCurBtn) return;
-        if (!inp.files || !inp.files[0]) { alert('先选择一个文件，再点「上传到「产出物」」'); return; }
+        if (!inp.files || !inp.files[0]) { BosDialog.toast('先选择一个文件，再点「上传到「产出物」」'); return; }
         var fd = new FormData();
         fd.append('file', inp.files[0]);
         // v17.10.0.3：走 XHR 拿真实上传百分比（原 fetch 没有上传进度，大文件时界面完全静止）
@@ -2000,20 +2000,20 @@ function closeAttModal() {
                     attRenderList();
                     inp.value = '';
                 },
-                onErr: function (msg) { alert(msg); inp.value = ''; }
+                onErr: function (msg) { BosDialog.toast(msg); inp.value = ''; }
             });
         } else {
             fetch('/wbs/task/' + attCurBtn.dataset.tid + '/upload', { method: 'POST', body: fd })
                 .then(r => r.json())
                 .then(res => {
-                    if (!res.ok) { alert(res.msg || '上传失败'); return; }
+                    if (!res.ok) { BosDialog.toast(res.msg || '上传失败'); return; }
                     var files = attFiles();
                     files.push({ raw: res.path, name: attStripPrefix(res.name) });
                     attSetFiles(files);
                     attRenderList();
                     inp.value = '';
                 })
-                .catch(() => alert('上传失败，请检查网络后重试'));
+                .catch(() => BosDialog.toast('上传失败，请检查网络后重试'));
         }
     });
 })();
@@ -2072,14 +2072,14 @@ function cancelEdit(idx, oldText) {
 }
 function saveNote(tid, idx) {
     const v = document.getElementById('note-edit-' + idx).value.trim();
-    if (!v) { alert('内容不能为空'); return; }
+    if (!v) { BosDialog.toast('内容不能为空'); return; }
     fetch(`/wbs/task/${tid}/note/update`, {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({index: idx, content: v})
     }).then(r=>r.json()).then(res => {
         if (res.ok) { showNotes(tid); }
-        else alert(res.msg || '更新失败');
-    }).catch(() => alert('更新失败'));
+        else BosDialog.toast(res.msg || '更新失败');
+    }).catch(() => BosDialog.toast('更新失败'));
 }
 let noteSubmitting = false;
 function submitNote() {
@@ -2098,8 +2098,8 @@ function submitNote() {
             if (typeof res.count === 'number') setNoteBadge(res.count);
             showNotes(currentTid, null, true);   // 静默校准弹窗内列表
         }
-        else alert(res.msg||'提交失败');
-    }).catch(() => alert('提交失败，请检查网络后重试'))
+        else BosDialog.toast(res.msg||'提交失败');
+    }).catch(() => BosDialog.toast('提交失败，请检查网络后重试'))
       .finally(() => {
           noteSubmitting = false;
           if (btn) { btn.disabled = false; btn.textContent = '提交'; }

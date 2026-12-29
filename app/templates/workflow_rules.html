@@ -339,8 +339,8 @@
                     <span>{{ modes.get(r.mode, r.mode) }} · {{ '启用' if r.enabled else '停用' }} · 只影响新提交</span>
                     <div class="rl-acts">
                         <a class="rl-act" href="{{ url_for('workflow.admin_rule_edit', plugin_id=g.plugin_id, event_key=e.key, rule=r.id) }}">编辑</a>
-                        <form method="post" action="{{ url_for('workflow.admin_trigger_toggle', trigger_id=r.id) }}" onsubmit="return confirm('确定切换这条规则的启停状态？');"><button class="rl-act" type="submit">{{ '停用' if r.enabled else '启用' }}</button></form>
-                        <form method="post" action="{{ url_for('workflow.admin_trigger_delete', trigger_id=r.id) }}" onsubmit="return confirm('删除后该范围不再审批，业务会按未配置策略处理；确定删除？');"><button class="rl-act danger" type="submit">删除</button></form>
+                        <form method="post" action="{{ url_for('workflow.admin_trigger_toggle', trigger_id=r.id) }}" onsubmit="return BosDialog.guard(this, '确定切换这条规则的启停状态？');"><button class="rl-act" type="submit">{{ '停用' if r.enabled else '启用' }}</button></form>
+                        <form method="post" action="{{ url_for('workflow.admin_trigger_delete', trigger_id=r.id) }}" onsubmit="return BosDialog.guard(this, '删除后该范围不再审批，业务会按未配置策略处理；确定删除？');"><button class="rl-act danger" type="submit">删除</button></form>
                     </div>
                 </div>
                 <div class="rl-chain">
@@ -554,7 +554,7 @@
                 <tbody>
                 {% for s in subscriptions %}
                 <tr><td>{{ s.plugin_id }}</td><td><code>{{ s.event_type }}</code></td><td><code>{{ s.action }}</code></td><td>{{ '是' if s.enabled else '否' }}</td>
-                    <td><form method="post" action="{{ url_for('workflow.admin_subscription_delete', sub_id=s.id) }}" onsubmit="return confirm('删除该订阅？');"><button class="btn" type="submit">删除</button></form></td></tr>
+                    <td><form method="post" action="{{ url_for('workflow.admin_subscription_delete', sub_id=s.id) }}" onsubmit="return BosDialog.guard(this, '删除该订阅？');"><button class="btn" type="submit">删除</button></form></td></tr>
                 {% endfor %}
                 </tbody>
             </table>

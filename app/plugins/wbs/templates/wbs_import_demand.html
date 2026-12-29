@@ -63,7 +63,7 @@
   </div>
 
   <form method="post" action="{{ url_for('wbs.wbs_import_demand', pid=p.id) }}"
-        onsubmit="return confirm('确认把勾选的需求导入本项目？已在项目里的需求会自动跳过。');">
+        onsubmit="return BosDialog.guard(this, '确认把勾选的需求导入本项目？已在项目里的需求会自动跳过。');">
     <div class="dimp-card">
       <div class="dimp-bar" style="margin-bottom:12px;">
         <div>

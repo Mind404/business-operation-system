@@ -38,7 +38,7 @@
             {% endif %}
             {% if is_manager %}
             <form method="post" action="{{ url_for('univer_sheet.purge_room', rid=r.id) }}" style="flex-shrink:0;margin:0;"
-                  onsubmit="return confirm('确认彻底删除「{{ r.name }}」？该操作不可恢复！');">
+                  onsubmit="return BosDialog.guard(this, '确认彻底删除「{{ r.name }}」？该操作不可恢复！');">
                 <button type="submit" style="padding:8px 16px;background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;border-radius:8px;font-size:13.5px;cursor:pointer;">🗑 彻底删除</button>
             </form>
             {% endif %}

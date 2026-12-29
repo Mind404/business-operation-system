@@ -1,0 +1,440 @@
+/* ==========================================================================
+   v17.9.18.9 全站可读性校准层
+   目标：低分辨率显示器上正文、标签、说明、按钮和输入边界都清楚可辨。
+   原则：字号与语义色统一，不用无差别加粗，不破坏现有布局和业务交互。
+   本文件必须最后加载（base.html 末尾），用于收敛各插件自己的字号/灰色体系。
+   ========================================================================== */
+:root {
+  --read-ink: #111827;
+  --read-ink-2: #1f2937;
+  --read-ink-3: #334155;
+  --read-meta: #475569;
+  --read-meta-2: #52637a;
+  --read-line: #c7d3e2;
+  --read-line-strong: #b3c2d4;
+  --read-focus: #2563eb;
+  --read-bg: #f4f7fb;
+}
+
+/* ---------- 基础正文与层级 ---------- */
+body {
+  font-size: 15px;
+  color: var(--read-ink-2);
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+.page-header h2 { color: var(--read-ink); font-size: 21px; font-weight: 800; }
+.page-header .page-desc { color: var(--read-meta); font-size: 14px !important; line-height: 1.6; }
+.content-body { color: var(--read-ink-2); }
+small, .text-sm { font-size: 13px; line-height: 1.55; }
+.text-muted, .muted, .text-secondary { color: var(--read-meta-2) !important; }
+
+/* ---------- 侧边栏：分组标题、子菜单、页脚不再发灰 ---------- */
+.sidebar .nav-group-title,
+.sidebar .nav-subgroup-title {
+  color: #e8f0ff !important;
+  opacity: 1 !important;
+  font-size: 12.5px !important;
+  font-weight: 700 !important;
+  letter-spacing: .35px;
+}
+.sidebar .nav-item { color: #edf3ff !important; font-size: 14px; }
+.sidebar .nav-subgroup .nav-item { color: #e3ecfb !important; font-size: 13.5px; }
+.sidebar .nav-item:hover { color: #fff !important; }
+.sidebar .nav-item.active { color: #fff !important; font-weight: 700; }
+.sidebar .logo-text span { color: #dbe7ff !important; opacity: 1 !important; font-size: 12px !important; }
+.sidebar .sidebar-footer { color: #e3ecfb !important; font-size: 12.5px !important; }
+.sidebar .data-flow-hint { opacity: 1 !important; color: #dce8fb !important; }
+.sidebar > div > div[style*="font-size"] { color: #cbd9ef !important; }
+
+/* ---------- 页头、卡片、分区标题 ---------- */
+.panel-header h3 { font-size: 16px; color: var(--read-ink); }
+.panel-tip .tip-content { color: var(--read-ink-3); }
+h1, h2, h3, h4 { color: var(--read-ink); }
+.do-card h2, .qt-card h3, .vp-card h3, .fc-panel h2, .fc-panel h3 {
+  color: var(--read-ink) !important;
+  font-size: 15.5px;
+}
+
+/* ---------- 通用按钮、标签、状态 ---------- */
+.btn { min-height: 38px; font-size: 14px; font-weight: 600; }
+.btn-sm { min-height: 34px; font-size: 13px; }
+.module-tab { font-size: 14px; color: var(--read-meta); }
+.status-tag, .priority, .tag, .link-req {
+  font-size: 12.5px;
+  line-height: 1.45;
+  font-weight: 600;
+}
+.do-pill, .qt-tag, .fc-chip, .vp-tag, .wvd-tag, .vimp-tag {
+  font-size: 12px !important;
+  line-height: 1.5;
+  font-weight: 600;
+}
+
+/* ---------- 表格：保留密度，但表头与正文达到可读尺寸 ---------- */
+.data-table { font-size: 14px; }
+.data-table th {
+  color: #31435c !important;
+  font-size: 13px;
+  font-weight: 700 !important;
+  letter-spacing: .1px;
+}
+.data-table td { color: #24344d; font-size: 14px; line-height: 1.55; }
+.fc-table, .do-table, .dq-table, .ov2-table { font-size: 13.5px; }
+.fc-table th, .do-table th, .dq-table th, .ov2-table th {
+  color: #33465f !important;
+  font-size: 13px;
+  font-weight: 700;
+}
+.fc-table td, .do-table td, .dq-table td, .ov2-table td { color: #24344d; line-height: 1.55; }
+.qt-table { font-size: 13.5px; }
+.qt-table th { color: #33465f; font-size: 13px; font-weight: 700; }
+.qt-table td { color: #24344d; line-height: 1.55; }
+
+/* ---------- 表单：标签、输入值、占位符、边框和焦点 ---------- */
+.form-group label, .do-label, .do-formgrid label, .qt-field label,
+.vp-field label, .fc-field label {
+  color: var(--read-ink-3) !important;
+  font-size: 13.5px !important;
+  font-weight: 700;
+  line-height: 1.5;
+}
+.form-group input[type="text"], .form-group input[type="number"],
+.form-group input[type="date"], .form-group input[type="password"],
+.form-group input[type="email"], .form-group select, .form-group textarea,
+.do-input, .do-select, .do-textarea, .qt-input, .qt-select, .qt-textarea,
+.vp-input, .vp-select, .vp-textarea, .fc-input, .fc-select {
+  font-size: 14px !important;
+  color: var(--read-ink) !important;
+  border-color: var(--read-line-strong) !important;
+  background: #fff;
+}
+.form-group input::placeholder, .form-group textarea::placeholder,
+.do-input::placeholder, .do-textarea::placeholder,
+.qt-input::placeholder, .qt-textarea::placeholder,
+.fc-input::placeholder, .vp-input::placeholder {
+  color: #5f7086 !important;
+  opacity: 1 !important;
+}
+.form-group input:focus, .form-group select:focus, .form-group textarea:focus,
+.do-input:focus, .do-select:focus, .do-textarea:focus,
+.qt-input:focus, .qt-select:focus, .qt-textarea:focus,
+.fc-input:focus, .fc-select:focus, .vp-input:focus, .vp-select:focus {
+  border-color: var(--read-focus) !important;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, .18) !important;
+  outline: none !important;
+}
+.input-sm { min-height: 36px !important; font-size: 13.5px !important; }
+
+/* ---------- 需求工单：说明、表头、字段标签统一 ---------- */
+.do-wrap { font-size: 15px; }
+.do-muted, .dq-muted, .dov-muted, .my-sub span {
+  color: var(--read-meta-2) !important;
+  font-size: 12.5px !important;
+  line-height: 1.55;
+}
+.do-head p, .dq-flow-top p, .dq-detail-title small, .dov-section-head p {
+  color: var(--read-meta) !important;
+  font-size: 13.5px !important;
+}
+.do-kv div, .do-readonly { font-size: 13.5px; }
+.do-kv b { font-size: 14px; }
+.dq-next-title, .dq-stage-label, .dq-count-label, .dq-table-note { color: var(--read-meta) !important; }
+.dq-table th { font-size: 13px !important; }
+.dq-muted { font-size: 12.5px !important; }
+
+/* ---------- 部门测试：整体正文从 13.5 提到 15，辅助文字不低于 12.5 ---------- */
+.qt-wrap { font-size: 15px; color: var(--read-ink-2); }
+.qt-head p, .qt-card-hd .qt-sub, .qt-kpi .lab, .qt-kpi .hint, .qt-help, .qt-note,
+.qt-empty, .qt-list .meta, .qt-bar-sub { color: var(--read-meta) !important; }
+.qt-head p { font-size: 13.5px; }
+.qt-card-hd .qt-sub, .qt-kpi .lab { font-size: 13px; }
+.qt-kpi .hint, .qt-help, .qt-list .meta, .qt-bar-sub { font-size: 12.5px; }
+.qt-empty, .qt-note, .qt-check, .qt-legend li { font-size: 13.5px; }
+.qt-btn { font-size: 13.5px; font-weight: 600; }
+.qt-btn-sm { font-size: 12.5px; }
+.qt-code, .qt-mono { font-size: 12.5px; }
+
+/* ---------- 版本规划 ---------- */
+.vp-page-head p { color: var(--read-meta) !important; font-size: 13.5px !important; }
+.vp-btn { font-size: 13.5px; font-weight: 600; }
+.vp-btn-sm { font-size: 12.5px; }
+.vp-muted, .vp-sub, .vp-help { color: var(--read-meta-2) !important; font-size: 13px !important; }
+
+/* ---------- 资料中心 ---------- */
+.fc-page { font-size: 15px; color: var(--read-ink-2); }
+.fc-head p, .fc-muted, .fc-empty, .fc-pager, .fc-event, .fc-source-more, .fc-source-tabs .split {
+  color: var(--read-meta-2) !important;
+}
+.fc-muted, .fc-pager, .fc-event, .fc-source-more { font-size: 13px !important; }
+.fc-btn { font-size: 13.5px; font-weight: 600; }
+.fc-btn.sm { font-size: 12.5px; }
+.fc-nav a, .fc-source-tabs a { font-size: 13.5px; }
+.fc-code { font-size: 12.5px; }
+
+/* ---------- 兜底：历史页面内联的极小字号 ---------- */
+[style*="font-size:9px"], [style*="font-size: 9px"],
+[style*="font-size:9.5px"], [style*="font-size: 9.5px"],
+[style*="font-size:10px"], [style*="font-size: 10px"],
+[style*="font-size:10.5px"], [style*="font-size: 10.5px"] { font-size: 12px !important; }
+[style*="font-size:11px"], [style*="font-size: 11px"] { font-size: 12.5px !important; }
+
+/* 1366×768 等低高度屏幕：字号放大后压缩导航纵向留白，确保最后一项不被页脚挡住 */
+@media (max-height: 840px) {
+  .sidebar-header { padding: 15px 14px !important; }
+  .sidebar .nav-menu { padding: 8px 0; }
+  .sidebar .nav-group { margin-bottom: 4px; }
+  .sidebar .nav-group-title { padding: 7px 20px 3px !important; }
+  .sidebar .nav-subgroup-title { padding-top: 6px !important; margin-top: 2px !important; }
+  .sidebar .nav-item { padding: 9px 20px !important; }
+  .sidebar .nav-subgroup .nav-item { padding-left: 28px !important; }
+  .sidebar .sidebar-footer { padding: 12px 16px !important; }
+}
+
+/* 顶栏全局搜索：输入值与边界也按同一套可读性标准 */
+.global-search-input {
+  font-size: 14px;
+  color: var(--read-ink-2);
+  border-color: var(--read-line);
+  background: #fff;
+}
+.global-search-input::placeholder { color: #5f7086; opacity: 1; }
+.global-search-input:focus {
+  border-color: var(--read-focus);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, .18);
+}
+
+/* 登录/注册卡片保留原有更大的输入字号，不被通用表单规则缩小 */
+.login-container .form-control {
+  font-size: 15px !important;
+  border-color: var(--read-line-strong) !important;
+}
+.login-container .form-group label { font-size: 14px !important; }
+
+.fc-btn, .vp-btn, .qt-btn, .do-btn { white-space: nowrap; }
+
+/* ==========================================================================
+   v17.9.19.0 第一眼可读性：品牌名、侧栏操作、表格字号、语义色与窄屏表格
+   针对 1920/1600/1366/1280/1024 以及 Windows 125%/150% 缩放复核后补强。
+   ========================================================================== */
+
+/* 侧栏品牌：深蓝底上必须白字，避免被全局 h1 颜色覆盖 */
+.sidebar .logo-text h1 { color: #ffffff !important; }
+
+/* 侧栏底部操作：原来 #93a4c4 在深蓝上对比度约 3:1，且被内联样式锁死 */
+.sidebar #navEditBtn,
+.sidebar #navResetBtn {
+  color: #dbe7ff !important;
+  background: rgba(255, 255, 255, .06) !important;
+  border-color: rgba(255, 255, 255, .38) !important;
+}
+.sidebar #navEditBtn:hover,
+.sidebar #navResetBtn:hover {
+  color: #ffffff !important;
+  background: rgba(255, 255, 255, .12) !important;
+}
+.sidebar #navEditHint { color: #cbd9ef !important; }
+.sidebar-footer > div[style*="font-size"] { color: #cbd9ef !important; }
+
+/* 窄屏侧栏不再让“交付物”断成单字 */
+@media (max-width: 1100px) {
+  .sidebar .data-flow-hint { display: none; }
+}
+
+/* 页面主标题：统一到 24px，版本/测试/资料/需求/WBS 不再忽大忽小 */
+.page-header h1,
+.dq-head h1,
+.qt-head h1,
+.vp-page-head h1,
+.fc-head h1 { font-size: 24px !important; line-height: 1.35 !important; letter-spacing: -.02em; }
+
+/* 页头说明文字统一 14px，避免“正文 15、说明 12.5”的断层 */
+.dq-head p,
+.qt-head p,
+.vp-page-head p,
+.fc-head p { font-size: 14px !important; line-height: 1.65 !important; }
+
+/* 表格正文从 13.5 提到 14.5；表头 13.5，保持密度但不再“淡而小” */
+.data-table,
+.dq-table,
+.qt-table,
+.fc-table,
+.do-table,
+.ov2-table,
+.vp-table { font-size: 14.5px; }
+.data-table th,
+.dq-table th,
+.qt-table th,
+.fc-table th,
+.do-table th,
+.ov2-table th,
+.vp-table th { font-size: 13.5px; }
+.data-table td,
+.dq-table td,
+.qt-table td,
+.fc-table td,
+.do-table td,
+.ov2-table td,
+.vp-table td { font-size: 14.5px; line-height: 1.6; }
+
+/* 需求标题、WBS 项目名是行内第一视觉点，单独再提一级 */
+.dq-name,
+.wbs-name { font-size: 15.5px !important; line-height: 1.5 !important; }
+.vp-table td b { font-size: 14.5px; }
+
+/* 状态标签统一 12.5，不再出现 12px 的“小字色块” */
+.do-pill, .qt-tag, .fc-chip, .vp-tag, .wvd-tag, .vimp-tag { font-size: 12.5px !important; }
+
+/* 语义色对比度补强：原绿 3.5:1、琥珀 3.2:1、归档灰 3.9:1，均低于正文 4.5:1 */
+.res-pass { color: #0b7a5f !important; }
+.res-blocked { color: #a85400 !important; }
+.vp-tag.t-no { background: #eef2f7 !important; color: #475569 !important; }
+.vp-tag.t-wait { background: #fff1dc !important; color: #8a4b08 !important; }
+
+/* “不做 0”这类零值桶降权，避免和有待办的桶抢视觉焦点 */
+.vp-pool-state.is-zero { background: #f8fafc; border-color: #e8edf5; }
+.vp-pool-state.is-zero .s-num { color: #64748b; }
+.vp-pool-state.is-zero .s-sub { color: #64748b; }
+
+/* 工作台待办表在 1024 下允许横向滚动，来源列不再把文字挤成竖排 */
+.todo-list.open { overflow-x: auto; }
+.todo-table { min-width: 760px; }
+
+/* 部门测试表：1024 下保持 7 列可读，操作列吸附右侧 */
+.qt-table { min-width: 980px; }
+.qt-table .qt-ops { min-width: 120px; }
+
+/* 需求工单：1024 下整表横向滚动，不再把标题压成 3–5 字一行的窄柱 */
+.dq-sheet { min-width: 980px; }
+
+/* 小屏表格滚动条统一可见，避免用户不知道右侧还有列 */
+.dq-table-wrap, .qt-table-wrap, .vp-table-wrap, .wbs-table-wrap {
+  scrollbar-width: thin;
+  scrollbar-color: #c7d2e4 #eef3fb;
+}
+
+/* 1366/1024：审批总览只保留“标题 + 有待审批的入口”，把首屏让给「我的待办」 */
+@media (max-width: 1400px) {
+  .admin-approval-panel .panel-sub,
+  .admin-approval-panel .approval-note { display: none; }
+}
+
+@media (max-width: 1400px) {
+  #my-todos .panel-sub,
+  .approval-zero-note { display: none; }
+}
+@media (max-width: 1100px) {
+  .hero-focus { display: none; }
+}
+
+.wbs-inline-open { display: none; }
+
+@media (max-width: 1100px) {
+  #my-todos .todo-table { min-width: 100%; }
+  .qt-table { border-collapse: separate; border-spacing: 0; }
+  .qt-table .qt-ops { width: 104px; min-width: 104px; }
+  /* 1024 部门测试任务表：藏“当前迭代/软件版本”，把确认、进度、通过失败、打开放同屏 */
+  .qt-task-table { min-width: 100% !important; }
+  .qt-task-table th:nth-child(2), .qt-task-table td:nth-child(2),
+  .qt-task-table th:nth-child(3), .qt-task-table td:nth-child(3) { display: none; }
+  .qt-task-table th:nth-child(1) { width: 32%; }
+  .qt-task-table th:nth-child(4) { width: 15%; }
+  .qt-task-table th:nth-child(5) { width: 21%; }
+  .qt-task-table th:nth-child(6) { width: 16%; }
+  .qt-task-table .qt-ops { position: static !important; box-shadow: none !important; }
+  /* WBS：1024 下藏“负责人/任务数/操作列”，改用项目名旁的“进入”，保证状态同屏 */
+  .wbs-list { min-width: 100% !important; }
+  .wbs-list th:nth-child(2), .wbs-list td:nth-child(2),
+  .wbs-list th:nth-child(5), .wbs-list td:nth-child(5),
+  .wbs-list th:nth-child(7), .wbs-list td:nth-child(7) { display: none; }
+  .wbs-list th:nth-child(1) { width: 33%; }
+  .wbs-list th:nth-child(3) { width: 29%; }
+  .wbs-list th:nth-child(4) { width: 18%; }
+  .wbs-list th:nth-child(6) { width: 20%; }
+  .wbs-inline-open { display: inline-block; margin-left: 8px; font-size: 13px; font-weight: 600; color: #1d4ed8; white-space: nowrap; }
+  .wbs-name { display: inline; }
+  .wbs-dates { white-space: normal !important; font-size: 12.5px; }
+  .wbs-month-badge { font-size: 12px; padding: 1px 5px; }
+}
+
+/* 版本需求池：0 值桶降到“占位信息”，不与有值桶抢视觉权重 */
+.vp-pool-state.is-zero {
+  background: transparent;
+  border-style: dashed;
+  box-shadow: none;
+  opacity: .72;
+}
+.vp-pool-state.is-zero .s-num { font-size: 20px; }
+
+/* 768 高度：侧栏压缩行距，让“数据开放接口”等末项也在首屏可见 */
+@media (max-height: 820px) {
+  .sidebar-header { padding: 12px 16px; }
+  .nav-menu { padding: 6px 0; }
+  .nav-item { padding-top: 6px; padding-bottom: 6px; line-height: 1.25; }
+  .nav-group { margin-bottom: 2px; }
+  .nav-group-title { padding-top: 5px; padding-bottom: 1px; }
+  .sidebar-footer { padding: 8px 16px; }
+  .nav-admin-tools { display: none; }
+  .data-flow-hint { display: none; }
+}
+
+/* 需求工单 1024：保留“需求 / 版本响应 / 当前节点 / 预计时间”，首屏直接看到逾期 */
+@media (max-width: 1100px) {
+  .dq-sheet { min-width: 100% !important; }
+  .dq-sheet th[data-col="source"], .dq-sheet td[data-col="source"],
+  .dq-sheet th[data-col="adopted"], .dq-sheet td[data-col="adopted"],
+  .dq-sheet th[data-col="closed"], .dq-sheet td[data-col="closed"] { display: none; }
+  .dq-sheet th[data-col="demand"] { width: 48% !important; }
+  .dq-sheet th[data-col="response"] { width: 15% !important; }
+  .dq-sheet th[data-col="node"] { width: 25% !important; }
+  .dq-sheet th[data-col="expected"] { width: 12% !important; }
+}
+
+/* 需求总览 1024：藏产品/负责人/协同动作，保留编号、标题、阶段、时效、下一步 */
+@media (max-width: 1100px) {
+  .ov2-queue-table { min-width: 100% !important; }
+  .ov2-queue-table th:nth-child(3), .ov2-queue-table td:nth-child(3),
+  .ov2-queue-table th:nth-child(7), .ov2-queue-table td:nth-child(7),
+  .ov2-queue-table th:nth-child(8), .ov2-queue-table td:nth-child(8) { display: none; }
+  .ov2-queue-table th:nth-child(1) { width: 12% !important; }
+  .ov2-queue-table th:nth-child(2) { width: 36% !important; }
+  .ov2-queue-table th:nth-child(4) { width: 15% !important; }
+  .ov2-queue-table th:nth-child(5) { width: 16% !important; }
+  .ov2-queue-table th:nth-child(6) { width: 21% !important; }
+}
+
+/* 需求总览：工单编号不折行，窄屏给编号留够 10 位字符 */
+.ov2-queue-table th:nth-child(1) { width: 11% !important; }
+.ov2-code { white-space: nowrap; }
+@media (max-width: 1100px) {
+  .ov2-queue-table th:nth-child(1) { width: 15% !important; }
+  .ov2-queue-table th:nth-child(2) { width: 33% !important; }
+}
+
+/* 用户管理：表格横向滚动，窄屏不把表头挤成竖排单字 */
+.admin-table-scroll { width: 100%; max-width: 100%; overflow-x: auto; }
+/* v17.9.31.1：980px 装不下 9 列，角色/部门/状态/创建时间被挤到一个字一行（“系统管理/员”“启/用”）。
+   抬到 1100px 并给这几列禁止折行，整条信息不会再断成两行。 */
+.admin-users-table { min-width: 1100px; }
+.admin-users-table th { white-space: nowrap; }
+.admin-users-table td:nth-child(4),
+.admin-users-table td:nth-child(5),
+.admin-users-table td:nth-child(6),
+.admin-users-table td:nth-child(7),
+.admin-users-table td:nth-child(8) { white-space: nowrap; }
+.admin-users-table th:nth-child(9) { width: 260px !important; }
+.admin-users-table td:nth-child(9) button { padding: 2px 5px !important; font-size: 12px !important; margin: 1px 0; }
+@media (max-width: 1100px) {
+  .admin-users-table { min-width: 760px; }
+  .admin-users-table th:nth-child(1), .admin-users-table td:nth-child(1),
+  .admin-users-table th:nth-child(5), .admin-users-table td:nth-child(5),
+  .admin-users-table th:nth-child(8), .admin-users-table td:nth-child(8) { display: none; }
+  .admin-users-table th:nth-child(2) { width: 13% !important; }
+  .admin-users-table th:nth-child(3) { width: 13% !important; }
+  .admin-users-table th:nth-child(4) { width: 13% !important; }
+  .admin-users-table th:nth-child(6) { width: 18% !important; }
+  .admin-users-table th:nth-child(7) { width: 9% !important; }
+  .admin-users-table th:nth-child(9) { width: 34% !important; }
+  .admin-users-table td:nth-child(4) span { font-size: 12px !important; padding: 2px 5px !important; }
+}

@@ -117,7 +117,7 @@
 
           {% if v.final_missing %}
           <form method="post" action="{{ url_for('file_center.generate') }}" class="fv-rebuild"
-                onsubmit="return confirm('重建终稿并补齐缺失项？原终稿编号不变，包内文件会覆盖。')">
+                onsubmit="return BosDialog.guard(this, '重建终稿并补齐缺失项？原终稿编号不变，包内文件会覆盖。')">
             <input type="hidden" name="product" value="{{ v.product_code }}">
             <input type="hidden" name="version" value="{{ v.version_no }}">
             <input type="hidden" name="phase" value="final">
@@ -127,7 +127,7 @@
           {% endif %}
           {% if v.review_bundle and v.status in ['测试中', '待发布评审'] %}
           <form method="post" action="{{ url_for('file_center.generate') }}" class="fv-rebuild"
-                onsubmit="return confirm('按当前数据重建评审稿？旧稿会标为失效，不覆盖历史。')">
+                onsubmit="return BosDialog.guard(this, '按当前数据重建评审稿？旧稿会标为失效，不覆盖历史。')">
             <input type="hidden" name="product" value="{{ v.product_code }}">
             <input type="hidden" name="version" value="{{ v.version_no }}">
             <input type="hidden" name="phase" value="review">

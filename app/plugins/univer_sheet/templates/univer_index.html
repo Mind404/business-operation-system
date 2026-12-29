@@ -134,8 +134,8 @@ function renameRoom(id, oldName) {
     f.appendChild(inp);
     document.body.appendChild(f); f.submit();
 }
-function delRoom(id, name) {
-    if (!confirm(`确认删除共享表格「${name}」？删除后进入回收站，可在回收站恢复（彻底删除前不会丢失内容）。`)) return;
+async function delRoom(id, name) {
+    if (!(await BosDialog.confirm(`确认删除共享表格「${name}」？删除后进入回收站，可在回收站恢复（彻底删除前不会丢失内容）。`))) return;
     const f = document.createElement('form');
     f.method = 'POST'; f.action = `/univer/${id}/delete`;
     document.body.appendChild(f); f.submit();

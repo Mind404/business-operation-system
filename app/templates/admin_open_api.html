@@ -33,7 +33,7 @@
       <span style="font-size:13.5px;color:#5d6d84">当前 Key</span>
       <code id="oaKey">{{ key }}</code>
       <button class="oa-btn" type="button" onclick="oaCopy()">复制</button>
-      <form method="post" action="{{ url_for('admin_open_api_regenerate') }}" onsubmit="return confirm('重置后旧 Key 立即失效，确认？')" style="display:inline">
+      <form method="post" action="{{ url_for('admin_open_api_regenerate') }}" onsubmit="return BosDialog.guard(this, '重置后旧 Key 立即失效，确认？')" style="display:inline">
         <button class="oa-btn" type="submit" style="color:#b42318;border-color:#f3c9c9">重置 Key</button>
       </form>
     </div>
@@ -90,8 +90,8 @@ curl -H "X-API-Key: {{ mask }}" \
 <script>
 function oaCopy() {
   var text = document.getElementById('oaKey').textContent.trim();
-  if (navigator.clipboard) { navigator.clipboard.writeText(text).then(function(){ alert('已复制 Key'); }); }
-  else { var r = document.createRange(); r.selectNode(document.getElementById('oaKey')); window.getSelection().removeAllRanges(); window.getSelection().addRange(r); document.execCommand('copy'); alert('已复制 Key'); }
+  if (navigator.clipboard) { navigator.clipboard.writeText(text).then(function(){ BosDialog.toast('已复制 Key'); }); }
+  else { var r = document.createRange(); r.selectNode(document.getElementById('oaKey')); window.getSelection().removeAllRanges(); window.getSelection().addRange(r); document.execCommand('copy'); BosDialog.toast('已复制 Key'); }
 }
 </script>
 {% endblock %}

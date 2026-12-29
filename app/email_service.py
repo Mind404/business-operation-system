@@ -16,6 +16,14 @@
 """
 from __future__ import annotations
 
+try:
+    from timeutil import now_str as _bos_now
+    from timeutil import today_str as _bos_today
+    from timeutil import fmt as bos_fmt
+    from timeutil import TS as BOS_TS
+except ImportError:
+    from app.timeutil import now_str as _bos_now, today_str as _bos_today, fmt as bos_fmt, TS as BOS_TS
+
 import base64
 import hashlib
 import html as html_lib
@@ -112,7 +120,7 @@ CREATE TABLE IF NOT EXISTS email_sent_todos (
 
 
 def _now():
-    return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    return _bos_now()
 
 
 def _today():

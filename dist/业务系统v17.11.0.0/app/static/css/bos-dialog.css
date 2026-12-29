@@ -1,0 +1,70 @@
+/* BosDialog / BosToast —— 全站统一弹窗与轻提示（v17.11.2.0）
+ * 与站内现有观感对齐：15px 正文、8px 圆角、灰阶边框、主按钮用系统蓝。
+ */
+.bos-dlg-mask {
+    position: fixed; inset: 0; z-index: 3000;
+    display: none; align-items: center; justify-content: center;
+    background: rgba(15, 23, 42, .38);
+}
+.bos-dlg-mask.is-open { display: flex; }
+.bos-dlg-mask.is-open .bos-dlg { animation: bosDlgIn .12s ease-out; }
+@keyframes bosDlgIn { from { transform: translateY(-6px); opacity: .6; } to { transform: none; opacity: 1; } }
+
+.bos-dlg {
+    width: min(560px, calc(100vw - 32px));
+    background: #fff; border-radius: 10px;
+    box-shadow: 0 18px 48px rgba(15, 23, 42, .24);
+    overflow: hidden; font-size: 15px; color: #1f2937;
+}
+.bos-dlg-hd {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 16px 10px;
+}
+.bos-dlg-title { font-weight: 600; font-size: 15px; color: #111827; }
+.bos-dlg-x {
+    border: 0; background: none; cursor: pointer;
+    font-size: 18px; line-height: 1; color: #9ca3af; padding: 2px 4px;
+}
+.bos-dlg-x:hover { color: #4b5563; }
+.bos-dlg-bd { padding: 0 16px 4px; }
+.bos-dlg-msg { line-height: 1.7; color: #374151; word-break: break-word; max-height: 52vh; overflow: auto; }
+.bos-dlg-ft {
+    display: flex; justify-content: flex-end; gap: 8px;
+    padding: 12px 16px 16px;
+}
+.bos-dlg-ft .bos-btn {
+    height: 32px; padding: 0 16px; border-radius: 8px;
+    border: 1px solid #d0d5dd; background: #fff; color: #374151;
+    font-size: 15px; cursor: pointer;
+}
+.bos-dlg-ft .bos-btn:hover { background: #f9fafb; }
+.bos-dlg-ft .bos-btn-primary {
+    background: #2563eb; border-color: #2563eb; color: #fff;
+}
+.bos-dlg-ft .bos-btn-primary:hover { background: #1d4ed8; border-color: #1d4ed8; }
+.bos-dlg-ft .bos-btn:focus-visible,
+.bos-dlg-x:focus-visible { outline: 2px solid #93c5fd; outline-offset: 1px; }
+html.bos-dlg-lock { overflow: hidden; }
+
+/* 轻提示：右下角堆叠，不抢焦点 */
+.bos-toast-wrap {
+    position: fixed; right: 20px; bottom: 20px; z-index: 3100;
+    display: flex; flex-direction: column; gap: 8px; align-items: flex-end;
+    pointer-events: none;
+}
+.bos-toast {
+    max-width: 420px; padding: 9px 14px;
+    background: #111827; color: #f9fafb;
+    border-radius: 8px; font-size: 14px; line-height: 1.5;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, .28);
+    opacity: 0; transform: translateY(6px);
+    transition: opacity .18s ease, transform .18s ease;
+}
+.bos-toast.is-out { opacity: 1; transform: none; }
+.bos-toast-error { background: #b42318; }
+.bos-toast-ok { background: #067647; }
+
+@media (max-width: 640px) {
+    .bos-toast-wrap { left: 12px; right: 12px; bottom: 12px; align-items: stretch; }
+    .bos-toast { max-width: none; }
+}

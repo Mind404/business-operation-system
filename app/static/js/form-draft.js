@@ -115,8 +115,8 @@
         dock.querySelector('[data-fd-save]').addEventListener('click', function () {
             if (save(form, '草稿已保存')) flash(dock, '已保存');
         });
-        dock.querySelector('[data-fd-discard]').addEventListener('click', function () {
-            if (!confirm('确定丢弃当前表单的本机草稿？已提交到系统的内容不受影响。')) return;
+        dock.querySelector('[data-fd-discard]').addEventListener('click', async function () {
+            if (!(await BosDialog.confirm('确定丢弃当前表单的本机草稿？已提交到系统的内容不受影响。'))) return;
             discard(form);
             status(dock, '草稿已丢弃');
             notify('草稿已丢弃；本页继续输入时可重新自动保存');
@@ -187,8 +187,8 @@
             form.dispatchEvent(new CustomEvent('formdraft:restored', {bubbles: true}));
             banner.remove();
         });
-        banner.querySelector('[data-fd-clear]').addEventListener('click', function () {
-            if (!confirm('确定丢弃这份草稿？')) return;
+        banner.querySelector('[data-fd-clear]').addEventListener('click', async function () {
+            if (!(await BosDialog.confirm('确定丢弃这份草稿？'))) return;
             discard(form);
             notify('草稿已丢弃；本页继续输入时可重新自动保存');
             banner.remove();
@@ -322,7 +322,7 @@
                 dropBanner();
                 status('dirty', '已恢复本机内容，还没入库，点「保存草稿」提交。');
             });
-            banner.querySelector('[data-fd-clear]').addEventListener('click', function () {
+            banner.querySelector('[data-fd-clear]').addEventListener('click', async function () {
                 try { localStorage.removeItem(key); } catch (e) {}
                 dropBanner();
                 status('local', '本机草稿已丢弃，当前页内容不变。');

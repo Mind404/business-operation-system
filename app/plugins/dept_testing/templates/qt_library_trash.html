@@ -44,7 +44,7 @@
                 <button class="qt-btn qt-btn-sm">恢复</button>
               </form>
               {% if library_admin %}
-              <form method="post" action="{{ url_for('dept_testing.library_item_purge', kind=sec.kind, item_id=x.id) }}" style="display:inline" onsubmit="return confirm('彻底删除不可恢复，确认？')">
+              <form method="post" action="{{ url_for('dept_testing.library_item_purge', kind=sec.kind, item_id=x.id) }}" style="display:inline" onsubmit="return BosDialog.guard(this, '彻底删除不可恢复，确认？')">
                 <button class="qt-btn qt-btn-sm qt-btn-danger">彻底删除</button>
               </form>
               {% endif %}

@@ -68,7 +68,7 @@
         <div style="font-size:15px;font-weight:650;color:#0f172a;">{{ selected_product or '未指定产品' }} · {{ selected_version }}</div>
         <div style="font-size:13px;color:#52637a;margin-top:3px;">共 {{ preview|length }} 条需求；已在本项目 {{ existing_count }} 条有需求单号的任务</div>
       </div>
-      <form method="post" action="{{ url_for('wbs.wbs_import_version', pid=p.id) }}" onsubmit="return confirm('确认把这个版本的需求批量展开成父任务？已存在的需求会自动跳过。');">
+      <form method="post" action="{{ url_for('wbs.wbs_import_version', pid=p.id) }}" onsubmit="return BosDialog.guard(this, '确认把这个版本的需求批量展开成父任务？已存在的需求会自动跳过。');">
         <input type="hidden" name="version_ref" value="{{ selected_product }}|{{ selected_version }}">
         <button class="vimp-btn primary" type="submit" {{ 'disabled' if not preview }}>导入为父任务</button>
       </form>

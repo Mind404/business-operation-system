@@ -1,0 +1,350 @@
+{% extends "base.html" %}
+{% block title %}部门测试 · 用例库{% endblock %}
+{% block page_title %}用例库{% endblock %}
+{% block styles %}
+<style>
+.qt-row-actions{white-space:nowrap}
+.qt-row-actions form{display:inline}
+.qt-row-actions .qt-row-link{background:none;border:0;padding:2px 5px;color:#2563eb;cursor:pointer;font-size:13px;text-decoration:none;white-space:nowrap}
+.qt-row-actions .qt-row-link:hover{text-decoration:underline}
+.qt-row-actions .qt-row-link.danger{color:#dc2626}
+</style>
+{% endblock %}
+{% block content %}
+{% include 'qt_nav.html' %}
+<div class="qt-wrap">
+  <div class="qt-head">
+    <div>
+      <h1>用例库</h1>
+      <p>需求工单测试方案自动归集 + 手工新增，统一管理；不再按“公共 / 需求”分组，所有用例都在一张表里靠筛选和关联需求字段区分。</p>
+      <div class="qt-small qt-muted" style="margin-top:5px">编辑权限：系统管理员，或在「设置 → 用例库维护授权」中被明确授权的人员；未授权账号只读。编辑、删除、导入、启停都会写入哈希链留痕。</div>
+      <div class="qt-small qt-muted" style="margin-top:4px">只填标题可以先存草稿；操作步骤或预期结果为空时，列表会标“缺步骤/预期”，补全后自动消失。</div>
+    </div>
+    <div class="qt-head-actions">
+      {% if library_editable %}
+      <button type="button" class="qt-btn qt-btn-primary" onclick="document.getElementById('case-dialog').showModal()">＋ 新增用例</button>
+      <button type="button" class="qt-btn" onclick="document.getElementById('import-dialog').showModal()">导入</button>
+      {% endif %}
+      {% if library_editable %}<a class="qt-btn" href="{{ url_for('dept_testing.library_audit') }}">操作留痕</a>{% endif %}
+      {% if library_editable %}
+      <a class="qt-btn" href="{{ url_for('dept_testing.library_trash') }}">回收站</a>
+      {% endif %}
+      <a class="qt-btn" href="{{ url_for('dept_testing.asset_export', q=keyword, product=product, module_id=module_id, demand=demand, case_type=case_type, test_env=test_env, completeness=completeness) }}">导出</a>
+      <a class="qt-btn" href="{{ url_for('dept_testing.asset_template') }}">下载模板</a>
+    </div>
+  </div>
+
+  <div class="qt-card">
+    <form method="get" class="qt-inline" style="margin-bottom:12px;flex-wrap:wrap">
+      <input class="qt-input" name="q" value="{{ keyword }}" placeholder="编号 / 标题 / 关联需求" style="max-width:240px">
+      <select class="qt-input" name="product" style="max-width:180px">
+        <option value="">全部产品</option>
+        <option value="__blank__" {{ 'selected' if product=='__blank__' }}>未分产品</option>
+        {% for p in products %}<option value="{{ p }}" {{ 'selected' if p==product }}>{{ p }}</option>{% endfor %}
+      </select>
+      <select class="qt-input" name="demand" style="max-width:150px">
+        <option value="">全部用例</option>
+        <option value="yes" {{ 'selected' if demand=='yes' }}>已挂需求</option>
+        <option value="no" {{ 'selected' if demand=='no' }}>未挂需求</option>
+      </select>
+      <select class="qt-input" name="case_type" style="max-width:150px">
+        <option value="">全部用例分类</option>
+        {% for x in case_types %}<option value="{{ x }}" {{ 'selected' if case_type==x }}>{{ x }}</option>{% endfor %}
+      </select>
+      <select class="qt-input" name="test_env" style="max-width:150px">
+        <option value="">全部测试环境</option>
+        {% for x in test_envs %}<option value="{{ x }}" {{ 'selected' if test_env==x }}>{{ x }}</option>{% endfor %}
+      </select>
+      <select class="qt-input" name="completeness" style="max-width:150px">
+        <option value="">全部完整度</option>
+        <option value="missing" {{ 'selected' if completeness=='missing' }}>只看待补全</option>
+        <option value="complete" {{ 'selected' if completeness=='complete' }}>只看已完整</option>
+        <option value="skeleton" {{ 'selected' if completeness=='skeleton' }}>只看骨架（仅标题）</option>
+      </select>
+      <button class="qt-btn">筛选</button>
+      <a class="qt-btn qt-btn-plain" href="{{ url_for('dept_testing.assets') }}">清空</a>
+    </form>
+
+    {% if library_editable %}
+    <form id="assetBatchForm" method="post" action="{{ url_for('dept_testing.asset_cases_batch_delete') }}">
+      <input type="hidden" name="next" value="{{ request.full_path }}">
+      <input type="hidden" name="select_all" id="assetSelectAllFlag" value="0">
+      <input type="hidden" name="q" value="{{ keyword }}">
+      <input type="hidden" name="product" value="{{ product }}">
+      <input type="hidden" name="module_id" value="{{ module_id or '' }}">
+      <input type="hidden" name="demand" value="{{ demand }}">
+      <input type="hidden" name="case_type" value="{{ case_type }}">
+      <input type="hidden" name="test_env" value="{{ test_env }}">
+      <input type="hidden" name="completeness" value="{{ completeness }}">
+    </form>
+    <div id="assetSelectAllWrap" class="qt-inline" style="align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;margin:0 0 8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px">
+      <label class="qt-inline" style="gap:6px;align-items:center;cursor:pointer">
+        <input type="checkbox" class="qt-chk" id="assetSelectAllFiltered" {{ 'disabled' if not total }}>
+        <span>全选当前筛选结果（共 {{ total }} 条）</span>
+      </label>
+      <span class="qt-small qt-muted">只对当前筛选生效；命中多少条就处理多少条（单次上限 5000，分批提交）。</span>
+    </div>
+    <div id="assetBulkBar" class="qt-inline" style="display:none;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;margin:0 0 10px;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px">
+      <span>已选 <b id="assetSelCount">0</b> 条</span>
+      <button type="submit" form="assetBatchForm" class="qt-btn qt-btn-sm qt-btn-danger" id="assetBulkDeleteBtn">批量删除</button>
+      <select class="qt-input" name="requirement_id" form="assetBatchForm" id="assetLinkRequirement" data-searchable style="max-width:300px;min-width:200px">
+        <option value="">选择要关联的需求</option>
+        {% for r in requirements %}
+        <option value="{{ r.id }}">{{ r.demand_no or r.code or ('需求 #' ~ r.id) }} · {{ r.title }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit" form="assetBatchForm" formaction="{{ url_for('dept_testing.asset_cases_batch_link') }}" class="qt-btn qt-btn-sm" id="assetBulkLinkBtn">关联需求</button>
+      <button type="button" class="qt-btn qt-btn-sm qt-btn-plain" id="assetClearSel">取消选择</button>
+      <span class="qt-small qt-muted">删除为软删除，可在回收站恢复，历史执行记录保留；关联需求只处理未挂需求的用例，已挂/锁定会跳过。需求下拉共 {{ requirements|length }} 个，支持输入需求单号 / 标题搜索。</span>
+    </div>
+    {% endif %}
+
+    <div class="qt-table-wrap">
+      <table class="qt-table">
+        <thead>
+          <tr>
+            {% if library_editable %}<th style="width:28px"><input type="checkbox" class="qt-chk" id="assetCheckAll" title="全选本页用例"></th>{% endif %}
+            <th>编号</th>
+            <th>标题</th>
+            <th>产品</th>
+            <th>关联需求</th>
+            <th>优先级</th>
+            <th>用例分类</th>
+            <th>测试环境</th>
+            <th>负责人</th>
+            <th>状态</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for c in cases %}
+          {% set is_demand = (c.requirement_id or 0) > 0 or (c.demand_no_show or '') %}
+          <tr class="{{ 'qt-muted' if c.status == 'disabled' }}">
+            {% if library_editable %}
+            <td><input type="checkbox" class="qt-chk js-asset-check" name="ids" value="{{ c.id }}" form="assetBatchForm" data-linked="{{ '1' if is_demand else '0' }}" data-locked="{{ '1' if (c.design_status or '')|lower == 'locked' else '0' }}" aria-label="选择 {{ c.code }}"></td>
+            {% endif %}
+            <td class="qt-strong">{{ c.code }}</td>
+            <td>
+              {{ c.title }}
+              {% if c.missing_label %}<span class="qt-tag {{ 't-gray' if c.status == 'disabled' else 't-amber' }}" title="{{ c.missing_title }}；补全后自动消失">{{ c.missing_label }}</span>{% endif %}
+            </td>
+            <td>{{ c.product_code or '—' }}</td>
+            <td>
+              {% if is_demand %}
+                {% if c.demand_id %}
+                  <a href="{{ url_for('demand_order.detail', order_id=c.demand_id, tab='test_design') }}">{{ c.demand_no_show or ('需求 #' ~ c.demand_id) }}</a>
+                  {% if c.demand_title %}<div class="qt-small qt-muted">{{ c.demand_title }}</div>{% endif %}
+                {% else %}
+                  {{ c.demand_no_show or '已挂需求' }}
+                {% endif %}
+              {% else %}
+                <span class="qt-muted">—</span>
+              {% endif %}
+            </td>
+            <td>{{ c.priority }}</td>
+            <td>{{ c.case_type or '—' }}</td>
+            <td>{{ c.test_env or '—' }}</td>
+            <td>{{ c.maintainer|disp or '—' }}</td>
+            <td><span class="qt-tag {{ 't-green' if c.status == 'active' else 't-gray' }}">{{ '启用' if c.status == 'active' else '停用' }}</span></td>
+            <td class="qt-right qt-row-actions">
+              {% set locked = (c.design_status or '')|lower == 'locked' %}
+              {% if locked %}
+                <span class="qt-tag t-gray" title="已锁定用例不允许编辑、删除或换绑">已锁定</span>
+              {% elif library_editable %}
+                <a class="qt-row-link" href="{{ url_for('dept_testing.assets', page=page_no, q=keyword, product=product, module_id=module_id, demand=demand, case_type=case_type, test_env=test_env, completeness=completeness, edit=c.id) }}#case-dialog">编辑</a>
+                <form method="post" action="{{ url_for('dept_testing.asset_baseline_copy', case_id=c.id) }}" style="display:inline" onsubmit="return confirm('复制用例 {{ c.code }} 为一条未挂需求的新用例？')">
+                  <input type="hidden" name="next" value="{{ request.full_path }}">
+                  <button class="qt-row-link">复制</button>
+                </form>
+                <form method="post" action="{{ url_for('dept_testing.asset_baseline_toggle', case_id=c.id) }}" style="display:inline">
+                  <input type="hidden" name="next" value="{{ request.full_path }}">
+                  <button class="qt-row-link">{{ '停用' if c.status == 'active' else '启用' }}</button>
+                </form>
+                <form method="post" action="{{ url_for('dept_testing.asset_baseline_delete', case_id=c.id) }}" style="display:inline" onsubmit="return confirm('{{ "该用例已挂需求，删除后需求测试方案会少一条。\\n\\n" if is_demand else "" }}确认删除用例 {{ c.code }}？删除后保留历史执行记录，操作会记入日志。')">
+                  <input type="hidden" name="next" value="{{ request.full_path }}">
+                  <button class="qt-row-link danger">删除</button>
+                </form>
+              {% endif %}
+              {% if is_demand and c.demand_id %}<a class="qt-row-link" href="{{ url_for('demand_order.detail', order_id=c.demand_id, tab='test_design') }}">去需求</a>{% endif %}
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="{{ 11 if library_editable else 10 }}"><div class="qt-empty">
+            {% if completeness == 'missing' %}当前筛选下没有待补全用例。
+            {% elif completeness == 'complete' %}当前筛选下没有已完整的用例。
+            {% elif completeness == 'skeleton' %}当前筛选下没有仅标题的骨架用例。
+            {% elif keyword or product or module_id or demand or case_type or test_env %}当前筛选下没有匹配的用例。可以放宽关键词或清除部分筛选。
+            {% else %}还没有用例。可以从需求工单测试方案归集，或点右上角新增/导入。{% endif %}
+            {% if keyword or product or module_id or demand or case_type or test_env or completeness %}<a href="{{ url_for('dept_testing.assets') }}" style="margin-left:6px">清空筛选</a>{% endif %}
+          </div></td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="qt-inline" style="justify-content:flex-end;margin-top:10px;gap:8px">
+      <span class="qt-muted">共 {{ total }} 条 · <a href="{{ url_for('dept_testing.assets', q=keyword, product=product, module_id=module_id, demand=demand, case_type=case_type, test_env=test_env, completeness='missing') }}" style="color:#b45309;text-decoration:none" title="只看待补全">待补全 {{ missing_count }} 条</a> · <a href="{{ url_for('dept_testing.assets', q=keyword, product=product, module_id=module_id, demand=demand, case_type=case_type, test_env=test_env, completeness='skeleton') }}" style="color:#b45309;text-decoration:none" title="只看仅标题、步骤和预期都缺的用例">仅标题 {{ skeleton_count }} 条</a> · 第 {{ page_no }}/{{ pages }} 页</span>
+      {% if page_no > 1 %}<a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.assets', page=page_no-1, q=keyword, product=product, module_id=module_id, demand=demand, case_type=case_type, test_env=test_env, completeness=completeness) }}">上一页</a>{% endif %}
+      {% if page_no < pages %}<a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.assets', page=page_no+1, q=keyword, product=product, module_id=module_id, demand=demand, case_type=case_type, test_env=test_env, completeness=completeness) }}">下一页</a>{% endif %}
+    </div>
+  </div>
+
+  <dialog id="case-dialog" class="qt-dialog">
+    <div class="qt-dialog-head">
+      <h3>{{ ('管理员代维用例' if qt_admin and edit and (edit.requirement_id or edit.demand_no) else ('编辑用例' if edit else '新增用例')) }}</h3>
+      <button type="button" class="qt-dialog-close" onclick="this.closest('dialog').close()">×</button>
+    </div>
+    <div class="qt-dialog-body">
+      <p class="qt-small qt-muted" style="margin:0 0 12px">{% if qt_admin and edit and (edit.requirement_id or edit.demand_no) %}这是需求工单自动归集的用例。管理员可直接修改，保存后会写入操作日志。{% else %}所有用例都可在这里维护；需要挂到需求时，回到列表勾选后批量关联。需求工单自动归集的用例保存后会同步到需求测试方案。{% endif %}</p>
+      <form method="post" action="{{ url_for('dept_testing.asset_baseline_save') }}">
+        <input type="hidden" name="case_id" value="{{ edit.id if edit else 0 }}">
+        <input type="hidden" name="next" value="{{ request.full_path }}">
+        <div class="qt-grid" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+          <div class="qt-field" style="grid-column:span 3"><label>用例标题 *</label><input class="qt-input" name="title" value="{{ edit.title if edit else '' }}" required></div>
+          <div class="qt-field"><label>用例分类 <span class="qt-muted">（可自由填写）</span></label><input class="qt-input" name="case_type" list="assetCaseTypeOptions" value="{{ edit.case_type if edit else '' }}" placeholder="如：功能 / 接口 / 回归"></div>
+          <div class="qt-field"><label>测试环境 <span class="qt-muted">（可自由填写）</span></label><input class="qt-input" name="test_env" list="assetTestEnvOptions" value="{{ edit.test_env if edit else '' }}" placeholder="如：内场 / 外场 / 客户环境"></div>
+          <div class="qt-field"><label>优先级</label><select class="qt-input" name="priority">{% for p in ['高','中','低'] %}<option value="{{ p }}" {{ 'selected' if edit and edit.priority==p or (not edit and p=='中') }}>{{ p }}</option>{% endfor %}</select></div>
+          <div class="qt-field"><label>状态</label><select class="qt-input" name="status"><option value="active" {{ 'selected' if not edit or edit.status=='active' }}>启用</option><option value="disabled" {{ 'selected' if edit and edit.status=='disabled' }}>停用</option></select></div>
+          <div class="qt-field"><label>产品</label><select class="qt-input" name="product_code">
+            <option value="">未指定</option>
+            {% for p in products %}<option value="{{ p }}" {{ 'selected' if edit and edit.product_code==p or (not edit and p==product) }}>{{ p }}</option>{% endfor %}
+            {% if edit and edit.product_code and edit.product_code not in products %}<option value="{{ edit.product_code }}" selected>{{ edit.product_code }}</option>{% endif %}
+          </select></div>
+          <div class="qt-field"><label>负责人</label><input class="qt-input" name="maintainer" value="{{ edit.maintainer if edit else '' }}"></div>
+          <div class="qt-field" style="grid-column:span 3"><label>前置条件</label><textarea class="qt-input" name="precondition" rows="2" placeholder="可先空着，锁定/转测前再补">{{ edit.precondition if edit else '' }}</textarea></div>
+          <div class="qt-field" style="grid-column:span 2"><label>操作步骤</label><textarea class="qt-input" name="steps" rows="5" placeholder="允许先存草稿">{{ edit.steps if edit else '' }}</textarea></div>
+          <div class="qt-field"><label>预期结果</label><textarea class="qt-input" name="expected" rows="5" placeholder="允许先存草稿">{{ edit.expected if edit else '' }}</textarea></div>
+        </div>
+        <div class="qt-actions" style="margin-top:12px">
+          <button class="qt-btn qt-btn-primary">保存</button>
+          <button type="button" class="qt-btn" onclick="this.closest('dialog').close()">取消</button>
+          {% if edit %}<a class="qt-btn" href="{{ url_for('dept_testing.assets') }}">取消编辑</a>{% endif %}
+        </div>
+      </form>
+    </div>
+  </dialog>
+  <datalist id="assetCaseTypeOptions">{% for t in case_types %}<option value="{{ t }}"></option>{% endfor %}</datalist>
+  <datalist id="assetTestEnvOptions">{% for e in test_envs %}<option value="{{ e }}"></option>{% endfor %}</datalist>
+  {% if edit %}
+  <script>document.addEventListener('DOMContentLoaded',function(){var d=document.getElementById('case-dialog'); d&&d.showModal();});</script>
+  {% endif %}
+
+  <dialog id="import-dialog" class="qt-dialog">
+    <div class="qt-dialog-head">
+      <h3>导入用例 <span class="qt-muted" style="font-weight:400;font-size:13px">按编号或标题+产品+模块匹配更新</span></h3>
+      <button type="button" class="qt-dialog-close" onclick="this.closest('dialog').close()">×</button>
+    </div>
+    <div class="qt-dialog-body">
+      <p class="qt-small qt-muted" style="margin:0 0 12px">建议先下载模板。新增行至少填「用例标题」，用例分类、测试环境、步骤、预期都可后补；更新行只填要改的字段，空值保持原值，填 <b>[清空]</b> 才清空。公共库导入会忽略「关联需求」列；需求用例请到需求工单新增，已有执行记录的用例会跳过。</p>
+      <form method="post" action="{{ url_for('dept_testing.asset_import') }}" enctype="multipart/form-data">
+        <div class="qt-field"><label>Excel 文件 *</label><input class="qt-input" type="file" name="file" accept=".xlsx" required></div>
+        <div class="qt-actions" style="margin-top:12px">
+          <button class="qt-btn qt-btn-primary">开始导入</button>
+          <button type="button" class="qt-btn" onclick="this.closest('dialog').close()">取消</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+</div>
+{% if library_editable %}
+<script>
+(function () {
+  var form = document.getElementById('assetBatchForm');
+  var bar = document.getElementById('assetBulkBar');
+  var countEl = document.getElementById('assetSelCount');
+  var all = document.getElementById('assetCheckAll');
+  var selectAll = document.getElementById('assetSelectAllFiltered');
+  var selectAllFlag = document.getElementById('assetSelectAllFlag');
+  var clearBtn = document.getElementById('assetClearSel');
+  var linkSel = document.getElementById('assetLinkRequirement');
+  var deleteBtn = document.getElementById('assetBulkDeleteBtn');
+  var linkBtn = document.getElementById('assetBulkLinkBtn');
+  if (!form || !bar || !countEl) return;
+  var total = {{ total|int }};
+  var checks = Array.prototype.slice.call(document.querySelectorAll('.js-asset-check'));
+  var submitAction = 'delete';
+
+  function pageSelected() { return checks.filter(function (x) { return x.checked; }); }
+  function counts() {
+    var linked = 0, locked = 0;
+    pageSelected().forEach(function (x) {
+      if (x.getAttribute('data-linked') === '1') linked += 1;
+      if (x.getAttribute('data-locked') === '1') locked += 1;
+    });
+    return {linked: linked, locked: locked};
+  }
+  function selectedCount() {
+    return (selectAll && selectAll.checked) ? Math.min(total, 200) : pageSelected().length;
+  }
+  function refresh() {
+    var n = selectedCount();
+    var pageN = pageSelected().length;
+    countEl.textContent = n;
+    bar.style.display = n ? 'flex' : 'none';
+    if (all) {
+      all.disabled = checks.length === 0;
+      all.checked = checks.length > 0 && pageN === checks.length;
+      all.indeterminate = pageN > 0 && pageN < checks.length;
+    }
+    if (selectAllFlag) selectAllFlag.value = (selectAll && selectAll.checked) ? '1' : '0';
+  }
+  if (all) {
+    all.addEventListener('change', function () {
+      if (selectAll) selectAll.checked = false;
+      checks.forEach(function (x) { x.checked = all.checked; });
+      refresh();
+    });
+  }
+  if (selectAll) {
+    selectAll.addEventListener('change', function () {
+      checks.forEach(function (x) { x.checked = selectAll.checked; });
+      refresh();
+    });
+  }
+  checks.forEach(function (x) {
+    x.addEventListener('change', function () {
+      if (selectAll && selectAll.checked && !x.checked) selectAll.checked = false;
+      refresh();
+    });
+  });
+  if (clearBtn) {
+    clearBtn.addEventListener('click', function () {
+      if (selectAll) selectAll.checked = false;
+      checks.forEach(function (x) { x.checked = false; });
+      refresh();
+    });
+  }
+  if (deleteBtn) deleteBtn.addEventListener('click', function () { submitAction = 'delete'; });
+  if (linkBtn) linkBtn.addEventListener('click', function () { submitAction = 'link'; });
+  // 防止在下拉里按 Enter 时误触默认的“批量删除”。
+  form.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && e.target && e.target.tagName !== 'BUTTON') e.preventDefault();
+  });
+  form.addEventListener('submit', function (e) {
+    var n = selectedCount();
+    if (!n) { e.preventDefault(); return; }
+    var c = counts();
+    if (submitAction === 'link') {
+      if (!linkSel || !linkSel.value) {
+        e.preventDefault();
+        alert('请先选择要关联的需求');
+        return;
+      }
+      var target = linkSel.options[linkSel.selectedIndex].text;
+      if (!window.confirm('确认把选中的 ' + n + ' 条用例关联到「' + target + '」？\n\n只处理未挂需求的用例；已挂需求、已锁定或已删除的会跳过，不会换绑。')) {
+        e.preventDefault();
+      }
+      return;
+    }
+    var extra = (selectAll && selectAll.checked)
+      ? '\n\n当前按筛选结果全部处理（单次上限 5000 条），可能包含已挂需求用例；已锁定用例会跳过。'
+      : '\n\n其中已挂需求 ' + c.linked + ' 条，已锁定 ' + c.locked + ' 条。';
+    if (!window.confirm('确认把选中的 ' + n + ' 条用例移入回收站？' + extra +
+      '\n\n删除后可在回收站恢复，历史执行记录保留。')) {
+      e.preventDefault();
+    }
+  });
+  refresh();
+})();
+</script>
+{% endif %}
+{% endblock %}

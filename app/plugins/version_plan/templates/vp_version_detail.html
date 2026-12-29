@@ -17,7 +17,7 @@
     {% if v['status'] in ('已发布', '已归档') %}<a class="vp-btn" href="{{ url_for('version_plan.version_release_md', no=v['version_no']) }}">⬇ 发布说明 .md</a>{% endif %}
     {% if is_platform_admin %}
     <form method="post" action="{{ url_for('version_plan.version_delete', no=v['version_no']) }}" style="display:inline"
-          onsubmit="return confirm('确认删除版本「{{ v['version_no'] }}」？
+          onsubmit="return BosDialog.guard(this, '确认删除版本「{{ v['version_no'] }}」？
 
 仅用于删除误建且没有被需求、WBS、测试任务、客户档案、资料包或其他版本引用的版本；删除后不可恢复。')">
       <input type="hidden" name="product" value="{{ v['product_code'] or '' }}">
@@ -145,13 +145,13 @@
       <span class="vp-chain-ok">本版测试任务已创建，尚未完成；继续在原任务里处理，不重复建任务。</span>
       <a class="vp-btn vp-btn-primary" href="{{ url_for('dept_testing.task_detail', cid=chain.test_state.latest.campaign_id, tab='transfer') }}">继续当前转测 →</a>
       {% elif v['status'] == '开发中' %}
-      <form method="post" action="{{ url_for('wbs.wbs_version_transfer') }}" style="margin:0" onsubmit="return confirm('确认发起版本转测？将打开部门测试新建页并带入 {{ chain.demand_state.total }} 条需求；测试任务创建后，版本按测试事实自动进入「测试中」。');">
+      <form method="post" action="{{ url_for('wbs.wbs_version_transfer') }}" style="margin:0" onsubmit="return BosDialog.guard(this, '确认发起版本转测？将打开部门测试新建页并带入 {{ chain.demand_state.total }} 条需求；测试任务创建后，版本按测试事实自动进入「测试中」。');">
         <input type="hidden" name="product" value="{{ v['product_code'] }}">
         <input type="hidden" name="version" value="{{ v['version_no'] }}">
         <button class="vp-btn vp-btn-primary" type="submit">发起版本转测 → 部门测试</button>
       </form>
       {% elif v['status'] == '测试中' %}
-      <form method="post" action="{{ url_for('wbs.wbs_version_transfer') }}" style="margin:0" onsubmit="return confirm('确认补齐部门测试承接？');">
+      <form method="post" action="{{ url_for('wbs.wbs_version_transfer') }}" style="margin:0" onsubmit="return BosDialog.guard(this, '确认补齐部门测试承接？');">
         <input type="hidden" name="product" value="{{ v['product_code'] }}">
         <input type="hidden" name="version" value="{{ v['version_no'] }}">
         <button class="vp-btn" type="submit">补齐部门测试承接</button>
@@ -229,7 +229,7 @@ function closeExpandWbs(){var m=document.getElementById('expandWbsModal');if(m)m
 function lockExpandSubmit(form){
   var mode=(document.querySelector('#expandWbsModal input[name="project_mode"]:checked')||{}).value;
   var sel=document.getElementById('expandWbsProject');
-  if(mode!=='new'&&(!sel||!sel.value)){alert('请先选择一个 WBS 项目，或改成「新建 WBS 项目」。');return false;}
+  if(mode!=='new'&&(!sel||!sel.value)){BosDialog.toast('请先选择一个 WBS 项目，或改成「新建 WBS 项目」。');return false;}
   if(form.dataset.submitting==='1') return false;
   form.dataset.submitting='1';
   var btn=document.getElementById('expandWbsSubmit');
@@ -409,8 +409,8 @@ document.addEventListener('DOMContentLoaded',function(){
         <textarea class="vp-textarea" name="note" style="min-height:70px" required placeholder="如：3 条需求已验收并自动关闭，1 条缺陷转下版，按有条件发布"></textarea>
       </div>
       <div class="vp-actions" style="gap:10px">
-        <button class="vp-btn vp-btn-green" type="submit" name="result" value="pass">确认发布（按真实验收/关闭状态判定）</button>
-        <button class="vp-btn" type="submit" name="result" value="reject">驳回，退回测试中</button>
+        <button class="vp-btn vp-btn-green" type="submit" name="result" value="pass" data-confirm="确认发布后版本进入已发布状态，评审即生效。确定提交？" data-confirm-ok="确认发布">确认发布（按真实验收/关闭状态判定）</button>
+        <button class="vp-btn" type="submit" name="result" value="reject" data-confirm="驳回后版本退回测试中，评审即生效。确定提交？" data-confirm-ok="驳回">驳回，退回测试中</button>
       </div>
     </form>
     {% else %}
@@ -430,7 +430,7 @@ function lockReleaseReviewSubmit(form, event){
   if(form.dataset.submitting==='1') return false;
   var submitter = event && event.submitter;
   var action = submitter && submitter.value === 'reject' ? '驳回' : '确认发布';
-  if(!confirm(action + '后版本评审即生效；确认发布后版本进入已发布状态。确定提交？')) return false;
+  /* 确认已交给按钮级 data-confirm（v17.11.2.0），这里只负责防重复提交 */
   form.dataset.submitting='1';
   var btns = form.querySelectorAll('button[type="submit"]');
   for(var i=0;i<btns.length;i++){btns[i].style.pointerEvents='none';}
@@ -470,7 +470,7 @@ document.addEventListener('DOMContentLoaded',function(){
     <thead><tr><th style="width:150px">缺陷编号</th><th>描述</th><th style="width:100px">状态</th><th style="width:110px">操作</th></tr></thead>
     <tbody>{% for d in leftover_defects %}
       <tr><td><b>{{ d.bug_no or ('BUG-%04d'|format(d.id)) }}</b></td><td>{{ d.description or '—' }}</td><td><span class="vp-tag t-wait">{{ d.status_ui or d.status }}</span></td>
-        <td><form method="post" action="{{ url_for('version_plan.version_release_leftover_close', no=v['version_no'], product=v['product_code']) }}" onsubmit="return confirm('确认关闭这条遗留缺陷？')">
+        <td><form method="post" action="{{ url_for('version_plan.version_release_leftover_close', no=v['version_no'], product=v['product_code']) }}" onsubmit="return BosDialog.guard(this, '确认关闭这条遗留缺陷？')">
           <input type="hidden" name="kind" value="defect"><input type="hidden" name="item_id" value="{{ d.id }}">
           <button class="vp-btn" type="submit">关闭缺陷</button></form></td></tr>
     {% endfor %}</tbody>
@@ -561,7 +561,7 @@ document.addEventListener('DOMContentLoaded',function(){
           <td><div class="vp-date">{{ d['expected_date'] or '-' }}</div><div class="vp-muted">承诺 {{ d['complete_date'] or '-' }}</div></td>
           {% if can_withdraw_demand and can_manage %}
           <td>
-            <form method="post" action="{{ url_for('version_plan.version_remove_demand', no=v['version_no'], product=v['product_code']) }}" style="margin:0" {% if v['status'] != '规划中' %}onsubmit="return confirm('版本尚未转测，确认把这条需求撤回？已展开的 WBS 任务会标注「已移出版本」并保留。')"{% endif %}>
+            <form method="post" action="{{ url_for('version_plan.version_remove_demand', no=v['version_no'], product=v['product_code']) }}" style="margin:0" {% if v['status'] != '规划中' %}onsubmit="return BosDialog.guard(this, '版本尚未转测，确认把这条需求撤回？已展开的 WBS 任务会标注「已移出版本」并保留。')"{% endif %}>
               <input type="hidden" name="order_id" value="{{ d['id'] }}">
               <button class="vp-btn vp-btn-sm" type="submit"{% if v['status'] != '规划中' %} title="版本尚未转测，可撤回需求"{% endif %}>移出</button>
             </form>
@@ -782,7 +782,7 @@ document.addEventListener('DOMContentLoaded',function(){
         {% endif %}
       {% endif %}
     {% elif v['status'] == '已发布' and can_manage %}
-      <form method="post" action="{{ url_for('version_plan.version_status', no=v['version_no'], product=v['product_code']) }}" onsubmit="return confirm('确认归档这个已发布版本？归档后流程结束。')">
+      <form method="post" action="{{ url_for('version_plan.version_status', no=v['version_no'], product=v['product_code']) }}" onsubmit="return BosDialog.guard(this, '确认归档这个已发布版本？归档后流程结束。')">
         <input type="hidden" name="to" value="已归档">
         <button class="vp-btn" type="submit">归档版本</button>
         <span class="vp-muted">归档只用于流程收尾，不影响历史数据</span>

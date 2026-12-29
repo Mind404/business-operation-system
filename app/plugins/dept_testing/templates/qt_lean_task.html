@@ -106,7 +106,7 @@
         {% endif %}
       {% endif %}
       {% if qt_platform_admin %}
-      <form method="post" action="{{ url_for('dept_testing.task_delete', cid=camp.id) }}" onsubmit="return confirm('确认删除测试任务「{{ camp.name }}」？\n\n该任务下的迭代、用例快照、执行记录、缺陷、报告、批次和附件都会一并删除，不可恢复。')" style="display:inline">
+      <form method="post" action="{{ url_for('dept_testing.task_delete', cid=camp.id) }}" onsubmit="return BosDialog.guard(this, '确认删除测试任务「{{ camp.name }}」？\n\n该任务下的迭代、用例快照、执行记录、缺陷、报告、批次和附件都会一并删除，不可恢复。')" style="display:inline">
         <button class="qt-btn qt-btn-danger" type="submit" title="平台管理员纠错：删除错误创建的测试任务">删除任务</button>
       </form>
       {% endif %}
@@ -199,7 +199,7 @@
       <div class="qt-inline">
         <a class="qt-btn qt-btn-sm" href="?tab=defects&rid={{ round.id }}">本任务缺陷 <span data-defect-total>{{ defect_total }}</span></a>
         {% if not independent %}
-        <form method="post" action="{{ url_for('dept_testing.round_release', rid=round.id) }}" onsubmit="return confirm('{{ '取消发布标记？' if round.is_release else '标记发布前需已有测试报告；确定把本轮作为发布版本？' }}')">
+        <form method="post" action="{{ url_for('dept_testing.round_release', rid=round.id) }}" onsubmit="return BosDialog.guard(this, '{{ '取消发布标记？' if round.is_release else '标记发布前需已有测试报告；确定把本轮作为发布版本？' }}')">
           <input type="hidden" name="next" value="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='transfer', rid=round.id) }}">
           <input type="hidden" name="release" value="{{ '0' if round.is_release else '1' }}">
           <button class="qt-btn qt-btn-sm {{ 'qt-btn-ghost' if round.is_release else 'qt-btn-primary' }}" {% if not round.is_release and not has_report %}disabled title="需先生成至少一份测试报告"{% endif %}>{{ '取消发布标记' if round.is_release else '标记发布' }}</button>
@@ -320,7 +320,7 @@
           </div>
           <button class="qt-btn" type="submit">保存迭代</button>
         </form>
-        <form method="post" action="{{ url_for('dept_testing.round_delete', rid=round.id) }}" onsubmit="return confirm('删除本轮？会删除转测单、执行记录、附件、缺陷、报告和产物，关联批次标记作废。不可恢复。')">
+        <form method="post" action="{{ url_for('dept_testing.round_delete', rid=round.id) }}" onsubmit="return BosDialog.guard(this, '删除本轮？会删除转测单、执行记录、附件、缺陷、报告和产物，关联批次标记作废。不可恢复。')">
           <input type="hidden" name="next" value="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='transfer') }}">
           <button class="qt-btn qt-btn-danger">删除迭代</button>
         </form>
@@ -501,7 +501,7 @@
       <b>本迭代修改点</b><span style="margin-left:8px">{{ round.description or '未填写；请在「编辑当前迭代」补充本次改什么' }}{% if fix_defects %}；修复/回归缺陷 {{ fix_defects|length }} 条：{% for d in fix_defects %}{{ '' if loop.first else '、' }}BUG-{{ '%04d'|format(d.id) }}{% endfor %}{% endif %}</span>
     </div>
     {% endif %}
-    <form method="post" action="{{ url_for('dept_testing.transfer_save', cid=camp.id) }}" id="transferForm" onsubmit="return lockTransferSubmit(this)">
+    <form method="post" action="{{ url_for('dept_testing.transfer_save', cid=camp.id) }}" id="transferForm" onsubmit="return lockTransferSubmit(this)" data-confirm="提交研发会签后转测单将锁定，等待所选确认人全部同意。确认提交？" data-confirm-ok="提交会签">
       <input type="hidden" name="round_id" value="{{ round.id }}">
       {% include '_qt_transfer_fields.html' %}
 
@@ -649,7 +649,7 @@
         {% if can_edit_transfer %}<button class="qt-btn{% if not can_dev %} qt-btn-primary{% endif %}" type="submit">{% if can_dev %}保存草稿（不发起会签）{% else %}保存转测单{% endif %}</button>{% endif %}
         {% if can_accept %}<button class="qt-btn qt-btn-primary" type="submit" formaction="{{ url_for('dept_testing.transfer_test_accept', cid=camp.id) }}" {{ 'disabled title="先补齐接测核对项"' if not accept_gate.ok }}>测试侧接测确认，开始执行</button>{% endif %}
         {% if confirm_status in ('待测试接收', '已接收') and (is_test_owner or is_product_owner) %}
-          <button class="qt-btn" type="submit" formaction="{{ url_for('dept_testing.transfer_reopen', cid=camp.id) }}" onclick="return confirm('退回研发侧修改？确认后需要重新发起研发会签再交测试接测。')">{{ '退回研发修改' if confirm_status == '待测试接收' else '发起变更退回' }}</button>
+          <button class="qt-btn" type="submit" formaction="{{ url_for('dept_testing.transfer_reopen', cid=camp.id) }}" onclick="return BosDialog.guard(this, '退回研发侧修改？确认后需要重新发起研发会签再交测试接测。')">{{ '退回研发修改' if confirm_status == '待测试接收' else '发起变更退回' }}</button>
           <input class="qt-input" name="reason" placeholder="退回/变更原因" style="max-width:220px">
         {% endif %}
       </div>
@@ -1043,12 +1043,12 @@
     {% set elo = [1, exec_page - 3]|max %}{% set ehi = [exec_pages, exec_page + 3]|min %}
     <div class="qt-pager">
       <span>共 {{ exec_total }} 条（当前筛选）· 第 {{ exec_page }}/{{ exec_pages }} 段 · 每段 200 条</span>
-      {% if exec_page > 1 %}<a href="{{ url_for('dept_testing.task_detail', cid=camp.id) ~ '?' ~ exec_qs ~ 'page=' ~ (exec_page-1) }}" onclick="return qtExecLeave()">上一页</a>{% endif %}
+      {% if exec_page > 1 %}<a href="{{ url_for('dept_testing.task_detail', cid=camp.id) ~ '?' ~ exec_qs ~ 'page=' ~ (exec_page-1) }}">上一页</a>{% endif %}
       {% for p in range(elo, ehi + 1) %}
         {% if p == exec_page %}<span class="on">{{ p }}</span>
-        {% else %}<a href="{{ url_for('dept_testing.task_detail', cid=camp.id) ~ '?' ~ exec_qs ~ 'page=' ~ p }}" onclick="return qtExecLeave()">{{ p }}</a>{% endif %}
+        {% else %}<a href="{{ url_for('dept_testing.task_detail', cid=camp.id) ~ '?' ~ exec_qs ~ 'page=' ~ p }}">{{ p }}</a>{% endif %}
       {% endfor %}
-      {% if exec_page < exec_pages %}<a href="{{ url_for('dept_testing.task_detail', cid=camp.id) ~ '?' ~ exec_qs ~ 'page=' ~ (exec_page+1) }}" onclick="return qtExecLeave()">下一页</a>{% endif %}
+      {% if exec_page < exec_pages %}<a href="{{ url_for('dept_testing.task_detail', cid=camp.id) ~ '?' ~ exec_qs ~ 'page=' ~ (exec_page+1) }}">下一页</a>{% endif %}
     </div>
     {% endif %}
   </div>
@@ -1133,7 +1133,7 @@
               <a class="qt-btn qt-btn-sm qt-btn-primary" href="{{ url_for('dept_testing.defect_page', bid=d.id) }}" title="进缺陷详情跟进状态、转派、留痕；闭环也在这里">跟踪</a>
               <a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.task_defect_edit', cid=camp.id, bid=d.id) }}">编辑</a>
               {% if is_test_owner %}
-              <form method="post" action="{{ url_for('dept_testing.task_defect_delete', cid=camp.id, bid=d.id) }}" class="qt-defect-del" data-no="{{ d.display_no }}" style="margin-top:6px" onsubmit="return confirm('删除缺陷 {{ d.display_no }}？关联执行记录不会删除。')">
+              <form method="post" action="{{ url_for('dept_testing.task_defect_delete', cid=camp.id, bid=d.id) }}" class="qt-defect-del" data-no="{{ d.display_no }}" style="margin-top:6px" onsubmit="return BosDialog.guard(this, '删除缺陷 {{ d.display_no }}？关联执行记录不会删除。')">
                 <input type="hidden" name="round_id" value="{{ d.round_id or (round.id if round else 0) }}">
                 <button class="qt-btn qt-btn-sm qt-btn-danger">删除</button>
               </form>
@@ -1296,7 +1296,7 @@
       </div>
       {% endif %}
       {% if is_test_owner %}
-      <form method="post" action="{{ url_for('dept_testing.task_complete', cid=camp.id) }}" onsubmit="return checkRoundComplete(this)">
+      <form method="post" action="{{ url_for('dept_testing.task_complete', cid=camp.id) }}" onsubmit="return checkRoundComplete(this)" data-confirm="完成后本轮冻结，未执行用例不能再补。确定？" data-confirm-ok="完成本轮">
         <input type="hidden" name="round_id" value="{{ round.id }}">
         {% if not independent %}
         <div id="waiverWrap" data-force="{{ 1 if stats.fail or open_defects else 0 }}" style="margin-bottom:8px;{% if not stats.fail and not open_defects %}display:none{% endif %}">
@@ -1380,7 +1380,7 @@
   function bindDelete(form){
     form.addEventListener('submit', async function(e){
       e.preventDefault();
-      if (!confirm('删除缺陷 ' + (form.dataset.no || '') + '？关联执行记录不会删除。')) return;   /* bos-save:action 删除后整行移除，不需要回写基线 */
+      if (!(await BosDialog.confirm('删除缺陷 ' + (form.dataset.no || '') + '？关联执行记录不会删除。'))) return;   /* bos-save:action 删除后整行移除 */
       var btn = form.querySelector('button');
       if (btn) btn.disabled = true;
       try {
@@ -1391,7 +1391,7 @@
         if (tr) tr.remove();
         bumpTotal(-1);
       } catch (err) {
-        alert(err.message || '删除失败');
+        BosDialog.toast(err.message || '删除失败');
         if (btn) btn.disabled = false;
       }
     });
@@ -1424,7 +1424,7 @@
         if (hint) { hint.textContent = '已登记 ' + (data.defect.no || '') + '，已在列表首行，不用刷新'; hint.style.color = '#0f7b45'; }
       } catch (err) {
         if (hint) { hint.textContent = err.message || '登记失败'; hint.style.color = '#b42318'; }
-        else alert(err.message || '登记失败');
+        else BosDialog.toast(err.message || '登记失败');
       } finally {
         if (btn) { btn.disabled = false; btn.textContent = btn.dataset.old || '登记缺陷'; }
       }
@@ -1432,8 +1432,7 @@
   });
 })();
 function lockTransferSubmit(form){
-  if (form.dataset.submitting === '1') return false;
-  if (!confirm('提交研发会签后转测单将锁定，等待所选确认人全部同意。确认提交？')) return false;
+  if (form.dataset.submitting === '1') return false;   /* 确认由 transferForm 的 data-confirm 统一处理 */
   form.dataset.submitting = '1';
   var btn = document.getElementById('startApprovalBtn');
   if (btn) { btn.textContent = '提交中…'; btn.style.pointerEvents = 'none'; }
@@ -1447,19 +1446,19 @@ function checkRoundComplete(form){
   var force = wrap && wrap.dataset.force === '1';
   if (conclusion === '有条件通过' || (force && conclusion !== '不通过' && conclusion !== '')) {
     if (!note || note.value.trim().length < 10) {
-      alert('「有条件通过」必须填写至少 10 个字的遗留风险说明：影响范围、临时规避办法、后续计划与责任人。');
+      BosDialog.toast('「有条件通过」必须填写至少 10 个字的遗留风险说明：影响范围、临时规避办法、后续计划与责任人。');
       if (note) note.focus();
       return false;
     }
   }
-  return confirm('完成后本轮冻结，未执行用例不能再补。确定？');
+  return true;   /* 确认由表单 data-confirm 统一处理 */
 }
 function lockWfApproval(form, event){
   var submitter = event && event.submitter;
   var decision = submitter ? submitter.value : '';
   var comment = (form.querySelector('[name="comment"]') || {}).value || '';
   if (decision === 'reject' && !comment.trim()) {
-    alert('驳回时请填写审批意见，说明需要补充或修改的内容。');
+    BosDialog.toast('驳回时请填写审批意见，说明需要补充或修改的内容。');
     return false;
   }
   if (form.dataset.submitting === '1') return false;
@@ -1592,12 +1591,7 @@ function lockWfApproval(form, event){
   document.querySelectorAll('form.qt-retest-form').forEach(function (f) {
     wire(f, { name: 'retest', header: 'bos-retest', afterChange: syncRetest, afterSave: syncRetest });
   });
-  function qtExecLeave() {
-    var pending = document.querySelectorAll('.qt-exec-form[data-dirty="1"], .qt-retest-form[data-dirty="1"]').length;
-    if (!pending) return true;
-    return confirm('还有 ' + pending + ' 条结果没存下来，离开可能丢修改。确定离开吗？');
-  }
-  window.qtExecLeave = qtExecLeave;
+  /* 分页/切页的未保存拦截已统一由 BosSave 处理（v17.11.2.0），页面不再自带一套。 */
 })();
 </script>
 {% endblock %}

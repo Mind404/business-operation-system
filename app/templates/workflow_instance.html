@@ -102,7 +102,7 @@
         <div style="display:flex;align-items:center;gap:8px;">
             {% if inst.status in ('running','waiting') and (is_admin or inst.initiator_id == user.id) %}
             <form method="post" action="{{ url_for('workflow.instance_urge', instance_id=inst.id) }}" style="margin:0;">
-                <button class="btn btn-outline btn-sm" type="submit" onclick="return confirm('给当前待办人发催办通知？');">催办</button>
+                <button class="btn btn-outline btn-sm" type="submit" onclick="return BosDialog.guard(this, '给当前待办人发催办通知？');">催办</button>
             </form>
             {% endif %}
             <span class="wf-chip wf-chip-{{ inst.status }}">{{ {'running':'审批中','waiting':'等待中','completed':'已完成','rejected':'已驳回','returned':'已退回','withdrawn':'已撤回','cancelled':'已取消','error':'异常'}.get(inst.status, inst.status) }}</span>
@@ -155,14 +155,14 @@
                     <input type="hidden" name="decision" value="reject">
                     <input type="file" name="attachment" class="wf-file-mirror" style="display:none;">
                     <input type="hidden" name="comment" class="wf-comment-mirror">
-                    <button class="btn wf-btn-danger btn-sm" type="submit" onclick="return confirm('确认驳回？驳回后流程结束。');">驳回</button>
+                    <button class="btn wf-btn-danger btn-sm" type="submit" onclick="return BosDialog.guard(this, '确认驳回？驳回后流程结束。');">驳回</button>
                 </form>
                 <details style="display:inline-block;margin-left:6px;">
                     <summary style="cursor:pointer;font-size:13px;color:#2563eb;">转办</summary>
                     <form method="post" action="{{ url_for('workflow.task_transfer', task_id=my_pending[0].id) }}"
                           style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;padding:8px;border:1px dashed #cbd5e1;border-radius:8px;">
                         <input name="target_user" required placeholder="转办给谁：账号/姓名" style="padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;">
-                        <button class="btn btn-outline btn-sm" type="submit" onclick="return confirm('确认转办？转办后你将不再处理这一步。');">确认转办</button>
+                        <button class="btn btn-outline btn-sm" type="submit" onclick="return BosDialog.guard(this, '确认转办？转办后你将不再处理这一步。');">确认转办</button>
                     </form>
                 </details>
                 <details style="display:inline-block;margin-left:6px;">
@@ -196,7 +196,7 @@
 <details class="wf-withdraw">
     <summary>需要撤回这笔流程？<span>撤回会取消所有待办并退回业务单据，已有动作落地后不可撤回</span></summary>
     <form method="post" action="{{ url_for('workflow.instance_withdraw', instance_id=inst.id) }}"
-          onsubmit="return confirm('撤回会取消所有待办并把业务单据退回可编辑状态；已有业务动作落地后不允许撤回。继续？')"
+          onsubmit="return BosDialog.guard(this, '撤回会取消所有待办并把业务单据退回可编辑状态；已有业务动作落地后不允许撤回。继续？')"
           style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
         <input name="reason" required placeholder="撤回原因（必填，会通知所有审批人）"
                style="flex:1;min-width:260px;padding:9px;border:1px solid #cbd5e1;border-radius:8px;font-size:13.5px;">
@@ -293,7 +293,7 @@
         </form>
         {% endif %}
         {% if inst.status in ('running','waiting','error') %}
-        <form method="post" action="{{ url_for('workflow.admin_cancel', instance_id=inst.id) }}" onsubmit="return confirm('确认取消该流程？未处理任务将全部取消。');">
+        <form method="post" action="{{ url_for('workflow.admin_cancel', instance_id=inst.id) }}" onsubmit="return BosDialog.guard(this, '确认取消该流程？未处理任务将全部取消。');">
             <button class="btn btn-danger btn-sm" type="submit">取消流程</button>
         </form>
         {% endif %}

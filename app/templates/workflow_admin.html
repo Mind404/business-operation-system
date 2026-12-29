@@ -92,7 +92,7 @@
         <tbody>
         {% for s in subscriptions %}
         <tr><td>{{ s.plugin_id }}</td><td><code>{{ s.event_type }}</code></td><td><code>{{ s.action }}</code></td><td>{{ '是' if s.enabled else '否' }}</td>
-            <td><form method="post" action="{{ url_for('workflow.admin_subscription_delete', sub_id=s.id) }}" onsubmit="return confirm('删除该订阅？');"><button class="btn btn-outline btn-sm" type="submit">删除</button></form></td></tr>
+            <td><form method="post" action="{{ url_for('workflow.admin_subscription_delete', sub_id=s.id) }}" onsubmit="return BosDialog.guard(this, '删除该订阅？');"><button class="btn btn-outline btn-sm" type="submit">删除</button></form></td></tr>
         {% endfor %}
         </tbody>
     </table>

@@ -18,7 +18,7 @@
               </form>
               {% endif %}
               {% if can_scope %}
-              <form method="post" action="{{ url_for('dept_testing.artifact_delete', aid=f.id) }}" style="display:inline" onsubmit="return confirm('删除这个被测文件？')">
+              <form method="post" action="{{ url_for('dept_testing.artifact_delete', aid=f.id) }}" style="display:inline" onsubmit="return BosDialog.guard(this, '删除这个被测文件？')">
                 <input type="hidden" name="next" value="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='transfer', rid=round.id) }}">
                 <button class="qt-btn qt-btn-sm qt-btn-danger">删除</button>
               </form>

@@ -1,0 +1,2 @@
+7275b1eae5bd8316e79be2ad9e61b45508f8c7de469668d57298ab1c12dbbeff  业务系统v17.11.0.1-Windows便携版.zip
+7b023ecf1860e877455c94f9a3bfff3c60bfdf604195cf77b9a2e83bfbf70210  业务系统v17.11.0.1-含演示数据.zip

@@ -125,7 +125,7 @@
                     <form method="post" action="{{ url_for('admin_backup_restore_group') }}" style="margin:0;">
                         <input type="hidden" name="group_ts" value="{{ grp.ts }}">
                         <button type="submit"
-                                onclick="return confirm('整组恢复 {{ grp.when }} 这一套备份？\n\n该组数据量：主库 {{ grp.main_rows }} 行，插件库 {{ grp.plugin_rows }} 行。\n\n将按「插件库 → 主库」的顺序恢复该组里的数据库，只搬业务数据：表结构、插件登记、模型配置都不动，插件代码不会被覆盖。\n\n恢复前会为每个库自动留一份保护档；任一库失败立即中止。只恢复数据，账号与在线会话保持当前状态，不会被踢下线。同组的附件文件包会一起恢复：只补回缺失的附件，已存在的文件不覆盖。')"
+                                onclick="return BosDialog.guard(this, '整组恢复 {{ grp.when }} 这一套备份？\n\n该组数据量：主库 {{ grp.main_rows }} 行，插件库 {{ grp.plugin_rows }} 行。\n\n将按「插件库 → 主库」的顺序恢复该组里的数据库，只搬业务数据：表结构、插件登记、模型配置都不动，插件代码不会被覆盖。\n\n恢复前会为每个库自动留一份保护档；任一库失败立即中止。只恢复数据，账号与在线会话保持当前状态，不会被踢下线。同组的附件文件包会一起恢复：只补回缺失的附件，已存在的文件不覆盖。')"
                                 style="background:#0f766e;color:#fff;border:none;font-size:13.5px;padding:8px 14px;border-radius:8px;cursor:pointer;">整组恢复</button>
                     </form>
                     {% endif %}
@@ -159,23 +159,23 @@
                         {% if it.lib == 'files' %}
                         <form method="post" action="{{ url_for('admin_backup_restore') }}" style="display:inline;margin:0;">
                             <input type="hidden" name="backup_file" value="{{ it.name }}">
-                            <button type="submit" onclick="return confirm('还原这一包的附件文件？\n\n只补回缺失的文件，已存在的文件不会被覆盖。')" style="background:none;border:none;color:#92400e;font-size:13px;cursor:pointer;text-decoration:underline;">还原附件文件</button>
+                            <button type="submit" onclick="return BosDialog.guard(this, '还原这一包的附件文件？\n\n只补回缺失的文件，已存在的文件不会被覆盖。')" style="background:none;border:none;color:#92400e;font-size:13px;cursor:pointer;text-decoration:underline;">还原附件文件</button>
                         </form>
                         {% elif it.lib == 'pack' %}
                         <form method="post" action="{{ url_for('admin_backup_restore') }}" style="display:inline;margin:0;">
                             <input type="hidden" name="backup_file" value="{{ it.name }}">
                             <input type="hidden" name="mode" value="full">
-                            <button type="submit" onclick="return confirm('确定用这个插件包还原代码吗？\n\n只会补回缺失的插件，不用旧代码覆盖已存在的插件。')" style="background:none;border:none;color:#dc2626;font-size:13px;cursor:pointer;text-decoration:underline;">还原插件包</button>
+                            <button type="submit" onclick="return BosDialog.guard(this, '确定用这个插件包还原代码吗？\n\n只会补回缺失的插件，不用旧代码覆盖已存在的插件。')" style="background:none;border:none;color:#dc2626;font-size:13px;cursor:pointer;text-decoration:underline;">还原插件包</button>
                         </form>
                         {% else %}
                         <form method="post" action="{{ url_for('admin_backup_restore') }}" style="display:inline;margin:0;">
                             <input type="hidden" name="backup_file" value="{{ it.name }}">
                             <input type="hidden" name="mode" value="data">
-                            <button type="submit" onclick="this.form.mode.value='data';return confirm('用这一份单独恢复 {{ it.pre }}？\n\n只搬业务数据，表结构保持当前版本。')" style="background:none;border:none;color:#0f766e;font-size:13px;cursor:pointer;text-decoration:underline;">只恢复数据</button>
-                            <button type="submit" onclick="this.form.mode.value='full';return confirm('整库覆盖 {{ it.pre }}？\n\n会把库结构一起退回备份时刻，只在确实要让该库退回旧版本时才用。')" style="background:none;border:none;color:#52637a;font-size:13px;cursor:pointer;text-decoration:underline;margin-left:10px;">整库覆盖</button>
+                            <button type="submit" onclick="this.form.mode.value='data';return BosDialog.guard(this.form, '用这一份单独恢复 {{ it.pre }}？\n\n只搬业务数据，表结构保持当前版本。')" style="background:none;border:none;color:#0f766e;font-size:13px;cursor:pointer;text-decoration:underline;">只恢复数据</button>
+                            <button type="submit" onclick="this.form.mode.value='full';return BosDialog.guard(this.form, '整库覆盖 {{ it.pre }}？\n\n会把库结构一起退回备份时刻，只在确实要让该库退回旧版本时才用。')" style="background:none;border:none;color:#52637a;font-size:13px;cursor:pointer;text-decoration:underline;margin-left:10px;">整库覆盖</button>
                         </form>
                         {% endif %}
-                        <form method="post" action="{{ url_for('admin_backup_delete') }}" style="display:inline;margin:0 0 0 10px;" onsubmit="return confirm('确定删除这一个备份文件吗？仅删 backups/ 里的副本，正在使用的数据不受影响。')">
+                        <form method="post" action="{{ url_for('admin_backup_delete') }}" style="display:inline;margin:0 0 0 10px;" onsubmit="return BosDialog.guard(this, '确定删除这一个备份文件吗？仅删 backups/ 里的副本，正在使用的数据不受影响。')">
                             <input type="hidden" name="backup_file" value="{{ it.name }}">
                             <button type="submit" style="background:none;border:none;color:#52637a;font-size:13px;cursor:pointer;text-decoration:underline;">删除</button>
                         </form>
@@ -213,7 +213,7 @@
                 <span style="font-family:monospace;">{{ p.when }}</span> · {{ p['items']|length }} 个文件 · {{ '%.1f'|format(p.size / 1024) }} KB
                 {% for it in p['items'] %}
                 <a href="{{ url_for('admin_backup_download', fname=it.name) }}" style="color:#2563eb;text-decoration:none;margin-left:10px;">下载 {{ it.pre }}</a>
-                <form method="post" action="{{ url_for('admin_backup_delete') }}" style="display:inline;margin:0 0 0 8px;" onsubmit="return confirm('确定删除这份留档吗？')">
+                <form method="post" action="{{ url_for('admin_backup_delete') }}" style="display:inline;margin:0 0 0 8px;" onsubmit="return BosDialog.guard(this, '确定删除这份留档吗？')">
                     <input type="hidden" name="backup_file" value="{{ it.name }}">
                     <button type="submit" style="background:none;border:none;color:#52637a;font-size:13px;cursor:pointer;text-decoration:underline;">删除</button>
                 </form>

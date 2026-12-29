@@ -39,17 +39,7 @@ function bosBindPage() {
         });
     });
 
-    // 表单提交前确认（有data-confirm属性的表单）
-    const confirmForms = document.querySelectorAll('form[data-confirm]');
-    confirmForms.forEach(function(form) {
-        if (form.dataset.bosConfirmBound === '1') return;
-        form.dataset.bosConfirmBound = '1';
-        form.addEventListener('submit', function(e) {
-            if (!confirm(this.getAttribute('data-confirm'))) {
-                e.preventDefault();
-            }
-        });
-    });
+    // data-confirm 的确认已统一由 bos-dialog.js 在文档级拦截，这里不再重复绑定（v17.11.2.0）。
 }
 
 window.bosBindPage = bosBindPage;

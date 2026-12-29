@@ -1,3 +1,31 @@
+## v17.11.2.0 全站“各自为阵”收敛（提示层 / 状态字典 / 角色判定）（2026-12-29）
+
+这一版只做一件事：把同一类动作在全站的不同写法收成一套，**不改任何库结构、不改存量状态值**（改前改后 schema 指纹比对：6 个库 76 张表，差异 0）。
+
+### 一、提示层只剩一套（新增 static/js/bos-dialog.js + css/bos-dialog.css）
+- 原来三套并存：浏览器原生 `confirm/alert`（模板里 166 处 confirm、83 处 alert）、`base.html` 里的四个确认壳、部分页面自建弹窗。
+- 现在统一走 `BosDialog`：`confirm / alert / toast / guard`；Esc=取消、Enter=确认、连点不叠窗、保存中不打断。
+- 表单与链接的历史写法不用改结构：`onsubmit/onclick="return confirm(...)"` 机械替换为 `BosDialog.guard(this, '...')`，确认后自动放行原提交；`data-confirm` / `data-alert` 属性由文档级捕获统一拦截。
+- 删掉 `base.html` 里无人调用的四个确认壳与 `app.js` 自带的原生 confirm 绑定，避免双重弹窗。
+
+### 二、状态字典只剩一份（新增 app/enums.py）
+- 缺陷状态（含 `已解决→待验证` 的历史收敛）、转测轮次、需求状态与旧版归一化映射、审批实例状态，全部登记在 `enums.py`；`qt_db` / `demand_status` / `workflow_routes` 改为引用，不再各存一份。
+- 只读映射，不写入库；存量值原样保留。取文案统一用 `enums.label(domain, value)`。
+
+### 三、角色判定只剩一处（新增 app/perms.py）
+- 修掉一个真实错判：`app.py` 里 `is_admin()` 定义了两遍，后一个只认 `role=='admin'`，导致平台管理员在业务页面被当成非管理员。
+- `app.py` / 需求工单 / 部门测试 / 版本规划 / 无代码表格的 `is_admin`、`_is_admin`、`_is_platform_admin`、`platform_role`、`_is_admin_identity` 全部委托到 `perms`，同时兼容 `session['user_role']` 与老的 `session['role']`。
+- 权限规则写在代码里，不建表、不加列。
+
+### 四、时间出口只剩一处（新增 app/timeutil.py）
+- 9 处各自实现的 `_now()/_now_str()` 统一委托 `timeutil.now_str()`（秒级落库）；界面展示统一 `timeutil.fmt()`（到分）。
+- 新增代码不再写 `strftime` 字面量。
+
+### 五、验证
+- 全站模板内联脚本 `node --check` 全通过；`py_compile` 全通过。
+- 沙箱实测：原生 confirm/alert 残留 0 处；确认弹窗出现/取消/确定三条路径正常（取消不提交、确定照常提交）；轻提示正常；复验行自动保存后切页不弹；需求详情未保存时离开会弹统一弹窗；管理员/测试/研发三种角色关键页 200，无 pageerror。
+- 未纳入本版：附件上传组件、空态文案、样式内联治理（见下版计划）。
+
 ## v17.11.1.0 保存机制全站统一（BosSave）（2026-12-29）
 
 到这一版，全站“填了东西会不会丢”不再靠各页各写一套。原来 6 套机制并存：行内自动保存、老转测页手动保存、通用表单草稿、各页自建本机缓存、局部提交按钮、基础模板的离页守卫。同一个“已保存”，在三个地方是三种意思；守卫只看 input/textarea，下拉、勾选改了照走不误；局部切换页面不触发 beforeunload，提示也不出现。

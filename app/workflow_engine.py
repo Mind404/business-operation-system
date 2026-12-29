@@ -7,6 +7,13 @@
 - 审批任务由平台生成，审批通过后由 manualTask 动作节点回调插件；
 - 动作失败时实例停在 error，可人工重试，不把“审批通过”直接当成“业务已生效”。
 """
+try:
+    from timeutil import now_str as _bos_now
+    from timeutil import today_str as _bos_today
+    from timeutil import fmt as bos_fmt
+    from timeutil import TS as BOS_TS
+except ImportError:
+    from app.timeutil import now_str as _bos_now, today_str as _bos_today, fmt as bos_fmt, TS as BOS_TS
 import copy
 import hashlib
 import hmac
@@ -71,7 +78,7 @@ NODE_TYPES = {'start', 'end', 'approval', 'action', 'exclusive', 'parallel'}
 
 
 def _now():
-    return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    return _bos_now()
 
 
 def _today():

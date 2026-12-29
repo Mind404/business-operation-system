@@ -83,7 +83,7 @@
         <form method="post" action="{{ url_for('dept_testing.case_review', cid=c.id, case_id=case.id) }}" class="qt-inline">
           <input class="qt-input" name="remark" placeholder="通过/打回原因，打回时必填" style="flex:1;min-width:180px">
           <button class="qt-btn qt-btn-primary" name="action" value="approve">通过</button>
-          <button class="qt-btn qt-btn-danger" name="action" value="reject" onclick="return confirm('确认打回这条用例？')">打回</button>
+          <button class="qt-btn qt-btn-danger" name="action" value="reject" onclick="return BosDialog.guard(this, '确认打回这条用例？')">打回</button>
         </form>
         <p class="qt-small qt-muted">全部评审人通过后用例才定稿；任一人打回即退回修改。</p>
       </div>

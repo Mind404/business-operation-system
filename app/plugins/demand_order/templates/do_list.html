@@ -573,7 +573,7 @@
         btn.textContent = '确认提交';
         document.getElementById('rvConfirm').hidden = true;
         if (!data || !data.ok) {
-          alert((data && data.error) || '提交失败，请稍后重试');
+          BosDialog.toast((data && data.error) || '提交失败，请稍后重试');
           return;
         }
         var okN = 0, failN = 0;

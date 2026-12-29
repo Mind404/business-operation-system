@@ -262,7 +262,7 @@
         <span class="qt-small qt-muted">可多选评审人</span>
       </span>
       {% endif %}
-      <button class="qt-btn qt-btn-sm" onclick="return confirm('执行批量操作？留空字段不会覆盖原值；删除和复制不可撤销。')">执行</button>
+      <button class="qt-btn qt-btn-sm" onclick="return BosDialog.guard(this, '执行批量操作？留空字段不会覆盖原值；删除和复制不可撤销。')">执行</button>
       <span class="qt-small qt-muted">先选动作，再填对应字段</span>
     </div>
     </details>
@@ -319,7 +319,7 @@
                   </form>
                   <div style="display:flex;gap:6px;margin-top:6px">
                     {% if library_manage %}
-                    <form method="post" action="{{ url_for('dept_testing.library_item_delete', kind='requirement', item_id=x.id) }}" onsubmit="return confirm('移入回收站？其下公共测试点/用例一并移入。')"><button class="qt-btn qt-btn-sm qt-btn-danger">删除</button></form>
+                    <form method="post" action="{{ url_for('dept_testing.library_item_delete', kind='requirement', item_id=x.id) }}" onsubmit="return BosDialog.guard(this, '移入回收站？其下公共测试点/用例一并移入。')"><button class="qt-btn qt-btn-sm qt-btn-danger">删除</button></form>
                     {% endif %}
                     <a class="qt-btn qt-btn-sm qt-btn-ghost" href="{{ url_for('dept_testing.library', kind='points', campaign=x.campaign_id) }}">看测试点</a>
                   </div>
@@ -358,7 +358,7 @@
               <a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.campaign_detail', cid=x.campaign_id, tab='points') }}#point-{{ x.id }}">打开任务</a>
               {% endif %}
               {% if library_manage %}
-              <form method="post" action="{{ url_for('dept_testing.library_item_delete', kind='point', item_id=x.id) }}" style="display:inline" onsubmit="return confirm('移入回收站？其下用例一并移入。')"><button class="qt-btn qt-btn-sm qt-btn-danger">删除</button></form>
+              <form method="post" action="{{ url_for('dept_testing.library_item_delete', kind='point', item_id=x.id) }}" style="display:inline" onsubmit="return BosDialog.guard(this, '移入回收站？其下用例一并移入。')"><button class="qt-btn qt-btn-sm qt-btn-danger">删除</button></form>
               {% endif %}
             </td>
           </tr>
@@ -393,7 +393,7 @@
               <a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.case_review_page', cid=x.campaign_id, case_id=x.id) }}">评审</a>
               {% endif %}
               {% if library_manage %}
-              <form method="post" action="{{ url_for('dept_testing.library_item_delete', kind='case', item_id=x.id) }}" style="display:inline" onsubmit="return confirm('移入回收站？')"><button class="qt-btn qt-btn-sm qt-btn-danger">删除</button></form>
+              <form method="post" action="{{ url_for('dept_testing.library_item_delete', kind='case', item_id=x.id) }}" style="display:inline" onsubmit="return BosDialog.guard(this, '移入回收站？')"><button class="qt-btn qt-btn-sm qt-btn-danger">删除</button></form>
               {% endif %}
             </td>
           </tr>

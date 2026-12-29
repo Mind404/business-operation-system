@@ -1,0 +1,36 @@
+{# 独立测试·选缺陷 候选列表片段（v17.9.54.1）：整页渲染与 frag 局部刷新共用 #}
+{% set picked = form.defect_ids if (form is defined and form) else [] %}
+{% if not product %}
+  <div class="ind-note warn">先在上方选择产品，才会列出这家产品的候选需求与缺陷。</div>
+{% elif not defects %}
+  {% if kw %}
+    <div class="ind-note">没搜到匹配「{{ kw }}」的未关闭缺陷。当前范围内共 <b>{{ defect_total }}</b> 条，换个关键词，或把范围切到「全部产品」。</div>
+  {% else %}
+    <div class="ind-note">当前范围内没有可复验的未关闭缺陷。</div>
+  {% endif %}
+{% else %}
+  <div class="ind-kpi"><b>{{ defects|length }}</b> 条{{ '命中' if kw else '未关闭' }}</div>
+  <div class="ind-kpi">当前范围共 <b>{{ defect_total }}</b> 条</div>
+  <div class="ind-kpi">单次最多 <b>{{ defect_limit }}</b> 条</div>
+  {% if defect_total > defects|length %}
+    <div class="ind-note warn">候选超过 {{ list_limit }} 条，列表只显示最近 {{ defects|length }} 条；用搜索框能搜到全库。</div>
+  {% endif %}
+  <div class="ind-list">
+    <table class="qt-table">
+      <thead><tr><th style="width:44px">选</th><th style="width:110px">缺陷号</th><th>描述</th><th style="width:80px">状态</th><th style="width:110px">发现版本</th><th style="width:190px">所属任务</th></tr></thead>
+      <tbody>
+      {% for b in defects %}
+        <tr data-id="{{ b.id }}">
+          <td><input class="ind-pick" type="checkbox" data-ind="b" value="{{ b.id }}" {{ 'checked' if b.id in picked else '' }}></td>
+          <td>{{ b.display_no }}</td>
+          <td><div class="qt-strong">{{ (b.title or b.description or '—')[:70] }}</div>
+            <div class="qt-small qt-muted">{{ b.severity or '一般' }} · {{ b.priority or 'P2' }} · 指派人 {{ b.assignee or '未指派' }}{% if b.camp_product and b.camp_product != product %} · 产品 {{ b.camp_product }}{% endif %}</div></td>
+          <td><span class="qt-tag {{ 't-amber' if b.status in ('待修复','修复中') else 't-blue' }}">{{ b.status_label }}</span></td>
+          <td>{{ b.found_version or '—' }}</td>
+          <td>{{ b.camp_label }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% endif %}

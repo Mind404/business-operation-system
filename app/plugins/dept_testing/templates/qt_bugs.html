@@ -50,7 +50,7 @@
       <b>批量</b><span>共 {{ total }} 条，本页 {{ rows|length }} 条；只处理有权修改的缺陷</span>
       <select class="qt-select" name="status"><option value="">改状态为…</option>{% for s in ['待定位','待修复','已解决'] %}<option>{{ s }}</option>{% endfor %}</select>
       <button class="qt-btn qt-btn-sm" name="action" value="status">批量改状态</button>
-      {% if qt_admin %}<button class="qt-btn qt-btn-sm qt-btn-danger" name="action" value="delete" onclick="return confirm('删除所选缺陷？执行自动生成的缺陷会被静音，后续同步不再重建。')">批量删除</button>{% endif %}
+      {% if qt_admin %}<button class="qt-btn qt-btn-sm qt-btn-danger" name="action" value="delete" onclick="return BosDialog.guard(this, '删除所选缺陷？执行自动生成的缺陷会被静音，后续同步不再重建。')">批量删除</button>{% endif %}
       <details style="flex-basis:100%;margin-top:6px">
         <summary class="qt-small" style="cursor:pointer">批量编辑描述 / 禅道 / 关联（留空或「不修改」则保持原值）</summary>
         <div class="qt-form-row three qt-mt">
@@ -119,7 +119,7 @@
               <a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.bugs', campaign=cid, round=rid_filter, status=status, q=q, page=cur, edit=d.id) }}">编辑</a>
               {% endif %}
               {% if qt_admin %}
-              <form method="post" action="{{ url_for('dept_testing.bug_delete', bid=d.id) }}" onsubmit="return confirm('删除这条缺陷？')">
+              <form method="post" action="{{ url_for('dept_testing.bug_delete', bid=d.id) }}" onsubmit="return BosDialog.guard(this, '删除这条缺陷？')">
                 <button class="qt-btn qt-btn-sm qt-btn-danger">删除</button>
               </form>
               {% endif %}

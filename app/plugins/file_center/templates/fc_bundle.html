@@ -24,7 +24,7 @@
       {% if b.notes_docx_path and file_state.notes_docx %}<a class="fc-btn" href="{{ url_for('file_center.bundle_notes_docx', bid=b.id) }}">版本说明 Word</a>{% endif %}
       {% if missing %}
       <form method="post" action="{{ url_for('file_center.generate') }}" style="display:inline"
-            onsubmit="return confirm('按当前数据重建本资料包并补齐缺失项？同名文件会被覆盖。')">
+            onsubmit="return BosDialog.guard(this, '按当前数据重建本资料包并补齐缺失项？同名文件会被覆盖。')">
         <input type="hidden" name="product" value="{{ b.product_code }}">
         <input type="hidden" name="version" value="{{ b.version_no }}">
         <input type="hidden" name="phase" value="{{ b.phase }}">

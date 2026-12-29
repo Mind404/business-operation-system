@@ -332,8 +332,8 @@ function newProvider() {
 function saveProvider() {
     const name = document.getElementById('fName').value.trim();
     const url = document.getElementById('fUrl').value.trim();
-    if (!name) { alert('请填写服务商名称'); return; }
-    if (!url) { alert('请填写 API 地址'); return; }
+    if (!name) { BosDialog.toast('请填写服务商名称'); return; }
+    if (!url) { BosDialog.toast('请填写 API 地址'); return; }
     api('/admin/ai/api/providers/save', {
         id: currentId,
         name, api_url: url,
@@ -342,12 +342,12 @@ function saveProvider() {
         default_model: document.getElementById('fDefault').value.trim(),
         enabled: document.getElementById('fEnabled').value === '1',
     }).then(d => {
-        if (d.ok) { alert('保存成功'); loadProviders(); }
-        else alert(d.msg || '保存失败');
+        if (d.ok) { BosDialog.toast('保存成功'); loadProviders(); }
+        else BosDialog.toast(d.msg || '保存失败');
     });
 }
-function delProvider() {
-    if (!currentId || !confirm('确定删除该服务商？')) return;
+async function delProvider() {
+    if (!currentId || !(await BosDialog.confirm('确定删除该服务商？'))) return;
     api('/admin/ai/api/providers/' + currentId + '/delete')
         .then(() => { loadProviders(); });
 }
@@ -355,7 +355,7 @@ function detect() {
     const url = document.getElementById('fUrl').value.trim();
     const key = document.getElementById('fKey').value.trim();
     const msg = document.getElementById('detectMsg');
-    if (!url) { alert('请先填写 API 地址'); return; }
+    if (!url) { BosDialog.toast('请先填写 API 地址'); return; }
     msg.textContent = '正在检测…';
     msg.className = 'ai-detect-msg';
     api('/admin/ai/api/detect', { api_url: url, api_key: key }).then(d => {
@@ -488,7 +488,7 @@ function copyMsg(btn) {
     }
 }
 function clearChat() {
-    if (streaming) { alert('AI 正在生成中，请先点击「⏹ 中止生成」'); return; }
+    if (streaming) { BosDialog.toast('AI 正在生成中，请先点击「⏹ 中止生成」'); return; }
     const body = document.getElementById('chatBody');
     body.innerHTML = '<div class="chat-empty" id="chatEmpty"><div class="big">🤖</div>你好，我是系统 AI 分析助手。<br>可以问我系统里的业务数据，例如：<br>「汇总各 WBS 项目的任务数量与进度」「分析需求收集表的填写情况」「哪些计划有逾期风险」</div>';
     updateCtxUsage(0);
@@ -569,8 +569,8 @@ function openConversation(id) {
             document.getElementById('chatQ').focus();
         });
 }
-function deleteConversation(id) {
-    if (!confirm('确认删除该会话及其全部消息？')) return;
+async function deleteConversation(id) {
+    if (!(await BosDialog.confirm('确认删除该会话及其全部消息？'))) return;
     api('/admin/ai/api/conversations/' + id + '/delete', {}).then(d => {
         if (!d.ok) return;
         if (id === currentConvId) {
@@ -712,7 +712,7 @@ function handleSSEEvent(evt) {
 }
 function sendChat() {
     if (streaming) {
-        alert('AI 正在生成中，请先点击「⏹ 中止生成」再操作');
+        BosDialog.toast('AI 正在生成中，请先点击「⏹ 中止生成」再操作');
         return;
     }
     const q = document.getElementById('chatQ').value.trim();
@@ -801,7 +801,7 @@ async function startStream(question, convId, reuseMsgId) {
 // 消息操作：编辑重发 / 删除气泡
 // ============================================================
 function editMsg(btn, mid) {
-    if (streaming) { alert('AI 正在生成中，请先中止再编辑'); return; }
+    if (streaming) { BosDialog.toast('AI 正在生成中，请先中止再编辑'); return; }
     const bubble = btn.closest('.bubble');
     const contentEl = bubble.querySelector('.content');
     const opsEl = bubble.querySelector('.msg-ops');
@@ -819,13 +819,13 @@ function cancelEdit(btn) {
     if (currentConvId) openConversation(currentConvId);
 }
 function saveEdit(btn, mid) {
-    if (streaming) { alert('AI 正在生成中，请先中止再重发'); return; }
+    if (streaming) { BosDialog.toast('AI 正在生成中，请先中止再重发'); return; }
     const ta = btn.closest('.content').querySelector('.edit-ta');
     const text = ta.value.trim();
-    if (!text) { alert('内容不能为空'); return; }
+    if (!text) { BosDialog.toast('内容不能为空'); return; }
     btn.disabled = true;
     api('/admin/ai/api/messages/' + mid + '/edit', { content: text, reask: true }).then(d => {
-        if (!d.ok) { alert(d.msg || '编辑失败'); btn.disabled = false; return; }
+        if (!d.ok) { BosDialog.toast(d.msg || '编辑失败'); btn.disabled = false; return; }
         currentConvId = d.conv_id;
         // 重载会话渲染编辑后的消息（正常按钮），再重新流式提问（复用消息 id，不重复插入）
         openConversation(d.conv_id).then(function() {
@@ -836,9 +836,9 @@ function saveEdit(btn, mid) {
         });
     });
 }
-function delMsg(btn, mid) {
-    if (streaming) { alert('AI 正在生成中，请先中止再删除'); return; }
-    if (!confirm('删除这条消息？\n删除后 AI 后续回答将不再基于这条消息（历史会话仍可从左侧恢复）。')) return;
+async function delMsg(btn, mid) {
+    if (streaming) { BosDialog.toast('AI 正在生成中，请先中止再删除'); return; }
+    if (!(await BosDialog.confirm('删除这条消息？\n删除后 AI 后续回答将不再基于这条消息（历史会话仍可从左侧恢复）。'))) return;
     api('/admin/ai/api/messages/' + mid + '/delete', {}).then(d => {
         if (!d.ok) return;
         btn.closest('.chat-msg').remove();

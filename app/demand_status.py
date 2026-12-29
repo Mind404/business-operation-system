@@ -38,24 +38,11 @@ PRE_PLAN_STATUSES = ['待评审', '待方案', STATUS_TEST_PLAN]
 PLANNING_READY_STATUSES = ['方案已定']
 NORMAL_PLANNABLE_STATUSES = list(PLANNING_READY_STATUSES)
 # 补排期风险候选：已经进入交付甚至已确认，但仍没有版本号
-RISK_PLANNABLE_STATUSES = ['交付中', '待验收确认', '验收通过']
+# v17.11.2.0：统一从 enums.py 取，避免与缺陷/版本各写一份
+from enums import RISK_PLANNABLE_STATUSES  # noqa: E402
 
 # 旧版本（v16.4）状态 → v17 状态。只用于存量数据归一化，不参与新流程。
-LEGACY_STATUS_MAP = {
-    '待优先级确认': '待评审',
-    '待方案锁定': '待方案',
-    '方案已锁定': '方案已定',
-    '任务分解中': '交付中',
-    '开发中': '交付中',
-    '自测完成': '交付中',
-    '上库审查': '交付中',
-    '已构建': '交付中',
-    '冒烟通过': '交付中',
-    '待转测': '交付中',
-    '转测中': '交付中',
-    '已入库': '已发布',
-    '已出库': '已发布',
-}
+from enums import LEGACY_STATUS_MAP  # noqa: E402  v17.11.2.0 收敛
 
 # 关闭来源：同一个“已关闭”，必须能区分是谁关的。
 CLOSE_SOURCE_REVIEW = 'review_reject'

@@ -124,7 +124,7 @@
               <a class="qt-btn qt-btn-sm qt-btn-primary" href="{{ url_for('dept_testing.campaign_detail', cid=c.id) }}">进入</a>
               {% if qt_admin and c.status != 'archived' %}
               <form method="post" action="{{ url_for('dept_testing.campaign_delete', cid=c.id) }}" style="display:inline"
-                    onsubmit="return confirm('彻底删除任务「{{ c.name }}」？\n\n会连同全部迭代、需求、用例、执行、缺陷、附件与产物一起删除，不可恢复。')">
+                    onsubmit="return BosDialog.guard(this, '彻底删除任务「{{ c.name }}」？\n\n会连同全部迭代、需求、用例、执行、缺陷、附件与产物一起删除，不可恢复。')">
                 <button class="qt-btn qt-btn-sm qt-btn-danger">删除</button>
               </form>
               {% endif %}

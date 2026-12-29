@@ -4,6 +4,13 @@
 菜单口径：质量总览 / 测试任务 / 用例库 / 缺陷 / 设置。
 流程口径：版本转测 → 双确认 → 执行用例 → 缺陷与报告 → 完成（版本发布评审在版本规划）。
 """
+try:
+    from timeutil import now_str as _bos_now
+    from timeutil import today_str as _bos_today
+    from timeutil import fmt as bos_fmt
+    from timeutil import TS as BOS_TS
+except ImportError:
+    from app.timeutil import now_str as _bos_now, today_str as _bos_today, fmt as bos_fmt, TS as BOS_TS
 import io
 import json
 import os
@@ -233,7 +240,7 @@ def transfer_workflow_action(ctx):
 
 
 def _now():
-    return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    return _bos_now()
 
 
 def _defect_return_url(default_url, bid):

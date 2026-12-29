@@ -9,6 +9,15 @@
 """
 from __future__ import annotations
 
+try:
+    from timeutil import now_str as _bos_now
+    from timeutil import today_str as _bos_today
+    from timeutil import fmt as bos_fmt
+    from timeutil import TS as BOS_TS
+except ImportError:
+    from app.timeutil import now_str as _bos_now, today_str as _bos_today, fmt as bos_fmt, TS as BOS_TS
+
+
 import json
 import sqlite3
 from datetime import datetime
@@ -18,7 +27,7 @@ from plugin_system import get_plugin_db
 
 
 def _now():
-    return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    return _bos_now()
 
 
 def _main_db():

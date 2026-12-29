@@ -9,6 +9,13 @@ v16.0.7.0 删除（这些已由评审流程或流程本身取代）：
     需求过滤/评分（进规划池判定）、需求评估、车次日历、装车工作台/载重变更、
     7 项检查、四方签核、客户回告。旧数据表保留，页面提供「历史归档」只读查看。
 """
+try:
+    from timeutil import now_str as _bos_now
+    from timeutil import today_str as _bos_today
+    from timeutil import fmt as bos_fmt
+    from timeutil import TS as BOS_TS
+except ImportError:
+    from app.timeutil import now_str as _bos_now, today_str as _bos_today, fmt as bos_fmt, TS as BOS_TS
 from plugins import listkit
 import csv
 import io
@@ -20,6 +27,7 @@ import threading
 import time
 from datetime import date, datetime
 
+import perms
 from flask import (Response, abort, flash, jsonify, redirect, render_template, request, send_file, session, url_for)
 
 from plugin_system import create_plugin_table, get_db, get_plugin_db
@@ -347,7 +355,7 @@ def _t(logical):
 
 
 def _now():
-    return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    return _bos_now()
 
 
 def _today():
@@ -371,12 +379,12 @@ def _is_guest():
 def _is_admin():
     # 平台登录写的是 session['user_role']；老代码读 session['role'] 导致永远判成非管理员，
     # 已发布版本改不了元数据、已冻结版本也解不了冻。两个都认，兼容外来登录态。
-    return (session.get('user_role') or session.get('role') or '') in ('admin', 'platform_admin')
+    return perms.is_admin()
 
 
 def _is_platform_admin():
     """删除产品是平台管理员的纠错动作，普通管理员不参与。"""
-    return (session.get('user_role') or session.get('role') or '') == 'platform_admin'
+    return perms.is_platform_admin()
 
 
 def _me_aliases():

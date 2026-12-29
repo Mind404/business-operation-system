@@ -51,7 +51,7 @@
             <button form="{{ fid }}" class="vp-btn vp-btn-sm" type="submit">保存</button>
             {% if is_platform_admin %}
             <form method="post" action="{{ url_for('version_plan.product_delete', code=p['code']) }}" style="display:inline"
-                  onsubmit="return confirm('确认删除产品「{{ p['code'] }} / {{ p['name'] }}」？\n\n仅用于删除错误建档且没有被版本、需求、测试任务、模块或客户记录引用的产品；删除后不可恢复。')">
+                  onsubmit="return BosDialog.guard(this, '确认删除产品「{{ p['code'] }} / {{ p['name'] }}」？\n\n仅用于删除错误建档且没有被版本、需求、测试任务、模块或客户记录引用的产品；删除后不可恢复。')">
               <button class="vp-btn vp-btn-sm vp-btn-danger" type="submit"
                       title="平台管理员纠错：删除错误建档的产品">删除</button>
             </form>

@@ -142,7 +142,7 @@
                             {% endif %}
                             {% if p.install_type in ('upload', 'dir') %}
                             <form method="post" action="{{ url_for('admin_plugin_uninstall', plugin_id=p.id) }}" style="display:inline;"
-                                  onsubmit="return confirm('确定卸载插件「{{ p.name }}」？\n\n卸载将：\n· 删除插件程序目录与平台注册记录\n· 保留其业务数据表（数据不丢失）\n{% if p.install_type == 'dir' %}· 该插件是随安装包放在 plugins/ 目录里的（目录接入）：卸载后导航入口消失，如需恢复，要把插件目录放回 plugins/ 再重启系统\n{% endif %}· 不影响平台数据与其他插件数据\n\n确定继续卸载吗？');">
+                                  onsubmit="return BosDialog.guard(this, '确定卸载插件「{{ p.name }}」？\n\n卸载将：\n· 删除插件程序目录与平台注册记录\n· 保留其业务数据表（数据不丢失）\n{% if p.install_type == 'dir' %}· 该插件是随安装包放在 plugins/ 目录里的（目录接入）：卸载后导航入口消失，如需恢复，要把插件目录放回 plugins/ 再重启系统\n{% endif %}· 不影响平台数据与其他插件数据\n\n确定继续卸载吗？');">
                                 <button type="submit" class="btn" style="padding:4px 10px;font-size:13px;color:#dc2626;border-color:#fecaca;">卸载</button>
                             </form>
                             {% endif %}

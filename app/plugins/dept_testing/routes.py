@@ -18,6 +18,7 @@ import zipfile
 from datetime import datetime
 from urllib.parse import quote
 
+import perms
 from flask import (abort, current_app, flash, get_flashed_messages, jsonify, redirect,
                    render_template, request, send_file, send_from_directory, url_for)
 
@@ -398,14 +399,8 @@ def _display_user(value, users=None):
 
 
 def _is_admin_identity(value, users=None):
-    raw = (value or '').strip()
-    if not raw:
-        return False
-    users = users if users is not None else _platform_users()
-    for u in users:
-        if raw in ((u.get('username') or ''), (u.get('display_name') or '')):
-            return (u.get('role') or '') in ('platform_admin', 'admin')
-    return raw.lower() in ('admin', '系统管理员')
+    # v17.11.2.0：人名/身份判权收敛到 app/perms.py
+    return perms.is_admin_identity(value, users)
 
 
 def _wbs_test_owner(snap, users=None):

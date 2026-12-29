@@ -178,7 +178,7 @@ document.addEventListener('click', function (e) {
                     <summary class="wbs-btn wbs-btn-sm" title="更多操作">···</summary>
                     <div class="wbs-more-menu">
                         <form method="post" action="{{ url_for('wbs.wbs_project_delete', pid=r.id) }}"
-                              data-confirm="1" onsubmit="return confirm('确认删除项目「{{ r.name }}」及其下所有任务？删除后进入回收站，可由管理员找回。');">
+                              data-confirm="1" onsubmit="return BosDialog.guard(this, '确认删除项目「{{ r.name }}」及其下所有任务？删除后进入回收站，可由管理员找回。');">
                             <button type="submit" class="wbs-more-danger">删除项目</button>
                         </form>
                     </div>

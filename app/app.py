@@ -28,6 +28,7 @@ _RESTORE_LOCK = threading.Lock()
 from flask import Flask, render_template, request, redirect, url_for, jsonify, g, session, flash, send_file, send_from_directory, current_app, Response, has_app_context
 from werkzeug.utils import secure_filename
 from werkzeug.security import generate_password_hash, check_password_hash
+import perms
 
 # v17.9.8.0：SQLite 连接请求级兜底回收。
 # 历史代码里有大量 sqlite3.connect(...) 直接取数、调用方未 close 的地方；单请求看不出问题，
@@ -1021,14 +1022,14 @@ ROLE_PERMISSIONS = {
 }
 
 
+# v17.11.2.0：角色判定收敛到 app/perms.py（原来这里定义了两遍 is_admin，
+# 后一个只用 get_current_role()=='admin'，把平台管理员判成非管理员，页面权限对不上）。
 def is_platform_admin():
-    """仅平台管理员：系统级管理（用户管理/插件管理/日志）"""
-    return session.get('user_role') == 'platform_admin'
+    return perms.is_platform_admin()
 
 
 def is_admin():
-    """管理组：平台管理员 + 管理员（业务插件的管理操作）"""
-    return session.get('user_role') in ('platform_admin', 'admin')
+    return perms.is_admin()
 
 
 def _require_admin():
@@ -3243,8 +3244,8 @@ def can_write(module_prefix):
 # WBS 插件保持自身审批流程，不走此表
 # ============================================================
 def is_admin():
-    """当前用户是否为管理员"""
-    return get_current_role() == 'admin'
+    """当前用户是否为管理员（统一走 perms，兼容 user_role/role 两种登录态）"""
+    return perms.is_admin()
 
 
 def submit_status_change(plugin_id, record_type, record_id, new_status, payload_extra=None):

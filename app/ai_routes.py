@@ -7,6 +7,13 @@
 - AI 可读取系统全部数据库（含插件数据表），用于问答与数据分析
 - 全部使用标准库实现（urllib），便携版零新增依赖
 """
+try:
+    from timeutil import now_str as _bos_now
+    from timeutil import today_str as _bos_today
+    from timeutil import fmt as bos_fmt
+    from timeutil import TS as BOS_TS
+except ImportError:
+    from app.timeutil import now_str as _bos_now, today_str as _bos_today, fmt as bos_fmt, TS as BOS_TS
 import json
 import re
 import sqlite3
@@ -174,7 +181,7 @@ def detect():
 # 会话管理（持久化）：新建 / 列表 / 消息 / 删除
 # ============================================================
 def _now_str():
-    return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    return _bos_now()
 
 
 @ai_bp.route('/api/conversations')

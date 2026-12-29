@@ -26,12 +26,12 @@
       {% endif %}
       {% if qt_admin %}
       <form method="post" action="{{ url_for('dept_testing.campaign_archive', cid=c.id) }}" style="display:inline"
-            onsubmit="return confirm('确认{{ '归档' if c.status == 'active' else '恢复' }}这个任务？归档后全部迭代只读。')">
+            onsubmit="return BosDialog.guard(this, '确认{{ '归档' if c.status == 'active' else '恢复' }}这个任务？归档后全部迭代只读。')">
         <button class="qt-btn {{ 'qt-btn-danger' if c.status == 'active' }}" {{ 'disabled' if c.status == 'active' and not progress.can_archive }}
                 title="{{ '请先把一个迭代标记为发布版本，并完成该迭代的执行与转测报告' if c.status == 'active' and not progress.can_archive else '' }}">{{ '归档任务' if c.status == 'active' else '恢复任务' }}</button>
       </form>
       <form method="post" action="{{ url_for('dept_testing.campaign_delete', cid=c.id) }}" style="display:inline"
-            onsubmit="return confirm('彻底删除任务「{{ c.name }}」？\n\n会连同全部迭代、需求、测试点、用例、执行记录、缺陷、报告、附件与产物一起物理删除，不可恢复。\n关联批次会标记为「已作废」。')">
+            onsubmit="return BosDialog.guard(this, '彻底删除任务「{{ c.name }}」？\n\n会连同全部迭代、需求、测试点、用例、执行记录、缺陷、报告、附件与产物一起物理删除，不可恢复。\n关联批次会标记为「已作废」。')">
         <button class="qt-btn qt-btn-danger">删除任务</button>
       </form>
       {% endif %}
@@ -102,14 +102,14 @@
                 {% if can_edit and r.status not in ('已完成', '已归档') %}
                   {% if r.is_release %}
                   <form method="post" action="{{ url_for('dept_testing.round_release', rid=r.id) }}" style="display:inline"
-                        onsubmit="return confirm('取消 {{ r.version_no or r.name }} 的发布标记？')">
+                        onsubmit="return BosDialog.guard(this, '取消 {{ r.version_no or r.name }} 的发布标记？')">
                     <input type="hidden" name="release" value="0">
                     <button class="qt-btn qt-btn-sm qt-btn-danger">取消发布</button>
                   </form>
                   {% else %}
                   {% set can_release = r.report_count and r.stats.case_total and not r.stats.notrun %}
                   <form method="post" action="{{ url_for('dept_testing.round_release', rid=r.id) }}" style="display:inline"
-                        onsubmit="return confirm('把 {{ r.version_no or r.name }} 标记为发布版本？将自动归档总体报告、发布说明与执行附件。')">
+                        onsubmit="return BosDialog.guard(this, '把 {{ r.version_no or r.name }} 标记为发布版本？将自动归档总体报告、发布说明与执行附件。')">
                     <input type="hidden" name="release" value="1">
                     <button class="qt-btn qt-btn-sm" {{ 'disabled' if not can_release }}
                             title="{{ '需先完成全部用例执行并生成测试报告' if not can_release else '标记发布并自动归档' }}">标记发布</button>
@@ -194,8 +194,8 @@
       <select class="qt-select" name="module"><option value="">模块（不改）</option>{% for x in req_modules %}<option>{{ x }}</option>{% endfor %}</select>
       <input class="qt-input" name="tester" placeholder="测试负责人" style="width:110px">
       <button class="qt-btn qt-btn-sm" name="action" value="update">批量修改</button>
-      <button class="qt-btn qt-btn-sm" name="action" value="copy" onclick="return confirm('复制所选需求及其测试点/用例？')">批量复制</button>
-      <button class="qt-btn qt-btn-sm qt-btn-danger" name="action" value="delete" onclick="return confirm('把所选需求移入回收站？关联测试点/用例一并移入。')">批量删除</button>
+      <button class="qt-btn qt-btn-sm" name="action" value="copy" onclick="return BosDialog.guard(this, '复制所选需求及其测试点/用例？')">批量复制</button>
+      <button class="qt-btn qt-btn-sm qt-btn-danger" name="action" value="delete" onclick="return BosDialog.guard(this, '把所选需求移入回收站？关联测试点/用例一并移入。')">批量删除</button>
     </form>
     {% endif %}
     <div class="qt-table-wrap qt-scroll">
@@ -224,7 +224,7 @@
               {% endif %}
               {% if can_edit %}
               <form method="post" action="{{ url_for('dept_testing.item_delete', cid=c.id, kind='requirement', item_id=r.id) }}" style="display:inline"
-                    onsubmit="return confirm('{{ '只把这条公共需求移出本任务，不会删除公共资产库里的需求。继续？' if r.is_shared else '移入回收站？' }}')">
+                    onsubmit="return BosDialog.guard(this, '{{ '只把这条公共需求移出本任务，不会删除公共资产库里的需求。继续？' if r.is_shared else '移入回收站？' }}')">
                 <button class="qt-btn qt-btn-sm qt-btn-danger">{{ '移出任务' if r.is_shared else '删除' }}</button>
               </form>
               {% endif %}
@@ -304,8 +304,8 @@
       <b>批量</b><span>未填字段不覆盖</span>
       <select class="qt-select" name="design_method" style="width:180px"><option value="">设计方法（不改）</option>{% for x in design_methods %}<option>{{ x }}</option>{% endfor %}</select>
       <button class="qt-btn qt-btn-sm" name="action" value="update">批量修改</button>
-      <button class="qt-btn qt-btn-sm" name="action" value="copy" onclick="return confirm('复制所选测试点及其用例？')">批量复制</button>
-      <button class="qt-btn qt-btn-sm qt-btn-danger" name="action" value="delete" onclick="return confirm('把所选测试点移入回收站？其下用例一并移入。')">批量删除</button>
+      <button class="qt-btn qt-btn-sm" name="action" value="copy" onclick="return BosDialog.guard(this, '复制所选测试点及其用例？')">批量复制</button>
+      <button class="qt-btn qt-btn-sm qt-btn-danger" name="action" value="delete" onclick="return BosDialog.guard(this, '把所选测试点移入回收站？其下用例一并移入。')">批量删除</button>
     </form>
     {% endif %}
     <div class="qt-table-wrap qt-scroll">
@@ -325,7 +325,7 @@
               <a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.library_item_edit', kind='point', item_id=p.id) }}">编辑公共资产</a>
               {% endif %}
               {% if can_edit and p.campaign_id %}
-              <form method="post" action="{{ url_for('dept_testing.item_delete', cid=c.id, kind='point', item_id=p.id) }}" style="display:inline" onsubmit="return confirm('移入回收站？其下用例一并移入。')">
+              <form method="post" action="{{ url_for('dept_testing.item_delete', cid=c.id, kind='point', item_id=p.id) }}" style="display:inline" onsubmit="return BosDialog.guard(this, '移入回收站？其下用例一并移入。')">
                 <button class="qt-btn qt-btn-sm qt-btn-danger">删除</button>
               </form>
               {% endif %}
@@ -407,8 +407,8 @@
       <select class="qt-select" name="case_type"><option value="">用例类型（不改）</option>{% for x in case_types %}<option>{{ x }}</option>{% endfor %}</select>
       <select class="qt-select" name="test_env"><option value="">测试环境（不改）</option>{% for x in test_envs %}<option>{{ x }}</option>{% endfor %}</select>
       <button class="qt-btn qt-btn-sm" name="action" value="update">批量修改</button>
-      <button class="qt-btn qt-btn-sm" name="action" value="copy" onclick="return confirm('复制所选用例？副本为草稿。')">批量复制</button>
-      <button class="qt-btn qt-btn-sm qt-btn-danger" name="action" value="delete" onclick="return confirm('把所选用例移入回收站？')">批量删除</button>
+      <button class="qt-btn qt-btn-sm" name="action" value="copy" onclick="return BosDialog.guard(this, '复制所选用例？副本为草稿。')">批量复制</button>
+      <button class="qt-btn qt-btn-sm qt-btn-danger" name="action" value="delete" onclick="return BosDialog.guard(this, '把所选用例移入回收站？')">批量删除</button>
       <details style="flex-basis:100%;margin-top:6px">
         <summary class="qt-small" style="cursor:pointer">批量提交用例评审（会签，仅草稿 / 已打回）</summary>
         <div class="qt-form-row qt-mt">
@@ -449,7 +449,7 @@
               {% endif %}
               {% if can_edit %}
               <form method="post" action="{{ url_for('dept_testing.item_delete', cid=c.id, kind='case', item_id=cs.id) }}" style="display:inline"
-                    onsubmit="return confirm('{{ '只把这条公共用例移出本任务，不会删除公共资产库里的用例。继续？' if not cs.campaign_id else '移入回收站？' }}')">
+                    onsubmit="return BosDialog.guard(this, '{{ '只把这条公共用例移出本任务，不会删除公共资产库里的用例。继续？' if not cs.campaign_id else '移入回收站？' }}')">
                 <button class="qt-btn qt-btn-sm qt-btn-danger">{% if cs.campaign_id %}删除{% else %}移出任务{% endif %}</button>
               </form>
               {% endif %}
@@ -671,7 +671,7 @@
               <td class="qt-right nowrap">
                 <a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.artifact_download', aid=a.id) }}">下载</a>
                 {% if can_edit %}
-                <form method="post" action="{{ url_for('dept_testing.artifact_delete', aid=a.id) }}" style="display:inline" onsubmit="return confirm('删除这个产物？文件会一并删除。')">
+                <form method="post" action="{{ url_for('dept_testing.artifact_delete', aid=a.id) }}" style="display:inline" onsubmit="return BosDialog.guard(this, '删除这个产物？文件会一并删除。')">
                   <button class="qt-btn qt-btn-sm qt-btn-danger">删除</button>
                 </form>
                 {% endif %}
@@ -712,7 +712,7 @@
     <div class="qt-card-hd">
       <h3>回收站</h3>
       {% if can_edit and (trashed.requirements or trashed.points or trashed.cases) %}
-      <form method="post" action="{{ url_for('dept_testing.trash_empty', cid=c.id) }}" onsubmit="return confirm('清空回收站？所有已删除的需求/测试点/用例及其执行记录、附件会永久删除，不可恢复。')">
+      <form method="post" action="{{ url_for('dept_testing.trash_empty', cid=c.id) }}" onsubmit="return BosDialog.guard(this, '清空回收站？所有已删除的需求/测试点/用例及其执行记录、附件会永久删除，不可恢复。')">
         <button class="qt-btn qt-btn-sm qt-btn-danger">清空回收站</button>
       </form>
       {% endif %}
@@ -729,7 +729,7 @@
               <form method="post" action="{{ url_for('dept_testing.item_restore', cid=c.id, kind=kind, item_id=x.id) }}" style="display:inline">
                 <button class="qt-btn qt-btn-sm">恢复</button>
               </form>
-              <form method="post" action="{{ url_for('dept_testing.item_purge', cid=c.id, kind=kind, item_id=x.id) }}" style="display:inline" onsubmit="return confirm('彻底删除这条{{ label }}？连同其执行记录与附件永久删除，不可恢复。')">
+              <form method="post" action="{{ url_for('dept_testing.item_purge', cid=c.id, kind=kind, item_id=x.id) }}" style="display:inline" onsubmit="return BosDialog.guard(this, '彻底删除这条{{ label }}？连同其执行记录与附件永久删除，不可恢复。')">
                 <button class="qt-btn qt-btn-sm qt-btn-danger">彻底删除</button>
               </form>{% endif %}</td></tr>
         {% endfor %}

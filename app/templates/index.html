@@ -79,8 +79,8 @@
                 <form class="lock-actions" method="post" action="{{ url_for('admin_lock_request_review', req_id=r['id']) }}">
                     <input type="hidden" name="next" value="{{ url_for('index', lock_status=lock_status, _anchor='lock-approval') }}">
                     <input class="lock-input" name="comment" placeholder="审批意见（驳回必填）">
-                    <button class="lock-btn ok" type="submit" name="decision" value="approve" onclick="return confirm('批准后申请人会获得限时修改窗口，确认？')">批准</button>
-                    <button class="lock-btn no" type="submit" name="decision" value="reject" onclick="return confirm('确认驳回这条申请？')">驳回</button>
+                    <button class="lock-btn ok" type="submit" name="decision" value="approve" onclick="return BosDialog.guard(this, '批准后申请人会获得限时修改窗口，确认？')">批准</button>
+                    <button class="lock-btn no" type="submit" name="decision" value="reject" onclick="return BosDialog.guard(this, '确认驳回这条申请？')">驳回</button>
                 </form>
                 {% endif %}
             </div>
@@ -748,20 +748,20 @@ function loadLogPage(delta) {
             refreshLogPager();
         })
         .catch(function (err) {
-            alert(err.message || '动态翻页失败，请重试');
+            BosDialog.toast(err.message || '动态翻页失败，请重试');
             refreshLogPager();
         });
 }
 
-function clearAllLogs() {
-    if (!confirm('确定清空全部动态日志吗？\n此操作不可恢复，建议先点「导出全量」备份。')) return;
+async function clearAllLogs() {
+    if (!(await BosDialog.confirm('确定清空全部动态日志吗？\n此操作不可恢复，建议先点「导出全量」备份。'))) return;
     fetch('/admin/logs/clear', { method: 'POST' })
         .then(function (r) { return r.json(); })
         .then(function (d) {
-            if (d.ok) { alert(d.msg); location.reload(); }
-            else { alert(d.msg || '清空失败'); }
+            if (d.ok) { BosDialog.toast(d.msg); location.reload(); }
+            else { BosDialog.toast(d.msg || '清空失败'); }
         })
-        .catch(function () { alert('清空失败，请重试'); });
+        .catch(function () { BosDialog.toast('清空失败，请重试'); });
 }
 </script>
 {% endblock %}

@@ -170,7 +170,7 @@
             {% elif d.plan_state == '已排期' %}
               <a class="vp-btn vp-btn-sm" href="{{ url_for('version_plan.version_detail', no=d['version_no'], product=d['version_product'] or d['product_code']) }}">查看版本</a>
               {% if d['version_no'] and not d.plan_history %}
-              <form method="post" action="{{ url_for('version_plan.pool_remove_version', order_id=d['id']) }}" style="display:inline" onsubmit="return confirm('把这条需求从版本 {{ d['version_no'] }} 移出？')">
+              <form method="post" action="{{ url_for('version_plan.pool_remove_version', order_id=d['id']) }}" style="display:inline" onsubmit="return BosDialog.guard(this, '把这条需求从版本 {{ d['version_no'] }} 移出？')">
                 <button class="vp-btn vp-btn-sm vp-btn-danger" type="submit">移出</button>
               </form>
               {% endif %}

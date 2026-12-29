@@ -10,6 +10,13 @@
   paste_images(token, owner, orig_name, stored, mime, size, created_at)
   paste_links(token, ref_type, ref_id, field, seq)
 """
+try:
+    from timeutil import now_str as _bos_now
+    from timeutil import today_str as _bos_today
+    from timeutil import fmt as bos_fmt
+    from timeutil import TS as BOS_TS
+except ImportError:
+    from app.timeutil import now_str as _bos_now, today_str as _bos_today, fmt as bos_fmt, TS as BOS_TS
 import os
 import re
 import uuid
@@ -65,7 +72,7 @@ def ensure():
 
 
 def _now():
-    return datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    return _bos_now()
 
 
 # ---------------------------------------------------------------- 上传 / 读取

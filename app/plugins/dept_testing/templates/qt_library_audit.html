@@ -12,7 +12,7 @@
     <div class="qt-head-actions">
       <a class="qt-btn" href="{{ url_for('dept_testing.library', kind='cases') }}">返回用例库</a>
       <form method="post" action="{{ url_for('dept_testing.library_audit_verify') }}" style="display:inline">
-        <button class="qt-btn qt-btn-primary" onclick="return confirm('重新计算全部留痕哈希链？')">校验留痕完整性</button>
+        <button class="qt-btn qt-btn-primary" onclick="return BosDialog.guard(this, '重新计算全部留痕哈希链？')">校验留痕完整性</button>
       </form>
     </div>
   </div>

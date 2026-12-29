@@ -247,7 +247,7 @@
         });
 
         // 站内跳转（切 tab、点链接、面包屑、左侧导航）前判一次
-        document.addEventListener('click', function (e) {
+        document.addEventListener('click', async function (e) {
             if (e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey) { return; }
             var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
             if (!a) { return; }
@@ -266,9 +266,9 @@
             if (unitsIn('saving').length) {
                 e.preventDefault();
                 e.stopPropagation();
-                whenIdle(400).then(function () {
+                whenIdle(400).then(async function () {
                     var still = dirtyFields();
-                    if (!still.length || window.confirm(tipOf(still))) {
+                    if (!still.length || await BosDialog.confirm(tipOf(still))) {
                         a.__bosBypassOnce = true;
                         a.click();
                     }
@@ -278,7 +278,7 @@
 
             var lost = dirtyFields();
             if (!lost.length) { return; }
-            if (!window.confirm(tipOf(lost))) {
+            if (!(await BosDialog.confirm(tipOf(lost)))) {
                 e.preventDefault();
                 e.stopPropagation();
             }

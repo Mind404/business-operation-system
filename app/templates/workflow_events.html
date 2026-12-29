@@ -117,7 +117,7 @@
                     <form method="post" action="{{ url_for('workflow.admin_trigger_toggle', trigger_id=e.trigger.id) }}" style="display:inline;">
                         <button class="mini" type="submit">{{ '停用' if e.trigger.enabled else '启用' }}</button>
                     </form>
-                    <form method="post" action="{{ url_for('workflow.admin_trigger_delete', trigger_id=e.trigger.id) }}" style="display:inline;" onsubmit="return confirm('解绑后该业务变更不再自动发起流程，确定？');">
+                    <form method="post" action="{{ url_for('workflow.admin_trigger_delete', trigger_id=e.trigger.id) }}" style="display:inline;" onsubmit="return BosDialog.guard(this, '解绑后该业务变更不再自动发起流程，确定？');">
                         <button class="mini danger" type="submit">解绑</button>
                     </form>
                 </div>

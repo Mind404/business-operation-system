@@ -54,7 +54,7 @@
             <td>{{ g.used_by_name or '—' }}<div style="font-size:12.5px;color:#52637a;">{{ g.used_at or '' }}</div></td>
             <td>
                 {% if g.status == 'issued' %}
-                <form method="post" action="{{ url_for('workflow.admin_gate_void', gate_id=g.id) }}" onsubmit="return confirm('确认作废这张放行条？');">
+                <form method="post" action="{{ url_for('workflow.admin_gate_void', gate_id=g.id) }}" onsubmit="return BosDialog.guard(this, '确认作废这张放行条？');">
                     <button class="btn btn-danger btn-sm" type="submit">作废</button>
                 </form>
                 {% else %}—{% endif %}

@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+{% block title %}登记需求 · 需求工单管理{% endblock %}
+{% block content %}
+{% include 'do_css.html' %}
+<div class="do-wrap">
+  <div class="do-head">
+    <div>
+      <h1>登记需求{% if bug_context %}<span class="do-pill" style="margin-left:8px;background:#eff6ff;color:#1d4ed8;border-color:#c7d9ff">来自缺陷</span>{% endif %}</h1>
+      {% if bug_context %}
+      <p>你正在把缺陷 <b>{{ bug_context.bug_no }}</b> 转成需求；提交后需求进入「待评审」，缺陷仍留在部门测试，不会被删除或改状态。</p>
+      {% else %}
+      <p>登记后进入「待评审」，评审通过才生成工单号；登记信息会带进评审与方案环节。</p>
+      {% endif %}
+    </div>
+    <div style="display:flex;gap:8px;align-items:center">
+      {% if bug_context %}
+      <a class="do-btn ghost" href="{{ url_for('dept_testing.defects', highlight=bug_context.id) }}">返回缺陷</a>
+      {% else %}
+      <a class="do-btn defect" href="{{ url_for('dept_testing.defect_new', origin='demand') }}" title="这只是个缺陷、不需要走需求流程？直接去部门测试登记">这是缺陷，去登记缺陷</a>
+      <a class="do-btn" href="{{ url_for('demand_order.index') }}">返回列表</a>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if bug_context %}
+  <div class="do-card" style="margin-bottom:12px;padding:12px 14px;border-color:#c7d9ff;background:#f7faff">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13.5px;color:#334155">
+      <span class="do-pill" style="background:#eef4ff;color:#1d4ed8;border-color:#c7d9ff">来源缺陷</span>
+      <b>{{ bug_context.bug_no }}</b>
+      <span class="do-pill">{{ bug_context.status or '待修复' }}</span>
+      <span>{{ bug_context.severity or '一般' }} · {{ bug_context.priority or 'P2' }}</span>
+      <a href="{{ url_for('dept_testing.defects', highlight=bug_context.id) }}" style="margin-left:auto;color:#1d4ed8;text-decoration:none">查看缺陷 →</a>
+    </div>
+    <div style="margin-top:6px;color:#52637a;font-size:13px;line-height:1.65">{{ bug_context.description or '—' }}</div>
+    <div class="do-muted" style="margin-top:5px">需求标题、描述、验收标准和来源已按缺陷内容预填，你只需要补产品、确认人和排期判断；提交后两边自动关联。</div>
+  </div>
+  {% if linked_demands %}
+  <div class="do-attention" style="border-color:#f5c76b;background:#fff9ec;margin-bottom:12px">
+    <div>
+      <b>这条缺陷已经关联过需求</b>
+      <p>{% for dm in linked_demands %}<a href="{{ url_for('demand_order.detail', order_id=dm.id) }}" style="color:#1d4ed8;font-weight:600">{{ dm.no or ('需求 #' ~ dm.id) }}</a>{% if not loop.last %}、{% endif %}{% endfor %}。如果只是查看，请直接点上面的需求；如果确实要再立一条，继续提交会新增一条需求并再关联一次。</p>
+    </div>
+  </div>
+  {% endif %}
+  {% endif %}
+
+  <form method="post" class="do-card" data-draft-form="demand-new{% if bug_context %}:{{ bug_context.bug_no }}{% endif %}">
+    {% if bug_context %}
+    <input type="hidden" name="bug" value="{{ bug_context.bug_no }}">
+    <input type="hidden" name="source_ref" value="{{ data.get('source_ref') or bug_context.bug_no }}">
+    {% endif %}
+    <h2>需求信息</h2>
+    <div class="do-grid">
+      <div class="do-field do-span2">
+        <label class="do-label">需求标题 *</label>
+        <input class="do-input" name="title" required maxlength="120" value="{{ data.get('title','') }}">
+      </div>
+      <div class="do-field">
+        <label class="do-label">优先级（决定评审方式）</label>
+        <select class="do-select" name="priority">
+          {% for p in PRIORITIES %}<option value="{{ p }}" {{ 'selected' if (data.get('priority') or '中')==p }}>{{ p }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="do-field">
+        <label class="do-label">来源</label>
+        <select class="do-select" name="source">
+          <option value="">—</option>
+          {% for s in SOURCES %}<option value="{{ s }}" {{ 'selected' if data.get('source')==s }}>{{ s }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="do-field">
+        <label class="do-label">需求类型</label>
+        <select class="do-select" name="demand_type">
+          <option value="">—</option>
+          {% for t in DEMAND_TYPES %}<option value="{{ t }}" {{ 'selected' if data.get('demand_type')==t }}>{{ t }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="do-field">
+        <label class="do-label">需求单位/科室</label>
+        <input class="do-input" name="customer_name" value="{{ data.get('customer_name','') }}">
+      </div>
+      <div class="do-field">
+        <label class="do-label">需求联络人</label>
+        <input class="do-input" name="contact_name" value="{{ data.get('contact_name','') }}" placeholder="姓名 / 电话 / 邮箱">
+      </div>
+      <div class="do-field">
+        <label class="do-label">产品 / 模组</label>
+        {% set cur_prod = data.get('product_code','') %}
+        {% set codes = products|map(attribute='code')|list if products else [] %}
+        <select class="do-select" name="product_code" {% if products %}required{% endif %}>
+          <option value="">{% if products %}请选择产品{% else %}未指定产品{% endif %}</option>
+          {% for p in products or [] %}<option value="{{ p['code'] }}" {{ 'selected' if cur_prod == p['code'] }}>{{ p['name'] }}（{{ p['code'] }}）</option>{% endfor %}
+          {% if cur_prod and cur_prod not in codes %}<option value="{{ cur_prod }}" selected>历史值「{{ cur_prod }}」— 需改选产品档案</option>{% endif %}
+        </select>
+        {% if not products %}<div class="do-muted" style="margin-top:4px">产品档案还没配置，可先留空；配置后必须从档案选择。</div>{% endif %}
+      </div>
+      <div class="do-field do-span2">
+        <label class="do-label">需求描述</label>
+        <textarea class="do-textarea" name="description" data-paste-img="1">{{ data.get('description','') }}</textarea>
+      </div>
+      <div class="do-field">
+        <label class="do-label">验收标准</label>
+        <textarea class="do-textarea" name="acceptance" style="min-height:64px">{{ data.get('acceptance','') }}</textarea>
+      </div>
+      <div class="do-field do-span3">
+        <label class="do-label">备注</label>
+        <textarea class="do-textarea" name="remark" style="min-height:56px" placeholder="补充说明、特殊约定等">{{ data.get('remark','') }}</textarea>
+      </div>
+      <div class="do-field">
+        <label class="do-label">期望完成时间</label>
+        <input class="do-input" type="date" name="expected_date" value="{{ data.get('expected_date','') }}">
+      </div>
+      <div class="do-field">
+        <label class="do-label">版本排期</label>
+        <div class="do-readonly" style="background:#f8fafc;color:#52637a">登记时不填版本；评审后由版本规划统一排期。</div>
+      </div>
+      <div class="do-field">
+        <label class="do-label">方案等级初判</label>
+        <select class="do-select" name="level">
+          <option value="">评审时再定</option>
+          {% for code,label,decider in LEVELS %}<option value="{{ code }}" {{ 'selected' if data.get('level')==code }}>{{ label }}（{{ decider }}）</option>{% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <h2 style="margin-top:18px">评审设置与需求确认</h2>
+    <div class="do-grid">
+      <div class="do-field">
+        <label class="do-label">评审方式（登记时固定）</label>
+        <select class="do-select" name="review_mode">
+          {% for val,label in REVIEW_MODES %}<option value="{{ val }}" {{ 'selected' if data.get('review_mode', '紧急需求' if data.get('priority')=='紧急' else '普通需求')==val }}>{{ val }}（{{ label }}）</option>{% endfor %}
+        </select>
+        <div class="do-muted" style="margin-top:4px">评审页只读，不再允许改评审口径。</div>
+      </div>
+      <div class="do-field">
+        <label class="do-label">需求确认人 <span class="do-hint">可不选，默认登记人本人</span></label>
+        <select class="do-input" name="confirmer" data-searchable>
+          <option value="">不选则默认登记人本人</option>
+          {% for u in users %}<option value="{{ u.username }}" {{ 'selected' if data.get('confirmer', data.get('owner',''))==u.username }}>{{ u.display_name or u.username }}（{{ u.username }}）</option>{% endfor %}
+        </select>
+        <div class="do-muted" style="margin-top:4px">由他判断做/不做、方案等级；一人多岗可选中本人，评审会留“本人评审”记录。</div>
+      </div>
+      <div class="do-field"></div>
+    </div>
+    <div class="do-actions">
+      <button class="do-btn" type="button" data-draft-save title="只保存在本机浏览器，不进入评审流程；附件需重新选择">仅存本机</button>
+      <button class="do-btn primary" type="submit">{% if bug_context %}提交需求并关联缺陷{% else %}提交登记{% endif %}</button>
+      {% if bug_context %}
+      <a class="do-btn" href="{{ url_for('dept_testing.defects', highlight=bug_context.id) }}">取消，返回缺陷</a>
+      {% else %}
+      <a class="do-btn" href="{{ url_for('demand_order.index') }}">取消</a>
+      {% endif %}
+    </div>
+  </form>
+</div>
+{% endblock %}

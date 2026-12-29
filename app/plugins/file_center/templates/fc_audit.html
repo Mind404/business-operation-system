@@ -12,7 +12,7 @@
     <div class="fc-actions">
       <form method="post" action="{{ url_for('file_center.audit_run') }}" style="display:inline-flex;gap:8px;align-items:center">
         <input class="fc-input" name="limit" value="2000" style="width:90px;min-width:0" title="单次最多核验对象数">
-        <button class="fc-btn primary" onclick="return confirm('立即核验全部资料、资料包和履历快照？文件较多时需要一点时间。')">立即核验</button>
+        <button class="fc-btn primary" onclick="return BosDialog.guard(this, '立即核验全部资料、资料包和履历快照？文件较多时需要一点时间。')">立即核验</button>
       </form>
     </div>
   </div>

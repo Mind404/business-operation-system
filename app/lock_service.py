@@ -11,6 +11,13 @@
 
 审批页在平台「变更审批」入口，需求工单、版本规划只负责提交申请和展示自己的申请状态。
 """
+try:
+    from timeutil import now_str as _bos_now
+    from timeutil import today_str as _bos_today
+    from timeutil import fmt as bos_fmt
+    from timeutil import TS as BOS_TS
+except ImportError:
+    from app.timeutil import now_str as _bos_now, today_str as _bos_today, fmt as bos_fmt, TS as BOS_TS
 import json
 import sqlite3
 import threading
@@ -69,7 +76,7 @@ ACTIVE_STATUSES = (STATUS_APPROVED,)
 
 
 def _now():
-    return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    return _bos_now()
 
 
 def _con():

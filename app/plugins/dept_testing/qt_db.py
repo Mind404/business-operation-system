@@ -13,6 +13,7 @@ import os
 import re
 import threading
 
+import perms
 from plugins import listkit
 import time
 from datetime import datetime
@@ -38,17 +39,17 @@ RESULT_LABEL = {'pass': '通过', 'fail': '不通过', 'blocked': '阻塞', 'not
 RESULT_TO_DT = {'pass': '通过', 'fail': '不通过', 'blocked': '阻塞', 'notrun': '待测试'}
 RESULT_FROM_DT = {'通过': 'pass', '不通过': 'fail', '阻塞': 'blocked', '待测试': 'notrun'}
 
-ROUND_STATUS = ['准备中', '测试中', '已完成', '已归档']
 # v17.9.41.0：状态收成 4 步 + 挂起，并取消“接单/确认”这一步
 #   待修复 → 修复中 → 待验证 → 已关闭，挂起=延期
 #   库里历史值 '已解决' 保留为内部码（大量统计/结论码与它同字），
 #   界面统一显示“待验证”，避免“已解决其实还没验证”的歧义。
-DEFECT_STATUS = ['待修复', '修复中', '已解决', '已关闭', '挂起']
-DEFECT_STATUS_UI = ['待修复', '修复中', '待验证', '已关闭', '挂起']
-DEFECT_STATUS_LABEL = {'待定位': '待修复', '待修复': '待修复', '修复中': '修复中',
-                       '已解决': '待验证', '已关闭': '已关闭', '挂起': '挂起'}
-DEFECT_STATUS_VALUE = {'待修复': '待修复', '修复中': '修复中', '待验证': '已解决',
-                       '已关闭': '已关闭', '挂起': '挂起'}
+# v17.11.2.0：字典收敛到 app/enums.py，这里只保留别名，避免出现第二份。
+try:
+    from enums import (DEFECT_STATUS, DEFECT_STATUS_UI, DEFECT_STATUS_LABEL,
+                       DEFECT_STATUS_VALUE, ROUND_STATUS)
+except ImportError:  # 兼容以包方式启动
+    from app.enums import (DEFECT_STATUS, DEFECT_STATUS_UI, DEFECT_STATUS_LABEL,
+                           DEFECT_STATUS_VALUE, ROUND_STATUS)
 
 
 def status_label(value):
@@ -960,17 +961,17 @@ def my_name():
 
 
 def platform_role():
-    from flask import session
-    return (session.get('user_role') or session.get('role') or '').strip()
+    # v17.11.2.0：角色读取收敛到 app/perms.py
+    return perms.role()
 
 
 def is_admin():
-    return platform_role() in ('admin', 'platform_admin')
+    return perms.is_admin()
 
 
 def is_platform_admin():
     """删除测试任务属于平台管理员的纠错权限，普通管理员不参与。"""
-    return platform_role() == 'platform_admin'
+    return perms.is_platform_admin()
 
 
 _QT_ROLE_ALIASES = {'manager': 'user', 'tester': 'user', 'developer': 'user', 'member': 'user',

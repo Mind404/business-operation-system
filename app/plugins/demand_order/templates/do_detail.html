@@ -41,13 +41,13 @@
       <button type="button" class="do-btn ghost" onclick="return dcOpen()" title="做到的结项 / 不做的取消，依据会写进需求履历">关闭需求</button>
       {% endif %}
       {% if can_reopen %}
-      <form method="post" action="{{ url_for('demand_order.reopen', order_id=row['id']) }}" onsubmit="return confirm('确认恢复这条需求？\n\n恢复后回到结项前的状态，可以继续排版本或继续在 WBS 干活；本次恢复会写入履历。')" style="display:inline">
+      <form method="post" action="{{ url_for('demand_order.reopen', order_id=row['id']) }}" onsubmit="return BosDialog.guard(this, '确认恢复这条需求？\n\n恢复后回到结项前的状态，可以继续排版本或继续在 WBS 干活；本次恢复会写入履历。')" style="display:inline">
         <button class="do-btn" type="submit" title="仅管理员可恢复已结项的需求">恢复需求</button>
       </form>
       {% endif %}
       <a class="do-btn" href="{{ url_for('file_center.trace_demand', no=row['no']) }}" target="_blank" rel="noopener">查看需求履历 →</a>
       {% if is_platform_admin %}
-      <form method="post" action="{{ url_for('demand_order.admin_delete', order_id=row['id']) }}" onsubmit="return confirm('确认删除这条需求工单？\n\n仅用于删除错误登记的需求。若已进入版本、WBS 或测试任务，系统会拒绝；请先撤销下游关联。删除后本工单的方案、时间线、附件和测试方案用例都会一并清除，不可恢复。')" style="display:inline">
+      <form method="post" action="{{ url_for('demand_order.admin_delete', order_id=row['id']) }}" onsubmit="return BosDialog.guard(this, '确认删除这条需求工单？\n\n仅用于删除错误登记的需求。若已进入版本、WBS 或测试任务，系统会拒绝；请先撤销下游关联。删除后本工单的方案、时间线、附件和测试方案用例都会一并清除，不可恢复。')" style="display:inline">
         <button class="do-btn danger" type="submit" title="平台管理员纠错：删除错误登记的需求">删除工单</button>
       </form>
       {% endif %}
@@ -306,7 +306,7 @@
       <div class="do-actions">
         <button class="do-btn primary" type="submit" form="reviewForm" name="result" value="pass">要做 · 评审通过，生成工单</button>
         <button class="do-btn danger" type="submit" form="reviewForm" name="result" value="reject"
-                onclick="return confirm('判「不做」后需求直接关闭，确定？')">不做 · 关闭需求</button>
+                onclick="return BosDialog.guard(this, '判「不做」后需求直接关闭，确定？')">不做 · 关闭需求</button>
       </div>
       {% else %}
       <div class="do-grid">
@@ -640,7 +640,7 @@
         <span>写清测试范围、测试策略、环境与数据准备、准入/准出标准；锁定测试方案前正文不能为空。附件会同步进入资料中心审计索引，可追溯上传人和时间。</span>
       </div>
       {% if test_design_form_editable %}
-      <form id="tpForm" method="post" enctype="multipart/form-data" action="{{ url_for('demand_order.test_plan_save', order_id=row['id']) }}" data-ajax-save="1">
+      <form id="tpForm" method="post" enctype="multipart/form-data" action="{{ url_for('demand_order.test_plan_save', order_id=row['id']) }}" data-ajax-save="1" data-confirm="固定测试方案后用例只读，普通用户需管理员审批才能再改，确定？" data-confirm-ok="固定">
         <div class="do-ajax-error" hidden></div>
         <div class="do-field">
           <label class="do-label">测试方案正文 <em class="do-req">*</em><span class="do-hint">锁定测试方案前必填</span></label>
@@ -865,10 +865,10 @@
       var b = document.getElementById('tpLockBtn');
       if (b && b.dataset.lockBlocked === '1') {
         var msg = '现在还不能固定：先补全需求用例（标题/优先级/步骤/预期），按钮才会亮。';
-        if (window.TransferUI && TransferUI.toast) { TransferUI.toast(msg, 6000); } else { alert(msg); }
+        if (window.TransferUI && TransferUI.toast) { TransferUI.toast(msg, 6000); } else { BosDialog.toast(msg); }
         return false;
       }
-      return confirm('固定测试方案后用例只读，普通用户需管理员审批才能再改，确定？');
+      return true;   /* 确认由 tpForm 的 data-confirm 统一处理（v17.11.2.0） */
     }
     </script>
 
@@ -1062,8 +1062,8 @@
           <label class="do-label">产品验收意见 *（对照验收标准逐条说明是否达成、接受/不接受什么风险）</label>
           <textarea class="do-textarea" name="accept_note" required placeholder="如：3 条验收标准已达成；已知问题 1 项为低概率唤醒延迟，接受该风险，上线后按灰度策略兜底"></textarea>
           <div class="do-actions">
-            <button class="do-btn primary" type="submit" name="result" value="pass" onclick="return confirm('确认接受当前测试结论和风险，完成产品验收？验收后还要等版本发布评审，通过后系统自动关闭工单。')">接受风险并验收</button>
-            <button class="do-btn danger" type="submit" name="result" value="rework" onclick="return confirm('确认不接受风险并退回 WBS 重做？旧测试批次会作废，WBS 任务会重开。')">不接受风险，退回重做</button>
+            <button class="do-btn primary" type="submit" name="result" value="pass" onclick="return BosDialog.guard(this, '确认接受当前测试结论和风险，完成产品验收？验收后还要等版本发布评审，通过后系统自动关闭工单。')">接受风险并验收</button>
+            <button class="do-btn danger" type="submit" name="result" value="rework" onclick="return BosDialog.guard(this, '确认不接受风险并退回 WBS 重做？旧测试批次会作废，WBS 任务会重开。')">不接受风险，退回重做</button>
           </div>
           <p class="do-muted" style="margin:8px 0 0">验收通过只代表产品接受风险；版本发布评审通过后系统自动关闭，不需要提出人二次确认。</p>
         </form>
@@ -1254,10 +1254,10 @@ function dcHasDraft(){
   var t=document.getElementById('dcReason');
   return !!(t && (t.value||'').trim().length);
 }
-function dcAskClose(){
+async function dcAskClose(){
   var m=document.getElementById('dcMask');
   if(!m || !m.classList.contains('on')) return false;
-  if(dcHasDraft() && !window.confirm('结项说明还没提交，关掉就没了。确定关闭吗？')) return false;
+  if(dcHasDraft() && !(await BosDialog.confirm('结项说明还没提交，关掉就没了。确定关闭吗？'))) return false;
   return dcClose();
 }
 function dcSubmit(btn){
@@ -1265,9 +1265,9 @@ function dcSubmit(btn){
   if(!f) return true;
   if(btn && btn.dataset.busy==='1'){ return false; }   // 防连点重复提交
   var type=(f.querySelector('input[name=close_type]:checked')||{}).value;
-  if(!type){ alert('请先选结项类型：完成 或 取消'); return false; }
+  if(!type){ BosDialog.toast('请先选结项类型：完成 或 取消'); return false; }
   var r=document.getElementById('dcReason');
-  if(!r || (r.value||'').trim().length<4){ alert('请写清结项说明（至少 4 个字）'); if(r) r.focus(); return false; }
+  if(!r || (r.value||'').trim().length<4){ BosDialog.toast('请写清结项说明（至少 4 个字）'); if(r) r.focus(); return false; }
   /* 走浏览器原生提交（return true），不要自己 form.submit()：
      程序化提交不触发 submit 事件，页面「还有没保存的内容」的离页守卫
      就不会知道这是主动提交，会弹出浏览器的“确定离开吗”。用户点取消后
@@ -1337,7 +1337,7 @@ document.addEventListener('keydown', function(e){
   }
 
   function postLocal(form, confirmText){
-    if(confirmText && !window.confirm(confirmText)){ return false; }
+    if(confirmText){ return BosDialog.guard(form, confirmText); }
     if(!form || !window.fetch){ window.__formLeaving=true; try { form.submit(); } catch(e){} return false; }
     var y = window.scrollY || window.pageYOffset || 0;
     var box = document.getElementById('caseBlock');

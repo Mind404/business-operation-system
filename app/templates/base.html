@@ -54,7 +54,9 @@
     {"prerender":[{"where":{"href_matches":["/","/wbs/*","/demand_orders/*","/dept_testing/*","/univer/*","/version_plan/*","/plugin-shell/*","/profile"]},"eagerness":"moderate"}]}
     </script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/bos-dialog.css') }}?v={{ app_version }}">
     <script defer src="{{ url_for('static', filename='js/page-state.js') }}?v=17.9.2.0"></script>
+    <script defer src="{{ url_for('static', filename='js/bos-dialog.js') }}?v={{ app_version }}"></script>
     <script defer src="{{ url_for('static', filename='js/save-state.js') }}?v={{ app_version }}"></script>
     <script defer src="{{ url_for('static', filename='js/form-draft.js') }}?v={{ app_version }}"></script>
     <script defer src="{{ url_for('static', filename='js/transfer-ui.js') }}?v={{ app_version }}"></script>
@@ -118,7 +120,7 @@
         if (loginShown) { return; }
         loginShown = true;
         var text = msg || '登录已失效，请重新登录';
-        try { alert(text); } catch (e) {}
+        try { BosDialog.toast(text); } catch (e) {}
         var next = encodeURIComponent(location.pathname + location.search);
         location.href = '/login?next=' + next;
     }
@@ -317,7 +319,7 @@
                     return;
                 }
                 e.preventDefault();
-                alert('当前模块为只读模式，您没有修改权限。如需修改，请联系管理员。');
+                BosDialog.toast('当前模块为只读模式，您没有修改权限。如需修改，请联系管理员。');
             }, true);
             // 禁用所有提交按钮和操作按钮
             document.addEventListener('DOMContentLoaded', function() {
@@ -331,26 +333,8 @@
         }
     })();
 
-    // 通用：关键操作二次确认
-    function confirmAction(message, callback) {
-        if (confirm(message)) {
-            if (callback) callback();
-            return true;
-        }
-        return false;
-    }
-    // 删除确认
-    function confirmDelete(itemName) {
-        return confirmAction('确定要删除「' + (itemName || '该项') + '」吗？此操作不可恢复！');
-    }
-    // 提交确认
-    function confirmSubmit(itemName) {
-        return confirmAction('确定要提交「' + (itemName || '该项') + '」吗？提交后将进入审批流程。');
-    }
-    // 审批确认
-    function confirmApprove(action) {
-        return confirmAction('确定要' + (action || '审批通过') + '吗？');
-    }
+    // 旧的三件套确认壳（confirmAction/Delete/Submit/Approve）全站无人调用，已删除；
+    // 确认统一走 bos-dialog.js 的 BosDialog 或 data-confirm（v17.11.2.0）。
     // 通用表单校验
     function validateForm(form) {
         var valid = true;
@@ -406,7 +390,7 @@
         });
         if (!valid && firstError) {
             firstError.focus();
-            alert('请检查表单中的错误项');
+            BosDialog.toast('请检查表单中的错误项');
         }
         return valid;
     }
@@ -468,7 +452,7 @@
             if (this.currentStep < this.totalSteps) {
                 // 校验当前步骤的必填项
                 if (!this.validateStep(this.currentStep)) {
-                    alert('请完成当前步骤的必填项后再继续');
+                    BosDialog.toast('请完成当前步骤的必填项后再继续');
                     return false;
                 }
                 this.currentStep++;
@@ -902,15 +886,15 @@
                 method: 'POST', headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({keys: keys})
             }).then(function (r) { return r.json(); }).then(function (d) {
-                if (!d || !d.ok) alert((d && d.msg) || '导航顺序保存失败');
-            }).catch(function () { alert('导航顺序保存失败（网络异常）'); });
+                if (!d || !d.ok) BosDialog.toast((d && d.msg) || '导航顺序保存失败');
+            }).catch(function () { BosDialog.toast('导航顺序保存失败（网络异常）'); });
         }
-        window.resetNavOrder = function () {
-            if (!confirm('恢复系统默认的左侧导航顺序？当前自定义顺序会被清除。')) return;
+        window.resetNavOrder = async function () {
+            if (!(await BosDialog.confirm('恢复系统默认的左侧导航顺序？当前自定义顺序会被清除。'))) return;
             fetch('/admin/nav/order/reset', {method: 'POST'}).then(function (r) { return r.json(); }).then(function (d) {
-                if (!d || !d.ok) { alert((d && d.msg) || '恢复默认顺序失败'); return; }
+                if (!d || !d.ok) { BosDialog.toast((d && d.msg) || '恢复默认顺序失败'); return; }
                 location.reload();
-            }).catch(function () { alert('恢复默认顺序失败（网络异常）'); });
+            }).catch(function () { BosDialog.toast('恢复默认顺序失败（网络异常）'); });
         };
         window.toggleNavEdit = function () {
             editing = !editing;

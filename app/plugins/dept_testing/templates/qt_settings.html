@@ -44,7 +44,7 @@
         </table>
       </div>
       <div class="qt-inline" style="margin-top:10px;align-items:center">
-        <button class="qt-btn qt-btn-primary" onclick="return confirm('保存用例库维护授权？')">保存授权</button>
+        <button class="qt-btn qt-btn-primary" onclick="return BosDialog.guard(this, '保存用例库维护授权？')">保存授权</button>
         <a class="qt-btn" href="{{ url_for('dept_testing.library_audit') }}">查看操作留痕</a>
         <span class="qt-small qt-muted">未授权账号只能查看用例库；授权后新增、编辑、删除、复制、恢复都会写入哈希链留痕。</span>
       </div>
@@ -172,7 +172,7 @@
     <div class="qt-card-hd"><h3>数据同步与导出</h3><span class="qt-sub">平台契约表 dt_batches / dt_items 只读投影</span></div>
     <div class="qt-inline" style="flex-wrap:wrap">
       {% if qt_admin %}
-      <form method="post" action="{{ url_for('dept_testing.settings_sync') }}" onsubmit="return confirm('刷新全部任务的批次投影与需求关联？')"><button class="qt-btn">刷新批次投影</button></form>
+      <form method="post" action="{{ url_for('dept_testing.settings_sync') }}" onsubmit="return BosDialog.guard(this, '刷新全部任务的批次投影与需求关联？')"><button class="qt-btn">刷新批次投影</button></form>
       {% endif %}
       <a class="qt-btn" href="{{ url_for('dept_testing.settings_export') }}">导出测试数据包</a>
       <a class="qt-btn" href="{{ url_for('dept_testing.assets') }}">去用例库</a>

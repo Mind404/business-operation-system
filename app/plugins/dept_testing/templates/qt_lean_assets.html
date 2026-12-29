@@ -152,7 +152,7 @@
                 <span class="qt-tag t-gray" title="已锁定用例不允许编辑、删除或换绑">已锁定</span>
               {% elif library_editable %}
                 <a class="qt-row-link" href="{{ url_for('dept_testing.assets', page=page_no, q=keyword, product=product, module_id=module_id, demand=demand, case_type=case_type, test_env=test_env, completeness=completeness, edit=c.id) }}#case-dialog">编辑</a>
-                <form method="post" action="{{ url_for('dept_testing.asset_baseline_copy', case_id=c.id) }}" style="display:inline" onsubmit="return confirm('复制用例 {{ c.code }} 为一条未挂需求的新用例？')">
+                <form method="post" action="{{ url_for('dept_testing.asset_baseline_copy', case_id=c.id) }}" style="display:inline" onsubmit="return BosDialog.guard(this, '复制用例 {{ c.code }} 为一条未挂需求的新用例？')">
                   <input type="hidden" name="next" value="{{ request.full_path }}">
                   <button class="qt-row-link">复制</button>
                 </form>
@@ -160,7 +160,7 @@
                   <input type="hidden" name="next" value="{{ request.full_path }}">
                   <button class="qt-row-link">{{ '停用' if c.status == 'active' else '启用' }}</button>
                 </form>
-                <form method="post" action="{{ url_for('dept_testing.asset_baseline_delete', case_id=c.id) }}" style="display:inline" onsubmit="return confirm('{{ "该用例已挂需求，删除后需求测试方案会少一条。\\n\\n" if is_demand else "" }}确认删除用例 {{ c.code }}？删除后保留历史执行记录，操作会记入日志。')">
+                <form method="post" action="{{ url_for('dept_testing.asset_baseline_delete', case_id=c.id) }}" style="display:inline" onsubmit="return BosDialog.guard(this, '{{ "该用例已挂需求，删除后需求测试方案会少一条。\\n\\n" if is_demand else "" }}确认删除用例 {{ c.code }}？删除后保留历史执行记录，操作会记入日志。')">
                   <input type="hidden" name="next" value="{{ request.full_path }}">
                   <button class="qt-row-link danger">删除</button>
                 </form>
@@ -319,18 +319,18 @@
   form.addEventListener('keydown', function (e) {
     if (e.key === 'Enter' && e.target && e.target.tagName !== 'BUTTON') e.preventDefault();
   });
-  form.addEventListener('submit', function (e) {
+  form.addEventListener('submit', async function (e) {
     var n = selectedCount();
     if (!n) { e.preventDefault(); return; }
     var c = counts();
     if (submitAction === 'link') {
       if (!linkSel || !linkSel.value) {
         e.preventDefault();
-        alert('请先选择要关联的需求');
+        BosDialog.toast('请先选择要关联的需求');
         return;
       }
       var target = linkSel.options[linkSel.selectedIndex].text;
-      if (!window.confirm('确认把选中的 ' + n + ' 条用例关联到「' + target + '」？\n\n只处理未挂需求的用例；已挂需求、已锁定或已删除的会跳过，不会换绑。')) {
+      if (!(await BosDialog.confirm('确认把选中的 ' + n + ' 条用例关联到「' + target + '」？\n\n只处理未挂需求的用例；已挂需求、已锁定或已删除的会跳过，不会换绑。'))) {
         e.preventDefault();
       }
       return;
@@ -338,8 +338,8 @@
     var extra = (selectAll && selectAll.checked)
       ? '\n\n当前按筛选结果全部处理（单次上限 5000 条），可能包含已挂需求用例；已锁定用例会跳过。'
       : '\n\n其中已挂需求 ' + c.linked + ' 条，已锁定 ' + c.locked + ' 条。';
-    if (!window.confirm('确认把选中的 ' + n + ' 条用例移入回收站？' + extra +
-      '\n\n删除后可在回收站恢复，历史执行记录保留。')) {
+    if (!(await BosDialog.confirm('确认把选中的 ' + n + ' 条用例移入回收站？' + extra +
+      '\n\n删除后可在回收站恢复，历史执行记录保留。'))) {
       e.preventDefault();
     }
   });

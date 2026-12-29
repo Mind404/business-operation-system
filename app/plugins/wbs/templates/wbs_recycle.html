@@ -47,11 +47,11 @@
       <td>{{ it['expire_at'] }}</td>
       <td>
         <form method="post" action="{{ url_for('wbs.wbs_recycle_restore', rid=it['id']) }}" style="display:inline;"
-              onsubmit="return confirm('确定恢复「{{ it['name'] }}」？恢复后回到删除前状态')">
+              onsubmit="return BosDialog.guard(this, '确定恢复「{{ it['name'] }}」？恢复后回到删除前状态')">
           <button class="wbs-btn wbs-btn-sm wbs-btn-primary">恢复</button>
         </form>
         <form method="post" action="{{ url_for('wbs.wbs_recycle_purge', rid=it['id']) }}" style="display:inline;margin-left:6px;"
-              onsubmit="return confirm('彻底删除「{{ it['name'] }}」？此操作不可恢复！')">
+              onsubmit="return BosDialog.guard(this, '彻底删除「{{ it['name'] }}」？此操作不可恢复！')">
           <button class="wbs-btn wbs-btn-sm wbs-btn-danger">彻底删除</button>
         </form>
       </td>

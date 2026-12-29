@@ -9,6 +9,13 @@
    上报失败不影响业务落地，只写 warning。
 5. 质量测试不再内嵌：本插件止于「发起转测」，转测之后由外部质量系统承接。
 """
+try:
+    from timeutil import now_str as _bos_now
+    from timeutil import today_str as _bos_today
+    from timeutil import fmt as bos_fmt
+    from timeutil import TS as BOS_TS
+except ImportError:
+    from app.timeutil import now_str as _bos_now, today_str as _bos_today, fmt as bos_fmt, TS as BOS_TS
 import io
 import os
 import json
@@ -20,6 +27,7 @@ from datetime import date, datetime, timedelta
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit, urlunparse
 
 from plugins import listkit
+import perms
 from flask import (Response, abort, flash, g, has_request_context, jsonify, redirect,
                    render_template, request, send_file, send_from_directory, session, url_for)
 from markupsafe import escape as html_escape
@@ -276,7 +284,7 @@ _T = {}
 
 # ---------------------------------------------------------------- 基础工具
 def _now():
-    return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    return _bos_now()
 
 
 def _today():
@@ -429,13 +437,13 @@ def _my_name():
 
 
 def _is_admin():
-    return session.get('user_role') in ('admin', 'platform_admin') or \
-        session.get('role') in ('admin', 'platform_admin')
+    # v17.11.2.0：收敛到 app/perms.py，兼容 user_role / role 两种登录态
+    return perms.is_admin()
 
 
 def _is_platform_admin():
     """删除是平台管理员的纠错动作，普通管理员不参与。"""
-    return (session.get('user_role') or session.get('role') or '') == 'platform_admin'
+    return perms.is_platform_admin()
 
 
 def _users():

@@ -1,0 +1,233 @@
+{% extends "base.html" %}
+{% block title %}新建独立测试 · 部门测试{% endblock %}
+{% block page_title %}新建独立测试{% endblock %}
+{% block content %}
+{% include 'qt_nav.html' %}
+<style>
+.ind-grid { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; }
+.ind-sec { background:#fff; border:1px solid var(--qt-line); border-radius:13px; padding:16px 18px; margin-bottom:14px; box-shadow:0 1px 2px rgba(16,32,64,.04); }
+.ind-sec h3 { margin:0 0 4px; font-size:15px; display:flex; align-items:center; gap:8px; }
+.ind-sec h3 .no { width:24px; height:24px; border-radius:50%; background:var(--qt-blue); color:#fff; display:inline-flex; align-items:center; justify-content:center; font-size:13px; flex:0 0 auto; }
+.ind-sec .sub { color:var(--qt-ink-3); font-size:13px; margin:0 0 12px 32px; line-height:1.65; }
+.ind-note { border:1px solid #dbe8fb; background:#f5f9ff; color:#22456e; border-radius:10px; padding:10px 12px; font-size:13px; line-height:1.7; margin-bottom:12px; }
+.ind-note.warn { border-color:#f2d08a; background:#fff9ea; color:#7a5410; }
+.ind-list { max-height:420px; overflow:auto; border:1px solid var(--qt-line); border-radius:10px; }
+.ind-list table { margin:0; }
+.ind-list thead th { position:sticky; top:0; background:#f7fafd; z-index:1; }
+.ind-list tr.used { background:#fafafa; color:#8a94a3; }
+.ind-list tr.picked > td { background:#f2f7ff; }
+.ind-pick { width:16px; height:16px; }
+.ind-actions { position:sticky; bottom:0; background:rgba(255,255,255,.96); border-top:1px solid var(--qt-line); padding:12px 0 2px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.ind-kpi { display:inline-flex; gap:6px; align-items:baseline; margin-right:18px; font-size:13px; color:#5f7087; }
+.ind-kpi b { font-size:18px; color:#17335c; }
+/* v17.9.54.1：候选区头部工具条（就地搜索，不重载页面） */
+.ind-tool { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:0 0 10px 32px; }
+.ind-tool .qt-input { width:250px; }
+.ind-tool .ind-sel { font-size:13px; color:#17335c; background:#eef4fd; border:1px solid #d9e6f9; border-radius:999px; padding:2px 10px; }
+.ind-tool .ind-sel b { font-size:14px; }
+.ind-tool .ind-clear { font-size:13px; color:#8a94a3; background:none; border:none; cursor:pointer; padding:0 2px; }
+.ind-tool .ind-clear:hover { color:#c0392b; text-decoration:underline; }
+</style>
+<div class="qt-wrap">
+  <div class="qt-head">
+    <div>
+      <h1>新建独立测试</h1>
+      <p>给没有版本通道的验证单独开一次测试任务：需求没进版本规划、版本已发布要复核、创新预研只验证可行性。</p>
+    </div>
+    <div class="qt-head-actions">
+      <a class="qt-btn" href="{{ url_for('dept_testing.tasks') }}">← 返回测试任务</a>
+    </div>
+  </div>
+
+  <div class="ind-note">
+    <b>独立测试和版本转测的边界：</b>有版本的需求请走版本转测（证据要挂在版本上，发布门禁才能看全）；
+    独立测试只出“验证结论”，不计入任何版本的发布门禁，也不推进需求状态——需求验收仍回需求工单处理。
+  </div>
+
+  <div class="qt-inline" style="gap:10px;flex-wrap:wrap;margin-bottom:12px;align-items:center">
+    <select class="qt-select" id="ind-product-select" style="width:220px">
+      <option value="">先选择产品</option>
+      {% for p in products %}<option value="{{ p.code }}" {{ 'selected' if product == p.code }}>{{ p.name or p.code }}（{{ p.code }}）</option>{% endfor %}
+    </select>
+    <span class="qt-small qt-muted">选需求 / 选缺陷各有自己的搜索框，边搜边勾，不会清掉已填内容。</span>
+  </div>
+
+  <form method="post" action="{{ url_for('dept_testing.task_independent_new') }}" autocomplete="off" id="ind-form"
+        onsubmit="return window.__indSubmit(this);">
+    <input type="hidden" name="product" id="ind-product" value="{{ product }}">
+    <input type="hidden" name="dscope" id="ind-scope" value="{{ scope or 'product' }}">
+    <div id="ind-picks"></div>
+    <div id="ind-cfg" hidden data-url="{{ url_for('dept_testing.task_independent_new') }}"
+         data-product="{{ product }}" data-scope="{{ scope or 'product' }}"
+         data-dq="{{ kw_d or '' }}" data-bq="{{ kw_b or '' }}"></div>
+
+    <div class="ind-sec">
+      <h3><span class="no">1</span>测试单</h3>
+      <p class="sub">没有研发转测，这一步就是你这轮验证的立项说明；测试单创建即确认，不需要研发会签和接测。</p>
+      <div class="qt-grid" style="grid-template-columns:1.4fr 1fr 1fr">
+        <div class="qt-field"><label>被测对象 *</label>
+          <input class="qt-input" name="subject" value="{{ form.subject or '' }}" required
+                 placeholder="如 NB3 9.9.15 已发布版本 / NB2 样机 + 9.9.16 构建">
+          <div class="qt-small qt-muted" style="margin-top:4px">写清楚“哪个产品、哪个版本或哪台样机”，后面所有验证结论都挂在这句话上。</div>
+        </div>
+        <div class="qt-field"><label>测试负责人 *</label>
+          <input class="qt-input" name="owner" value="{{ form.owner or '' }}" list="ind-users" required>
+          <datalist id="ind-users">{% for u in users or [] %}<option value="{{ u.username }}">{{ u.display_name or u.username }} · {{ u.department or '' }}</option>{% endfor %}</datalist>
+        </div>
+        <div class="qt-field"><label>测试开始</label><input class="qt-input" type="date" name="start" value="{{ form.start or '' }}"></div>
+      </div>
+      <div class="qt-grid" style="grid-template-columns:1fr 1fr 2fr;margin-top:10px">
+        <div class="qt-field"><label>测试结束</label><input class="qt-input" type="date" name="end" value="{{ form.end or '' }}"></div>
+        <div class="qt-field"><label>验证重点</label><input class="qt-input" name="focus" value="{{ form.focus or '' }}" placeholder="如 主链路连通性 + 掉线恢复"></div>
+        <div class="qt-field"><label>补充说明 <span class="qt-muted">选填</span></label><input class="qt-input" name="note" value="{{ form.note or '' }}" placeholder="背景、客户场景、为什么没进版本"></div>
+      </div>
+    </div>
+
+    <div class="ind-sec">
+      <h3><span class="no">2</span>选需求 <span class="qt-muted" style="font-weight:400;font-size:13px">已固定测试方案、未进任何版本</span></h3>
+      <p class="sub">只列“没有版本号 + 方案与测试方案都已锁定”的需求；用例会在创建时从需求测试方案自动复制成快照。</p>
+      <div class="ind-tool">
+        <input class="qt-input" type="search" id="ind-dq" value="{{ kw_d or '' }}" placeholder="搜需求单号 / 标题（搜全库，边打边筛）">
+        <span class="ind-sel">已选 <b id="ind-d-sel">{{ (form.demand_ids or [])|length }}</b> 条</span>
+        <button type="button" class="ind-clear" id="ind-d-clear">清空已选</button>
+      </div>
+      <div id="ind-demand-body">{% include 'qt_ind_demand_body.html' %}</div>
+    </div>
+
+    <div class="ind-sec">
+      <h3><span class="no">3</span>选缺陷 <span class="qt-muted" style="font-weight:400;font-size:13px">复验用，可选</span></h3>
+      <p class="sub">勾选的缺陷直接进本轮「缺陷复验」清单（执行页一段，一行一条，记已复验/未复验 + 说明），不再生成验证用例；缺陷原归属和原任务台账不变，关闭仍在缺陷详情里做。</p>
+      <div class="ind-tool">
+        <input class="qt-input" type="search" id="ind-bq" value="{{ kw_b or '' }}" placeholder="搜缺陷号 / 描述 / 发现版本（搜全库）">
+        <select class="qt-select" id="ind-dscope-sel" style="width:170px">
+          <option value="product" {{ 'selected' if (scope or 'product') != 'all' }}>本产品 + 未归属</option>
+          <option value="all" {{ 'selected' if (scope or 'product') == 'all' }}>全部产品</option>
+        </select>
+        <span class="ind-sel">已选 <b id="ind-b-sel">{{ (form.defect_ids or [])|length }}</b> 条</span>
+        <button type="button" class="ind-clear" id="ind-b-clear">清空已选</button>
+      </div>
+      <div id="ind-defect-body">{% include 'qt_ind_defect_body.html' %}</div>
+    </div>
+
+    <div class="ind-actions">
+      <button class="qt-btn qt-btn-primary" type="submit" data-primary>创建独立测试</button>
+      <a class="qt-btn" href="{{ url_for('dept_testing.tasks') }}">取消</a>
+      <span class="qt-small qt-muted">创建后直接进「测试范围」，可立即开始执行；测试单不需要再确认。</span>
+    </div>
+  </form>
+</div>
+
+<script>
+(function () {
+  // 配置走 data-* 读取：模板引擎对 JS 里的引号会转义成 &#34;，直接内联字符串会语法错误
+  var cfg = document.getElementById('ind-cfg');
+  var FRAG = cfg.dataset.url;
+  var state = {
+    product: cfg.dataset.product || '',
+    dscope: cfg.dataset.scope || 'product',
+    dq: cfg.dataset.dq || '',
+    bq: cfg.dataset.bq || ''
+  };
+  var picks = {d: new Set(), b: new Set()};
+  var bodies = {d: document.getElementById('ind-demand-body'), b: document.getElementById('ind-defect-body')};
+
+  function collectFromDom() {
+    bodies.d.querySelectorAll('input.ind-pick').forEach(function (x) { if (x.checked) picks.d.add(x.value); });
+    bodies.b.querySelectorAll('input.ind-pick').forEach(function (x) { if (x.checked) picks.b.add(x.value); });
+  }
+  function applyChecked() {
+    ['d', 'b'].forEach(function (k) {
+      bodies[k].querySelectorAll('input.ind-pick').forEach(function (x) {
+        var on = picks[k].has(x.value);
+        x.checked = on;
+        var tr = x.closest('tr');
+        if (tr) tr.classList.toggle('picked', on);
+      });
+    });
+    document.getElementById('ind-d-sel').textContent = picks.d.size;
+    document.getElementById('ind-b-sel').textContent = picks.b.size;
+  }
+  function reload() {
+    var q = '?frag=1&product=' + encodeURIComponent(state.product)
+          + '&dq=' + encodeURIComponent(state.dq)
+          + '&bq=' + encodeURIComponent(state.bq)
+          + '&dscope=' + encodeURIComponent(state.dscope);
+    fetch(FRAG + q, {credentials: 'same-origin'}).then(function (r) {
+      if (!r.ok) throw new Error(r.status);
+      return r.json();
+    }).then(function (j) {
+      if (!j || !j.ok) return;
+      bodies.d.innerHTML = j.demand.html;
+      bodies.b.innerHTML = j.defect.html;
+      applyChecked();
+    }).catch(function () {
+      /* 局部刷新失败就退化成原生整页提交，保证搜索仍然可用 */
+      var f = document.createElement('form');
+      f.method = 'get'; f.action = FRAG;
+      [['product', state.product], ['dq', state.dq], ['bq', state.bq], ['dscope', state.dscope]].forEach(function (kv) {
+        var i = document.createElement('input'); i.type = 'hidden'; i.name = kv[0]; i.value = kv[1]; f.appendChild(i);
+      });
+      document.body.appendChild(f); f.submit();
+    });
+  }
+  var timers = {};
+  function debounce(key, fn) {
+    clearTimeout(timers[key]);
+    timers[key] = setTimeout(fn, 260);
+  }
+
+  bodies.d.addEventListener('change', function (e) {
+    if (!e.target.classList.contains('ind-pick')) return;
+    if (e.target.checked) picks.d.add(e.target.value); else picks.d.delete(e.target.value);
+    applyChecked();
+  });
+  bodies.b.addEventListener('change', function (e) {
+    if (!e.target.classList.contains('ind-pick')) return;
+    if (e.target.checked) picks.b.add(e.target.value); else picks.b.delete(e.target.value);
+    applyChecked();
+  });
+
+  document.getElementById('ind-dq').addEventListener('input', function () {
+    state.dq = this.value.trim(); debounce('dq', reload);
+  });
+  document.getElementById('ind-bq').addEventListener('input', function () {
+    state.bq = this.value.trim(); debounce('bq', reload);
+  });
+  document.getElementById('ind-dscope-sel').addEventListener('change', function () {
+    state.dscope = this.value;
+    document.getElementById('ind-scope').value = this.value;
+    reload();
+  });
+  document.getElementById('ind-product-select').addEventListener('change', function () {
+    state.product = this.value;
+    document.getElementById('ind-product').value = this.value;
+    // 换产品等于换候选池，之前的勾选不再适用，清干净再刷
+    picks.d.clear(); picks.b.clear();
+    applyChecked();
+    reload();
+  });
+  document.getElementById('ind-d-clear').addEventListener('click', function () { picks.d.clear(); applyChecked(); });
+  document.getElementById('ind-b-clear').addEventListener('click', function () { picks.b.clear(); applyChecked(); });
+
+  window.__indSubmit = function (form) {
+    collectFromDom();
+    var host = document.getElementById('ind-picks');
+    host.innerHTML = '';
+    function add(name, set) {
+      set.forEach(function (v) {
+        var i = document.createElement('input');
+        i.type = 'hidden'; i.name = name; i.value = v; host.appendChild(i);
+      });
+    }
+    add('demand_ids', picks.d);
+    add('defect_ids', picks.b);
+    var btn = form.querySelector('button[type=submit][data-primary]');
+    if (btn) { btn.disabled = true; btn.textContent = '正在创建…'; }
+    return true;
+  };
+
+  collectFromDom();
+  applyChecked();
+})();
+</script>
+{% endblock %}

@@ -69,8 +69,8 @@
         <form method="post" action="{{ url_for('admin_lock_request_review', req_id=r['id']) }}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <input type="hidden" name="next" value="{{ request.full_path }}">
           <input class="lk-input" name="comment" placeholder="审批意见（驳回必填）">
-          <button class="lk-btn ok" type="submit" name="decision" value="approve" onclick="return confirm('批准后申请人会获得限时修改窗口，确认？')">批准</button>
-          <button class="lk-btn no" type="submit" name="decision" value="reject" onclick="return confirm('确认驳回这条申请？')">驳回</button>
+          <button class="lk-btn ok" type="submit" name="decision" value="approve" onclick="return BosDialog.guard(this, '批准后申请人会获得限时修改窗口，确认？')">批准</button>
+          <button class="lk-btn no" type="submit" name="decision" value="reject" onclick="return BosDialog.guard(this, '确认驳回这条申请？')">驳回</button>
         </form>
       </div>
       {% endif %}

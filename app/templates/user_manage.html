@@ -38,7 +38,7 @@
                 <td style="padding:8px 10px;">
                     <form method="post" action="{{ url_for('admin_registration_approve', rid=r.id) }}" style="display:inline;"
                           data-name="{{ r.display_name }}" data-account="{{ r.username }}"
-                          onsubmit="return confirm('通过 ' + this.dataset.name + '（' + this.dataset.account + '）的注册申请？\n通过后会自动创建普通用户。')">
+                          onsubmit="return BosDialog.guard(this, '通过 ' + this.dataset.name + '（' + this.dataset.account + '）的注册申请？\n通过后会自动创建普通用户。')">
                         <button type="submit" style="padding:5px 12px;font-size:13px;border:1px solid #86efac;border-radius:5px;background:#f0fdf4;color:#15803d;font-weight:600;cursor:pointer;">通过</button>
                     </form>
                     <button type="button" onclick="rejectRegistration({{ r.id }}, this.dataset.name)" data-name="{{ r.display_name }}"
@@ -153,7 +153,7 @@
                     <button type="button" onclick="toggleReset({{ u.id }})" style="padding:4px 10px;font-size:13px;border:1px solid #e5e7eb;border-radius:5px;background:#f9fafb;color:#374151;cursor:pointer;">重置密码</button>
                     {% if u.username != current_username %}
                     <form method="post" action="{{ url_for('admin_user_delete', uid=u.id) }}" style="display:inline;"
-                          onsubmit="return confirm('确定删除用户「{{ u.username }}（{{ u.display_name or u.username }}）」？\n\n删除后该账号无法登录、列表不再显示，其历史数据归属记录会保留。')">
+                          onsubmit="return BosDialog.guard(this, '确定删除用户「{{ u.username }}（{{ u.display_name or u.username }}）」？\n\n删除后该账号无法登录、列表不再显示，其历史数据归属记录会保留。')">
                         <button type="submit" style="padding:4px 10px;font-size:13px;border:1px solid #fecaca;border-radius:5px;background:#fff;color:#dc2626;cursor:pointer;">删除</button>
                     </form>
                     {% endif %}
