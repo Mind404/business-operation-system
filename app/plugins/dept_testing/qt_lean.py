@@ -1402,6 +1402,15 @@ def task_detail(cid):
     defect_open_total = len([d for d in defects_all if defect_open(d.get('status'))])
     for _d in defects_all:
         _d['linked_in'] = int(_d['id']) in linked_ids
+    # v17.11.4.7：台账/首页缺陷卡片也按轮次读复验结论，避免和执行页各说一套
+    _round_retest_all = D.round_retests(r['id']) if r else {}
+    for _d in defects_all:
+        _rr = _round_retest_all.get(int(_d['id'])) or {}
+        if _rr.get('retest_result'):
+            _d['retest_result'] = _rr['retest_result']
+            _d['retest_note'] = _rr.get('retest_note') or ''
+            _d['retest_at'] = _rr.get('retest_at') or ''
+            _d['retest_by'] = _rr.get('retest_by') or ''
     # 缺陷台账每页 50 条；其他页签只取表头需要的计数和最近选择项，避免把百条缺陷全塞进转测页。
     try:
         defect_page = max(1, _as_int(request.args.get('dpage') or 1, 1))
@@ -1423,11 +1432,14 @@ def task_detail(cid):
             ds = (d.get('status') or '未填').strip() or '未填'
             report_defect_stat[ds] = report_defect_stat.get(ds, 0) + 1
     report_defect_open = len([d for d in report_defects if defect_open(d.get('status'))])
-    # v17.9.54.3：执行页「缺陷复验」清单——本轮登记/被勾选带入的未关闭缺陷，一行一条
+    # v17.9.54.3：执行页「缺陷复验」清单——本轮登记/被勾选带入的缺陷，一行一条
+    # v17.11.4.7：关闭后不再消失，改成只读历史行留在本轮（证明这条缺陷在本轮被复验跟踪过），
+    # 复验结论按轮次读（qt_task_defect_links 上那份优先，回退缺陷自身的复验列）
     retest_rows, retest_seen = [], set()
     if r:
         _links = D.independent_links(r['id']) if independent else []
         linked_ids = {int(x['defect_id']) for x in (_links or [])}
+        _round_retest = _round_retest_all
         pool = _task_defects(cid, linked_ids) if linked_ids else defects_all
         for d in pool:
             did = int(d['id'])
@@ -1437,16 +1449,26 @@ def task_detail(cid):
                 in_round = False
             if not (in_round or did in linked_ids):
                 continue
-            if not defect_open(d.get('status')) or did in retest_seen:
+            if did in retest_seen:
                 continue
             retest_seen.add(did)
             d['linked_in'] = did in linked_ids
-            d['retest_result'] = d.get('retest_result') or '未复验'
-            d['retest_note'] = d.get('retest_note') or ''
+            _rr = _round_retest.get(did) or {}
+            d['retest_result'] = (_rr.get('retest_result') or d.get('retest_result') or '未复验')
+            d['retest_note'] = _rr.get('retest_note') or d.get('retest_note') or ''
+            d['retest_at'] = _rr.get('retest_at') or d.get('retest_at') or ''
+            d['retest_by'] = _rr.get('retest_by') or d.get('retest_by') or ''
+            d['closed'] = not defect_open(d.get('status'))
             retest_rows.append(d)
-        retest_rows.sort(key=lambda x: (0 if x.get('retest_result') != '已复验' else 1, -int(x['id'])))
-    retest_done = len([x for x in retest_rows if x.get('retest_result') == '已复验'])
+        # 未关闭未复验 → 未关闭已复验 → 已关闭（历史留痕排最后）
+        retest_rows.sort(key=lambda x: (1 if x['closed'] else 0,
+                                        0 if x.get('retest_result') != '已复验' else 1,
+                                        -int(x['id'])))
     retest_total = len(retest_rows)
+    retest_closed = len([x for x in retest_rows if x.get('closed')])
+    retest_done = len([x for x in retest_rows if x.get('retest_result') == '已复验'])
+    retest_pending = len([x for x in retest_rows
+                          if not x.get('closed') and x.get('retest_result') != '已复验'])
     transfer_pick_defects = []
     if tab == 'transfer':
         for d in defects_all:
@@ -1605,7 +1627,8 @@ def task_detail(cid):
         exec_total=exec_total, exec_pages=exec_pages, exec_page=exec_page, exec_filters=exec_filters,
         exec_options=exec_options, exec_req_options=exec_req_options, exec_qs=exec_qs,
         exec_scope_total=len(D.effective_case_ids(r['id'])) if r else 0,
-        retest_rows=retest_rows, retest_done=retest_done, retest_total=retest_total, defects=defects, defect_total=defect_total, defect_open_total=defect_open_total, defect_page=defect_page, defect_pages=defect_pages, defect_status=DEFECT_STATUS, defect_resolution=D.DEFECT_RESOLUTION, defect_close_reason=D.DEFECT_CLOSE_REASON,
+        retest_rows=retest_rows, retest_done=retest_done, retest_total=retest_total,
+        retest_closed=retest_closed, retest_pending=retest_pending, defects=defects, defect_total=defect_total, defect_open_total=defect_open_total, defect_page=defect_page, defect_pages=defect_pages, defect_status=DEFECT_STATUS, defect_resolution=D.DEFECT_RESOLUTION, defect_close_reason=D.DEFECT_CLOSE_REASON,
         analysis=analysis,
         report_defects=report_defects, report_defect_stat=report_defect_stat,
         report_defect_open=report_defect_open,
@@ -2132,9 +2155,9 @@ def task_retest_save(cid):
         flash(msg, 'error')
         return redirect(_task_back(cid, 'exec'))
     val = '已复验' if (f.get('retest') or '').strip() == '已复验' else '未复验'
-    D.run('UPDATE %s SET retest_result=?, retest_note=?, retest_by=?, retest_at=? WHERE id=?'
-          % D.t('qt_defects'),
-          (val, (f.get('note') or '').strip()[:500], D.my_name(), D.now(), int(did)))
+    # v17.11.4.7：结论按轮次落库（本轮登记的缺陷写缺陷自身，外部带入的写轮次关联行）
+    D.save_round_retest(cid, r['id'], did, defect.get('round_id') or 0, val,
+                        (f.get('note') or '').strip()[:500], D.my_name())
     if ajax:
         return jsonify(ok=True, defect_id=int(did), result=val, label=val)
     flash('已记录复验：%s / %s' % (defect.get('bug_no') or did, val), 'success')
@@ -2527,6 +2550,11 @@ def defects():
         for r in rows:
             if int(r.get('eff_campaign_id') or 0) != _want:
                 r['via_task'] = _cname
+    # v17.11.4.7：真正“什么都没有”的缺陷单独叫「孤立缺陷」，下拉里直接给出条数，方便一眼看有多少要收拾。
+    _orphan = D.scalar('SELECT COUNT(*) FROM %s d LEFT JOIN %s rd ON rd.id=d.round_id '
+                       'WHERE COALESCE(d.campaign_id,0)=0 AND COALESCE(rd.campaign_id,0)=0 '
+                       'AND d.id NOT IN (SELECT defect_id FROM %s)'
+                       % (D.t('qt_defects'), D.t('qt_rounds'), D.t('qt_task_defect_links'))) or 0
     campaigns, indep_campaigns = [], []
     for _c in _all:
         _c['defect_count'] = _cnt.get(int(_c['id']), 0)
@@ -2538,7 +2566,8 @@ def defects():
     users = _defect_users()
     return render_template('qt_lean_defects.html', **_ctx(
         page='defects', rows=rows, status=status, keyword=keyword, campaign=campaign,
-        campaigns=campaigns, indep_campaigns=indep_campaigns, defect_status=D.DEFECT_STATUS_UI,
+        campaigns=campaigns, indep_campaigns=indep_campaigns, orphan_count=_orphan,
+        defect_status=D.DEFECT_STATUS_UI,
         status_label=D.status_label(status), defect_resolution=D.DEFECT_RESOLUTION,
         defect_close_reason=D.DEFECT_CLOSE_REASON, highlight=highlight,
         assignees=_assignee_options(), users=users,

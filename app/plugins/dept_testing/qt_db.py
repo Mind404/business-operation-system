@@ -529,6 +529,11 @@ TABLES = [
 
 # dt_* 平台契约表所需补充列（老库可能没有）
 DT_EXTRA = {
+    # v17.11.4.7：复验结论按轮次留痕。原来只存在缺陷上，同一缺陷在两个轮次复验会互相
+    # 覆盖、关闭后还会被执行页过滤掉。这里只在「轮次↔缺陷」关联行上追加 4 个带默认值的列，
+    # 既有列、索引、表名一个不动，老库启动自动补列，旧数据不用迁移。
+    'qt_task_defect_links': [('retest_result', 'TEXT DEFAULT ""'), ('retest_note', 'TEXT DEFAULT ""'),
+                             ('retest_by', 'TEXT DEFAULT ""'), ('retest_at', 'TEXT DEFAULT ""')],
     'qt_defects': [('bug_no', 'TEXT DEFAULT ""'),
                    ('found_round', 'INTEGER DEFAULT 0'), ('verified_round', 'INTEGER DEFAULT 0'),
                    ('verified_by', 'TEXT DEFAULT ""'), ('verified_by_name', 'TEXT DEFAULT ""'), ('verified_at', 'TEXT DEFAULT ""'),
@@ -2721,6 +2726,51 @@ def create_independent_round(campaign_id, description='', start_date='', end_dat
 
 def independent_links(round_id):
     return q('SELECT * FROM %s WHERE round_id=? ORDER BY id' % t('qt_task_defect_links'), (int(round_id),))
+
+
+def round_retests(round_id):
+    """本轮复验结论：defect_id → {result, note, by, at}。
+
+    v17.11.4.7：复验结论按轮次落一份，同一缺陷跨轮次不会互相覆盖；缺陷自身那 4 列
+    继续当兜底（本轮登记的缺陷本身就属于这一轮，读它等于读本轮）。
+    """
+    rid = int(round_id or 0)
+    if not rid:
+        return {}
+    out = {}
+    for r in q('SELECT defect_id, retest_result, retest_note, retest_by, retest_at '
+               'FROM %s WHERE round_id=?' % t('qt_task_defect_links'), (rid,)):
+        did = int(r.get('defect_id') or 0)
+        if did:
+            out[did] = r
+    return out
+
+
+def save_round_retest(campaign_id, round_id, defect_id, defect_round_id, result, note, actor=''):
+    """写本轮复验结论。
+
+    - 缺陷本来就属于这一轮（round_id 相等）→ 写缺陷自己的复验列：缺陷只可能属于一轮，
+      这里天然就是「本轮」，不必再建关联行、也不动任务归属。
+    - 外部带入本轮复验的缺陷 → 写「轮次↔缺陷」关联行，一轮一份，跨轮次互不覆盖。
+    """
+    rid, did = int(round_id or 0), int(defect_id or 0)
+    ts = now()
+    if int(defect_round_id or 0) == rid and rid:
+        run('UPDATE %s SET retest_result=?, retest_note=?, retest_by=?, retest_at=? WHERE id=?'
+            % t('qt_defects'), (result, note or '', actor or '', ts, did))
+        return 'defect'
+    row = one('SELECT id FROM %s WHERE round_id=? AND defect_id=?'
+              % t('qt_task_defect_links'), (rid, did))
+    if row:
+        run('UPDATE %s SET retest_result=?, retest_note=?, retest_by=?, retest_at=? WHERE id=?'
+            % t('qt_task_defect_links'), (result, note or '', actor or '', ts, int(row['id'])))
+        return 'link'
+    run('INSERT INTO %s(campaign_id, round_id, defect_id, purpose, retest_result, retest_note, '
+        'retest_by, retest_at, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)'
+        % t('qt_task_defect_links'),
+        (int(campaign_id or 0), rid, did, '复验', result, note or '', actor or '', ts,
+         actor or '', ts))
+    return 'link'
 
 
 def round_defects(round_id):

@@ -424,6 +424,10 @@ select.qt-input[multiple] option { padding: 2px 4px; }
 .qt-exec-hint.is-error { color: #b42318; }
 .qt-exec-row-busy .qt-exec-note { background: #fffdf5; }
 .qt-retest-row .qt-exec-inline { grid-template-columns: 108px minmax(0, 1fr); }
+/* v17.11.4.7：关闭的缺陷留在复验区当历史留痕，整行降饱和但保持可读 */
+.qt-retest-closed td { background: #fcfdfe; }
+.qt-retest-closed .qt-mono { color: #4f5b69; }
+.qt-retest-closed .qt-exec-inline { align-items: center; }
 .qt-exec-form .qt-btn { padding: 6px 7px; font-size: 13px; }
 .qt-exec-table .qt-upload-mini { width: 100%; max-width: 190px; font-size: 12.5px; }
 .qt-exec-table .qt-att-list .qt-tag { max-width: 185px; }

@@ -92,7 +92,7 @@
       {% if ref %}<input type="hidden" name="ref" value="{{ ref }}">{% endif %}
       <select class="qt-input qt-flt-ver" name="campaign" title="按测试任务筛选">
         <option value="">全部测试任务</option>
-        <option value="0" data-no-suffix {{ 'selected' if campaign|string == '0' }}>独立缺陷（未关联测试任务）</option>
+        <option value="0" data-no-suffix {{ 'selected' if campaign|string == '0' }}>孤立缺陷（无任务 · 无轮次 · 未复验）{% if orphan_count %}（{{ orphan_count }} 条）{% endif %}</option>
         {% if indep_campaigns %}
         <optgroup label="独立测试任务">
           {% for c in indep_campaigns %}

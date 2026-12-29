@@ -734,7 +734,7 @@
     {% if independent and retest_rows %}
     <div class="qt-card" style="margin-top:14px">
       <div class="qt-card-hd"><h3>本轮缺陷复验</h3>
-        <span class="qt-sub">共 {{ retest_rows|length }} 条 · 已复验 {{ retest_done }} 条；这里只读，复验结果在「用例执行」页记</span></div>
+        <span class="qt-sub">共 {{ retest_rows|length }} 条{% if retest_closed %}（含已关闭 {{ retest_closed }}）{% endif %} · 已复验 {{ retest_done }} 条；这里只读，复验结果在「用例执行」页记</span></div>
       <div class="qt-table-wrap">
         <table class="qt-table">
           <thead><tr><th style="width:170px">缺陷号</th><th>描述</th><th style="width:90px">状态</th><th style="width:120px">来源任务</th><th style="width:100px">复验</th><th style="width:70px">跟踪</th></tr></thead>
@@ -1007,14 +1007,21 @@
         {% endif %}
         {% if retest_total %}
           <tr class="qt-req-row">
-            <td colspan="5"><span class="code">复验</span><span class="title">缺陷复验（未关闭缺陷）</span><span class="meta">只记复验结果；关闭缺陷到详情页做，保留关闭原因与留痕</span><span class="count"><span data-retest-total>{{ retest_total }}</span> 条 · 已复验 <span data-retest-done>{{ retest_done }}</span></span></td>
+            <td colspan="5"><span class="code">复验</span><span class="title">缺陷复验</span><span class="meta">只记复验结果；关闭缺陷到详情页做。关闭后这行冻结成历史留痕，不再消失</span><span class="count"><span data-retest-total>{{ retest_total }}</span> 条{% if retest_closed %}<span class="qt-small qt-muted">（含已关闭 <span data-retest-closed>{{ retest_closed }}</span>）</span>{% endif %} · 已复验 <span data-retest-done>{{ retest_done }}</span></span></td>
           </tr>
           {% for d in retest_rows %}
-          <tr class="qt-case-row qt-retest-row" data-did="{{ d.id }}">
+          <tr class="qt-case-row qt-retest-row{{ ' qt-retest-closed' if d.closed }}" data-did="{{ d.id }}" data-retest="{{ d.retest_result }}">
             <td><span class="qt-mono qt-strong">{{ d.display_no or ('BUG-%s' % d.id) }}</span> · {{ (d.title or '（未填标题）')[:70] }}</td>
             <td class="qt-small">{{ d.priority or '—' }}{% if d.severity %}<br><span class="qt-muted">{{ d.severity }}</span>{% endif %}</td>
             <td class="qt-small" style="white-space:nowrap">{{ d.defect_type or '—' }}<br><span class="qt-muted">{{ d.status or '—' }}</span></td>
             <td>
+              {% if d.closed %}
+              <div class="qt-exec-inline">
+                <span class="qt-tag {{ 't-green' if d.retest_result == '已复验' else 't-gray' }}">{{ d.retest_result or '未复验' }}</span>
+                <span class="qt-small qt-muted" style="min-height:34px;display:flex;align-items:center">{{ d.retest_note or '—' }}</span>
+              </div>
+              <span class="qt-small qt-muted qt-exec-hint">已关闭 · 留痕只读{% if d.retest_by %} · {{ d.retest_by }}{% endif %}{% if d.retest_at %} · {{ (d.retest_at or '')[:16] }}{% endif %}；要补说明到缺陷详情写</span>
+              {% else %}
               <form method="post" action="{{ url_for('dept_testing.task_retest_save', cid=camp.id) }}" class="qt-retest-form" data-save-unit="retest-row">
                 <input type="hidden" name="round_id" value="{{ round.id if round else 0 }}">
                 <input type="hidden" name="defect_id" value="{{ d.id }}">
@@ -1028,6 +1035,7 @@
                 </div>
                 <span class="qt-small qt-muted qt-exec-hint">{{ ('已保存 ' + (d.retest_at or '')[:16]) if d.retest_result == '已复验' and d.retest_at else '' }}</span>
               </form>
+              {% endif %}
             </td>
             <td><a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.defect_page', bid=d.id) }}" title="跳到缺陷详情：流转记录、转派、关闭都在那边">跟踪 →</a></td>
           </tr>
@@ -1289,9 +1297,9 @@
       </div>
       {% endif %}
       {% endif %}
-      {% if retest_total and retest_done < retest_total %}
+      {% if retest_pending %}
       <div class="qt-note" style="border-color:#f5d9a8;background:#fffdf5;margin-bottom:10px">
-        <b>还有 {{ retest_total - retest_done }} 条缺陷未复验</b>
+        <b>还有 {{ retest_pending }} 条缺陷未复验</b>
         <span>不卡完成：复验是过程记录，缺陷关闭与结论仍按缺陷自身流转走。想先复验完再收尾，到「3 用例执行」底部的「缺陷复验」表改选即存。</span>
       </div>
       {% endif %}
@@ -1538,7 +1546,7 @@ function lockWfApproval(form, event){
     var hint = form.querySelector('.qt-exec-hint');
     var note = form.querySelector('.qt-exec-note');
     var picker = form.querySelector('[name="' + opts.name + '"]');
-    var timer = null, busy = false, again = false, dirty = false;
+    var timer = null, busy = false, again = false, dirty = false, seq = 0;
     function setHint(text, cls){
       if (!hint) return;
       hint.textContent = text || '';
@@ -1547,6 +1555,7 @@ function lockWfApproval(form, event){
     }
     function markDirty(){
       dirty = true;
+      seq += 1;
       form.dataset.dirty = '1';
       if (window.BosSave) window.BosSave.markDirty(form);
       setHint(window.BosSave ? window.BosSave.text.dirty() : '待保存…', 'is-dirty');
@@ -1555,6 +1564,7 @@ function lockWfApproval(form, event){
       if (busy) { again = true; return; }
       if (!dirty && !force) return;
       busy = true; again = false;
+      var gen = seq;   // v17.11.4.7：保存期间又改过就不算“已保存”，避免说明/结果被旧值盖掉
       form.classList.add('qt-exec-row-busy');
       if (window.BosSave) window.BosSave.markSaving(form);
       setHint(window.BosSave ? window.BosSave.text.saving() : '保存中…');
@@ -1567,6 +1577,13 @@ function lockWfApproval(form, event){
         try { data = await resp.json(); }
         catch (e) { throw new Error('服务端返回异常（HTTP ' + resp.status + '）'); }
         if (!resp.ok || !data.ok) throw new Error(data.message || '保存失败');
+        if (seq !== gen) {   // 提交后又有新改动：保持待保存，收尾再存一次
+          dirty = true;
+          again = true;
+          if (window.BosSave) window.BosSave.markDirty(form);
+          setHint(window.BosSave ? window.BosSave.text.dirty() : '待保存…', 'is-dirty');
+          return;
+        }
         dirty = false;
         form.dataset.dirty = '0';
         if (window.BosSave) {
@@ -1619,15 +1636,17 @@ function lockWfApproval(form, event){
     wire(f, { name: 'result', header: 'bos-exec', afterChange: function(){ toggleDefectLink(f); } });
     toggleDefectLink(f);
   });
-  // 复验进度跟着改选即时刷新，不用等整页重载
+  // 复验进度跟着改选即时刷新，不用等整页重载（已关闭的历史行也计入总数）
   function syncRetest(){
     var picks = document.querySelectorAll('form.qt-retest-form select');
-    if (!picks.length) return;
     var done = 0;
     Array.prototype.forEach.call(picks, function(s){ if (s.value === '已复验') done += 1; });
+    document.querySelectorAll('tr.qt-retest-closed').forEach(function(tr){
+      if (tr.getAttribute('data-retest') === '已复验') done += 1;
+    });
     var setText = function(sel, v){ document.querySelectorAll(sel).forEach(function(el){ el.textContent = v; }); };
     setText('[data-retest-done]', done);
-    setText('[data-retest-total]', picks.length);
+    setText('[data-retest-total]', document.querySelectorAll('tr.qt-retest-row').length);
   }
   document.querySelectorAll('form.qt-retest-form').forEach(function (f) {
     wire(f, { name: 'retest', header: 'bos-retest', afterChange: syncRetest, afterSave: syncRetest });
