@@ -92,10 +92,21 @@
       {% if ref %}<input type="hidden" name="ref" value="{{ ref }}">{% endif %}
       <select class="qt-input qt-flt-ver" name="campaign" title="按测试任务筛选">
         <option value="">全部测试任务</option>
-        <option value="0" {{ 'selected' if campaign|string == '0' }}>独立缺陷（未关联测试任务）</option>
-        {% for c in campaigns %}
-        <option value="{{ c.id }}" {{ 'selected' if campaign|string == c.id|string }}>{{ c.target_version or '未标版本' }} · {{ c.name }}{% if c.defect_count %}（{{ c.defect_count }}）{% endif %}</option>
-        {% endfor %}
+        <option value="0" data-no-suffix {{ 'selected' if campaign|string == '0' }}>独立缺陷（未关联测试任务）</option>
+        {% if indep_campaigns %}
+        <optgroup label="独立测试任务">
+          {% for c in indep_campaigns %}
+          <option value="{{ c.id }}" data-no-suffix {{ 'selected' if campaign|string == c.id|string }}>{{ c.name }}{% if c.defect_count %}（{{ c.defect_count }} 条）{% else %}（暂无缺陷）{% endif %}</option>
+          {% endfor %}
+        </optgroup>
+        {% endif %}
+        {% if campaigns %}
+        <optgroup label="版本转测任务">
+          {% for c in campaigns %}
+          <option value="{{ c.id }}" data-no-suffix {{ 'selected' if campaign|string == c.id|string }}>{{ c.target_version or '未标版本' }} · {{ c.name }}{% if c.defect_count %}（{{ c.defect_count }} 条）{% endif %}</option>
+          {% endfor %}
+        </optgroup>
+        {% endif %}
       </select>
       <input class="qt-input qt-flt-q" name="q" value="{{ keyword }}" placeholder="缺陷号 / 描述 / 需求 / 用例">
       <select class="qt-input qt-flt-st" name="status">

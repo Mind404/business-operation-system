@@ -1097,7 +1097,10 @@
                     hits.forEach(function (o, idx) {
                         var item = document.createElement('div');
                         var txt = (o.textContent || '').trim();
-                        item.textContent = txt + (o.value && txt.indexOf(o.value) < 0 ? '（' + o.value + '）' : '');
+                        // 业务下拉自己带编号/名称的，用 data-no-suffix 关掉“再追加一次选项值”，避免出现两个括号。
+                        var suffix = (!o.hasAttribute('data-no-suffix') && o.value && txt.indexOf(o.value) < 0)
+                            ? '（' + o.value + '）' : '';
+                        item.textContent = txt + suffix;
                         item.style.cssText = 'padding:8px 12px;font-size:13.5px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
                         if (o.value === sel.value) item.style.fontWeight = '600';
                         item.addEventListener('mouseenter', function () { activeIdx = idx; paintActive(); });

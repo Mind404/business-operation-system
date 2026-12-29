@@ -2416,25 +2416,34 @@ def defects():
     page = max(1, request.args.get('page', type=int) or 1)
     size = 50
 
-    sql = ('SELECT d.*, c.name AS campaign_name, c.target_version, rd.name AS round_name, '
+    # v17.11.4.5：任务归属统一按「缺陷自带的测试任务，没有就按它所在轮次的任务」算。
+    # 历史上有独立测试期间登记的缺陷只落了轮次、campaign_id 是 0，全挤进“独立缺陷”看不出是哪个独立测试。
+    _eff = 'COALESCE(NULLIF(COALESCE(d.campaign_id,0),0), COALESCE(rd.campaign_id,0), 0)'
+    sql = ('SELECT d.*, ' + _eff + ' AS eff_campaign_id, '
+           'COALESCE(c.name, rc.name) AS campaign_name, '
+           'COALESCE(c.target_version, rc.target_version) AS target_version, '
+           'COALESCE(c.task_kind, rc.task_kind) AS campaign_kind, rd.name AS round_name, '
            'rd.version_no AS round_version, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code, r.title AS req_title, '
            'r.demand_id AS demand_id, r.demand_no AS demand_no, '
            'cs.code AS case_code, cs.title AS case_title, e.result AS exec_result '
            'FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id '
            'LEFT JOIN %s rd ON rd.id=d.round_id '
+           'LEFT JOIN %s rc ON rc.id=rd.campaign_id '
            'LEFT JOIN %s r ON r.id=d.requirement_id '
            'LEFT JOIN %s cs ON cs.id=d.case_id '
            'LEFT JOIN %s e ON e.id=d.exec_id WHERE 1=1'
-           % (D.t('qt_defects'), D.t('qt_campaigns'), D.t('qt_rounds'), D.t('qt_requirements'),
-              D.t('qt_cases'), D.t('qt_executions')))
-    count_sql = ('SELECT COUNT(*) c FROM %s d LEFT JOIN %s r ON r.id=d.requirement_id '
+           % (D.t('qt_defects'), D.t('qt_campaigns'), D.t('qt_rounds'), D.t('qt_campaigns'),
+              D.t('qt_requirements'), D.t('qt_cases'), D.t('qt_executions')))
+    count_sql = ('SELECT COUNT(*) c FROM %s d LEFT JOIN %s rd ON rd.id=d.round_id '
+                 'LEFT JOIN %s r ON r.id=d.requirement_id '
                  'LEFT JOIN %s cs ON cs.id=d.case_id WHERE 1=1'
-                 % (D.t('qt_defects'), D.t('qt_requirements'), D.t('qt_cases')))
+                 % (D.t('qt_defects'), D.t('qt_rounds'), D.t('qt_requirements'), D.t('qt_cases')))
     args = []
     if campaign:
-        sql += ' AND d.campaign_id=?'
-        count_sql += ' AND d.campaign_id=?'
-        args.append(campaign)
+        sql += ' AND ' + _eff + '=?'
+        count_sql += ' AND ' + _eff + '=?'
+        # COALESCE 表达式没有列亲和力，传字符串 '61' 不会自动转成整数比较，这里显式转。
+        args.append(_as_int(campaign))
     if status:
         sql += ' AND d.status=?'
         count_sql += ' AND d.status=?'
@@ -2488,16 +2497,27 @@ def defects():
         # 否则选一下必报“要填原因”，等于把一个必错的操作摆在列表上。
         r['row_quick'] = [x for x in r['row_actions'] if not x['needs']]
         r['can_pick'] = bool(r['row_quick'])
-    # 只列有缺陷的任务，按任务归集，避免下拉里塞进从未接测的版本。
-    campaigns = D.q('SELECT c.id, c.name, c.product_code, c.target_version, COUNT(d.id) AS defect_count '
-                    'FROM %s c JOIN %s d ON d.campaign_id=c.id '
-                    'GROUP BY c.id, c.name, c.product_code, c.target_version ORDER BY c.id DESC'
-                    % (D.t('qt_campaigns'), D.t('qt_defects')))
+    # 任务下拉：版本转测只列有缺陷的（避免塞进从未接测的版本）；独立测试按编号每个都列出来，
+    # 即使暂时还没有自己的缺陷，也能选中后去看该任务轮次里带进来的缺陷。
+    _all = D.q('SELECT id, name, product_code, target_version, COALESCE(task_kind,"") AS task_kind '
+               'FROM %s WHERE COALESCE(status,"")<>"archived" ORDER BY id DESC' % D.t('qt_campaigns'))
+    _cnt = {}
+    for _x in D.q('SELECT ' + _eff + ' AS cid, COUNT(*) AS n FROM %s d '
+                  'LEFT JOIN %s rd ON rd.id=d.round_id GROUP BY cid'
+                  % (D.t('qt_defects'), D.t('qt_rounds'))):
+        _cnt[int(_x['cid'] or 0)] = int(_x['n'] or 0)
+    campaigns, indep_campaigns = [], []
+    for _c in _all:
+        _c['defect_count'] = _cnt.get(int(_c['id']), 0)
+        if (_c.get('task_kind') or '') == '独立测试':
+            indep_campaigns.append(_c)
+        elif _c['defect_count']:
+            campaigns.append(_c)
     highlight = (request.args.get('highlight') or request.args.get('hl') or '').strip()
     users = _defect_users()
     return render_template('qt_lean_defects.html', **_ctx(
         page='defects', rows=rows, status=status, keyword=keyword, campaign=campaign,
-        campaigns=campaigns, defect_status=D.DEFECT_STATUS_UI,
+        campaigns=campaigns, indep_campaigns=indep_campaigns, defect_status=D.DEFECT_STATUS_UI,
         status_label=D.status_label(status), defect_resolution=D.DEFECT_RESOLUTION,
         defect_close_reason=D.DEFECT_CLOSE_REASON, highlight=highlight,
         assignees=_assignee_options(), users=users,

@@ -2874,17 +2874,24 @@ def bug_export():
     status = request.args.get('status') or ''
     rid = request.args.get('round') or ''
     q = (request.args.get('q') or '').strip()
-    sql = ('SELECT d.*, c.name AS campaign_name, cs.code AS case_code, cs.title AS case_title, '
+    # v17.11.4.5：导出和列表用同一套任务归属（缺陷自带任务，没有就看所在轮次的任务），
+    # 否则按独立测试任务筛完再导出，文件里的记录对不上。
+    _eff = 'COALESCE(NULLIF(COALESCE(d.campaign_id,0),0), COALESCE(rd.campaign_id,0), 0)'
+    sql = ('SELECT d.*, COALESCE(c.name, rc.name) AS campaign_name, cs.code AS case_code, cs.title AS case_title, '
            'rd.version_no, CASE WHEN qr.demand_no IS NULL OR length(qr.demand_no)=0 THEN qr.code ELSE qr.demand_no END AS req_code, qr.title AS req_title FROM %s d '
            'LEFT JOIN %s c ON c.id=d.campaign_id LEFT JOIN %s cs ON cs.id=d.case_id '
            'LEFT JOIN %s rd ON rd.id=d.round_id '
+           'LEFT JOIN %s rc ON rc.id=rd.campaign_id '
            'LEFT JOIN %s qr ON qr.id=d.requirement_id WHERE 1=1'
            % (D.t('qt_defects'), D.t('qt_campaigns'), D.t('qt_cases'), D.t('qt_rounds'),
-              D.t('qt_requirements')))
+              D.t('qt_campaigns'), D.t('qt_requirements')))
     args = []
     if cid:
-        sql += ' AND d.campaign_id=?'
-        args.append(cid)
+        sql += ' AND ' + _eff + '=?'
+        try:
+            args.append(int(cid))
+        except (TypeError, ValueError):
+            args.append(0)
     if status:
         sql += ' AND d.status=?'
         args.append(status)
