@@ -52,6 +52,17 @@ def line_of(text, idx):
     return text.count('\n', 0, idx) + 1
 
 
+def _in_comment(text, idx):
+    """注释里提到旧写法不算问题，否则基线里全是噪声。"""
+    start = text.rfind('\n', 0, idx) + 1
+    end = text.find('\n', idx)
+    line = text[start:end if end != -1 else len(text)].strip()
+    if line.startswith(('#', '//', '*', '/*', '<!--', '--', '*/')):
+        return True
+    head = text[:idx]
+    return head.rfind('/*') > head.rfind('*/')
+
+
 def scan(app):
     findings = []
     for path, rel in walk(app):
@@ -62,12 +73,16 @@ def scan(app):
         except OSError:
             continue
         for m in CMP_RE.finditer(text):
+            if _in_comment(text, m.start()):
+                continue
             ctx = text[max(0, m.start() - 160):m.end() + 40]
             if any(s in ctx for s in ALLOW_SNIPPETS):
                 continue
             findings.append((rel, line_of(text, m.start()), '硬编码状态比较',
                              m.group(0).strip()))
         for m in IN_RE.finditer(text):
+            if _in_comment(text, m.start()):
+                continue
             grp = m.group(1) or m.group(2) or ''
             hit = [w for w in STATUS_WORDS if '"%s"' % w in grp or "'%s'" % w in grp]
             if len(hit) >= 2:
@@ -78,6 +93,8 @@ def scan(app):
                                  '、'.join(hit)))
         if rel.endswith('.js'):
             for m in FORM_ACTION_RE.finditer(text):
+                if _in_comment(text, m.start()):
+                    continue
                 ctx = text[max(0, m.start() - 120):m.end() + 120]
                 if 'getAttribute' in ctx:
                     continue
@@ -85,6 +102,8 @@ def scan(app):
                                  '应用 getAttribute(\'action\')'))
         if rel.endswith('.html'):
             for m in BUTTON_DISABLED_RE.finditer(text):
+                if _in_comment(text, m.start()):
+                    continue
                 tag = m.group(0)
                 if 'title=' in tag:
                     continue

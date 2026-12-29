@@ -1267,6 +1267,12 @@ def clear_short_cache():
 
 # ---------------- 转测任务 / 迭代 ----------------
 def campaign_stats(cid):
+    """任务级“计数”，只给测试报告页表头用（需求/用例/迭代/未关闭缺陷个数）。
+
+    v17.11.4.1：这里刻意不返回执行率/通过率——那组数必须走 campaign_progress（跨迭代
+    并集、按最近一次执行）。两个函数以前都能拿到“用例数”，曾出现报告页和执行页
+    两套数并存，接手的人容易选错入口。要百分比请调 campaign_progress。
+    """
     # 与任务页/总览/报告统一：任务自建 + 迭代引用的共享资产，跨任务按 id 去重
     reqs = len(task_requirement_ids(cid))
     cases = len(task_case_ids(cid))

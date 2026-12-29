@@ -28,6 +28,10 @@ import time
 from datetime import date, datetime
 
 import perms
+try:  # v17.11.4.1：缺陷“算不算关闭”只认 status_rules，不再各写一份字符串比较
+    from status_rules import defect_closed, defect_open
+except ImportError:
+    from app.status_rules import defect_closed, defect_open
 from flask import (Response, abort, flash, jsonify, redirect, render_template, request, send_file, session, url_for)
 
 from plugin_system import create_plugin_table, get_db, get_plugin_db
@@ -1785,12 +1789,12 @@ def version_detail(no):
         for _dm in release_demands:
             _dm['accept_ok'], _dm['accept_label'] = _demand_accept_state(_dm)
         checked_demands = {int(d['id']) for d in release_demands if d.get('accept_ok')}
-        checked_defects = {int(d['id']) for d in release_defects if (d.get('status') or '') == '已关闭'}
+        checked_defects = {int(d['id']) for d in release_defects if defect_closed(d.get('status'))}
         release_draft = _compose_release_content((release or {}).get('content') or '', v,
                                                  checked_demands, checked_defects,
                                                  release_demands, release_defects)
     release_open_demands = [d for d in release_demands if not d.get('accept_ok')]
-    release_open_defects = [d for d in release_defects if (d.get('status') or '') != '已关闭']
+    release_open_defects = [d for d in release_defects if defect_open(d.get('status'))]
     leftover_demands, leftover_defects = _release_leftover(v, release) if release else ([], [])
     chain = _detail_cached(('chain', no, product),
                            lambda: version_snapshot(no, product))
@@ -2282,7 +2286,7 @@ def _release_leftover(v, release=None):
     demands = [d for d in _orders_of_version(v.get('version_no') or '', v.get('product_code') or '')
                if (d.get('status') or '') not in ('验收通过', '已关闭', '已发布')]
     defects = [d for d in _release_defects(v.get('version_no') or '', v.get('product_code') or '')
-               if (d.get('status') or '') != '已关闭']
+               if defect_open(d.get('status'))]
     # v17.9.43.0：缺陷状态统一显示口径（内部码 '已解决' → “待验证”）
     try:
         from plugins.dept_testing import qt_db as _qtdb
@@ -2306,7 +2310,7 @@ def sync_release_after_accept(version_no, product=''):
     defects = _release_defects(v['version_no'], v.get('product_code') or '')
     checked_d = [d for d in demands if _demand_accept_state(d)[0]]
     open_demands = [d for d in demands if not _demand_accept_state(d)[0]]
-    open_defects = [d for d in defects if (d.get('status') or '') != '已关闭']
+    open_defects = [d for d in defects if defect_open(d.get('status'))]
     checked_f = [int(d['id']) for d in defects if int(d['id']) not in {int(x['id']) for x in open_defects}]
     closed_ids = set(_auto_close_released_demands(v['version_no'], v.get('product_code') or '',
                                                   checked_d, _my_name()))
@@ -2553,7 +2557,7 @@ def version_release_review(no):
             # 发布不等于验收，也不等于需求关闭：这里不再接受“勾选即关闭”。
             # 需求是否验收通过取需求工单的真实状态；缺陷是否关闭取部门测试的真实状态。
             checked_demands = {int(d['id']) for d in demands if _demand_accept_state(d)[0]}
-            checked_defects = {int(d['id']) for d in defects if (d.get('status') or '') == '已关闭'}
+            checked_defects = {int(d['id']) for d in defects if defect_closed(d.get('status'))}
             accepted_demands = [d for d in demands if int(d['id']) in checked_demands]
             open_demands = [d for d in demands if int(d['id']) not in checked_demands]
             open_defects = [d for d in defects if int(d['id']) not in checked_defects]
@@ -2603,7 +2607,7 @@ def version_release_review(no):
                 try:
                     qcon = get_plugin_db('dept_testing')
                     for d in defects:
-                        if int(d['id']) in checked_defects and (d.get('status') or '') != '已关闭':
+                        if int(d['id']) in checked_defects and defect_open(d.get('status')):
                             qcon.execute('UPDATE qt_defects SET status=?, verified_by=?, verified_by_name=?, verified_at=?, updated_at=? '
                                          'WHERE id=?', ('已关闭', _me(), _my_name(), _now(), _now(), int(d['id'])))
                     qcon.commit()
@@ -3312,7 +3316,7 @@ def archive():
             try:
                 defs = _release_defects(item['version_no'], item.get('product_code') or '')
                 item['defect_total'] = len(defs)
-                item['defect_open'] = sum(1 for d in defs if (d.get('status') or '') not in ('已关闭',))
+                item['defect_open'] = sum(1 for d in defs if defect_open(d.get('status')))
             except Exception:
                 item['defect_total'] = item['defect_open'] = 0
             try:
@@ -3371,7 +3375,7 @@ def version_process_package(no):
                '- 测试批次：发布前 %s 轮，发布后回归 %s 轮' % (
                    sum(1 for b in batches if '-REG' not in (b.get('version_no') or '')),
                    sum(1 for b in batches if '-REG' in (b.get('version_no') or ''))),
-               '- 缺陷：%s 条（未关闭 %s 条）' % (len(defects), sum(1 for d in defects if (d.get('status') or '') != '已关闭')),
+               '- 缺陷：%s 条（未关闭 %s 条）' % (len(defects), sum(1 for d in defects if defect_open(d.get('status')))),
                '- 发布包：%s / %s / SHA256 %s' % (
                    (pkg or {}).get('bundle', {}).get('bundle_no') or '—',
                    (pkg or {}).get('file_name') or '—', (pkg or {}).get('sha256') or '—'),

@@ -31,6 +31,5 @@
   "plugins/wbs/templates/wbs_project_detail.html|硬编码状态比较": 5,
   "plugins/wbs/templates/wbs_projects.html|硬编码状态比较": 1,
   "plugins/wbs/templates/wbs_version_delivery.html|硬编码状态比较": 1,
-  "static/js/transfer-ui.js|读 form.action 属性": 1,
   "tools/audit_reachability.py|硬编码状态比较": 2
 }

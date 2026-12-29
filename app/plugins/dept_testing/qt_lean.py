@@ -342,15 +342,6 @@ def _status_of_transfer(tr):
     return (tr.get('confirm_status') or '').strip() or CONFIRM_DEV
 
 
-def _progress(cid):
-    rows = _rounds(cid)
-    if not rows:
-        return {'case_total': 0, 'executed': 0, 'pass': 0, 'fail': 0, 'blocked': 0, 'notrun': 0, 'progress': 0, 'rate': 0}
-    r = rows[0]
-    st = D.round_stats(r['id'])
-    return st
-
-
 def _task_progress(cid):
     """任务列表口径：跨迭代并集，避免只显示最新一轮。"""
     p = D.campaign_progress(cid)
