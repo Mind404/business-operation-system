@@ -1,0 +1,34 @@
+{# v17.10.1.0：方案附件块独立成宏，便于上传/删除后用 AJAX 只换这一块，不再整页重载 #}
+{% macro scheme_attachment(key, label, files, order_id, editable, hint, upload_endpoint='demand_order.scheme_upload', delete_endpoint='demand_order.scheme_file_delete') %}
+<div class="scheme-attach" data-attach-field="{{ key }}" data-attach-order="{{ order_id }}"
+     style="margin-top:8px;padding:10px 12px;border:1px solid #dce8f7;border-left:3px solid #7aa7e0;border-radius:8px;background:#f8fbff">
+  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
+    <span style="font-size:13.5px;font-weight:600;color:#1f3b63">补充附件到「{{ label }}」</span>
+    <span style="font-size:12.5px;color:#475467;background:#fff;border:1px solid #e4e7ec;border-radius:10px;padding:0 7px;line-height:18px">可选</span>
+    <span class="do-muted" style="font-size:12.5px">已有 {{ files|length }} 个</span>
+  </div>
+  <div style="font-size:13px;color:#667085;line-height:1.5;margin-bottom:8px">{{ hint }}</div>
+  {% for f in files %}
+  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0">
+    <a href="{{ url_for('demand_order.scheme_file', order_id=order_id, file_id=f['id']) }}" style="font-size:13px">{{ f['original_name'] }}</a>
+    <span class="do-muted" style="font-size:12.5px">{{ (f['size'] / 1024)|round(1) }} KB · {{ f['uploaded_by'] }} · {{ f['uploaded_at'] }}</span>
+    {% if editable %}
+    <form method="post" action="{{ url_for(delete_endpoint, order_id=order_id, file_id=f['id']) }}"
+          data-ajax-attach="1" style="display:inline">
+      <button class="do-btn" type="submit" style="padding:2px 8px;font-size:12.5px">删除</button>
+    </form>
+    {% endif %}
+  </div>
+  {% else %}
+  <div class="do-muted" style="font-size:13px;margin:2px 0 4px">暂无附件</div>
+  {% endfor %}
+  {% if editable %}
+  <form method="post" enctype="multipart/form-data" action="{{ url_for(upload_endpoint, order_id=order_id) }}"
+        data-ajax-attach="1" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px">
+    <input type="hidden" name="field" value="{{ key }}">
+    <input type="file" name="files" multiple style="font-size:13px;max-width:190px">
+    <button class="do-btn" type="submit" style="font-size:13px">上传到「{{ label }}」</button>
+  </form>
+  {% endif %}
+</div>
+{% endmacro %}

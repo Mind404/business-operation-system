@@ -1,0 +1,146 @@
+/* BosUI —— 全站控件档位与空态（v17.11.3.0）
+ * 只统一“同一类东西长什么样”，不改任何页面结构、不改业务逻辑。
+ * 载入顺序：base.html 里放在 style.css 之后；插件自己的 css 再晚于它，
+ * 所以这里用 `body .xxx` 提高一级特异性，避免被插件旧规则盖掉。
+ */
+
+:root {
+    --bos-h: 32px;          /* 常规控件高度 */
+    --bos-h-sm: 28px;       /* 紧凑档（表格/工具栏里的小按钮） */
+    --bos-h-lg: 40px;       /* 主操作 */
+    --bos-r: 8px;           /* 常规圆角 */
+    --bos-r-sm: 6px;
+    --bos-fs: 13.5px;       /* 控件文字 */
+    --bos-fs-sm: 12.5px;
+    --bos-ink: #1f2937;
+    --bos-ink-2: #475467;
+    --bos-ink-3: #667085;
+    --bos-line: #d0d5dd;
+    --bos-line-2: #e4e7ec;
+    --bos-bg-soft: #fbfcfe;
+    --bos-blue: #2563eb;
+}
+
+/* ---------- 按钮：三套类名（btn / do-btn / qt-btn）统一到同一档 ---------- */
+body .btn,
+body .do-btn,
+body .qt-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: var(--bos-h);
+    padding: 0 14px;
+    border-radius: var(--bos-r);
+    font-size: var(--bos-fs);
+    line-height: 1;
+    box-sizing: border-box;
+    white-space: nowrap;
+}
+
+body .btn-sm,
+body .do-btn-sm,
+body .qt-btn-sm,
+body .btn.btn-sm {
+    height: var(--bos-h-sm);
+    padding: 0 10px;
+    border-radius: var(--bos-r-sm);
+    font-size: var(--bos-fs-sm);
+}
+
+body .btn-lg,
+body .do-btn-lg,
+body .qt-btn-lg {
+    height: var(--bos-h-lg);
+    padding: 0 20px;
+    border-radius: var(--bos-r);
+    font-size: 14.5px;
+}
+
+/* ---------- 输入类控件：高度/圆角/字号同档 ---------- */
+body input[type="text"],
+body input[type="search"],
+body input[type="password"],
+body input[type="number"],
+body input[type="email"],
+body input[type="date"],
+body input[type="datetime-local"],
+body select,
+body textarea {
+    border-radius: var(--bos-r);
+    font-size: var(--bos-fs);
+    color: var(--bos-ink);
+}
+
+body input[type="text"],
+body input[type="search"],
+body input[type="password"],
+body input[type="number"],
+body input[type="email"],
+body input[type="date"],
+body input[type="datetime-local"],
+body select {
+    height: var(--bos-h);
+}
+
+/* 表格里的紧凑控件保持原高度，不强行拉高行高 */
+body table input[type="text"],
+body table select,
+body .qt-table input[type="text"],
+body .qt-table select {
+    height: var(--bos-h-sm);
+    font-size: var(--bos-fs-sm);
+}
+
+/* 文件选择框：统一字号，避免各页 12/12.5/13/13.5 混用 */
+body input[type="file"] {
+    font-size: var(--bos-fs-sm);
+    color: var(--bos-ink-2);
+}
+
+/* ---------- 空态：各插件各自的 empty 类统一成一个样子 ---------- */
+body .qt-empty,
+body .vp-empty,
+body .do-empty,
+body .fc-empty,
+body .tl-empty,
+body .loop-empty,
+body .dov-empty,
+body .vimp-empty,
+body .ov2-empty,
+body .conv-empty,
+body .chat-empty,
+body .bos-empty {
+    padding: 22px 16px;
+    margin: 0;
+    text-align: center;
+    color: var(--bos-ink-3);
+    font-size: var(--bos-fs);
+    line-height: 1.7;
+    background: var(--bos-bg-soft);
+    border: 1px dashed var(--bos-line-2);
+    border-radius: var(--bos-r);
+}
+
+body .qt-empty a,
+body .do-empty a,
+body .bos-empty a { color: var(--bos-blue); }
+
+/* 大号空态（带图标/大字的版本）不动字号，只对齐颜色与边框 */
+body .vp-empty .big { font-size: 30px; }
+
+/* ---------- 附件区：三个附件宏的外框统一 ---------- */
+body [data-attach-field] {
+    border-radius: var(--bos-r);
+}
+
+/* ---------- 左侧导航：长菜单不压住底部信息 ---------- */
+/* 原来 nav-menu 是 flex:1 + overflow-y:auto，但没有 min-height:0，
+   菜单一多就溢出容器，把底部「数据流向/版本号」压住（低分屏更明显）。 */
+body .sidebar .nav-menu { min-height: 0; }
+body .sidebar .sidebar-footer {
+    flex: 0 0 auto;
+    position: relative;
+    z-index: 2;
+    background: #1e40af;
+}

@@ -1,0 +1,198 @@
+{% extends "base.html" %}
+{% block title %}需求总览 · 需求工单管理{% endblock %}
+{% block content %}
+{% include 'do_css.html' %}
+{% include 'do_overview_v2_css.html' %}
+{% set hl = request.args.get('hl','') %}
+{% set prod_end = prod_total if prod_total < prod_page * 5 else prod_page * 5 %}
+<style>
+.ov2-return-hit td{animation:ov2ReturnFlash 1.5s ease-in-out 2;background-color:#fff6d8!important;}
+@keyframes ov2ReturnFlash{0%,100%{background-color:#fff6d8;}50%{background-color:#ffe3a3;}}
+</style>
+{% macro heat(n) -%}{{ 'h0' if n == 0 else ('h1' if n <= 2 else ('h2' if n <= 5 else 'h3')) }}{%- endmacro %}
+<div class="dq-wrap">
+
+  <div class="dq-head">
+    <div>
+      <div style="font-size:12.5px;letter-spacing:.08em;color:#52637a;font-weight:600;margin-bottom:4px">DEMAND PORTFOLIO · 需求总览</div>
+      <h1>需求总览</h1>
+      <p>默认先看全平台卡点；「我的待办」「我的需求」已合并到本页，可随时切换，不因个人数据为空而占住首屏。<span class="do-muted" style="display:inline-block;margin-left:4px">「缺陷登记」只登记到部门测试缺陷库，不新建需求。</span></p>
+    </div>
+    <div class="dq-head-actions" style="flex-wrap:wrap;justify-content:flex-end">
+      <div class="dq-view-switch">
+        <a class="on" href="{{ url_for('demand_order.overview') }}">需求总览</a>
+        <a href="{{ url_for('demand_order.index', view='stage') }}">业务阶段</a>
+        <a href="{{ url_for('demand_order.index', view='plan') }}">规划视角</a>
+      </div>
+      <a class="do-btn defect" href="{{ url_for('dept_testing.defect_new', origin='demand') }}" title="发现线上、现场或巡检问题？直接登记到部门测试缺陷库">＋ 缺陷登记</a>
+      <a class="do-btn primary" href="{{ url_for('demand_order.new') }}">＋ 登记需求</a>
+    </div>
+  </div>
+
+  <div class="ov2-kpis ov2-kpis-2">
+    <div class="ov2-kpi b{% if not submitted_stats.total %} is-zero{% endif %}">
+      <div class="ov2-kpi-top">
+        <span class="ov2-kpi-label">我的需求</span>
+        <span class="ov2-kpi-hint">我提出的 {{ submitted_stats.total }} 条</span>
+      </div>
+      <div class="ov2-kpi-num"><a href="{{ url_for('demand_order.overview', tab='submitted') }}">{{ submitted_stats.total }}</a></div>
+      <div class="ov2-kpi-status">
+        <a href="{{ url_for('demand_order.overview', tab='submitted', qfilter='评审中') }}">评审中 <b>{{ submitted_stats.reviewing }}</b></a>
+        <a href="{{ url_for('demand_order.overview', tab='submitted', qfilter='已排版本') }}">已排版本 <b>{{ submitted_stats.versioned }}</b></a>
+        <a href="{{ url_for('demand_order.overview', tab='submitted', qfilter='已发布') }}">已发布 <b>{{ submitted_stats.published }}</b></a>
+        <a href="{{ url_for('demand_order.overview', tab='submitted', qfilter='挂起') }}">挂起 <b>{{ submitted_stats.hold }}</b></a>
+        <a class="muted" href="{{ url_for('demand_order.overview', tab='submitted', qfilter='其他') }}">其他 <b>{{ submitted_stats.other }}</b></a>
+      </div>
+      <div class="ov2-kpi-sub">点状态直接筛下方工单，跟踪自己提出的需求进展。</div>
+    </div>
+    <div class="ov2-kpi o">
+      <div class="ov2-kpi-top">
+        <span class="ov2-kpi-label">待处理</span>
+        <span class="ov2-kpi-hint">分布在全平台</span>
+      </div>
+      <div class="ov2-kpi-num"><a href="{{ url_for('demand_order.overview', tab='global') }}">{{ stats.pending_work }}</a></div>
+      <div class="ov2-kpi-sub">待评审 {{ stats.pending_review_n }} · 待方案 {{ stats.pending_scheme_n }} · 待测试方案 {{ stats.pending_test_n }}</div>
+      <div class="ov2-kpi-tags"><span class="ov2-tag o">评审与方案占多数</span><span class="ov2-tag">全平台筛选中</span></div>
+    </div>
+  </div>
+
+  <section class="ov2-card ov2-queue">
+    <div class="ov2-head">
+      <div>
+        <div class="ov2-head-title"><span class="ov2-dot"></span>需求工单 <small>当前 {{ queue_total }} 条 · 每页 5 条</small></div>
+        <div class="ov2-head-desc">只显示与当前视图相关的工单；点页签或上方状态卡切换，列表与卡片保持同一口径。</div>
+      </div>
+      <div class="ov2-head-actions">
+      </div>
+    </div>
+
+    <div class="ov2-tabs">
+      <a class="{{ 'on' if queue_tab == 'my' }}" href="{{ url_for('demand_order.overview', tab='my') }}">我的待办 <b>{{ my_stats.todo }}</b></a>
+      <a class="{{ 'on' if queue_tab == 'submitted' }}" href="{{ url_for('demand_order.overview', tab='submitted') }}">我的需求 <b>{{ submitted_stats.total }}</b></a>
+      <a class="{{ 'on' if queue_tab == 'global' }}" href="{{ url_for('demand_order.overview', tab='global') }}">全平台卡点 <b>{{ stats.attention_total }}</b></a>
+    </div>
+
+    {% if queue_filters %}
+    <div class="ov2-filterbar">
+      <span class="ov2-filter-label">筛选</span>
+      {% for f in queue_filters %}
+      <a class="ov2-filter {{ 'on' if queue_filter == f.key }}"
+         href="{{ url_for('demand_order.overview', tab=queue_tab, qfilter=f.key) }}">{{ f.label }} <b>{{ f.count }}</b></a>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="ov2-table-wrap">
+      <table class="ov2-table ov2-queue-table">
+        <thead><tr>
+          <th>编号</th><th>需求标题</th><th>产品</th><th>当前阶段</th><th>停留 / 时效</th><th>需要我做什么</th><th>相关负责人</th><th>协同动作</th>
+        </tr></thead>
+        <tbody>
+        {% for r in queue_rows %}
+        <tr data-return-hit="{{ r.id }}"{% if hl and (r.id|string) == hl %} class="ov2-return-hit"{% endif %}>
+          <td><a class="ov2-code" href="{{ url_for('demand_order.detail', order_id=r.id, return_to=request.full_path) }}">{{ r.no }}</a></td>
+          <td><a class="ov2-title" href="{{ url_for('demand_order.detail', order_id=r.id, return_to=request.full_path) }}" title="{{ r.title }}">{{ r.title }}</a></td>
+          <td><span class="ov2-product-code">{{ r.product_code or '—' }}</span></td>
+          <td><span class="ov2-stage {{ r.stage_cls }}">{{ r.status }}</span></td>
+          <td><span class="ov2-days {{ 'hot' if r.hot }}">{{ r.due_text }}</span></td>
+          <td><span class="ov2-action-chip {{ 'confirm' if r.action == '需求闭环确认' }}">{{ r.action }}</span></td>
+          <td><span class="ov2-owner"><span class="av">{{ (r.person or '待')[0] }}</span>{{ r.person }}</span></td>
+          <td><a class="ov2-action" href="{{ url_for('demand_order.detail', order_id=r.id, return_to=request.full_path) }}">去处理 →</a></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8" class="ov2-empty">当前视图没有需要展示的工单。</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="ov2-pager">
+      <span>第 {{ queue_page_start }}–{{ queue_page_end }} 条 / 共 {{ queue_total }} 条</span>
+      <div class="ov2-pager-nav">
+        {% if queue_page > 1 %}
+        <a href="{{ url_for('demand_order.overview', tab=queue_tab, qfilter=queue_filter, page=queue_page-1, prod_page=prod_page) }}">上一页</a>
+        {% else %}<span class="disabled">上一页</span>{% endif %}
+        <span class="ov2-page-now">{{ queue_page }} / {{ queue_pages }}</span>
+        {% if queue_page < queue_pages %}
+        <a href="{{ url_for('demand_order.overview', tab=queue_tab, qfilter=queue_filter, page=queue_page+1, prod_page=prod_page) }}">下一页</a>
+        {% else %}<span class="disabled">下一页</span>{% endif %}
+      </div>
+    </div>
+  </section>
+
+  <section class="ov2-card">
+    <div class="ov2-head">
+      <div>
+        <div class="ov2-head-title"><span class="ov2-dot blue"></span>产品 × 阶段矩阵 <small>{{ prod_total }} 个产品 · 每页 5 个</small></div>
+        <div class="ov2-head-desc">一行一个产品，看积压和风险；不铺产品卡，避免首屏堆成数字墙。</div>
+      </div>
+      <div class="ov2-head-actions"><span class="ov2-select">按风险排序</span></div>
+    </div>
+    <div class="ov2-table-wrap">
+      <table class="ov2-table ov2-matrix">
+        <thead><tr>
+          <th>产品</th><th>总量</th><th>待处理</th><th>方案已定</th><th>交付中</th><th>闭环确认</th><th>已发布</th><th>挂起 / 关闭</th><th>风险</th>
+        </tr></thead>
+        <tbody>
+        {% for p in products_page %}
+        <tr>
+          <td><div class="ov2-prod">{{ p.code }}<small>{{ p.name }}{% if p.owner %} · {{ p.owner }}{% endif %}</small></div></td>
+          <td class="ov2-total">{{ p.total }}</td>
+          <td><div class="ov2-heat {{ heat(p.stages.pending) }}">{{ p.stages.pending }}</div></td>
+          <td><div class="ov2-heat {{ heat(p.stages.scheme) }}">{{ p.stages.scheme }}</div></td>
+          <td><div class="ov2-heat {{ heat(p.stages.delivery) }}">{{ p.stages.delivery }}</div></td>
+          <td><div class="ov2-heat {{ heat(p.stages.confirm) }}">{{ p.stages.confirm }}</div></td>
+          <td><div class="ov2-heat {{ heat(p.stages.done) }}">{{ p.stages.done }}</div></td>
+          <td><div class="ov2-heat {{ heat(p.stages.hold) }}">{{ p.stages.hold }} / {{ p.stages.closed }}</div></td>
+          <td><span class="ov2-risk {{ 'zero' if not p.risk_count }}">{{ p.risk_count }}</span></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="9" class="ov2-empty">还没有产品需求数据。</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="ov2-matrix-foot">
+      <div class="ov2-legend">积压强度：<i style="background:#f3f7ff"></i><i style="background:#e6efff"></i><i style="background:#4b7bff"></i><i style="background:#2458d8"></i></div>
+      <div>合计 {{ stats.total }} · 挂起 {{ stats.hold }} · 关闭 {{ stats.closed_status }}</div>
+    </div>
+    <div class="ov2-pager ov2-pager-matrix">
+      <span>第 {{ (prod_page - 1) * 5 + 1 if prod_total else 0 }}–{{ prod_end }} 个 / 共 {{ prod_total }} 个产品</span>
+      <div class="ov2-pager-nav">
+        {% if prod_page > 1 %}
+        <a href="{{ url_for('demand_order.overview', tab=queue_tab, qfilter=queue_filter, page=queue_page, prod_page=prod_page-1) }}">上一页</a>
+        {% else %}<span class="disabled">上一页</span>{% endif %}
+        <span class="ov2-page-now">{{ prod_page }} / {{ prod_pages }}</span>
+        {% if prod_page < prod_pages %}
+        <a href="{{ url_for('demand_order.overview', tab=queue_tab, qfilter=queue_filter, page=queue_page, prod_page=prod_page+1) }}">下一页</a>
+        {% else %}<span class="disabled">下一页</span>{% endif %}
+      </div>
+    </div>
+  </section>
+
+  <div class="ov2-foot">首屏只放当前需要动的工单与产品结构；趋势和阶段分布不在首屏，避免总览变成统计报表。</div>
+</div>
+<script>
+(function () {
+  var id = '{{ hl }}';
+  if (!id) return;
+  var nodes = document.querySelectorAll('[data-return-hit="' + id + '"]');
+  var row = null;
+  for (var i = 0; i < nodes.length; i++) {
+    if (nodes[i].offsetParent !== null) { row = nodes[i]; break; }
+  }
+  row = row || nodes[0];
+  if (!row) return;
+  var _rr=row.getBoundingClientRect();if(_rr.top<72||_rr.bottom>(window.innerHeight-72))row.scrollIntoView({behavior:'smooth',block:'center'});
+  row.classList.add('ov2-return-hit');
+  setTimeout(function () {
+    row.classList.remove('ov2-return-hit');
+    try {
+      var u = new URL(location.href);
+      u.searchParams.delete('hl');
+      history.replaceState(null, '', u.pathname + u.search + u.hash);
+    } catch (e) {}
+  }, 3200);
+})();
+</script>
+{% endblock %}
