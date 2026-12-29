@@ -382,24 +382,9 @@ def remove_suite_case(suite_id, case_id):
 
 # ---------------- 需求测试方案 ----------------
 def plan_summary(order):
-    """需求工单 / 版本页共用：需求自建用例 + 用例库引用，统一锁定口径。"""
+    """需求工单 / 版本页共用：统一委托 test_design.summary_for，避免第三份摘要口径。"""
     import test_design
-    req = _req(order)
-    custom = test_design.cases_for(order) if req else []
-    locked_custom = [c for c in custom if c.get('is_linked') or (c.get('design_status') or '') == 'locked']
-    complete = bool(custom) and len(locked_custom) == len(custom)
-    return {
-        'requirement_id': int(req['id']) if req else 0,
-        'dev_plan': (req.get('dev_plan') or '') if req else '',
-        'change_scope': (req.get('change_scope') or '') if req else '',
-        'custom_cases': custom,
-        'custom_count': len(custom),
-        'locked_count': len(locked_custom),
-        'refs': [],
-        'ref_count': 0,
-        'drift': [],
-        'locked': complete,
-    }
+    return test_design.summary_for(order)
 
 
 def lock_plan(order, actor=''):
@@ -407,10 +392,11 @@ def lock_plan(order, actor=''):
     s = plan_summary(order)
     if not s['custom_cases']:
         return False, '至少要有一条测试用例'
+    import test_design
     for c in s['custom_cases']:
-        if not all((c.get(k) or '').strip() for k in LOCK_REQUIRED):
-            return False, '用例「%s」缺少标题/优先级/步骤/预期，不能锁定' % (
-                c.get('code') or c.get('title') or '')
+        if not test_design.case_complete(c):
+            return False, '用例「%s」缺少%s，不能锁定' % (
+                c.get('code') or c.get('title') or '', test_design.CASE_REQUIRED_LABEL)
     import test_design
     test_design.lock_cases(order)
     return True, ''

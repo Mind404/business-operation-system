@@ -342,7 +342,13 @@
     if (submitter && submitter.name && !fd.get(submitter.name)) {
       fd.append(submitter.name, submitter.value == null ? '' : submitter.value);
     }
-    return fetch(form.action || location.href, {
+    /* v17.11.3.1：一张表单挂多个按钮时（保存草稿 / 固定测试方案），目标由按钮的
+       formaction 决定。只读 form.action 会把「固定」发成「保存」，动作静默做错。 */
+    /* 注意：submitter.formAction 在没写 formaction 时返回的是“当前页地址”，不是表单 action，
+       必须先看属性本身有没有写。 */
+    var _fa = submitter && submitter.getAttribute ? submitter.getAttribute('formaction') : '';
+    var target = _fa || form.action || location.href;
+    return fetch(target, {
       method: form.getAttribute('method') || 'POST', body: fd,
       credentials: 'same-origin', headers: { 'X-BOS-AJAX': '1' }
     }).then(function (r) { return r.json(); });
@@ -367,6 +373,23 @@
     // 提交前把正文里的 [图N] 与图片编号做一次归一，避免正文删过之后编号错位
     if (window.__bosPasteCompact) { try { window.__bosPasteCompact(form); } catch (err) {} }
     var submitter = e.submitter || null;
+    /* v17.11.3.1：带 data-confirm 的保存表单，确认只在这一条路径里问一次；
+       用户确认后用同一个 submitter 重放提交，formaction 才不会丢。 */
+    if (form.getAttribute('data-confirm') && !form.__bosGuardOK && !isAttach) {
+        e.preventDefault();
+        var _msg = form.getAttribute('data-confirm');
+        var _okText = form.getAttribute('data-confirm-ok') || '确定';
+        var _ask = (window.BosDialog && BosDialog.confirm)
+            ? BosDialog.confirm(_msg, { okText: _okText })
+            : Promise.resolve(window.confirm(_msg));
+        _ask.then(function (ok) {
+            if (!ok) { return; }
+            form.__bosGuardOK = true;
+            if (form.requestSubmit) { form.requestSubmit(submitter || undefined); } else { form.submit(); }
+        });
+        return;
+    }
+    form.__bosGuardOK = false;
     setBusy(form, true);
     if (window.BosSave) window.BosSave.markSaving(form);
     if (isAttach) toast('正在处理附件，请稍候…', 4000);
@@ -386,7 +409,15 @@
       if (j && j.ok && isSave) markSaved(form);
       toast((j && j.msg) || '已完成', (j && j.level === 'error') ? 7000 : 4200);
       if (j && j.ok && j.redirect && isSave) {
-        setTimeout(function () { location.href = j.redirect; }, 300);
+        setTimeout(function () {
+          /* v17.11.3.1：目标只是同一页换个锚点时，location.href 不会真的重新加载，
+             页面会停在旧状态（固定成功后还显示「固定测试方案」按钮）。 */
+          try {
+            var t = new URL(j.redirect, location.href), c = new URL(location.href);
+            if (t.pathname === c.pathname && t.search === c.search) { location.reload(); return; }
+          } catch (err) {}
+          location.href = j.redirect;
+        }, 300);
         return;
       }
       if (j && !j.ok) {

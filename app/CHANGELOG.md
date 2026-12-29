@@ -1,3 +1,30 @@
+## v17.11.3.1 固定测试方案：门槛判据、局部刷新与“提交动作”链路修正（2026-12-29）
+
+用户反馈：测试方案正文写了、引用 4 条用例、还新增了 1 条用例，页面仍提示“现在还不能固定：这一单还没有需求用例”，按钮点不动。核查后是**同一件事存在三套判据 + 提交动作被两套拦截器改写**，本版按“只留一套”修，仍不动库结构。
+
+### 一、固定门槛判据只留一处（app/test_design.py）
+- 新增 `CASE_REQUIRED`（标题/优先级/步骤/预期）、`case_complete()`、`case_missing()`；`summary_for()` 增加 `complete_count / incomplete_count`。
+- 界面原来用“已锁定条数 ≥ 总条数”当门槛，而“锁定”这个动作本身才产生锁定态——自建用例保存后永远是 draft，形成“要锁定先锁定”的死循环，按钮永远点不动。改为按“完整性条数”判断。
+- `test_assets.plan_summary()` 原来自己再算一份摘要（第三套口径），改为委托 `test_design.summary_for()`；`lock_plan()` 的逐条校验改用同一个 `case_complete()`。
+- 门禁卡文案与按钮 `data-lock-blocked` 同步改按完整性条数，提示“还差几条缺标题/优先级/步骤/预期”。
+
+### 二、局部保存后门禁卡不再停在旧状态
+- `do_detail.html` 的门禁卡加 `id="tpFixGate"` 并纳入 `PART_IDS`；保存/删除用例后一并替换，新内容不存在时删掉旧卡，不再出现“已经 5 条用例，卡片还说 0 条”。
+
+### 三、提交动作链路（这是按钮“点了没反应/做错事”的根因）
+- `TransferUI.ajaxSubmit()` 只读 `form.action`，一张表单挂多个按钮（保存草稿 / 固定测试方案）时，“固定”被发成“保存”，动作静默做错。改为优先用触发按钮自己的 `formaction`；注意 `submitter.formAction` 在没写属性时返回当前页地址，必须先读属性。
+- `BosDialog.guard()` 重放表单提交时丢掉了触发按钮（`requestSubmit()` 不带 submitter），同样导致 formaction 丢失。改为记住 submitter 并用 `requestSubmit(submitter)` 重放。
+- `data-confirm` 的拦截原本有两套（`BosDialog` 的文档级 submit 拦截 + `TransferUI` 的 ajax 拦截），同一张表单会连问两次、并提交两次。现在 ajax 表单的确认只在 `TransferUI` 里问一次，确认后用同一个 submitter 重放；`BosDialog` 对这类表单直接让行。
+- “固定后用例只读”的确认从整张表单挪到「固定测试方案」按钮上：以前连「保存草稿」都会被问这句话，答了取消整单就不保存了。
+- 锁定接口原来无论成败都 302，ajax 拿到 HTML 只能报“网络异常”。`test_design_lock` 增加 JSON 出口（`ok/msg/level/redirect`），失败原因能直接显示在页面上。
+- 局部保存返回的 redirect 只是同一页换锚点时，`location.href` 不会真的重载，页面停在旧状态（固定成功后还显示固定按钮）。改为同页则 `location.reload()`。
+
+### 四、验证
+- 实测路径：①保存草稿 → 只发 1 次 `/test-plan`、不弹确认；②用例不全点「固定」→ 不弹框、不发请求、只提示还缺什么；③补 1 条完整用例 → 门禁卡就地刷新、按钮转为可用；④点「固定」→ 确认一次 → 只发 1 次 `/test-design/lock` → 页面刷新为「已锁定」、固定按钮消失。
+- 三角色（admin / wang.qa / li.dev）15 个关键页扫描：无 4xx、无 pageerror。
+- `python3 app/tools/audit_save_paths.py --app app --strict`：25 处写请求全部接上保存状态，无遗漏。
+- schema 指纹与 v17.11.3.0 对比：**结构差异 0 处**，未动库结构。
+
 ## v17.11.3.0 控件档位、空态与侧栏收口（纯样式层）（2026-12-29）
 
 延续上一版“同一类东西只有一套”的口径，这一版只动 CSS 与一处模板引入，**不改业务逻辑、不改库结构**。

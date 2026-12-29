@@ -640,7 +640,7 @@
         <span>写清测试范围、测试策略、环境与数据准备、准入/准出标准；锁定测试方案前正文不能为空。附件会同步进入资料中心审计索引，可追溯上传人和时间。</span>
       </div>
       {% if test_design_form_editable %}
-      <form id="tpForm" method="post" enctype="multipart/form-data" action="{{ url_for('demand_order.test_plan_save', order_id=row['id']) }}" data-ajax-save="1" data-confirm="固定测试方案后用例只读，普通用户需管理员审批才能再改，确定？" data-confirm-ok="固定">
+      <form id="tpForm" method="post" enctype="multipart/form-data" action="{{ url_for('demand_order.test_plan_save', order_id=row['id']) }}" data-ajax-save="1">
         <div class="do-ajax-error" hidden></div>
         <div class="do-field">
           <label class="do-label">测试方案正文 <em class="do-req">*</em><span class="do-hint">锁定测试方案前必填</span></label>
@@ -817,14 +817,17 @@
     </div>
 
     {% if can_test_design_edit and (row['status'] == '待测试方案' or test_unlock.grant) %}
-    <div class="do-card" style="border-color:#bbf7d0;background:#f7fffb">
+    {# v17.11.3.1：固定条件提示卡原来不在局部刷新范围内，保存用例后仍显示“还没有需求用例”。 #}
+    <div class="do-card" id="tpFixGate" style="border-color:#bbf7d0;background:#f7fffb">
       <h2>{{ '重新固定测试方案' if test_unlock.grant else '固定测试方案' }} <span class="do-muted" style="font-weight:400">{{ '改完立即收回修改窗口' if test_unlock.grant else '固定后需求才进入版本规划候选' }}</span></h2>
       <p class="do-muted" style="margin:-4px 0 10px">固定前请确认：至少 1 条用例；每条用例都有标题、优先级、操作步骤、预期结果；用例分类、测试环境可后补，前置条件可空。固定后部门测试转测会直接带出这批判例；普通用户如需再改，必须走管理员审批。</p>
       <div class="do-muted">固定动作在页面底部统一操作条（共 {{ test_summary.custom_count }} 条用例）{% if not test_summary.case_total %}；先保存至少一条需求用例{% endif %}</div>
+      {# v17.11.3.1：判断依据从「已锁定条数」改成「完整性条数」——锁定本身才产生锁定态，
+         原来用锁定数当门槛，自建用例永远是 draft，按钮永远点不动。 #}
       {% if not test_summary.case_total %}
       <div class="do-msg-bad">现在还不能固定：这一单还没有需求用例。先在下方「测试用例」区保存至少 1 条，固定按钮才会亮起来。</div>
-      {% elif test_summary.locked_count < test_summary.case_total %}
-      <div class="do-msg-bad">现在还不能固定：{{ test_summary.case_total - test_summary.locked_count }} 条用例缺标题/优先级/步骤/预期，补全后才能锁定。</div>
+      {% elif test_summary.complete_count < test_summary.case_total %}
+      <div class="do-msg-bad">现在还不能固定：{{ test_summary.case_total - test_summary.complete_count }} 条用例缺标题/优先级/步骤/预期，补全后才能锁定。</div>
       {% endif %}
       {# v17.9.53.5：固定按钮改为提交整张测试方案表单（formaction 指向锁定路由），
          正文、贴图 token、附件随固定一起提交，先在服务端落库再校验，不再丢失已填内容。 #}
@@ -835,7 +838,7 @@
       <div class="tp-actionbar-btns">
         <button class="do-btn" type="submit" form="tpForm">保存草稿</button>
         {% if can_test_design_edit and (row['status'] == '待测试方案' or test_unlock.grant) %}
-        {% set _lock_blocked = (not test_summary.case_total) or (test_summary.locked_count < test_summary.case_total) %}
+        {% set _lock_blocked = (not test_summary.case_total) or (test_summary.complete_count < test_summary.case_total) %}
         <button class="do-btn primary{{ ' is-off' if _lock_blocked }}" type="submit" form="tpForm" id="tpLockBtn"
                 formaction="{{ url_for('demand_order.test_design_lock', order_id=row['id']) }}"
                 onclick="return tpLockGuard()"
@@ -863,12 +866,28 @@
     /* v17.11.0.1：固定按钮禁用时也要给一句话，别让人以为「点了没反应＝已经固定了」 */
     function tpLockGuard() {
       var b = document.getElementById('tpLockBtn');
-      if (b && b.dataset.lockBlocked === '1') {
+      if (!b) { return true; }
+      if (b.dataset.lockBlocked === '1') {
         var msg = '现在还不能固定：先补全需求用例（标题/优先级/步骤/预期），按钮才会亮。';
         if (window.TransferUI && TransferUI.toast) { TransferUI.toast(msg, 6000); } else { BosDialog.toast(msg); }
         return false;
       }
-      return true;   /* 确认由 tpForm 的 data-confirm 统一处理（v17.11.2.0） */
+      /* v17.11.3.1：正文是 textarea required，空着点固定会被浏览器静默拦下（什么都不发生）。
+         先给一句人话，别让用户以为按钮坏了。 */
+      var ta = document.querySelector('#tpForm textarea[name="test_plan_note"]');
+      if (ta && !ta.value.trim()) {
+        var m2 = '固定前先填写「测试方案」正文（测试范围、策略、环境与出口标准），存成草稿也算填了。';
+        if (window.TransferUI && TransferUI.toast) { TransferUI.toast(m2, 6000); } else { BosDialog.toast(m2); }
+        ta.focus();
+        return false;
+      }
+      if (b.__bosGuardOK) { return true; }   /* 已确认过，放行真正的提交 */
+      /* v17.11.3.1：确认挂在「固定」这个动作上。以前挂在整张表单上，
+         连「保存草稿」都会被问“固定后用例只读”，答了取消就整单不保存。 */
+      if (window.BosDialog && BosDialog.guard) {
+        return BosDialog.guard(b, '固定后需求用例只读，普通用户需管理员审批才能再改，确定固定？', { okText: '固定' });
+      }
+      return true;
     }
     </script>
 
@@ -1315,7 +1334,8 @@ document.addEventListener('keydown', function(e){
    不再整页应用模板 —— 原来用整页 HTML 覆盖主内容区，会把用户写到一半的「测试方案正文」
    和已选附件一起冲掉，逼得人必须先点保存，打断制定方案的思路。 */
 (function(){
-  var PART_IDS = ['caseBlock', 'case-form', 'tpActionBar'];
+  /* v17.11.3.1：把「固定条件提示卡」也纳入局部刷新，否则保存用例后提示/计数还是旧的 */
+  var PART_IDS = ['caseBlock', 'case-form', 'tpFixGate', 'tpActionBar'];
 
   function applyCaseParts(doc){
     var applied = 0;
@@ -1323,7 +1343,12 @@ document.addEventListener('keydown', function(e){
       var id = PART_IDS[i];
       var fresh = doc.getElementById(id);
       var cur = document.getElementById(id);
-      if(!fresh || !cur){ continue; }
+      if(!fresh){
+        /* 新页面里这块已经不该出现（例如固定条件卡在锁定后消失），把旧的清掉，别留着过期提示 */
+        if(cur && id === 'tpFixGate'){ cur.parentNode.removeChild(cur); }
+        continue;
+      }
+      if(!cur){ continue; }
       cur.innerHTML = fresh.innerHTML;
       if(fresh.className){ cur.className = fresh.className; }
       applied++;

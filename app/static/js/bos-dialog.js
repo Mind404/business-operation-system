@@ -144,11 +144,21 @@
             var bypass = el.__bosGuardOK;
             if (bypass) { el.__bosGuardOK = false; return true; }
             if (tag === 'FORM') {
+                /* v17.11.3.1：记住是哪个按钮触发的提交。表单里可能有多个 formaction
+                   （例如「保存草稿」和「固定测试方案」共用一张表单），requestSubmit()
+                   不带 submitter 会退回表单默认 action，导致点“固定”实际执行了“保存”。 */
+                var sub = window.__bosSubmitter && window.__bosSubmitter.form === el
+                    ? window.__bosSubmitter : null;
                 BosDialog.confirm(message, opts).then(function (ok) {
                     if (!ok) { return; }
                     el.__bosGuardOK = true;
-                    if (el.requestSubmit) { el.requestSubmit(); }
-                    else if (el.submit) { el.submit(); }
+                    try {
+                        if (sub && el.requestSubmit) { el.requestSubmit(sub); }
+                        else if (el.requestSubmit) { el.requestSubmit(); }
+                        else if (el.submit) { el.submit(); }
+                    } finally {
+                        window.__bosSubmitter = null;
+                    }
                 });
                 return false;
             }
@@ -171,6 +181,9 @@
         /* 声明式拦截：data-confirm / data-alert */
         install: function () {
             if (window.__bosDialogInstalled) { return; }
+            document.addEventListener('submit', function (e) {
+                window.__bosSubmitter = e.submitter || null;
+            }, true);
             window.__bosDialogInstalled = true;
 
             document.addEventListener('click', function (e) {
@@ -203,13 +216,17 @@
             document.addEventListener('submit', function (e) {
                 var f = e.target;
                 if (!f || !f.getAttribute || !f.getAttribute('data-confirm') || f.__bosGuardOK) { return; }
+                /* v17.11.3.1：这些表单的提交由 TransferUI 接管（要确认的它自己会问一下），
+                   这里再拦一次会形成两次提交，且重放时丢 submitter，把 formaction 丢掉。 */
+                if (f.hasAttribute('data-ajax-save') || f.hasAttribute('data-ajax-attach')) { return; }
                 e.preventDefault();
                 e.stopPropagation();
                 var msg = f.getAttribute('data-confirm');
+                var sub = e.submitter || null;
                 BosDialog.confirm(msg).then(function (ok) {
                     if (!ok) { return; }
                     f.__bosGuardOK = true;
-                    if (f.requestSubmit) { f.requestSubmit(); } else { f.submit(); }
+                    if (f.requestSubmit) { f.requestSubmit(sub || undefined); } else { f.submit(); }
                 });
             }, true);
         }

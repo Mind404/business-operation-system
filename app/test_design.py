@@ -145,6 +145,20 @@ def _linked_rows(req_id):
     return out
 
 
+# v17.11.3.1：锁定前的完整性口径只此一处（标题/优先级/步骤/预期，前置条件可空）。
+# 原来界面用「已锁定条数」判能否锁定，等于锁定要求自己先锁上，按钮永远点不动。
+CASE_REQUIRED = ('title', 'priority', 'steps', 'expected')
+CASE_REQUIRED_LABEL = '标题/优先级/步骤/预期'
+
+
+def case_complete(case):
+    return all((case.get(k) or '').strip() for k in CASE_REQUIRED)
+
+
+def case_missing(case):
+    return [k for k in CASE_REQUIRED if not (case.get(k) or '').strip()]
+
+
 def cases_for(order):
     """返回需求下的用例：自己编写的 + 从用例库引用的。"""
     ensure()
@@ -181,6 +195,8 @@ def summary_for(order):
         'ref_count': 0,
         'drift': [],
         'case_total': len(cases),
+        'complete_count': len([c for c in cases if case_complete(c)]),
+        'incomplete_count': len([c for c in cases if not case_complete(c)]),
     }
 
 

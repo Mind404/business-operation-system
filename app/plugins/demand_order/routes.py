@@ -5164,10 +5164,20 @@ def test_case_delete(order_id, case_id):
 def test_design_lock(order_id):
     _ensure_tables()
     row = _get(order_id)
-    if not _can_test_design_edit(row):
-        flash('只有测试方案确认人/参与人，或已获管理员批准的修改窗口，才能锁定测试方案', 'error')
+
+    def _reply(ok, msg, level=None, anchor='case-form'):
+        """v17.11.3.1：固定按钮走局部提交（data-ajax-save），这里必须回 JSON；
+        以前无论成败都 302，前端只能当网络异常处理。"""
+        if _wants_ajax():
+            return jsonify(ok=ok, msg=msg, level=level or ('success' if ok else 'error'),
+                           redirect=url_for('demand_order.detail', order_id=order_id,
+                                            tab='test_design', _anchor=anchor))
+        flash(msg, level or ('success' if ok else 'error'))
         return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
-                            _anchor='case-form'))
+                                _anchor=anchor))
+
+    if not _can_test_design_edit(row):
+        return _reply(False, '只有测试方案确认人/参与人，或已获管理员批准的修改窗口，才能锁定测试方案')
     # v17.9.53.5：固定按钮现在提交整张测试方案表单，先把正文/贴图/附件落库，
     # 再按库里的正文判断能否固定；校验不过也不会丢用户已填的内容。
     posted_note = _form('test_plan_note')
@@ -5176,19 +5186,14 @@ def test_design_lock(order_id):
     scheme_now = _current_scheme(order_id)  # 保存后重取，避免读到保存前的旧方案行
     plan_note = _current_test_plan_note(row, scheme_now)
     if not plan_note:
-        flash('固定测试方案前必须填写「测试方案」正文（测试范围、策略、环境与出口标准）；内容未保存，请补写后再固定', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design') + '#test-plan-card')
+        return _reply(False, '固定测试方案前必须填写「测试方案」正文（测试范围、策略、环境与出口标准）；内容未保存，请补写后再固定', 'error', 'case-form')
     summary = test_assets.plan_summary(dict(row))
     ok, msg = test_assets.lock_plan(dict(row), _my_name())
     if not ok:
-        flash(msg, 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
-                            _anchor='case-form'))
+        return _reply(False, msg, 'error', 'case-form')
     locked = summary['custom_count']
     if not locked:
-        flash('锁定前至少需要 1 条需求用例', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
-                            _anchor='case-form'))
+        return _reply(False, '锁定前至少需要 1 条需求用例', 'error', 'case-form')
     db = get_db()
     db.execute('UPDATE %s SET status=?, test_plan_locked_by=?, test_plan_locked_at=?, updated_at=? WHERE id=?'
                % _t(L_ORDERS), ('方案已定', _my_name(), _now(), _now(), order_id))
@@ -5203,9 +5208,7 @@ def test_design_lock(order_id):
     _wf('demand_order.test_plan.locked', business_key=row['no'] or 'D%d' % order_id, title=row['title'],
         record_id=order_id, context={'no': row['no'], 'locked_by': _my_name(), 'case_count': locked,
                                      'test_plan_owner': row['test_plan_owner']})
-    flash('测试方案已锁定（%d 条用例），需求已进入版本规划候选' % locked, 'success')
-    return redirect(url_for('demand_order.detail', order_id=order_id, tab='test_design',
-                            _anchor='case-form'))
+    return _reply(True, '测试方案已锁定（%d 条用例），需求已进入版本规划候选' % locked, 'success', 'case-form')
 
 
 def _back_to_cases(order_id):
@@ -5225,6 +5228,8 @@ def _back_to_cases(order_id):
                             baseline_q=_v('back_q'), baseline_type=_v('back_type'),
                             baseline_env=_v('back_env'), baseline_page=(page if page and page > 1 else None),
                             _anchor='case-lib'))
+
+
 
 
 @blueprint.route('/<int:order_id>/test-design/refs', methods=['POST'])
