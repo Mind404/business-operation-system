@@ -1413,16 +1413,12 @@ def task_detail(cid):
         defects = defects_all[(defect_page - 1) * 50:defect_page * 50]
     else:
         defects = defects_all
-    # v17.9.54.2：报告只读本轮缺陷台账（唯一口径），和执行页、缺陷台账同一份数据
+    # v17.11.4.4：报告与报告页缺陷卡片统一口径——本轮登记 + 独立测试复验带入 + 执行挂接，
+    # 含已关闭缺陷（关闭了也要在报告里留记录，不能变成 0 项）
     report_defects = []
     report_defect_stat = {}
     if r:
-        for d in defects_all:
-            try:
-                if int(d.get('round_id') or 0) != int(r['id']):
-                    continue
-            except (TypeError, ValueError):
-                continue
+        for d in D.round_defects(r['id']):
             report_defects.append(d)
             ds = (d.get('status') or '未填').strip() or '未填'
             report_defect_stat[ds] = report_defect_stat.get(ds, 0) + 1
@@ -1573,8 +1569,22 @@ def task_detail(cid):
     can_prepare = bool(D.can_edit(camp) or _is_test_owner(camp) or _is_product_owner(camp.get('product_code')))
     can_scope = bool(_is_test_owner(camp) and r and r['status'] not in ('已完成', '已归档'))
     round_done = bool(r and r['status'] in ('已完成', '已归档'))
-    report_count = D.scalar('SELECT COUNT(*) FROM %s WHERE round_id=?' % D.t('qt_reports'), (r['id'],)) if r else 0
-    report_rows = D.q('SELECT * FROM %s WHERE round_id=? ORDER BY id DESC LIMIT 8' % D.t('qt_reports'), (r['id'],)) if r else []
+    # v17.11.4.4：每轮固定「测试报告 + 完成时原始报告」各一份，历史上重复生成的记录不再堆在页面里
+    report_rows, _rep_seen = [], set()
+    if r:
+        for rp in D.q('SELECT * FROM %s WHERE round_id=? ORDER BY id DESC LIMIT 30' % D.t('qt_reports'), (r['id'],)):
+            url = rp.get('url') or ''
+            if url.startswith('local:'):
+                key = 'raw' if '_raw.html' in url else 'local'
+            else:
+                key = 'ext:%s' % rp['id']
+            if key in _rep_seen:
+                continue
+            _rep_seen.add(key)
+            report_rows.append(rp)
+            if len(report_rows) >= 8:
+                break
+    report_count = len(report_rows)
     has_report = bool(report_count)
     notrun_cases = D.round_notrun_cases(r['id']) if (r and tab == 'report') else []
     product_label = (camp.get('product_code') or (camp.get('name') or '').split(' ')[0] or '—')

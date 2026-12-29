@@ -64,15 +64,16 @@
       <td class="blocked">{{ stats.blocked }}</td><td>{{ stats.notrun }}</td><td>{{ stats.progress }}%</td><td>{{ stats.rate }}%</td></tr>
 </table>
 
-<h2>五、缺陷清单（{{ defects|length }} 项）</h2>
+<h2>五、缺陷清单（{{ defects|length }} 项，含已关闭）</h2>
 <table>
-  <tr><th style="width:12%">缺陷编号</th><th style="width:58%">缺陷描述</th><th style="width:10%">状态</th><th style="width:20%">登记人</th></tr>
+  <tr><th style="width:12%">缺陷编号</th><th style="width:40%">缺陷描述</th><th style="width:10%">状态</th><th style="width:20%">处理结果 / 关闭说明</th><th style="width:18%">登记人</th></tr>
   {% for d in defects %}
-  <tr><td>BUG-{{ '%04d'|format(d.id) }}</td><td>{{ d.description }}</td><td>{{ d.status|st_label }}</td><td>{{ d.created_by }}</td></tr>
+  <tr><td>BUG-{{ '%04d'|format(d.id) }}</td><td>{{ d.description }}</td><td>{{ d.status|st_label }}</td><td>{{ (d.resolution or d.closed_reason or d.retest_note or '—') if d.status in ('已关闭','已解决') else (d.retest_note or '—') }}</td><td>{{ d.created_by }}</td></tr>
   {% else %}
-  <tr><td colspan="4" style="text-align:center;color:#52637a">无</td></tr>
+  <tr><td colspan="5" style="text-align:center;color:#52637a">无</td></tr>
   {% endfor %}
 </table>
+<p style="color:#52637a;font-size:13px">口径：本轮登记 + 复验带入 + 执行挂接的缺陷；已修复关闭的缺陷同样列入，作为本轮的测试证据。</p>
 
 <h2>六、测试结论</h2>
 <table class="kv">

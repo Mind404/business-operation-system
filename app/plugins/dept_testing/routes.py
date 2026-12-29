@@ -4843,7 +4843,11 @@ def _report_form(r):
     raw = D.jloads(r.get('report_form'), {}) if isinstance(r.get('report_form'), str) else {}
     c = r.get('campaign') or {}
     version = (r.get('version_no') or r.get('name') or '').strip()
-    default_title = ('%s %s 测试报告' % ((c.get('product_code') or '').strip(), version)).strip()
+    product = (c.get('product_code') or '').strip()
+    default_title = ('%s %s 测试报告' % (product, version)).strip()
+    # 独立测试的轮次名本身就带产品代号，避免出现「NB2 NB2 …」这种重复前缀
+    if product and version.startswith(product):
+        default_title = '%s 测试报告' % version
     form = {k: (str(raw.get(k) or '')).strip() for k in REPORT_FORM_FIELDS}
     form['report_title'] = form['report_title'] or default_title
     form['product_name'] = form['product_name'] or (c.get('product_code') or '')
@@ -4883,7 +4887,7 @@ def _round_report_data(rid):
                     'LEFT JOIN %s rq ON rq.id=cs.requirement_id WHERE cs.id IN (%s) ORDER BY cs.requirement_id, cs.id'
                     % (D.t('qt_cases'), D.t('qt_requirements'), marks), tuple(case_ids))
     execs = {x['case_id']: x for x in D.q('SELECT * FROM %s WHERE round_id=?' % D.t('qt_executions'), (rid,))}
-    defects = D.q('SELECT * FROM %s WHERE round_id=? ORDER BY id' % D.t('qt_defects'), (rid,))
+    defects = D.round_defects(rid)
     order = D.transfer_of(rid)
     return r, c, stats, cases, execs, defects, order
 
@@ -5016,15 +5020,49 @@ def _record_campaign_history(table, cid, artifact_id, title):
 
 
 def _save_html_report(rid, cid, title, html_text):
+    """每轮只保留一份「测试报告」：再次生成就覆盖，不再一条一条堆记录。
+
+    历史版本的重复行（同一轮多份本地测试报告）在本次生成时一并清掉，
+    避免报告页出现一串同名报告、点开还是空链接。
+    """
     stored = '%s_%s.html' % (rid, datetime.now().strftime('%Y%m%d%H%M%S%f'))
     path = os.path.join(_report_dir(), stored)
     with open(path, 'w', encoding='utf-8') as f:
         f.write(html_text)
-    rep_id = D.run('INSERT INTO %s(round_id, title, url, uploaded_by, uploaded_at) VALUES (?,?,?,?,?)'
-                   % D.t('qt_reports'), (rid, title, '', D.my_name(), D.now()))
-    D.run('UPDATE %s SET url=? WHERE id=?' % D.t('qt_reports'), ('local:' + stored, rep_id))
+    keep = None
+    for rp in D.q('SELECT * FROM %s WHERE round_id=? ORDER BY id DESC' % D.t('qt_reports'), (rid,)):
+        url = rp.get('url') or ''
+        if not url.startswith('local:') or '_raw.html' in url:
+            continue  # 外部链接登记、完成轮次自动生成的原始报告，各自独立保留
+        if keep is None:
+            keep = rp
+            continue
+        _drop_local_report(rp)
+    if keep:
+        _drop_local_report(keep, keep_row=True)
+        D.run('UPDATE %s SET title=?, url=?, uploaded_by=?, uploaded_at=? WHERE id=?'
+              % D.t('qt_reports'), (title, 'local:' + stored, D.my_name(), D.now(), keep['id']))
+        rep_id = keep['id']
+    else:
+        rep_id = D.run('INSERT INTO %s(round_id, title, url, uploaded_by, uploaded_at) VALUES (?,?,?,?,?)'
+                       % D.t('qt_reports'), (rid, title, '', D.my_name(), D.now()))
+        D.run('UPDATE %s SET url=? WHERE id=?' % D.t('qt_reports'), ('local:' + stored, rep_id))
     _archive_bytes(cid, rid, '测试报告', title + '.html', html_text.encode('utf-8'), '系统生成的 HTML 测试报告')
     return stored, rep_id
+
+
+def _drop_local_report(rp, keep_row=False):
+    """删掉一条本地报告对应的文件；keep_row=False 时连记录一起删。"""
+    url = (rp.get('url') or '')
+    if url.startswith('local:'):
+        path = os.path.join(_report_dir(), os.path.basename(url[6:]))
+        try:
+            if os.path.exists(path):
+                os.remove(path)
+        except OSError:
+            pass
+    if not keep_row:
+        D.run('DELETE FROM %s WHERE id=?' % D.t('qt_reports'), (rp['id'],))
 
 
 @blueprint.route('/rounds/<int:rid>/report/form', methods=['POST'])

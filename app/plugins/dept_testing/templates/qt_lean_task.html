@@ -1166,7 +1166,7 @@
     <div class="qt-grid qt-grid-3" style="margin-bottom:14px">
       <div class="qt-note"><div class="qt-small qt-muted">本轮执行</div><div class="qt-strong" style="font-size:20px;margin-top:3px"><span data-exec-step>{{ stats.executed }} / {{ stats.case_total }} 条</span></div><div class="qt-small qt-muted">执行率 <span data-kpi="progress">{{ stats.progress }}</span>% · 通过率 <span data-kpi="rate">{{ stats.rate }}</span>%</div></div>
       <div class="qt-note"><div class="qt-small qt-muted">{{ '本轮未关闭缺陷' if independent else '当前迭代未解决' }}</div><div class="qt-strong" style="font-size:20px;margin-top:3px">{{ stats.defects }} 个未解决</div><div class="qt-small qt-muted">任务台账共 {{ defect_total }} 条</div></div>
-      <div class="qt-note"><div class="qt-small qt-muted">报告产物</div><div class="qt-strong" style="font-size:20px;margin-top:3px">{{ report_count }} 份</div><div class="qt-small qt-muted">发布评审前至少生成 1 份</div></div>
+      <div class="qt-note"><div class="qt-small qt-muted">报告产物</div><div class="qt-strong" style="font-size:20px;margin-top:3px">{{ report_count }} 份</div><div class="qt-small qt-muted">每轮固定一份测试报告，重新生成覆盖上一份</div></div>
     </div>
     {% if round %}
     <div class="qt-note" style="margin-bottom:14px;{{ 'border-color:#fcd34d;background:#fffbeb' if report_defect_open else '' }}">
@@ -1174,7 +1174,7 @@
         <div>
           <b>本轮缺陷情况</b>
           <div class="qt-small qt-muted" style="margin-top:4px;line-height:1.7">
-            本轮 {{ report_defects|length }} 条{% if report_defect_open %} · <b style="color:#b45309">{{ report_defect_open }} 条未关闭</b>{% endif %} · 任务台账累计 {{ defect_total }} 条
+            本轮 {{ report_defects|length }} 条（含复验带入与已关闭的）{% if report_defect_open %} · <b style="color:#b45309">{{ report_defect_open }} 条未关闭</b>{% endif %} · 任务台账累计 {{ defect_total }} 条
             {% for st in defect_status %}{% set n = report_defect_stat.get(st, 0) %}{% if n %} · {{ st }} {{ n }}{% endif %}{% endfor %}
           </div>
         </div>
@@ -1263,7 +1263,7 @@
         <thead><tr><th>已生成报告</th><th>生成人</th><th>生成时间</th><th>操作</th></tr></thead>
         <tbody>
         {% for rp in report_rows %}
-          <tr><td class="qt-strong">{{ rp.title or ('测试报告 #' ~ rp.id) }}</td><td>{{ rp.uploaded_by or '—' }}</td><td class="qt-small">{{ rp.uploaded_at or '—' }}</td><td><a class="qt-btn qt-btn-sm" href="{{ rp.url or ('/dept_testing/rounds/' ~ round.id ~ '/report.html?report_id=' ~ rp.id) }}" target="_blank">查看</a></td></tr>
+          <tr><td class="qt-strong">{{ rp.title or ('测试报告 #' ~ rp.id) }}</td><td>{{ rp.uploaded_by or '—' }}</td><td class="qt-small">{{ rp.uploaded_at or '—' }}</td><td><a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.report_file', report_id=rp.id) }}" target="_blank">查看</a></td></tr>
         {% endfor %}
         </tbody>
       </table>

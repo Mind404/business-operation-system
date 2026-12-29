@@ -1913,6 +1913,21 @@ def open_defect_count(campaign_id, round_id=None):
     return scalar(sql, tuple(args))
 
 
+def _remove_report_file(url):
+    """本地报告文件清理（只处理 local: 记录，外部链接登记不动）。"""
+    import os as _os
+    url = (url or '')
+    if not url.startswith('local:'):
+        return
+    base = _os.path.dirname(_plugin_db_path(PID) or '')
+    path = _os.path.join(base, 'dept_testing_uploads', 'reports', _os.path.basename(url[6:]))
+    try:
+        if _os.path.exists(path):
+            _os.remove(path)
+    except OSError:
+        pass
+
+
 def _write_round_report(rid, conclusion):
     """测试完成后生成部门测试原始报告：发布资料包 04 证据必须有它。"""
     import html
@@ -1920,7 +1935,7 @@ def _write_round_report(rid, conclusion):
     camp = one('SELECT * FROM %s WHERE id=?' % t('qt_campaigns'), (r.get('campaign_id'),)) or {}
     st = round_stats(rid)
     items = q('SELECT * FROM %s WHERE batch_id=?' % t('dt_items'), (r.get('batch_id'),)) if r.get('batch_id') else []
-    defects = q('SELECT * FROM %s WHERE round_id=? ORDER BY id' % t('qt_defects'), (rid,))
+    defects = round_defects(rid)
     rows = ''.join('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s/%s/%s</td><td>%s</td></tr>' % (
         html.escape(str(x.get('order_no') or '')), html.escape(str(x.get('title') or '')),
         html.escape(str(x.get('version_no') or '')), x.get('case_total') or 0, x.get('case_pass') or 0,
@@ -1950,16 +1965,31 @@ th,td{border:1px solid #d1d5db;padding:6px 8px;text-align:left}th{background:#f3
     }
     base = os.path.dirname(_plugin_db_path(PID) or '')
     folder = os.path.join(base, 'dept_testing_uploads', 'reports'); os.makedirs(folder, exist_ok=True)
-    fname = '%s_%s.html' % (rid, datetime.now().strftime('%Y%m%d%H%M%S'))
+    fname = '%s_%s_raw.html' % (rid, datetime.now().strftime('%Y%m%d%H%M%S%f'))
     with open(os.path.join(folder, fname), 'w', encoding='utf-8') as f:
         f.write(body)
-    old = one('SELECT id FROM %s WHERE round_id=? ORDER BY id DESC LIMIT 1' % t('qt_reports'), (rid,))
-    if old:
+    # 只维护「原始报告」自己这一行：按标题识别，绝不覆盖用户生成的「测试报告」行
+    raw_title = '轮次 #%s 部门测试原始报告' % rid
+    rows = q('SELECT * FROM %s WHERE round_id=? ORDER BY id DESC' % t('qt_reports'), (rid,))
+    keep = None
+    for rp in rows:
+        url = (rp.get('url') or '')
+        if (rp.get('title') or '') != raw_title and not (url.startswith('local:') and '_raw.html' in url):
+            continue
+        if keep is None:
+            keep = rp
+            continue
+        _remove_report_file(url)
+        run('DELETE FROM %s WHERE id=?' % t('qt_reports'), (rp['id'],))
+    if keep:
+        old_url = keep.get('url') or ''
+        if os.path.basename(old_url[6:]) != fname:
+            _remove_report_file(old_url)
         run('UPDATE %s SET title=?, url=?, uploaded_by=?, uploaded_at=? WHERE id=?' % t('qt_reports'),
-            ('轮次 #%s 部门测试原始报告' % rid, 'local:' + fname, my_name(), now(), old['id']))
+            (raw_title, 'local:' + fname, my_name(), now(), keep['id']))
     else:
         run('INSERT INTO %s(round_id, title, url, uploaded_by, uploaded_at) VALUES (?,?,?,?,?)' % t('qt_reports'),
-            (rid, '轮次 #%s 部门测试原始报告' % rid, 'local:' + fname, my_name(), now()))
+            (rid, raw_title, 'local:' + fname, my_name(), now()))
     return fname
 
 
@@ -2691,6 +2721,33 @@ def create_independent_round(campaign_id, description='', start_date='', end_dat
 
 def independent_links(round_id):
     return q('SELECT * FROM %s WHERE round_id=? ORDER BY id' % t('qt_task_defect_links'), (int(round_id),))
+
+
+def round_defects(round_id):
+    """本轮相关缺陷的唯一口径：本轮登记 + 独立测试复验带入 + 本轮执行挂接的缺陷，含已关闭。
+
+    报告、报告页缺陷卡片、完成轮次自动生成的原始报告都用这一份数据，
+    避免“台账里明明有缺陷、报告里写 0 项”的两套说法。
+    """
+    rid = int(round_id or 0)
+    if not rid:
+        return []
+    ids = set()
+    for x in q('SELECT id FROM %s WHERE round_id=?' % t('qt_defects'), (rid,)):
+        ids.add(int(x['id']))
+    for x in independent_links(rid):
+        if x.get('defect_id'):
+            ids.add(int(x['defect_id']))
+    # 注意：不要用 exec_id 反查本轮——历史数据里同一个执行行被大量缺陷引用，
+    # 会把别的轮次/别的任务的缺陷卷进来（实测 round 37 会从 14 条涨到 348 条）。
+    if not ids:
+        return []
+    ids = sorted(ids)
+    marks = ','.join('?' * len(ids))
+    rows = q('SELECT * FROM %s WHERE id IN (%s) ORDER BY id' % (t('qt_defects'), marks), tuple(ids))
+    for x in rows:
+        x['display_no'] = x.get('bug_no') or defect_no(x)
+    return rows
 
 
 def link_independent_defect(campaign_id, round_id, defect_id, bug_no='', purpose='复验',
