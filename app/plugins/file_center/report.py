@@ -48,10 +48,18 @@ def _closed_status(status):
 
 
 def _defect_closed(status):
-    s = status or ''
+    """v17.11.4.0：与部门测试同一口径——只有「已关闭」算关闭，待验证仍算未关闭。
+
+    历史数据里可能有「关闭 / 已验证」这类旧写法，继续认。
+    """
+    s = (status or '').strip()
     if any(x in s for x in ('未关闭', '待关闭', '关闭中')):
         return False
-    return s in ('关闭', '已解决') or s.startswith('已关闭') or s.startswith('已验证')
+    try:
+        from status_rules import defect_closed
+    except ImportError:
+        from app.status_rules import defect_closed
+    return defect_closed(s) or s in ('关闭', '已验证')
 
 
 def _product_name(code):

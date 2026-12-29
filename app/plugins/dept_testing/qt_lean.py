@@ -11,6 +11,14 @@ try:
     from timeutil import TS as BOS_TS
 except ImportError:
     from app.timeutil import now_str as _bos_now, today_str as _bos_today, fmt as bos_fmt, TS as BOS_TS
+
+# v17.11.4.0：状态口径统一走 status_rules（缺陷是否关闭、徽章、WBS 完成）
+try:
+    from status_rules import (defect_badge, defect_label, defect_open,
+                              defect_open_where)
+except ImportError:  # 兼容以包方式启动
+    from app.status_rules import (defect_badge, defect_label, defect_open,
+                                  defect_open_where)
 import io
 import json
 import os
@@ -351,6 +359,7 @@ def _task_progress(cid):
         'pass': p['pass_count'], 'fail': p['fail_count'], 'blocked': p['blocked_count'],
         'notrun': max(p['case_total'] - p['executed_case_count'], 0),
         'progress': p['exec_rate'], 'rate': p['pass_rate'], 'defects': p.get('open_defects', 0),
+        'iterations': p.get('iterations_total', 0), 'reqs_total': p.get('requirement_count', 0),
     }
 
 
@@ -769,7 +778,8 @@ def _home_payload():
     independent_count = 0
     for c in camps:
         r = _round(c['id'])
-        p = _progress(c['id'])
+        # v17.11.4.0：总览与任务列表同一口径（跨迭代累计），不再只取最新一轮
+        p = _task_progress(c['id'])
         tr = _transfer(c['id'], (r or {}).get('id', 0))
         st = _status_of_transfer(tr)
         if st in (CONFIRM_DEV, CONFIRM_TEST):
@@ -778,7 +788,8 @@ def _home_payload():
         if kind == D.TASK_KIND_INDEPENDENT:
             independent_count += 1
         rows.append({'camp': c, 'stats': p, 'confirm': st, 'round': r, 'transfer': tr, 'kind': kind})
-    open_defects = D.scalar('SELECT COUNT(*) FROM %s WHERE status<>"已关闭"' % D.t('qt_defects'))
+    open_defects = D.scalar('SELECT COUNT(*) FROM %s WHERE %s'
+                            % (D.t('qt_defects'), defect_open_where('status')))
     baseline_count = D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=0 AND deleted_at IS NULL'
                               % D.t('qt_cases'))
     case_total = D.scalar('SELECT COUNT(*) FROM %s WHERE deleted_at IS NULL' % D.t('qt_cases'))
@@ -987,8 +998,8 @@ def _independent_demands_by_ids(ids, product=''):
 
 def _ind_defect_where(kw='', product='', scope='product'):
     sql = (' FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id '
-           'WHERE COALESCE(d.status,"")<>"已关闭"'
-           % (D.t('qt_defects'), D.t('qt_campaigns')))
+           'WHERE %s'
+           % (D.t('qt_defects'), D.t('qt_campaigns'), defect_open_where('d.status')))
     args = []
     if scope != 'all':
         # 已归属任务：只留本产品的；未归任务的独立缺陷（campaign_id=0）与历史无产品码的一律保留，避免漏选
@@ -1397,7 +1408,7 @@ def task_detail(cid):
     linked_ids = {int(x['defect_id']) for x in (linked_defects or [])}
     defects_all = _task_defects(cid, linked_ids) if linked_ids else _task_defects(cid)
     defect_total = len(defects_all)
-    defect_open_total = len([d for d in defects_all if (d.get('status') or '') not in ('已关闭', '已解决')])
+    defect_open_total = len([d for d in defects_all if defect_open(d.get('status'))])
     for _d in defects_all:
         _d['linked_in'] = int(_d['id']) in linked_ids
     # 缺陷台账每页 50 条；其他页签只取表头需要的计数和最近选择项，避免把百条缺陷全塞进转测页。
@@ -1424,8 +1435,7 @@ def task_detail(cid):
             report_defects.append(d)
             ds = (d.get('status') or '未填').strip() or '未填'
             report_defect_stat[ds] = report_defect_stat.get(ds, 0) + 1
-    report_defect_open = len([d for d in report_defects
-                              if (d.get('status') or '') not in ('已关闭', '已解决')])
+    report_defect_open = len([d for d in report_defects if defect_open(d.get('status'))])
     # v17.9.54.3：执行页「缺陷复验」清单——本轮登记/被勾选带入的未关闭缺陷，一行一条
     retest_rows, retest_seen = [], set()
     if r:
@@ -1440,7 +1450,7 @@ def task_detail(cid):
                 in_round = False
             if not (in_round or did in linked_ids):
                 continue
-            if (d.get('status') or '') == '已关闭' or did in retest_seen:
+            if not defect_open(d.get('status')) or did in retest_seen:
                 continue
             retest_seen.add(did)
             d['linked_in'] = did in linked_ids
@@ -1453,7 +1463,8 @@ def task_detail(cid):
     transfer_pick_defects = []
     if tab == 'transfer':
         for d in defects_all:
-            if (d.get('status') or '') not in ('已关闭', '已解决'):
+            # v17.11.4.0：与缺陷台账同一口径——待验证（已解决）也算未关闭，可以带入回归
+            if defect_open(d.get('status')):
                 transfer_pick_defects.append(d)
             elif int(d['id']) in set(fix_ids):
                 transfer_pick_defects.append(d)
@@ -1635,9 +1646,9 @@ def task_defect_picker(cid):
             str(d.get('description') or ''), str(d.get('status') or ''),
             str(d.get('found_version') or '')]).lower()]
     else:
-        matched = [d for d in all_rows if (d.get('status') or '') not in ('已关闭', '已解决')]
+        matched = [d for d in all_rows if defect_open(d.get('status'))]
     total = len(all_rows)
-    open_total = len([d for d in all_rows if (d.get('status') or '') not in ('已关闭', '已解决')])
+    open_total = len([d for d in all_rows if defect_open(d.get('status'))])
     limit = 500 if show_all else 50
     items = [{'id': int(d['id']), 'display_no': d.get('display_no') or '', 'description': d.get('description') or '',
               'status': d.get('status') or '', 'found_version': d.get('found_version') or ''}
@@ -2055,8 +2066,16 @@ def task_exec_save(cid):
     label = D.RESULT_LABEL.get(result, result)
     if ajax:
         # v17.9.54.2：行内保存只回本行结果，不整页重载，其他行已填内容不再被刷掉
-        return jsonify(ok=True, case_id=int(_as_int(f.get('case_id') or 0)), result=result,
-                       label=label, code=case.get('code') or '')
+        # v17.11.4.0：顺带回本轮统计，顶部 KPI / 步骤条 / 完成按钮就地刷新
+        st = D.round_stats(r['id'])
+        payload = {'ok': True, 'case_id': int(_as_int(f.get('case_id') or 0)), 'result': result,
+                   'label': label, 'code': case.get('code') or '',
+                   'stats': {'executed': st.get('executed', 0), 'case_total': st.get('case_total', 0),
+                             'pass': st.get('pass', 0), 'fail': st.get('fail', 0),
+                             'blocked': st.get('blocked', 0), 'progress': st.get('progress', 0),
+                             'rate': st.get('rate', 0), 'notrun': st.get('notrun', 0),
+                             'reqs': st.get('reqs', 0), 'points': st.get('points', 0)}}
+        return jsonify(payload)
     flash('已保存：%s / %s' % (case.get('code') or f.get('case_id'), label), 'success')
     back = url_for('dept_testing.task_detail', cid=cid, tab='exec', rid=r['id'])
     keep_args = [(k, request.form.get(k) or request.args.get(k) or '')
@@ -2103,7 +2122,7 @@ def task_retest_save(cid):
             return jsonify(ok=False, message=msg), 404
         flash(msg, 'error')
         return redirect(_task_back(cid, 'exec'))
-    if (defect.get('status') or '') == '已关闭':
+    if not defect_open(defect.get('status')):
         msg = '缺陷已关闭，不需要复验'
         if ajax:
             return jsonify(ok=False, message=msg), 400
@@ -3577,28 +3596,43 @@ def defect_status(bid):
 
     这样“下拉快改”和“动作按钮”走的是同一套权限、必填与留痕，
     不可达的状态也不会被悄悄写进去。
+
+    v17.11.4.0：列表页下拉改选走局部刷新（X-Requested-With: bos-defect），
+    回新徽章，不再整页跳转。
     """
+    ajax = (request.headers.get('X-Requested-With') or '') == _DEFECT_AJAX_HEADER
     back = request.referrer or url_for('dept_testing.defects')
+
+    def fail(msg, code=400):
+        if ajax:
+            return jsonify(ok=False, message=msg), code
+        flash(msg, 'error')
+        return redirect(back)
+
     row = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_defects'), (bid,))
     if not row:
-        flash('缺陷不存在', 'error')
-        return redirect(url_for('dept_testing.defects'))
+        return fail('缺陷不存在', 404)
     # 下拉给的是界面文案（待验证），这里换回内部状态码再翻动作
     status = D.status_value((request.form.get('status') or '').strip())
     if status not in D.DEFECT_STATUS:
-        flash('状态不合法', 'error')
-        return redirect(back)
+        return fail('状态不合法')
     old = (row.get('status') or '').strip()
     if status == old:
-        flash('状态没有变化。要写进展用下面的输入框，要换人用「转派」。', 'warning')
-        return redirect(back)
+        return fail('状态没有变化。要写进展用下面的输入框，要换人用「转派」。')
     action = D.DEFECT_STATUS_ACTION.get((old, status)) or ''
     if not action:
         nxt = '、'.join(D.status_label(x) for x in D.DEFECT_NEXT.get(old, [])) or '无'
-        flash('「%s」现在不能直接改成「%s」。这一步能去的是：%s'
-              % (D.status_label(old), D.status_label(status), nxt), 'error')
-        return redirect(back)
+        return fail('「%s」现在不能直接改成「%s」。这一步能去的是：%s'
+                    % (D.status_label(old), D.status_label(status), nxt))
     ok, msg = _apply_defect_action(row, action, request.form)
+    if ajax:
+        if not ok:
+            return jsonify(ok=False, message=msg), 400
+        fresh = D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_defects'), (bid,)) or row
+        st = (fresh.get('status') or '').strip()
+        return jsonify(ok=True, id=int(bid), message=msg,
+                       status=st, label=defect_label(st), badge=defect_badge(st),
+                       closed=not defect_open(st))
     flash(msg, 'success' if ok else 'error')
     return redirect(back)
 

@@ -134,7 +134,7 @@
         <tbody>
         {% for d in rows %}
         {% set st = d.status or '待修复' %}
-        {% set st_cls = 's-todo' if st in ('待定位', '待修复') else ('s-fixing' if st == '修复中' else ('s-verify' if st == '已解决' else ('s-closed' if st in ('已关闭', '已解决') else ('s-hold' if st == '挂起' else 's-reopen')))) %}
+        {% set bg = defect_badge(st) %}
         {% set zurl = d.zentao_url or ((d.bug_no or '') if (d.bug_no or '').startswith('http') else '') %}
         {% set ver = d.round_version or d.found_version or d.target_version or '—' %}
         {% set hl = highlight|int if highlight else 0 %}
@@ -182,9 +182,9 @@
             <td class="qt-small c-exec"><span class="qt-tag {{ 't-green' if (d.exec_result or '')=='pass' else ('t-red' if (d.exec_result or '')=='fail' else ('t-amber' if (d.exec_result or '')=='blocked' else 't-gray')) }}">{{ {'pass':'PASS','fail':'FAIL','blocked':'BLOCKED'}.get(d.exec_result or '', '—') }}</span></td>
             <td class="c-status">
               {% if st == '已关闭' %}
-              <span class="bug-status s-closed">{{ d.st_label }}</span>
+              <span class="bug-status {{ bg.cls }}">{{ bg.label }}</span>
               {% elif d.can_pick %}
-              <form method="post" action="{{ url_for('dept_testing.defect_status', bid=d.id) }}" class="bug-status-form">
+              <form method="post" action="{{ url_for('dept_testing.defect_status', bid=d.id) }}" class="bug-status-form" data-bug="{{ d.id }}">
                 <select name="status" class="st-inline" data-cur="{{ d.st_label }}" title="这里只放不用填的推进；要写结论、原因的去详情页">
                   <option value="">{{ d.st_label }}{% if d.hung_days %} · {{ d.hung_days }} 天{% endif %}</option>
                   {% for x in d.row_quick %}
@@ -196,7 +196,7 @@
               </form>
               {% else %}
               {# v17.9.54.6：不是这单的关系人就不给下拉，避免“点了必报错” #}
-              <span class="bug-status {{ 's-closed' if st == '已关闭' else ('s-hold' if st == '挂起' else 's-fixing') }}" title="状态由当前处理人推进">{{ d.st_label }}{% if d.hung_days %} · {{ d.hung_days }} 天{% endif %}</span>
+              <span class="bug-status {{ bg.cls }}" title="状态由当前处理人推进">{{ bg.label }}{% if d.hung_days %} · {{ d.hung_days }} 天{% endif %}</span>
               {% endif %}
             </td>
             <td class="bug-toggle c-ops" style="white-space:nowrap">
@@ -220,16 +220,46 @@
   </div>
 </div>
 <script>
-/* 行内状态下拉：选了就提交，走同一套动作内核（该填的项去详情页补） */
-document.addEventListener('change', function (e) {
+/* 行内状态下拉：选了就存，局部刷新本行徽章，不整页跳（v17.11.4.0）
+   走的是同一个动作内核（动作、权限、必填、留痕都不变），只是把结果就地画出来。 */
+document.addEventListener('change', async function (e) {
   var sel = e.target;
   if (!sel.classList || !sel.classList.contains('st-inline')) { return; }
   if (!sel.value) { return; }
-  // v17.10.0.0：用 requestSubmit 走原生提交（会触发 submit 事件），
-  // 页面的“未保存内容”离页守卫才知道这是主动保存，不会弹“确定离开吗”
   var f = sel.closest('form');
-  window.__formLeaving = true;
-  if (f.requestSubmit) { f.requestSubmit(); } else { f.submit(); }
+  var want = sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].textContent : sel.value;
+  var old = sel.getAttribute('data-cur') || '';
+  sel.disabled = true;
+  var fd = new FormData();
+  fd.append('status', sel.value);
+  var resp, data;
+  try {
+    resp = await fetch(f.action, { method: 'POST', body: fd,
+      headers: { 'X-Requested-With': 'bos-defect' } });
+    try { data = await resp.json(); } catch (err) {
+      throw new Error('服务端返回异常（HTTP ' + resp.status + '）');
+    }
+    if (!resp.ok || !data.ok) throw new Error(data.message || '状态没有改成');
+    sel.setAttribute('data-cur', data.label || want);
+    if (sel.options[0]) { sel.options[0].textContent = (data.label || want); }
+    sel.value = '';
+    /* 下拉已入库：把这一行标为已保存，离页时不再弹“还有内容没保存” */
+    if (window.BosSave) { window.BosSave.markSaved(f, { where: 'server', label: data.label || want }); }
+    if (data.closed) {
+      var sp = document.createElement('span');
+      sp.className = 'bug-status ' + ((data.badge && data.badge.cls) || 's-closed');
+      sp.textContent = (data.badge && data.badge.label) || data.label || want;
+      f.replaceWith(sp);
+    }
+  } catch (err) {
+    var msg = err.message || '状态没有改成';
+    sel.value = '';
+    if (sel.options[0] && old) { sel.options[0].textContent = old; }
+    if (window.BosDialog && window.BosDialog.toast) { window.BosDialog.toast(msg, 'error'); }
+    else { alert(msg); }
+  } finally {
+    sel.disabled = false;
+  }
 });
 document.addEventListener('click', function (e) {
   var b = e.target.closest ? e.target.closest('.def-timeline-btn') : null;

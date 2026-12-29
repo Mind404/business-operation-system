@@ -1186,6 +1186,9 @@ function openTextEditor(el, tid, field, old, opts) {
     }
 
     const ta = document.createElement('textarea');
+    // v17.11.4.0：这个弹窗有自己的本机草稿和关闭确认，交给它自己守，
+    // 不再同时被全站离页守卫算一遍（以前会出现两套提示叠在一起）。
+    ta.setAttribute('data-dirty-ignore', '1');
     // v17.9.40.0：工作内容 / 交付物标准支持直接贴图
     const pasteTokens = (el.dataset && el.dataset.pasteTokens) ? el.dataset.pasteTokens.split(',').filter(Boolean) : [];
     const canPaste = !readonly && (field === 'work_content' || field === 'deliverable' || field === 'remark');

@@ -70,7 +70,7 @@
       </div>
       <form method="post" action="{{ url_for('wbs.wbs_import_version', pid=p.id) }}" onsubmit="return BosDialog.guard(this, '确认把这个版本的需求批量展开成父任务？已存在的需求会自动跳过。');">
         <input type="hidden" name="version_ref" value="{{ selected_product }}|{{ selected_version }}">
-        <button class="vimp-btn primary" type="submit" {{ 'disabled' if not preview }}>导入为父任务</button>
+        <button class="vimp-btn primary" type="submit" {{ 'disabled' if not preview }}{% if not preview %} title="这个版本没有可导入的需求（或都已在本项目里），先确认版本范围"{% endif %}>导入为父任务</button>
       </form>
     </div>
     <div style="overflow:auto;">

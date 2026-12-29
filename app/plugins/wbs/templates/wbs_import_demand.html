@@ -122,7 +122,7 @@
       </div>
       <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:14px;">
         <a class="dimp-btn" href="{{ url_for('wbs.wbs_project_detail', pid=p.id) }}">取消</a>
-        <button class="dimp-btn primary" id="importBtn" type="submit" disabled>导入勾选需求</button>
+        <button class="dimp-btn primary" id="importBtn" type="submit" disabled title="先勾选至少 1 条需求，按钮才会变成可点">导入勾选需求</button>
       </div>
     </div>
   </form>

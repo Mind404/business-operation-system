@@ -21,6 +21,16 @@ from .db import abspath, ensure_schema, now, rel, safe_json
 from .report import VERSION_DB, DEMAND_DB, MAIN_DB, build_data
 from .sources import _ro, _wbs_status_logs, _wbs_closure
 
+try:
+    from status_rules import demand_closed
+except ImportError:  # 兼容以包方式启动
+    from app.status_rules import demand_closed
+
+
+def _closed_demand_n(rows):
+    """v17.11.4.0：需求是否关闭统一判定，不再用 '关闭' 子串猜。"""
+    return sum(1 for d in rows if demand_closed(d.get('status')))
+
 TRACE_DIR = 'data/file_center/traces'
 DEPT_DB = 'data/dept_testing.db'
 STATUS_TONES = {
@@ -436,9 +446,9 @@ def _version_stages(product, version, report, test, wbs, demands, bundle, logs):
         _stage(2, '纳入需求', '把通过评审的需求放进版本',
                '已纳入' if (demands or v.get('scope_frozen_at')) else '未纳入', include_log.get('created_at') or '',
                include_log.get('operator') or '',
-               ('版本范围共 %d 条需求，其中未关闭 %d 条。' % (len(demands), sum(1 for d in demands if '关闭' not in (d.get('status') or '')))
+               ('版本范围共 %d 条需求，其中未关闭 %d 条。' % (len(demands), len(demands) - _closed_demand_n(demands))
                 if demands else '尚未纳入需求，版本范围还是空的。'),
-               [('纳入需求', '%d 条' % len(demands)), ('已关闭', '%d 条' % sum(1 for d in demands if '关闭' in (d.get('status') or ''))),
+               [('纳入需求', '%d 条' % len(demands)), ('已关闭', '%d 条' % _closed_demand_n(demands)),
                 ('纳入动作', include_log.get('action') or '—')],
                [_chip('需求范围已锁定', 'green') if v.get('scope_frozen_at') else _chip('范围待锁定', 'amber')],
                table={'columns': ['需求单号', '标题', '负责人', '状态'],
@@ -591,7 +601,7 @@ def build_version(product, version, admin=False, archive=None):
                   else ('尚未开始' if done_count == 0 else '还有 %d 个节点未留痕' % (stage_total - done_count))),
          'tone': 'green' if done_count == stage_total else ('blue' if done_count else 'muted')},
         {'label': '需求范围', 'value': '%d 条' % len(demands),
-         'note': '%d 条已关闭' % sum(1 for d in demands if '关闭' in (d.get('status') or '')), 'tone': 'blue'},
+         'note': '%d 条已关闭' % _closed_demand_n(demands), 'tone': 'blue'},
         {'label': '测试结果', 'value': '%d / %d' % (test_pass, test_total) if test_total else '—',
          'note': '%s · %s' % (_v(test.get('batch', {}).get('conclusion')), _v(test.get('round', {}).get('conclusion'))) if test_total else '暂无测试批次',
          'tone': 'amber' if test.get('failed') else 'green'},

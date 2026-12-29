@@ -51,6 +51,12 @@ except ImportError:  # 兼容以包方式启动
     from app.enums import (DEFECT_STATUS, DEFECT_STATUS_UI, DEFECT_STATUS_LABEL,
                            DEFECT_STATUS_VALUE, ROUND_STATUS)
 
+# v17.11.4.0：状态判定统一走 status_rules，这里不再手写状态字符串比较
+try:
+    from status_rules import defect_open_where
+except ImportError:  # 兼容以包方式启动
+    from app.status_rules import defect_open_where
+
 
 def status_label(value):
     """内部状态码 → 界面文案（历史值也一起收敛）。"""
@@ -1265,7 +1271,8 @@ def campaign_stats(cid):
     reqs = len(task_requirement_ids(cid))
     cases = len(task_case_ids(cid))
     rounds = scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=?' % t('qt_rounds'), (cid,))
-    defects = scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=? AND status!="已关闭"' % t('qt_defects'), (cid,))
+    defects = scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=? AND %s'
+                     % (t('qt_defects'), defect_open_where('status')), (cid,))
     done = scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=? AND status IN ("已完成","已归档")' % t('qt_rounds'), (cid,))
     return {'reqs': reqs, 'cases': cases, 'rounds': rounds, 'done_rounds': done, 'open_defects': defects}
 
@@ -1393,7 +1400,8 @@ def round_stats(rid):
         'pass': m.get('pass', 0), 'fail': m.get('fail', 0), 'blocked': m.get('blocked', 0),
         'notrun': max(case_total - executed, 0), 'executed': executed,
         'reqs': len(scope),
-        'defects': scalar('SELECT COUNT(*) FROM %s WHERE round_id=? AND status!="已关闭"' % t('qt_defects'), (rid,)),
+        'defects': scalar('SELECT COUNT(*) FROM %s WHERE round_id=? AND %s'
+                          % (t('qt_defects'), defect_open_where('status')), (rid,)),
     }
     d['rate'] = round(d['pass'] * 100.0 / executed, 1) if executed else 0
     d['progress'] = round(executed * 100.0 / case_total, 1) if case_total else 0
@@ -1891,7 +1899,7 @@ def _write_back_demands(bid):
 
 def open_defect_count(campaign_id, round_id=None):
     """本任务未关闭缺陷数（已关闭之外都算未关闭）。"""
-    sql = 'SELECT COUNT(*) FROM %s WHERE campaign_id=? AND COALESCE(status,"")<>"已关闭"' % t('qt_defects')
+    sql = 'SELECT COUNT(*) FROM %s WHERE campaign_id=? AND %s' % (t('qt_defects'), defect_open_where('status'))
     args = [campaign_id]
     if round_id:
         sql += ' AND (COALESCE(round_id,0)=? OR COALESCE(round_id,0)=0)'

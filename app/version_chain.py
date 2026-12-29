@@ -17,6 +17,12 @@ try:
 except ImportError:
     from app.timeutil import now_str as _bos_now, today_str as _bos_today, fmt as bos_fmt, TS as BOS_TS
 
+# v17.11.4.0：WBS 完成判定统一（已取消不算完成，也不进完成率分母）
+try:
+    from status_rules import wbs_cancelled, wbs_done
+except ImportError:  # 兼容以包方式启动
+    from app.status_rules import wbs_cancelled, wbs_done
+
 
 import json
 import sqlite3
@@ -251,17 +257,20 @@ def wbs_summary(demand_nos, version_no='', product_code=''):
              if (version_no or '').strip() else wbs_tasks_of_demands(demand_nos))
     parents = {t['id'] for t in tasks if any(x.get('parent_id') == t['id'] for x in tasks)}
     leaves = [t for t in tasks if t['id'] not in parents]
-    done_status = {'已完成', '已取消'}
     by_id = {t['id']: t for t in tasks}
+    # v17.11.4.0：已取消的任务算“已结束”，不算完成，也不进完成率分母，
+    # 避免“版本页 100%、项目页还没完成”或者“取消的任务把完成率拖低”。
+    cancelled = [t for t in leaves if wbs_cancelled(t.get('status'))]
+    active = [t for t in leaves if not wbs_cancelled(t.get('status'))]
     by_demand = {}
-    for t in leaves:
+    for t in active:
         dno = _task_demand_no(t, by_id)
         if not dno:
             continue
-        d = by_demand.setdefault(dno, {'total': 0, 'done': 0, 'pending': 0,
+        d = by_demand.setdefault(dno, {'total': 0, 'done': 0, 'pending': 0, 'cancelled': 0,
                                        'pending_approval': 0, 'owners': []})
         d['total'] += 1
-        if (t.get('status') or '') in done_status:
+        if wbs_done(t.get('status'), t.get('progress')):
             d['done'] += 1
         else:
             d['pending'] += 1
@@ -269,15 +278,24 @@ def wbs_summary(demand_nos, version_no='', product_code=''):
                 d['owners'].append(t['owner'])
         if (t.get('approval_status') or '已通过') == '待审批':
             d['pending_approval'] += 1
-    demand_leaves = [t for t in leaves if _task_demand_no(t, by_id)]
-    version_leaves = [t for t in leaves if not _task_demand_no(t, by_id)]
-    demand_done = sum(1 for t in demand_leaves if (t.get('status') or '') in done_status)
-    version_done = sum(1 for t in version_leaves if (t.get('status') or '') in done_status)
-    total = len(leaves)
-    done = sum(1 for t in leaves if (t.get('status') or '') in done_status)
+    for t in cancelled:
+        dno = _task_demand_no(t, by_id)
+        if not dno:
+            continue
+        d = by_demand.setdefault(dno, {'total': 0, 'done': 0, 'pending': 0, 'cancelled': 0,
+                                       'pending_approval': 0, 'owners': []})
+        d['cancelled'] += 1
+    demand_leaves = [t for t in active if _task_demand_no(t, by_id)]
+    version_leaves = [t for t in active if not _task_demand_no(t, by_id)]
+    demand_done = sum(1 for t in demand_leaves if wbs_done(t.get('status'), t.get('progress')))
+    version_done = sum(1 for t in version_leaves if wbs_done(t.get('status'), t.get('progress')))
+    total = len(active)
+    done = sum(1 for t in active if wbs_done(t.get('status'), t.get('progress')))
     return {
-        'tasks': leaves,
+        'tasks': active,
         'all_tasks': tasks,
+        'cancelled': len(cancelled),
+        'all_total': len(leaves),
         'total': total,
         'done': done,
         'pending': total - done,
@@ -289,7 +307,7 @@ def wbs_summary(demand_nos, version_no='', product_code=''):
         'version_pending': len(version_leaves) - version_done,
         'percent': int(round(done * 100.0 / total)) if total else 0,
         'by_demand': by_demand,
-        'pending_approval': sum(1 for t in leaves if (t.get('approval_status') or '已通过') == '待审批'),
+        'pending_approval': sum(1 for t in active if (t.get('approval_status') or '已通过') == '待审批'),
         'demand_pending_approval': sum(1 for t in demand_leaves
                                        if (t.get('approval_status') or '已通过') == '待审批'),
     }
@@ -354,7 +372,9 @@ def version_snapshot(version_no, product_code=''):
         'published': len(published),
         'percent': int(round(len(accepted) * 100.0 / len(demands_all))) if demands_all else 0,
     }
-    no_wbs = [d['no'] for d in demands if (wbs['by_demand'].get(d['no']) or {}).get('total', 0) == 0]
+    no_wbs = [d['no'] for d in demands
+              if not ((wbs['by_demand'].get(d['no']) or {}).get('total', 0)
+                      or (wbs['by_demand'].get(d['no']) or {}).get('cancelled', 0))]
     unfinished = []
     for d in demands:
         s = wbs['by_demand'].get(d['no']) or {}

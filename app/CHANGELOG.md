@@ -1,3 +1,35 @@
+## v17.11.4.0 全站口径收敛：状态判定、收尾门禁、局部刷新（2026-12-29）
+
+背景：同一件事在多处各写一套判断，改一处漏一处。本版把“算不算关闭/完成”“这一轮能不能收尾”“存完界面要不要跟着变”三条收敛成单一出口，数据库结构零变化（结构指纹差异 0）。
+
+### 一、状态口径只留一处（app/status_rules.py）
+- 新增唯一定义：`DEFECT_CLOSED=('已关闭',)`、`defect_closed / defect_open / defect_open_where(列名)`、`defect_label`、`defect_badge(status)`、`WBS_DONE / WBS_CANCELLED`、`wbs_done(status, progress)`、`wbs_countable`、`DEMAND_CLOSED`、`demand_closed`。
+- 三条口径写进文件头：**待验证（内部码“已解决”）算未关闭；已取消的任务不算完成、也不进完成率分母；总览与任务列表都用累计口径**。
+- 未关闭缺陷原来有三种写法（`status!='已关闭'`、`not in ('已关闭','已解决')`、`总数−已关闭`），全部改走 `defect_open_where()`：部门测试库 `campaign_stats / round_stats / open_defect_count`、执行页缺陷计数、缺陷候选（转测带入）、独立测试缺陷区、发布资料包的缺陷统计。
+- 缺陷状态徽章原来四处各拼一套 class，统一由 `defect_badge()` 给；`routes._ctx` 注入 `defect_badge / defect_label`，模板不再自己判断颜色。
+- 需求“是否已关闭”由 `demand_closed()` 判定，file_center 追溯页不再用 `'关闭' in status` 猜；发布资料包的缺陷关闭判定同样改走 `defect_closed()`（旧数据里的“关闭/已验证”继续认）。
+- WBS 完成判定统一：`version_chain.wbs_summary` 里“已取消”不再算完成，且剔除出完成率分母；版本页与项目页不再出现“这边 100%、那边没完成”。
+
+### 二、收尾门禁只留一处（round_gate / release_gate）
+- 新增 `round_gate(case_total, notrun)`、`release_gate(case_total, notrun, report_count)`，返回 (能不能, 原因)。
+- 任务页「完成本轮测试」按钮、版本页「标记发布」按钮、后端 `round_release` 校验三处都读同一函数；禁用时按钮 `title` 直接显示原因（如“还有 20 条用例未执行”“还没有生成测试报告”）。
+
+### 三、局部保存后界面就地更新，不再要求 F5
+- 执行页行内改结果：接口回本轮统计（`stats`），前端就地刷新顶部六卡、步骤条“已执行/用例数”、执行率/通过率的颜色档，以及「完成本轮测试」的可用状态与原因。
+- 缺陷台账行内改状态：改走局部提交（`X-Requested-With: bos-defect`），成功后就地改徽章文案，关闭后直接把下拉替换成“已关闭”徽章；失败原地提示并回退，不再整页跳转，也不再触发“还有内容没保存”。
+- 需求列表会议评审批量提交成功后，顶部「待评审」与「待我处理」计数就地减少，不用刷新整页。
+- 部门测试总览改用累计口径（`_task_progress`）并带迭代数，和任务列表同一份数字。
+
+### 四、提交/确认/离页守卫收口
+- `transfer-ui.js` 的兜底地址改为只读 `getAttribute('action')`，不再被 `form.action` 解析成“当前页”而把动作发错地方。
+- WBS 长文本弹窗：它自带本机草稿与关闭确认，标记 `data-dirty-ignore` 退出全站离页守卫，避免两套提示叠在一起。
+
+### 五、新增固定巡检（打包前必跑）
+- `python3 app/tools/audit_state_rules.py --app . --baseline app/tools/state_rules_baseline.json --strict`
+  - 查：硬编码状态比较/集合、`'关闭' in status` 这类子串猜状态、JS 读 `form.action`、禁用按钮没有 `title`。
+  - 现状 117 处历史遗留已写入基线；**只拦“比基线新增”的问题**，先止血再逐步清账。
+- `audit_save_paths.py` 恢复全绿（缺陷行内改状态已接 `BosSave.markSaved`）。
+
 ## v17.11.3.1 固定测试方案：门槛判据、局部刷新与“提交动作”链路修正（2026-12-29）
 
 用户反馈：测试方案正文写了、引用 4 条用例、还新增了 1 条用例，页面仍提示“现在还不能固定：这一单还没有需求用例”，按钮点不动。核查后是**同一件事存在三套判据 + 提交动作被两套拦截器改写**，本版按“只留一套”修，仍不动库结构。

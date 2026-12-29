@@ -86,6 +86,18 @@ def _defect_version_options():
     _D.ensure()
     return _D.defect_version_options()
 
+try:
+    from status_rules import defect_badge as _defect_badge_fn
+    from status_rules import defect_label as _defect_label_fn
+    from status_rules import release_gate as _release_gate_fn
+    from status_rules import round_gate as _round_gate_fn
+except ImportError:  # 兼容以包方式启动
+    from app.status_rules import defect_badge as _defect_badge_fn
+    from app.status_rules import defect_label as _defect_label_fn
+    from app.status_rules import release_gate as _release_gate_fn
+    from app.status_rules import round_gate as _round_gate_fn
+
+
 def _ctx(**kw):
     ctx = {
         'qt_role': D.role(),
@@ -99,6 +111,12 @@ def _ctx(**kw):
         'defect_versions': _defect_version_options(),
         'can_create_task_any': _can_create_any_task(),
         'today': D.today(),
+        # v17.11.4.0：缺陷状态徽章/文案统一由 status_rules 给，模板不再各自拼
+        'defect_badge': _defect_badge_fn,
+        'defect_label': _defect_label_fn,
+        # v17.11.4.0：收尾/发布门禁只有一套判据，模板里不再各写 if
+        'round_gate': _round_gate_fn,
+        'release_gate': _release_gate_fn,
         'req_priorities': REQ_PRIORITIES,
         'req_types': REQ_TYPES,
         'req_sources': REQ_SOURCES,
@@ -1227,14 +1245,10 @@ def round_release(rid):
     want = (request.form.get('release') or '').strip() == '1'
     if want:
         stats = D.round_stats(rid)
-        if not stats.get('case_total'):
-            flash('本迭代还没有用例，不能标记发布', 'error')
-            return _next_url(url_for('dept_testing.campaign_detail', cid=r['campaign_id'], tab='rounds'))
-        if stats.get('notrun'):
-            flash('还有 %d 条用例未执行，不能标记发布' % stats['notrun'], 'error')
-            return _next_url(url_for('dept_testing.campaign_detail', cid=r['campaign_id'], tab='rounds'))
-        if not D.scalar('SELECT COUNT(*) FROM %s WHERE round_id=?' % D.t('qt_reports'), (rid,)):
-            flash('本迭代还没有测试报告，不能标记发布', 'error')
+        report_n = D.scalar('SELECT COUNT(*) FROM %s WHERE round_id=?' % D.t('qt_reports'), (rid,)) or 0
+        ok_release, why = _release_gate_fn(stats.get('case_total'), stats.get('notrun'), report_n)
+        if not ok_release:
+            flash('%s，不能标记发布' % why, 'error')
             return _next_url(url_for('dept_testing.campaign_detail', cid=r['campaign_id'], tab='rounds'))
         # 同一任务仅一个发布版本
         D.run('UPDATE %s SET is_release=0 WHERE campaign_id=? AND id!=?' % D.t('qt_rounds'),

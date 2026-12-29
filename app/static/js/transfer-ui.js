@@ -347,7 +347,10 @@
     /* 注意：submitter.formAction 在没写 formaction 时返回的是“当前页地址”，不是表单 action，
        必须先看属性本身有没有写。 */
     var _fa = submitter && submitter.getAttribute ? submitter.getAttribute('formaction') : '';
-    var target = _fa || form.action || location.href;
+    /* v17.11.4.0：兜底同样只看属性，不看 form.action 属性解析结果，
+       避免表单没写 action 时悄悄发到当前页。 */
+    var _formAction = form.getAttribute ? (form.getAttribute('action') || '') : '';
+    var target = _fa || _formAction || location.href;
     return fetch(target, {
       method: form.getAttribute('method') || 'POST', body: fd,
       credentials: 'same-origin', headers: { 'X-BOS-AJAX': '1' }

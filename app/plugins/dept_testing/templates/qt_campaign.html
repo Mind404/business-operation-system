@@ -107,12 +107,13 @@
                     <button class="qt-btn qt-btn-sm qt-btn-danger">取消发布</button>
                   </form>
                   {% else %}
-                  {% set can_release = r.report_count and r.stats.case_total and not r.stats.notrun %}
+                  {% set _rel = release_gate(r.stats.case_total, r.stats.notrun, r.report_count) %}
+                  {% set can_release = _rel[0] %}
                   <form method="post" action="{{ url_for('dept_testing.round_release', rid=r.id) }}" style="display:inline"
                         onsubmit="return BosDialog.guard(this, '把 {{ r.version_no or r.name }} 标记为发布版本？将自动归档总体报告、发布说明与执行附件。')">
                     <input type="hidden" name="release" value="1">
                     <button class="qt-btn qt-btn-sm" {{ 'disabled' if not can_release }}
-                            title="{{ '需先完成全部用例执行并生成测试报告' if not can_release else '标记发布并自动归档' }}">标记发布</button>
+                            title="{{ _rel[1] if not can_release else '标记发布并自动归档' }}">标记发布</button>
                   </form>
                   {% endif %}
                 {% endif %}
