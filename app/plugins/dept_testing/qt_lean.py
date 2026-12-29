@@ -2440,10 +2440,20 @@ def defects():
                  % (D.t('qt_defects'), D.t('qt_rounds'), D.t('qt_requirements'), D.t('qt_cases')))
     args = []
     if campaign:
-        sql += ' AND ' + _eff + '=?'
-        count_sql += ' AND ' + _eff + '=?'
+        # v17.11.4.6：按任务筛选不只认“缺陷上挂的任务”，还要算上「缺陷复验」把缺陷带进某个任务的那条关系
+        # （qt_task_defect_links 本来就是任务↔缺陷的映射，不需要人再去缺陷上改关联字段）。
+        _cid = _as_int(campaign)
+        if _cid:
+            _matched = ('(%s=? OR d.id IN (SELECT defect_id FROM %s WHERE campaign_id=?))'
+                        % (_eff, D.t('qt_task_defect_links')))
+        else:
+            # 「独立缺陷」= 既没有任务、也没有轮次，并且没有被任何任务通过复验带走
+            _matched = ('(%s=0 AND d.id NOT IN (SELECT defect_id FROM %s))'
+                        % (_eff, D.t('qt_task_defect_links')))
+        sql += ' AND ' + _matched
+        count_sql += ' AND ' + _matched
         # COALESCE 表达式没有列亲和力，传字符串 '61' 不会自动转成整数比较，这里显式转。
-        args.append(_as_int(campaign))
+        args += [_cid, _cid] if _cid else []
     if status:
         sql += ' AND d.status=?'
         count_sql += ' AND d.status=?'
@@ -2502,10 +2512,21 @@ def defects():
     _all = D.q('SELECT id, name, product_code, target_version, COALESCE(task_kind,"") AS task_kind '
                'FROM %s WHERE COALESCE(status,"")<>"archived" ORDER BY id DESC' % D.t('qt_campaigns'))
     _cnt = {}
-    for _x in D.q('SELECT ' + _eff + ' AS cid, COUNT(*) AS n FROM %s d '
-                  'LEFT JOIN %s rd ON rd.id=d.round_id GROUP BY cid'
-                  % (D.t('qt_defects'), D.t('qt_rounds'))):
+    # 条数口径与筛选一致：任务归属 + 复验带入，同一条缺陷在同一任务里只算一次。
+    for _x in D.q('SELECT cid, COUNT(DISTINCT did) AS n FROM ('
+                  'SELECT ' + _eff + ' AS cid, d.id AS did FROM %s d '
+                  'LEFT JOIN %s rd ON rd.id=d.round_id UNION ALL '
+                  'SELECT campaign_id AS cid, defect_id AS did FROM %s WHERE COALESCE(campaign_id,0)>0'
+                  ') GROUP BY cid'
+                  % (D.t('qt_defects'), D.t('qt_rounds'), D.t('qt_task_defect_links'))):
         _cnt[int(_x['cid'] or 0)] = int(_x['n'] or 0)
+    # 按任务筛选时，经「缺陷复验」带进来、本身属于别的任务的缺陷要标出来，避免看着像任务归属错了。
+    if campaign and _as_int(campaign):
+        _want = _as_int(campaign)
+        _cname = next((c.get('name') or '' for c in _all if int(c['id']) == _want), '')
+        for r in rows:
+            if int(r.get('eff_campaign_id') or 0) != _want:
+                r['via_task'] = _cname
     campaigns, indep_campaigns = [], []
     for _c in _all:
         _c['defect_count'] = _cnt.get(int(_c['id']), 0)

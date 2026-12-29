@@ -189,6 +189,7 @@
             <td class="qt-small c-ver">
               <div class="bug-version">{{ ver }}</div>
               {% if d.campaign_name %}<div class="bug-version-camp" title="{{ d.campaign_name }}">{{ d.campaign_name }}</div>{% endif %}
+              {% if d.via_task %}<div class="bug-sub" title="这条缺陷本身属于别的任务，是经「缺陷复验」带进该任务的">复验带入</div>{% endif %}
             </td>
             <td class="qt-small c-exec"><span class="qt-tag {{ 't-green' if (d.exec_result or '')=='pass' else ('t-red' if (d.exec_result or '')=='fail' else ('t-amber' if (d.exec_result or '')=='blocked' else 't-gray')) }}">{{ {'pass':'PASS','fail':'FAIL','blocked':'BLOCKED'}.get(d.exec_result or '', '—') }}</span></td>
             <td class="c-status">

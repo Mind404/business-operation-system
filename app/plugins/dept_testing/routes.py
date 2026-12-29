@@ -2887,11 +2887,19 @@ def bug_export():
               D.t('qt_campaigns'), D.t('qt_requirements')))
     args = []
     if cid:
-        sql += ' AND ' + _eff + '=?'
+        # v17.11.4.6：与列表同一套筛选——任务归属 + 复验带入映射；「独立缺陷」不含被复验带走的。
         try:
-            args.append(int(cid))
+            _cid = int(cid)
         except (TypeError, ValueError):
-            args.append(0)
+            _cid = 0
+        if _cid:
+            _matched = ('(%s=? OR d.id IN (SELECT defect_id FROM %s WHERE campaign_id=?))'
+                        % (_eff, D.t('qt_task_defect_links')))
+            args += [_cid, _cid]
+        else:
+            _matched = ('(%s=0 AND d.id NOT IN (SELECT defect_id FROM %s))'
+                        % (_eff, D.t('qt_task_defect_links')))
+        sql += ' AND ' + _matched
     if status:
         sql += ' AND d.status=?'
         args.append(status)
