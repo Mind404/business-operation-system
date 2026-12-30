@@ -18,6 +18,15 @@
 .qt-new-alert.good { border-color:#b7e4c7; background:#f1fbf5; color:#12633a; }
 .qt-new-actions { position:sticky; bottom:0; background:rgba(255,255,255,.96); border-top:1px solid var(--qt-line); padding:12px 0 2px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
 @media (max-width:1100px){ .qt-new-grid{grid-template-columns:1fr;} .qt-new-kpis{grid-template-columns:repeat(2,1fr);} }
+.qt-new-stage { border: 1px dashed #cfd8e6; border-radius: 8px; padding: 10px 12px; background: #fafcff; }
+.qt-stage-list { list-style: none; margin: 0 0 4px; padding: 0; }
+.qt-stage-list li { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px dashed #e6edf6; font-size: 13px; }
+.qt-stage-list li:last-child { border-bottom: 0; }
+.qt-stage-name { flex: 1 1 auto; word-break: break-all; color: #1f2d3d; }
+.qt-stage-size { flex: 0 0 auto; color: #52637a; font-size: 12.5px; }
+.qt-stage-del { border: 1px solid #e3b4b4; background: #fff; color: #b42318; border-radius: 6px; padding: 2px 8px; font-size: 12.5px; cursor: pointer; }
+.qt-stage-del:hover { background: #fdf2f2; }
+.qt-stage-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 </style>
 <div class="qt-wrap">
   <div class="qt-head">
@@ -84,11 +93,15 @@
           <h3><span class="no">2</span>被测文件</h3>
           <p class="sub">主包 + 配套文件；也可以只填外部获取链接。创建后自动生成转测包编号，第一个文件为主包。</p>
           <div class="qt-grid" style="grid-template-columns:1.2fr 1fr">
-            <div class="qt-field"><label>被测文件（可多选）</label><input type="file" name="files" multiple style="font-size:13px"></div>
+            <div class="qt-field"><label>被测文件（可多选）</label>
+              {# v17.11.6.0：选文件 + 显式「上传文件」按钮 + 已上传清单（含大小）与删除，
+                 和新版任务页里的转测包上传保持一套交互；提交任务时才归入转测包。 #}
+              {% include '_new_stage_files.html' %}
+            </div>
             <div class="qt-field"><label>文件获取方式 / 下载地址 <span class="qt-muted">可选</span></label><input class="qt-input" name="external_link" value="{{ external_link_value or '' }}" placeholder="构建产物链接或外部获取链接；已上传文件可留空" oninput="qtSyncDownload(this)"></div>
           </div>
           <div class="qt-field" style="margin-top:10px"><label>文件说明</label><input class="qt-input" name="file_note" value="{{ file_note_value or '' }}" placeholder="如 4.2.0 首轮主包 / 补丁包 / 配置"></div>
-          <div class="qt-small qt-muted" style="margin-top:8px">单文件上限 200MB；同一轮只有一个有效转测包，后续追加文件可到任务页继续上传。上传文件和填链接二选一；填链接会自动带到第 4 段下载地址。</div>
+          <div class="qt-small qt-muted" style="margin-top:8px">单文件上限 200MB；同一轮只有一个有效转测包，后续追加文件可到任务页继续上传。上传文件和填链接二选一；填链接会自动带到第 4 段下载地址。文件先暂存、提交任务时才归入转测包，所以上传完不提交也不会丢正式数据。</div>
         </div>
 
         <div class="qt-new-sec">

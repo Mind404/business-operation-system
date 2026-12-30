@@ -840,8 +840,9 @@ def _force_static_mime(resp):
         # v17.9.54.2：业务页面一律不缓存。台账/列表这类「提交后回同一 URL」的页面
         # 一旦被浏览器或局部换页脚本拿旧快照，就会出现“库变了、屏没变，非得 F5”。
         resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate'
-    else:
-        # 慢请求只记一行到 stderr，便于现场排查“哪一页卡”；常规请求不刷日志。
+    # v17.11.6.0：慢请求日志上移，覆盖业务 HTML 页面。原来这段只在“非 HTML、非静态”分支里，
+    # 480ms 的转测单页在日志中完全隐形，现场只能凭感觉说“有点慢”。
+    if not is_static:
         t0 = getattr(g, '_req_t0', None)
         if t0 is not None:
             cost = (time.perf_counter() - t0) * 1000

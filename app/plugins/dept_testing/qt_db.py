@@ -909,7 +909,41 @@ def run(sql, args=()):
     con = db()
     cur = con.execute(sql, args)
     con.commit()
+    # v17.11.6.0：任何写操作都清掉本请求的只读缓存，避免“改完还读旧值”。
+    memo_clear()
     return cur.lastrowid
+
+
+# ---------------- 请求内只读缓存（v17.11.6.0 性能） ----------------
+# 转测单页原来一个请求内把同一批只读结果重复查了 29 次（transfer_of）、
+# 范围/用例/统计各重复 10 余次，155 条 SQL 里约 2/3 是重复点查。
+# 现场机器单条查询 1~2ms，重复就是几百毫秒的白等。这里按请求缓存只读结果，
+# 有写操作立刻失效，只在同一请求内复用，不跨请求、不跨用户。
+def memo(key, fn):
+    try:
+        from flask import g, has_request_context
+        if has_request_context():
+            store = getattr(g, '_qt_memo', None)
+            if store is None:
+                store = {}
+                g._qt_memo = store
+            if key in store:
+                return store[key]
+            val = fn()
+            store[key] = val
+            return val
+    except Exception:
+        pass
+    return fn()
+
+
+def memo_clear():
+    try:
+        from flask import g, has_request_context
+        if has_request_context():
+            g._qt_memo = {}
+    except Exception:
+        pass
 
 
 def jloads(raw, default):
@@ -1393,6 +1427,10 @@ def set_round_fix_defects(rid, defect_ids):
 
 
 def round_stats(rid):
+    return dict(memo(('round_stats', int(rid or 0)), lambda: _round_stats_raw(rid)))
+
+
+def _round_stats_raw(rid):
     scope = scope_requirement_ids(rid)
     # 轮次范围 = 需求关联用例 + 手动带入的基础回归用例；基础用例也占执行条目。
     case_ids = effective_case_ids(rid)
@@ -1452,8 +1490,10 @@ def campaign_round_rows(cid=None, status=''):
 
 # ---------------- 范围推导（转测单三项 + 手动增补） ----------------
 def transfer_of(rid):
-    row = one('SELECT * FROM %s WHERE round_id=?' % t('qt_transfers'), (rid,))
-    return row or {}
+    # v17.11.6.0：转测单页原来一个请求要读 29 次，缓存一次即可。
+    def _load():
+        return one('SELECT * FROM %s WHERE round_id=?' % t('qt_transfers'), (rid,)) or {}
+    return dict(memo(('transfer_of', int(rid or 0)), _load))
 
 
 # ---------------- 转测包（被测文件） ----------------
@@ -1526,7 +1566,15 @@ def regression_links(r):
 
 
 def scope_source_map(rid):
-    """需求进入范围的原因：new_feature > baseline > defect > manual。"""
+    """需求进入范围的原因：new_feature > baseline > defect > manual。
+
+    v17.11.6.0：转测单页里有效用例集、完成度、缺陷统计都要它，一个请求重复算了 11 次，
+    这里按轮次缓存（有写操作立即失效）。
+    """
+    return dict(memo(('scope_src', int(rid or 0)), lambda: _scope_source_map_raw(rid)))
+
+
+def _scope_source_map_raw(rid):
     o = transfer_of(rid)
     m = {}
     for i in jloads(o.get('new_feature_req_ids'), []):
@@ -1567,7 +1615,13 @@ def effective_case_ids(rid, scope_ids=None):
     """测试范围内需求关联的全部用例（含测试点挂载）+ 回归缺陷直接关联用例 − 手动移出 + 手动增补。
 
     已完成/已归档迭代优先使用完成时冻结的 case_snapshot，后续新增用例不会改变历史结论。
+    v17.11.6.0：同一请求内按（轮次, 范围）缓存，避免一页里重复算 5 次。
     """
+    key = ('eff_cases', int(rid or 0), None if scope_ids is None else tuple(sorted(int(x) for x in scope_ids)))
+    return set(memo(key, lambda: _effective_case_ids_raw(rid, scope_ids)))
+
+
+def _effective_case_ids_raw(rid, scope_ids=None):
     r = one('SELECT status, case_snapshot FROM %s WHERE id=?' % t('qt_rounds'), (rid,)) or {}
     if r.get('status') in ('已完成', '已归档') and r.get('case_snapshot'):
         snap = {int(x) for x in jloads(r['case_snapshot'], []) if str(x).isdigit()}
@@ -1887,6 +1941,31 @@ def _set_demand_status(order_id, status, note):
         return False
 
 
+def _mark_demand_auto_accept(order_id, label=''):
+    """v17.11.6.0：部门测试判「通过」后替产品负责人留下验收留痕。
+
+    只写验收结论/人/时间（不改表结构，这些列已有），让需求详情、发布评审、
+    导出报告都能看出「这条是测试通过自动验收，不是人工点过」。
+    """
+    con = _demand_db()
+    if con is None or not order_id:
+        return False
+    try:
+        con.execute('UPDATE demand_order_orders SET accept_result=?, accept_by=?, accept_at=?, updated_at=? '
+                    'WHERE id=?',
+                    ('达成', '部门测试通过（自动验收）', now(), now(), int(order_id)))
+        con.execute('INSERT INTO demand_order_timeline (order_id, action, detail, operator, created_at) '
+                    'VALUES (?,?,?,?,?)',
+                    (int(order_id), '产品验收（自动）',
+                     '部门测试批次 %s 判「通过」，按本版口径自动验收通过，不再单独人工验收；'
+                     '关联版本发布评审通过后自动关闭需求。' % (label or '-'),
+                     my_name() or me(), now()))
+        con.commit()
+        return True
+    except Exception:
+        return False
+
+
 def _write_back_demands(bid):
     batch = one('SELECT batch_no, conclusion, round_id FROM %s WHERE id=?' % t('dt_batches'), (bid,)) or {}
     label = batch.get('batch_no') or ('#%s' % bid)
@@ -1902,6 +1981,15 @@ def _write_back_demands(bid):
             continue
         # 需求回写看本轮结论，不看单条明细：有条件通过也要进入产品验收，
         # 否则会出现“批次有条件通过、需求还卡在交付中”的割裂。
+        # v17.11.6.0：本轮判「通过」的需求不再单独走产品验收——直接置「验收通过」并留痕，
+        # 版本发布评审通过时就会自动关闭（发布评审只关“已验收”的需求）。
+        # 「有条件通过」仍必须产品负责人接受/拒绝风险，未测/不通过仍回「交付中」。
+        if conclusion == '通过' and item['result'] == '通过':
+            _set_demand_status(item['order_id'], '验收通过',
+                               '测试批次 %s：%s（本轮结论：通过，按口径自动验收通过，不再单独人工验收）'
+                               % (label, item['result']))
+            _mark_demand_auto_accept(item['order_id'], label)
+            continue
         target = '待验收确认' if conclusion in ('通过', '有条件通过') else '交付中'
         _set_demand_status(item['order_id'], target,
                            '测试批次 %s：%s（本轮结论：%s）'

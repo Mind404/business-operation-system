@@ -1392,6 +1392,7 @@
           <select class="qt-input" name="conclusion" id="conclusionSelect" style="width:160px">
             <option value="">自动判定</option><option value="通过">通过</option><option value="有条件通过">有条件通过</option><option value="不通过">不通过</option>
           </select>
+          <span class="qt-small qt-muted" style="margin-left:6px">判「通过」：关联需求自动验收通过，版本发布评审通过即关闭，走不到产品验收那一步；判「有条件通过」：仍需产品负责人接受风险。</span>
           {% else %}
           <span class="qt-small qt-muted">独立测试没有版本发布门禁：本轮只记录执行与缺陷事实，通过/不通过由版本规划那边发布时判断。</span>
           {% endif %}

@@ -2210,8 +2210,67 @@ def _ensure_legacy_steps(row):
 
 
 
+def _req_memo(key, fn):
+    """v17.11.6.0：需求详情这类一页里反复算同一份闭环数据的页面，按请求缓存只读结果。"""
+    try:
+        from flask import g, has_request_context
+        if has_request_context():
+            store = getattr(g, '_do_memo', None)
+            if store is None:
+                store = {}
+                g._do_memo = store
+            if key in store:
+                return store[key]
+            val = fn()
+            store[key] = val
+            return val
+    except Exception:
+        pass
+    return fn()
+
+
+_TEST_MANAGER_EXPR_CACHE = {}
+
+
 def _test_manager_expr(con):
-    """返回 test_manager 的兼容 SELECT 片段；旧库没有 qt_transfers/round_id 时返回空串。"""
+    """返回 test_manager 的兼容 SELECT 片段；旧库没有 qt_transfers/round_id 时返回空串。
+
+    v17.11.6.0：这段只跟库结构有关，原来一页要跑 4 次 sqlite_master + PRAGMA table_info，
+    现场慢盘上每次 1~2ms。按 (库文件, 表) 缓存一次，结构不会在进程内变。
+    """
+    try:
+        key = (getattr(con, 'user_version', None), _con_key(con))
+        hit = _TEST_MANAGER_EXPR_CACHE.get(key[1])
+        if hit:
+            return hit
+        val = _test_manager_expr_raw(con)
+        _TEST_MANAGER_EXPR_CACHE[key[1]] = val
+        return val
+    except Exception:
+        return _test_manager_expr_raw(con)
+
+
+_CON_KEY_CACHE = {}
+
+
+def _con_key(con):
+    """连接对应的库文件路径；同一连接只探测一次（PRAGMA database_list 慢盘上也 1~2ms）。"""
+    cid = id(con)
+    if cid in _CON_KEY_CACHE:
+        return _CON_KEY_CACHE[cid]
+    key = 'mem'
+    try:
+        for row in con.execute('PRAGMA database_list').fetchall():
+            if row[1] == 'main':
+                key = row[2] or 'mem'
+                break
+    except Exception:
+        pass
+    _CON_KEY_CACHE[cid] = key
+    return key
+
+
+def _test_manager_expr_raw(con):
     try:
         tables = {r[0] for r in con.execute(
             "SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
@@ -3543,7 +3602,20 @@ def _test_info(order_id):
 
 
 def _wbs_loop_info(row):
-    """汇总本需求的 WBS 交付任务：项目、负责人、进展、是否全部完成。"""
+    """汇总本需求的 WBS 交付任务：项目、负责人、进展、是否全部完成。
+
+    v17.11.6.0：一页里被 KPI/卡片/按钮各调一次，按需求编号在请求内缓存。
+    """
+    try:
+        oid = int(row['id'])
+    except Exception:
+        oid = 0
+    if not oid:
+        return _wbs_loop_info_raw(row)
+    return dict(_req_memo(('wbs_loop', oid), lambda: _wbs_loop_info_raw(row)))
+
+
+def _wbs_loop_info_raw(row):
     info = {'tasks': [], 'work': [], 'has_tasks': False, 'has_work': False,
             'project_id': 0, 'project_name': '', 'owners': '', 'owner_names': [],
             'done_count': 0, 'pending_count': 0, 'cancel_count': 0, 'progress': 0,
@@ -3607,6 +3679,16 @@ def _wbs_loop_info(row):
 
 def _version_loop_info(row):
     """汇总版本规划：是否纳入、纳入哪个版本、版本状态、发布状态。"""
+    try:
+        oid = int(row['id'])
+    except Exception:
+        oid = 0
+    if not oid:
+        return _version_loop_info_raw(row)
+    return dict(_req_memo(('version_loop', oid), lambda: _version_loop_info_raw(row)))
+
+
+def _version_loop_info_raw(row):
     info = {'included': False, 'missing_version': False, 'version_no': '', 'product_code': '',
             'status': '', 'released': False, 'release_status': '', 'owner': '',
             'pool_state': '', 'pool_note': '', 'pool_by': '', 'freeze_date': '',
@@ -3681,7 +3763,20 @@ def _version_loop_info(row):
 
 
 def _quality_loop_info(row):
-    """汇总部门测试：本需求条目、对应版本批次、结论、测试负责人。"""
+    """汇总部门测试：本需求条目、对应版本批次、结论、测试负责人。
+
+    v17.11.6.0：按需求编号在请求内缓存，避免同一页重复拉 dt_items/dt_batches。
+    """
+    try:
+        oid = int(row['id'])
+    except Exception:
+        oid = 0
+    if not oid:
+        return _quality_loop_info_raw(row)
+    return dict(_req_memo(('quality', oid), lambda: _quality_loop_info_raw(row)))
+
+
+def _quality_loop_info_raw(row):
     info = {'items': [], 'batches': [], 'has_item': False, 'latest': None,
             'result': '', 'passed': False, 'failed': False, 'note': '',
             'tested_by': '', 'tested_at': '', 'batch_id': 0, 'batch_no': '',
@@ -3781,7 +3876,20 @@ def _quality_loop_info(row):
 
 
 def _loop_info(row):
-    """把版本、WBS、部门测试合成闭环判定，供新确认页一次渲染。"""
+    """把版本、WBS、部门测试合成闭环判定，供新确认页一次渲染。
+
+    v17.11.6.0：一页里会被 KPI/卡片/按钮渲染各调一次，按需求编号缓存本请求的结果。
+    """
+    try:
+        oid = int(row['id'])
+    except Exception:
+        oid = 0
+    if not oid:
+        return _loop_info_raw(row)
+    return dict(_req_memo(('loop_info', oid), lambda: _loop_info_raw(row)))
+
+
+def _loop_info_raw(row):
     v = _version_loop_info(row)
     w = _wbs_loop_info(row)
     q = _quality_loop_info(row)

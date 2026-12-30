@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sqlite3
 import tempfile
 import uuid
@@ -20,7 +21,7 @@ from urllib.parse import quote
 
 import perms
 from flask import (abort, current_app, flash, get_flashed_messages, jsonify, redirect,
-                   render_template, request, send_file, send_from_directory, url_for)
+                   render_template, request, send_file, send_from_directory, session, url_for)
 
 from plugin_system import get_plugin_db
 from plugins.dept_testing import qt_charts as charts
@@ -580,28 +581,217 @@ def _save_bundle_files(cid, rid, bundle, files, note=''):
         if _size(fs) > MAX_ARTIFACT_SIZE:
             skipped += 1
             continue
-        seq = D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=?' % D.t('qt_artifacts'), (cid,)) + 1
-        ext = os.path.splitext(fs.filename)[1][:16]
-        stored = '%s_%s_%s%s' % (datetime.now().strftime('%Y%m%d%H%M%S'), seq, uuid.uuid4().hex[:6], ext)
+        stored = _artifact_stored_name(cid, fs.filename)
         path = os.path.join(folder, stored)
         fs.save(path)
-        sha = _sha256_path(path)
-        _dedupe_artifact_file(path, sha)
-        has_primary = D.scalar('SELECT COUNT(*) FROM %s WHERE bundle_id=? AND is_primary=1'
-                               % D.t('qt_artifacts'), (bundle['id'],))
-        is_primary = 0 if has_primary else 1
-        role = '主包' if is_primary else '配套文件'
-        aid = D.run('INSERT INTO %s(campaign_id, round_id, bundle_id, category, title, file_name, stored_name, '
-                    'size, sha256, is_primary, file_role, note, uploaded_by, uploaded_at) '
-                    'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % D.t('qt_artifacts'),
-                    (cid, rid, bundle['id'], '发布版本包', fs.filename, fs.filename, stored,
-                     os.path.getsize(path), sha, is_primary, role, note, D.my_name(), D.now()))
-        if is_primary:
-            D.run('UPDATE %s SET primary_artifact_id=? WHERE id=?' % D.t('qt_transfer_bundles'),
-                  (aid, bundle['id']))
-        _bind_transfer_bundle(rid, bundle['id'])
+        _register_artifact(cid, rid, bundle, path, fs.filename, stored, note)
         saved += 1
     return saved, skipped
+
+
+def _artifact_stored_name(cid, filename):
+    seq = D.scalar('SELECT COUNT(*) FROM %s WHERE campaign_id=?' % D.t('qt_artifacts'), (cid,)) + 1
+    ext = os.path.splitext(filename or '')[1][:16]
+    return '%s_%s_%s%s' % (datetime.now().strftime('%Y%m%d%H%M%S'), seq, uuid.uuid4().hex[:6], ext)
+
+
+def _register_artifact(cid, rid, bundle, path, filename, stored, note=''):
+    """把一个已经落盘的文件登记成转测包产物（直接上传与暂存上传共用一套登记）。"""
+    sha = _sha256_path(path)
+    _dedupe_artifact_file(path, sha)
+    has_primary = D.scalar('SELECT COUNT(*) FROM %s WHERE bundle_id=? AND is_primary=1'
+                           % D.t('qt_artifacts'), (bundle['id'],))
+    is_primary = 0 if has_primary else 1
+    role = '主包' if is_primary else '配套文件'
+    aid = D.run('INSERT INTO %s(campaign_id, round_id, bundle_id, category, title, file_name, stored_name, '
+                'size, sha256, is_primary, file_role, note, uploaded_by, uploaded_at) '
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % D.t('qt_artifacts'),
+                (cid, rid, bundle['id'], '发布版本包', filename, filename, stored,
+                 os.path.getsize(path), sha, is_primary, role, note, D.my_name(), D.now()))
+    if is_primary:
+        D.run('UPDATE %s SET primary_artifact_id=? WHERE id=?' % D.t('qt_transfer_bundles'),
+              (aid, bundle['id']))
+    _bind_transfer_bundle(rid, bundle['id'])
+    return aid
+
+
+# ---------------- 新建任务页：被测文件先暂存（v17.11.6.0） ----------------
+# 新建时还没有任务/迭代编号，附件没有落点，所以原来只有一个裸 file input：
+# 选完不知道有没有选上、传错了也删不掉。现在先按草稿号暂存到 uploads/staging/<草稿号>/，
+# 就地显示“已上传 xxMB ✓ / 删除”，提交建任务时再搬到正式转测包；未提交的草稿 24 小时清掉。
+STAGE_TTL_SECONDS = 24 * 3600
+
+
+def _stage_root():
+    return os.path.join(os.path.dirname(_upload_root()), 'staging')
+
+
+def _stage_token():
+    tok = (session.get('qt_new_stage') or '').strip()
+    if not re.match(r'^[0-9a-f]{32}$', tok):
+        tok = uuid.uuid4().hex
+        session['qt_new_stage'] = tok
+    return tok
+
+
+def _stage_dir(token=None):
+    return os.path.join(_stage_root(), token or _stage_token())
+
+
+def _stage_files():
+    folder = _stage_dir()
+    out = []
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return out
+    for name in names:
+        path = os.path.join(folder, name)
+        if not os.path.isfile(path):
+            continue
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        out.append({'name': name, 'size': st.st_size, 'size_text': _human_size(st.st_size)})
+    return out
+
+
+def _human_size(n):
+    n = float(n or 0)
+    for unit in ('B', 'KB', 'MB', 'GB'):
+        if n < 1024 or unit == 'GB':
+            return ('%.0f%s' if unit == 'B' else '%.1f%s') % (n, unit)
+        n /= 1024.0
+    return '%.1fGB' % n
+
+
+def _safe_stage_name(name):
+    base = os.path.basename((name or '').replace('\\', '/')).strip()
+    base = re.sub(r'[\x00-\x1f]', '', base) or 'artifact.bin'
+    return base[:180]
+
+
+def _stage_purge():
+    """清掉 24 小时没人提交的草稿文件，避免 uploads 目录只涨不消。"""
+    root = _stage_root()
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return
+    now = datetime.now().timestamp()
+    for name in names:
+        folder = os.path.join(root, name)
+        if not os.path.isdir(folder):
+            continue
+        try:
+            if now - os.path.getmtime(folder) < STAGE_TTL_SECONDS:
+                continue
+            shutil.rmtree(folder, ignore_errors=True)
+        except OSError:
+            continue
+
+
+def _stage_clear():
+    shutil.rmtree(_stage_dir(), ignore_errors=True)
+
+
+def _stage_saved_count(token, name):
+    """同名文件重复上传时自动加序号，避免互相覆盖。"""
+    base, ext = os.path.splitext(name)
+    cand, i = name, 2
+    while os.path.exists(os.path.join(_stage_dir(token), cand)):
+        cand = '%s(%d)%s' % (base, i, ext)
+        i += 1
+    return cand
+
+
+def _stage_fragment():
+    return render_template('_new_stage_files.html', staged_files=_stage_files())
+
+
+def _save_staged_files(cid, rid, bundle, names, note=''):
+    """把新建页暂存的文件搬进正式转测包。"""
+    if not bundle or not names:
+        return 0, 0
+    folder = os.path.join(_artifact_root(), str(cid), str(rid))
+    os.makedirs(folder, exist_ok=True)
+    src_dir = _stage_dir()
+    saved, skipped = 0, 0
+    for name in names:
+        src = os.path.join(src_dir, name)
+        if not os.path.isfile(src) or os.path.getsize(src) > MAX_ARTIFACT_SIZE:
+            skipped += 1
+            continue
+        stored = _artifact_stored_name(cid, name)
+        dst = os.path.join(folder, stored)
+        try:
+            shutil.move(src, dst)
+        except Exception:
+            skipped += 1
+            continue
+        _register_artifact(cid, rid, bundle, dst, name, stored, note)
+        saved += 1
+    return saved, skipped
+
+
+@blueprint.route('/tasks/new/staging', methods=['POST'])
+def task_new_stage_upload():
+    """新建任务页先上传：落暂存目录，回包只换“已上传文件”这一块。"""
+    if D.role() not in ('admin', 'user'):
+        return _deny('当前账号是访客，不能上传被测文件')
+    _stage_purge()
+    files = [f for f in (request.files.getlist('files') + request.files.getlist('file')) if f and f.filename]
+    if not files:
+        if _wants_ajax():
+            return jsonify(ok=False, msg='请先选择要上传的文件', level='error', html=_stage_fragment())
+        flash('请先选择要上传的文件', 'error')
+        return redirect(url_for('dept_testing.task_new'))
+    token = _stage_token()
+    folder = _stage_dir(token)
+    os.makedirs(folder, exist_ok=True)
+    saved, big = [], []
+    for fs in files:
+        name = _safe_stage_name(fs.filename)
+        if _size(fs) > MAX_ARTIFACT_SIZE:
+            big.append(name)
+            continue
+        target = os.path.join(folder, _stage_saved_count(token, name))
+        fs.save(target)
+        saved.append(os.path.basename(target))
+    msgs = []
+    if saved:
+        msgs.append('已上传 %d 个文件：%s' % (len(saved), '、'.join(saved)))
+        msgs.append('点「提交并创建任务」时才会归入转测包；未提交的草稿 24 小时后自动清理。')
+    if big:
+        msgs.append('%d 个文件超过 200MB 已跳过：%s' % (len(big), '、'.join(big)))
+    msg = '；'.join(msgs) or '没有文件被保存'
+    level = 'success' if saved else 'error'
+    if _wants_ajax():
+        return jsonify(ok=bool(saved), msg=msg, level=level, html=_stage_fragment())
+    flash(msg, level)
+    return redirect(url_for('dept_testing.task_new'))
+
+
+@blueprint.route('/tasks/new/staging/delete', methods=['POST'])
+def task_new_stage_delete():
+    """删掉暂存里选错的文件（只删本浏览器草稿目录里的这一个文件）。"""
+    if D.role() not in ('admin', 'user'):
+        return _deny('当前账号是访客，不能删除文件')
+    name = _safe_stage_name(request.form.get('name') or '')
+    path = os.path.join(_stage_dir(), name)
+    removed = False
+    if name and os.path.isfile(path):
+        try:
+            os.remove(path)
+            removed = True
+        except OSError:
+            removed = False
+    msg = ('已删除暂存文件：%s' % name) if removed else ('文件不存在或已删除：%s' % (name or '-'))
+    if _wants_ajax():
+        return jsonify(ok=removed, msg=msg, level='success' if removed else 'error', html=_stage_fragment())
+    flash(msg, 'success' if removed else 'error')
+    return redirect(url_for('dept_testing.task_new'))
 
 
 def _task_gate(preview, product, version):
@@ -933,9 +1123,17 @@ def task_new():
                         except Exception:
                             pass
                         files = [f for f in request.files.getlist('files') if f and f.filename]
-                        saved, skipped = _save_bundle_files(
-                            cid, rid, bundle, files, (request.form.get('file_note') or '').strip())
-                        if bundle and not files and (request.form.get('external_link') or '').strip():
+                        note = (request.form.get('file_note') or '').strip()
+                        saved, skipped = _save_bundle_files(cid, rid, bundle, files, note)
+                        # v17.11.6.0：新建页先上传的暂存文件，建任务成功后搬进正式转测包。
+                        staged = [f['name'] for f in _stage_files()]
+                        if bundle and staged:
+                            s2, k2 = _save_staged_files(cid, rid, bundle, staged, note)
+                            saved += s2
+                            skipped += k2
+                        if staged:
+                            _stage_clear()
+                        if bundle and not files and not staged and (request.form.get('external_link') or '').strip():
                             D.run('UPDATE %s SET external_link=? WHERE id=?' % D.t('qt_transfer_bundles'),
                                   ((request.form.get('external_link') or '').strip(), bundle['id']))
                         msg = '测试任务已创建：%s。转测单已提交研发确认，确认并接测后才能执行。' % result['campaign']['name']
@@ -999,6 +1197,9 @@ def task_new():
         extra_text=effective.get('extra_items') or '',
         external_link_value=effective.get('external_link') or '',
         file_note_value=effective.get('file_note') or '',
+        # v17.11.6.0：新建页“被测文件”是暂存区，页面渲染时必须带出已暂存清单，
+        # 否则局部刷新能看见、一刷新页面又变成空态（暂存文件看着像丢了）。
+        staged_files=_stage_files(),
         transfer_reqs=transfer_reqs, new_req_ids=[], new_feature_codes=new_feature_codes,
         defects=[], defect_total=0, defect_open_total=0, transfer_pick_defects=[], fix_ids=[], regression_selected_ids=[],
         selected_defect_rows=[],
@@ -2157,12 +2358,15 @@ def case_update(cid, case_id):
 
 
 def _platform_users():
-    from app import get_db as main_db
-    try:
-        return [dict(r) for r in main_db().execute(
-            'SELECT username, display_name, department FROM users WHERE is_active=1 AND COALESCE(deleted,0)=0 ORDER BY id').fetchall()]
-    except Exception:
-        return []
+    """v17.11.6.0：一页里被调用 5 次的全员名单，按请求缓存一次。"""
+    def _load():
+        from app import get_db as main_db
+        try:
+            return [dict(r) for r in main_db().execute(
+                'SELECT username, display_name, department FROM users WHERE is_active=1 AND COALESCE(deleted,0)=0 ORDER BY id').fetchall()]
+        except Exception:
+            return []
+    return D.memo(('platform_users',), _load)
 
 
 def _user_label(username, users=None):

@@ -88,7 +88,7 @@
   <div class="do-attention" style="border-color:#86efac;background:#f0fdf4">
     <div>
       <b>下一步：等待版本发布自动关闭</b>
-      <p>产品负责人已验收达成，所属版本尚未发布；发布评审通过后系统会自动关闭此需求，不需要提出人再确认。</p>
+      <p>{% if row['accept_by'] %}验收记录：{{ row['accept_by'] }}{% if row['accept_at'] %} · {{ row['accept_at'] }}{% endif %}。{% endif %}所属版本尚未发布；发布评审通过后系统会自动关闭此需求，不需要提出人再确认。</p>
       <a class="do-btn" style="margin-top:8px;display:inline-flex" href="{{ url_for('version_plan.version_detail', no=row['version_no'], product=row['version_product']) if row['version_product'] else url_for('version_plan.versions') }}">去版本规划 →</a>
     </div>
   </div>

@@ -53,13 +53,54 @@ def _requirement_row(order):
 
 
 def requirement_for(order):
-    """返回需求对应的公共资产需求行；不存在时返回 None。"""
+    """返回需求对应的公共资产需求行；不存在时返回 None。
+
+    v17.11.6.0：需求详情页一个请求里要调 4 次（方案/测试方案/闭环卡各算一遍），
+    这里按需求编号在请求内缓存一份，写操作（sync_demand_requirement）会清掉缓存。
+    """
     ensure()
-    return _requirement_row(order)
+    key = None
+    try:
+        oid = int(_order_value(order, 'id', 0) or 0)
+        no = (_order_value(order, 'no', '') or '').strip()
+        key = ('req_for', oid, no)
+    except Exception:
+        key = None
+    if not key:
+        return _requirement_row(order)
+    return _memo(key, lambda: _requirement_row(order))
+
+
+def _memo(key, fn):
+    try:
+        from flask import g, has_request_context
+        if has_request_context():
+            store = getattr(g, '_td_memo', None)
+            if store is None:
+                store = {}
+                g._td_memo = store
+            if key in store:
+                return store[key]
+            val = fn()
+            store[key] = val
+            return val
+    except Exception:
+        pass
+    return fn()
+
+
+def memo_clear():
+    try:
+        from flask import g, has_request_context
+        if has_request_context():
+            g._td_memo = {}
+    except Exception:
+        pass
 
 
 def sync_demand_requirement(order, scheme=None, actor=''):
     """把需求信息与实现方案同步到公共资产库，返回需求 id。
+    memo_clear()   # v17.11.6.0：有写操作先作废本请求的只读缓存
 
     需求工单是需求与方案的唯一编辑入口；这里只做投影，不反向覆盖工单。
     """
@@ -120,15 +161,25 @@ def sync_demand_requirement(order, scheme=None, actor=''):
 
 
 def _case_rows(req_id):
-    """本需求自己编写的用例；引用用例单独从 link 表读取。"""
+    """本需求自己编写的用例；引用用例单独从 link 表读取。
+
+    v17.11.6.0：需求详情页方案卡与测试方案卡各取一次，按请求缓存（有写操作会清）。
+    """
     if not req_id:
         return []
-    return Q.q('SELECT * FROM %s WHERE requirement_id=? AND campaign_id=0 AND deleted_at IS NULL '
-               'ORDER BY id' % Q.t('qt_cases'), (req_id,))
+    rows = _memo(('case_rows', int(req_id)), lambda: Q.q(
+        'SELECT * FROM %s WHERE requirement_id=? AND campaign_id=0 AND deleted_at IS NULL '
+        'ORDER BY id' % Q.t('qt_cases'), (req_id,)))
+    return [dict(x) for x in rows]
 
 
 def _linked_rows(req_id):
     """需求引用的公共用例：只登记关系，不复制用例正文。"""
+    rows = _memo(('linked_rows', int(req_id or 0)), lambda: _linked_rows_raw(req_id))
+    return [dict(x) for x in rows]
+
+
+def _linked_rows_raw(req_id):
     if not req_id:
         return []
     rows = Q.q('SELECT l.id AS link_id, l.link_source, c.* FROM %s l JOIN %s c ON c.id=l.case_id '

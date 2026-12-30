@@ -221,6 +221,67 @@ def get_db():
 # v16.0.0.0 移植补丁：审批引擎的流程动作写回需要"按插件 id 取库"，
 # 与当前请求所属插件无关。v13.0.0.35 原本没有这个函数，此处按 v15.1 同名实现补齐，
 # 语义保持一致：上传/目录插件取 data/<id>.db，内置插件取平台主库。调用方负责 close()。
+class _ReplayCursor(object):
+    """回放缓存只读结果的轻量游标：支持 fetchone/fetchall/fetchmany/迭代。"""
+
+    __slots__ = ('_rows', '_i', 'rowcount', 'lastrowid', 'description')
+
+    def __init__(self, rows):
+        self._rows = rows
+        self._i = 0
+        self.rowcount = len(rows)
+        self.lastrowid = None
+        self.description = None
+
+    def fetchone(self):
+        if self._i < len(self._rows):
+            self._i += 1
+            return self._rows[self._i - 1]
+        return None
+
+    def fetchall(self):
+        out = self._rows[self._i:]
+        self._i = len(self._rows)
+        return list(out)
+
+    def fetchmany(self, size=1):
+        out = self._rows[self._i:self._i + size]
+        self._i += len(out)
+        return list(out)
+
+    def __iter__(self):
+        while self._i < len(self._rows):
+            row = self._rows[self._i]
+            self._i += 1
+            yield row
+
+    def close(self):
+        return None
+
+
+def _read_cache():
+    try:
+        from flask import g, has_app_context
+        if not has_app_context():
+            return None
+        cache = getattr(g, '_plugin_read_cache', None)
+        if cache is None:
+            cache = {}
+            setattr(g, '_plugin_read_cache', cache)
+        return cache
+    except Exception:
+        return None
+
+
+def _read_cache_clear():
+    try:
+        from flask import g, has_app_context
+        if has_app_context():
+            setattr(g, '_plugin_read_cache', {})
+    except Exception:
+        pass
+
+
 class _RequestScopedConnection(object):
     """请求内共享的插件库连接代理。
 
@@ -237,6 +298,34 @@ class _RequestScopedConnection(object):
 
     def close(self):
         return None
+
+    # v17.11.6.0：同一请求内重复的「库结构探测」只做一次。
+    # 页面各卡片反复 PRAGMA table_info / 查 sqlite_master 判断字段存在（转测单页一轮十几条），
+    # 这类元数据在请求内不会变，缓存没有脏读风险；业务数据一律不缓存（写后立刻要读到新值）。
+    def execute(self, sql, *args, **kwargs):
+        conn = object.__getattribute__(self, '_conn')
+        key = None
+        try:
+            if not kwargs and args:
+                text = str(sql).lstrip().lower()
+                if ('sqlite_master' in text) or text.startswith('pragma table_info') \
+                        or text.startswith('pragma index_list') or text.startswith('pragma index_info'):
+                    key = (id(conn), str(sql), repr(args[0]))
+        except Exception:
+            key = None
+        if key is None:
+            return conn.execute(sql, *args, **kwargs)
+        cache = _read_cache()
+        if cache is not None and key in cache:
+            return _ReplayCursor(cache[key])
+        cur = conn.execute(sql, *args, **kwargs)
+        try:
+            rows = cur.fetchall()
+        except Exception:
+            return cur
+        if cache is not None:
+            cache[key] = rows
+        return _ReplayCursor(rows)
 
     def __getattr__(self, name):
         return getattr(object.__getattribute__(self, '_conn'), name)
@@ -287,6 +376,9 @@ def _cached_plugin_conn(key):
     return None
 
 
+_WAL_OK = set()
+
+
 def get_plugin_db(plugin_id):
     """当前请求的数据库连接：上传插件的请求自动路由到其独立库，其余走主库"""
     pdb = _plugin_db_path(plugin_id)
@@ -310,9 +402,12 @@ def get_plugin_db(plugin_id):
     conn = sqlite3.connect(pdb, timeout=30.0)
     conn.row_factory = sqlite3.Row
     conn.execute('PRAGMA foreign_keys = ON')
+    # v17.11.6.0：WAL 是库文件持久属性，同一进程里每开一次库都回读一次纯属浪费
+    # （慢盘一次 1~2ms，一页开 4~5 条连接就是白等十几毫秒）。进程内记住已确认过的路径。
     try:
-        if (conn.execute('PRAGMA journal_mode').fetchone() or [''])[0].lower() != 'wal':
+        if pdb not in _WAL_OK and (conn.execute('PRAGMA journal_mode').fetchone() or [''])[0].lower() != 'wal':
             conn.execute('PRAGMA journal_mode=WAL')
+        _WAL_OK.add(pdb)
     except Exception:
         pass
     conn.execute('PRAGMA busy_timeout = 30000')
@@ -855,7 +950,7 @@ def _workflow_todos(db, username):
     try:
         rows = db.execute(
             "SELECT t.id, t.name, t.created_at, t.instance_id, i.title, i.def_key, i.current_node, "
-            "i.record_type, i.record_id, i.context_json "
+            "i.record_type, i.record_id, i.context_json, i.initiator_name, i.created_at AS inst_at "
             "FROM wf_tasks t LEFT JOIN wf_instances i ON i.id = t.instance_id "
             "WHERE t.status = 'pending' "
             "  AND (t.assignee_id = ? OR (COALESCE(t.candidate_role,'') <> '' AND t.candidate_role = ?)) "
@@ -884,10 +979,31 @@ def _workflow_todos(db, username):
             level = 'near'
         else:
             level = 'later'
+        # v17.11.6.0：审批行要能直接看懂“这一条是什么单、卡在谁、等了多久”，
+        # 原来只有任务名，审批人得点进去才知道审的是什么。
+        subject = (r['title'] or r['def_key'] or '').strip()
+        node = (r['current_node'] or '').strip()
+        initiator = (r['initiator_name'] or '').strip()
+        waited = None
+        if r['inst_at']:
+            try:
+                waited = (today - datetime.strptime(str(r['inst_at'])[:10], '%Y-%m-%d').date()).days
+            except Exception:
+                waited = None
+        detail_bits = []
+        if subject:
+            detail_bits.append('审批对象：%s' % subject)
+        if node:
+            detail_bits.append('当前节点：%s' % node)
+        if initiator:
+            detail_bits.append('发起人：%s' % initiator)
+        if waited is not None:
+            detail_bits.append('已等待 %d 天' % max(waited, 0))
         items.append({
             'id': r['id'],
             'title': r['name'] or '审批任务',
-            'project': r['title'] or r['def_key'] or '',
+            'project': subject or '',
+            'detail': ' · '.join(detail_bits[1:]) if len(detail_bits) > 1 else ' · '.join(detail_bits),
             'code': '审批',
             'wbs_code': '审批',
             'action': '审批',

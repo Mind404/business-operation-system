@@ -345,11 +345,14 @@ def _same(a, b):
 
 
 def _task(cid):
-    return D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (int(cid),))
+    # v17.11.6.0：一页里 _task 被反复读，按请求缓存（有写操作自动失效）。
+    return dict(D.memo(('lean_task', int(cid)),
+                       lambda: D.one('SELECT * FROM %s WHERE id=?' % D.t('qt_campaigns'), (int(cid),)) or {}))
 
 
 def _rounds(cid):
-    return D.q('SELECT * FROM %s WHERE campaign_id=? ORDER BY id DESC' % D.t('qt_rounds'), (int(cid),))
+    return list(D.memo(('lean_rounds', int(cid)),
+                       lambda: D.q('SELECT * FROM %s WHERE campaign_id=? ORDER BY id DESC' % D.t('qt_rounds'), (int(cid),))))
 
 
 def _round(cid, rid=0):
@@ -633,14 +636,16 @@ def _task_defects(cid, extra_ids=None):
 
 
 def _version_info(product, version):
-    try:
-        from plugin_system import get_plugin_db
-        con = get_plugin_db('version_plan')
-        row = con.execute('SELECT * FROM version_plan_versions WHERE version_no=? AND COALESCE(product_code,"")=?',
-                          (version or '', product or '')).fetchone()
-        return dict(row) if row else {}
-    except Exception:
-        return {}
+    def _load():
+        try:
+            from plugin_system import get_plugin_db
+            con = get_plugin_db('version_plan')
+            row = con.execute('SELECT * FROM version_plan_versions WHERE version_no=? AND COALESCE(product_code,"")=?',
+                              (version or '', product or '')).fetchone()
+            return dict(row) if row else {}
+        except Exception:
+            return {}
+    return dict(D.memo(('lean_version', (product or '', version or '')), _load))
 
 
 DEV_DIRECTIONS = [('protocol', '协议栈'), ('iot', '物联网'), ('platform', '平台侧')]

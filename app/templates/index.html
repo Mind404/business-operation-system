@@ -142,7 +142,7 @@
         <div class="todo-block" data-gid="{{ loop.index0 }}">
             <div class="todo-block-head">
                 <span class="todo-block-name">{{ g.icon }} {{ group_labels.get(g.plugin_id, g.plugin_name) }} · 待办</span>
-                <span class="todo-block-hint">点数字筛选，点任务行跳转</span>
+                <span class="todo-block-hint">点数字筛选，点任务行跳转<span class="todo-collapse" onclick="todoCollapse(this)">收起本组</span></span>
             </div>
 
             <div class="todo-filters">
@@ -182,7 +182,7 @@
                     <tbody>
                     {% for t in g['items'] %}
                     <tr class="todo-tr todo-{{ t['level'] }}" data-level="{{ t['level'] }}" onclick='location.href={{ t["url"]|tojson|safe }}'>
-                        <td class="todo-td-title"><span class="todo-code">{{ t.get('code') or t.get('wbs_code') or '' }}</span>{{ t['title'] }}</td>
+                        <td class="todo-td-title"><span class="todo-code">{{ t.get('code') or t.get('wbs_code') or '' }}</span>{{ t['title'] }}{% if t.get('detail') %}<span class="todo-sub">{{ t['detail'] }}</span>{% endif %}</td>
                         <td class="todo-td-action"><span class="todo-action-pill">{{ t.get('action') or '查看处理' }}</span></td>
                         <td class="todo-td-dim td-proj">{{ t.get('project') or '—' }}</td>
                         <td class="todo-td-dim todo-td-status"><span class="todo-status-pill">{{ t['status'] }}{% if t.get('approval_status') and t.get('approval_status') not in ('已通过','') %} · {{ t['approval_status'] }}{% endif %}</span></td>
@@ -435,6 +435,9 @@
 .todo-filter.f-near.is-active { background: #eff6ff; border-color: #93c5fd; box-shadow: inset 0 0 0 1px #93c5fd; }
 .todo-filter.f-all.is-active { background: #f7f9fc; border-color: #64748b; box-shadow: inset 0 0 0 1px #94a3b8; }
 
+.todo-sub { display:block; margin-top:3px; font-size:12.5px; color:#52637a; font-weight:400; }
+.todo-collapse { margin-left:10px; color:#1d4ed8; cursor:pointer; text-decoration:underline; }
+.todo-collapse:hover { color:#1e3a8a; }
 .todo-list { display: none; margin-top: 12px; border: 1px solid #e2e8f0; border-radius: 6px; overflow: hidden; }
 .todo-list.open { display: block; }
 .todo-list-bar {
@@ -657,6 +660,7 @@ function todoFilter(btn, f) {
     var table = block.querySelector('.todo-table');
     if (table) table.style.display = shown ? '' : 'none';
 
+    block.setAttribute('data-cur-filter', f);
     list.classList.add('open');
 }
 
@@ -664,10 +668,22 @@ function todoFilter(btn, f) {
 // 最近动态分页：面板内直接翻页，能一直看到最早一条
 var logState = { page: 1, size: 10, total: 0, pages: 1 };
 
+// v17.11.6.0：把“收起本组”接到同一套筛选逻辑上（再点当前块=收起）
+function todoCollapse(btn) {
+    var block = btn.closest('.todo-block');
+    if (!block) return;
+    var act = block.querySelector('.todo-filter.is-active') || block.querySelector('.todo-filter.f-all');
+    if (!act) return;
+    todoFilter(act, block.getAttribute('data-cur-filter') || 'all');
+}
+
 document.addEventListener('DOMContentLoaded', function () {
-    // 待办是工作台主体：默认展开“全部任务”，不用先点统计块才看得到清单。
-    var firstAll = document.querySelector('.todo-block .todo-filter.f-all');
-    if (firstAll) todoFilter(firstAll, 'all');
+    // 待办是工作台主体：v17.11.6.0 起每个分组都默认展开“全部任务”。
+    // 原来只展开第一个分组，审批确认组只剩四个统计块，审批人看不到自己待审的单子。
+    document.querySelectorAll('.todo-block').forEach(function (block) {
+        var all = block.querySelector('.todo-filter.f-all');
+        if (all) todoFilter(all, 'all');
+    });
     var list = document.getElementById('activityList');
     if (!list) return;
     logState.total = parseInt(list.getAttribute('data-total') || '0', 10) || 0;

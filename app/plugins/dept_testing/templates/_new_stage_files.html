@@ -1,0 +1,25 @@
+{# v17.11.6.0：新建任务页「被测文件」暂存区（选文件 → 显式上传 → 就地显示/删除） #}
+<div data-attach-field id="newStageFiles" class="qt-new-stage">
+  {% if staged_files %}
+  <ul class="qt-stage-list">
+    {% for f in staged_files %}
+    <li>
+      <span class="qt-stage-name"><b>✓ {{ f.name }}</b></span>
+      <span class="qt-stage-size">{{ f.size_text }}</span>
+      <form method="post" action="{{ url_for('dept_testing.task_new_stage_delete') }}" data-ajax-attach="1" style="margin:0">
+        <input type="hidden" name="name" value="{{ f.name }}">
+        <button type="submit" class="qt-stage-del">删除</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="qt-small qt-muted" style="margin:6px 0 8px">已上传 {{ staged_files|length }} 个文件；提交任务后归入转测包，第一个文件为主包。未提交的草稿 24 小时后自动清理。</p>
+  {% else %}
+  <p class="qt-small qt-muted" style="margin:0 0 8px">还没有上传文件：选好文件后点「上传文件」，上传成功会在下面列出，选错了可直接删除。</p>
+  {% endif %}
+  <form method="post" action="{{ url_for('dept_testing.task_new_stage_upload') }}" enctype="multipart/form-data"
+        data-ajax-attach="1" class="qt-stage-form">
+    <input type="file" name="files" multiple style="font-size:13px">
+    <button type="submit" class="qt-btn qt-btn-sm">上传文件</button>
+  </form>
+</div>
