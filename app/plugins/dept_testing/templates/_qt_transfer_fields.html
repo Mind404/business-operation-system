@@ -1,5 +1,5 @@
 <div class="qt-grid" style="grid-template-columns:repeat(3,minmax(0,1fr))">
-  <div class="qt-field"><label>软件版本编号 * <span class="qt-muted">默认规划版本，可改成构建号；全公司唯一</span></label>
+  <div class="qt-field"><label>软件版本编号 <span class="req">*</span> <span class="qt-muted">默认规划版本，可改成构建号；全公司唯一</span></label>
     <input class="qt-input" name="software_version_code" value="{{ transfer.software_version_code or '' }}" data-auto-value="{{ transfer.software_version_code or '' }}" maxlength="64" {{ 'disabled' if not can_edit_transfer }} required></div>
   <div class="qt-field"><label>转测包（自动带出）</label>
     <div class="qt-note" style="margin:0;padding:7px 9px;font-size:13px">

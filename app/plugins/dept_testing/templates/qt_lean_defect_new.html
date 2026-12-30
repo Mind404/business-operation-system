@@ -71,7 +71,7 @@
         <input class="qt-input" name="title" value="{{ form.title or '' }}" maxlength="120" placeholder="列表里显示的一句话，例如：内场升级后 V2X 消息重复。留空则取描述首行">
       </div>
       <div class="qt-field">
-        <label>缺陷描述 *</label>
+        <label>缺陷描述 <span class="req">*</span></label>
         <textarea class="qt-textarea" name="description" rows="3" required data-paste-img="1" placeholder="一句话说清现象，例如：内场升级后，V2X 消息偶发重复，重启后恢复">{{ form.description }}</textarea>
       </div>
       <div class="qt-field">

@@ -44,7 +44,7 @@
         <input class="vp-input" value="{% for p in products %}{% if p['code'] == product_code %}{{ p['name'] }}（{{ p['code'] }}）{% endif %}{% endfor %}" readonly>
       </div>
       <div class="vp-field">
-        <label class="vp-label">版本号 <span class="vp-req">*</span></label>
+        <label class="vp-label">版本号 <span class="req">*</span></label>
         <input class="vp-input" name="version_no" id="versionNoInput" required placeholder="如 3.4.0"
                value="{{ version_value or '' }}">
         <div id="versionCheckHint" class="vp-small vp-muted" style="margin-top:4px">输入后自动校验该产品下是否重复，不用等提交。</div>

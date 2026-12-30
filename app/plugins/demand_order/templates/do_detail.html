@@ -167,7 +167,7 @@
       <h2>需求定义 <span class="do-muted" style="font-weight:400">{% if can_edit %}可直接修改，保存后留痕{% elif edit_status_locked %}只读（方案已固定或工单已交付，需求定义冻结；需管理员审批解除）{% else %}只读（无编辑权）{% endif %}</span></h2>
       <div class="do-grid">
         <div class="do-field do-span2">
-          <label class="do-label">需求标题</label>
+          <label class="do-label">需求标题 <span class="req">*</span></label>
           {% if can_edit %}<input class="do-input" name="title" value="{{ row['title'] }}" required>
           {% else %}<div class="do-readonly">{{ row['title'] }}</div>{% endif %}
         </div>
@@ -190,7 +190,7 @@
           </select>{% else %}<div class="do-readonly">{{ row['demand_type'] or '—' }}</div>{% endif %}
         </div>
         <div class="do-field">
-          <label class="do-label">产品 / 模组</label>
+          <label class="do-label">产品 / 模组 <span class="req">*</span><span class="do-hint">固定方案前必填</span></label>
           {% if can_edit %}
           {% set cur_prod = row['product_code'] or '' %}
           {% set codes = products|map(attribute='code')|list if products else [] %}
@@ -378,14 +378,14 @@
           <small>接收人会在「我的待办」看到待方案</small>
         </div>
         <label class="do-transfer-field">
-          <span>接收人</span>
+          <span>接收人 <span class="req">*</span></span>
           <select class="do-select" name="target" required data-searchable>
             <option value="">选择接收人</option>
             {% for u in users if u.username != row['scheme_owner'] %}<option value="{{ u.username }}">{{ u.display_name or u.username }}</option>{% endfor %}
           </select>
         </label>
         <label class="do-transfer-field">
-          <span>转派原因</span>
+          <span>转派原因 <span class="req">*</span></span>
           <input class="do-input" name="reason" required minlength="5" placeholder="写清交接原因（至少 5 个字）">
         </label>
         <button class="do-btn do-transfer-btn" type="submit">转派方案负责人</button>
@@ -406,7 +406,7 @@
       <div class="do-sec">
         <div class="do-sec-head"><span class="do-sec-no">1</span><div><b>方案定义</b><span>怎么做、什么时候做完；等级和实现方案是后续排版本的前提</span></div></div>
         <div class="do-grid">
-          <div class="do-field"><label class="do-label">方案等级</label>
+          <div class="do-field"><label class="do-label">方案等级 <span class="req">*</span><span class="do-hint">固定方案前必选</span></label>
             <select class="do-select" name="level" form="schemeForm" {{ 'disabled' if not can_scheme_edit }}>
               <option value="">未定</option>
               {% for code,label,decider in LEVELS %}<option value="{{ code }}" {{ 'selected' if (scheme and scheme['level']==code) or ((not scheme or not scheme['level']) and row['level']==code) }}>{{ label }} · {{ decider }}</option>{% endfor %}
@@ -415,7 +415,7 @@
             <div class="do-readonly" style="background:#f8fafc">{{ row['scheme_output_date'] or (scheme['scheme_output_date'] if scheme else '') or '未指定' }}</div>
           </div>
           <div class="do-field"><label class="do-label">计划开发完成</label><input class="do-input" type="date" name="dev_done_date" form="schemeForm" value="{{ scheme['dev_done_date'] if scheme else '' }}" {{ 'disabled' if not can_scheme_edit }}></div>
-          <div class="do-field do-span3"><label class="do-label">实现方案 <em class="do-req">*</em><span class="do-hint">锁定前必填</span></label><textarea class="do-textarea" name="dev_plan" form="schemeForm" data-paste-img="1" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['dev_plan'] if scheme else '' }}</textarea>
+          <div class="do-field do-span3"><label class="do-label">实现方案 <span class="req">*</span><span class="do-hint">锁定前必填</span></label><textarea class="do-textarea" name="dev_plan" form="schemeForm" data-paste-img="1" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['dev_plan'] if scheme else '' }}</textarea>
             {% if can_scheme_edit %}<input type="hidden" name="dev_plan__paste" form="schemeForm" value="{{ paste_tokens('demand', row['id'], 'dev_plan')|join(',') }}">{% endif %}
             {# v17.9.53.2：编辑态不再重复渲染图文，缩略图条已能查看/取消 #}
             {{ scheme_attachment('dev_plan', '实现方案', scheme_files.get('dev_plan', []), row['id'], can_scheme_edit, '可上传：方案文档、流程图、接口说明；只填上方文本也可以。') }}</div>
@@ -426,8 +426,8 @@
       <div class="do-sec">
         <div class="do-sec-head"><span class="do-sec-no">2</span><div><b>验收与自测</b><span>验收标准要能逐条判断；自测点一行一条，后续转测直接引用</span></div></div>
         <div class="do-grid">
-          <div class="do-field do-span3"><label class="do-label">验收标准 <em class="do-req">*</em><span class="do-hint">需求人逐条确认，锁定前必填</span></label><textarea class="do-textarea" name="acceptance" form="schemeForm" style="min-height:{{ 96 if can_scheme_edit else 200 }}px" {{ 'disabled' if not can_scheme_edit }}>{{ row['acceptance'] or '' }}</textarea></div>
-          <div class="do-field"><label class="do-label">开发自测点 <em class="do-req">*</em><span class="do-hint">一行一条，附件可选</span></label><textarea class="do-textarea" name="self_test_points" form="schemeForm" style="min-height:140px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['self_test_points'] if scheme else '' }}</textarea>
+          <div class="do-field do-span3"><label class="do-label">验收标准 <span class="req">*</span><span class="do-hint">需求人逐条确认，锁定前必填</span></label><textarea class="do-textarea" name="acceptance" form="schemeForm" style="min-height:{{ 96 if can_scheme_edit else 200 }}px" {{ 'disabled' if not can_scheme_edit }}>{{ row['acceptance'] or '' }}</textarea></div>
+          <div class="do-field"><label class="do-label">开发自测点 <span class="req">*</span><span class="do-hint">一行一条，附件可选</span></label><textarea class="do-textarea" name="self_test_points" form="schemeForm" style="min-height:140px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['self_test_points'] if scheme else '' }}</textarea>
             {{ scheme_attachment('self_test_points', '开发自测点', scheme_files.get('self_test_points', []), row['id'], can_scheme_edit, '可上传：自测清单、自测截图、运行日志；只填上方文本也可以。') }}</div>
           <div class="do-field do-span2"><label class="do-label">测试要点摘要（可选，详细用例在「测试方案」页）</label><textarea class="do-textarea" name="qa_test_points" form="schemeForm" style="min-height:140px" {{ 'disabled' if not can_scheme_edit }}>{{ scheme['qa_test_points'] if scheme else '' }}</textarea>
             {{ scheme_attachment('qa_test_points', '测试要点', scheme_files.get('qa_test_points', []), row['id'], can_scheme_edit, '可上传：测试用例、验收脚本、测试数据说明；详细用例请在「测试方案」页录入，部门测试会直接引用。') }}</div>
@@ -437,7 +437,7 @@
       <div class="do-sec">
         <div class="do-sec-head"><span class="do-sec-no">3</span><div><b>测试方案交接</b><span>{% if scheme_locked %}方案已固定，交接人只读；换人走转派{% elif can_scheme_edit %}固定方案时在此指定，未固定前不占用下一步{% else %}方案固定时一次性指定，未固定前不占用下一步{% endif %}</span></div></div>
         <div class="do-grid">
-          <div class="do-field"><label class="do-label">测试方案确认人</label>
+          <div class="do-field"><label class="do-label">测试方案确认人 <span class="req">*</span><span class="do-hint">固定方案前必填</span></label>
             {% if can_scheme_edit and not scheme_locked %}
             <select class="do-select" name="test_plan_owner" form="schemeForm" data-searchable data-draft-ignore="1">
               <option value="">请选择测试方案确认人</option>
@@ -570,14 +570,14 @@
           <small>接收人会在「我的待办」看到待测试方案</small>
         </div>
         <label class="do-transfer-field">
-          <span>接收人</span>
+          <span>接收人 <span class="req">*</span></span>
           <select class="do-select" name="target" required data-searchable>
             <option value="">选择接收人</option>
             {% for u in users if u.username != row['test_plan_owner'] %}<option value="{{ u.username }}">{{ u.display_name or u.username }}</option>{% endfor %}
           </select>
         </label>
         <label class="do-transfer-field">
-          <span>转派原因</span>
+          <span>转派原因 <span class="req">*</span></span>
           <input class="do-input" name="reason" required minlength="5" placeholder="写清交接原因（至少 5 个字）">
         </label>
         <button class="do-btn do-transfer-btn" type="submit">转派测试方案确认人</button>
@@ -643,7 +643,7 @@
       <form id="tpForm" method="post" enctype="multipart/form-data" action="{{ url_for('demand_order.test_plan_save', order_id=row['id']) }}" data-ajax-save="1">
         <div class="do-ajax-error" hidden></div>
         <div class="do-field">
-          <label class="do-label">测试方案正文 <em class="do-req">*</em><span class="do-hint">锁定测试方案前必填</span></label>
+          <label class="do-label">测试方案正文 <span class="req">*</span><span class="do-hint">锁定测试方案前必填</span></label>
           <textarea class="do-textarea" name="test_plan_note" required style="min-height:150px" data-paste-img="1" placeholder="示例：1. 测试范围：…；2. 测试策略：…；3. 环境与数据：…；4. 准入/准出标准：…">{{ test_plan_text }}</textarea>
           <input type="hidden" name="test_plan_note__paste" value="{{ paste_tokens('demand', row['id'], 'test_plan_note')|join(',') }}">
           {# v17.9.53.2：编辑态不再重复渲染图文 #}
@@ -678,7 +678,9 @@
         <span>本页用例直接写入部门测试「公共资产库」，版本转测时按版本复制快照到测试任务；版本规划、WBS、部门测试都读取同一份需求/方案/用例，不再重复填写。</span>
       </div>
       {# v17.9.53.3：四个数字卡片占位过大，改为一行窄统计 #}
-      <div class="do-case-count">已引用用例 <b>{{ test_summary.case_count }}</b> 条{% if test_summary.case_count %}<span class="do-muted">（已锁定 {{ test_summary.locked_count }} 条）</span>{% endif %}</div>
+      {# v17.11.4.9：括号里不再叫「已锁定」（引用来的用例天生只读，不等于方案已固定） #}
+      {% set _ref_n = test_cases|selectattr('is_linked')|list|length %}
+      <div class="do-case-count">已引用用例 <b>{{ test_summary.case_count }}</b> 条{% if _ref_n %}<span class="do-muted">（其中 {{ _ref_n }} 条为库引用 · 只读）</span>{% endif %}</div>
 
       <div id="case-list"></div>
       {% if test_cases %}
@@ -749,7 +751,7 @@
           <thead><tr><th style="width:145px">编号</th><th>标题</th><th style="width:90px">分类</th><th style="width:90px">环境</th><th style="width:110px">模块</th><th style="width:120px">关联需求</th><th style="width:60px"></th></tr></thead>
           <tbody>
           {% for b in baseline_cases %}
-            <tr>
+            <tr{% if b.is_cited %} class="is-cited" style="background:#f1f5f9"{% endif %}>
               <td><b>{{ b.code }}</b></td>
               <td>{{ b.title }}</td>
               <td>{{ b.case_type or '—' }}</td>
@@ -757,11 +759,16 @@
               <td>{{ b.module_name or b.module or '—' }}</td>
               <td>{{ b.demand_no_show or '—' }}</td>
               <td>
+                {% if b.is_cited %}
+                {# v17.11.4.9：已引用就地标出来，别让人以为什么都没发生 #}
+                <span class="do-muted" style="font-size:12.5px;white-space:nowrap">已引用</span>
+                {% else %}
                 <form method="post" action="{{ url_for('demand_order.test_case_ref_add', order_id=row['id']) }}" onsubmit="return caseRefPost(this)" style="display:inline">
                   <input type="hidden" name="case_id" value="{{ b.id }}">
                   <input type="hidden" name="back_q" value="{{ baseline_keyword }}"><input type="hidden" name="back_type" value="{{ baseline_type }}"><input type="hidden" name="back_env" value="{{ baseline_env }}"><input type="hidden" name="back_page" value="{{ baseline_page }}">
                   <button class="do-btn" type="submit" style="padding:3px 8px;font-size:12.5px">引用</button>
                 </form>
+                {% endif %}
               </td>
             </tr>
           {% endfor %}
@@ -799,7 +806,7 @@
             id="caseForm" onsubmit="return caseSavePost(this)">
         <input type="hidden" name="case_id" value="{{ edit_case['id'] if edit_case else '' }}">
         <div class="do-grid">
-          <div class="do-field do-span3"><label class="do-label">用例标题 *</label><input class="do-input" name="title" value="{{ edit_case['title'] if edit_case else '' }}" placeholder="例如：远程控制响应超时后自动重连" required></div>
+          <div class="do-field do-span3"><label class="do-label">用例标题 <span class="req">*</span></label><input class="do-input" name="title" value="{{ edit_case['title'] if edit_case else '' }}" placeholder="例如：远程控制响应超时后自动重连" required></div>
           <div class="do-field"><label class="do-label">用例分类 <span class="do-muted">（可自由填写）</span></label><input class="do-input" name="case_type" list="doCaseTypeOptions" value="{{ edit_case['case_type'] if edit_case else '' }}" placeholder="如：功能 / 接口 / 回归"></div>
           <div class="do-field"><label class="do-label">测试环境 <span class="do-muted">（可自由填写）</span></label><input class="do-input" name="test_env" list="doTestEnvOptions" value="{{ edit_case['test_env'] if edit_case else '' }}" placeholder="如：内场 / 外场 / 客户环境"></div>
           <div class="do-field"><label class="do-label">优先级</label><select class="do-select" name="priority">{% for p in test_priorities %}<option value="{{ p }}" {{ 'selected' if (edit_case and edit_case['priority']==p) or (not edit_case and p=='中') }}>{{ p }}</option>{% endfor %}</select></div>
@@ -849,7 +856,9 @@
     {% endif %}
     {% endif %}
 
-    {% if test_summary.locked %}
+    {# v17.11.4.9：这张卡只在「测试方案真的固定过」时出现（test_plan_locked_at）。
+       原来按「每条用例都只读」来判，引用一条公共用例就会冒出「已锁定」，和下面还能继续加用例自相矛盾。 #}
+    {% if test_locked %}
     <div class="do-card" id="tpLockedCard" style="border-color:#bbf7d0;background:#f7fffb">
       <h2>测试方案已锁定 <span class="do-muted" style="font-weight:400">版本规划已可见</span></h2>
       <p class="do-muted" style="margin:0 0 10px">测试方案已锁定：共 {{ test_summary.locked_count }} 条用例{% set ref_n = test_cases|selectattr('is_linked')|list|length %}{% if ref_n %}（其中 {{ ref_n }} 条为公共用例引用，公共库不产生副本）{% endif %}；转测时按版本快照复制到对应测试任务。</p>
@@ -1078,7 +1087,7 @@
         <div class="loop-callout warn" style="margin-top:12px"><b>验收前仍有缺口</b><span>{{ loop['blocker_text'] }}。可以先退回重做，不建议直接接受风险。</span></div>
         {% endif %}
         <form method="post" action="{{ url_for('demand_order.accept', order_id=row['id']) }}" style="margin-top:12px">
-          <label class="do-label">产品验收意见 *（对照验收标准逐条说明是否达成、接受/不接受什么风险）</label>
+          <label class="do-label">产品验收意见 <span class="req">*</span>（对照验收标准逐条说明是否达成、接受/不接受什么风险）</label>
           <textarea class="do-textarea" name="accept_note" required placeholder="如：3 条验收标准已达成；已知问题 1 项为低概率唤醒延迟，接受该风险，上线后按灰度策略兜底"></textarea>
           <div class="do-actions">
             <button class="do-btn primary" type="submit" name="result" value="pass" onclick="return BosDialog.guard(this, '确认接受当前测试结论和风险，完成产品验收？验收后还要等版本发布评审，通过后系统自动关闭工单。')">接受风险并验收</button>
@@ -1210,7 +1219,7 @@
         </div>
 
         <div class="dc-sec">
-          <div class="dc-lbl">结项类型 <em>*</em></div>
+          <div class="dc-lbl">结项类型 <span class="req">*</span></div>
           <label class="dc-opt"><input type="radio" name="close_type" value="done" {{ 'checked' if (wbs_evidence and wbs_evidence.total and not wbs_evidence.pending) and not row['version_no'] }} {{ 'disabled' if (not wbs_evidence or not wbs_evidence.total or wbs_evidence.pending) or row['version_no'] }}>
             <span><b>完成</b><i>纳入 WBS 并做完，不排版本</i></span></label>
           <label class="dc-opt"><input type="radio" name="close_type" value="cancel" {{ 'checked' if (not wbs_evidence or not wbs_evidence.total or wbs_evidence.pending) or row['version_no'] }}>
@@ -1218,7 +1227,7 @@
         </div>
 
         <div class="dc-sec">
-          <div class="dc-lbl">结项说明 <em>*</em><span class="dc-hint">至少 4 个字；做完的写交付了什么，取消的写为什么不做</span></div>
+          <div class="dc-lbl">结项说明 <span class="req">*</span><span class="dc-hint">至少 4 个字；做完的写交付了什么，取消的写为什么不做</span></div>
           <textarea class="do-textarea" name="close_reason" id="dcReason" data-paste-img="1" required minlength="4" rows="4"
                     placeholder="{{ '例：WBS 任务全部完成，交付物已归档，现场已按新方案验收。' if (wbs_evidence and wbs_evidence.total and not wbs_evidence.pending) else '例：需求方确认本期不做，转由下一年度版本统一考虑。' }}"></textarea>
           <input type="hidden" name="close_reason__paste" value="">
@@ -1336,8 +1345,18 @@ document.addEventListener('keydown', function(e){
 (function(){
   /* v17.11.3.1：把「固定条件提示卡」也纳入局部刷新，否则保存用例后提示/计数还是旧的 */
   /* v17.11.4.3：锁定后整页的形态会换（用例表单/操作条消失、「测试方案已锁定」卡片出现），
-     这两块也要跟着换；新页面里已经不该出现的块，旧页面里要一并删掉，不能留着过期表单。 */
-  var PART_IDS = ['caseBlock', 'case-form', 'tpFixGate', 'tpActionBar', 'tpLockedCard'];
+     这两块也要跟着换；新页面里已经不该出现的块，旧页面里要一并删掉，不能留着过期表单。
+     v17.11.4.9：反过来「新出现」的块要就地插上（锁定卡），不再整页换新——
+     整页重载会冲掉未上传的附件选择、滚动位置和页内状态。用例库区块也一起刷新，
+     这样刚引用过的那行会就地变成「已引用」。 */
+  var PART_IDS = ['caseBlock', 'caseLibBlock', 'case-form', 'tpFixGate', 'tpActionBar', 'tpLockedCard'];
+
+  function mountPart(node){
+    var anchor = document.getElementById('caseBlock') || document.getElementById('caseLibBlock');
+    if(!anchor || !anchor.parentNode){ return false; }
+    anchor.parentNode.insertBefore(node, anchor.nextSibling);
+    return true;
+  }
 
   function applyCaseParts(doc){
     var applied = 0;
@@ -1346,15 +1365,23 @@ document.addEventListener('keydown', function(e){
       var fresh = doc.getElementById(id);
       var cur = document.getElementById(id);
       if(!fresh){
-        if(cur){ cur.parentNode.removeChild(cur); }
+        if(cur){ cur.parentNode.removeChild(cur); applied++; }
         continue;
       }
-      if(!cur){ continue; }
+      if(!cur){
+        if(mountPart(fresh.cloneNode(true))){ applied++; }
+        continue;
+      }
       cur.innerHTML = fresh.innerHTML;
       if(fresh.className){ cur.className = fresh.className; }
       applied++;
     }
     return applied > 0;
+  }
+
+  function samePage(a, b){
+    try { return new URL(a, location.href).pathname === new URL(b, location.href).pathname; }
+    catch(e){ return true; }
   }
 
   function afterApply(url){
@@ -1363,31 +1390,39 @@ document.addEventListener('keydown', function(e){
   }
 
   function postLocal(form, confirmText){
-    if(confirmText){ return BosDialog.guard(form, confirmText); }
     if(!form || !window.fetch){ window.__formLeaving=true; try { form.submit(); } catch(e){} return false; }
-    var y = window.scrollY || window.pageYOffset || 0;
-    var box = document.getElementById('caseBlock');
-    if(box){ box.style.opacity = '0.6'; }
-    /* bos-save:action 用例增删/引用：提交后整块局部重绘，正文由 ajax-save 单独负责 */
-    fetch(form.getAttribute('action'), {method:'POST', body:new FormData(form), credentials:'same-origin'})
-      .then(function(r){ return r.text().then(function(h){ return {html:h, url:r.url}; }); })
-      .then(function(res){
-        if(box){ box.style.opacity = ''; }
-        var doc = new DOMParser().parseFromString(res.html, 'text/html');
-        /* v17.11.4.3：锁定后新出现的「测试方案已锁定」卡片是页面级兄弟块，局部替换塞不进去；
-           这种情况直接整页换新，避免出现「库已锁定、屏上还是可编辑表单」的旧画面。 */
-        var needFull = !!(doc.getElementById('tpLockedCard') && !document.getElementById('tpLockedCard'));
-        if(needFull || !applyCaseParts(doc)){
-          /* v17.11.4.8：整页换新走统一出口：先 flush 本机草稿，再豁免这一次离页提示 */
-          if(window.BosSave && window.BosSave.leave){ window.BosSave.leave(res.url, {replace:true}); }
-          else { location.replace(res.url); }
-          return;
-        }
-        afterApply(res.url);
-        var maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-        window.scrollTo(0, Math.min(y, maxY));
-      })
-      .catch(function(){ if(box){ box.style.opacity = ''; } window.__formLeaving=true; try { form.submit(); } catch(e){} });
+    /* v17.11.4.9：确认框必须在本函数里问完再走 AJAX。
+       原来把确认交给 BosDialog.guard，guard 确认后 requestSubmit 会再走一次原生提交 →
+       点「移除引用」确认完还是整页刷新（实测 window 标记丢失）。 */
+    var doPost = function(){
+      var y = window.scrollY || window.pageYOffset || 0;
+      var box = document.getElementById('caseBlock');
+      if(box){ box.style.opacity = '0.6'; }
+      /* bos-save:action 用例增删/引用：提交后整块局部重绘，正文由 ajax-save 单独负责 */
+      fetch(form.getAttribute('action'), {method:'POST', body:new FormData(form), credentials:'same-origin'})
+        .then(function(r){ return r.text().then(function(h){ return {html:h, url:r.url}; }); })
+        .then(function(res){
+          if(box){ box.style.opacity = ''; }
+          var doc = new DOMParser().parseFromString(res.html, 'text/html');
+          /* v17.11.4.3：锁定后新出现的「测试方案已锁定」卡片是页面级兄弟块，局部替换原来看不见；
+             v17.11.4.9：改为就地插入，只有被服务端带到别的页面（无权限/流程跳走）才整页换新。 */
+          if(!samePage(res.url, location.href) || !applyCaseParts(doc)){
+            /* v17.11.4.8：整页换新走统一出口：先 flush 本机草稿，再豁免这一次离页提示 */
+            if(window.BosSave && window.BosSave.leave){ window.BosSave.leave(res.url, {replace:true}); }
+            else { location.replace(res.url); }
+            return;
+          }
+          afterApply(res.url);
+          var maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+          window.scrollTo(0, Math.min(y, maxY));
+        })
+        .catch(function(){ if(box){ box.style.opacity = ''; } window.__formLeaving=true; try { form.submit(); } catch(e){} });
+    };
+    if(confirmText && window.BosDialog && window.BosDialog.confirm){
+      window.BosDialog.confirm(confirmText).then(function(ok){ if(ok){ doPost(); } });
+      return false;
+    }
+    doPost();
     return false;
   }
 

@@ -145,6 +145,15 @@ def _linked_rows(req_id):
     return out
 
 
+def linked_case_ids(req_id):
+    """当前需求已引用的公共用例 id 集合（v17.11.4.9：列表标「已引用」用）。"""
+    if not req_id:
+        return set()
+    rows = Q.q('SELECT case_id FROM %s WHERE requirement_id=? AND deleted_at IS NULL'
+               % Q.t('qt_req_case_links'), (int(req_id),))
+    return {int(r['case_id']) for r in rows}
+
+
 # v17.11.3.1：锁定前的完整性口径只此一处（标题/优先级/步骤/预期，前置条件可空）。
 # 原来界面用「已锁定条数」判能否锁定，等于锁定要求自己先锁上，按钮永远点不动。
 CASE_REQUIRED = ('title', 'priority', 'steps', 'expected')

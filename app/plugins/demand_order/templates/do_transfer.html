@@ -33,29 +33,29 @@
     <p class="do-muted" style="margin:-6px 0 12px">优先级、需求类型、需求类别是质量系统的固定枚举，给了默认值可改；体制类型和所属模块已按你的要求改成自由文本，必填。</p>
     <div class="do-grid">
       <div class="do-field">
-        <label class="do-label">需求优先级 *</label>
+        <label class="do-label">需求优先级 <span class="req">*</span></label>
         <select class="do-select" name="qt_priority" required>
           {% for p in qt_priorities %}<option value="{{ p }}" {{ 'selected' if p==default_priority }}>{{ p }}</option>{% endfor %}
         </select>
       </div>
       <div class="do-field">
-        <label class="do-label">需求类型 *</label>
+        <label class="do-label">需求类型 <span class="req">*</span></label>
         <select class="do-select" name="qt_req_type" required>
           {% for p in qt_req_types %}<option value="{{ p }}" {{ 'selected' if p==default_req_type }}>{{ p }}</option>{% endfor %}
         </select>
       </div>
       <div class="do-field">
-        <label class="do-label">需求类别 *</label>
+        <label class="do-label">需求类别 <span class="req">*</span></label>
         <select class="do-select" name="qt_source" required>
           {% for p in qt_sources %}<option value="{{ p }}" {{ 'selected' if p==default_source }}>{{ p }}</option>{% endfor %}
         </select>
       </div>
       <div class="do-field">
-        <label class="do-label">体制类型 *（自由填写）</label>
+        <label class="do-label">体制类型 <span class="req">*</span>（自由填写）</label>
         <input class="do-input" name="qt_system_type" required maxlength="50" placeholder="如 移动通信 / 物联网 / NB-IoT">
       </div>
       <div class="do-field">
-        <label class="do-label">所属模块 *（自由填写）</label>
+        <label class="do-label">所属模块 <span class="req">*</span>（自由填写）</label>
         <input class="do-input" name="qt_module" required maxlength="50" placeholder="如 协议栈 / 物理层 / 平台 / 驱动">
       </div>
     </div>

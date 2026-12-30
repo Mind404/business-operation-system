@@ -239,7 +239,7 @@
         <form method="post" action="{{ url_for('dept_testing.task_independent_round_new', cid=camp.id) }}" style="margin-top:10px">
           <input type="hidden" name="next" value="1">
           <div class="qt-note" style="margin-bottom:10px">独立测试没有版本可以“回归”，复测就在同一任务里新开一轮：沿用上一轮的全部需求与用例，免会签，可直接执行。</div>
-          <div class="qt-field"><label>本轮重点 *</label><input class="qt-input" name="description" required placeholder="如：复测低温唤醒失败项 + 补充 8 小时稳定性"></div>
+          <div class="qt-field"><label>本轮重点 <span class="req">*</span></label><input class="qt-input" name="description" required placeholder="如：复测低温唤醒失败项 + 补充 8 小时稳定性"></div>
           <div class="qt-field"><label>验证重点</label><input class="qt-input" name="focus" placeholder="本轮风险点 / 重点关注"></div>
           <div class="qt-field"><label>起止时间</label><div class="qt-inline"><input class="qt-input" type="date" name="start_date"><input class="qt-input" type="date" name="end_date"></div></div>
           <div class="qt-field"><label>追加复验缺陷 <span class="qt-muted" style="margin-left:4px">可选，从缺陷台账多选</span></label>
@@ -255,10 +255,10 @@
         <summary>+ 新建迭代</summary>
         <form method="post" action="{{ url_for('dept_testing.round_new', cid=camp.id) }}" style="margin-top:10px">
           <input type="hidden" name="next" value="{{ url_for('dept_testing.task_detail', cid=camp.id, tab='transfer') }}">
-          <div class="qt-field"><label>迭代版本号 *</label><input class="qt-input" name="version_no" required placeholder="如 4.2.1"></div>
+          <div class="qt-field"><label>迭代版本号 <span class="req">*</span></label><input class="qt-input" name="version_no" required placeholder="如 4.2.1"></div>
           <div class="qt-field"><label>迭代名称</label><input class="qt-input" name="name" placeholder="留空等于版本号"></div>
           <div class="qt-field"><label>起止时间</label><div class="qt-inline"><input class="qt-input" type="date" name="start_date"><input class="qt-input" type="date" name="end_date"></div></div>
-          <div class="qt-field"><label>本迭代修改点 * <span class="qt-muted" style="margin-left:4px">写清本次改什么、为什么迭代</span></label><textarea class="qt-input" name="description" rows="3" required placeholder="如：修复 2.0.0 遗留的 3 条缺陷；优化重连时序；补充低温启动回归"></textarea></div>
+          <div class="qt-field"><label>本迭代修改点 <span class="req">*</span> <span class="qt-muted" style="margin-left:4px">写清本次改什么、为什么迭代</span></label><textarea class="qt-input" name="description" rows="3" required placeholder="如：修复 2.0.0 遗留的 3 条缺陷；优化重连时序；补充低温启动回归"></textarea></div>
           <div class="qt-field"><label>纯回归迭代</label>
             <div class="qt-inline">
               <select class="qt-input" name="pure_regression">
@@ -1081,7 +1081,7 @@
         <div class="qt-small qt-muted qt-defect-hint" style="grid-column:1/-1;min-height:16px"></div>
         <input type="hidden" name="round_id" value="{{ round.id if round else 0 }}">
         <div class="qt-field full"><label>标题</label><input class="qt-input" name="title" maxlength="120" placeholder="列表里显示的一句话；留空取描述首行"></div>
-        <div class="qt-field full"><label>缺陷描述 *</label><input class="qt-input" name="description" required placeholder="一句话说清现象；复现步骤写在下面"></div>
+        <div class="qt-field full"><label>缺陷描述 <span class="req">*</span></label><input class="qt-input" name="description" required placeholder="一句话说清现象；复现步骤写在下面"></div>
         <div class="qt-field"><label>严重程度</label><select class="qt-input" name="severity">{% for x in defect_severity %}<option>{{ x }}</option>{% endfor %}</select></div>
         <div class="qt-field"><label>优先级</label><select class="qt-input" name="priority">{% for x in defect_priority %}<option>{{ x }}</option>{% endfor %}</select></div>
         <div class="qt-field"><label>缺陷类型</label><select class="qt-input" name="defect_type">{% for x in defect_type %}<option>{{ x }}</option>{% endfor %}</select></div>

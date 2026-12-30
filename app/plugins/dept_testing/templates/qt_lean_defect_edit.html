@@ -43,7 +43,7 @@
     <form method="post" action="{{ url_for('dept_testing.task_defect_edit', cid=camp.id, bid=defect.id) }}" class="qt-def-edit">
       <input type="hidden" name="return_to" value="{{ return_to }}">
       <div class="qt-field full"><label>标题</label><input class="qt-input" name="title" value="{{ defect.title or '' }}" maxlength="120" placeholder="列表里显示的一句话；留空取描述首行"></div>
-      <div class="qt-field full"><label>缺陷描述 *</label><textarea class="qt-input" name="description" rows="3" data-paste-img="1" required>{{ defect.description or '' }}</textarea>
+      <div class="qt-field full"><label>缺陷描述 <span class="req">*</span></label><textarea class="qt-input" name="description" rows="3" data-paste-img="1" required>{{ defect.description or '' }}</textarea>
         <input type="hidden" name="description__paste" value="{{ paste_tokens('defect', defect.id, 'description')|join(',') }}">
         {# v17.9.53.2：编辑态不再重复渲染一遍图文 #}
         <div class="qt-small qt-muted">可以直接 Ctrl+V 贴截图，正文里会显示成 [图1] 这样的占位符。</div></div>

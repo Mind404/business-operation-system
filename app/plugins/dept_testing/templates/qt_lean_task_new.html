@@ -38,13 +38,13 @@
           <h3><span class="no">1</span>任务与版本</h3>
           <p class="sub">先选产品和版本；版本规划里已有的需求、实现方案、变更范围会自动带出。</p>
           <div class="qt-grid" style="grid-template-columns:1fr 1fr">
-            <div class="qt-field"><label>产品 *</label>
+            <div class="qt-field"><label>产品 <span class="req">*</span></label>
               <select class="qt-select" name="product" required onchange="qtChangeProduct()" data-draft-ignore="1">
                 <option value="">请选择产品</option>
                 {% for p in products %}<option value="{{ p.code }}" {{ 'selected' if product == p.code }}>{{ p.name or p.code }}（{{ p.code }}）</option>{% endfor %}
               </select>
             </div>
-            <div class="qt-field"><label>版本 *</label>
+            <div class="qt-field"><label>版本 <span class="req">*</span></label>
               <select class="qt-select" name="version" required {{ 'disabled' if not product }} onchange="qtChangeVersion()" data-draft-ignore="1">
                 <option value="">请选择版本</option>
                 {% for v in versions %}<option value="{{ v.version_no }}" {{ 'selected' if version == v.version_no }}>{{ v.version_no }} · {{ v.status }}{% if not product %} · {{ v.product_code }}{% endif %}</option>{% endfor %}
@@ -54,7 +54,7 @@
           </div>
           <div class="qt-grid" style="grid-template-columns:1.2fr .8fr .8fr;margin-top:10px">
             <div class="qt-field"><label>任务名称</label><input class="qt-input" name="name" value="{{ (product ~ ' · ' ~ version ~ ' 版本转测') if product and version else '' }}" placeholder="默认按产品与版本生成" readonly></div>
-            <div class="qt-field"><label>测试负责人（接测人） *</label><input class="qt-input" name="owner" value="{{ owner_value or '' }}" data-auto-value="{{ owner_value or '' }}" data-tester-input placeholder="填测试执行人，如 wang.qa" list="qt-users" required oninput="qtSyncTester(this)"><datalist id="qt-users">{% for u in users or [] %}<option value="{{ u.username }}">{{ u.display_name or u.username }} · {{ u.department or '' }}</option>{% endfor %}</datalist></div>
+            <div class="qt-field"><label>测试负责人（接测人） <span class="req">*</span></label><input class="qt-input" name="owner" value="{{ owner_value or '' }}" data-auto-value="{{ owner_value or '' }}" data-tester-input placeholder="填测试执行人，如 wang.qa" list="qt-users" required oninput="qtSyncTester(this)"><datalist id="qt-users">{% for u in users or [] %}<option value="{{ u.username }}">{{ u.display_name or u.username }} · {{ u.department or '' }}</option>{% endfor %}</datalist></div>
             <div class="qt-field"><label>计划发布日期 <span class="qt-muted">版本对外节点</span></label><input class="qt-input" type="date" name="plan_release_date" value="{{ plan_release_value or '' }}" data-auto-value="{{ plan_release_value or '' }}"></div>
           </div>
           <div class="qt-grid" style="grid-template-columns:1fr 1fr 1fr;margin-top:10px">

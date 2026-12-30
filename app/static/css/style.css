@@ -1676,7 +1676,10 @@ small, .text-sm { font-size: 13px; }
 .panel-header { border-bottom: 1px solid #edf2f8; }
 .panel-header h3 { font-weight: 700; letter-spacing: -.1px; }
 .form-group label { font-weight: 700; color: #31435c; letter-spacing: .1px; }
-.form-group label .req, .req { color: #c2410c; font-weight: 800; }
+/* v17.11.4.9：全站必填星标只此一处口径（正红 #dc2626、加粗、紧贴字段名）。
+   .do-req / .vp-req 等历史类名保留为别名，颜色指向同一值，避免各页各写一套。 */
+.form-group label .req, .req,
+.do-req, .vp-req, .qt-req-star { color: #dc2626; font-weight: 800; }
 .form-group input[type="text"],
 .form-group input[type="number"],
 .form-group input[type="date"],

@@ -4024,6 +4024,17 @@ def detail(order_id):
         keyword=baseline_keyword, case_type=baseline_type, test_env=baseline_env,
         include_disabled=False, limit=baseline_per,
         offset=(baseline_page - 1) * baseline_per)
+    # v17.11.4.9：用例库里已引用过的行就地标「已引用」，不用整页刷新也能看出刚引过哪条。
+    try:
+        _cited_req = test_design.requirement_for(dict(row))
+        _cited_ids = test_design.linked_case_ids(int(_cited_req['id'])) if _cited_req else set()
+    except Exception:
+        _cited_ids = set()
+    for _b in baseline_list:
+        try:
+            _b['is_cited'] = int(_b.get('id') or 0) in _cited_ids
+        except Exception:
+            _b['is_cited'] = False
     can_review = _can_review(row)
     # “报缺陷”默认只给直接参与测试/研发的人；管理者、提出人折叠到“更多操作”，减少误触。
     def _assigned_to_me(*values):

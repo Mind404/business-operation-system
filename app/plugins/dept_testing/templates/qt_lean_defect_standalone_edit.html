@@ -68,7 +68,7 @@
     <div class="form-section">
       <div class="form-section-title">问题描述</div>
       <div class="qt-field">
-        <label>缺陷描述 *</label>
+        <label>缺陷描述 <span class="req">*</span></label>
         <input class="qt-input" name="title" value="{{ defect.title or '' }}" maxlength="120" placeholder="列表里显示的一句话；留空取描述首行" style="margin-bottom:8px">
         <textarea class="qt-textarea" name="description" rows="3" required data-paste-img="1" placeholder="一句话说清现象；截图可直接 Ctrl+V 贴进来">{{ defect.description or '' }}</textarea>
         <input type="hidden" name="description__paste" value="{{ paste_tokens('defect', defect.id, 'description')|join(',') }}">

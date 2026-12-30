@@ -82,13 +82,13 @@
     <form method="post" action="{{ url_for('register') }}">
         <input type="text" name="company" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px;" aria-hidden="true">
         <div class="form-group">
-            <label>登录账号 <span style="color:#dc2626;">*</span></label>
+            <label>登录账号 <span class="req">*</span></label>
             <input type="text" name="username" class="form-control" value="{{ form.username }}" maxlength="32"
                    placeholder="如 zhangsan" required autofocus>
             <div class="hint">3–32 位字母、数字、点、下划线或短横线</div>
         </div>
         <div class="form-group">
-            <label>姓名 <span style="color:#dc2626;">*</span></label>
+            <label>姓名 <span class="req">*</span></label>
             <input type="text" name="display_name" class="form-control" value="{{ form.display_name }}" maxlength="30"
                    placeholder="如 张三" required>
         </div>
@@ -99,7 +99,7 @@
             <div class="hint">只用来接收“工作台有新待办”的入口提醒；不填也能正常使用系统。</div>
         </div>
         <div class="form-group">
-            <label>密码 <span style="color:#dc2626;">*</span></label>
+            <label>密码 <span class="req">*</span></label>
             <input type="password" name="password" class="form-control" minlength="6" maxlength="64"
                    placeholder="至少 6 位" required>
         </div>

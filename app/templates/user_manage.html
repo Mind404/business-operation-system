@@ -59,11 +59,11 @@
     <h3 style="margin:0 0 14px;font-size:15px;color:#111827;">➕ 创建新用户</h3>
     <form method="post" action="{{ url_for('admin_user_create') }}" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;">
         <div>
-            <label style="font-size:13px;color:#52637a;">登录名（必填）</label>
+            <label style="font-size:13px;color:#52637a;">登录名 <span class="req">*</span></label>
             <input name="username" required placeholder="如 zhangsan" style="display:block;padding:7px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:13.5px;width:160px;">
         </div>
         <div>
-            <label style="font-size:13px;color:#52637a;">初始密码（必填，至少4位）</label>
+            <label style="font-size:13px;color:#52637a;">初始密码 <span class="req">*</span>（至少4位）</label>
             <input name="password" required placeholder="如 123456" style="display:block;padding:7px 10px;border:1px solid #d1d5db;border-radius:6px;font-size:13.5px;width:130px;">
         </div>
         <div>
@@ -201,7 +201,7 @@
                 <td colspan="8" style="padding:10px 14px;">
                     <form method="post" action="{{ url_for('admin_user_reset_pwd', uid=u.id) }}" style="display:flex;gap:10px;align-items:flex-end;">
                         <div>
-                            <label style="font-size:13px;color:#52637a;">新密码（至少4位）</label>
+                            <label style="font-size:13px;color:#52637a;">新密码 <span class="req">*</span>（至少4位）</label>
                             <input name="new_password" required placeholder="输入新密码" style="display:block;padding:6px 9px;border:1px solid #d1d5db;border-radius:5px;font-size:13.5px;width:160px;">
                         </div>
                         <button type="submit" style="padding:6px 16px;background:#d97706;color:#fff;border:none;border-radius:5px;font-size:13.5px;cursor:pointer;">确认重置</button>
@@ -214,7 +214,7 @@
                 <td colspan="8" style="padding:10px 14px;">
                     <form method="post" action="{{ url_for('admin_user_rename', uid=u.id) }}" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;">
                         <div>
-                            <label style="font-size:13px;color:#52637a;">新登录名（{{ u.username }} → ?）</label>
+                            <label style="font-size:13px;color:#52637a;">新登录名 <span class="req">*</span>（{{ u.username }} → ?）</label>
                             <input name="new_username" required placeholder="输入新登录名" style="display:block;padding:6px 9px;border:1px solid #d1d5db;border-radius:5px;font-size:13.5px;width:180px;">
                         </div>
                         <button type="submit" style="padding:6px 16px;background:#7c3aed;color:#fff;border:none;border-radius:5px;font-size:13.5px;cursor:pointer;">确认改名</button>

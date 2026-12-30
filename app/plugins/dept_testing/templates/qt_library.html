@@ -163,12 +163,12 @@
       <summary>＋ 在公共资产库新增（不选任务也能建，任务引用即可）</summary>
       {% if kind == 'requirements' %}
       <form method="post" action="{{ url_for('dept_testing.library_new', kind='requirement') }}" class="qt-new-grid">
-        <div class="qt-field full"><label>需求标题 *</label><input class="qt-input" name="title" required placeholder="一句话说清要做什么"></div>
-        <div class="qt-field"><label>优先级 *</label><select class="qt-select" name="priority" required>{% for x in req_priorities %}<option value="{{ x }}" {{ 'selected' if x == '中' }}>{{ x }}</option>{% endfor %}</select></div>
-        <div class="qt-field"><label>需求类别 *</label><select class="qt-select" name="source" required><option value="">请选择</option>{% for x in req_sources %}<option>{{ x }}</option>{% endfor %}</select></div>
-        <div class="qt-field"><label>体制类型 *</label><select class="qt-select" name="system_type" required><option value="">请选择</option>{% for x in req_system_types %}<option>{{ x }}</option>{% endfor %}</select></div>
-        <div class="qt-field"><label>需求类型 *</label><select class="qt-select" name="req_type" required><option value="">请选择</option>{% for x in req_types %}<option>{{ x }}</option>{% endfor %}</select></div>
-        <div class="qt-field"><label>所属模块 *</label><select class="qt-select" name="module" required><option value="">请选择</option>{% for x in req_modules %}<option>{{ x }}</option>{% endfor %}</select></div>
+        <div class="qt-field full"><label>需求标题 <span class="req">*</span></label><input class="qt-input" name="title" required placeholder="一句话说清要做什么"></div>
+        <div class="qt-field"><label>优先级 <span class="req">*</span></label><select class="qt-select" name="priority" required>{% for x in req_priorities %}<option value="{{ x }}" {{ 'selected' if x == '中' }}>{{ x }}</option>{% endfor %}</select></div>
+        <div class="qt-field"><label>需求类别 <span class="req">*</span></label><select class="qt-select" name="source" required><option value="">请选择</option>{% for x in req_sources %}<option>{{ x }}</option>{% endfor %}</select></div>
+        <div class="qt-field"><label>体制类型 <span class="req">*</span></label><select class="qt-select" name="system_type" required><option value="">请选择</option>{% for x in req_system_types %}<option>{{ x }}</option>{% endfor %}</select></div>
+        <div class="qt-field"><label>需求类型 <span class="req">*</span></label><select class="qt-select" name="req_type" required><option value="">请选择</option>{% for x in req_types %}<option>{{ x }}</option>{% endfor %}</select></div>
+        <div class="qt-field"><label>所属模块 <span class="req">*</span></label><select class="qt-select" name="module" required><option value="">请选择</option>{% for x in req_modules %}<option>{{ x }}</option>{% endfor %}</select></div>
         <div class="qt-field"><label>研发负责人</label><input class="qt-input" name="developer" placeholder="可选"></div>
         <div class="qt-field"><label>测试负责人</label><input class="qt-input" name="tester" placeholder="可选"></div>
         <div class="qt-field full"><label>需求描述</label><textarea class="qt-textarea" name="description" placeholder="背景、范围、约束，可选"></textarea></div>
@@ -184,7 +184,7 @@
       </div>
       {% elif kind == 'points' %}
       <form method="post" action="{{ url_for('dept_testing.library_new', kind='point') }}" class="qt-new-grid">
-        <div class="qt-field full"><label>测试点描述 *</label><input class="qt-input" name="title" required></div>
+        <div class="qt-field full"><label>测试点描述 <span class="req">*</span></label><input class="qt-input" name="title" required></div>
         <div class="qt-field"><label>所属需求</label><select class="qt-select" name="requirement_id" data-searchable><option value="0">不挂需求</option>
           {% for r in shared_reqs %}<option value="{{ r.id }}">{{ r.code }} {{ r.title[:30] }}</option>{% endfor %}</select></div>
         <div class="qt-field"><label>设计方法</label><select class="qt-select" name="design_method"><option value="">请选择</option>{% for x in design_methods %}<option>{{ x }}</option>{% endfor %}</select></div>
@@ -200,7 +200,7 @@
       </div>
       {% else %}
       <form method="post" action="{{ url_for('dept_testing.library_new', kind='case') }}" class="qt-new-grid">
-        <div class="qt-field full"><label>用例标题 *</label><input class="qt-input" name="title" required></div>
+        <div class="qt-field full"><label>用例标题 <span class="req">*</span></label><input class="qt-input" name="title" required></div>
         <div class="qt-field"><label>关联需求</label><select class="qt-select" name="requirement_id" data-searchable><option value="0">不关联需求</option>
           {% for r in shared_reqs %}<option value="{{ r.id }}">{{ r.code }} {{ r.title[:30] }}</option>{% endfor %}</select></div>
         <div class="qt-field"><label>关联测试点</label><select class="qt-select" name="point_id" data-searchable><option value="0">不关联测试点</option>
@@ -302,12 +302,12 @@
                 <summary>编辑</summary>
                 <div class="qt-edit-pop">
                   <form method="post" action="{{ url_for('dept_testing.library_item_update', kind='requirement', item_id=x.id) }}" class="qt-new-grid" style="grid-template-columns:repeat(2,minmax(0,1fr))">
-                    <div class="qt-field full"><label>标题 *</label><input class="qt-input" name="title" value="{{ x.title }}" required></div>
-                    <div class="qt-field"><label>优先级 *</label><select class="qt-select" name="priority" required>{% for v in req_priorities %}<option value="{{ v }}" {{ 'selected' if x.priority == v }}>{{ v }}</option>{% endfor %}</select></div>
-                    <div class="qt-field"><label>需求类别 *</label><select class="qt-select" name="source" required><option value="">请选择</option>{% for v in req_sources %}<option value="{{ v }}" {{ 'selected' if x.source == v }}>{{ v }}</option>{% endfor %}</select></div>
-                    <div class="qt-field"><label>体制类型 *</label><select class="qt-select" name="system_type" required><option value="">请选择</option>{% for v in req_system_types %}<option value="{{ v }}" {{ 'selected' if x.system_type == v }}>{{ v }}</option>{% endfor %}</select></div>
-                    <div class="qt-field"><label>需求类型 *</label><select class="qt-select" name="req_type" required><option value="">请选择</option>{% for v in req_types %}<option value="{{ v }}" {{ 'selected' if x.req_type == v }}>{{ v }}</option>{% endfor %}</select></div>
-                    <div class="qt-field"><label>所属模块 *</label><select class="qt-select" name="module" required><option value="">请选择</option>{% for v in req_modules %}<option value="{{ v }}" {{ 'selected' if x.module == v }}>{{ v }}</option>{% endfor %}</select></div>
+                    <div class="qt-field full"><label>标题 <span class="req">*</span></label><input class="qt-input" name="title" value="{{ x.title }}" required></div>
+                    <div class="qt-field"><label>优先级 <span class="req">*</span></label><select class="qt-select" name="priority" required>{% for v in req_priorities %}<option value="{{ v }}" {{ 'selected' if x.priority == v }}>{{ v }}</option>{% endfor %}</select></div>
+                    <div class="qt-field"><label>需求类别 <span class="req">*</span></label><select class="qt-select" name="source" required><option value="">请选择</option>{% for v in req_sources %}<option value="{{ v }}" {{ 'selected' if x.source == v }}>{{ v }}</option>{% endfor %}</select></div>
+                    <div class="qt-field"><label>体制类型 <span class="req">*</span></label><select class="qt-select" name="system_type" required><option value="">请选择</option>{% for v in req_system_types %}<option value="{{ v }}" {{ 'selected' if x.system_type == v }}>{{ v }}</option>{% endfor %}</select></div>
+                    <div class="qt-field"><label>需求类型 <span class="req">*</span></label><select class="qt-select" name="req_type" required><option value="">请选择</option>{% for v in req_types %}<option value="{{ v }}" {{ 'selected' if x.req_type == v }}>{{ v }}</option>{% endfor %}</select></div>
+                    <div class="qt-field"><label>所属模块 <span class="req">*</span></label><select class="qt-select" name="module" required><option value="">请选择</option>{% for v in req_modules %}<option value="{{ v }}" {{ 'selected' if x.module == v }}>{{ v }}</option>{% endfor %}</select></div>
                     <div class="qt-field"><label>研发</label><input class="qt-input" name="developer" value="{{ x.developer or '' }}"></div>
                     <div class="qt-field"><label>测试</label><input class="qt-input" name="tester" value="{{ x.tester or '' }}"></div>
                     <div class="qt-field full"><label>描述</label><textarea class="qt-textarea" name="description">{{ x.description or '' }}</textarea></div>

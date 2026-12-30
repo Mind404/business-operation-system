@@ -13,7 +13,7 @@
   {% if is_admin %}
   <form method="post" action="{{ url_for('version_plan.customers') }}">
     <div class="vp-row3">
-      <div class="vp-field"><label class="vp-label">客户名称 <span class="vp-req">*</span></label><input class="vp-input" name="name" required></div>
+      <div class="vp-field"><label class="vp-label">客户名称 <span class="req">*</span></label><input class="vp-input" name="name" required></div>
       <div class="vp-field"><label class="vp-label">当前版本</label><input class="vp-input" name="current_version_no"></div>
       <div class="vp-field"><label class="vp-label">在整合版本</label><input class="vp-input" name="integrating_version_no"></div>
     </div>

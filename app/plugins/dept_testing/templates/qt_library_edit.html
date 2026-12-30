@@ -43,38 +43,38 @@
 
       {% if kind == 'requirement' %}
       <div class="qt-field span2">
-        <label>需求标题<b>*</b></label>
+        <label>需求标题<span class="req">*</span></label>
         <input class="qt-input" name="title" required maxlength="200" value="{{ item.title or '' }}">
       </div>
       <div class="qt-field">
-        <label>优先级<b>*</b></label>
+        <label>优先级<span class="req">*</span></label>
         <select class="qt-select" name="priority" required>
           {% for x in req_priorities %}<option value="{{ x }}" {{ 'selected' if item.priority == x }}>{{ x }}</option>{% endfor %}
         </select>
       </div>
       <div class="qt-field">
-        <label>需求类别<b>*</b></label>
+        <label>需求类别<span class="req">*</span></label>
         <select class="qt-select" name="source" required>
           <option value="">请选择</option>
           {% for x in req_sources %}<option value="{{ x }}" {{ 'selected' if item.source == x }}>{{ x }}</option>{% endfor %}
         </select>
       </div>
       <div class="qt-field">
-        <label>需求类型<b>*</b></label>
+        <label>需求类型<span class="req">*</span></label>
         <select class="qt-select" name="req_type" required>
           <option value="">请选择</option>
           {% for x in req_types %}<option value="{{ x }}" {{ 'selected' if item.req_type == x }}>{{ x }}</option>{% endfor %}
         </select>
       </div>
       <div class="qt-field">
-        <label>体制类型<b>*</b></label>
+        <label>体制类型<span class="req">*</span></label>
         <select class="qt-select" name="system_type" required>
           <option value="">请选择</option>
           {% for x in req_system_types %}<option value="{{ x }}" {{ 'selected' if item.system_type == x }}>{{ x }}</option>{% endfor %}
         </select>
       </div>
       <div class="qt-field">
-        <label>所属模块<b>*</b></label>
+        <label>所属模块<span class="req">*</span></label>
         <select class="qt-select" name="module" required>
           <option value="">请选择</option>
           {% for x in req_modules %}<option value="{{ x }}" {{ 'selected' if item.module == x }}>{{ x }}</option>{% endfor %}
@@ -99,7 +99,7 @@
 
       {% elif kind == 'point' %}
       <div class="qt-field span2">
-        <label>测试点描述<b>*</b></label>
+        <label>测试点描述<span class="req">*</span></label>
         <input class="qt-input" name="title" required maxlength="300" value="{{ item.title or '' }}">
       </div>
       <div class="qt-field">
@@ -124,7 +124,7 @@
 
       {% else %}
       <div class="qt-field span2">
-        <label>用例标题<b>*</b></label>
+        <label>用例标题<span class="req">*</span></label>
         <input class="qt-input" name="title" required maxlength="300" value="{{ item.title or '' }}">
       </div>
       <div class="qt-field">
@@ -146,7 +146,7 @@
         </select>
       </div>
       <div class="qt-field">
-        <label>优先级<b>*</b></label>
+        <label>优先级<span class="req">*</span></label>
         <select class="qt-select" name="priority" required>
           {% for x in req_priorities %}<option value="{{ x }}" {{ 'selected' if item.priority == x }}>{{ x }}</option>{% endfor %}
         </select>

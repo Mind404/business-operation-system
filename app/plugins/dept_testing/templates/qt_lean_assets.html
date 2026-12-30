@@ -199,7 +199,7 @@
         <input type="hidden" name="case_id" value="{{ edit.id if edit else 0 }}">
         <input type="hidden" name="next" value="{{ request.full_path }}">
         <div class="qt-grid" style="grid-template-columns:repeat(3,minmax(0,1fr))">
-          <div class="qt-field" style="grid-column:span 3"><label>用例标题 *</label><input class="qt-input" name="title" value="{{ edit.title if edit else '' }}" required></div>
+          <div class="qt-field" style="grid-column:span 3"><label>用例标题 <span class="req">*</span></label><input class="qt-input" name="title" value="{{ edit.title if edit else '' }}" required></div>
           <div class="qt-field"><label>用例分类 <span class="qt-muted">（可自由填写）</span></label><input class="qt-input" name="case_type" list="assetCaseTypeOptions" value="{{ edit.case_type if edit else '' }}" placeholder="如：功能 / 接口 / 回归"></div>
           <div class="qt-field"><label>测试环境 <span class="qt-muted">（可自由填写）</span></label><input class="qt-input" name="test_env" list="assetTestEnvOptions" value="{{ edit.test_env if edit else '' }}" placeholder="如：内场 / 外场 / 客户环境"></div>
           <div class="qt-field"><label>优先级</label><select class="qt-input" name="priority">{% for p in ['高','中','低'] %}<option value="{{ p }}" {{ 'selected' if edit and edit.priority==p or (not edit and p=='中') }}>{{ p }}</option>{% endfor %}</select></div>
@@ -236,7 +236,7 @@
     <div class="qt-dialog-body">
       <p class="qt-small qt-muted" style="margin:0 0 12px">建议先下载模板。新增行至少填「用例标题」，用例分类、测试环境、步骤、预期都可后补；更新行只填要改的字段，空值保持原值，填 <b>[清空]</b> 才清空。公共库导入会忽略「关联需求」列；需求用例请到需求工单新增，已有执行记录的用例会跳过。</p>
       <form method="post" action="{{ url_for('dept_testing.asset_import') }}" enctype="multipart/form-data">
-        <div class="qt-field"><label>Excel 文件 *</label><input class="qt-input" type="file" name="file" accept=".xlsx" required></div>
+        <div class="qt-field"><label>Excel 文件 <span class="req">*</span></label><input class="qt-input" type="file" name="file" accept=".xlsx" required></div>
         <div class="qt-actions" style="margin-top:12px">
           <button class="qt-btn qt-btn-primary">开始导入</button>
           <button type="button" class="qt-btn" onclick="this.closest('dialog').close()">取消</button>

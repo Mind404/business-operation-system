@@ -340,11 +340,11 @@ document.addEventListener('DOMContentLoaded',function(){
       </div>
     </div>
     {% if not v['rollback_plan'] %}
-    <div class="vp-field"><label class="vp-label">回滚方案 *（当前缺失，提交前必填）</label>
+    <div class="vp-field"><label class="vp-label">回滚方案 <span class="req">*</span>（当前缺失，提交前必填）</label>
       <textarea class="vp-textarea" name="rollback_plan" required style="min-height:64px" placeholder="出问题怎么退、退到哪个版本、谁执行、多久完成"></textarea>
     </div>
     {% endif %}
-    <div class="vp-field"><label class="vp-label">测试情况确认 *</label>
+    <div class="vp-field"><label class="vp-label">测试情况确认 <span class="req">*</span></label>
       <textarea class="vp-textarea" name="note" required style="min-height:80px" placeholder="如：本版 6 条需求已完成测试，部门测试批次 DT-20261202-001 完成；遗留 2 条缺陷转下版，建议有条件发布"></textarea>
       <div class="vp-muted" style="font-size:13px;margin-top:5px">测试负责人确认测试范围、执行结论和遗留风险后，再转产品负责人审批。</div>
     </div>
@@ -405,7 +405,7 @@ document.addEventListener('DOMContentLoaded',function(){
         <textarea class="vp-textarea" name="release_content" id="releaseContent" style="min-height:150px" placeholder="系统会按需求/缺陷勾选结果自动生成闭环摘要">{{ release_draft }}</textarea>
         <div class="vp-muted" style="font-size:13px;margin-top:5px">块内「系统自动生成·闭环摘要」会随勾选自动更新；产品负责人可在块外补充发布范围、客户影响和风险说明。</div>
       </div>
-      <div class="vp-field" style="margin-top:10px"><label class="vp-label">产品负责人确认意见 *</label>
+      <div class="vp-field" style="margin-top:10px"><label class="vp-label">产品负责人确认意见 <span class="req">*</span></label>
         <textarea class="vp-textarea" name="note" style="min-height:70px" required placeholder="如：3 条需求已验收并自动关闭，1 条缺陷转下版，按有条件发布"></textarea>
       </div>
       <div class="vp-actions" style="gap:10px">

@@ -22,7 +22,7 @@
 <div class="wf-start">
     <form method="post">
         <div class="row">
-            <label>流程模板</label>
+            <label>流程模板 <span class="req">*</span></label>
             {% set label_map = {
                 'wbs_project_approval': 'WBS 项目立项审批（人工发起）',
                 'auto_wbs_project_created': 'WBS 项目创建后审批（自动触发）',
@@ -37,7 +37,7 @@
             </select>
         </div>
         <div class="row">
-            <label>标题</label>
+            <label>标题 <span class="req">*</span></label>
             <input name="title" placeholder="例如：T-BOX 2026 量产交付立项审批" required>
         </div>
         <div class="row">

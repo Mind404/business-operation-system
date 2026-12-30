@@ -65,12 +65,12 @@
       <h3><span class="no">1</span>测试单</h3>
       <p class="sub">没有研发转测，这一步就是你这轮验证的立项说明；测试单创建即确认，不需要研发会签和接测。</p>
       <div class="qt-grid" style="grid-template-columns:1.4fr 1fr 1fr">
-        <div class="qt-field"><label>被测对象 *</label>
+        <div class="qt-field"><label>被测对象 <span class="req">*</span></label>
           <input class="qt-input" name="subject" value="{{ form.subject or '' }}" required
                  placeholder="如 NB3 9.9.15 已发布版本 / NB2 样机 + 9.9.16 构建">
           <div class="qt-small qt-muted" style="margin-top:4px">写清楚“哪个产品、哪个版本或哪台样机”，后面所有验证结论都挂在这句话上。</div>
         </div>
-        <div class="qt-field"><label>测试负责人 *</label>
+        <div class="qt-field"><label>测试负责人 <span class="req">*</span></label>
           <input class="qt-input" name="owner" value="{{ form.owner or '' }}" list="ind-users" required>
           <datalist id="ind-users">{% for u in users or [] %}<option value="{{ u.username }}">{{ u.display_name or u.username }} · {{ u.department or '' }}</option>{% endfor %}</datalist>
         </div>
