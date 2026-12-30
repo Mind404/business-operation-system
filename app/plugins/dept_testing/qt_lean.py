@@ -88,6 +88,19 @@ def _wf_tasks(instance_id):
         return []
 
 
+def _wf_pending_count(instance_id):
+    """该审批实例还有几个待办任务；查不到实例按 0 处理，避免把业务卡死。"""
+    if not instance_id:
+        return 0
+    try:
+        row = _wf_main_db().execute(
+            "SELECT COUNT(*) AS n FROM wf_tasks WHERE instance_id=? AND status IN ('pending','pending_sign')",
+            (instance_id,)).fetchone()
+        return int((row['n'] if row is not None else 0) or 0)
+    except Exception:
+        return 0
+
+
 def _wf_user_names():
     users = _platform_users()
     return {u.get('username'): (u.get('display_name') or u.get('username')) for u in users if u.get('username')}
@@ -210,6 +223,66 @@ def _sync_transfer_wf(tr, camp):
             'instance_id': tr.get('wf_instance_id') or '',
             'approvers': _approver_names(tr.get('dev_approvers') or ''),
             'rejected': rejected, 'approved': approved, 'error': status in ('error', 'missing')}
+
+
+_SIGNOFF_INST_CN = {'running': '进行中', 'waiting': '待处理', 'completed': '已通过',
+                     'rejected': '已驳回', 'cancelled': '已取消', 'withdrawn': '已撤回',
+                     'error': '执行异常', 'missing': '实例缺失'}
+_SIGNOFF_TASK_CN = {'approved': '同意', 'pending': '待确认', 'pending_sign': '待确认',
+                    'rejected': '驳回', 'cancelled': '已取消'}
+
+
+def transfer_signoff_history(tr):
+    """这张转测单的全部会签轮次（含已作废轮次），供转测单页面/测试报告/导出共用。
+
+    v17.11.5.0：会签意见原本只存在独立审批页，会签结束或退回后业务侧就看不到了。
+    这里按 record_type + record_id 直接读审批引擎的历史实例，不动数据库结构。
+    """
+    if not tr:
+        return []
+    try:
+        tid = str(int(tr.get('id') or 0))
+    except Exception:
+        return []
+    current = (tr.get('wf_instance_id') or '').strip()
+    try:
+        db = _wf_main_db()
+        instances = db.execute(
+            "SELECT id, status, created_at, ended_at FROM wf_instances "
+            "WHERE record_type='qt_transfer' AND record_id=? ORDER BY created_at, id", (tid,)).fetchall()
+    except Exception:
+        return []
+    out = []
+    for idx, inst in enumerate(instances, 1):
+        try:
+            tasks = db.execute("SELECT * FROM wf_tasks WHERE instance_id=? ORDER BY id",
+                               (inst['id'],)).fetchall()
+        except Exception:
+            tasks = []
+        status = inst['status'] or ''
+        is_current = bool(current) and inst['id'] == current
+        # 会签通过后被接测人退回修改 → 该轮作废（仍然保留在记录里）
+        voided = (status == 'completed') and (not current or not is_current)
+        rows = [{
+            'assignee': t['assignee_name'] or str(t['assignee_id'] or ''),
+            'status_text': _SIGNOFF_TASK_CN.get(t['status'] or '', t['status'] or ''),
+            'status': t['status'] or '',
+            'comment': (t['comment'] or '').strip(),
+            'completed_at': t['completed_at'] or '',
+            'is_sign': bool(t['is_sign']),
+        } for t in tasks]
+        out.append({
+            'no': idx,
+            'instance_id': inst['id'],
+            'status': status,
+            'status_text': _SIGNOFF_INST_CN.get(status, status),
+            'created_at': inst['created_at'] or '',
+            'ended_at': inst['ended_at'] or '',
+            'is_current': is_current,
+            'voided': voided,
+            'tasks': rows,
+        })
+    return out
 
 
 def transfer_workflow_action(ctx):
@@ -1528,6 +1601,17 @@ def task_detail(cid):
         uid = str(session.get('user_id') or '')
         my_wf_task = next((t for t in transfer_wf.get('tasks') or []
                            if str(t.get('assignee_id') or '') == uid and t.get('status') == 'pending'), None)
+    # v17.11.5.0：审批卡要能自己完成审批，必须带上本节点的附件/检查项要求
+    my_wf_req = {'attachment': 0, 'checklist': [], 'require_comment': 0}
+    if my_wf_task:
+        try:
+            my_wf_req['checklist'] = json.loads(my_wf_task.get('checklist_json') or '[]')
+        except Exception:
+            my_wf_req['checklist'] = []
+        my_wf_req['attachment'] = int(my_wf_task.get('require_attachment') or 0)
+        my_wf_req['require_comment'] = int(my_wf_task.get('require_comment') or 0)
+    # 会签记录：每一轮都留痕，会签结束后仍然保留（页面/测试报告/导出同源）
+    signoff_history = transfer_signoff_history(tr) if (tab == 'transfer' and tr) else []
     bundle, bundle_files, bundle_history, bundle_primary = _bundle_context(r['id'] if r and tab == 'transfer' else 0)
     accept_gate = _accept_gate(r, tr, bundle, bundle_files,
                                len(D.scope_requirement_ids(r['id'])) if r else 0,
@@ -1635,7 +1719,9 @@ def task_detail(cid):
         fix_defects=fix_defects, fix_ids=fix_ids, regression_selected_ids=regression_selected_ids, transfer_pick_defects=transfer_pick_defects,
         selected_defect_rows=selected_defect_rows,
         transfer_reqs=transfer_reqs, new_req_ids=new_req_ids,
-        transfer_wf=transfer_wf, my_wf_task=my_wf_task, transfer_scope=transfer_scope, dev_users=_platform_users(),
+        transfer_wf=transfer_wf, my_wf_task=my_wf_task, my_wf_req=my_wf_req,
+        signoff_history=signoff_history,
+        transfer_scope=transfer_scope, dev_users=_platform_users(),
         users=_defect_users(), user_names={u['username']: u['label'] for u in _defect_users()},
         default_dev_owner=transfer_wf.get('approvers') or [],
         scope_sources=D.scope_source_map(r['id']) if r else {},
@@ -1693,8 +1779,11 @@ def transfer_save(cid):
     if _status_of_transfer(tr) != CONFIRM_DEV:
         flash('转测单已提交，修改关键字段请先退回研发确认', 'error')
         return redirect(_task_back(cid, 'transfer'))
-    if tr and tr.get('wf_instance_id'):
-        flash('研发会签已提交，正在等待确认人处理；本次不需要重复提交，页面已锁定转测单', 'info')
+    # v17.11.5.0：闸门从「有 wf_instance_id 就拦」改为「该实例真的还有待办才拦」。
+    # 老口径下会签走完后实例永远留着 id，一旦接测人退回修改，产品负责人连普通保存都做不了，
+    # 还会被提示“正在等待确认人处理”（其实没有任何待办），重新发起会签也被永久挡住。
+    if tr and tr.get('wf_instance_id') and _wf_pending_count(tr.get('wf_instance_id')):
+        flash('研发会签正在进行中（%d 人未确认）；如需修改请先让发起人撤回会签' % _wf_pending_count(tr.get('wf_instance_id')), 'info')
         return redirect(_task_back(cid, 'transfer'))
     if not (_is_test_owner(camp) or _is_product_owner(camp.get('product_code')) or D.can_edit(camp)):
         flash('只有产品负责人、任务负责人或测试管理员可以填写转测单', 'error')
@@ -1998,8 +2087,17 @@ def transfer_reopen(cid):
     if not reason:
         flash('请填写变更原因', 'error')
         return redirect(_task_back(cid, 'transfer'))
-    D.run('UPDATE %s SET confirm_status=?, change_version=COALESCE(change_version,0)+1, updated_at=? WHERE id=?'
+    # v17.11.5.0：会签还在跑的时候不许退回，先撤回，否则旧实例的待办会和退回后的新单打架。
+    if tr.get('wf_instance_id') and _wf_pending_count(tr.get('wf_instance_id')):
+        flash('研发会签还在进行中，请先撤回会签再退回修改', 'error')
+        return redirect(_task_back(cid, 'transfer'))
+    D.run('UPDATE %s SET confirm_status=?, change_version=COALESCE(change_version,0)+1, '
+          'wf_instance_id="", dev_confirm_by="", dev_confirm_at="", updated_at=? WHERE id=?'
           % D.t('qt_transfers'), (CONFIRM_DEV, _now(), int(tr['id'])))
+    # 旧会签实例保留在 wf_instances 里作为历史（引擎对已完成实例不能取消），
+    # 从转测单上解绑，才能重新发起新一轮会签。
+    if tr.get('wf_instance_id'):
+        _write_change(tr, '研发会签', '已通过', '作废', '接测前退回修改：本轮会签作废（%s），需重新发起' % reason)
     _write_change(tr, '确认状态', _status_of_transfer(tr), CONFIRM_DEV, reason)
     _sync_campaign_confirm(cid, CONFIRM_DEV)
     _sync_batch_confirm(cid, CONFIRM_DEV, '', r['id'])

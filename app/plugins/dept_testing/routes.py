@@ -4886,6 +4886,17 @@ def _save_report_form(rid, form=None):
     return form
 
 
+def _transfer_signoff(order):
+    """会签记录取数：与转测单页同一个来源，页面/HTML 报告/DOCX 三处口径一致。"""
+    if not order:
+        return []
+    try:
+        from plugins.dept_testing import qt_lean
+        return qt_lean.transfer_signoff_history(order)
+    except Exception:
+        return []
+
+
 def _round_report_data(rid):
     r = _round_or_404(rid)
     if not r:
@@ -4926,6 +4937,7 @@ def _round_detail_rows(cases, execs):
 
 def _round_report_blocks(r, c, stats, cases, execs, defects, order, form):
     labels = {'pass': '通过', 'fail': '不通过', 'blocked': '阻塞', 'notrun': '未执行'}
+    signoff = _transfer_signoff(order)
     case_map = {cs['id']: cs for cs in cases}
     def_by_exec = {}
     for d in defects:
@@ -4982,10 +4994,30 @@ def _round_report_blocks(r, c, stats, cases, execs, defects, order, form):
         ('kv', [('测试结论', conclusion),
                 ('风险与建议', form.get('risks') or '无'),
                 ('备注', form.get('remark') or '无')]),
-        ('small', '说明：本报告由「部门测试」插件按当前数据实时生成，统计口径与页面一致。'),
+        # v17.11.5.0 附录第七节：会签记录与页面同源，退回作废的轮次也保留
+        ('h1', '七、研发会签记录（附录）'),
     ]
+    if signoff:
+        signoff_rows = []
+        for rnd in signoff:
+            note = rnd['status_text']
+            if rnd['is_current']:
+                note += ' · 当前'
+            if rnd['voided']:
+                note += ' · 已作废（退回修改）'
+            if not rnd['tasks']:
+                signoff_rows.append(['第 %d 轮' % rnd['no'], '-', note, '-', '-'])
+            for t in rnd['tasks']:
+                signoff_rows.append(['第 %d 轮' % rnd['no'], t['assignee'], t['status_text'],
+                                     t['comment'] or '-', t['completed_at'] or '待处理'])
+        blocks.append(('table', ['轮次', '审批人', '结论', '意见', '时间'], signoff_rows,
+                       [900, 2000, 1200, 3800, 2000]))
+        blocks.append(('small', '口径：同一张转测单的全部会签轮次；会签通过后被接测人退回修改的轮次标注「已作废」，但仍作为本轮证据保留。'))
+    else:
+        blocks.append(('small', '本轮的转测单尚未发起研发会签。'))
+    blocks.append(('small', '说明：本报告由「部门测试」插件按当前数据实时生成，统计口径与页面一致。'))
     if len(defects) > 300:
-        blocks.insert(-1, ('small', '缺陷较多，本报告仅列出前 300 条，完整清单请到缺陷库导出。'))
+        blocks.insert(len(blocks) - 2, ('small', '缺陷较多，本报告仅列出前 300 条，完整清单请到缺陷库导出。'))
     return blocks
 
 
@@ -5100,6 +5132,7 @@ def round_report_html(rid):
     title = form.get('report_title') or ('%s 测试报告' % (r.get('version_no') or r['name']))
     html_text = render_template('qt_round_report.html', r=r, c=c, stats=stats, form=form,
                                 order=order, defects=defects, detail_rows=detail_rows,
+                                signoff=_transfer_signoff(order),
                                 generated_at=D.now())
     _save_html_report(rid, c['id'], title, html_text)
     name = '测试报告_%s_%s.html' % (c.get('product_code') or 'QT',

@@ -822,6 +822,23 @@ def collect_global_search(q, username, per_plugin=5):
     return out
 
 
+def _wf_todo_url(row):
+    """审批待办的跳转地址：会签类业务单回到业务页，其余回审批详情。
+
+    注意这里传的是「任务 + 实例」的联表行，id 是任务 id，所以显式挑出实例字段再算，
+    不能把整行直接当成实例用（否则回退地址会拼成 /workflow/instance/<任务id>）。
+    """
+    try:
+        from workflow_engine import business_entry_url
+        return business_entry_url({
+            'id': row['instance_id'] or '',
+            'record_type': row['record_type'] or '',
+            'context_json': row['context_json'] or '{}',
+        })
+    except Exception:
+        return '/workflow/instance/%s' % ((row['instance_id'] if 'instance_id' in row.keys() else '') or '')
+
+
 def _workflow_todos(db, username):
     """审批引擎待我处理的流程任务（v16.0.0.0 移植后接入工作台）。"""
     from datetime import date, datetime
@@ -837,7 +854,8 @@ def _workflow_todos(db, username):
     uid, role = row['id'], row['role']
     try:
         rows = db.execute(
-            "SELECT t.id, t.name, t.created_at, t.instance_id, i.title, i.def_key, i.current_node "
+            "SELECT t.id, t.name, t.created_at, t.instance_id, i.title, i.def_key, i.current_node, "
+            "i.record_type, i.record_id, i.context_json "
             "FROM wf_tasks t LEFT JOIN wf_instances i ON i.id = t.instance_id "
             "WHERE t.status = 'pending' "
             "  AND (t.assignee_id = ? OR (COALESCE(t.candidate_role,'') <> '' AND t.candidate_role = ?)) "
@@ -877,7 +895,9 @@ def _workflow_todos(db, username):
             'due': created,
             'days_left': days,
             'level': level,
-            'url': '/workflow/instance/%s' % (r['instance_id'] or ''),
+            # v17.11.5.0：业务单挂的审批（转测会签）直接进业务页，审批人能看到整张单子；
+            # 其余流程仍回审批详情。口径与审批后的回跳完全一致。
+            'url': _wf_todo_url(r),
         })
     return items
 

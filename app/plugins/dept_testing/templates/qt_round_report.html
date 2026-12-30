@@ -82,6 +82,25 @@
   <tr><td>备注</td><td>{{ form.remark or '无' }}</td></tr>
 </table>
 
+<h2>七、研发会签记录（附录）</h2>
+{% if signoff %}
+<table>
+  <tr><th style="width:9%">轮次</th><th style="width:18%">审批人</th><th style="width:11%">结论</th><th style="width:38%">意见</th><th style="width:24%">时间</th></tr>
+  {% for rnd in signoff %}
+    {% set note = rnd.status_text + (' · 当前' if rnd.is_current else '') + (' · 已作废（退回修改）' if rnd.voided else '') %}
+    {% for t in rnd.tasks %}
+    <tr><td>{% if loop.first %}第 {{ rnd.no }} 轮<br><span style="color:#52637a;font-size:12px">{{ note }}</span>{% endif %}</td>
+        <td>{{ t.assignee }}</td><td>{{ t.status_text }}</td><td>{{ t.comment or '—' }}</td><td>{{ t.completed_at or '待处理' }}</td></tr>
+    {% else %}
+    <tr><td>第 {{ rnd.no }} 轮</td><td colspan="4">{{ note }} · 暂无审批记录</td></tr>
+    {% endfor %}
+  {% endfor %}
+</table>
+<p style="color:#52637a;font-size:13px">口径：同一张转测单的全部会签轮次；会签通过后被接测人退回修改的轮次标注「已作废」，但仍作为本轮证据保留。</p>
+{% else %}
+<p style="color:#52637a">本轮的转测单尚未发起研发会签。</p>
+{% endif %}
+
 <div class="sign">
   <div>编写人：{{ form.writer or '-' }}</div>
   <div>审核人：{{ form.reviewer or '-' }}</div>

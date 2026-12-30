@@ -23,22 +23,15 @@ except ImportError:
 
 
 def _workflow_return_url(inst, fallback=None):
-    """转测会签回到转测单子页，让审批人处理完还能看到审批对象；其他流程回审批详情。"""
+    """转测会签回到转测单子页，让审批人处理完还能看到审批对象；其他流程回审批详情。
+
+    v17.11.5.0：与「待办/通知/我的审批」共用同一个入口函数，避免一边让人进业务页、
+    另一边把人扔到独立审批页。
+    """
     try:
-        record_type = inst['record_type'] if not isinstance(inst, dict) else inst.get('record_type')
-        raw = inst['context_json'] if not isinstance(inst, dict) else inst.get('context_json')
-        if (record_type or '') == 'qt_transfer':
-            ctx = json.loads(raw or '{}')
-            cid = int(ctx.get('campaign_id') or 0)
-            rid = int(ctx.get('round_id') or 0)
-            if cid:
-                url = url_for('dept_testing.task_detail', cid=cid, tab='transfer')
-                if rid:
-                    url += '&rid=%d' % rid
-                return url + '#wf-approval'
+        return wf.business_entry_url(inst)
     except Exception:
-        pass
-    return fallback or url_for('workflow.instance', instance_id=inst['id'])
+        return fallback or url_for('workflow.instance', instance_id=inst['id'])
 
 
 def _current_user():
@@ -365,6 +358,16 @@ def task_action(task_id):
     db = _db()
     decision = (request.form.get('decision') or '').strip()
     comment = (request.form.get('comment') or '').strip()
+    # v17.11.5.0：驳回必须写意见，服务端兜底（前端 lockWfApproval 只管一个页面，
+    # 独立审批页和直接提交都绕得过去，所以口径要落在审批入口上）。
+    if decision == 'reject' and not comment:
+        t = db.execute('SELECT t.require_comment, i.record_type FROM wf_tasks t '
+                       'LEFT JOIN wf_instances i ON i.id=t.instance_id WHERE t.id=?', (task_id,)).fetchone()
+        if t is not None and (int(t['require_comment'] or 0) or (t['record_type'] or '') == 'qt_transfer'):
+            flash('驳回必须填写审批意见，写明需要补充或修改的内容', 'error')
+            inst_row = db.execute('SELECT * FROM wf_instances WHERE id=?',
+                                  (db.execute('SELECT instance_id FROM wf_tasks WHERE id=?', (task_id,)).fetchone()['instance_id'],)).fetchone()
+            return redirect(_workflow_return_url(inst_row) if inst_row else url_for('index'))
     attachment = ''
     try:
         f = request.files.get('attachment')
@@ -1520,6 +1523,16 @@ def notification_open(nid):
         flash('通知不存在或不属于当前用户', 'error')
         return redirect(url_for('index'))
     target = (row['url'] or '').strip()
+    # v17.11.5.0：业务单挂的审批（转测会签）优先回到业务页，存量通知也一并生效；
+    # 其他流程仍用通知里存的审批详情地址。
+    try:
+        iid = (row['instance_id'] or '').strip() if row['instance_id'] else ''
+        if iid:
+            inst_row = wf.get_instance(db, iid)
+            if inst_row is not None and (inst_row['record_type'] or '') == 'qt_transfer':
+                target = wf.business_entry_url(inst_row)
+    except Exception:
+        pass
     # 只允许站内单斜杠路径；排除 //evil.com、反斜杠绕过等协议相对跳转。
     if (not target.startswith('/') or target.startswith('//')
             or '\\' in target or '\r' in target or '\n' in target):

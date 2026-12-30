@@ -469,7 +469,38 @@
           </tbody>
         </table>
       </div>
+      {# v17.11.5.0：审批人不用跳独立页就能看全本节点的进度与要求 #}
+      <div class="qt-note" style="border-color:#e5e7eb;background:#fff;margin-bottom:10px">
+        <b>本节点进度</b>
+        <span style="display:flex;flex-wrap:wrap;gap:10px;margin-top:4px">
+          {% for t in transfer_wf.tasks %}
+          <span style="font-size:13px;color:#52637a">
+            {{ t.assignee_name or t.assignee_id }}
+            <b style="color:{{ '#047857' if t.status == 'approved' else ('#b42318' if t.status == 'rejected' else '#94a3b8') }}">{{ {'approved':'已同意','pending':'待确认','rejected':'已驳回','cancelled':'已取消'}.get(t.status, t.status) }}</b>
+          </span>
+          {% endfor %}
+        </span>
+        {% if my_wf_task.due_at %}<span class="qt-muted" style="margin-left:8px">我的处理期限：{{ my_wf_task.due_at }}</span>{% endif %}
+        {% if my_wf_req.attachment %}<span class="qt-muted" style="margin-left:8px">本节点要求上传附件</span>{% endif %}
+      </div>
+      {% if my_wf_req.checklist %}
+      <div class="qt-note" style="border-color:#e5e7eb;background:#fff;margin-bottom:10px">
+        <b>本节点检查项</b>
+        <span>{% for item in my_wf_req.checklist %}{{ '' if loop.first else ' · ' }}{{ item }}{% endfor %}</span>
+      </div>
+      {% endif %}
       <form method="post" action="{{ url_for('workflow.task_action', task_id=my_wf_task.id) }}" style="margin-top:10px" onsubmit="return lockWfApproval(this, event)">
+        {% if my_wf_req.attachment %}
+        <div class="qt-field"><label>附件 <span class="req">*</span> <span class="qt-muted">本节点要求上传</span></label>
+          <input class="qt-input" type="file" name="attachment"></div>
+        {% endif %}
+        {% if my_wf_req.checklist %}
+        <div class="qt-field"><label>检查项确认 <span class="req">*</span></label>
+          {% for item in my_wf_req.checklist %}
+          <label style="display:block;font-size:13px;color:#52637a"><input type="checkbox" name="checklist" value="{{ item }}"> {{ item }}</label>
+          {% endfor %}
+        </div>
+        {% endif %}
         <div class="qt-field"><label>审批意见 <span class="qt-muted">驳回时必填；同意时可选</span></label>
           <textarea class="qt-input" name="comment" rows="2" placeholder="同意：影响面已确认；驳回：说明需要补充或修改的内容"></textarea></div>
         <div class="qt-inline">
@@ -478,6 +509,46 @@
           <a class="qt-btn qt-btn-sm" href="{{ url_for('workflow.instance', instance_id=transfer_wf.instance_id) }}" target="_blank">查看完整审批流</a>
         </div>
       </form>
+    </div>
+    {% endif %}
+
+    {% if signoff_history %}
+    {# v17.11.5.0：会签记录常驻——会签结束后仍然保留，测试报告与导出同源 #}
+    <div class="qt-card" id="wf-signoff-log" style="margin:12px 0;background:#fff">
+      <div class="qt-card-hd">
+        <h3>研发会签记录</h3>
+        <span class="qt-sub">每一轮的审批人、结论与意见都留在这里；会签结束后不消失，测试报告会带上这份记录</span>
+      </div>
+      <div class="qt-table-wrap">
+        <table class="qt-table">
+          <thead>
+            <tr><th style="width:84px">轮次</th><th style="width:150px">审批人</th>
+                <th style="width:96px">结论</th><th>意见</th><th style="width:158px">时间</th></tr>
+          </thead>
+          <tbody>
+            {% for rnd in signoff_history %}
+            {% for t in rnd.tasks %}
+            <tr>
+              {% if loop.first %}
+              <td rowspan="{{ rnd.tasks|length }}">
+                第 {{ rnd.no }} 轮
+                <div class="qt-small qt-muted">{{ rnd.status_text }}</div>
+                {% if rnd.voided %}<div class="qt-small" style="color:#b45309">已作废<br><span class="qt-muted">会签通过后被退回修改</span></div>{% endif %}
+                {% if rnd.is_current %}<div class="qt-small" style="color:#1d4ed8">当前轮次</div>{% endif %}
+              </td>
+              {% endif %}
+              <td>{{ t.assignee }}{% if t.is_sign %}<span class="qt-small qt-muted">（加签）</span>{% endif %}</td>
+              <td><span class="qt-tag {{ 't-green' if t.status == 'approved' else ('t-red' if t.status == 'rejected' else 't-gray') }}">{{ t.status_text }}</span></td>
+              <td>{{ t.comment or '—' }}</td>
+              <td>{{ t.completed_at or '待处理' }}</td>
+            </tr>
+            {% else %}
+            <tr><td>第 {{ rnd.no }} 轮</td><td colspan="4">{{ rnd.status_text }} · 暂无审批记录</td></tr>
+            {% endfor %}
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
     </div>
     {% endif %}
 

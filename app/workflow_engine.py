@@ -3116,6 +3116,33 @@ def get_tasks(db, instance_id):
     return db.execute('SELECT * FROM wf_tasks WHERE instance_id=? ORDER BY id', (instance_id,)).fetchall()
 
 
+def business_entry_url(inst):
+    """审批/通知的入口 URL：业务单挂的审批回到业务页，其余回审批详情。
+
+    v17.11.5.0：转测研发会签不再把人扔到独立审批页——待办、我的审批、站内通知
+    统一落到转测单页的审批卡（#wf-approval），审批人能看到整张单子；
+    独立审批页仍留在业务页的「查看完整审批流」里，需要加签/转办/催办时再去。
+    """
+    iid = ''
+    try:
+        iid = (inst['id'] if not isinstance(inst, dict) else inst.get('id')) or ''
+        record_type = inst['record_type'] if not isinstance(inst, dict) else inst.get('record_type')
+        raw = inst['context_json'] if not isinstance(inst, dict) else inst.get('context_json')
+        if (record_type or '') == 'qt_transfer':
+            ctx = json.loads(raw or '{}')
+            cid = int(ctx.get('campaign_id') or 0)
+            round_id = int(ctx.get('round_id') or 0)
+            if cid:
+                from flask import url_for
+                url = url_for('dept_testing.task_detail', cid=cid, tab='transfer')
+                if round_id:
+                    url += '&rid=%d' % round_id
+                return url + '#wf-approval'
+    except Exception:
+        pass
+    return '/workflow/instance/%s' % iid
+
+
 def get_events(db, instance_id):
     return db.execute('SELECT * FROM wf_events WHERE instance_id=? ORDER BY seq', (instance_id,)).fetchall()
 
