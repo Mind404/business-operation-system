@@ -131,7 +131,7 @@
     <div class="ov2-table-wrap">
       <table class="ov2-table ov2-matrix">
         <thead><tr>
-          <th>产品</th><th>总量</th><th>待处理</th><th>方案已定</th><th>交付中</th><th>闭环确认</th><th>已发布</th><th>挂起 / 关闭</th><th>风险</th>
+          <th>产品</th><th>总量</th><th>待处理</th><th>方案已定</th><th>交付中</th><th>已发布</th><th>挂起 / 关闭</th><th>风险</th>
         </tr></thead>
         <tbody>
         {% for p in products_page %}
@@ -141,13 +141,12 @@
           <td><div class="ov2-heat {{ heat(p.stages.pending) }}">{{ p.stages.pending }}</div></td>
           <td><div class="ov2-heat {{ heat(p.stages.scheme) }}">{{ p.stages.scheme }}</div></td>
           <td><div class="ov2-heat {{ heat(p.stages.delivery) }}">{{ p.stages.delivery }}</div></td>
-          <td><div class="ov2-heat {{ heat(p.stages.confirm) }}">{{ p.stages.confirm }}</div></td>
           <td><div class="ov2-heat {{ heat(p.stages.done) }}">{{ p.stages.done }}</div></td>
           <td><div class="ov2-heat {{ heat(p.stages.hold) }}">{{ p.stages.hold }} / {{ p.stages.closed }}</div></td>
           <td><span class="ov2-risk {{ 'zero' if not p.risk_count }}">{{ p.risk_count }}</span></td>
         </tr>
         {% else %}
-        <tr><td colspan="9" class="ov2-empty">还没有产品需求数据。</td></tr>
+        <tr><td colspan="8" class="ov2-empty">还没有产品需求数据。</td></tr>
         {% endfor %}
         </tbody>
       </table>

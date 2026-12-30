@@ -1941,25 +1941,14 @@ def _set_demand_status(order_id, status, note):
         return False
 
 
-def _mark_demand_auto_accept(order_id, label=''):
-    """v17.11.6.0：部门测试判「通过」后替产品负责人留下验收留痕。
-
-    只写验收结论/人/时间（不改表结构，这些列已有），让需求详情、发布评审、
-    导出报告都能看出「这条是测试通过自动验收，不是人工点过」。
-    """
+def _note_demand(order_id, action, note):
+    """只写需求履历、不改需求状态（v17.11.7.0：测试结论只做只读证据）。"""
     con = _demand_db()
     if con is None or not order_id:
         return False
     try:
-        con.execute('UPDATE demand_order_orders SET accept_result=?, accept_by=?, accept_at=?, updated_at=? '
-                    'WHERE id=?',
-                    ('达成', '部门测试通过（自动验收）', now(), now(), int(order_id)))
         con.execute('INSERT INTO demand_order_timeline (order_id, action, detail, operator, created_at) '
-                    'VALUES (?,?,?,?,?)',
-                    (int(order_id), '产品验收（自动）',
-                     '部门测试批次 %s 判「通过」，按本版口径自动验收通过，不再单独人工验收；'
-                     '关联版本发布评审通过后自动关闭需求。' % (label or '-'),
-                     my_name() or me(), now()))
+                    'VALUES (?,?,?,?,?)', (int(order_id), action, note, my_name() or me(), now()))
         con.commit()
         return True
     except Exception:
@@ -1967,10 +1956,14 @@ def _mark_demand_auto_accept(order_id, label=''):
 
 
 def _write_back_demands(bid):
+    """把本轮结论写成需求履历里的只读证据，不改需求状态（v17.11.7.0）。
+
+    验收环节取消后，需求状态只由「关闭」这一个动作改变：
+    版本发布评审时勾选关闭，或需求工单里手动关闭。测试结论、用例结果只做证据留痕，
+    未关闭的需求可以被后续任何版本/独立测试再次纳入。
+    """
     batch = one('SELECT batch_no, conclusion, round_id FROM %s WHERE id=?' % t('dt_batches'), (bid,)) or {}
     label = batch.get('batch_no') or ('#%s' % bid)
-    # 以“迭代结论”为准：sync_round 会先按单条明细重算 dt_batches.conclusion，
-    # 若此时读批次结论，就会把「有条件通过」误读成「不通过」，需求又卡回交付中。
     round_row = one('SELECT conclusion FROM %s WHERE id=?' % t('qt_rounds'),
                     (batch.get('round_id') or 0,)) or {}
     conclusion = (round_row.get('conclusion') or batch.get('conclusion') or '').strip()
@@ -1979,21 +1972,95 @@ def _write_back_demands(bid):
             continue
         if item['result'] == '待测试':
             continue
-        # 需求回写看本轮结论，不看单条明细：有条件通过也要进入产品验收，
-        # 否则会出现“批次有条件通过、需求还卡在交付中”的割裂。
-        # v17.11.6.0：本轮判「通过」的需求不再单独走产品验收——直接置「验收通过」并留痕，
-        # 版本发布评审通过时就会自动关闭（发布评审只关“已验收”的需求）。
-        # 「有条件通过」仍必须产品负责人接受/拒绝风险，未测/不通过仍回「交付中」。
-        if conclusion == '通过' and item['result'] == '通过':
-            _set_demand_status(item['order_id'], '验收通过',
-                               '测试批次 %s：%s（本轮结论：通过，按口径自动验收通过，不再单独人工验收）'
-                               % (label, item['result']))
-            _mark_demand_auto_accept(item['order_id'], label)
+        _note_demand(item['order_id'], '部门测试结论',
+                     '测试批次 %s：本需求用例 %s 条通过 / %s 失败 / %s 阻塞'
+                     '（本需求判定：%s；本轮结论：%s）。需求状态不变，关闭由发布评审勾选或人工完成。'
+                     % (label, item.get('case_pass') or 0, item.get('case_fail') or 0,
+                        item.get('case_blocked') or 0, item.get('result') or '未执行',
+                        conclusion or '未判定'))
+
+
+def latest_round_summary(version_no, product_code=''):
+    """某版本最新一轮的测试结论（发布评审/版本页只读展示用）。
+
+    “最新轮”= 同一版本（含 -R2/-REG 迭代）里最新完成的一轮；按完成时间取，
+    没有完成时间的按 id 兜底。作废批次（存量旧口径）不参与。
+    """
+    version_no = (version_no or '').strip()
+    if not version_no:
+        return {}
+    try:
+        con = db()
+        rows = [dict(x) for x in con.execute(
+            'SELECT * FROM dt_batches WHERE (version_no=? OR version_no LIKE ?) '
+            'AND (?="" OR COALESCE(product_code,"")=?) '
+            'AND COALESCE(status,"") NOT IN ("已作废") '
+            'ORDER BY COALESCE(completed_at,"") DESC, id DESC',
+            (version_no, version_no + '-%', product_code or '', product_code or '')).fetchall()]
+    except Exception:
+        return {}
+    if not rows:
+        return {}
+    row = rows[0]
+    rid = row.get('round_id') or 0
+    rnd = one('SELECT * FROM %s WHERE id=?' % t('qt_rounds'), (rid,)) or {}
+    # dt_batches.total 是「转测需求条目数」，不是用例数；用例数按明细累加，免得页面上
+    # 出现「用例 0/1 通过」这种把需求条数当用例数的误导数字。
+    items = q('SELECT case_total, case_pass, case_fail, case_blocked FROM %s WHERE batch_id=?'
+              % t('dt_items'), (row.get('id'),))
+    case_total = sum(int(x.get('case_total') or 0) for x in items)
+    case_pass = sum(int(x.get('case_pass') or 0) for x in items)
+    case_fail = sum(int(x.get('case_fail') or 0) for x in items)
+    case_block = sum(int(x.get('case_blocked') or 0) for x in items)
+    return {
+        'batch_id': row.get('id'), 'batch_no': row.get('batch_no') or '',
+        'round_id': rid, 'version_no': row.get('version_no') or '',
+        'round_name': (rnd.get('name') or '') if rnd else '',
+        'conclusion': (rnd.get('conclusion') or row.get('conclusion') or '').strip(),
+        'completed_at': (rnd.get('completed_at') or row.get('completed_at') or ''),
+        'completed_by': (rnd.get('completed_by') or row.get('completed_by') or ''),
+        'case_total': case_total, 'case_pass': case_pass,
+        'case_fail': case_fail, 'case_block': case_block,
+        'demand_total': int(row.get('total') or 0),
+        'waiver': (rnd.get('waiver_note') or '') if rnd else '',
+        'rounds': len(rows),
+    }
+
+
+def write_independent_verdicts(rid):
+    """独立测试完成时，按需求写一条只读「独立验证结论」到需求履历。
+
+    独立测试没有版本发布门禁，也没有轮次结论；但需求侧必须能看到“独立测过、
+    用例全过/没过”，否则改成手动关闭后，产品负责人关单时没有任何证据。
+    只写履历、不改需求状态。
+    """
+    r = one('SELECT * FROM %s WHERE id=?' % t('qt_rounds'), (rid,)) or {}
+    bid = r.get('batch_id') or 0
+    if not bid:
+        return 0
+    batch = one('SELECT batch_no FROM %s WHERE id=?' % t('dt_batches'), (bid,)) or {}
+    label = batch.get('batch_no') or ('#%s' % bid)
+    camp = one('SELECT name FROM %s WHERE id=?' % t('qt_campaigns'), (r.get('campaign_id') or 0,)) or {}
+    written = 0
+    for item in q('SELECT * FROM %s WHERE batch_id=?' % t('dt_items'), (bid,)):
+        if not item.get('order_id') or item.get('result') == '待测试':
             continue
-        target = '待验收确认' if conclusion in ('通过', '有条件通过') else '交付中'
-        _set_demand_status(item['order_id'], target,
-                           '测试批次 %s：%s（本轮结论：%s）'
-                           % (label, item['result'], conclusion or '未判定'))
+        verdict = item.get('result') or '未执行'
+        if verdict == '通过':
+            hint = '全部有效用例通过，可作为关闭依据'
+        elif verdict == '阻塞':
+            hint = '有阻塞用例，需确认阻塞原因后再决定是否关闭'
+        else:
+            hint = '有用例不通过，建议修完重测或明确接受风险后再关闭'
+        ok = _note_demand(item['order_id'], '独立测试结论',
+                          '独立测试 %s（%s）：本需求用例 %s 条通过 / %s 失败 / %s 阻塞，判定「%s」；%s。'
+                          '需求状态不变，关闭由版本发布评审勾选或人工完成。'
+                          % (label, (camp or {}).get('name') or '独立验证',
+                             item.get('case_pass') or 0, item.get('case_fail') or 0,
+                             item.get('case_blocked') or 0, verdict, hint))
+        if ok:
+            written += 1
+    return written
 
 
 def open_defect_count(campaign_id, round_id=None):
@@ -2089,9 +2156,11 @@ th,td{border:1px solid #d1d5db;padding:6px 8px;text-align:left}th{background:#f3
 def complete_round(rid, conclusion='', waiver='', write_back_demands=True, judge=True):
     """完成迭代：状态置完成、写回需求、刷新批次。返回 (是否成功, 失败原因)。
 
-    「通过 / 有条件通过」允许带缺陷通过，但必须写明遗留风险说明；否则只能判「不通过」。
-    write_back_demands=False：独立测试用——写测试结论但不推进需求状态（需求闭环仍走需求工单）。
-    judge=False：独立测试用——不判通过/不通过（结论没有下游消费者），只收口执行事实。
+    v17.11.7.0：结论只有「通过 / 不通过」两档。判「通过」要求全部用例执行且通过、
+    无未关闭缺陷（阻塞也算没过）；判「不通过」必须写明原因，且不回滚任何东西
+    （批次保留、版本留在测试中、WBS 不动），修完在同一任务里新开一轮复测。
+    write_back_demands=False：独立测试用——只写需求履历证据，不改需求状态。
+    judge=False：独立测试用——不判轮次结论，只收口执行事实。
     """
     r = one('SELECT * FROM %s WHERE id=?' % t('qt_rounds'), (rid,))
     if not r:
@@ -2115,33 +2184,28 @@ def complete_round(rid, conclusion='', waiver='', write_back_demands=True, judge
     waiver = (waiver or '').strip()
     open_defects = open_defect_count(r.get('campaign_id'), rid)
     if not judge:
-        # 独立测试：只收口执行事实，不判结论、不要求遗留风险说明
+        # 独立测试：只收口执行事实，不判结论；结论只为“通过/不通过”两档
         conclusion = ''
         waiver = ''
     else:
+        # v17.11.7.0：结论收敛为两档（通过 / 不通过）。「有条件通过」退役，
+        # 带风险上线只在发布评审由产品负责人确认一次。
+        if conclusion not in ('通过', '不通过'):
+            conclusion = ''
         if not conclusion:
-            # 自动判定只出三种合法结论；有未关闭缺陷时不能落到「通过」
+            conclusion = '不通过' if (stats['fail'] or stats['blocked'] or open_defects) else '通过'
+        if conclusion == '通过' and (stats['fail'] or stats['blocked'] or open_defects):
+            detail = []
             if stats['fail']:
-                conclusion = '不通过'
-            elif open_defects or stats['blocked']:
-                conclusion = '有条件通过'
-            else:
-                conclusion = '通过'
-        if conclusion == '有条件通过' and len(waiver) < 10:
-            return False, ('判「有条件通过」必须在遗留风险说明里写明至少 10 个字：'
-                           '影响范围、临时规避办法、后续修复计划与责任人')
-        if (stats['fail'] or open_defects) and conclusion == '通过':
-            return False, ('本轮还有不通过用例或未关闭缺陷，不能判「通过」；'
-                           '请判「有条件通过」并填写遗留风险说明，或判「不通过」退回修复')
-        if conclusion in ('通过', '有条件通过') and (stats['fail'] or open_defects):
-            if len(waiver) < 10:
-                detail = []
-                if stats['fail']:
-                    detail.append('%d 条用例不通过' % stats['fail'])
-                if open_defects:
-                    detail.append('%d 条缺陷未关闭' % open_defects)
-                return False, ('本轮还有%s。允许带缺陷通过，但必须填写至少 10 个字的遗留风险说明'
-                               '（影响范围、临时规避办法、后续处理计划），或改判「不通过」' % '、'.join(detail))
+                detail.append('%d 条用例不通过' % stats['fail'])
+            if stats['blocked']:
+                detail.append('%d 条用例阻塞' % stats['blocked'])
+            if open_defects:
+                detail.append('%d 条缺陷未关闭' % open_defects)
+            return False, ('本轮还有%s，不能判「通过」。请先修复并重跑，或判「不通过」写明原因；'
+                           '确实要带风险上线，由产品负责人在发布评审里确认。' % '、'.join(detail))
+        if conclusion == '不通过' and len(waiver) < 10:
+            return False, '判「不通过」必须写清没过原因与后续安排（谁修、怎么复核），至少 10 个字'
     snapshot = json.dumps(sorted(effective_case_ids(rid)), ensure_ascii=False)
     run('UPDATE %s SET status="已完成", conclusion=?, completed_by=?, completed_at=?, case_snapshot=?, '
         'waiver_note=?, open_defects_at_complete=?, updated_at=? WHERE id=?'

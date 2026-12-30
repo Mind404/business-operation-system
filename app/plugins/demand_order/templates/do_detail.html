@@ -76,20 +76,12 @@
   </div>
   {% endif %}
 
-  {% if row['status'] == '待验收确认' %}
+  {% if row['status'] in ['待验收确认', '验收通过'] %}
   <div class="do-attention" style="border-color:#f5c76b;background:#fff9ec">
     <div>
-      <b>下一步：产品验收</b>
-      <p>开发与测试已完成，请产品负责人对照验收标准确认是否接受风险；通过后进入版本发布，发布评审通过后系统自动关闭工单。</p>
-      <a class="do-btn primary" style="margin-top:8px;display:inline-flex" href="?tab=confirm{% if request.args.get('return_to') %}&return_to={{ request.args.get('return_to')|urlencode }}{% endif %}">去产品验收 →</a>
-    </div>
-  </div>
-  {% elif row['status'] == '验收通过' %}
-  <div class="do-attention" style="border-color:#86efac;background:#f0fdf4">
-    <div>
-      <b>下一步：等待版本发布自动关闭</b>
-      <p>{% if row['accept_by'] %}验收记录：{{ row['accept_by'] }}{% if row['accept_at'] %} · {{ row['accept_at'] }}{% endif %}。{% endif %}所属版本尚未发布；发布评审通过后系统会自动关闭此需求，不需要提出人再确认。</p>
-      <a class="do-btn" style="margin-top:8px;display:inline-flex" href="{{ url_for('version_plan.version_detail', no=row['version_no'], product=row['version_product']) if row['version_product'] else url_for('version_plan.versions') }}">去版本规划 →</a>
+      <b>旧验收态存量：直接关闭即可</b>
+      <p>这条需求停在旧版的「{{ row['status'] }}」。验收环节已取消，不需要再点验收：直接关闭需求就会归档，不会影响任何版本或测试记录。</p>
+      <a class="do-btn primary" style="margin-top:8px;display:inline-flex" href="?tab=confirm{% if request.args.get('return_to') %}&return_to={{ request.args.get('return_to')|urlencode }}{% endif %}">去关闭需求 →</a>
     </div>
   </div>
   {% endif %}
@@ -1069,46 +1061,45 @@
     <div class="do-card loop-action-card">
       <div class="loop-action-head">
         <div>
-          <h2 style="margin:0">产品验收与自动关闭</h2>
-          <p class="do-muted" style="margin:4px 0 0">产品负责人决定是否接受风险；版本发布评审通过后系统自动关闭已满足需求，不再需要提出人二次确认。</p>
+          <h2 style="margin:0">测试结论与需求关闭</h2>
+          <p class="do-muted" style="margin:4px 0 0">验收环节已取消：测试结论只做只读证据。需求关不关由版本发布评审勾选或在这里手动关闭，未关闭不影响后续被其他版本/独立测试再次纳入。</p>
         </div>
         <span class="loop-badge {{ loop['tone'] }}">{{ loop['badge'] }}</span>
       </div>
       {% if row['status'] in ['已关闭', '已发布'] %}
-      <div class="loop-callout ok" style="margin-top:12px"><b>已闭环</b><span>{{ status_label_cn }}{% if row['accept_by'] %} · 验收 {{ row['accept_by'] }} {{ row['accept_at'] }}{% endif %}{% if row['close_reason'] %} · 关闭依据：{{ row['close_reason']|paste_render(paste_tokens('demand', row['id'], 'close_reason')) }}{% endif %}</span></div>
-      {% elif row['status'] == '待验收确认' %}
-        {% if not can_accept %}
-        <div class="loop-callout"><b>等待产品负责人验收</b><span>测试结论为「{{ lq['conclusion'] or lq['result'] or '待定' }}」。只有产品负责人、需求确认人或管理员可以决定是否接受风险；关单由版本发布自动完成。</span></div>
-        {% else %}
-        {% if lq['conditional'] %}
-        <div class="loop-callout warn" style="margin-top:12px"><b>有条件通过，需要明确接受风险</b><span>测试存在失败用例，但批次结论为「有条件通过」。接受风险请写清接受哪些风险、上线后如何兜底；不接受请退回重做。</span></div>
-        {% endif %}
-        {% if loop['blockers'] %}
-        <div class="loop-callout warn" style="margin-top:12px"><b>验收前仍有缺口</b><span>{{ loop['blocker_text'] }}。可以先退回重做，不建议直接接受风险。</span></div>
-        {% endif %}
-        <form method="post" action="{{ url_for('demand_order.accept', order_id=row['id']) }}" style="margin-top:12px">
-          <label class="do-label">产品验收意见 <span class="req">*</span>（对照验收标准逐条说明是否达成、接受/不接受什么风险）</label>
-          <textarea class="do-textarea" name="accept_note" required placeholder="如：3 条验收标准已达成；已知问题 1 项为低概率唤醒延迟，接受该风险，上线后按灰度策略兜底"></textarea>
-          <div class="do-actions">
-            <button class="do-btn primary" type="submit" name="result" value="pass" onclick="return BosDialog.guard(this, '确认接受当前测试结论和风险，完成产品验收？验收后还要等版本发布评审，通过后系统自动关闭工单。')">接受风险并验收</button>
-            <button class="do-btn danger" type="submit" name="result" value="rework" onclick="return BosDialog.guard(this, '确认不接受风险并退回 WBS 重做？旧测试批次会作废，WBS 任务会重开。')">不接受风险，退回重做</button>
-          </div>
-          <p class="do-muted" style="margin:8px 0 0">验收通过只代表产品接受风险；版本发布评审通过后系统自动关闭，不需要提出人二次确认。</p>
-        </form>
-        {% endif %}
-      {% elif row['status'] == '验收通过' %}
-        <div class="loop-callout ok" style="margin-top:12px"><b>已验收，等待自动关闭</b><span>{% if lv['included'] and not lv['released'] %}所属版本 {{ lv['version_no'] }} 还未发布；发布评审通过后系统会自动关闭，不需要人工确认。{% elif lv['released'] %}版本 {{ lv['version_no'] }} 已发布，系统正在自动关闭；若页面仍显示此状态，刷新后会变为「已关闭」。{% else %}本条需求没有关联正式版本，不能自动关闭；请到版本规划纳入版本后走发布评审。{% endif %}</span></div>
-        {% if lv['included'] and not lv['released'] %}
-        <div class="do-actions"><a class="do-btn" href="{{ url_for('version_plan.version_detail', no=lv['version_no'], product=lv['product_code']) }}">去版本详情查看发布评审</a></div>
-        {% endif %}
+      <div class="loop-callout ok" style="margin-top:12px"><b>已闭环</b><span>{{ status_label_cn }}{% if row['close_reason'] %} · 关闭依据：{{ row['close_reason']|paste_render(paste_tokens('demand', row['id'], 'close_reason')) }}{% endif %}</span></div>
       {% else %}
-      <div class="loop-callout" style="margin-top:12px"><b>未到验收阶段</b><span>当前状态「{{ status_label_cn }}」。先在 WBS 推进交付，部门测试完成并回填本需求结论后，才会进入「待验收确认」。</span></div>
-      {% endif %}
-      {% if can_close and row['status'] in ('方案已定', '交付中', '待验收确认') %}
-      <div class="do-actions" style="margin-top:12px;border-top:1px dashed #e2e8f2;padding-top:12px">
-        <button type="button" class="do-btn primary" onclick="return dcOpen()">关闭需求（结项）</button>
-        <span class="do-muted">不排版本、直接在 WBS 干完的，在这里收尾；WBS 完成情况会自动带进依据，不用手填。</span>
-      </div>
+        {% if lq['has_item'] %}
+        <div class="loop-meta" style="margin-top:12px">
+          <div><span>本需求测试结论</span><b><span class="loop-state {{ 'ok' if lq['passed'] else 'warn' }}">{{ lq['result'] or '待测试' }}</span></b></div>
+          <div><span>用例 通过/失败/阻塞</span><b>{{ lq['passed_n'] }} / {{ lq['failed_n'] }} / {{ lq['blocked_n'] }}（共 {{ lq['total'] }}）</b></div>
+          <div><span>批次 / 状态</span><b class="do-no">{{ lq['batch_no'] or '—' }} · {{ lq['batch_status'] or '—' }}</b></div>
+          <div><span>测试负责人 / 时间</span><b>{{ lq['owner']|disp or '—' }} · {{ lq['tested_at'] or '—' }}</b></div>
+        </div>
+        {% if not lq['passed'] %}
+        <div class="loop-callout warn" style="margin-top:10px"><b>测试还没通过</b><span>本需求用例不是全部通过（或仍有未关闭缺陷）。建议先在部门测试修复重测，再关闭需求；确实要带风险关闭，由产品负责人在下方写明依据。</span></div>
+        {% endif %}
+        {% elif lq['ind_items'] %}
+        <div class="loop-callout ok" style="margin-top:12px"><b>只有独立验证记录</b><span>这条需求没有进入版本转测，只在独立测试里验过；下面的独立验证结论可以作为关闭依据。需要版本级结论时，再把它纳入版本测试。</span></div>
+        {% else %}
+        <div class="loop-callout" style="margin-top:12px"><b>还没有本需求的测试记录</b><span>这个需求未进入部门测试，或测试批次里没有它的条目。可以直接关闭（如计划外需求），也可以在部门测试补测。</span></div>
+        {% endif %}
+        {% if lq['ind_items'] %}
+        <div class="loop-meta" style="margin-top:10px">
+          <div class="loop-span2"><span>独立测试</span><b>
+            {% for it in lq['ind_items'][:2] %}{{ it['batch_no'] or '独立验证' }} · {{ it['result'] }}{% if it['case_total'] %}（{{ it['case_pass'] }}/{{ it['case_total'] }} 通过）{% endif %}{% if not loop.last %}；{% endif %}{% endfor %}
+          </b></div>
+        </div>
+        {% endif %}
+        {% if row['status'] in ['待验收确认', '验收通过'] %}
+        <div class="loop-callout warn" style="margin-top:10px"><b>旧验收态存量</b><span>这条需求停在旧版的「{{ row['status'] }}」，验收动作已取消：直接关闭即可，不会影响任何版本记录。</span></div>
+        {% endif %}
+        {% if can_close %}
+        <div class="do-actions" style="margin-top:12px">
+          <button type="button" class="do-btn primary" onclick="return dcOpen()">{{ '关闭需求（结束旧验收态）' if row['status'] in ['待验收确认', '验收通过'] else '关闭需求（结项）' }}</button>
+          <span class="do-muted">关闭后按完成/取消留痕；WBS 完成情况会自动带进依据，不用手填。</span>
+        </div>
+        {% endif %}
       {% endif %}
       {% if urge_logs %}
       <div class="loop-urge-log">
@@ -1197,8 +1188,9 @@
         <div class="dc-ev">
           <div class="dc-ev-t">结项依据（系统已核对，只读）</div>
           {% if row['version_no'] %}
-          <div class="dc-warn">这条需求已排入版本「{{ row['version_product'] or '未记录产品' }} / {{ row['version_no'] }}」，不能在这里结项。已进版本的需求由版本发布评审自动关闭；如果确实不做，请到版本规划标记不做。</div>
-          {% elif wbs_evidence and wbs_evidence.total %}
+          <div class="dc-ev-row"><span>所属版本</span><b>{{ row['version_product'] or '未记录产品' }} / {{ row['version_no'] }}</b></div>
+          {% endif %}
+          {% if wbs_evidence and wbs_evidence.total %}
           <div class="dc-ev-row"><span>WBS 项目</span><b>{{ wbs_evidence.project_name or '未命名项目' }}</b></div>
           <div class="dc-ev-row"><span>任务完成</span><b>{{ wbs_evidence.done }} / {{ wbs_evidence.total }}{% if wbs_evidence.pending %} · 未完成 {{ wbs_evidence.pending }} 个{% endif %}</b></div>
           {% if wbs_evidence.done_rows %}
@@ -1210,19 +1202,19 @@
           {% if wbs_evidence.pending_rows %}
           <div class="dc-warn" style="margin-top:6px">
             还有 {{ wbs_evidence.pending }} 个任务没完成：{% for x in wbs_evidence.pending_rows[:5] %}{{ x.label }}（{{ x.owner or '未指派' }}）{% if not loop.last %}、{% endif %}{% endfor %}
-            {% if not is_admin %}。请先在 WBS 做到已完成再来结项；确实要强行结项请联系管理员。{% else %}。你是管理员，可以强制结项，但说明必须写清为什么。{% endif %}
+            。仍可结项，系统会按「强行结项」留痕并把未完成项写进依据；说明里请写清为什么现在关。
           </div>
           {% endif %}
           {% else %}
-          <div class="dc-warn">这条需求还没有关联 WBS 任务，只能选「取消」。如果本来要做，请先到 WBS 导入这条需求并派任务。</div>
+          <div class="dc-warn">这条需求没有关联 WBS 任务：可以直接按「取消」结项；如果它只是计划外的补测/验证，按「完成」结项也可以，依据里会写明没有 WBS 任务。</div>
           {% endif %}
         </div>
 
         <div class="dc-sec">
           <div class="dc-lbl">结项类型 <span class="req">*</span></div>
-          <label class="dc-opt"><input type="radio" name="close_type" value="done" {{ 'checked' if (wbs_evidence and wbs_evidence.total and not wbs_evidence.pending) and not row['version_no'] }} {{ 'disabled' if (not wbs_evidence or not wbs_evidence.total or wbs_evidence.pending) or row['version_no'] }}>
-            <span><b>完成</b><i>纳入 WBS 并做完，不排版本</i></span></label>
-          <label class="dc-opt"><input type="radio" name="close_type" value="cancel" {{ 'checked' if (not wbs_evidence or not wbs_evidence.total or wbs_evidence.pending) or row['version_no'] }}>
+          <label class="dc-opt"><input type="radio" name="close_type" value="done" {{ 'checked' if ((wbs_evidence and wbs_evidence.total and not wbs_evidence.pending) or (lq and lq['has_item'] and lq['passed'])) }}>
+            <span><b>完成</b><i>已经做完（测试通过或 WBS 全部完成）</i></span></label>
+          <label class="dc-opt"><input type="radio" name="close_type" value="cancel" {{ 'checked' if not ((wbs_evidence and wbs_evidence.total and not wbs_evidence.pending) or (lq and lq['has_item'] and lq['passed'])) }}>
             <span><b>取消</b><i>不做了 / 转别的需求 / 需求本身作废</i></span></label>
         </div>
 

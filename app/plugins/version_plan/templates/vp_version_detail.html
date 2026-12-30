@@ -34,10 +34,10 @@
 <div class="vp-card" style="border-color:#fde68a;background:#fffdf5;padding:13px 16px">
   <div style="display:flex;gap:14px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap">
     <div style="min-width:0">
-      <b style="color:#92400e">未验收 {{ unaccepted_demands|length }} 条 · 不阻断发布，验收后自动关闭</b>
+      <b style="color:#92400e">未关闭 {{ unaccepted_demands|length }} 条 · 不阻断发布，可稍后手动关闭</b>
       <div class="vp-muted" style="margin-top:5px;line-height:1.8">
-        {% if v['status'] == '待发布评审' %}发布评审会按当前验收状态判定为「有条件发布」；{% else %}版本已按「有条件发布」发布；{% endif %}
-        已验收需求由发布评审自动关闭，未验收需求保留在需求工单，产品验收通过后再自动关闭，不需要提出人二次确认。
+        {% if v['status'] == '待发布评审' %}发布评审时可在下方一屏里勾选关闭；不勾的按「有条件发布」，{% else %}版本已按「有条件发布」发布；{% endif %}
+        未关闭需求不影响后续被其他版本或独立测试再次纳入，之后在版本页或需求工单手动关闭即可（验收环节已取消）。
       </div>
       <div style="margin-top:7px;display:flex;gap:6px;flex-wrap:wrap">
         {% for d in unaccepted_demands[:8] %}
@@ -46,7 +46,7 @@
         {% if unaccepted_demands|length > 8 %}<span class="vp-muted">等 {{ unaccepted_demands|length }} 条</span>{% endif %}
       </div>
     </div>
-    <a class="vp-btn" href="#demand-{{ unaccepted_demands[0]['id'] }}">查看未验收需求 →</a>
+    <a class="vp-btn" href="#release-review">查看未关闭需求 →</a>
   </div>
 </div>
 {% endif %}
@@ -75,7 +75,7 @@
   </div>
   <div class="vp-chain">
     <a class="vp-chain-step {{ 'ok' if chain.regression_only or (chain.demand_state.total and chain.demand_state.accepted == chain.demand_state.total) else 'doing' }}" href="#version-demands">
-      <div class="cs-top"><span class="cs-no">1</span><span class="cs-name">需求范围</span><span class="cs-pct" title="按验收/发布数量统计，不是需求范围为空">{{ '纯回归' if chain.regression_only else '验收 ' ~ chain.demand_state.accepted ~ '/' ~ chain.demand_state.total }}</span></div>
+      <div class="cs-top"><span class="cs-no">1</span><span class="cs-name">需求范围</span><span class="cs-pct" title="按已关闭/已发布数量统计，不是需求范围为空">{{ '纯回归' if chain.regression_only else '验收 ' ~ chain.demand_state.accepted ~ '/' ~ chain.demand_state.total }}</span></div>
       <div class="cs-main">{{ '纯回归版本（无新增需求）' if chain.regression_only else chain.demand_state.total ~ ' 条需求' }}</div>
       <div class="cs-sub">{% if chain.regression_only %}{{ chain.regression_reason or '已标记纯回归，可 0 条需求转测' }}{% else %}已验收 {{ chain.demand_state.accepted }} · 已发布 {{ chain.demand_state.published }}{% endif %}</div>
       <div class="cs-bar"><i style="width:{{ 100 if chain.regression_only else chain.demand_state.percent }}%"></i></div>
@@ -91,7 +91,7 @@
        href="{% if chain.test_state.latest and chain.test_state.latest.campaign_id %}{{ url_for('dept_testing.task_detail', cid=chain.test_state.latest.campaign_id, tab='transfer') }}{% else %}{{ url_for('dept_testing.index') }}{% endif %}">
       <div class="cs-top"><span class="cs-no">3</span><span class="cs-name">部门测试</span><span class="cs-pct">{{ chain.test_state.percent }}%</span></div>
       <div class="cs-main">{{ chain.test_state.done }}/{{ chain.test_state.total }} 批次完成 · 用例执行 {{ chain.test_state.case_executed }}/{{ chain.test_state.case_total }} {{ chain.test_state.case_unit or '用例' }}</div>
-      <div class="cs-sub">{% if chain.test_state.latest %}{{ chain.test_state.latest.batch_no }} · {{ chain.test_state.latest.status }}{% else %}还没有测试批次{% endif %}</div>
+      <div class="cs-sub">{% if latest_round %}{{ latest_round.round_name or latest_round.version_no or latest_round.batch_no or '最新轮' }} · <b class="{{ 'vp-ok' if latest_round.conclusion == '通过' else 'vp-missing' }}">{{ latest_round.conclusion or '未出结论' }}</b>{% if latest_round.case_fail or latest_round.case_block %}（失败 {{ latest_round.case_fail }} / 阻塞 {{ latest_round.case_block }}）{% endif %}{% elif chain.test_state.latest %}{{ chain.test_state.latest.batch_no }} · {{ chain.test_state.latest.status }}（未出结论）{% else %}还没有测试批次{% endif %}</div>
       <div class="cs-bar"><i style="width:{{ chain.test_state.percent }}%"></i></div>
     </a>
     {% set review_pending = (chain.review_status or '') == '待评审' %}
@@ -99,7 +99,7 @@
     <a class="vp-chain-step {{ 'ok' if v['status'] == '已发布' else ('doing' if v['status'] in ('测试中','待发布评审') else 'blocked') }}" href="#release-review">
       <div class="cs-top"><span class="cs-no">4</span><span class="cs-name">发布评审</span><span class="cs-pct">{{ '已通过' if v['status'] == '已发布' else ('待产品确认' if review_pending else ('待提交' if review_ready_to_submit else v['status'])) }}</span></div>
       <div class="cs-main">{% if v['status'] == '已发布' %}发布评审通过{% elif review_pending %}等待产品负责人评审{% elif review_ready_to_submit %}测试完成，待提交{% else %}未到评审阶段{% endif %}</div>
-      <div class="cs-sub">{% if v['status'] == '已发布' %}版本已发布，主流程完成{% elif review_pending %}{% if release_blockers %}{{ release_blockers|length }} 个结构门禁未通过{% elif release_open_demands %}结构门禁已满足，{{ release_open_demands|length }} 条需求未验收（将按有条件发布）{% else %}已提交，结构门禁已满足{% endif %}{% elif review_ready_to_submit %}{% if release_blockers %}{{ release_blockers|length }} 个结构门禁未通过，先处理{% elif not can_submit_release %}等待测试负责人 {{ test_owner_name or '（未指定）' }} 提交{% else %}下一步：填写测试情况并提交{% endif %}{% elif v['status'] == '测试中' %}测试完成后提交{% else %}未到评审阶段{% endif %}</div>
+      <div class="cs-sub">{% if v['status'] == '已发布' %}版本已发布，主流程完成{% elif review_pending %}{% if release_blockers %}{{ release_blockers|length }} 个结构门禁未通过{% elif release_open_demands %}结构门禁已满足，{{ release_open_demands|length }} 条需求未关闭（不勾则按有条件发布）{% else %}已提交，结构门禁已满足{% endif %}{% elif review_ready_to_submit %}{% if release_blockers %}{{ release_blockers|length }} 个结构门禁未通过，先处理{% elif not can_submit_release %}等待测试负责人 {{ test_owner_name or '（未指定）' }} 提交{% else %}下一步：填写测试情况并提交{% endif %}{% elif v['status'] == '测试中' %}测试完成后提交{% else %}未到评审阶段{% endif %}</div>
       <div class="cs-bar"><i style="width:{{ 100 if v['status'] == '已发布' else (60 if v['status'] in ('测试中','待发布评审') else 15) }}%"></i></div>
     </a>
   </div>
@@ -111,7 +111,7 @@
       {% endif %}
     {% elif v['status'] == '待发布评审' %}
       {% if chain.review_status == '待评审' %}
-        <span class="vp-chain-ok">测试已完成，已提交发布评审；等待产品负责人 {{ product_owner_name or '（未指定）' }} 确认。{% if release_open_demands %}仍有 {{ release_open_demands|length }} 条需求未验收，发布将按「有条件发布」。{% endif %}无需再发起转测。</span>
+        <span class="vp-chain-ok">测试已完成，已提交发布评审；等待产品负责人 {{ product_owner_name or '（未指定）' }} 确认。{% if release_open_demands %}仍有 {{ release_open_demands|length }} 条需求未关闭，不勾选关闭即按「有条件发布」。{% endif %}无需再发起转测。</span>
         <a class="vp-btn" href="#release-review">查看发布评审 →</a>
       {% elif chain.test_state.test_complete %}
         {% if release_blockers %}
@@ -270,7 +270,7 @@ document.addEventListener('DOMContentLoaded',function(){
     </span>
   </div>
   <div class="vp-note" style="border-color:#e2e8f0;background:#fff;color:#475569;margin-bottom:12px">
-    <b>发布与关闭口径</b><span style="margin-left:8px">已验收需求在发布评审通过时自动关闭；未验收需求不阻断发布，保留在需求工单，产品验收通过后再自动关闭，不需要提出人二次确认。发布说明、遗留需求清单、验收关闭快照共用这一口径。</span>
+    <b>发布与关闭口径</b><span style="margin-left:8px">勾选的需求在发布评审通过时关闭（完成结项）；不勾的保持原状态、不阻断发布，之后在本页「发布后待办」或需求工单手动关闭。发布说明、遗留清单与关闭快照共用这一口径。</span>
   </div>
   {% set need_submit = v['status'] == '测试中' or (v['status'] == '待发布评审' and (v['release_review_status'] or '') not in ('待评审', '已通过')) %}
   {% set review_submitted = (v['release_review_status'] or '') in ('待评审', '已通过') %}
@@ -327,14 +327,14 @@ document.addEventListener('DOMContentLoaded',function(){
   <form method="post" action="{{ url_for('version_plan.version_release_submit', no=v['version_no'], product=v['product_code']) }}" onsubmit="return lockReleaseSubmit(this)">
     <div class="vp-note" style="border-color:#bfdbfe;background:#f8fbff;color:#1e3a8a;margin-bottom:12px">
       <b>测试侧提交，产品负责人审批</b>
-      <span style="margin-left:8px">审批人：{{ product_owner_name or '未指定产品负责人' }}。提交后由产品负责人按需求验收状态和缺陷关闭状态确认，系统据此判定完整发布或有条件发布。</span>
+      <span style="margin-left:8px">审批人：{{ product_owner_name or '未指定产品负责人' }}。提交后由产品负责人一屏确认三件事：勾选要关闭的需求、确认本轮测试结论与遗留缺陷、确认发布；本轮结论不是「通过」时按带遗留发布处理。</span>
     </div>
     <div style="border:1px solid #dbe4ef;background:#fff;border-radius:8px;padding:10px 12px;margin-bottom:12px">
       <div style="font-weight:700;color:#1e3a5f;margin-bottom:6px">提交前检查（缺项可在本卡直接补）</div>
       <div style="font-size:13px;line-height:1.9">
         <div>{% if release_package %}<span class="vp-ok">✓</span> 发布包：{{ release_package.bundle.bundle_no or '-' }} / {{ release_package.file_name or '未命名' }}{% else %}<span class="vp-missing">✗ 缺少发布包</span>，先到部门测试上传{% endif %}</div>
         <div>{% if chain and chain.test_state.test_complete %}<span class="vp-ok">✓</span> 测试批次：{{ chain.test_state.done }}/{{ chain.test_state.total }} 完成{% else %}<span class="vp-missing">✗ 测试尚未全部完成</span>（{{ chain.test_state.done if chain else 0 }}/{{ chain.test_state.total if chain else 0 }}）{% endif %}</div>
-        <div>{% if release_open_demands %}<span class="vp-missing">!</span> 需求：{{ release_demands|length }} 条，{{ release_open_demands|length }} 条未验收，将按有条件发布{% else %}<span class="vp-ok">✓</span> 需求：{{ release_demands|length }} 条，均已验收{% endif %}</div>
+        <div>{% if release_open_demands %}<span class="vp-missing">!</span> 需求：{{ release_demands|length }} 条，{{ release_open_demands|length }} 条未关闭（发布时可勾选关闭，不勾则按有条件发布）{% else %}<span class="vp-ok">✓</span> 需求：{{ release_demands|length }} 条，均已关闭{% endif %}</div>
         <div>{% if release_open_defects %}<span class="vp-missing">!</span> 缺陷：{{ release_defects|length }} 条，{{ release_open_defects|length }} 条未关闭{% else %}<span class="vp-ok">✓</span> 缺陷：{{ release_defects|length }} 条，均已关闭{% endif %}</div>
         <div>{% if v['rollback_plan'] %}<span class="vp-ok">✓</span> 回滚方案：已填写{% else %}<span class="vp-missing">✗ 回滚方案未填写</span>，请在下方补齐{% endif %}</div>
       </div>
@@ -357,59 +357,106 @@ document.addEventListener('DOMContentLoaded',function(){
   {% elif v['status'] == '待发布评审' %}
     {% if can_review_release %}
     <div class="vp-note" style="border-color:#fde68a;background:#fffbeb;color:#92400e;margin-bottom:10px">
-      <b>发布只看真实状态，不在这里替需求验收/关闭</b>
-      <span style="margin-left:8px">需求是否验收通过取需求工单状态，缺陷是否关闭取部门测试状态。未验收的需求保留在需求工单，版本按「有条件发布」；已验收需求在评审通过时自动关闭，不再由提出人二次确认，版本页也不提供“勾选即关闭”。</span>
+      <b>一屏三点：勾选关闭需求 → 确认测试情况 → 确认发布</b>
+      <span style="margin-left:8px">验收环节已取消：测试结论只做只读证据，需求关不关在这一屏决定。本轮结论不是「通过」时，必须勾选接受遗留风险并写明兜底，按钮才会变成「带遗留发布」。</span>
     </div>
     <form method="post" action="{{ url_for('version_plan.version_release_review', no=v['version_no'], product=v['product_code']) }}" onsubmit="return lockReleaseReviewSubmit(this, event)">
-      <div class="vp-card-hd" style="margin:6px 0 4px"><h3 style="margin:0;font-size:14px">版本关联需求 · {{ release_demands|length }} 条</h3></div>
+      <div class="vp-card-hd" style="margin:6px 0 4px"><h3 style="margin:0;font-size:14px">① 本轮测试结论（只读）</h3></div>
+      <div style="border:1px solid #dbe4ef;background:#fff;border-radius:8px;padding:10px 12px;font-size:13.5px;line-height:1.9">
+        {% if latest_round %}
+        <div>最新轮：<b>{{ latest_round.round_name or latest_round.version_no or latest_round.batch_no or '—' }}</b>
+          · 结论：<b class="{{ 'vp-ok' if latest_round.conclusion == '通过' else 'vp-missing' }}">{{ latest_round.conclusion or '未出结论' }}</b>
+          · 用例 {{ latest_round.case_pass }}/{{ latest_round.case_total }} 通过 · 失败 {{ latest_round.case_fail }} · 阻塞 {{ latest_round.case_block }}
+          {% if latest_round.completed_by %} · 完成人 {{ latest_round.completed_by|disp }} {{ latest_round.completed_at or '' }}{% endif %}</div>
+        {% if latest_round.waiver %}<div class="vp-muted">测试侧说明：{{ latest_round.waiver }}</div>{% endif %}
+        {% else %}
+        <div class="vp-missing">还没有测试结论：这个版本没有任何已完成轮次，不能发布。</div>
+        {% endif %}
+        <div>缺陷：本版 {{ release_defects|length }} 条，未关闭 {{ release_open_defects|length }} 条。</div>
+        {% if latest_round and latest_round.conclusion != '通过' %}
+        <div style="margin-top:8px;color:#b45309"><b>本轮不是「通过」</b>：发布属于「带遗留发布」，必须勾选下方接受风险并写明兜底安排。</div>
+        {% endif %}
+      </div>
+
+      <div class="vp-card-hd" style="margin:16px 0 4px"><h3 style="margin:0;font-size:14px">② 纳入需求 · {{ release_demands|length }} 条（默认全勾关闭，可取消勾选）</h3></div>
       <div class="vp-table-wrap">
         <table class="vp-table">
-          <thead><tr><th style="width:90px">验收状态</th><th style="width:120px">需求编号</th><th>需求标题</th><th style="width:150px">当前状态</th></tr></thead>
+          <thead><tr><th style="width:56px">关闭</th><th style="width:120px">需求编号</th><th>需求标题</th><th style="width:170px">本版测试结论</th><th style="width:110px">当前状态</th><th style="width:80px">操作</th></tr></thead>
           <tbody>
           {% for dm in release_demands %}
             <tr>
-              <td><span class="vp-tag {{ 't-done' if dm.accept_ok else 't-wait' }}">{{ dm.accept_label or '未验收' }}</span></td>
+              <td>
+                {% if dm.status == '已关闭' %}
+                  <span class="vp-tag t-done">已关</span>
+                {% else %}
+                  <input type="checkbox" name="close_ids" value="{{ dm.id }}" checked title="勾选=发布时关闭这条需求">
+                {% endif %}
+              </td>
               <td><b>{{ dm.no }}</b></td>
               <td>{{ dm.title }}</td>
               <td>
-                <span class="vp-tag {{ 't-done' if dm.status in ORDER_DONE else ('t-wait' if not dm.accept_ok else '') }}">{{ dm.status }}</span>
-                {% if not dm.accept_ok %}<div class="vp-muted" style="font-size:13px;margin-top:3px">未验收，不能勾</div>{% endif %}
+                {% if dm.facts %}
+                  <span class="vp-tag {{ 't-done' if dm.facts.result == '通过' else 't-wait' }}">{{ dm.facts.result }}</span>
+                  <span class="vp-muted" style="font-size:12.5px">{{ dm.facts.pass }}/{{ dm.facts.total }} 通过{% if dm.facts.fail %} · 失败 {{ dm.facts.fail }}{% endif %}{% if dm.facts.block %} · 阻塞 {{ dm.facts.block }}{% endif %}</span>
+                {% else %}<span class="vp-muted">无本版测试条目</span>{% endif %}
               </td>
+              <td><span class="vp-tag {{ 't-done' if dm.status in ORDER_DONE else 't-wait' }}">{{ dm.status }}</span></td>
+              <td><a href="{{ url_for('demand_order.detail', order_id=dm.id) }}" target="_blank" rel="noopener">详情 ↗</a></td>
             </tr>
           {% else %}
-            <tr><td colspan="4"><div class="vp-empty">本版没有关联需求。</div></td></tr>
+            <tr><td colspan="6"><div class="vp-empty">本版没有关联需求（纯回归版本可忽略）。</div></td></tr>
           {% endfor %}
           </tbody>
         </table>
       </div>
-      <div class="vp-card-hd" style="margin:16px 0 4px"><h3 style="margin:0;font-size:14px">本版缺陷 · {{ release_defects|length }} 条</h3></div>
+      <div class="vp-muted" style="font-size:13px;margin-top:5px">勾选的需求在发布成功后统一关闭（完成结项，留关闭依据与履历）；不勾的保持原状态，不计为已满足，之后可在本页「发布后待办」或需求工单手动关闭。</div>
+
+      <div class="vp-card-hd" style="margin:16px 0 4px"><h3 style="margin:0;font-size:14px">本版缺陷（只读，缺陷闭环在部门测试台账） · {{ release_defects|length }} 条</h3></div>
       <div class="vp-table-wrap">
         <table class="vp-table">
-          <thead><tr><th style="width:90px">关闭状态</th><th style="width:160px">缺陷编号</th><th>描述</th><th style="width:110px">处理人</th><th style="width:100px">当前状态</th></tr></thead>
+          <thead><tr><th style="width:160px">缺陷编号</th><th>描述</th><th style="width:110px">处理人</th><th style="width:100px">当前状态</th></tr></thead>
           <tbody>
           {% for df in release_defects %}
             <tr>
-              <td><span class="vp-tag {{ 't-done' if df.status == '已关闭' else 't-wait' }}">{{ df.status }}</span></td>
               <td style="white-space:nowrap"><b>{{ df.bug_no or ('BUG-%04d'|format(df.id)) }}</b></td>
               <td>{{ df.description or '—' }}</td>
               <td>{{ df.assignee or '未指定' }}</td>
               <td><span class="vp-tag {{ 't-done' if df.status == '已关闭' else 't-wait' }}">{{ df.status }}</span></td>
             </tr>
           {% else %}
-            <tr><td colspan="5"><div class="vp-empty">本版没有缺陷。</div></td></tr>
+            <tr><td colspan="4"><div class="vp-empty">本版没有缺陷。</div></td></tr>
           {% endfor %}
           </tbody>
         </table>
       </div>
-      <div class="vp-field" style="margin-top:14px"><label class="vp-label">版本说明（按真实验收/关闭状态自动生成，可微调）</label>
-        <textarea class="vp-textarea" name="release_content" id="releaseContent" style="min-height:150px" placeholder="系统会按需求/缺陷勾选结果自动生成闭环摘要">{{ release_draft }}</textarea>
-        <div class="vp-muted" style="font-size:13px;margin-top:5px">块内「系统自动生成·闭环摘要」会随勾选自动更新；产品负责人可在块外补充发布范围、客户影响和风险说明。</div>
+
+      <div class="vp-card-hd" style="margin:16px 0 4px"><h3 style="margin:0;font-size:14px">③ 回滚策略与测试情况确认</h3></div>
+      <div style="font-size:13.5px;line-height:1.9;border:1px solid #dbe4ef;background:#fff;border-radius:8px;padding:10px 12px">
+        <div>{% if v['rollback_plan'] %}<span class="vp-ok">✓</span> 回滚方案：{{ v['rollback_plan'] }}{% else %}<span class="vp-missing">✗ 回滚方案未填写</span>（测试负责人提交评审时必填；缺失请驳回要求补齐）{% endif %}</div>
+        <div>{% if v['release_review_submit_note'] %}<span class="vp-ok">✓</span> 测试情况：{{ v['release_review_submit_note'] }}{% else %}<span class="vp-missing">✗ 测试情况未填写</span>{% endif %}</div>
+      </div>
+      <label style="display:flex;gap:8px;align-items:flex-start;margin-top:10px;font-size:13.5px">
+        <input type="checkbox" name="test_confirm" value="1" required style="margin-top:3px">
+        <span>我已核对本轮测试结论、用例通过情况与遗留缺陷，测试情况与回滚方案无异议 <span style="color:#dc2626">*</span></span>
+      </label>
+      {% if latest_round and latest_round.conclusion != '通过' %}
+      <label style="display:flex;gap:8px;align-items:flex-start;margin-top:8px;font-size:13.5px;color:#b45309">
+        <input type="checkbox" name="risk_ack" value="1" style="margin-top:3px">
+        <span>我已知悉并接受遗留风险，按「带遗留发布」放行 <span style="color:#dc2626">*</span></span>
+      </label>
+      <div class="vp-field" style="margin-top:8px"><label class="vp-label">接受的风险与兜底安排 <span class="req">*</span>（本轮不是「通过」时必填，至少 10 个字）</label>
+        <textarea class="vp-textarea" name="risk_note" style="min-height:64px" placeholder="如：低温冷启动仍偶发失败，已加预热重试并安排下版修复；上线后按灰度 10% 观察 3 天，异常立即回滚到上一版本"></textarea>
+      </div>
+      {% endif %}
+      <div class="vp-field" style="margin-top:12px"><label class="vp-label">版本说明（按勾选结果自动生成，可微调）</label>
+        <textarea class="vp-textarea" name="release_content" style="min-height:150px" placeholder="系统会按需求关闭结果自动生成闭环摘要">{{ release_draft }}</textarea>
+        <div class="vp-muted" style="font-size:13px;margin-top:5px">块内「系统自动生成·闭环摘要」随勾选更新；块外可补充发布范围、客户影响和风险说明。</div>
       </div>
       <div class="vp-field" style="margin-top:10px"><label class="vp-label">产品负责人确认意见 <span class="req">*</span></label>
-        <textarea class="vp-textarea" name="note" style="min-height:70px" required placeholder="如：3 条需求已验收并自动关闭，1 条缺陷转下版，按有条件发布"></textarea>
+        <textarea class="vp-textarea" name="note" style="min-height:70px" required placeholder="如：本轮通过，5 条需求全部关闭；回滚方案与测试情况无异议，同意发布"></textarea>
       </div>
       <div class="vp-actions" style="gap:10px">
-        <button class="vp-btn vp-btn-green" type="submit" name="result" value="pass" data-confirm="确认发布后版本进入已发布状态，评审即生效。确定提交？" data-confirm-ok="确认发布">确认发布（按真实验收/关闭状态判定）</button>
+        <button class="vp-btn vp-btn-green" type="submit" name="result" value="pass" data-confirm="确认发布后版本进入已发布状态，勾选的需求会被关闭。确定提交？" data-confirm-ok="确认发布">{{ '带遗留发布' if latest_round and latest_round.conclusion != '通过' else '确认发布' }}</button>
         <button class="vp-btn" type="submit" name="result" value="reject" data-confirm="驳回后版本退回测试中，评审即生效。确定提交？" data-confirm-ok="驳回">驳回，退回测试中</button>
       </div>
     </form>
@@ -443,24 +490,29 @@ document.addEventListener('DOMContentLoaded',function(){
 </script>
 {% endif %}
 
-{% if v['status'] in ('已发布', '已归档') and v['release_type'] == '有条件发布' %}
+{% if v['status'] in ('已发布', '已归档') and (leftover_demands or leftover_defects or release_open_demands) %}
 <div class="vp-card" id="release-leftover" style="border-color:#fde68a;background:#fffdf5">
   <div class="vp-card-hd">
     <h3 style="margin:0">📌 发布后待办</h3>
-    <span class="vp-muted">发布不等于验收；已验收需求由发布评审自动关闭，这里只导航待验收需求和遗留缺陷</span>
+    <span class="vp-muted">发布时勾选的需求已关闭；这里收口未勾选关闭的需求与遗留缺陷（验收环节已取消）</span>
   </div>
   <div class="vp-note" style="border-color:#fde68a;background:#fffbeb;color:#92400e;margin-bottom:12px">
-    {% if leftover_demands %}需求 {{ leftover_demands|length }} 条待产品验收；{% endif %}
-    {% if leftover_defects %}缺陷 {{ leftover_defects|length }} 条待关闭。{% endif %}
-    满足关系：本版共 {{ release_demands|length }} 条需求，已验收 {{ release_demands|length - release_open_demands|length }} 条（已自动关闭）；未验收 {{ release_open_demands|length }} 条（不计为已满足，验收后才自动关闭）。
+    {% if leftover_demands %}需求 {{ leftover_demands|length }} 条未关闭；{% endif %}
+    {% if leftover_defects %}缺陷 {{ leftover_defects|length }} 条未关闭。{% endif %}
+    本版共 {{ release_demands|length }} 条需求，已关闭 {{ release_demands|length - release_open_demands|length }} 条；未关闭 {{ release_open_demands|length }} 条（不计为已满足，可在这里或需求工单直接关闭）。
   </div>
   {% if leftover_demands %}
-  <div class="vp-card-hd" style="margin:4px 0"><h3 style="margin:0;font-size:14px">待产品验收 · {{ leftover_demands|length }} 条</h3></div>
+  <div class="vp-card-hd" style="margin:4px 0"><h3 style="margin:0;font-size:14px">未关闭需求 · {{ leftover_demands|length }} 条</h3></div>
   <div class="vp-table-wrap"><table class="vp-table">
     <thead><tr><th style="width:120px">需求编号</th><th>标题</th><th style="width:120px">状态</th><th style="width:130px">操作</th></tr></thead>
     <tbody>{% for d in leftover_demands %}
       <tr><td><b>{{ d.no }}</b></td><td>{{ d.title }}</td><td><span class="vp-tag t-wait">{{ d.status_ui or d.status }}</span></td>
-        <td><a class="vp-btn" href="{{ url_for('demand_order.detail', order_id=d.id, tab='confirm') }}">去产品验收 →</a></td></tr>
+        <td style="white-space:nowrap">
+          <form method="post" action="{{ url_for('version_plan.version_release_leftover_close', no=v['version_no'], product=v['product_code']) }}" onsubmit="return BosDialog.guard(this, '确认关闭这条需求？关闭后按完成结项留痕。')" style="display:inline">
+            <input type="hidden" name="kind" value="demand"><input type="hidden" name="item_id" value="{{ d.id }}">
+            <button class="vp-btn" type="submit">关闭需求</button></form>
+          <a href="{{ url_for('demand_order.detail', order_id=d.id) }}" target="_blank" rel="noopener" style="margin-left:8px">详情 ↗</a>
+        </td></tr>
     {% endfor %}</tbody>
   </table></div>
   {% endif %}
@@ -477,7 +529,7 @@ document.addEventListener('DOMContentLoaded',function(){
   </table></div>
   {% endif %}
   {% if not leftover_demands and not leftover_defects %}
-    <p class="vp-muted" style="margin:0">当前没有发布后待办。已验收需求自动关闭；未验收需求完成产品验收后，版本才是业务意义上的完整收口。</p>
+    <p class="vp-muted" style="margin:0">当前没有发布后待办：本版需求与缺陷都已关闭。</p>
   {% endif %}
 </div>
 {% endif %}
@@ -576,7 +628,7 @@ document.addEventListener('DOMContentLoaded',function(){
 
   {% if done_demands %}
   <details class="vp-history-fold"{% if v['status'] in ('已发布', '已归档') %} open{% endif %}>
-    <summary>已完成 {{ done_demands|length }} 条 <span>验收通过 / 已发布 / 已关闭，默认收起</span></summary>
+    <summary>已完成 {{ done_demands|length }} 条 <span>已发布 / 已关闭，默认收起</span></summary>
     <div class="vp-table-wrap" style="max-height:360px;margin-top:8px">
       <table class="vp-table vp-history-table">
         <thead><tr><th style="width:120px">工单</th><th>需求</th><th style="width:90px">负责人</th><th style="width:100px">状态</th><th style="width:110px">承诺完成</th></tr></thead>
@@ -722,7 +774,7 @@ document.addEventListener('DOMContentLoaded',function(){
     <span class="vp-muted">{% if v['status'] in ('已发布', '已归档') %}已随发布评审生成{% else %}发布评审通过后才生成{% endif %}</span>
   </div>
   {% if v['status'] in ('已发布', '已归档') %}
-    <p class="vp-muted" style="margin:0 0 10px">发布说明由真实验收/关闭状态和测试批次结论自动生成，不在版本规划里提前手写。可直接导出 Markdown 交付客户。</p>
+    <p class="vp-muted" style="margin:0 0 10px">发布说明由真实的关闭状态和测试批次结论自动生成，不在版本规划里提前手写。可直接导出 Markdown 交付客户。</p>
     <div class="vp-release-preview">{{ release['content'] if release and release['content'] else '发布说明尚未生成。请确认发布评审时已填写版本说明。' }}</div>
     <div class="vp-field" style="margin-top:12px"><label class="vp-label">回滚方案</label>
       <div class="vp-release-preview">{{ (release['rollback_plan'] if release and release['rollback_plan'] else v['rollback_plan']) or '未填写' }}</div></div>

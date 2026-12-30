@@ -13,16 +13,21 @@ STATUS_HOLD = '挂起'
 STATUS_CLOSED = '已关闭'
 
 # 需求工单状态：一条需求从进入到关闭，最多经过这几个节点。
+# v17.11.7.0：验收环节取消（需求不再逐条「待验收确认 → 验收通过」）。
+# 两个旧状态只为存量数据展示保留，不再产生、不再推进；新流程里测试结论只做只读证据，
+# 需求唯一的出口是「已关闭」（发布评审勾选关闭，或需求工单手动关闭）。
 STATUS_FLOW = [
     '待评审', '待方案', STATUS_TEST_PLAN, '方案已定', '交付中',
-    '待验收确认', '验收通过', '已发布', STATUS_HOLD, '已关闭',
+    '已发布', STATUS_HOLD, '已关闭',
 ]
+LEGACY_ACCEPT_STATUSES = ['待验收确认', '验收通过']
 
 # 仍在流程里的状态（不含关闭）；挂起也占一个位置，但不能继续推进。
+# 两个旧验收状态仍算“在流程里”：存量数据要能在列表里看见并给出关闭入口。
 ACTIVE_STATUSES = ['待评审', '待方案', STATUS_TEST_PLAN, '方案已定', '交付中',
                    '待验收确认', '验收通过', STATUS_HOLD]
-# 需求人已确认、可进入版本发布的状态
-CONFIRMED_STATUSES = ['验收通过', '已发布']
+# 可进入版本发布的状态：验收取消后只剩旧版「已发布」存量。
+CONFIRMED_STATUSES = ['已发布']
 # 版本规划可以纳入/已纳入的需求状态（方案已定后即可排版本）
 PLANNABLE_STATUSES = ['方案已定', '交付中', '待验收确认', '验收通过', '已发布']
 # 已交付完成，不再参与新版本
@@ -109,25 +114,20 @@ STAGE_GROUPS = [
         'next': '到版本规划纳入版本 · 在 WBS 拆交付任务',
     },
     {
-        'key': 'delivery', 'no': '03', 'name': '交付中', 'short': 'WBS / 构建 / 冒烟 / 转测',
-        'statuses': ['交付中'],
-        'desc': '研发和测试在 WBS、部门测试里推进；需求工单只保留结论和回看入口。',
-        'next': '在 WBS 跟进交付任务 · 在部门测试查看测试结论',
+        'key': 'delivery', 'no': '03', 'name': '交付中', 'short': 'WBS / 测试 / 待关闭',
+        # v17.11.7.0：旧验收状态并入「交付中」，测试结论只在工单里做只读证据，不再是独立阶段。
+        'statuses': ['交付中', '待验收确认', '验收通过'],
+        'desc': '研发和测试在 WBS、部门测试里推进；测试结论只做只读证据，需求关闭由发布评审或人工完成。',
+        'next': '在 WBS 跟进交付任务 · 查看测试结论 · 关闭需求',
     },
     {
-        'key': 'confirm', 'no': '04', 'name': '需求闭环确认', 'short': '版本 / WBS / 测试一屏核对',
-        'statuses': ['待验收确认', '验收通过'],
-        'desc': '把版本规划、WBS 交付、部门测试三处结论汇到一屏；确认完成后再关闭。',
-        'next': '核对三项结论 · 催办未完成项 · 确认闭环',
-    },
-    {
-        'key': 'done', 'no': '05', 'name': '已发布（历史）', 'short': '旧版闭环记录',
+        'key': 'done', 'no': '04', 'name': '已发布（历史）', 'short': '旧版闭环记录',
         'statuses': ['已发布'],
         'desc': '旧版流程的发布即闭环记录；新流程发布后还要由需求提出人确认关闭。',
         'next': '查看发布版本 · 回看历史明细',
     },
     {
-        'key': 'hold', 'no': '06', 'name': '已挂起', 'short': '版本规划暂停',
+        'key': 'hold', 'no': '05', 'name': '已挂起', 'short': '版本规划暂停',
         'statuses': [STATUS_HOLD],
         'desc': '版本规划把需求挂起，需求工单同步暂停，不能再评审、排期或提交验收确认。',
         'next': '到版本规划需求池恢复 · 恢复后回到挂起前状态',
@@ -159,7 +159,7 @@ WORKFLOW_VIEWS = [
     {'key': 'wbs_done', 'label': '待结项', 'hint': '未排版本但 WBS 已全部完成，等需求负责人结项'},
     {'key': 'developing', 'label': '正在开发', 'hint': '已进入交付，WBS 还有未完成任务'},
     {'key': 'testing', 'label': '正在测试', 'hint': '已转测或在部门测试执行中'},
-    {'key': 'confirm', 'label': '待闭环', 'hint': '测试完成，等待需求提出人/确认人闭环'},
+    {'key': 'confirm', 'label': '待关闭', 'hint': '测试已完成，等发布评审勾选关闭或人工关闭'},
     {'key': 'closed', 'label': '已闭环', 'hint': '已发布，或按人工/版本规划关闭'},
     {'key': 'hold', 'label': '已挂起', 'hint': '版本规划暂停，等待恢复'},
 ]
@@ -174,8 +174,9 @@ STATUS_LABELS = {
     STATUS_TEST_PLAN: '待测试方案',
     '方案已定': '待排版本',
     '交付中': '交付中',
-    '待验收确认': '待确认',
-    '验收通过': '已确认',
+    # 存量旧验收态：页面统一显示为「待关闭」，只保留关闭入口，不再要求验收动作。
+    '待验收确认': '待关闭（旧验收态）',
+    '验收通过': '待关闭（旧验收态）',
     '已发布': '已发布',
     STATUS_HOLD: '已挂起',
     STATUS_CLOSED: '已关闭',
@@ -187,8 +188,8 @@ NEXT_STEP = {
     STATUS_TEST_PLAN: {'label': '做测试方案', 'tab': 'test_design', 'kind': 'primary'},
     '方案已定': {'label': '去排版本', 'tab': 'scheme', 'kind': 'primary'},
     '交付中': {'label': '查看交付', 'tab': 'records', 'kind': 'normal'},
-    '待验收确认': {'label': '去闭环确认', 'tab': 'confirm', 'kind': 'primary'},
-    '验收通过': {'label': '等待发布', 'tab': 'records', 'kind': 'normal'},
+    '待验收确认': {'label': '关闭需求', 'tab': 'confirm', 'kind': 'primary'},
+    '验收通过': {'label': '关闭需求', 'tab': 'confirm', 'kind': 'primary'},
     '已发布': {'label': '查看结论', 'tab': 'records', 'kind': 'normal'},
     STATUS_HOLD: {'label': '查看挂起', 'tab': 'overview', 'kind': 'normal'},
     STATUS_CLOSED: {'label': '查看关闭', 'tab': 'overview', 'kind': 'normal'},

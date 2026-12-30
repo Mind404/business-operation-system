@@ -410,6 +410,17 @@ def version_snapshot(version_no, product_code=''):
         case_total = sum(int(b.get('total') or 0) for b in batches)
         case_executed = sum(int(b.get('passed') or 0) + int(b.get('failed') or 0)
                             + int(b.get('blocked') or 0) for b in batches)
+    # v17.11.7.0：本轮测试结论（只认最新一个已完成轮次）。判「不通过」时版本停在测试中，
+    # 不回滚任何东西；要发布只能走「带遗留发布」，由产品负责人在评审页接受风险。
+    latest_conclusion = ''
+    if rids:
+        try:
+            row = qcon.execute(
+                'SELECT conclusion FROM qt_rounds WHERE id IN (%s) AND COALESCE(status,"")="已完成" '
+                'ORDER BY COALESCE(completed_at,"") DESC, id DESC LIMIT 1' % ph, rids).fetchone()
+            latest_conclusion = ((row['conclusion'] if row else '') or '').strip()
+        except Exception:
+            latest_conclusion = ''
     confirm_status = test_transfer_status(batches[0] if batches else None)
     latest_status = (batches[0].get('status') or '') if batches else ''
     test_complete = bool(batches and len(done_batches) == len(batches)
@@ -433,6 +444,7 @@ def version_snapshot(version_no, product_code=''):
         'latest_status': latest_status,
         'started': test_started,
         'test_complete': test_complete,
+        'latest_conclusion': latest_conclusion,
     }
     version_status = (version_meta.get('status') or '').strip()
     version_exists = bool(version_meta)
@@ -451,6 +463,9 @@ def version_snapshot(version_no, product_code=''):
                 stage_label, stage_note, next_action = '测试完成 · 待产品负责人评审', '测试完成，发布评审已提交', '产品负责人逐项确认需求/缺陷'
             elif review_status == '已驳回':
                 stage_label, stage_note, next_action = '评审已驳回 · 待整改后重提', '测试数据已完成，但发布评审被驳回', '整改后重新提交发布评审'
+            elif (test_state.get('latest_conclusion') or '') == '不通过':
+                # v17.11.7.0：不通过不回滚，版本留在测试中；修完同任务开新一轮复测。
+                stage_label, stage_note, next_action = '测试中 · 本轮不通过', '批次与用例已执行完，但本轮结论为不通过（未回滚任何数据）', '修缺陷后在同一测试任务新开一轮复测；确需发布按「带遗留发布」'
             else:
                 stage_label, stage_note, next_action = '测试完成 · 待提交发布评审', '测试批次与用例已全部执行', '测试负责人提交发布评审'
         else:
@@ -564,8 +579,16 @@ def version_auto_target(snap):
     if test_state.get('total') and test_state.get('started'):
         if not test_state.get('test_complete'):
             return '测试中'
+        # 已经提交、等产品负责人确认时，阶段就是待发布评审；不能因为本轮结论不通过又退回测试中，
+        # 否则产品负责人无法确认（评审页只对「待发布评审」开放）。
+        if review_status == '待评审':
+            return '待发布评审'
         # 评审被驳回后停在测试中，必须由测试负责人整改并重新提交，不能自动再弹回待评审。
         if review_status == '已驳回':
+            return '测试中'
+        # v17.11.7.0：判「不通过」= 版本留在测试中（批次保留、WBS 不动），
+        # 修完在同一测试任务里新开一轮复测；确实要带遗留发布，由测试负责人在版本页提交评审。
+        if (test_state.get('latest_conclusion') or '') == '不通过':
             return '测试中'
         return '待发布评审'
     wbs = snap.get('wbs') or {}

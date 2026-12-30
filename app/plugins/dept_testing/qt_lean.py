@@ -4060,8 +4060,9 @@ def task_complete(cid):
     if _status_of_transfer(_transfer(cid, r['id'])) not in (CONFIRM_OK, '已完成'):
         flash('转测单未完成双确认，不能完成', 'error')
         return redirect(_task_back(cid, 'transfer'))
+    # v17.11.7.0：结论两档；空 = 自动判定。旧「有条件通过」不再受理。
     conclusion = (request.form.get('conclusion') or '').strip()
-    if conclusion not in ('通过', '有条件通过', '不通过'):
+    if conclusion not in ('通过', '不通过'):
         conclusion = ''
     independent = D.is_independent_task(camp)
     # 独立测试：只写测试结论，不推进需求状态（需求闭环仍走需求工单），完成时回写缺陷验证事实
@@ -4083,8 +4084,11 @@ def task_complete(cid):
         # v17.9.54.2：独立测试不判结论，也不按整轮结论批量改缺陷状态；
         # 缺陷的闭环只发生在缺陷台账/详情里，这里只报事实。
         n_open = D.open_defect_count(cid, r['id'])
-        flash('本轮验证已完成。本轮未关闭缺陷 %d 条，请到「4 缺陷台账」逐条跟踪与闭环；'
-              '需求验收请回需求工单处理。' % n_open, 'success')
+        # v17.11.7.0：独立测试也要给需求侧留一条只读验证结论，否则手动关闭时没有证据。
+        n_verdict = D.write_independent_verdicts(r['id'])
+        flash('本轮验证已完成。本轮未关闭缺陷 %d 条，已按需求写回 %d 条只读「独立验证结论」；'
+              '缺陷请到「4 缺陷台账」逐条闭环，需求关闭在需求工单或版本发布评审里完成。'
+              % (n_open, n_verdict), 'success')
         return redirect(url_for('dept_testing.task_detail', cid=cid, tab='report', rid=r['id']))
     flash('轮次已完成，结论：%s。可以回到版本规划提交发布评审' % (conclusion or '自动判定'), 'success')
     return redirect(url_for('dept_testing.task_detail', cid=cid, tab='defects', rid=r['id']))

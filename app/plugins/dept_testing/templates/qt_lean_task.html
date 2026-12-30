@@ -1381,7 +1381,7 @@
         <div id="waiverWrap" data-force="{{ 1 if stats.fail or open_defects else 0 }}" style="margin-bottom:8px;{% if not stats.fail and not open_defects %}display:none{% endif %}">
           <div class="qt-reason" style="margin-bottom:8px">
             <b>遗留风险说明</b>
-            <span id="waiverHint">{% if stats.fail or open_defects %}本轮还有{% if stats.fail %} {{ stats.fail }} 条用例不通过{% endif %}{% if stats.fail and open_defects %}、{% endif %}{% if open_defects %} {{ open_defects }} 条缺陷未关闭{% endif %}；判「有条件通过」必须写明风险与后续计划。{% else %}你选择了「有条件通过」，必须写明遗留风险、影响范围、临时规避办法和后续责任人。{% endif %}</span>
+            <span id="waiverHint">{% if stats.fail or stats.blocked or open_defects %}本轮还有{% if stats.fail %} {{ stats.fail }} 条用例不通过{% endif %}{% if stats.fail and stats.blocked %}、{% endif %}{% if stats.blocked %} {{ stats.blocked }} 条用例阻塞{% endif %}{% if open_defects %}{% if stats.fail or stats.blocked %}、{% endif %} {{ open_defects }} 条缺陷未关闭{% endif %}；这种情况只能判「不通过」，请写清原因与后续安排。{% else %}判「不通过」时，这里必填没过原因与后续安排（谁修、怎么复核）。{% endif %}</span>
           </div>
           <textarea class="qt-input" id="waiverNote" name="waiver" rows="3" style="width:100%"
             placeholder="至少 10 个字：影响范围、临时规避办法、后续修复计划与责任人">{{ round.waiver_note or '' }}</textarea>
@@ -1390,9 +1390,9 @@
         <div class="qt-inline">
           {% if not independent %}
           <select class="qt-input" name="conclusion" id="conclusionSelect" style="width:160px">
-            <option value="">自动判定</option><option value="通过">通过</option><option value="有条件通过">有条件通过</option><option value="不通过">不通过</option>
+            <option value="">自动判定</option><option value="通过">通过</option><option value="不通过">不通过</option>
           </select>
-          <span class="qt-small qt-muted" style="margin-left:6px">判「通过」：关联需求自动验收通过，版本发布评审通过即关闭，走不到产品验收那一步；判「有条件通过」：仍需产品负责人接受风险。</span>
+          <span class="qt-small qt-muted" style="margin-left:6px">判「通过」要求全部用例执行且通过、无未关闭缺陷（阻塞也算没过）；判「不通过」必须写清原因，修完在同一任务里新开一轮复测。带风险上线由产品负责人在发布评审时确认。</span>
           {% else %}
           <span class="qt-small qt-muted">独立测试没有版本发布门禁：本轮只记录执行与缺陷事实，通过/不通过由版本规划那边发布时判断。</span>
           {% endif %}
@@ -1525,9 +1525,15 @@ function checkRoundComplete(form){
   var note = form.querySelector('[name="waiver"]');
   var conclusion = sel ? sel.value : '';
   var force = wrap && wrap.dataset.force === '1';
-  if (conclusion === '有条件通过' || (force && conclusion !== '不通过' && conclusion !== '')) {
+  /* v17.11.7.0：两档结论。判「不通过」必须写原因；有失败/阻塞/未关缺陷时不允许判「通过」。 */
+  if (force && conclusion === '通过') {
+    BosDialog.toast('本轮还有失败或阻塞用例、或未关闭缺陷，不能判「通过」。请先修复重跑，或判「不通过」写明原因。');
+    if (sel) sel.focus();
+    return false;
+  }
+  if (conclusion === '不通过') {
     if (!note || note.value.trim().length < 10) {
-      BosDialog.toast('「有条件通过」必须填写至少 10 个字的遗留风险说明：影响范围、临时规避办法、后续计划与责任人。');
+      BosDialog.toast('判「不通过」必须写明没过原因与后续安排（谁修、怎么复核），至少 10 个字。');
       if (note) note.focus();
       return false;
     }
@@ -1554,8 +1560,8 @@ function lockWfApproval(form, event){
   if (!sel || !wrap) return;
   function syncWaiver(){
     var force = wrap.dataset.force === '1';
-    var conditional = sel.value === '有条件通过';
-    wrap.style.display = (force || conditional) ? '' : 'none';
+    var rejected = sel.value === '不通过';
+    wrap.style.display = (force || rejected) ? '' : 'none';
   }
   sel.addEventListener('change', syncWaiver);
   syncWaiver();

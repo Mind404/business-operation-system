@@ -2483,13 +2483,13 @@ def _workflow_node(row, maps):
                     'owner': first(row['owner'], row['confirmer']) or '未指定',
                     'role': '需求负责人 / 需求确认人',
                     'action': '核对 WBS 交付物并结项'}
-        # 部门测试已通过但需求状态还没写回时，先归到「待闭环」，避免误显示为正在开发。
+        # 部门测试已通过时归到「待关闭」：验收取消后不等人点验收，等发布评审勾选关闭或人工关闭。
         if (t and (t.get('result') or '').strip() == '通过'
                 and (t.get('batch_status') or '').strip() in ('测试完成', '已完成')
                 and (not w or w['pending'] == 0)):
-            return {'key': 'confirm', 'label': '待闭环',
-                    'owner': first(row['proposer'], row['confirmer'], row['owner']) or '未指定',
-                    'role': '需求提出人 / 闭环确认人', 'action': '核对验收标准并确认闭环'}
+            return {'key': 'confirm', 'label': '待关闭',
+                    'owner': first(row['owner'], row['confirmer'], row['proposer']) or '未指定',
+                    'role': '需求负责人 / 产品负责人', 'action': '发布评审勾选关闭，或在工单手动关闭'}
         if test_started or wbs_done:
             return {'key': 'testing', 'label': '正在测试',
                     'owner': test_owner or '未指定', 'role': '测试负责人' if test_owner else '测试负责人未指定',
@@ -2502,9 +2502,10 @@ def _workflow_node(row, maps):
                 'action': '完成 WBS 开发任务'}
 
     if status in ('待验收确认', '验收通过'):
-        return {'key': 'confirm', 'label': '待闭环',
-                'owner': first(row['proposer'], row['confirmer'], row['owner']),
-                'role': '需求提出人 / 闭环确认人', 'action': '核对验收标准并确认闭环'}
+        # 存量旧验收态：不要求任何验收动作，只给关闭入口。
+        return {'key': 'confirm', 'label': '待关闭（旧验收态）',
+                'owner': first(row['owner'], row['confirmer'], row['proposer']),
+                'role': '需求负责人 / 产品负责人', 'action': '直接关闭需求（验收环节已取消）'}
 
     if status == '已发布':
         return {'key': 'closed', 'label': '已闭环',
@@ -3777,7 +3778,7 @@ def _quality_loop_info(row):
 
 
 def _quality_loop_info_raw(row):
-    info = {'items': [], 'batches': [], 'has_item': False, 'latest': None,
+    info = {'items': [], 'ind_items': [], 'batches': [], 'has_item': False, 'latest': None,
             'result': '', 'passed': False, 'failed': False, 'note': '',
             'tested_by': '', 'tested_at': '', 'batch_id': 0, 'batch_no': '',
             'batch_status': '', 'batch_conclusion': '', 'conclusion': '',
@@ -3800,6 +3801,14 @@ def _quality_loop_info_raw(row):
             "FROM dt_items i JOIN dt_batches b ON b.id=i.batch_id "
             "WHERE i.order_id=? ORDER BY i.id DESC" % tm_expr, (order_id,)).fetchall()
         info['items'] = [dict(x) for x in items]
+        # v17.11.7.0：独立测试批次没有版本号，按版本过滤时会被整批过滤掉，
+        # 这里先单独留存，作为需求页只读的「独立验证结论」，否则独立测过等于没记录。
+        info['ind_items'] = [dict(x) for x in info['items']
+                             if not (x.get('version_no') or x.get('batch_version') or '').strip()]
+        # 独立测试没有版本号，不是“本版测试结论”：从主结论里剔掉，避免需求页把
+        # 独立验证的批次当成部门测试结论显示（主结论只认有版本的批次）。
+        info['items'] = [x for x in info['items']
+                         if (x.get('version_no') or x.get('batch_version') or '').strip()]
         if info['version_no']:
             # 同一版本内会有补测、发布后回归等迭代（5.0.0-R2 / 5.0.0-REG）。
             # 只看批次自身的 version_no 精确相等，会永远停在首轮「不通过」，
@@ -3903,8 +3912,6 @@ def _loop_info_raw(row):
         blockers.append('部门测试还没有本需求记录')
     elif not q['passed']:
         blockers.append('部门测试结论为「%s」' % (q['result'] or '待测试'))
-    elif q.get('conditional'):
-        warnings.append('部门测试为「有条件通过」，产品负责人必须明确接受或拒绝风险')
     if v['missing_version']:
         blockers.append('所属版本 %s 在版本规划中查不到记录' % v['version_no'])
     elif v['included'] and not v['released']:
@@ -3912,15 +3919,25 @@ def _loop_info_raw(row):
     if not v['included'] and not v['missing_version']:
         warnings.append('本条需求没有关联正式版本')
     confirm_ready = w['all_done'] and q['passed']
-    close_ready = confirm_ready and (not v['included'] or v['released'])
+    # v17.11.7.0：验收环节取消，关闭不再等版本发布——证据齐（WBS 完成 + 测试通过）就可以关，
+    # 关不关由发布评审勾选或人工决定；未关闭也不影响被后续版本/独立测试再次纳入。
+    close_ready = confirm_ready
+    # v17.11.7.0：关闭是人工动作、不再看版本发布，也不用 WBS 是否全部完成来拦；
+    # 徽标只反映“测试结论有没有到手”，避免继续出现“证据不齐不能关”的旧口径。
     if row['status'] in (STATUS_CLOSED, '已发布'):
         badge, tone = '已闭环', 'ok'
-    elif close_ready:
-        badge, tone = '可闭环', 'ok'
-    elif confirm_ready and v['included'] and not v['released']:
-        badge, tone = '待版本发布', 'wait'
+    elif row['status'] in ('待验收确认', '验收通过'):
+        badge, tone = '待关闭（旧验收态）', 'wait'
+    elif not q['has_item'] and q.get('ind_items'):
+        _ind_ok = all((it.get('result') or '') == '通过' for it in q['ind_items'])
+        badge, tone = (('独立验证通过·可关闭' if _ind_ok else '独立验证未通过·可带风险关闭'),
+                       ('ok' if _ind_ok else 'warn'))
+    elif not q['has_item']:
+        badge, tone = '无测试记录·可直接关闭', 'wait'
+    elif q['passed']:
+        badge, tone = '可关闭', 'ok'
     else:
-        badge, tone = '待补齐', 'warn'
+        badge, tone = '测试未通过·可带风险关闭', 'warn'
     return {'version': v, 'wbs': w, 'quality': q, 'blockers': blockers,
             'warnings': warnings, 'confirm_ready': confirm_ready,
             'close_ready': close_ready, 'badge': badge, 'tone': tone,
@@ -5508,7 +5525,7 @@ def _wbs_close_note(ev, reason='', forced=False):
     if ev.get('pending_rows'):
         bits.append('未完成：' + '、'.join('%s（%s）' % (x['label'], x['owner'] or '未指派') for x in ev['pending_rows'][:6]))
     if forced:
-        bits.append('管理员强制结项（WBS 未全部完成）')
+        bits.append('强行结项（WBS 未全部完成，由产品/需求负责人确认关闭）')
     if reason:
         bits.append('结项说明：' + reason)
     return '｜'.join(bits)
@@ -5540,11 +5557,8 @@ def close(order_id):
     if not _can_close(row):
         flash('只有需求负责人、需求确认人、产品负责人或管理员可以结项', 'error')
         return back
-    version_no = (row['version_no'] or '').strip()
-    if version_no:
-        flash('工单已排入版本「%s / %s」，不能直接结项。请先到版本规划把需求移出版本，'
-              '或在需求池标记不做' % (row['version_product'] or '未记录产品', version_no), 'error')
-        return back
+    # v17.11.7.0：关闭不再要求先移出版本——需求是否关闭与它对版本/测试的引用解耦，
+    # 关掉之后仍可作为历史记录被后续版本回看；未关闭也不影响被新版本重新纳入。
 
     ctype = (_form('close_type') or '').strip() or CLOSE_TYPE_CANCEL
     if ctype not in (CLOSE_TYPE_DONE, CLOSE_TYPE_CANCEL):
@@ -5558,17 +5572,11 @@ def close(order_id):
     ev = _wbs_evidence(row)
     forced = False
     if ctype == CLOSE_TYPE_DONE:
-        if not ev['total']:
-            flash('这条需求没有关联 WBS 任务，不能按「完成」结项。'
-                  '如果确实不做了，请选「取消」；如果还要做，请先到 WBS 导入该需求并派任务。', 'error')
-            return back
+        # v17.11.7.0：没有 WBS 任务（计划外补测/独立验证）也允许按「完成」结项，
+        # 依据里会写明“无 WBS 任务”，不再逼用户去补 WBS 才能关。
         if ev['pending']:
-            if not _is_admin():
-                flash('还有 %d 个 WBS 任务未完成（%s），不能按「完成」结项。'
-                      '请先在 WBS 把任务做到已完成；确实要强行结项请联系管理员。'
-                      % (ev['pending'], '、'.join('%s·%s' % (x['label'], x['owner'] or '未指派')
-                                                  for x in ev['pending_rows'][:4])), 'error')
-                return back
+            # v17.11.7.0：关闭是需求唯一的出口，不再用「WBS 未全部完成」把产品/需求负责人卡死；
+            # 但要按“强行结项”留痕（close_force=1 + 结项依据里写明还有哪几项没完成）。
             forced = True
 
     close_source = CLOSE_SOURCE_WBS if ctype == CLOSE_TYPE_DONE else CLOSE_SOURCE_MANUAL
@@ -5804,69 +5812,6 @@ def transfer(order_id):
 # ---------------------------------------------------------------- 需求完成确认（验收）
 # 转测结论出来后不能直接入库：由需求方（提出人/牵头人）确认「这条需求是否真的被响应了」，
 # 通过才进「验收通过」→ 入库；不通过退回开发重做。
-def _reopen_after_rework(row, note):
-    """验收退回不是只改需求状态：废测试、退版本、重开 WBS，否则旧证据还能再次发布。"""
-    version_no = (row['version_no'] or '').strip()
-    product = (row['version_product'] or row['product_code'] or '').strip()
-    touched = {'batches': 0, 'version': '', 'tasks': 0}
-    if version_no:
-        # 1) 本版本所有未作废批次：旧结论失效，必须重新建批次。
-        try:
-            qdb = get_plugin_db('dept_testing')
-            rows = qdb.execute(
-                "SELECT id FROM dt_batches WHERE version_no=? AND COALESCE(product_code,'')=? "
-                "AND status IN ('测试中','测试完成','已完成')",
-                (version_no, product)).fetchall()
-            for r in rows:
-                qdb.execute("UPDATE dt_batches SET status='已作废', conclusion=?, updated_at=? WHERE id=?",
-                            ('验收退回：%s' % (note or '需求闭环确认未达成'), _now(), r['id']))
-            qdb.commit()
-            touched['batches'] = len(rows)
-        except Exception:
-            pass
-        # 2) 版本退回开发中，并撤回未完成的发布评审。
-        try:
-            vdb = get_plugin_db('version_plan')
-            v = vdb.execute(
-                "SELECT * FROM version_plan_versions WHERE version_no=? AND COALESCE(product_code,'')=?",
-                (version_no, product)).fetchone()
-            if v and (v['status'] or '') in ('测试中', '待发布评审'):
-                vdb.execute(
-                    "UPDATE version_plan_versions SET status='开发中', release_review_status='未提交', "
-                    "release_reviewer='', release_review_by='', release_review_at='', "
-                    "release_review_note=?, updated_at=? WHERE id=?",
-                    ('验收退回自动撤回发布评审：%s' % (note or ''), _now(), v['id']))
-                vdb.execute(
-                    "UPDATE version_plan_releases SET status='草稿', updated_at=? "
-                    "WHERE version_no=? AND COALESCE(product_code,'')=?",
-                    (_now(), version_no, product))
-                vdb.commit()
-                touched['version'] = '开发中'
-        except Exception:
-            pass
-    # 3) WBS 任务重开：已完成的任务退回进行中，保留原进度作为历史参考但不再算完成。
-    demand_no = (row['no'] or ('D%d' % row['id'])).strip()
-    try:
-        wdb = _main_db()
-        rows = wdb.execute(
-            "SELECT id, status, progress FROM wbs_tasks WHERE TRIM(COALESCE(demand_no,''))=? "
-            "AND COALESCE(version_no,'')=? "
-            "AND (COALESCE(version_product,'')=? OR COALESCE(version_product,'')='') "
-            "AND status NOT IN ('已取消')",
-            (demand_no, version_no, product)).fetchall()
-        for t in rows:
-            prog = min(90, int(t['progress'] or 0))
-            wdb.execute(
-                "UPDATE wbs_tasks SET status='进行中', progress=?, "
-                "remark=TRIM(COALESCE(remark,'') || ?) WHERE id=?",
-                (prog, '\n[验收退回] %s %s' % (_now(), note or ''), t['id']))
-        wdb.commit()
-        touched['tasks'] = len(rows)
-    except Exception:
-        pass
-    return touched
-
-
 def _urge_target(loop, target):
     if target == 'version':
         v = loop['version']
@@ -5929,63 +5874,13 @@ def close_loop(order_id):
 
 @blueprint.route('/<int:order_id>/accept', methods=['POST'])
 def accept(order_id):
-    """产品验收：判「有条件通过」时由产品负责人明确接受/不接受风险。"""
+    """v17.11.7.0：产品验收环节取消，入口保留只为老书签/老页面给出明确提示。"""
     _ensure_tables()
     row = _get(order_id)
-    if row['status'] != '待验收确认' and not _is_admin():
-        flash('只有「待验收确认」的工单能做产品验收（当前：%s）' % row['status'], 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
-    if not _can_accept_order(row):
-        flash('只有产品负责人、需求确认人或管理员可以做产品验收；关单由版本发布自动完成', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
-    result = _form('result')
-    note = _form('accept_note') or _form('close_note')
-    if result not in ('pass', 'rework'):
-        flash('请选择「接受风险并验收」或「不接受风险，退回重做」', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
-    if not note:
-        flash('验收结论必须写清楚：对照验收标准逐条说是否达成、接受/不接受什么风险', 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
-    allowed, reason, gate_token, gate_code = _wf_gate('demand_order.acceptance.confirm', row,
-                                           'demand_order.test.passed')
-    if not allowed:
-        flash('产品验收被审批拦住：%s' % reason, 'error')
-        return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
-    loop = _loop_info(row)
-    released = bool(loop['version']['included'] and loop['version']['released'])
-    db = get_db()
-    target = '验收通过' if result == 'pass' else '交付中'
-    db.execute('UPDATE %s SET status=?, accept_result=?, accept_note=?, accept_by=?, accept_at=?, '
-               'updated_at=? WHERE id=?' % _t(L_ORDERS),
-               (target, '达成' if result == 'pass' else '未达成', note, _my_name(), _now(),
-                _now(), order_id))
-    if result != 'pass':
-        db.execute('UPDATE %s SET superseded=1 WHERE order_id=?' % _t(L_TRANSFERS), (order_id,))
-    db.commit()
-    try:
-        from plugins.version_plan.routes import sync_release_after_accept
-        sync_release_after_accept(row['version_no'], row['version_product'])
-    except Exception:
-        pass
-    _wf_gate_consume(gate_token, True, '验收结论 %s' % ('达成' if result == 'pass' else '未达成'))
-    if result == 'pass':
-        _tl(order_id, '产品验收通过（接受风险）' if loop['quality']['result'] == '有条件通过' else '产品验收通过',
-            '%s｜版本：%s%s' % (note, loop['version']['summary'] or '未纳入版本',
-                              '｜版本已发布，系统自动关闭' if released else '｜等待版本发布后自动关闭'))
-    else:
-        _tl(order_id, '验收未通过，退回开发', note)
-    log_operation('demand_order', 'accept',
-                  '工单 %s 产品验收%s' % (row['no'] or order_id, '通过' if result == 'pass' else '退回'),
-                  operator=_my_name())
-    _wf('demand_order.acceptance.passed', business_key=row['no'] or 'D%d' % order_id, title=row['title'],
-        record_id=order_id, context={'no': row['no'], 'result': 'pass' if result == 'pass' else 'rework',
-                                     'version_no': row['version_no'], 'accept_by': _my_name()})
-    if result == 'pass':
-        flash('产品验收已通过，验收记录已留痕；%s' % ('版本已发布，需求已自动关闭' if released else '版本发布评审通过后系统会自动关闭需求工单'), 'success')
-    else:
-        touched = _reopen_after_rework(row, note)
-        flash('已标记不接受风险并退回：版本退回开发中，作废 %d 个旧批次，重开 %d 个 WBS 任务；'
-              '修完后需重新转测、重新验收。' % (touched['batches'], touched['tasks']), 'success')
+    if not row:
+        abort(404)
+    flash('产品验收环节已取消：测试结论只做只读证据，需求由版本发布评审勾选关闭，或在工单里直接关闭。',
+          'warning')
     return redirect(url_for('demand_order.detail', order_id=order_id, tab='confirm'))
 
 
