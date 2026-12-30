@@ -24,6 +24,7 @@
         expected_result: '期望结果', actual_result: '实际结果', transfer_reason: '转派原因'
     };
     var UNIT_STATE = 'saveState';   // dirty | saving | saved | error
+    var leaveTimer = 0;
 
     function unitOf(root) {
         if (!root || !root.closest) { return null; }
@@ -103,9 +104,29 @@
         return String(now) !== String(base);
     }
 
+    /* v17.11.4.8：枚举口径修正。
+       以前一律 root.querySelectorAll，遇到两类入参就数不到字段：
+       ① 空 <form> + form="xxx" 外挂在表单外的字段（需求工单的方案表单就是这种，
+          form.elements 有 10 个，querySelectorAll 只有 0 个）→ 保存成功也清不掉基线；
+       ② 单个控件入参（WBS 的 markSaved(sel)/markSaved(el)）→ 同样 0 个。
+       现在按入参类型分别枚举，语义仍是“这个范围内的可守卫字段”。 */
     function allFields(root) {
-        var scope = root && root.querySelectorAll ? root : document;
         var out = [];
+        if (!root) { root = document; }
+        // ① 单个控件
+        if (root.tagName && (root.tagName === 'INPUT' || root.tagName === 'TEXTAREA' ||
+                root.tagName === 'SELECT' || root.isContentEditable)) {
+            if (isGuardable(root)) { out.push(root); }
+            return out;
+        }
+        // ② 表单：必须用 form.elements，才能带上 form="xxx" 关联在表单外的控件
+        if (root.tagName === 'FORM' && root.elements) {
+            Array.prototype.forEach.call(root.elements, function (el) {
+                if (el.name || el.isContentEditable) { if (isGuardable(el)) { out.push(el); } }
+            });
+            return out;
+        }
+        var scope = root.querySelectorAll ? root : document;
         scope.querySelectorAll('input, textarea, select, [contenteditable="true"]').forEach(function (el) {
             if (isGuardable(el)) { out.push(el); }
         });
@@ -247,7 +268,7 @@
         });
 
         // 站内跳转（切 tab、点链接、面包屑、左侧导航）前判一次
-        document.addEventListener('click', async function (e) {
+        document.addEventListener('click', function (e) {
             if (e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey) { return; }
             var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
             if (!a) { return; }
@@ -266,22 +287,31 @@
             if (unitsIn('saving').length) {
                 e.preventDefault();
                 e.stopPropagation();
-                whenIdle(400).then(async function () {
+                whenIdle(400).then(function () {
                     var still = dirtyFields();
-                    if (!still.length || await BosDialog.confirm(tipOf(still))) {
+                    if (!still.length) { a.__bosBypassOnce = true; a.click(); return; }
+                    BosDialog.confirm(tipOf(still)).then(function (ok) {
+                        if (!ok) { return; }
                         a.__bosBypassOnce = true;
                         a.click();
-                    }
+                    });
                 });
                 return;
             }
 
             var lost = dirtyFields();
             if (!lost.length) { return; }
-            if (!(await BosDialog.confirm(tipOf(lost)))) {
-                e.preventDefault();
-                e.stopPropagation();
-            }
+            /* v17.11.4.8：必须先同步拦住默认行为，再弹确认。
+               以前在 async 函数里 await 完之后才 preventDefault，事件早冒泡到 spa-nav 的点击处理，
+               页面在用户点「取消」之前就已经换走了 —— 取消也回不来，看起来像“守卫失效”。
+               现在：同步拦截 → 确认 → 确认后才重新触发该链接（__bosBypassOnce 让守卫放行）。 */
+            e.preventDefault();
+            e.stopPropagation();
+            BosDialog.confirm(tipOf(lost)).then(function (ok) {
+                if (!ok) { return; }
+                a.__bosBypassOnce = true;
+                a.click();
+            });
         }, true);
 
         // 关闭标签、刷新、前进后退：浏览器原生提示（正在保存的交给请求自己写完，不打断）
@@ -312,6 +342,25 @@
         });
     }
 
+    /* v17.11.4.8：程序化整页跳转的统一出口。
+       背景：save-state 里“主动保存不提示”只挂在原生 submit（bubble）上，而 AJAX 保存成功后的
+       location.replace、引用/移除用例触发整页换新、自定义确认后跳转都是脚本发起的导航，
+       一条都走不到那个豁免 → 明明存好了仍然弹“是否离开网站”。
+       这里做两件事：① 先 flush 待落盘的本机草稿（避免豁免后静默丢正文）；
+       ② 置一次性豁免（5 秒窗内有效，超时自动失效）。 */
+    function leave(href, opts) {
+        opts = opts || {};
+        if (!href) { return false; }
+        try { if (window.FormDraft && window.FormDraft.flush) { window.FormDraft.flush(); } } catch (e) {}
+        window.__formLeaving = true;
+        clearTimeout(leaveTimer);
+        leaveTimer = setTimeout(function () { window.__formLeaving = false; }, opts.ms || 5000);
+        try {
+            if (opts.replace) { location.replace(href); } else { location.href = href; }
+        } catch (e) { return false; }
+        return true;
+    }
+
     window.BosSave = {
         install: install,
         text: TEXT,
@@ -319,6 +368,7 @@
         markSaving: markSaving,
         markSaved: markSaved,
         markError: markError,
+        leave: leave,
         dirtyFields: dirtyFields,
         dirtyCount: function () { return dirtyFields().length; },
         unitsIn: unitsIn,

@@ -4,10 +4,15 @@
  */
 (function () {
     'use strict';
+    // v17.11.4.8：模块只安装一次（SPA 换页会重新执行脚本，重装会把 FormDraft 整个换掉）
+    if (window.FormDraft) { return; }
     var PREFIX = '__bos_form_draft:';
     var SUBMIT_MARK = '__bos_form_submit:';
     var MAX_AGE = 30 * 24 * 60 * 60 * 1000;
     var USER = '';
+    /* v17.11.4.8：待落盘草稿的 flush 登记表。整页跳转（保存成功后 redirect、引用触发整页换新）
+       之前先 flush，避免“豁免了离页提示”把没来得及存的正文静默丢掉。 */
+    var FLUSHERS = [];
 
     function storageGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
     function storageSet(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }
@@ -199,6 +204,11 @@
     function initForm(form) {
         if (!form || form.dataset.draftReady === '1') return;
         form.dataset.draftReady = '1';
+        FLUSHERS.push(function () {
+            if (!form.isConnected) { return; }   // 已被换页替换掉的旧表单不再落盘
+            if (form.__fdTimer) { clearTimeout(form.__fdTimer); form.__fdTimer = 0; }
+            if (form.__fdDirty && !form.__fdDiscarded) { try { save(form); } catch (e) {} }
+        });
         ensureStyle();
         var key = formKey(form);
         var raw = storageGet(key);
@@ -282,12 +292,23 @@
         }
     }
 
-    function boot() {
+    /* v17.11.4.8：每次换页都要跑的状态钩子（原本靠“模块被重新执行一遍”间接实现）。
+       SPA 换页后由 spa-nav 显式调用，保证提交后的本机草稿仍会被清掉、新表单仍会被接管。 */
+    function track() {
         USER = document.body.getAttribute('data-draft-user') || (document.querySelector('.user-name') || {}).textContent || 'anon';
         USER = String(USER).trim().slice(0, 80) || 'anon';
         clearSubmittedIfNavigated();
         document.querySelectorAll('form[data-draft-form]').forEach(initForm);
     }
+
+    /* 整页跳转前把还在 900ms 防抖窗口里的草稿立刻落盘。 */
+    function flush() {
+        for (var i = 0; i < FLUSHERS.length; i++) {
+            try { FLUSHERS[i](); } catch (e) {}
+        }
+    }
+
+    function boot() { track(); }
 
     /* 单字段草稿（v17.11.1.0）
        用途：详情页里一个正文框（例如测试方案正文）也需要“停笔自动存本机”，
@@ -304,6 +325,14 @@
         opts = opts || {};
         ensureStyle();
         var key = PREFIX + USER + ':field:' + (opts.key || (location.pathname + ':' + (el.name || 'field')));
+        /* v17.11.4.8：同一个控件 + 同一个 key 只挂一次。
+           页面脚本在 SPA 换页后会重新执行，重复 attach 会插出第二条「已存本机」提示，
+           并挂上第二个 900ms 自动存草稿定时器（一次输入写两遍本机存储）。 */
+        if (el.__fdFieldKey === key && el.__fdFieldHandle) {
+            try { el.__fdFieldHandle.reload(); } catch (e) {}
+            return el.__fdFieldHandle;
+        }
+        el.__fdFieldKey = key;
         var banner = null;
         var timer = null;
         function status(kind, text) {
@@ -353,16 +382,26 @@
             clearTimeout(timer);
             timer = setTimeout(function () { save(); }, 900);
         });
-        var raw = storageGet(key);
-        if (raw) {
+        function reload() {
+            var raw = storageGet(key);
+            if (!raw) { dropBanner(); return; }
             var d = null;
             try { d = JSON.parse(raw); } catch (e) { d = null; }
             var value = d && (d.data && d.data.value !== undefined ? d.data.value : d.text);
             if (value && value !== el.value && (Date.now() - (d.ts || 0) < MAX_AGE)) {
                 showBanner(value, d.ts);
+            } else {
+                dropBanner();
             }
         }
-        return {save: save, key: key, discard: function () { try { localStorage.removeItem(key); } catch (e) {} }};
+        reload();
+        FLUSHERS.push(function () {
+            if (!el.isConnected) { return; }     // 已被换页替换掉的旧控件不再落盘
+            if (timer) { clearTimeout(timer); timer = 0; save(); }
+        });
+        var handle = {save: save, reload: reload, key: key, discard: function () { try { localStorage.removeItem(key); } catch (e) {} }};
+        el.__fdFieldHandle = handle;
+        return handle;
     }
 
     window.FormDraft = {
@@ -370,6 +409,8 @@
         saveNow: function (form) { return save(form, '草稿已保存'); },
         discard: discard,
         key: formKey,
+        track: track,
+        flush: flush,
         // v17.9.45.1：局部切换后重新扫描新插入的表单，避免第二页起的草稿保护失效。
         // 只对新节点生效（旧表单已被整块替换），不会重复绑定。
         refresh: function () {

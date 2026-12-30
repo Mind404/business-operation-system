@@ -9,6 +9,9 @@
  */
 (function () {
     'use strict';
+    // v17.11.4.8：只安装一次。SPA 换页会重新执行脚本，重复安装会把
+    // scroll/pagehide/beforeunload/click 监听成倍叠加（实测切 10 次后 click 监听 80 个）。
+    if (window.BosPageState) { return; }
 
     var SCROLL_PREFIX = '__bos_scroll:';
     var PREV_KEY = '__bos_prev_url';
@@ -35,14 +38,25 @@
         }
     }
 
+    /* 记录“从哪一页来”。表单提交到同一 URL 时不覆盖上一页。
+       v17.11.4.8：抽成 track(url)，SPA 换页后由 spa-nav 的 spa:navigated 事件再调一次，
+       这样「返回」链接改写依赖的上一页地址仍然准确，而监听器只注册一套。 */
+    function track(url) {
+        try {
+            var now = String(url || location.href);
+            var previousCurrent = sessionStorage.getItem(CURRENT_KEY);
+            if (previousCurrent && previousCurrent !== now) {
+                sessionStorage.setItem(PREV_KEY, previousCurrent);
+            }
+            sessionStorage.setItem(CURRENT_KEY, now);
+        } catch (e) { /* ignore */ }
+    }
+
     /* 记录“从哪一页来”。表单提交到同一 URL 时不覆盖上一页。 */
-    try {
-        var previousCurrent = sessionStorage.getItem(CURRENT_KEY);
-        if (previousCurrent && previousCurrent !== location.href) {
-            sessionStorage.setItem(PREV_KEY, previousCurrent);
-        }
-        sessionStorage.setItem(CURRENT_KEY, location.href);
-    } catch (e) { /* ignore */ }
+    track();
+    document.addEventListener('spa:navigated', function (e) {
+        track(e && e.detail ? e.detail.url : '');
+    });
 
     /* v17.9.44.0：滚动恢复统一收到 base.html 的同步脚本里（首屏绘制前落位）。
        这里只负责保存位置和「返回」链接改写，避免两套逻辑各自滚一次造成跳动。 */
@@ -120,6 +134,9 @@
             else finalUrl.searchParams.delete(key);
         });
         try { sessionStorage.setItem('__bos_restore_next', finalUrl.href); } catch (err) {}
+        /* 点「返回」= 用户主动离开，未保存的正文仍要由离页守卫拦（这里不做豁免）。 */
         location.href = finalUrl.href;
     }, true);
+
+    window.BosPageState = { track: track, saveState: saveState };
 })();

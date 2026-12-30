@@ -423,7 +423,10 @@
             var t = new URL(go, location.href);
             go = t.pathname + t.search + (t.search ? '&' : '?') + '_ts=' + Date.now() + t.hash;
           } catch (err) {}
-          location.replace(go);
+          /* v17.11.4.8：走统一出口（先 flush 本机草稿、再豁免这一次离页提示），
+             否则数据已入库、页面照样弹「是否离开网站」。 */
+          if (window.BosSave && window.BosSave.leave) { window.BosSave.leave(go, {replace: true}); }
+          else { location.replace(go); }
         }, 300);
         return;
       }

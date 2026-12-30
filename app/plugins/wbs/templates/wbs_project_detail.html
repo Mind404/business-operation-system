@@ -1049,7 +1049,9 @@ function doImportNow() {
             label: '正在导入：' + pendingImportFile.name,
             doneText: '导入完成，正在刷新…',
             onOk: function (data, xhr) {
-                window.location.href = (xhr && xhr.responseURL) || ('/wbs/' + PID);
+                var go = (xhr && xhr.responseURL) || ('/wbs/' + PID);
+                if (window.BosSave && window.BosSave.leave) { window.BosSave.leave(go); }
+                else { window.location.href = go; }
             },
             onErr: function () {
                 BosDialog.toast('导入失败，请重试');
@@ -1059,7 +1061,11 @@ function doImportNow() {
         return;
     }
     fetch('/wbs/' + PID + '/import', { method: 'POST', body: fd })
-        .then(r => { window.location.href = r.url || ('/wbs/' + PID); })
+        .then(r => {
+            var go = r.url || ('/wbs/' + PID);
+            if (window.BosSave && window.BosSave.leave) { window.BosSave.leave(go); }
+            else { window.location.href = go; }
+        })
         .catch(() => { BosDialog.toast('导入失败，请重试'); if (btn) { btn.disabled = false; btn.textContent = '确认导入'; } });
 }
 

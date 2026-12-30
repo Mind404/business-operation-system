@@ -108,7 +108,27 @@
        同时把脚本里注册的 DOMContentLoaded 回调兜住：文档早就 ready 了，
        不兜的话首页工作台这类「ready 后初始化」的页面切回来会少一块。 */
     function runScripts(root) {
-        var scripts = [].slice.call(root.querySelectorAll('script'));
+        runScriptNodes([].slice.call(root.querySelectorAll('script')));
+    }
+
+    /* v17.11.4.8：只执行“这次真正换进来”的脚本。
+       旧实现 syncRegion 末尾是 runScripts(curRoot)，换样式区时 curRoot=document.head、
+       换页脚本区时 curRoot=document.body，等于把整个 head 的 7 个全局模块、整个 body
+       的页面脚本再执行一遍：一次换页里页面脚本跑两次（正文区一次 + 这里一次），
+       全局模块被重装（FormDraft 被重新定义、page-state/app.js 重复挂监听）。 */
+    function runScriptsIn(nodes) {
+        var list = [];
+        nodes.forEach(function (n) {
+            if (!n || n.nodeType !== 1) { return; }
+            if (n.tagName === 'SCRIPT') { list.push(n); return; }
+            if (n.querySelectorAll) {
+                [].slice.call(n.querySelectorAll('script')).forEach(function (x) { list.push(x); });
+            }
+        });
+        runScriptNodes(list);
+    }
+
+    function runScriptNodes(scripts) {
         if (!scripts.length) return;
         var captured = [];
         var origAdd = document.addEventListener;
@@ -186,9 +206,14 @@
             if (n.parentNode) n.parentNode.removeChild(n);
         });
         var frag = document.createDocumentFragment();
-        incoming.forEach(function (n) { frag.appendChild(document.importNode(n, true)); });
+        var added = [];
+        incoming.forEach(function (n) {
+            var node = document.importNode(n, true);
+            added.push(node);
+            frag.appendChild(node);
+        });
         curRoot.insertBefore(frag, cur.end);
-        runScripts(curRoot);
+        runScriptsIn(added);
     }
 
     /* ------------------------------------------------------------ 侧栏选中态 */
@@ -244,7 +269,11 @@
 
         // 6) 通知其它脚本重新绑定新插入的节点
         try { if (window.bosBindPage) window.bosBindPage(); } catch (e) {}
-        try { if (window.FormDraft && window.FormDraft.refresh) window.FormDraft.refresh(); } catch (e) {}
+        /* v17.11.4.8：换页后必须重跑的状态钩子，改为显式调用
+           （以前靠全局模块被重新执行一遍间接实现，代价是监听器与定时器成倍增长） */
+        try { if (window.FormDraft && window.FormDraft.track) window.FormDraft.track(); } catch (e) {}
+        try { if (window.TransferUI && window.TransferUI.bindForms) window.TransferUI.bindForms(curBody); } catch (e) {}
+        /* page-state 的 track 挂在 spa:navigated 上（要等 pushState/replaceState 之后 URL 才准） */
         try { if (window.__bosPasteScan) window.__bosPasteScan(); } catch (e) {}
         return true;
     }
@@ -280,7 +309,9 @@
             else if (!keepScroll) window.scrollTo(0, 0);
             document.dispatchEvent(new CustomEvent('spa:navigated', { detail: { url: url } }));
         }).catch(function () {
-            location.href = url;                       // 兜底：退回整页加载
+            // 兜底：退回整页加载（走统一出口，避免“刚确认离开又被浏览器拦一次”）
+            if (window.BosSave && window.BosSave.leave) { window.BosSave.leave(url); }
+            else { location.href = url; }
         }).then(function () {
             busy = false;
             barEnd();

@@ -1377,7 +1377,12 @@ document.addEventListener('keydown', function(e){
         /* v17.11.4.3：锁定后新出现的「测试方案已锁定」卡片是页面级兄弟块，局部替换塞不进去；
            这种情况直接整页换新，避免出现「库已锁定、屏上还是可编辑表单」的旧画面。 */
         var needFull = !!(doc.getElementById('tpLockedCard') && !document.getElementById('tpLockedCard'));
-        if(needFull || !applyCaseParts(doc)){ location.replace(res.url); return; }
+        if(needFull || !applyCaseParts(doc)){
+          /* v17.11.4.8：整页换新走统一出口：先 flush 本机草稿，再豁免这一次离页提示 */
+          if(window.BosSave && window.BosSave.leave){ window.BosSave.leave(res.url, {replace:true}); }
+          else { location.replace(res.url); }
+          return;
+        }
         afterApply(res.url);
         var maxY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
         window.scrollTo(0, Math.min(y, maxY));
@@ -1395,13 +1400,20 @@ document.addEventListener('keydown', function(e){
     if(!href || !window.fetch){ return true; }
     fetch(href, {credentials:'same-origin'}).then(function(r){ return r.text(); }).then(function(html){
       var doc = new DOMParser().parseFromString(html, 'text/html');
-      if(!applyCaseParts(doc)){ location.href = href; return; }
+      if(!applyCaseParts(doc)){
+        if(window.BosSave && window.BosSave.leave){ window.BosSave.leave(href); }
+        else { location.href = href; }
+        return;
+      }
       afterApply(href);
       var f = document.getElementById('caseForm');
       if(f && f.scrollIntoView){ f.scrollIntoView({block:'center'}); }
       var t = f && f.querySelector('input[name=title]');
       if(t){ try { t.focus({preventScroll:true}); } catch(e){} }
-    }).catch(function(){ location.href = href; });
+    }).catch(function(){
+      if(window.BosSave && window.BosSave.leave){ window.BosSave.leave(href); }
+      else { location.href = href; }
+    });
     return false;
   };
 })();

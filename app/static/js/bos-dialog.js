@@ -170,6 +170,7 @@
                     var href = el.getAttribute('href');
                     if (!href || href === '#') { return; }
                     if (window.bosNavigate) { window.bosNavigate(href); }
+                    else if (window.BosSave && window.BosSave.leave) { window.BosSave.leave(href); }
                     else { location.href = href; }
                 } else {
                     el.click();
