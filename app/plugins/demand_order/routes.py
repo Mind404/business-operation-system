@@ -3963,6 +3963,14 @@ def detail_by_no(no):
                             return_to=request.args.get('return_to', '')))
 
 
+def _dec(text):
+    """URL 片段/参数解码：中文版本号、中文筛选值在路径里是 %XX 编码的，展示前统一解码。"""
+    try:
+        return unquote(text or '')
+    except Exception:
+        return text or ''
+
+
 def _safe_return_to(raw):
     """只允许回站内业务页面，避免开放重定向。
 
@@ -4044,12 +4052,14 @@ def _return_context(raw, highlight_id=None):
                 'back_label': '← 返回部门测试 · 筛选结果' if has_filter else '← 返回部门测试',
                 'back_breadcrumb': '部门测试管理' + (' / 筛选结果' if has_filter else '')}
     if path.startswith('/version_plan/pool'):
-        state = (parse_qs(urlsplit(back).query).get('state') or ['需求池'])[0] or '需求池'
+        state = _dec((parse_qs(urlsplit(back).query).get('state') or ['需求池'])[0] or '需求池')
         return {'back_url': back, 'back_label': '← 返回需求池 · %s' % state,
                 'back_breadcrumb': '版本规划管理 / 需求池 / %s' % state}
     if path.startswith('/version_plan/versions/'):
         parts = [x for x in path.strip('/').split('/') if x]
-        no = parts[2] if len(parts) >= 3 else ''
+        # v17.11.8.4：版本号可能是中文（如「11月第二个版本」），URL 路径里是百分号编码的，
+        # 面包屑直接拿路径片段会显示成 11%E6%9C%88…；这里解码一次再展示。
+        no = _dec(parts[2]) if len(parts) >= 3 else ''
         return {'back_url': back, 'back_label': '← 返回版本 %s' % no,
                 'back_breadcrumb': '版本规划管理 / 版本 %s' % no}
     return {'back_url': back, 'back_label': '← 返回版本规划',

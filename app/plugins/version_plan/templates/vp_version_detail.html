@@ -3,6 +3,20 @@
 {% block scripts %}{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('version_plan.vp_css') }}">
+<style>
+/* v17.11.8.4：发布评审「是否关闭需求」改成一眼能看懂的开关：勾上是绿色「关闭」，不勾是灰色「不关闭」 */
+.vp-close-pick{display:inline-flex;align-items:center;gap:7px;cursor:pointer;user-select:none;white-space:nowrap}
+.vp-close-pick input{width:17px;height:17px;accent-color:#15803d;cursor:pointer;margin:0}
+.vp-close-pick .vp-close-yes,.vp-close-pick .vp-close-no{
+  display:none;align-items:center;gap:3px;font-size:12.5px;font-weight:600;
+  border-radius:999px;padding:2px 10px;line-height:1.5}
+.vp-close-pick .vp-close-yes{color:#15803d;background:#e9f8ef;border:1px solid #b7e4c7}
+.vp-close-pick .vp-close-no{color:#64748b;background:#f1f5f9;border:1px solid #dbe3ef}
+.vp-close-pick input:checked ~ .vp-close-yes{display:inline-flex}
+.vp-close-pick input:not(:checked) ~ .vp-close-no{display:inline-flex}
+.vp-close-pick:hover .vp-close-no{border-color:#94a3b8;color:#475569}
+.vp-close-pick:hover .vp-close-yes{border-color:#16a34a}
+</style>
 {% set prod = products.get(v['product_code'], {}) %}
 <div class="vp-page-head">
   <div>
@@ -217,11 +231,13 @@
   </div>
 </div>
 <style>
+
 .vp-dialog-mask{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:1000;display:flex;align-items:center;justify-content:center;padding:24px}
 .vp-dialog{width:min(620px,100%);max-height:88vh;overflow:auto;background:#fff;border-radius:14px;box-shadow:0 24px 70px rgba(15,23,42,.25);padding:18px 20px}
 .vp-dialog-hd{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;margin-bottom:14px}
 .vp-dialog-x{border:0;background:transparent;font-size:26px;line-height:1;color:#52637a;cursor:pointer;padding:0 4px}
 .vp-dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:16px;padding-top:14px;border-top:1px solid #e5eaf2}
+
 </style>
 <script>
 function openExpandWbs(){var m=document.getElementById('expandWbsModal');if(m)m.style.display='flex';if(window.uiLockScroll)uiLockScroll(true);var f=document.getElementById('expandWbsSubmit');if(f&&!f.disabled)f.focus();toggleWbsMode();}
@@ -381,15 +397,19 @@ document.addEventListener('DOMContentLoaded',function(){
       <div class="vp-card-hd" style="margin:16px 0 4px"><h3 style="margin:0;font-size:14px">② 纳入需求 · {{ release_demands|length }} 条（默认全勾关闭，可取消勾选）</h3></div>
       <div class="vp-table-wrap">
         <table class="vp-table">
-          <thead><tr><th style="width:56px">关闭</th><th style="width:120px">需求编号</th><th>需求标题</th><th style="width:170px">本版测试结论</th><th style="width:110px">当前状态</th><th style="width:80px">操作</th></tr></thead>
+          <thead><tr><th style="width:104px">发布时关闭</th><th style="width:120px">需求编号</th><th>需求标题</th><th style="width:170px">本版测试结论</th><th style="width:110px">当前状态</th><th style="width:80px">操作</th></tr></thead>
           <tbody>
           {% for dm in release_demands %}
             <tr>
               <td>
                 {% if dm.status == '已关闭' %}
-                  <span class="vp-tag t-done">已关</span>
+                  <span class="vp-tag t-done" title="这条需求已经关闭，无需再处理">已关闭</span>
                 {% else %}
-                  <input type="checkbox" name="close_ids" value="{{ dm.id }}" checked title="勾选=发布时关闭这条需求">
+                  <label class="vp-close-pick" title="勾选=发布成功后关闭这条需求；不勾=保持原状态，之后可手动关闭">
+                    <input type="checkbox" name="close_ids" value="{{ dm.id }}" checked>
+                    <span class="vp-close-yes">✓ 关闭</span>
+                    <span class="vp-close-no">不关闭</span>
+                  </label>
                 {% endif %}
               </td>
               <td><b>{{ dm.no }}</b></td>
