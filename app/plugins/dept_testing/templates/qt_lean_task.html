@@ -1172,6 +1172,15 @@
         <div class="qt-field"><label>处理人</label>
           <select class="qt-input" name="assignee"><option value="">暂不指定</option>{% for u in users %}<option value="{{ u.username }}">{{ u.text }}</option>{% endfor %}</select>
         </div>
+        <div class="qt-field"><label>所属产品</label>
+          {% set curp = camp.product_code or '' %}
+          <select class="qt-input" name="product_code">
+            <option value="{{ curp }}" selected>{{ prod_names.get(curp) or curp or '跟随任务（不单独指定）' }}{% if curp %}（当前任务）{% endif %}</option>
+            {% for pd in products %}{% if pd.code != curp %}<option value="{{ pd.code }}">{{ pd.name or pd.code }}（{{ pd.code }}）</option>{% endif %}{% endfor %}
+            {% if curp %}<option value="">跟随任务（不单独指定）</option>{% endif %}
+          </select>
+          <div class="qt-small qt-muted" style="margin-top:4px">默认就是本任务的产品；跨产品复现或现场问题才改</div>
+        </div>
         <div class="qt-field"><label>发现版本</label><input class="qt-input" name="found_version" value="{{ round.version_no if round else version }}"></div>
         <div class="qt-field"><label>测试环境</label><input class="qt-input" name="environment" placeholder="如 内场 / 外场 / 客户现场"></div>
         <div class="qt-field"><label>缺陷号 / 禅道链接</label><input class="qt-input" name="bug_no" placeholder="BUG-001 或 http://zentao/..."></div>
@@ -1459,6 +1468,7 @@
         '<div class="qt-small qt-muted">' + esc(d.created_at || '') + '</div></td>' +
       '<td class="desc"><div class="qt-strong">' + esc(d.desc) + '</div>' +
         '<div style="margin-top:5px">' + sev + '</div></td>' +
+      '<td class="qt-small">' + esc(d.product_label || '未关联') + '</td>' +
       '<td class="qt-context c-req">' + (d.req_code ? '<b>' + esc(d.req_code) + '</b><br>' + esc(d.req_title) : '—') + '</td>' +
       '<td class="qt-small c-case">' + (d.case_code ? '<b>' + esc(d.case_code) + '</b><br><span class="qt-muted">' + esc(d.case_title) + '</span>' : '—') + '</td>' +
       '<td class="qt-small">' + esc(d.found_version || '—') + '</td>' +

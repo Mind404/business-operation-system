@@ -1,4 +1,7 @@
 {# v17.11.6.0：新建任务页「被测文件」暂存区（选文件 → 显式上传 → 就地显示/删除） #}
+{# v17.11.8.3：这一块嵌在创建任务的大表单里，不能再套 <form>（浏览器会把嵌套的 <form> 头吞掉，
+   按钮就被算成外层创建表单的提交键：点「上传文件」先弹必填校验、校验过了就直接建任务/跳下一步）。
+   改成普通按钮 + 局部 POST，行为与原来 AJAX 上传一致。 #}
 <div data-attach-field id="newStageFiles" class="qt-new-stage">
   {% if staged_files %}
   <ul class="qt-stage-list">
@@ -6,10 +9,10 @@
     <li>
       <span class="qt-stage-name"><b>✓ {{ f.name }}</b></span>
       <span class="qt-stage-size">{{ f.size_text }}</span>
-      <form method="post" action="{{ url_for('dept_testing.task_new_stage_delete') }}" data-ajax-attach="1" style="margin:0">
+      <div data-attach-post data-action="{{ url_for('dept_testing.task_new_stage_delete') }}" style="margin:0">
         <input type="hidden" name="name" value="{{ f.name }}">
-        <button type="submit" class="qt-stage-del">删除</button>
-      </form>
+        <button type="button" class="qt-stage-del" data-attach-post-btn>删除</button>
+      </div>
     </li>
     {% endfor %}
   </ul>
@@ -17,9 +20,8 @@
   {% else %}
   <p class="qt-small qt-muted" style="margin:0 0 8px">还没有上传文件：选好文件后点「上传文件」，上传成功会在下面列出，选错了可直接删除。</p>
   {% endif %}
-  <form method="post" action="{{ url_for('dept_testing.task_new_stage_upload') }}" enctype="multipart/form-data"
-        data-ajax-attach="1" class="qt-stage-form">
+  <div data-attach-post data-action="{{ url_for('dept_testing.task_new_stage_upload') }}" class="qt-stage-form">
     <input type="file" name="files" multiple style="font-size:13px">
-    <button type="submit" class="qt-btn qt-btn-sm">上传文件</button>
-  </form>
+    <button type="button" class="qt-btn qt-btn-sm" data-attach-post-btn>上传文件</button>
+  </div>
 </div>

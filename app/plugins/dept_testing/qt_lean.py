@@ -1741,6 +1741,7 @@ def task_detail(cid):
         exec_scope_total=len(D.effective_case_ids(r['id'])) if r else 0,
         retest_rows=retest_view, retest_view_total=len(retest_view), retest_done=retest_done, retest_total=retest_total,
         prod=prod, prod_opts=prod_opts, prod_names=prod_names, defect_view_total=defect_view_total,
+        products=D.product_options(),
         retest_closed=retest_closed, retest_pending=retest_pending, defects=defects, defect_total=defect_total, defect_open_total=defect_open_total, defect_page=defect_page, defect_pages=defect_pages, defect_status=DEFECT_STATUS, defect_resolution=D.DEFECT_RESOLUTION, defect_close_reason=D.DEFECT_CLOSE_REASON,
         analysis=analysis,
         report_defects=report_defects, report_defect_stat=report_defect_stat,
@@ -3945,16 +3946,18 @@ def task_defect_add(cid):
     found_version = (f.get('found_version') or '').strip() or (r or {}).get('version_no') or camp.get('target_version') or ''
     bug_no = (f.get('bug_no') or '').strip()
     title = (f.get('title') or '').strip() or desc.split('\n')[0].strip()[:120]
+    # v17.11.8.3：任务内登记的缺陷也能指定所属产品（默认跟随任务产品）
+    product_code = _defect_product(f.get('product_code'), cid)
     did = D.run('INSERT INTO %s(campaign_id, round_id, requirement_id, case_id, point_id, bug_no, title, description, '
           'zentao_url, status, exec_id, severity, priority, defect_type, assignee, environment, found_version, '
-          'reproduce_steps, expected_result, actual_result, resolution, created_by, created_at, updated_at) '
-          'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % D.t('qt_defects'),
+          'reproduce_steps, expected_result, actual_result, resolution, created_by, created_at, updated_at, product_code) '
+          'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % D.t('qt_defects'),
           (cid, rid, req_id, case_id, point_id, bug_no, title, desc,
            (f.get('zentao_url') or '').strip(), status, exec_id, severity, priority, defect_type,
            (f.get('assignee') or '').strip(), (f.get('environment') or '').strip(), found_version,
            (f.get('reproduce_steps') or '').strip(), (f.get('expected_result') or '').strip(),
            (f.get('actual_result') or '').strip(), (f.get('resolution') or '').strip(),
-           D.my_name(), _now(), _now()))
+           D.my_name(), _now(), _now(), product_code))
     if not bug_no and did:
         bug_no = 'BUG-%s-%03d' % (datetime.now().strftime('%Y-%m%d'), did)
         D.run('UPDATE %s SET bug_no=? WHERE id=?' % D.t('qt_defects'), (bug_no, did))
@@ -3983,6 +3986,8 @@ def task_defect_add(cid):
             'case_code': row.get('case_code') or '',
             'case_title': row.get('case_title') or '',
             'found_version': row.get('found_version') or row.get('round_version') or '',
+            'product': row.get('prod_code') or '',
+            'product_label': D.product_name_map().get((row.get('prod_code') or ''), '') or (row.get('prod_code') or '未关联'),
             'exec_result': row.get('exec_result') or '',
             'zentao_url': row.get('zentao_url') or '',
             'bug_no': row.get('bug_no') or '',
@@ -4066,6 +4071,8 @@ def task_defect_edit(cid, bid):
             'actual_result': (f.get('actual_result') or '').strip(),
             'resolution': (f.get('resolution') or '').strip(),
             'requirement_id': req_id, 'point_id': point_id, 'case_id': case_id,
+            # v17.11.8.3：任务内编辑缺陷同样能改/清空所属产品（清空＝跟随任务产品）
+            'product_code': (f.get('product_code') or '').strip(),
         }
         if new_assignee != old_assignee:
             fields['assigned_at'] = _now()
@@ -4112,6 +4119,7 @@ def task_defect_edit(cid, bid):
         defect_status=DEFECT_STATUS, defect_resolution=D.DEFECT_RESOLUTION, defect_close_reason=D.DEFECT_CLOSE_REASON, defect_severity=D.DEFECT_SEVERITY,
         defect_priority=D.DEFECT_PRIORITY, defect_type=D.DEFECT_TYPE,
         linked_demands=linked_demands, test_demand=test_demand,
+        products=D.product_options(),
         users=_defect_users(), can_change_assignee=manager,
         return_url=return_url, return_to=request.values.get('return_to') or ''))
 

@@ -441,6 +441,52 @@
     });
   }, true);
 
+  /* ---------- v17.11.8.3 表单外的局部上传/删除 ---------- */
+  // 新建任务页的「被测文件」区块整块在创建任务表单内部，HTML 不允许表单嵌套
+  // （嵌套的 form 头会被浏览器丢掉，按钮就变成外层创建表单的提交键：先弹必填校验、
+  // 校验通过就直接建任务）。所以那一块改成普通按钮，由这里统一做局部 POST，
+  // 行为与 data-ajax-attach 表单一致：回包里的 html 直接替换 [data-attach-field] 整块。
+  document.addEventListener('click', function (e) {
+    var btn = e.target && e.target.closest ? e.target.closest('[data-attach-post-btn]') : null;
+    if (!btn) return;
+    var wrap = btn.closest('[data-attach-post]');
+    if (!wrap) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (btn.disabled) return;
+    var url = wrap.getAttribute('data-action') || '';
+    if (!url) return;
+    var fi = wrap.querySelector('input[type=file]');
+    if (fi && (!fi.files || !fi.files.length)) { toast('请先选择要上传的文件', 4500); return; }
+    var isUpload = !!fi;
+    var host = wrap.closest('[data-attach-field]');
+    btn.disabled = true;
+    if (isUpload) show('正在上传…', '请不要关闭页面');
+    /* FormData 只认 <form>，这里手工装配：文件按 input 的 name 追加，其余隐藏字段一起带上 */
+    var fd = new FormData();
+    Array.prototype.forEach.call(wrap.querySelectorAll('input[type=file]'), function (el) {
+      var nm = el.getAttribute('name') || 'files';
+      for (var i = 0; i < (el.files ? el.files.length : 0); i += 1) { fd.append(nm, el.files[i]); }
+    });
+    Array.prototype.forEach.call(wrap.querySelectorAll('input:not([type=file])'), function (el) {
+      var nm = el.getAttribute('name');
+      if (nm) { fd.append(nm, el.value == null ? '' : el.value); }
+    });
+    fetch(url, {
+      method: 'POST', body: fd, credentials: 'same-origin', headers: { 'X-BOS-AJAX': '1' }
+    }).then(function (r) { return r.json(); }).then(function (j) {
+      if (j && j.html) {
+        if (host) { host.outerHTML = j.html; bindForms(document); }
+      }
+      toast((j && j.msg) || '已完成', (j && j.level === 'error') ? 7000 : 4200);
+    }).catch(function () {
+      toast('网络异常：这次没有提交，请稍后重试', 7000);
+    }).then(function () {
+      if (isUpload) hide();
+      btn.disabled = false;
+    });
+  });
+
   window.TransferUI = {
     show: show, update: update, hide: hide, human: human,
     upload: upload, bindForms: bindForms, toast: toast

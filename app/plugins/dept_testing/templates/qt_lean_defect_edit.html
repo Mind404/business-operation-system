@@ -60,6 +60,17 @@
         <input class="qt-input" value="{{ defect.assignee or '未指派' }}" readonly title="处理人只能由测试负责人改派">
         {% endif %}
       </div>
+      <div class="qt-field"><label>所属产品</label>
+        {% set curp = defect.product_code or '' %}
+        {% set cpname = namespace(v='') %}
+        {% for pd in products %}{% if pd.code == curp %}{% set cpname.v = pd.name or pd.code %}{% endif %}{% endfor %}
+        <select class="qt-input" name="product_code">
+          <option value="" {{ 'selected' if not curp }}>跟随任务（默认，不单独指定）</option>
+          {% if curp %}<option value="{{ curp }}" selected>{{ cpname.v or curp }}（{{ curp }}）</option>{% endif %}
+          {% for pd in products %}{% if pd.code != curp %}<option value="{{ pd.code }}">{{ pd.name or pd.code }}（{{ pd.code }}）</option>{% endif %}{% endfor %}
+        </select>
+        <div class="qt-small qt-muted" style="margin-top:4px">清空＝跟随本任务的产品</div>
+      </div>
       <div class="qt-field"><label>发现版本</label><input class="qt-input" name="found_version" value="{{ defect.found_version or '' }}"></div>
       <div class="qt-field"><label>测试环境</label><input class="qt-input" name="environment" value="{{ defect.environment or '' }}"></div>
       <div class="qt-field"><label>缺陷编号</label><input class="qt-input" name="bug_no" value="{{ defect.bug_no or '' }}"></div>
