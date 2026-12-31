@@ -1520,6 +1520,14 @@ def task_detail(cid):
     report_defect_stat = {}
     if r:
         for d in D.round_defects(r['id']):
+            # v17.11.8.2：报告页的复验列改按轮次读（与执行页同一份 qt_task_defect_links），
+            # 以前只读缺陷自身的复验列，执行页已经「已复验」、报告页还显示「未复验」。
+            _rr = _round_retest_all.get(int(d['id'])) or {}
+            if _rr.get('retest_result'):
+                d['retest_result'] = _rr['retest_result']
+                d['retest_note'] = _rr.get('retest_note') or ''
+                d['retest_at'] = _rr.get('retest_at') or ''
+                d['retest_by'] = _rr.get('retest_by') or ''
             report_defects.append(d)
             ds = (d.get('status') or '未填').strip() or '未填'
             report_defect_stat[ds] = report_defect_stat.get(ds, 0) + 1

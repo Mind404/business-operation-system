@@ -1257,7 +1257,7 @@
     <div class="qt-card-hd"><h3>{{ '本轮验证记录' if independent else '报告与完成' }}</h3><span class="qt-sub">{% if round and round.status in ('已完成', '已归档') %}{{ '本轮验证已完成，可导出记录' if independent else '本轮已完成，可导出报告并提交发布评审' }}{% else %}{{ '用例全部执行完才能完成本轮验证' if independent else '未执行完或必需用例缺失时不能完成' }}{% endif %}</span></div>
     <div class="qt-grid qt-grid-3" style="margin-bottom:14px">
       <div class="qt-note"><div class="qt-small qt-muted">本轮执行</div><div class="qt-strong" style="font-size:20px;margin-top:3px"><span data-exec-step>{{ stats.executed }} / {{ stats.case_total }} 条</span></div><div class="qt-small qt-muted">执行率 <span data-kpi="progress">{{ stats.progress }}</span>% · 通过率 <span data-kpi="rate">{{ stats.rate }}</span>%</div></div>
-      <div class="qt-note"><div class="qt-small qt-muted">{{ '本轮未关闭缺陷' if independent else '当前迭代未解决' }}</div><div class="qt-strong" style="font-size:20px;margin-top:3px">{{ stats.defects }} 个未解决</div><div class="qt-small qt-muted">任务台账共 {{ defect_total }} 条</div></div>
+      <div class="qt-note"><div class="qt-small qt-muted">{{ '本轮未关闭缺陷' if independent else '当前迭代未解决' }}</div><div class="qt-strong" style="font-size:20px;margin-top:3px">{{ report_defect_open }} 个未解决</div><div class="qt-small qt-muted">本轮 {{ report_defects|length }} 条（含复验带入与已关闭）· 任务台账共 {{ defect_total }} 条</div></div>
       <div class="qt-note"><div class="qt-small qt-muted">报告产物</div><div class="qt-strong" style="font-size:20px;margin-top:3px">{{ report_count }} 份</div><div class="qt-small qt-muted">每轮固定一份测试报告，重新生成覆盖上一份</div></div>
     </div>
     {% if round %}
