@@ -76,13 +76,21 @@
       </div>
       <div class="qt-field">
         <label>关联测试任务（可选）</label>
-        <select class="qt-select" name="campaign_id">
+        <select class="qt-select" name="campaign_id" id="defectCampaign">
           <option value="0" {{ 'selected' if form.campaign_id|string == '0' }}>不关联测试任务（独立缺陷）</option>
           {% for c in campaigns %}
-          <option value="{{ c.id }}" {{ 'selected' if form.campaign_id|string == c.id|string }}>{{ c.target_version or '未标版本' }} · {{ c.name }}{% if c.created_at %} · {{ c.created_at[:10] }}{% endif %} · #{{ c.id }}</option>
+          <option value="{{ c.id }}" data-product="{{ c.product_code or '' }}" {{ 'selected' if form.campaign_id|string == c.id|string }}>{{ c.target_version or '未标版本' }} · {{ c.name }}{% if c.created_at %} · {{ c.created_at[:10] }}{% endif %} · #{{ c.id }}</option>
           {% endfor %}
         </select>
         <div class="standalone-note">不关联任务时，缺陷仍会进入缺陷池；后续可随时在缺陷详情里补充关联信息。</div>
+      </div>
+      <div class="qt-field">
+        <label>所属产品</label>
+        <select class="qt-select" name="product_code" id="defectProduct">
+          <option value="">未关联产品</option>
+          {% for p in products %}<option value="{{ p.code }}" {{ 'selected' if form.product_code == p.code }}>{{ p.name }}{% if p.name != p.code %}（{{ p.code }}）{% endif %}</option>{% endfor %}
+        </select>
+        <div class="standalone-note">独立登记的缺陷没有测试任务可反推，这里必须选产品，否则缺陷列表里只能显示「未关联」。选了测试任务会自动带出任务的产品。</div>
       </div>
     </div>
 
@@ -139,6 +147,20 @@
       <a class="qt-btn" href="{{ url_for('dept_testing.defects') }}">取消</a>
       <span class="qt-help">登记后会出现在缺陷管理列表，并可按任务、状态和关键词筛选。</span>
     </div>
-  </form>
+  
+</form>
+<script>
+(function(){
+  var camp=document.getElementById('defectCampaign'), prod=document.getElementById('defectProduct');
+  if(!camp || !prod) return;
+  var touched=false;
+  prod.addEventListener('change', function(){ touched=true; });
+  camp.addEventListener('change', function(){
+    var o=camp.options[camp.selectedIndex];
+    var code=(o && o.getAttribute('data-product')) || '';
+    if(code && !touched){ prod.value=code; }
+  });
+})();
+</script>
 </div>
 {% endblock %}

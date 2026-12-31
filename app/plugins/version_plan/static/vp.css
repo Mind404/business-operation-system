@@ -56,9 +56,9 @@
 .vp-card h3 { margin: 0 0 12px; font-size: 14.5px; color: var(--vp-ink); font-weight: 650; }
 .vp-card-hd { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
 .vp-card-hd h3 { margin: 0; }
-.vp-row2 { display: grid; grid-template-columns: 1.35fr 1fr; gap: 14px; align-items: start; }
-.vp-row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; align-items: start; }
-.vp-row4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; align-items: start; }
+.vp-row2 { display: grid; grid-template-columns: minmax(0,1.35fr) minmax(0,1fr); gap: 14px; align-items: start; }
+.vp-row3 { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 14px; align-items: start; }
+.vp-row4 { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 14px; align-items: start; }
 
 /* ---------- KPI 卡 ---------- */
 .vp-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 14px; }
@@ -356,7 +356,9 @@
 .vp-risk-title { font-size: 13.5px; font-weight: 650; color: #8a5a00; margin-bottom: 6px; }
 .vp-risk-ack { display: flex; align-items: flex-start; margin-top: 10px; color: #8a5a00; line-height: 1.55; }
 .vp-table-new { min-width: 720px; }
-.vp-new-table-wrap { max-height: 360px; }
+/* v17.11.8.0：新建版本页候选表原来锁 360px 高、里面再滚一层，需求一多就只露五六行，
+   看着像“后面的需求没显示出来”。改为随页面一起滚，只保留横向滚动，并显示条数。 */
+.vp-new-table-wrap { max-height: none; }
 @media (max-width: 900px) {
   .vp-new-entry { align-items: flex-start; }
   .vp-table-new { min-width: 600px; }

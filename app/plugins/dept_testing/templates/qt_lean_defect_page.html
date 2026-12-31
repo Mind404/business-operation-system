@@ -308,6 +308,7 @@
         <div class="p-body" style="padding:10px 16px 12px">
           <div class="row"><span>提出人</span><b>{{ d.created_by or '—' }}</b></div>
           <div class="row"><span>提出时间</span><b>{{ (d.created_at or '')[:16] }}</b></div>
+          <div class="row"><span>所属产品</span><b>{{ d.prod_code or '未关联产品' }}</b></div>
           <div class="row"><span>来源任务</span><b>{{ d.campaign_name or '独立登记' }}</b></div>
           <div class="row"><span>所属迭代</span><b>{{ d.round_name or d.round_version or '—' }}</b></div>
           {% if d.case_code %}<div class="row"><span>关联用例</span><b>{{ d.case_code }}</b></div>{% endif %}

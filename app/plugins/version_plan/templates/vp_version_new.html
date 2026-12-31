@@ -78,7 +78,7 @@
 
     {% if normal %}
     <div class="vp-candidate-title">
-      <b>正常候选</b>
+      <b>正常候选 <span class="vp-muted" style="font-weight:400">（共 {{ normal_count }} 条 / 已选 <span id="pickedCount">{{ selected_ids|length }}</span> 条）</span></b>
       <label class="vp-check-line"><input type="checkbox" onclick="document.querySelectorAll('.normal-checkbox').forEach(c=>c.checked=this.checked)"> 全选正常候选</label>
     </div>
     <div class="vp-table-wrap vp-new-table-wrap">
@@ -251,6 +251,17 @@ function checkNewVersionRisk(form) {
     timer = setTimeout(check, 600);
   });
   if ((input.value || '').trim()) check();
+})();
+/* v17.11.8.0：勾选条数实时回显，避免“不知道一共多少条、选了几条” */
+(function(){
+  function refresh(){
+    var n = document.querySelectorAll('input.normal-checkbox:checked, input.risk-checkbox:checked').length;
+    var el = document.getElementById('pickedCount'); if (el) el.textContent = n;
+  }
+  document.addEventListener('change', function(e){
+    if (e.target && e.target.matches && e.target.matches('input.normal-checkbox, input.risk-checkbox')) refresh();
+  });
+  refresh();
 })();
 </script>
 {% endblock %}

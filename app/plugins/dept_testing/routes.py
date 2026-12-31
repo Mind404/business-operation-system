@@ -3077,11 +3077,15 @@ def bug_export():
     cid = request.args.get('campaign') or ''
     status = request.args.get('status') or ''
     rid = request.args.get('round') or ''
+    product = (request.args.get('product') or '').strip()
     q = (request.args.get('q') or '').strip()
     # v17.11.4.5：导出和列表用同一套任务归属（缺陷自带任务，没有就看所在轮次的任务），
     # 否则按独立测试任务筛完再导出，文件里的记录对不上。
     _eff = 'COALESCE(NULLIF(COALESCE(d.campaign_id,0),0), COALESCE(rd.campaign_id,0), 0)'
-    sql = ('SELECT d.*, COALESCE(c.name, rc.name) AS campaign_name, cs.code AS case_code, cs.title AS case_title, '
+    _prod = ('COALESCE(NULLIF(d.product_code,""), NULLIF(c.product_code,""), '
+             'NULLIF(rc.product_code,""), NULLIF(cs.product_code,""), "")')
+    sql = ('SELECT d.*, ' + _prod + ' AS prod_code, '
+           'COALESCE(c.name, rc.name) AS campaign_name, cs.code AS case_code, cs.title AS case_title, '
            'rd.version_no, CASE WHEN qr.demand_no IS NULL OR length(qr.demand_no)=0 THEN qr.code ELSE qr.demand_no END AS req_code, qr.title AS req_title FROM %s d '
            'LEFT JOIN %s c ON c.id=d.campaign_id LEFT JOIN %s cs ON cs.id=d.case_id '
            'LEFT JOIN %s rd ON rd.id=d.round_id '
@@ -3104,6 +3108,12 @@ def bug_export():
             _matched = ('(%s=0 AND d.id NOT IN (SELECT defect_id FROM %s))'
                         % (_eff, D.t('qt_task_defect_links')))
         sql += ' AND ' + _matched
+    if product:
+        if product == '__blank__':
+            sql += ' AND ' + _prod + '=""'
+        else:
+            sql += ' AND ' + _prod + '=?'
+            args.append(product)
     if status:
         sql += ' AND d.status=?'
         args.append(status)
@@ -3117,10 +3127,11 @@ def bug_export():
         args += _qa
     rows = D.q(sql + ' ORDER BY d.id DESC', args)
     data = _excel().build_sheet(
-        ['平台编号', '缺陷编号', '缺陷描述', '严重程度', '优先级', '缺陷类型', '状态', '处理人',
+        ['平台编号', '缺陷编号', '缺陷描述', '产品', '严重程度', '优先级', '缺陷类型', '状态', '处理人',
          '任务', '版本', '轮次', '关联需求', '关联用例', '复现步骤',
          '预期结果', '实际结果', '解决说明', '禅道链接', '环境', '重开次数', '登记人', '登记时间', '更新时间'],
-        [[_defect_no(d), d.get('bug_no') or '', d['description'] or '', d.get('severity') or '',
+        [[_defect_no(d), d.get('bug_no') or '', d['description'] or '', d.get('prod_code') or '未关联',
+          d.get('severity') or '',
           d.get('priority') or '', d.get('defect_type') or '', d.get('status') or '',
           _display_user(d.get('assignee') or ''),
           d['campaign_name'] or '', d.get('found_version') or d.get('version_no') or '',

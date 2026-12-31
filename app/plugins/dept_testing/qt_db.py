@@ -555,7 +555,11 @@ DT_EXTRA = {
                    # v17.9.41.0 谁负责验证：提交解决时按任务负责人/提报人自动落下来，
                    # 验证关闭与工作台“验证缺陷”待办都认这个字段
                    ('verifier', 'TEXT DEFAULT ""'), ('verifier_name', 'TEXT DEFAULT ""'),
-                   ('ready_at', 'TEXT DEFAULT ""')],
+                   ('ready_at', 'TEXT DEFAULT ""'),
+                   # v17.11.8.0 缺陷产品归属：原来只有任务/用例上有产品，缺陷自己没存，
+                   # 独立登记的缺陷（线上/现场/客诉）谁也说不清属于哪个产品。加一个可选列，
+                   # 默认空；老数据按「任务 → 用例」自动反推显示，不需要迁移。
+                   ('product_code', 'TEXT DEFAULT ""')],
     # v17.9.40.1 事件表补两列：区分系统动作与人工备注，并记下执行人角色
     'qt_defect_events': [('kind', 'TEXT DEFAULT "system"'), ('actor_role', 'TEXT DEFAULT ""'),
                          ('field', 'TEXT DEFAULT ""'), ('old_value', 'TEXT DEFAULT ""'),
@@ -1978,6 +1982,46 @@ def _write_back_demands(bid):
                      % (label, item.get('case_pass') or 0, item.get('case_fail') or 0,
                         item.get('case_blocked') or 0, item.get('result') or '未执行',
                         conclusion or '未判定'))
+
+
+def product_options():
+    """产品下拉选项：[{code, name}]。优先用版本规划的产品表（有中文名），
+    再补上用例库里出现过、产品表里没有的代码，保证老数据也能选到。"""
+    out, seen = [], set()
+    try:
+        con = get_plugin_db('version_plan')
+        for r in con.execute('SELECT code, name FROM version_plan_products ORDER BY code').fetchall():
+            code = (r['code'] if not isinstance(r, dict) else r.get('code')) or ''
+            name = (r['name'] if not isinstance(r, dict) else r.get('name')) or ''
+            if code and code not in seen:
+                seen.add(code)
+                out.append({'code': code, 'name': name or code})
+        con.close()
+    except Exception:
+        pass
+    try:
+        for r in q('SELECT DISTINCT product_code FROM %s WHERE COALESCE(product_code,"")<>"" '
+                   'ORDER BY product_code' % t('qt_cases')):
+            code = (r.get('product_code') or '').strip()
+            if code and code not in seen:
+                seen.add(code)
+                out.append({'code': code, 'name': code})
+    except Exception:
+        pass
+    try:
+        for r in q('SELECT DISTINCT product_code FROM %s WHERE COALESCE(product_code,"")<>"" '
+                   'ORDER BY product_code' % t('qt_defects')):
+            code = (r.get('product_code') or '').strip()
+            if code and code not in seen:
+                seen.add(code)
+                out.append({'code': code, 'name': code})
+    except Exception:
+        pass
+    return out
+
+
+def product_name_map():
+    return {p['code']: p['name'] for p in product_options()}
 
 
 def latest_round_summary(version_no, product_code=''):

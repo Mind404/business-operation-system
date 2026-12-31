@@ -105,6 +105,12 @@
         </div>
       </div>
       <div class="qt-form-row three">
+        <div class="qt-field"><label>所属产品</label>
+          <select class="qt-select" name="product_code">
+            <option value="">未关联产品</option>
+            {% for p in products %}<option value="{{ p.code }}" {{ 'selected' if defect.product_code == p.code }}>{{ p.name }}{% if p.name != p.code %}（{{ p.code }}）{% endif %}</option>{% endfor %}
+          </select>
+        </div>
         <div class="qt-field"><label>缺陷编号</label><input class="qt-input" name="bug_no" value="{{ defect.bug_no or '' }}"></div>
         <div class="qt-field"><label>发现版本</label><input class="qt-input" name="found_version" value="{{ defect.found_version or '' }}" placeholder="如 1.0.0"></div>
         <div class="qt-field"><label>禅道链接</label><input class="qt-input" name="zentao_url" value="{{ defect.zentao_url or '' }}" placeholder="http://zentao/..."></div>

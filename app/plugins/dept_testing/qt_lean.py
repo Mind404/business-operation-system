@@ -2537,6 +2537,7 @@ def defects():
     status = D.status_value((request.args.get('status') or '').strip())
     keyword = (request.args.get('q') or '').strip()
     campaign = (request.args.get('campaign') or '').strip()
+    product = (request.args.get('product') or '').strip()
     ref = (request.args.get('ref') or '').strip()
     ref_order = _demand_order(ref)
     page = max(1, request.args.get('page', type=int) or 1)
@@ -2545,7 +2546,11 @@ def defects():
     # v17.11.4.5：任务归属统一按「缺陷自带的测试任务，没有就按它所在轮次的任务」算。
     # 历史上有独立测试期间登记的缺陷只落了轮次、campaign_id 是 0，全挤进“独立缺陷”看不出是哪个独立测试。
     _eff = 'COALESCE(NULLIF(COALESCE(d.campaign_id,0),0), COALESCE(rd.campaign_id,0), 0)'
-    sql = ('SELECT d.*, ' + _eff + ' AS eff_campaign_id, '
+    # v17.11.8.0：缺陷的产品归属。优先用缺陷自己选的（独立登记时会存），
+    # 没选就按「所属任务 → 所属用例 → 轮次里的任务」反推；都没有才算「未关联」。
+    _prod = ('COALESCE(NULLIF(d.product_code,""), NULLIF(c.product_code,""), '
+             'NULLIF(rc.product_code,""), NULLIF(cs.product_code,""), "")')
+    sql = ('SELECT d.*, ' + _prod + ' AS prod_code, ' + _eff + ' AS eff_campaign_id, '
            'COALESCE(c.name, rc.name) AS campaign_name, '
            'COALESCE(c.target_version, rc.target_version) AS target_version, '
            'COALESCE(c.task_kind, rc.task_kind) AS campaign_kind, rd.name AS round_name, '
@@ -2560,10 +2565,15 @@ def defects():
            'LEFT JOIN %s e ON e.id=d.exec_id WHERE 1=1'
            % (D.t('qt_defects'), D.t('qt_campaigns'), D.t('qt_rounds'), D.t('qt_campaigns'),
               D.t('qt_requirements'), D.t('qt_cases'), D.t('qt_executions')))
-    count_sql = ('SELECT COUNT(*) c FROM %s d LEFT JOIN %s rd ON rd.id=d.round_id '
+    # 计数也要带上产品反推要用到的三张表，否则按产品筛选时 SQL 里引用的别名不存在。
+    count_sql = ('SELECT COUNT(*) cnt FROM %s d '
+                 'LEFT JOIN %s c ON c.id=d.campaign_id '
+                 'LEFT JOIN %s rd ON rd.id=d.round_id '
+                 'LEFT JOIN %s rc ON rc.id=rd.campaign_id '
                  'LEFT JOIN %s r ON r.id=d.requirement_id '
                  'LEFT JOIN %s cs ON cs.id=d.case_id WHERE 1=1'
-                 % (D.t('qt_defects'), D.t('qt_rounds'), D.t('qt_requirements'), D.t('qt_cases')))
+                 % (D.t('qt_defects'), D.t('qt_campaigns'), D.t('qt_rounds'),
+                    D.t('qt_campaigns'), D.t('qt_requirements'), D.t('qt_cases')))
     args = []
     if campaign:
         # v17.11.4.6：按任务筛选不只认“缺陷上挂的任务”，还要算上「缺陷复验」把缺陷带进某个任务的那条关系
@@ -2580,6 +2590,14 @@ def defects():
         count_sql += ' AND ' + _matched
         # COALESCE 表达式没有列亲和力，传字符串 '61' 不会自动转成整数比较，这里显式转。
         args += [_cid, _cid] if _cid else []
+    if product:
+        if product == '__blank__':
+            sql += ' AND ' + _prod + '=""'
+            count_sql += ' AND ' + _prod + '=""'
+        else:
+            sql += ' AND ' + _prod + '=?'
+            count_sql += ' AND ' + _prod + '=?'
+            args.append(product)
     if status:
         sql += ' AND d.status=?'
         count_sql += ' AND d.status=?'
@@ -2593,7 +2611,7 @@ def defects():
         count_sql += cond
         args += _ka
 
-    total = D.q(count_sql, tuple(args))[0]['c'] if args else D.q(count_sql)[0]['c']
+    total = D.q(count_sql, tuple(args))[0]['cnt'] if args else D.q(count_sql)[0]['cnt']
     pages = max(1, (total + size - 1) // size)
     page = min(page, pages)
     rows = D.q(sql + ' ORDER BY CASE d.status WHEN "已关闭" THEN 2 WHEN "已解决" THEN 2 ELSE 0 END, '
@@ -2669,6 +2687,7 @@ def defects():
     users = _defect_users()
     return render_template('qt_lean_defects.html', **_ctx(
         page='defects', rows=rows, status=status, keyword=keyword, campaign=campaign,
+        product=product, products=D.product_options(), product_names=D.product_name_map(),
         campaigns=campaigns, indep_campaigns=indep_campaigns, orphan_count=_orphan,
         defect_status=D.DEFECT_STATUS_UI,
         status_label=D.status_label(status), defect_resolution=D.DEFECT_RESOLUTION,
@@ -2773,6 +2792,8 @@ def _defect_timeline_items(bid, limit=0):
 def defect_page(bid):
     """缺陷详情页（v17.9.41.0）：上半段背景、下半段处理区，处理区才是干活的地方。"""
     row = D.one('SELECT d.*, c.name AS campaign_name, c.target_version, '
+                'COALESCE(NULLIF(d.product_code,""), NULLIF(c.product_code,""), '
+                'NULLIF(cs.product_code,""), "") AS prod_code, '
                 'rd.name AS round_name, rd.version_no AS round_version, '
                 'CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code, '
                 'r.title AS req_title, r.demand_id AS demand_id, r.demand_no AS demand_no, '
@@ -2906,6 +2927,24 @@ def defect_assign(bid):
     return redirect(request.referrer or url_for('dept_testing.defects'))
 
 
+def _defect_product(product_code, cid=0):
+    """缺陷的产品：优先用表单里选的，没选就取所属任务的产品；都没有就留空（显示未关联）。"""
+    code = (product_code or '').strip()
+    if code:
+        return code
+    try:
+        cid = int(cid or 0)
+    except (TypeError, ValueError):
+        cid = 0
+    if not cid:
+        return ''
+    try:
+        row = D.one('SELECT product_code FROM %s WHERE id=?' % D.t('qt_campaigns'), (cid,)) or {}
+        return (row.get('product_code') or '').strip()
+    except Exception:
+        return ''
+
+
 @blueprint.route('/defects/new', methods=['GET', 'POST'])
 def defect_new():
     """独立缺陷登记：不强制挂在某次转测任务下。
@@ -2918,7 +2957,7 @@ def defect_new():
         return redirect(url_for('dept_testing.defects'))
     ref = (request.values.get('ref') or '').strip()
     ref_order = _demand_order(ref)
-    campaigns = D.q('SELECT id, name, target_version, status, created_at FROM %s '
+    campaigns = D.q('SELECT id, name, product_code, target_version, status, created_at FROM %s '
                     'WHERE COALESCE(status, "") <> "archived" ORDER BY id DESC'
                     % D.t('qt_campaigns'))
     campaigns = [c for c in campaigns if D.can_edit(c)]
@@ -2927,6 +2966,7 @@ def defect_new():
         'defect_type': '功能', 'environment': '', 'assignee': D.my_name(),
         'found_version': '', 'status': '待修复', 'bug_no': '', 'zentao_url': '',
         'reproduce_steps': '', 'expected_result': '', 'actual_result': '',
+        'product_code': (ref_order.get('product_code') or '').strip() if ref_order else '',
     }
     if ref_order:
         # 从需求进来时带出已知版本，少让现场同学重复填一遍。
@@ -2960,13 +3000,14 @@ def defect_new():
             did = D.run(
                 'INSERT INTO %s(campaign_id, round_id, requirement_id, case_id, point_id, bug_no, title, description, '
                 'zentao_url, status, exec_id, severity, priority, defect_type, assignee, assigned_at, environment, found_version, '
-                'reproduce_steps, expected_result, actual_result, resolution, created_by, created_at, updated_at, confirmed_at, confirmed_by) '
-                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % D.t('qt_defects'),
+                'reproduce_steps, expected_result, actual_result, resolution, created_by, created_at, updated_at, confirmed_at, confirmed_by, product_code) '
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)' % D.t('qt_defects'),
                 (cid, 0, 0, 0, 0, form['bug_no'], title, desc, form['zentao_url'], status, 0,
                  severity, priority, defect_type, form['assignee'], _now(), form['environment'],
                  form['found_version'], form['reproduce_steps'], form['expected_result'],
                  form['actual_result'], '', D.my_name(), _now(), _now(),
-                 _now() if picked_assignee else '', D.me() if picked_assignee else ''))
+                 _now() if picked_assignee else '', D.me() if picked_assignee else '',
+                 _defect_product(form.get('product_code'), cid)))
             bug_no = form['bug_no']
             if did:
                 try:
@@ -3017,6 +3058,7 @@ def defect_new():
         page='defects', campaigns=campaigns, form=form, defect_status=DEFECT_STATUS, defect_resolution=D.DEFECT_RESOLUTION, defect_close_reason=D.DEFECT_CLOSE_REASON,
         defect_severity=D.DEFECT_SEVERITY, defect_priority=D.DEFECT_PRIORITY,
         defect_types=D.DEFECT_TYPE, ref=ref, ref_order=ref_order,
+        products=D.product_options(),
         users=_defect_users()))
 
 
@@ -3091,6 +3133,8 @@ def defect_standalone_edit(bid):
             'assignee': new_assignee,
             'environment': (f.get('environment') or '').strip(),
             'found_version': (f.get('found_version') or '').strip(),
+            # v17.11.8.0：独立缺陷可以补/改产品归属，否则永远显示「未关联」
+            'product_code': _defect_product(f.get('product_code'), d.get('campaign_id') or 0),
             'reproduce_steps': (f.get('reproduce_steps') or '').strip(),
             'expected_result': (f.get('expected_result') or '').strip(),
             'actual_result': (f.get('actual_result') or '').strip(),
@@ -3112,7 +3156,8 @@ def defect_standalone_edit(bid):
         flash('独立缺陷已保存', 'success')
         return redirect(return_url)
     return render_template('qt_lean_defect_standalone_edit.html', **_ctx(
-        page='defects', defect=d, defect_status=DEFECT_STATUS, defect_resolution=D.DEFECT_RESOLUTION, defect_close_reason=D.DEFECT_CLOSE_REASON,
+        page='defects', defect=d, products=D.product_options(),
+        defect_status=DEFECT_STATUS, defect_resolution=D.DEFECT_RESOLUTION, defect_close_reason=D.DEFECT_CLOSE_REASON,
         defect_severity=D.DEFECT_SEVERITY, defect_priority=D.DEFECT_PRIORITY,
         defect_type=D.DEFECT_TYPE, return_url=return_url,
         return_to=request.values.get('return_to') or '',
