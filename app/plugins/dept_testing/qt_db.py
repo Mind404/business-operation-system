@@ -2990,7 +2990,11 @@ def round_defects(round_id):
         return []
     ids = sorted(ids)
     marks = ','.join('?' * len(ids))
-    rows = q('SELECT * FROM %s WHERE id IN (%s) ORDER BY id' % (t('qt_defects'), marks), tuple(ids))
+    rows = q('SELECT d.*, COALESCE(NULLIF(d.product_code,""), NULLIF(c.product_code,""), '
+             'NULLIF(cs.product_code,""), "") AS prod_code FROM %s d '
+             'LEFT JOIN %s c ON c.id=d.campaign_id LEFT JOIN %s cs ON cs.id=d.case_id '
+             'WHERE d.id IN (%s) ORDER BY d.id'
+             % (t('qt_defects'), t('qt_campaigns'), t('qt_cases'), marks), tuple(ids))
     for x in rows:
         x['display_no'] = x.get('bug_no') or defect_no(x)
     return rows

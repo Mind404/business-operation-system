@@ -3902,6 +3902,20 @@ def analytics():
                                  ('待验证', dagg.get('已解决', 0), '#d97706'),
                                  ('已关闭', dagg.get('已关闭', 0), '#0f9d58')],
                                 center_label=str(sum(dagg.values())), center_sub='缺陷')
+    # v17.11.8.1：缺陷按产品分布（自身 → 任务 → 用例），跨产品的独立缺陷也能看出归属
+    _pw, _pa = 'WHERE 1=1', []
+    if rid:
+        _pw += ' AND d.round_id=?'
+        _pa.append(rid)
+    elif cid:
+        _pw += ' AND d.campaign_id=?'
+        _pa.append(cid)
+    by_prod = D.q('SELECT COALESCE(NULLIF(d.product_code,""), NULLIF(c.product_code,""), '
+                  'NULLIF(cs.product_code,""), "未关联") label, COUNT(*) total '
+                  'FROM %s d LEFT JOIN %s c ON c.id=d.campaign_id LEFT JOIN %s cs ON cs.id=d.case_id %s '
+                  'GROUP BY label ORDER BY total DESC LIMIT 12'
+                  % (D.t('qt_defects'), D.t('qt_campaigns'), D.t('qt_cases'), _pw), _pa)
+    defect_prod_bars = charts.bars([(x['label'], x['total'], '') for x in by_prod], color_fn=lambda v, i: '#2563eb')
     round_rows = []
     for r in D.q('SELECT * FROM %s WHERE 1=1 %s ORDER BY id DESC LIMIT 20'
                  % (D.t('qt_rounds'), 'AND campaign_id=?' if cid and not rid else ''),
@@ -3953,7 +3967,8 @@ def analytics():
     return render_template('qt_analytics.html', **_ctx(page='analytics', camps=camps, rounds=rounds, cid=cid, rid=rid,
                                                        total=total, agg=agg, rate=rate, donut=donut,
                                                        fail_bars=fail_bars, exec_bars=exec_bars,
-                                                       defect_donut=defect_donut, dagg=dagg, round_rows=round_rows,
+                                                       defect_donut=defect_donut, defect_prod_bars=defect_prod_bars,
+                                                       dagg=dagg, round_rows=round_rows,
                                                        dims=dims))
 
 
@@ -5427,8 +5442,16 @@ def _campaign_report_data(cid):
             res[_r] += 1
         req_rows.append([rq['code'], rq['title'], rq.get('req_type') or rq.get('source') or '-', rq.get('module') or '-',
                          len(rcs), res['pass'], res['fail'], res['blocked'], res['notrun']])
-    defects = D.q('SELECT d.*, r.version_no AS version_no FROM %s d LEFT JOIN %s r ON r.id=d.round_id '
-                  'WHERE d.campaign_id=? ORDER BY d.id' % (D.t('qt_defects'), D.t('qt_rounds')), (cid,))
+    defects = D.q('SELECT d.*, r.version_no AS version_no, '
+                  'COALESCE(NULLIF(d.product_code,""), NULLIF(c.product_code,""), '
+                  'NULLIF(cs.product_code,""), "") AS prod_code '
+                  'FROM %s d LEFT JOIN %s r ON r.id=d.round_id '
+                  'LEFT JOIN %s c ON c.id=d.campaign_id LEFT JOIN %s cs ON cs.id=d.case_id '
+                  'WHERE d.campaign_id=? ORDER BY d.id'
+                  % (D.t('qt_defects'), D.t('qt_rounds'), D.t('qt_campaigns'), D.t('qt_cases')), (cid,))
+    _pn = D.product_name_map()
+    for d in defects:
+        d['prod_label'] = _pn.get((d.get('prod_code') or '').strip()) or (d.get('prod_code') or '未关联')
     return c, stats, rounds, round_rows, total, req_rows, defects
 
 
@@ -5449,11 +5472,11 @@ def _campaign_report_blocks(c, stats, rounds, round_rows, total, req_rows, defec
          req_rows, [1100, 3600, 1300, 1100, 700, 600, 700, 600, 700]),
         ('h1', '三、缺陷汇总'),
         ('p', '任务下共登记缺陷 %d 条，其中未关闭 %d 条。' % (len(defects), stats['open_defects'])),
-        ('table', ['序号', '缺陷描述', '状态', '来源版本', '登记人', '登记时间'],
-         [[i + 1, (d['description'] or '')[:180], d['status'],
+        ('table', ['序号', '缺陷描述', '产品', '状态', '来源版本', '登记人', '登记时间'],
+         [[i + 1, (d['description'] or '')[:180], d.get('prod_label') or '未关联', d['status'],
            D.scalar('SELECT version_no FROM %s WHERE id=?' % D.t('qt_rounds'), (d.get('round_id') or 0,)) or '-',
            d['created_by'], d['created_at']] for i, d in enumerate(defects[:200])],
-         [600, 4600, 900, 1200, 900, 1300]),
+         [500, 4200, 900, 800, 1100, 900, 1200]),
         ('h1', '四、结论与风险'),
         ('bullet', [
             '累计用例 %d 条，通过 %d 条，不通过 %d 条，阻塞 %d 条。' % (total['case'], total['pass'], total['fail'], total['blocked']),

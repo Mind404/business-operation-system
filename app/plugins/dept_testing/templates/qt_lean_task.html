@@ -244,7 +244,7 @@
           <div class="qt-field"><label>起止时间</label><div class="qt-inline"><input class="qt-input" type="date" name="start_date"><input class="qt-input" type="date" name="end_date"></div></div>
           <div class="qt-field"><label>追加复验缺陷 <span class="qt-muted" style="margin-left:4px">可选，从缺陷台账多选</span></label>
             <select class="qt-input" name="defect_ids" multiple size="4">
-              {% for d in transfer_pick_defects %}<option value="{{ d.id }}">BUG-{{ '%04d'|format(d.id) }} · {{ d.status|st_label }} · {{ (d.description or '')[:56] }}</option>{% else %}<option value="0" disabled>暂无可复验缺陷</option>{% endfor %}
+              {% for d in transfer_pick_defects %}<option value="{{ d.id }}">BUG-{{ '%04d'|format(d.id) }} · {{ prod_names.get(d.prod_code or '') or (d.prod_code or '未关联') }} · {{ d.status|st_label }} · {{ (d.description or '')[:56] }}</option>{% else %}<option value="0" disabled>暂无可复验缺陷</option>{% endfor %}
             </select>
           </div>
           <button class="qt-btn qt-btn-primary qt-btn-sm" style="margin-top:8px">创建验证轮</button>
@@ -270,7 +270,7 @@
           </div>
           <div class="qt-field"><label>本次修复 / 回归缺陷 <span class="qt-muted" style="margin-left:4px">从本任务缺陷台账多选</span></label>
             <select class="qt-input" name="fix_defect_ids" multiple size="4">
-              {% for d in transfer_pick_defects %}<option value="{{ d.id }}">BUG-{{ '%04d'|format(d.id) }} · {{ d.status|st_label }} · {{ d.description[:56] }}</option>{% else %}<option value="0" disabled>本任务暂无缺陷，可先在「缺陷」页登记</option>{% endfor %}
+              {% for d in transfer_pick_defects %}<option value="{{ d.id }}">BUG-{{ '%04d'|format(d.id) }} · {{ prod_names.get(d.prod_code or '') or (d.prod_code or '未关联') }} · {{ d.status|st_label }} · {{ d.description[:56] }}</option>{% else %}<option value="0" disabled>本任务暂无缺陷，可先在「缺陷」页登记</option>{% endfor %}
             </select>
             {% if defect_total > transfer_pick_defects|length %}<div class="qt-small qt-muted">下拉只列未关闭/最近 30 条；完整 {{ defect_total }} 条到「4 缺陷台账」查看。</div>{% endif %}
             <div class="qt-small qt-muted">按住 Ctrl 多选；选中项会自动进入转测单的回归缺陷，并影响测试范围。</div>
@@ -808,7 +808,7 @@
         <span class="qt-sub">共 {{ retest_rows|length }} 条{% if retest_closed %}（含已关闭 {{ retest_closed }}）{% endif %} · 已复验 {{ retest_done }} 条；这里只读，复验结果在「用例执行」页记</span></div>
       <div class="qt-table-wrap">
         <table class="qt-table">
-          <thead><tr><th style="width:170px">缺陷号</th><th>描述</th><th style="width:90px">状态</th><th style="width:120px">来源任务</th><th style="width:100px">复验</th><th style="width:70px">跟踪</th></tr></thead>
+          <thead><tr><th style="width:170px">缺陷号</th><th>描述</th><th style="width:80px">产品</th><th style="width:90px">状态</th><th style="width:120px">来源任务</th><th style="width:100px">复验</th><th style="width:70px">跟踪</th></tr></thead>
           <tbody>
           {% for d in retest_rows %}
             <tr>
@@ -816,6 +816,7 @@
               <td><b>{{ (d.title or d.description or '—')|truncate(60) }}</b>
                 <div class="qt-small qt-muted">{{ d.severity or '一般' }} · {{ d.priority or 'P2' }} · 处理人 {{ d.assignee or '未指派' }}{% if d.linked_in %} · 本轮带入复验{% endif %}</div></td>
               <td><span class="qt-tag {{ 't-amber' if d.status in ('待修复','修复中') else 't-blue' }}">{{ d.status }}</span></td>
+              <td class="qt-small">{% set _p3 = prod_names.get(d.prod_code or '') or (d.prod_code or '') %}{{ _p3 or '未关联' }}</td>
               <td class="qt-small">{{ d.campaign_name or '独立缺陷' }}</td>
               <td>{% if d.retest_result == '已复验' %}<span class="qt-tag t-green">已复验</span>{% else %}<span class="qt-tag t-gray">未复验</span>{% endif %}</td>
               <td><a class="qt-btn qt-btn-sm" href="{{ url_for('dept_testing.defect_detail', bid=d.id, return_to=request.full_path) }}">详情</a></td>
@@ -980,8 +981,12 @@
         <option value="">测试环境</option>
         {% for x in exec_options.envs %}<option value="{{ x }}" {{ 'selected' if exec_filters.test_env == x }}>{{ x }}</option>{% endfor %}
       </select>
+      <select class="qt-input" name="prod" style="max-width:190px;flex:none" title="只作用于下方「缺陷复验」区，用例不受影响">
+        <option value="">复验缺陷产品（全部）</option>
+        {% for pc in prod_opts %}<option value="{{ pc or '__blank__' }}" {{ 'selected' if prod == (pc or '__blank__') }}>{{ prod_names.get(pc) or pc or '未关联' }}</option>{% endfor %}
+      </select>
       <button class="qt-btn qt-btn-sm">筛选</button>
-      {% if exec_filters.q or exec_filters.result or exec_filters.req or exec_filters.priority or exec_filters.case_type or exec_filters.test_env %}
+      {% if exec_filters.q or exec_filters.result or exec_filters.req or exec_filters.priority or exec_filters.case_type or exec_filters.test_env or prod %}
       <a class="qt-btn qt-btn-sm qt-btn-ghost" href="?tab=exec&rid={{ round.id if round else 0 }}">清空</a>{% endif %}
       <span class="qt-small qt-muted">当前筛选命中 <b>{{ exec_total }}</b> 条{% if exec_total != exec_scope_total %}（本轮全部 {{ exec_scope_total }} 条）{% endif %} · 第 {{ exec_page }}/{{ exec_pages }} 段，每段 200 条</span>
     </form>
@@ -1078,13 +1083,13 @@
         {% endif %}
         {% if retest_total %}
           <tr class="qt-req-row">
-            <td colspan="5"><span class="code">复验</span><span class="title">缺陷复验</span><span class="meta">只记复验结果；关闭缺陷到详情页做。关闭后这行冻结成历史留痕，不再消失</span><span class="count"><span data-retest-total>{{ retest_total }}</span> 条{% if retest_closed %}<span class="qt-small qt-muted">（含已关闭 <span data-retest-closed>{{ retest_closed }}</span>）</span>{% endif %} · 已复验 <span data-retest-done>{{ retest_done }}</span></span></td>
+            <td colspan="5"><span class="code">复验</span><span class="title">缺陷复验</span><span class="meta">只记复验结果；关闭缺陷到详情页做。关闭后这行冻结成历史留痕，不再消失</span><span class="count"><span data-retest-total>{{ retest_total }}</span> 条{% if retest_closed %}<span class="qt-small qt-muted">（含已关闭 <span data-retest-closed>{{ retest_closed }}</span>）</span>{% endif %} · 已复验 <span data-retest-done>{{ retest_done }}</span>{% if prod %} · 当前产品筛选命中 <b>{{ retest_view_total }}</b> 条{% endif %}</span></td>
           </tr>
           {% for d in retest_rows %}
           <tr class="qt-case-row qt-retest-row{{ ' qt-retest-closed' if d.closed }}" data-did="{{ d.id }}" data-retest="{{ d.retest_result }}">
             <td><span class="qt-mono qt-strong">{{ d.display_no or ('BUG-%s' % d.id) }}</span> · {{ (d.title or '（未填标题）')[:70] }}</td>
             <td class="qt-small">{{ d.priority or '—' }}{% if d.severity %}<br><span class="qt-muted">{{ d.severity }}</span>{% endif %}</td>
-            <td class="qt-small" style="white-space:nowrap">{{ d.defect_type or '—' }}<br><span class="qt-muted">{{ d.status or '—' }}</span></td>
+            <td class="qt-small" style="white-space:nowrap">{{ d.defect_type or '—' }}<br><span class="qt-muted">{{ d.status or '—' }}</span><br><span class="qt-muted">{% set _p = prod_names.get(d.prod_code or '') or (d.prod_code or '') %}{{ _p or '未关联' }}</span></td>
             <td>
               {% if d.closed %}
               <div class="qt-exec-inline">
@@ -1137,7 +1142,14 @@
     <div class="qt-card-hd">
       <h3>本任务缺陷台账</h3>
       <div class="qt-inline">
-        <span class="qt-sub">当前迭代 {{ round.version_no if round else '—' }} · 所有状态</span>
+        <form method="get" class="qt-inline" style="gap:6px">
+          <input type="hidden" name="tab" value="defects"><input type="hidden" name="rid" value="{{ round.id if round else 0 }}">
+          <select class="qt-input" name="prod" onchange="this.form.submit()" style="max-width:190px">
+            <option value="">全部产品</option>
+            {% for pc in prod_opts %}<option value="{{ pc or '__blank__' }}" {{ 'selected' if prod == (pc or '__blank__') }}>{{ prod_names.get(pc) or pc or '未关联' }}</option>{% endfor %}
+          </select>
+        </form>
+        <span class="qt-sub">当前迭代 {{ round.version_no if round else '—' }} · 所有状态{% if prod %} · 已按产品筛选 {{ defect_view_total }} / {{ defect_total }} 条{% endif %}</span>
         <button type="button" class="qt-btn qt-btn-primary qt-btn-sm" {% if is_test_owner %}onclick="document.getElementById('defect-dialog').showModal()"{% else %}disabled title="只有本测试任务负责人可登记缺陷"{% endif %}>＋ 登记缺陷</button>
       </div>
     </div>
@@ -1179,10 +1191,10 @@
     <div class="qt-table-wrap">
       <table class="qt-table qt-defect-table task-defect-table" style="table-layout:fixed;width:100%;min-width:880px">
         <colgroup>
-          <col style="width:10%"><col style="width:26%"><col style="width:10%"><col style="width:10%"><col style="width:7%"><col style="width:6%"><col style="width:5%"><col style="width:14%"><col style="width:12%">
+          <col style="width:9.5%"><col style="width:23%"><col style="width:7.5%"><col style="width:9%"><col style="width:9%"><col style="width:6.5%"><col style="width:6.5%"><col style="width:5%"><col style="width:13%"><col style="width:11%">
         </colgroup>
         <thead><tr>
-          <th>缺陷编号</th><th>缺陷描述</th>
+          <th>缺陷编号</th><th>缺陷描述</th><th>产品</th>
           <th>关联需求</th><th>关联用例</th>
           <th>所属版本</th><th>执行结果</th><th class="c-zentao">禅道</th>
           <th>缺陷状态</th><th>操作</th>
@@ -1198,6 +1210,7 @@
               <div style="margin-top:5px"><span class="qt-sev sev-{{ d.severity or '一般' }}">{{ d.severity or '一般' }}</span> <span class="qt-tag t-gray">{{ d.priority or 'P2' }}</span> <span class="qt-tag t-gray">{{ d.defect_type or '功能' }}</span>{% if d.environment %} <span class="qt-tag t-gray">{{ d.environment }}</span>{% endif %}</div>
 
             </td>
+            <td class="qt-small">{% set pname = prod_names.get(d.prod_code or '') or (d.prod_code or '') %}{{ pname or '未关联' }}{% if d.linked_in %}<div class="qt-small qt-muted">本轮带入</div>{% endif %}</td>
             <td class="qt-context c-req">{% if d.req_code %}<b>{{ d.req_code }}</b><br>{{ d.req_title or '' }}{% else %}—{% endif %}</td>
             <td class="qt-small c-case">{% if d.case_code %}<b>{{ d.case_code }}</b><br><span class="qt-muted">{{ d.case_title or '' }}</span>{% else %}—{% endif %}</td>
             <td class="qt-small">{{ d.found_version or d.round_version or '—' }}</td>
@@ -1220,17 +1233,17 @@
             </td>
           </tr>
         {% else %}
-          <tr><td colspan="9"><div class="qt-empty">暂无缺陷。点右上角「＋ 登记缺陷」；执行页只记结果，失败用例会带关联需求与用例过来。</div></td></tr>
+          <tr><td colspan="10"><div class="qt-empty">暂无缺陷。点右上角「＋ 登记缺陷」；执行页只记结果，失败用例会带关联需求与用例过来。</div></td></tr>
         {% endfor %}
         </tbody>
       </table>
     </div>
     {% if defect_pages > 1 %}
     <div class="qt-inline" style="justify-content:space-between;margin-top:10px">
-      <span class="qt-small qt-muted">共 <span data-defect-total>{{ defect_total }}</span> 条 · 第 {{ defect_page }}/{{ defect_pages }} 页 · 每页 50 条</span>
+      <span class="qt-small qt-muted">共 <span data-defect-total>{{ defect_view_total }}</span> 条{% if prod %}（全部 {{ defect_total }} 条）{% endif %} · 第 {{ defect_page }}/{{ defect_pages }} 页 · 每页 50 条</span>
       <span class="qt-inline" style="gap:6px">
-        {% if defect_page > 1 %}<a class="qt-btn qt-btn-sm" href="?tab=defects{% if round %}&rid={{ round.id }}{% endif %}&dpage={{ defect_page - 1 }}">← 上一页</a>{% endif %}
-        {% if defect_page < defect_pages %}<a class="qt-btn qt-btn-sm" href="?tab=defects{% if round %}&rid={{ round.id }}{% endif %}&dpage={{ defect_page + 1 }}">下一页 →</a>{% endif %}
+        {% if defect_page > 1 %}<a class="qt-btn qt-btn-sm" href="?tab=defects{% if round %}&rid={{ round.id }}{% endif %}{% if prod %}&prod={{ prod }}{% endif %}&dpage={{ defect_page - 1 }}">← 上一页</a>{% endif %}
+        {% if defect_page < defect_pages %}<a class="qt-btn qt-btn-sm" href="?tab=defects{% if round %}&rid={{ round.id }}{% endif %}{% if prod %}&prod={{ prod }}{% endif %}&dpage={{ defect_page + 1 }}">下一页 →</a>{% endif %}
       </span>
     </div>
     {% endif %}
@@ -1262,12 +1275,13 @@
       {% if report_defects %}
       <div class="qt-table-wrap" style="margin-top:10px">
         <table class="qt-table">
-          <thead><tr><th style="width:15%">缺陷编号</th><th style="width:40%">缺陷描述</th><th style="width:11%">状态</th><th style="width:12%">复验</th><th style="width:11%">处理人</th><th style="width:11%">操作</th></tr></thead>
+          <thead><tr><th style="width:14%">缺陷编号</th><th style="width:34%">缺陷描述</th><th style="width:9%">产品</th><th style="width:10%">状态</th><th style="width:11%">复验</th><th style="width:11%">处理人</th><th style="width:11%">操作</th></tr></thead>
           <tbody>
           {% for d in report_defects[:10] %}
             <tr>
               <td class="qt-mono">{{ d.display_no or ('#' ~ d.id) }}</td>
               <td>{{ d.description or '—' }}{% if d.retest_note %}<br><span class="qt-small qt-muted">{{ d.retest_note[:60] }}</span>{% endif %}</td>
+              <td class="qt-small">{% set _p2 = prod_names.get(d.prod_code or '') or (d.prod_code or '') %}{{ _p2 or '未关联' }}</td>
               <td><span class="qt-tag {{ 't-green' if d.status in ('已关闭','已解决') else ('t-red' if d.status == '重新打开' else 't-amber') }}">{{ d.status|st_label }}</span></td>
               <td><span class="qt-tag {{ 't-green' if d.retest_result == '已复验' else 't-amber' }}">{{ d.retest_result or '未复验' }}</span></td>
               <td class="qt-small">{{ user_names.get(d.assignee or '') or d.assignee or '未指派' }}</td>

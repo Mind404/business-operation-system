@@ -615,6 +615,7 @@ def _task_defects(cid, extra_ids=None):
         args = (int(cid),) + tuple(extra)
     sql = (
         'SELECT d.*, c.name AS campaign_name, c.target_version, rd.name AS round_name, '
+        'COALESCE(NULLIF(d.product_code,""), NULLIF(c.product_code,""), NULLIF(cs.product_code,""), "") AS prod_code, '
         'rd.version_no AS round_version, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 THEN r.code ELSE r.demand_no END AS req_code, r.title AS req_title, '
         'p.code AS point_code, p.title AS point_title, cs.code AS case_code, cs.title AS case_title, '
         'e.result AS exec_result, e.remark AS exec_remark '
@@ -1477,6 +1478,19 @@ def task_detail(cid):
     linked_ids = {int(x['defect_id']) for x in (linked_defects or [])}
     defects_all = _task_defects(cid, linked_ids) if linked_ids else _task_defects(cid)
     defect_total = len(defects_all)
+    # v17.11.8.1 产品口径：缺陷台账与复验区都能按产品筛（独立缺陷/跨任务带入的缺陷产品可能不同）
+    prod = (request.args.get('prod') or '').strip()
+    prod_names = D.product_name_map()
+    prod_opts = sorted({(d.get('prod_code') or '').strip() for d in defects_all})
+
+    def _prod_match(d):
+        if not prod:
+            return True
+        v = (d.get('prod_code') or '').strip()
+        return v == '' if prod == '__blank__' else v == prod
+
+    defects_view = [d for d in defects_all if _prod_match(d)]
+    defect_view_total = len(defects_view)
     defect_open_total = len([d for d in defects_all if defect_open(d.get('status'))])
     for _d in defects_all:
         _d['linked_in'] = int(_d['id']) in linked_ids
@@ -1494,10 +1508,10 @@ def task_detail(cid):
         defect_page = max(1, _as_int(request.args.get('dpage') or 1, 1))
     except Exception:
         defect_page = 1
-    defect_pages = max(1, (defect_total + 49) // 50)
+    defect_pages = max(1, (defect_view_total + 49) // 50)
     defect_page = min(defect_page, defect_pages)
     if tab == 'defects':
-        defects = defects_all[(defect_page - 1) * 50:defect_page * 50]
+        defects = defects_view[(defect_page - 1) * 50:defect_page * 50]
     else:
         defects = defects_all
     # v17.11.4.4：报告与报告页缺陷卡片统一口径——本轮登记 + 独立测试复验带入 + 执行挂接，
@@ -1543,6 +1557,7 @@ def task_detail(cid):
                                         0 if x.get('retest_result') != '已复验' else 1,
                                         -int(x['id'])))
     retest_total = len(retest_rows)
+    retest_view = [x for x in retest_rows if _prod_match(x)]
     retest_closed = len([x for x in retest_rows if x.get('closed')])
     retest_done = len([x for x in retest_rows if x.get('retest_result') == '已复验'])
     retest_pending = len([x for x in retest_rows
@@ -1716,7 +1731,8 @@ def task_detail(cid):
         exec_total=exec_total, exec_pages=exec_pages, exec_page=exec_page, exec_filters=exec_filters,
         exec_options=exec_options, exec_req_options=exec_req_options, exec_qs=exec_qs,
         exec_scope_total=len(D.effective_case_ids(r['id'])) if r else 0,
-        retest_rows=retest_rows, retest_done=retest_done, retest_total=retest_total,
+        retest_rows=retest_view, retest_view_total=len(retest_view), retest_done=retest_done, retest_total=retest_total,
+        prod=prod, prod_opts=prod_opts, prod_names=prod_names, defect_view_total=defect_view_total,
         retest_closed=retest_closed, retest_pending=retest_pending, defects=defects, defect_total=defect_total, defect_open_total=defect_open_total, defect_page=defect_page, defect_pages=defect_pages, defect_status=DEFECT_STATUS, defect_resolution=D.DEFECT_RESOLUTION, defect_close_reason=D.DEFECT_CLOSE_REASON,
         analysis=analysis,
         report_defects=report_defects, report_defect_stat=report_defect_stat,
@@ -2701,6 +2717,7 @@ def defects():
 def defect_detail(bid):
     """按需返回单条缺陷详情，避免全局台账 50 行把 100 多份隐藏详情一次塞进页面。"""
     row = D.one('SELECT d.*, c.name AS campaign_name, c.target_version, rd.name AS round_name, '
+                'COALESCE(NULLIF(d.product_code,""), NULLIF(c.product_code,""), NULLIF(cs.product_code,""), "") AS prod_code, '
                 'rd.version_no AS round_version, CASE WHEN r.demand_no IS NULL OR length(r.demand_no)=0 '
                 'THEN r.code ELSE r.demand_no END AS req_code, r.title AS req_title, '
                 'cs.code AS case_code, cs.title AS case_title '

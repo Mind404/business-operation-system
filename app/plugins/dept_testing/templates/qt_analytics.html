@@ -58,6 +58,12 @@
   </div>
 
   <div class="qt-card">
+    <div class="qt-card-hd"><h3>缺陷产品分布</h3>
+      <span class="qt-sub">按缺陷归属产品聚合：缺陷自身 → 所属任务 → 所属用例；都没有的记「未关联」</span></div>
+    <div class="qt-chart">{{ defect_prod_bars|safe }}</div>
+  </div>
+
+  <div class="qt-card">
     <div class="qt-card-hd">
       <h3>四类分布报表</h3>
       <span class="qt-sub">需求类型 · 需求模块 · 用例类型 · 测试环境（按用例去重，取每条用例最近一次执行）</span>
